@@ -39,7 +39,7 @@ Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制�
 
 Word 的列表、表格、脚注、公式、页面装饰及图片环绕使用同一套固定版式布局。工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。 [渲染与第三方依赖](docs/ThirdParty.md)
 
-`Jalium.Works.Output` 运行时只依赖 .NET 和仓库内的 `Jalium.Works.Engine`。独立 CLI 使用相同的依赖边界。Output 自行解析 PDF 字符和字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。 [PDF 支持范围](docs/ThirdParty.md)
+`Jalium.Works.Output` 不使用第三方运行库，仅依赖 .NET 和仓库内的 `Jalium.Works.Engine`。独立 CLI 使用相同的依赖边界。Output 自行解析 PDF 字符和字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。 [PDF 支持范围](docs/ThirdParty.md)
 
 ## 从源码运行
 

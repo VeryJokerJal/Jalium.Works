@@ -159,10 +159,17 @@ foreach ($product in $packageKinds) {
         if (Compare-Object $ownedAssemblies @($assemblies.FullName)) {
             throw "$id contains an unexpected Works assembly payload."
         }
+        $firstPartyRuntime = $ReleaseVersion -ge [version]'0.38.0' -and $product -in @('Engine', 'Output')
+        if ($firstPartyRuntime) {
+            $libraries = @($zip.Entries | Where-Object { $_.Name -match '\.(dll|dylib|so(?:\.\d+)*)$' })
+            if (Compare-Object $ownedAssemblies @($libraries.FullName)) {
+                throw "$id ships an unexpected runtime library."
+            }
+        }
 
         foreach ($target in $targets) {
             $dependencies = @(($groups | Where-Object targetFramework -eq $target).dependency |
-                Where-Object { $_.id -like 'Jalium.*' } | ForEach-Object id)
+                Where-Object { $_.id -and ($firstPartyRuntime -or $_.id -like 'Jalium.*') } | ForEach-Object id)
             $expected = @($worksDependencies)
             if ($product -eq 'Mail' -and $target -eq $portable) { $expected = @() }
             if ($target -eq $windows) { $expected += 'Jalium.UI.Desktop' }
