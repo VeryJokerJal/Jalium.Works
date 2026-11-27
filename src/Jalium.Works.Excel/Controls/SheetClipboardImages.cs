@@ -8,26 +8,37 @@ namespace Jalium.Works.Excel;
 public partial class ExcelEditor
 {
     private bool _pastingImages;
+    private bool CanPasteCells => !_pastingImages && !_reviewingClipboard && CanEdit && ActiveSheet is not null;
+    private bool CanPastePictures => CanPasteCells && ActiveSheet is { Protection: null };
 
     private void PictureDragOver(object sender, DragEventArgs e)
     {
-        if (CanPastePictures && _grid?.CellAtDrop(e) is not null && WorksClipboardHost.ImageDropAvailable(e))
-            WorksClipboardHost.AcceptImageDrop(e);
+        if (!CanPasteCells || _grid?.CellAtDrop(e) is null) return;
+        if (WorksClipboardHost.RichDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "粘贴富文本");
+        else if (CanPastePictures && WorksClipboardHost.ImageDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "插入图片");
     }
 
     private async void PictureDrop(object sender, DragEventArgs e)
     {
-        if (!CanPastePictures || _grid?.CellAtDrop(e) is not { } address || !WorksClipboardHost.ImageDropAvailable(e)) return;
-        WorksClipboardHost.AcceptImageDrop(e);
+        if (!CanPasteCells || _grid is not { } grid || grid.CellAtDrop(e) is not { } address ||
+            Session is not { } session) return;
+        bool rich = WorksClipboardHost.RichDropAvailable(e);
+        if (!rich && !(CanPastePictures && WorksClipboardHost.ImageDropAvailable(e))) return;
+        WorksClipboardHost.AcceptPasteDrop(e, rich ? "粘贴富文本" : "插入图片");
         try
         {
-            if (WorksClipboardHost.ReadImages(e.Data) is { } input)
+            if (rich && WorksClipboardHost.ReadRichHtml(e.Data) is { } source)
+            {
+                CommitPendingInput();
+                if (ActiveSheet is not { } sheet) return;
+                var preview = ExcelSdk.PreviewPasteRich(session.Snapshot, sheet.Id, address, source);
+                await ReviewWorksheetPasteAsync(preview, session, grid, "粘贴到工作表", drop: true);
+            }
+            else if (CanPastePictures && WorksClipboardHost.ReadImages(e.Data) is { } input)
                 await PasteImagesAsync(input, address, drop: true);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
     }
-
-    private bool CanPastePictures => !_pastingImages && !_reviewingClipboard && CanEdit && ActiveSheet is { Protection: null };
 
     private async Task PasteImagesAsync(WorksImageInput input, CellAddress anchor, bool drop = false)
     {

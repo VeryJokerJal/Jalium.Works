@@ -37,7 +37,7 @@ Word、Excel 和 PowerPoint 通过固定页面布局导出可搜索 PDF 和 PNG�
 
 Word 的正文表格可以复制到 Excel，保留可编辑单元格、横向合并和图片。Excel 的常用图表可以粘贴到 PowerPoint，在演示中独立编辑数据。粘贴前可核对覆盖和转换提示，选择保留源格式或匹配目标格式。 [跨应用粘贴](docs/SDK.md#跨应用粘贴)
 
-Windows 上可在三种编辑器中粘贴剪贴板图片，或将 PNG、JPEG 拖到正文、单元格或幻灯片。将受支持的文档拖入工作区可直接打开。 [桌面图片和文件](docs/DeliveryProfile.md#交付配置)
+Windows 上，Word、Excel 和 PowerPoint 可从剪贴板或拖放读取 HTML 片段，将中文、常见字符样式、表格及内嵌 PNG、JPEG 转成可编辑内容。预览列出目标应用中的格式变化。也可以单独粘贴图片、拖入 PNG 或 JPEG，或将文档文件拖入工作区打开。 [HTML 富文本与图片](docs/SDK.md#html-富文本粘贴与拖放)
 
 Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制代码，将 Word、Excel 和 PowerPoint 导出为可搜索 PDF 和分块 PNG。渲染器读取受支持的静态 TrueType 与 OpenType CFF 字体。Linux 可从系统字体目录匹配字体，包含适用于中日韩文字的 Noto CJK。导出报告记录实际字体、样式及文件指纹。 [SDK 固定版式输出](docs/SDK.md)
 

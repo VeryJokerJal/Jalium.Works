@@ -337,7 +337,7 @@ internal static class TextRevisions
 
     internal static ImmutableArray<TextRun> Slice(ImmutableArray<TextRun> runs, int start, int length) => Partition(runs, start, start + length).Inside;
 
-    private static (ImmutableArray<TextRun> Before, ImmutableArray<TextRun> Inside, ImmutableArray<TextRun> After) Partition(
+    internal static (ImmutableArray<TextRun> Before, ImmutableArray<TextRun> Inside, ImmutableArray<TextRun> After) Partition(
         ImmutableArray<TextRun> runs, int start, int end)
     {
         var before = ImmutableArray.CreateBuilder<TextRun>();

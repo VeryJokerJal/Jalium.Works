@@ -389,13 +389,25 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 `WorksClipboard.EncodeTable` / `DecodeTable` 与 `EncodeChart` / `DecodeChart` 提供自包含的版本化数据。无窗口宿主可直接在会话间传递对象，也可使用 `TableText`、`TableHtml` 和 `ChartText` 提供通用剪贴板表示。Windows 编辑器通过 Jalium 剪贴板和可换肤的确认控件使用同一预览与提交逻辑。 [DOCX、XLSX 与 PPTX 回归用例](../tests/Jalium.Works.Tests/CrossApplicationClipboardTests.cs)
 
+### HTML 富文本粘贴与拖放
+
+`WorksClipboard.ReadHtml` 接受 HTML 片段或 Windows CF_HTML，按字节偏移读取所选 UTF-8 内容。支持段落、常用内联字样和颜色、表格及数据 URI 中的 PNG、JPEG。图片保留原始字节和替代文字。解析过程只使用 .NET 与 Works 代码，外部图片使用片段内的替代文字，样式表、嵌入媒体等转换差异可从 `Notices` 读取。 [Windows HTML 剪贴板格式](https://learn.microsoft.com/zh-cn/windows/win32/dataxchg/html-clipboard-format)
+
+三个产品 SDK 均通过 `PreviewPasteRich` 绑定目标修订和粘贴位置。Word 和 PowerPoint 通过 `PasteRich` 提交。Excel 用 `PasteTable` 提交到可见区域。发现转换或覆盖时先检查 `Notices` 和目标范围，再以 `acceptChanges: true` 提交。两种格式选项都保留可编辑结构，整次粘贴可一次撤销。
+
+- Word 支持替换 UTF-16 正文范围，保留安全超链接、横向合并和行内图片。表格中被纵向合并覆盖的位置保留为空单元格。
+- Excel 将表格外段落放入区域首列，保留矩形合并，图片锚定于可见单元格。带前导零和以 `=` 开头的内容均按原文字保留。
+- PowerPoint 按顺序创建富文本、表格及图片对象，保留矩形合并。单元格内的图片放在表格之后，链接保留显示文字。
+
+Windows 默认模板在 `PART_Text`、`PART_SheetGrid` 和 `PART_Stage` 接收 HTML 拖放。键盘粘贴和拖放均使用可替换模板的预览控件，支持保留源格式、匹配目标格式或取消。 [HTML 富文本回归用例](../tests/Jalium.Works.Tests/RichClipboardTests.cs)
+
 ### 图片复制和拖入
 
 `WorksClipboard.ReadImage`、`OpenImageAsync` 和 `ReadBgra32` 分别读取 PNG/JPEG 字节、图片文件和带行步长的 BGRA 像素。BGRA 中的直通透明度会写入 PNG。`EncodeImage` 和 `DecodeImage` 可传递原始资源、替代文字、裁剪和旋转。Windows 向外部应用同时提供标准位图和原图数据。
 
 三个产品包的 `PasteImages` 都可原子插入一批图片并一次撤销。Word 使用正文段落中的 UTF-16 位置。Excel 使用可见单元格锚点。PowerPoint 支持指定单张图片的页面坐标，多张图片在页面上排列。可传入目标修订，避免读取文件期间覆盖其他编辑。
 
-Windows 默认模板在 `PART_Text`、`PART_SheetGrid` 和 `PART_Stage` 开启图片拖放。使用自定义模板时，可在对应部件设置 `AllowDrop`。拖入文档文件由工作区打开，图片文件由命中的编辑器插入。如果外部剪贴板同时提供文本和普通位图预览，键盘粘贴采用文本表示。 [图片和原生格式回归用例](../tests/Jalium.Works.Tests/ClipboardImageTests.cs)
+Windows 默认模板在同一组部件开启图片拖放。使用自定义模板时，可在对应部件设置 `AllowDrop`。拖入文档文件由工作区打开，图片文件由命中的编辑器插入。外部剪贴板只提供纯文本和普通位图预览时，键盘粘贴采用纯文本。 [图片和原生格式回归用例](../tests/Jalium.Works.Tests/ClipboardImageTests.cs)
 
 ## 演示 SVG 与三维模型
 

@@ -129,7 +129,7 @@ public partial class WordEditor
 
     private bool HandlePictureClipboard(KeyEventArgs e)
     {
-        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && TryPasteClipboardImage())
+        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && TryPasteClipboardContent())
             return e.Handled = true;
         return _editor is { } editor && e.Key is Key.C or Key.X && Keyboard.Modifiers == ModifierKeys.Control &&
             (e.Key != Key.X || CanEdit) && CopyWithoutPictures(editor, e.Key == Key.X) && (e.Handled = true);
@@ -195,8 +195,8 @@ public partial class WordEditor
         if (ContextMenuService.GetContextMenu(editor) is not null) return;
         var copy = new WorksCommand(() => { if (!CopyWithoutPictures(editor, cut: false)) editor.Copy(); }, () => !editor.Selection.IsEmpty);
         var cut = new WorksCommand(() => { if (!CopyWithoutPictures(editor, cut: true)) editor.Cut(); }, () => CanEdit && !editor.Selection.IsEmpty);
-        var paste = new WorksCommand(() => { if (!TryPasteClipboardImage()) editor.Paste(); },
-            () => CanEdit && (Clipboard.ContainsText() || WorksClipboardHost.HasImageClipboard()));
+        var paste = new WorksCommand(() => { if (!TryPasteClipboardContent()) editor.Paste(); },
+            () => CanPasteBody && (Clipboard.ContainsText() || WorksClipboardHost.HasRichOrImageClipboard()));
         var select = new WorksCommand(editor.SelectAll);
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "剪切", InputGestureText = "Ctrl+X", Command = cut });

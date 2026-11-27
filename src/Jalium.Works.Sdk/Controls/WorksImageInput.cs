@@ -34,11 +34,8 @@ internal static partial class WorksClipboardHost
     private const string Png = "PNG";
     private const string Jpeg = "JFIF";
 
-    internal static bool HasImageClipboard() => Clipboard.GetDataObject() is { } data &&
-        (HasBitmap(data) || FilePaths(data) is { IsEmpty: false } paths && paths.All(IsRasterPath));
-
-    internal static WorksImageInput? ReadClipboardImages() =>
-        Clipboard.GetDataObject() is { } data ? ReadImages(data, preferPlainText: true) : null;
+    internal static bool HasRichOrImageClipboard() => Clipboard.GetDataObject() is { } data &&
+        (HasRichHtml(data) || HasBitmap(data) || FilePaths(data) is { IsEmpty: false } paths && paths.All(IsRasterPath));
 
     internal static void CopyImage(WorksClipboardImage image)
     {
@@ -77,11 +74,11 @@ internal static partial class WorksClipboardHost
         data.GetDataPresent(Jpeg, autoConvert: false) || data.GetDataPresent("image/jpeg", autoConvert: false) ||
         data.GetDataPresent(DataFormats.Bitmap);
 
-    internal static void AcceptImageDrop(DragEventArgs e)
+    internal static void AcceptPasteDrop(DragEventArgs e, string description)
     {
         e.Effects = DragDropEffects.Copy;
         e.Handled = true;
-        e.SetDropDescription(DropImageType.Copy, "插入图片", null);
+        e.SetDropDescription(DropImageType.Copy, description, null);
     }
 
     internal static Point DropPoint(DragEventArgs e, UIElement target)

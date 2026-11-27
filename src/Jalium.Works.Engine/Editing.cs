@@ -158,6 +158,9 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
     bool UseSuppliedPictures = false, bool UseSuppliedFields = false, bool UseSuppliedNavigation = false,
     string? RevisionAuthor = null, DateTimeOffset? RevisionTime = null) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<RasterAsset> AddAssets { get; init; }
+
     public override ImmutableArray<Guid> Targets => Paragraphs.Select(paragraph => paragraph.Id).ToImmutableArray();
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -166,12 +169,19 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
             throw new InvalidOperationException("当前文档不支持段落编辑。");
         var paragraphs = TextNavigation.Preserve(text.Paragraphs, Paragraphs, UseSuppliedPictures, UseSuppliedFields, UseSuppliedNavigation);
         var tables = Tables.IsDefault ? Reanchor(text, paragraphs) : Tables;
-        DocumentValidation.TextBody(paragraphs, tables, text.Assets);
+        var assets = text.Assets;
+        if (!AddAssets.IsDefaultOrEmpty)
+        {
+            foreach (var asset in AddAssets) asset.Validate();
+            assets = assets.SetItems(AddAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
+        }
+        DocumentValidation.TextBody(paragraphs, tables, assets);
         TextStyleResolver.ValidateAssignments(text.Styles, paragraphs, tables);
         TextContentControls.CheckLocks(text, paragraphs, tables);
         TextNumbering.Validate(text with { Paragraphs = paragraphs, Tables = tables });
         if (text.Paragraphs.SequenceEqual(paragraphs) && text.Tables.SequenceEqual(tables)) return text;
-        var updated = TextNotes.Remap(text, TextComments.Remap(text, TextPictures.Prune(TextSections.AfterBodyEdit(text, paragraphs) with { Tables = tables })));
+        var updated = TextNotes.Remap(text, TextComments.Remap(text, TextPictures.Prune(TextSections.AfterBodyEdit(text, paragraphs) with { Tables = tables, Assets = assets })));
+        if (!AddAssets.IsDefaultOrEmpty) DocumentValidation.AssetBudget(updated.Assets);
         return TextRevisions.AfterProjection(text, updated, RevisionAuthor, RevisionTime);
 
         static ImmutableArray<TextTable> Reanchor(TextDocument document, ImmutableArray<TextParagraph> paragraphs)

@@ -68,7 +68,7 @@ public static partial class ExcelSdk
     }
 
     internal static WorksheetTablePastePreview PreviewPasteTable(DocumentSnapshot snapshot, Guid sheetId, CellAddress destination,
-        WorksTableClipboard table)
+        WorksTableClipboard table, IReadOnlyDictionary<CellAddress, int>? rowSpans = null)
     {
         WorksClipboard.Validate(table);
         if (snapshot.Document is not WorkbookDocument workbook)
@@ -98,9 +98,11 @@ public static partial class ExcelSdk
             {
                 var address = new CellAddress(targetRow, column);
                 cells.Add(address, cell);
+                int down = rowSpans?.GetValueOrDefault(new(row, column - destination.Column), 1) ?? 1;
+                if (cell.ColumnSpan > 1 || down > 1)
+                    merges.Add(new(address, new(targetRow + down - 1, column + cell.ColumnSpan - 1)));
                 if (cell.ColumnSpan > 1)
                 {
-                    merges.Add(new(address, new(targetRow, column + cell.ColumnSpan - 1)));
                     for (int covered = 1; covered < cell.ColumnSpan; covered++)
                         cells.Add(new(targetRow, column + covered), null);
                 }

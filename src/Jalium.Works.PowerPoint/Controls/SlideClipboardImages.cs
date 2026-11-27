@@ -20,6 +20,8 @@ public partial class PowerPointEditor
             if (Clipboard.GetDataObject() is not { } data) return;
             if (data.GetDataPresent(WorksClipboard.ChartFormat, autoConvert: false))
                 await PasteChartAsync(data);
+            else if (WorksClipboardHost.ReadRichHtml(data) is { } rich)
+                await PasteRichClipboardAsync(rich, null);
             else if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } input)
                 await PasteImagesAsync(input, null);
             else if (data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } text)
@@ -30,17 +32,22 @@ public partial class PowerPointEditor
 
     private void PictureDragOver(object sender, DragEventArgs e)
     {
-        if (CanPasteObjects && _stage?.ImageDropPosition(e) is not null && WorksClipboardHost.ImageDropAvailable(e))
-            WorksClipboardHost.AcceptImageDrop(e);
+        if (!CanPasteObjects || _stage?.ImageDropPosition(e) is null) return;
+        if (WorksClipboardHost.RichDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "粘贴富文本");
+        else if (WorksClipboardHost.ImageDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "插入图片");
     }
 
     private async void PictureDrop(object sender, DragEventArgs e)
     {
-        if (!CanPasteObjects || _stage?.ImageDropPosition(e) is not { } point || !WorksClipboardHost.ImageDropAvailable(e)) return;
-        WorksClipboardHost.AcceptImageDrop(e);
+        if (!CanPasteObjects || _stage?.ImageDropPosition(e) is not { } point) return;
+        bool rich = WorksClipboardHost.RichDropAvailable(e);
+        if (!rich && !WorksClipboardHost.ImageDropAvailable(e)) return;
+        WorksClipboardHost.AcceptPasteDrop(e, rich ? "粘贴富文本" : "插入图片");
         try
         {
-            if (WorksClipboardHost.ReadImages(e.Data) is { } input)
+            if (rich && WorksClipboardHost.ReadRichHtml(e.Data) is { } content)
+                await PasteRichClipboardAsync(content, point);
+            else if (WorksClipboardHost.ReadImages(e.Data) is { } input)
                 await PasteImagesAsync(input, point);
         }
         catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
@@ -71,6 +78,32 @@ public partial class PowerPointEditor
         }
         catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
         finally { _pastingImages = false; }
+    }
+
+    private async Task PasteRichClipboardAsync(WorksRichClipboard source, (double X, double Y)? position)
+    {
+        if (!CanPasteObjects || !TryCommitInput() || Session is not { } session || CurrentSlide is not { } slide) return;
+        _reviewingClipboard = true;
+        try
+        {
+            var preview = PowerPointSdk.PreviewPasteRich(session.Snapshot, slide.Id, source);
+            var choice = await WorksClipboardHost.ConfirmAsync("粘贴到幻灯片", WorksClipboardHost.RichSummary(source), preview.Notices);
+            if (choice is null) return;
+            if (!ReferenceEquals(Session, session) || CurrentSlide?.Id != preview.SlideId || !CanEdit)
+                throw new InvalidOperationException("目标幻灯片已更改。请选择位置后重试。");
+            var edit = preview.Prepare(choice.Value, acceptChanges: true, out var ids, position);
+            var previous = (_picked, _selection);
+            _picked = ids[0];
+            _selection = ids.ToImmutableHashSet();
+            try { session.Execute(EditCommand.Create(preview.Snapshot, edit, "Desktop")); }
+            catch
+            {
+                (_picked, _selection) = previous;
+                throw;
+            }
+            SetStatus($"已粘贴 {ids.Length} 个幻灯片对象");
+        }
+        finally { _reviewingClipboard = false; }
     }
 
     private void PasteCanvasText(string text)

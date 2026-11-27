@@ -667,42 +667,43 @@ public partial class ExcelEditor : DocumentPane
         {
             CommitPendingInput();
             if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
-            if (WorksClipboardHost.ReadTable(data) is not { } table)
-            {
-                if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } input)
-                {
-                    if (sheet.Protection is not null) throw new InvalidOperationException("受保护的工作表不能插入图片。");
-                    await PasteImagesAsync(input, grid.Anchor);
-                }
-                else if (data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } text) PasteText(grid, sheet, text);
-                return;
-            }
-
             var destination = grid.Anchor;
-            var preview = ExcelSdk.PreviewPasteTable(session.Snapshot, sheet.Id, destination, table);
-            string summary = $"粘贴到「{sheet.Name}」的 {preview.Range}，共 {table.Rows.Length} 行 × {table.ColumnWidths.Length} 列。";
-            if (preview.OverwrittenCells > 0) summary += $" 将覆盖 {preview.OverwrittenCells} 个已有内容的单元格。";
-            _reviewingClipboard = true;
-            var formatting = await WorksClipboardHost.ConfirmAsync("粘贴正文表格", summary, preview.Notices);
+            if (WorksClipboardHost.ReadTable(data) is { } table)
+                await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteTable(session.Snapshot, sheet.Id, destination, table), session, grid, "粘贴正文表格");
+            else if (WorksClipboardHost.ReadRichHtml(data) is { } rich)
+                await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteRich(session.Snapshot, sheet.Id, destination, rich), session, grid, "粘贴到工作表");
+            else if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } input)
+            {
+                if (sheet.Protection is not null) throw new InvalidOperationException("受保护的工作表不能插入图片。");
+                await PasteImagesAsync(input, destination);
+            }
+            else if (data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } text) PasteText(grid, sheet, text);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
+    }
+
+    private async Task ReviewWorksheetPasteAsync(WorksheetTablePastePreview preview, DocumentSession session, CellGrid grid, string title,
+        bool drop = false)
+    {
+        int rows = preview.Range.Bottom - preview.Range.Top + 1, columns = preview.Range.Right - preview.Range.Left + 1;
+        string summary = $"粘贴到「{preview.Sheet.Name}」的 {preview.Range}，共 {rows} 行 × {columns} 列。";
+        if (preview.OverwrittenCells > 0) summary += $" 将覆盖 {preview.OverwrittenCells} 个已有内容的单元格。";
+        _reviewingClipboard = true;
+        try
+        {
+            var formatting = await WorksClipboardHost.ConfirmAsync(title, summary, preview.Notices);
             if (formatting is not { } choice) return;
-            if (!ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) || ActiveSheet?.Id != preview.SheetId || grid.Anchor != destination)
+            if (!CanEdit || !ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) ||
+                ActiveSheet?.Id != preview.SheetId || !drop && grid.Anchor != preview.Range.Start)
                 throw new InvalidOperationException("粘贴位置已更改。请选择目标单元格后重试。");
             var result = session.Execute(EditCommand.Create(preview.Snapshot, preview.ToEdit(choice, acceptChanges: true), "Desktop"));
             if (result.Changed)
             {
                 grid.Select(preview.Range.Start, preview.Range.End, scroll: false);
-                SetStatus($"已粘贴表格 · {preview.Range}");
+                SetStatus($"已粘贴到工作表 · {preview.Range}");
             }
         }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            SetStatus(error.Message);
-            Report?.Invoke(error.Message);
-        }
-        finally
-        {
-            _reviewingClipboard = false;
-        }
+        finally { _reviewingClipboard = false; }
     }
 
     private void PasteText(CellGrid grid, Worksheet sheet, string text)
