@@ -32,6 +32,7 @@ public class CellGrid : Control
     private WorksheetRowVisibility _rows = WorksheetRowVisibility.All;
     private WorksheetColumnVisibility _columns = WorksheetColumnVisibility.All;
     private WorksheetGridLayout? _layout;
+    private double[]? _columnStops;
     private int _visibleRowCount = CellAddress.RowCount;
     private int _visibleColumnCount = CellAddress.ColumnCount;
     private CellGridAutomationPeer? _automation;
@@ -77,7 +78,7 @@ public class CellGrid : Control
     internal int FrozenRows => Math.Min(_rows.CountBefore(Math.Min(_sheet?.FrozenPane.Rows ?? 0, RowLimit)),
         Math.Max(0, RowsThatFit(0, DataHeight, includePartial: false) - 1));
     internal int FrozenColumns => Math.Min(_columns.CountBefore(Math.Min(_sheet?.FrozenPane.Columns ?? 0, ColumnLimit)),
-        Math.Max(0, VisibleColumns - 1));
+        Math.Max(0, (_columnStops is null ? UniformVisibleColumns : ColumnsThatFit(0, DataWidth, false)) - 1));
     internal double ColumnWidth => WorksheetGridLayout.ColumnWidth * _zoom;
     internal double HeaderHeight => 28 * _zoom;
     internal double RowHeaderWidth => 53 * _zoom;
@@ -95,7 +96,7 @@ public class CellGrid : Control
     internal Rect ProjectSheetBounds(LogicalBounds bounds)
     {
         double left = bounds.X * _zoom, top = bounds.Y * _zoom;
-        if (left >= FrozenColumns * ColumnWidth) left -= (_firstColumn - FrozenColumns) * ColumnWidth;
+        if (left >= FrozenColumnsWidth) left -= ColumnPosition(_firstColumn) - FrozenColumnsWidth;
         if (top >= RowPosition(FrozenRows)) top -= RowPosition(_firstRow) - RowPosition(FrozenRows);
         return bounds.Width > 0 && bounds.Height > 0
             ? new Rect(RowHeaderWidth + left, HeaderHeight + top, bounds.Width * _zoom, bounds.Height * _zoom) : Rect.Empty;
@@ -163,7 +164,7 @@ public class CellGrid : Control
     }
 
     internal void SetSheet(Worksheet? sheet, WorkbookCalculation? calculation, bool readOnly,
-        int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount)
+        int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount, IReadOnlyList<double>? columnWidths = null)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
         bool changedPanes = _sheet?.FrozenPane != sheet?.FrozenPane;
@@ -183,6 +184,13 @@ public class CellGrid : Control
         else _layout = new WorksheetGridLayout(sheet, _rows, _columns);
         _visibleRowCount = _rows.CountBefore(RowLimit);
         _visibleColumnCount = _columns.CountBefore(ColumnLimit);
+        _columnStops = null;
+        if (columnWidths is not null)
+        {
+            _columnStops = new double[_visibleColumnCount + 1];
+            for (int rank = 0; rank < _visibleColumnCount; rank++)
+                _columnStops[rank + 1] = _columnStops[rank] + columnWidths[ColumnForRank(rank)] / WorksheetGridLayout.PointsPerPixel;
+        }
         _firstRow = _rows.CountBefore(firstPhysicalRow);
         _firstColumn = _columns.CountBefore(firstPhysicalColumn);
         _anchor = MergeAnchor(Clamp(NearestVisibleRow(_anchor.Row), NearestVisibleColumn(_anchor.Column)));
@@ -460,8 +468,11 @@ public class CellGrid : Control
         int rank = _rows.CountBefore(address.Row);
         int slot = AxisSlot(rank, FrozenRows, _firstRow);
         double height = RowPosition(rank + 1) - RowPosition(rank);
-        return new(RowHeaderWidth + AxisSlot(_columns.CountBefore(address.Column), FrozenColumns, _firstColumn) * ColumnWidth,
-            slot < 0 ? HeaderHeight - height : RowTopAtSlot(slot), ColumnWidth, height);
+        int column = _columns.CountBefore(address.Column);
+        double x = ColumnPosition(column);
+        if (column >= FrozenColumns) x += FrozenColumnsWidth - ColumnPosition(_firstColumn);
+        return new(RowHeaderWidth + x, slot < 0 ? HeaderHeight - height : RowTopAtSlot(slot),
+            ColumnPosition(column + 1) - ColumnPosition(column), height);
     }
 
     internal double RowTopAtSlot(int slot)
@@ -484,6 +495,28 @@ public class CellGrid : Control
     internal int VisibleRowsIncludingPartial => Math.Min(RemainingRows,
         FrozenRows + RowsThatFit(_firstRow, Math.Max(0, DataHeight - FrozenRowsHeight), includePartial: true));
 
+    internal double ColumnLeftAtSlot(int slot)
+    {
+        int rank = AxisAtSlot(slot, FrozenColumns, _firstColumn);
+        return RowHeaderWidth + (slot < FrozenColumns ? ColumnPosition(rank) :
+            FrozenColumnsWidth + ColumnPosition(rank) - ColumnPosition(_firstColumn));
+    }
+
+    internal double ColumnWidthAtSlot(int slot)
+    {
+        int rank = AxisAtSlot(slot, FrozenColumns, _firstColumn);
+        return ColumnPosition(rank + 1) - ColumnPosition(rank);
+    }
+
+    internal double ColumnsWidth(int start, int count) => count == 0 ? 0 :
+        ColumnLeftAtSlot(start + count - 1) + ColumnWidthAtSlot(start + count - 1) - ColumnLeftAtSlot(start);
+
+    internal double FrozenColumnsWidth => ColumnPosition(FrozenColumns);
+
+    internal int VisibleColumnsIncludingPartial => _columnStops is null
+        ? Math.Max(0, Math.Min(RemainingColumns, (int)Math.Ceiling(DataWidth / ColumnWidth)))
+        : FrozenColumns + ColumnsThatFit(_firstColumn, Math.Max(0, DataWidth - FrozenColumnsWidth), true);
+
     internal CellAddress MergeAnchor(CellAddress address) => _sheet?.MergeAt(address)?.Anchor ?? address;
 
     internal Rect VisibleBounds(CellRange range, int rows, int columns)
@@ -491,8 +524,8 @@ public class CellGrid : Control
         var vertical = VisibleSpan(_rows.CountBefore(range.Top), _rows.CountBefore(range.Bottom + 1) - 1, FrozenRows, _firstRow, rows);
         var horizontal = VisibleSpan(_columns.CountBefore(range.Left), _columns.CountBefore(range.Right + 1) - 1, FrozenColumns, _firstColumn, columns);
         return vertical.Count == 0 || horizontal.Count == 0 ? Rect.Empty
-            : new Rect(RowHeaderWidth + horizontal.Start * ColumnWidth, RowTopAtSlot(vertical.Start),
-                horizontal.Count * ColumnWidth, RowsHeight(vertical.Start, vertical.Count));
+            : new Rect(ColumnLeftAtSlot(horizontal.Start), RowTopAtSlot(vertical.Start),
+                ColumnsWidth(horizontal.Start, horizontal.Count), RowsHeight(vertical.Start, vertical.Count));
     }
 
     private static (int Start, int Count) VisibleSpan(int low, int high, int frozen, int first, int visible)
@@ -542,18 +575,42 @@ public class CellGrid : Control
         double band = RowPosition(frozen);
         int rank = Math.Clamp(VisibleRankAt(offset < band ? offset : RowPosition(_firstRow) + offset - band),
             0, Math.Max(0, _visibleRowCount - 1));
-        int column = Math.Clamp((int)Math.Floor((point.X - RowHeaderWidth) / ColumnWidth), 0, Math.Max(0, VisibleColumns - 1));
-        return Clamp(RowForRank(rank), ColumnAtSlot(column));
+        double horizontal = Math.Max(0, point.X - RowHeaderWidth);
+        int column = _columnStops is null
+            ? ColumnAtSlot(Math.Clamp((int)Math.Floor(horizontal / ColumnWidth), 0, Math.Max(0, VisibleColumns - 1)))
+            : ColumnForRank(ColumnRankAt(horizontal < FrozenColumnsWidth ? horizontal :
+                ColumnPosition(_firstColumn) + horizontal - FrozenColumnsWidth));
+        return Clamp(RowForRank(rank), column);
     }
 
     private bool Contains(CellAddress address) => address.IsValid && address.Row < RowLimit && address.Column < ColumnLimit;
     private CellAddress Clamp(int row, int column) => new(Math.Clamp(row, 0, RowLimit - 1), Math.Clamp(column, 0, ColumnLimit - 1));
     private double DataHeight => Math.Max(0, (_surface?.ActualHeight ?? 0) - HeaderHeight);
+    private double DataWidth => Math.Max(0, (_surface?.ActualWidth ?? 0) - RowHeaderWidth);
     private int VisibleRows => FrozenRows + Math.Max(1, RowsThatFit(_firstRow, Math.Max(0, DataHeight - FrozenRowsHeight), includePartial: false));
-    private int VisibleColumns => _visibleColumnCount == 0 ? 0 :
-        Math.Clamp((int)(((_surface?.ActualWidth ?? 0) - RowHeaderWidth) / ColumnWidth), 1, _visibleColumnCount);
+    private int UniformVisibleColumns => _visibleColumnCount == 0 ? 0 : Math.Clamp((int)(DataWidth / ColumnWidth), 1, _visibleColumnCount);
+    private int VisibleColumns => _columnStops is null || _visibleColumnCount == 0 ? UniformVisibleColumns :
+        FrozenColumns + Math.Max(1, ColumnsThatFit(_firstColumn, Math.Max(0, DataWidth - FrozenColumnsWidth), false));
     private int ScrollableRows => VisibleRows - FrozenRows;
     private int ScrollableColumns => VisibleColumns - FrozenColumns;
+
+    private double ColumnPosition(int rank) => _columnStops is { } stops
+        ? stops[Math.Clamp(rank, 0, stops.Length - 1)] * _zoom : rank * ColumnWidth;
+
+    private int ColumnRankAt(double offset)
+    {
+        int index = Array.BinarySearch(_columnStops!, offset / _zoom);
+        return index < 0 ? ~index - 1 : index;
+    }
+
+    private int ColumnsThatFit(int first, double available, bool includePartial)
+    {
+        if (first >= _visibleColumnCount || available <= 0) return 0;
+        double end = ColumnPosition(first) + available;
+        int last = ColumnRankAt(end);
+        if (includePartial && ColumnPosition(last) < end - 1e-7) last++;
+        return Math.Clamp(last - first, 0, _visibleColumnCount - first);
+    }
 
     private double RowPosition(int rank) => (_layout?.VisibleRowPosition(rank) ?? rank * 28) * _zoom;
     private int VisibleRankAt(double offset) => _layout?.VisibleRowAt(offset / _zoom) ?? (int)(offset / (28 * _zoom));
@@ -582,8 +639,16 @@ public class CellGrid : Control
                 row = Math.Min(row, target);
             }
         }
-        MoveViewport(row,
-            ScrollTo(_columns.CountBefore(address.Column), FrozenColumns, _firstColumn, ScrollableColumns));
+        int columnRank = _columns.CountBefore(address.Column);
+        int column = ScrollTo(columnRank, FrozenColumns, _firstColumn, ScrollableColumns);
+        if (_columnStops is not null && columnRank >= FrozenColumns)
+        {
+            double start = ColumnPosition(columnRank + 1) - Math.Max(0, DataWidth - FrozenColumnsWidth);
+            int fit = ColumnRankAt(start);
+            if (ColumnPosition(fit) < start - 1e-7) fit++;
+            column = columnRank < _firstColumn ? columnRank : Math.Max(_firstColumn, Math.Min(fit, columnRank));
+        }
+        MoveViewport(row, column);
     }
 
     private static int ScrollTo(int target, int frozen, int first, int count)
@@ -606,7 +671,15 @@ public class CellGrid : Control
         if (RowPosition(lastStart) < firstAtBottom - 1e-7) lastStart++;
         int maximumRow = Math.Max(FrozenRows, Math.Min(_visibleRowCount - 1, lastStart));
         _firstRow = Math.Clamp(_firstRow, FrozenRows, maximumRow);
-        _firstColumn = Math.Clamp(_firstColumn, FrozenColumns, _visibleColumnCount - ScrollableColumns);
+        int maximumColumn = _visibleColumnCount - ScrollableColumns;
+        if (_columnStops is not null)
+        {
+            double lastOffset = Math.Max(0, ColumnPosition(_visibleColumnCount) - (DataWidth - FrozenColumnsWidth));
+            int lastColumn = ColumnRankAt(lastOffset);
+            if (ColumnPosition(lastColumn) < lastOffset - 1e-7) lastColumn++;
+            maximumColumn = Math.Max(FrozenColumns, Math.Min(_visibleColumnCount - 1, lastColumn));
+        }
+        _firstColumn = Math.Clamp(_firstColumn, FrozenColumns, maximumColumn);
         _syncing = true;
         try
         {
@@ -621,7 +694,7 @@ public class CellGrid : Control
             }
             if (_horizontal is not null)
             {
-                _horizontal.Maximum = _visibleColumnCount - ScrollableColumns;
+                _horizontal.Maximum = maximumColumn;
                 _horizontal.Minimum = FrozenColumns;
                 _horizontal.ViewportSize = ScrollableColumns;
                 _horizontal.SmallChange = 1;
@@ -729,9 +802,9 @@ public sealed class CellSurface : FrameworkElement
         context.PushClip(new RectangleGeometry(area));
         var range = grid.Selection;
         double gutter = grid.RowHeaderWidth, heading = grid.HeaderHeight;
-        double columnWidth = grid.ColumnWidth, zoom = grid.Zoom;
+        double zoom = grid.Zoom;
         int rows = Math.Max(0, grid.VisibleRowsIncludingPartial);
-        int columns = Math.Max(0, Math.Min(grid.RemainingColumns, (int)Math.Ceiling((ActualWidth - gutter) / columnWidth)));
+        int columns = grid.VisibleColumnsIncludingPartial;
         context.DrawRectangle(Header, null, new Rect(0, 0, ActualWidth, heading));
         context.DrawRectangle(Header, null, new Rect(0, 0, gutter, ActualHeight));
         var line = new Pen(Line, 1);
@@ -750,7 +823,7 @@ public sealed class CellSurface : FrameworkElement
         for (int col = 0; col < columns; col++)
         {
             int column = columnLabels[col] = grid.ColumnAtSlot(col);
-            var label = new Rect(gutter + col * columnWidth, 0, columnWidth, heading);
+            var label = new Rect(grid.ColumnLeftAtSlot(col), 0, grid.ColumnWidthAtSlot(col), heading);
             if (column >= range.Left && column <= range.Right)
                 context.DrawRectangle(SelectionFill, null, label);
             DrawText(context, CellAddress.ColumnLabel(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
@@ -770,7 +843,7 @@ public sealed class CellSurface : FrameworkElement
             {
                 var address = new CellAddress(row, columnLabels[c]);
                 if (IsMerged(address)) continue;
-                var rect = new Rect(gutter + c * columnWidth, y, columnWidth, rowHeight);
+                var rect = new Rect(grid.ColumnLeftAtSlot(c), y, grid.ColumnWidthAtSlot(c), rowHeight);
                 var cell = sheet.Cells.GetValueOrDefault(address);
                 var appearance = calc.GetCellAppearance(sheet.Id, address);
                 var style = appearance.Style;
@@ -791,7 +864,7 @@ public sealed class CellSurface : FrameworkElement
         }
         for (int column = 0; column <= columns; column++)
         {
-            double x = Math.Round(gutter + column * columnWidth) + 0.5;
+            double x = Math.Round(grid.ColumnLeftAtSlot(column)) + 0.5;
             context.DrawLine(headerLine, new Point(x, 0), new Point(x, heading));
             context.DrawLine(line, new Point(x, heading), new Point(x, ActualHeight));
         }
@@ -841,8 +914,8 @@ public sealed class CellSurface : FrameworkElement
         var selectedColumns = SelectionSlots(columnLabels, grid.FrozenColumns, range.Left, range.Right).ToArray();
         foreach (var (top, rowCount) in selectedRows)
         foreach (var (left, columnCount) in selectedColumns)
-            context.DrawRectangle(null, ink, new Rect(gutter + left * columnWidth + .5, grid.RowTopAtSlot(top) + .5,
-                columnCount * columnWidth - 1, Math.Max(0, grid.RowsHeight(top, rowCount) - 1)));
+            context.DrawRectangle(null, ink, new Rect(grid.ColumnLeftAtSlot(left) + .5, grid.RowTopAtSlot(top) + .5,
+                Math.Max(0, grid.ColumnsWidth(left, columnCount) - 1), Math.Max(0, grid.RowsHeight(top, rowCount) - 1)));
         context.Pop();
         var divider = new Pen(PaneDivider, 1.5);
         if (grid.FrozenRows > 0)
@@ -852,7 +925,7 @@ public sealed class CellSurface : FrameworkElement
         }
         if (grid.FrozenColumns > 0)
         {
-            double x = gutter + grid.FrozenColumns * columnWidth;
+            double x = gutter + grid.FrozenColumnsWidth;
             context.DrawLine(divider, new Point(x, 0), new Point(x, ActualHeight));
         }
         context.Pop();

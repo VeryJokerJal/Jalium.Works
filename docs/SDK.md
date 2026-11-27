@@ -379,9 +379,17 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 `SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持簇状柱形和条形、折线、面积、饼和环。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。
 
+## Word 表格
+
+`WordSdk.GetTable` 读取指定修订的表格。用 `MergeTableCells` 合并矩形选区，`SplitTableCell` 取消合并。合并会按行把有内容的单元格追加到左上角，保留段落标识。拆分后内容仍位于左上角。`SetTableCellText` 也接受合并区域内的地址，编辑会定位到拥有正文的首格。
+
+行列可通过 `InsertTableRow`、`DeleteTableRow`、`InsertTableColumn` 和 `DeleteTableColumn` 增删。插入合并区域内部会扩展该区域。首行或首列删除后，只要合并格仍有位置，内容与标识就会随它移到新的首格。`SetTableColumnWidth` 以磅设置列宽。以上编辑支持指定预期修订和撤销。Windows 默认表格窗格通过可替换的 JALXAML 模板提供相同操作。
+
+DOCX 使用 `gridSpan` 和 `vMerge` 保存矩形区域。JWORK 保留结构与标识。固定版式输出将同一合并格的文字顺序续排，PDF 和 PNG 省去合并区域内部的横线。带标签 PDF 使用一个单元格元素记录行列跨度。 [WordprocessingML 纵向合并](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.verticalmerge?view=openxml-3.0.1) · [合并、分页及 DOCX 回归用例](../tests/Jalium.Works.Tests/WordTableMergeTests.cs)
+
 ## 跨应用粘贴
 
-`WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。横向合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。
+`WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。矩形合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。
 
 `ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图仍待支持。
 
@@ -395,7 +403,7 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 三个产品 SDK 均通过 `PreviewPasteRich` 绑定目标修订和粘贴位置。Word 和 PowerPoint 通过 `PasteRich` 提交。Excel 用 `PasteTable` 提交到可见区域。发现转换或覆盖时先检查 `Notices` 和目标范围，再以 `acceptChanges: true` 提交。两种格式选项都保留可编辑结构，整次粘贴可一次撤销。
 
-- Word 支持替换 UTF-16 正文范围，保留安全超链接、横向合并和行内图片。表格中被纵向合并覆盖的位置保留为空单元格。
+- Word 支持替换 UTF-16 正文范围，保留 HTTP、HTTPS 和邮件链接，支持横纵合并与行内图片。
 - Excel 将表格外段落放入区域首列，保留矩形合并，图片锚定于可见单元格。带前导零和以 `=` 开头的内容均按原文字保留。
 - PowerPoint 按顺序创建富文本、表格及图片对象，保留矩形合并。单元格内的图片放在表格之后，链接保留显示文字。
 

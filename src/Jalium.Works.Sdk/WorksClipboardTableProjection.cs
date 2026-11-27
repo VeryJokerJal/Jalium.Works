@@ -35,7 +35,10 @@ public static partial class WorksClipboard
         if (special) notices.Add(new("TABLE-TEXT-OBJECTS", "公式、内容控件、域和链接保留文字。书签、链接目标及自动编号会被省略。"));
         if (floating) notices.Add(new("TABLE-FLOATING-PICTURES", "浮动图片会保留图像、裁剪和旋转，位置会锚定到目标单元格。"));
         if (colors) notices.Add(new("TABLE-COLOR", "带透明度或非 RGB 的文字颜色和填充使用目标应用颜色。"));
-        var result = new WorksTableClipboard(table.ColumnWidths, rows.MoveToImmutable(), assets.ToImmutable(), notices.ToImmutable());
+        var result = new WorksTableClipboard(table.ColumnWidths, rows.MoveToImmutable(), assets.ToImmutable(), notices.ToImmutable())
+        {
+            VerticalMerges = table.VerticalMerges
+        };
         WorksClipboard.Validate(result);
         return result;
 

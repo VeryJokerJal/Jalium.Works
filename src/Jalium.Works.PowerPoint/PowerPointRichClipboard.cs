@@ -175,16 +175,19 @@ public sealed class SlideRichPastePreview
         var table = SlideTable.Create(source.Rows.Length, source.ColumnWidths.Length, width, source.Rows.Length * 36);
         var rows = table.Rows.ToBuilder();
         var merges = ImmutableArray.CreateBuilder<SlideTableRange>();
+        var grid = new TextTableGrid(source);
         double totalWidths = source.ColumnWidths.Sum();
         var widths = preserve ? source.ColumnWidths.Select(points => width * (points / totalWidths)).ToImmutableArray() : table.ColumnWidths;
         for (int row = 0; row < source.Rows.Length; row++)
         {
             var current = source.Rows[row];
             var target = rows[row].Cells.ToBuilder();
-            int column = 0;
             double high = 36;
-            foreach (var cell in current.Cells)
+            foreach (var slot in grid.Row(row))
             {
+                if (!slot.IsOwner) continue;
+                var cell = slot.Cell;
+                int column = slot.Range.Left;
                 string text = string.Join('\n', cell.Paragraphs.Select(paragraph => paragraph.Text));
                 var paragraph = cell.Paragraphs.FirstOrDefault(item => item.Text.Length > 0);
                 var format = paragraph?.Runs.FirstOrDefault(run => run.Text.Length > 0)?.Format;
@@ -197,13 +200,12 @@ public sealed class SlideRichPastePreview
                     Italic = preserve && format?.Italic == true, PointSize = font, Font = preserve ? format?.Font : null,
                     Alignment = preserve ? paragraph?.Alignment ?? ParagraphAlignment.Left : ParagraphAlignment.Left
                 };
-                int down = rich.RowSpans.GetValueOrDefault(cell.Id, 1);
-                if (down > 1 || cell.ColumnSpan > 1) merges.Add(new(row, column, row + down - 1, column + cell.ColumnSpan - 1));
+                int down = slot.Range.Bottom - row + 1;
+                if (slot.Range.Count > 1) merges.Add(new(row, column, slot.Range.Bottom, slot.Range.Right));
                 double available = widths.Skip(column).Take(cell.ColumnSpan).Sum();
                 double letters = Math.Max(1, (available - 14) / (font * .78));
                 int lines = text.Split('\n').Sum(item => Math.Max(1, (int)Math.Ceiling(item.Length / letters)));
                 high = Math.Max(high, Math.Min(164, (lines * font * 1.35 + 12) / down));
-                column += cell.ColumnSpan;
             }
             rows[row] = new(high, target.MoveToImmutable());
         }

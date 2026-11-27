@@ -1926,16 +1926,35 @@
               </ScrollViewer>
             </StackPanel>
             <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,1"
-                    Padding="8,3" Visibility="{Binding GridVisibility}">
-              <DockPanel>
-                <sdk:WorkButton DockPanel.Dock="Right" Height="29" Content="复制表格" Command="{Binding CopyCommand}"
-                                AccessibleName="复制正文表格" />
-                <StackPanel Orientation="Horizontal">
-                  <sdk:WorkButton Height="29" Content="+ 插入行" Command="{Binding AddCommand}" />
-                  <sdk:WorkButton Height="29" Content="删除行" Command="{Binding RemoveRowCommand}" />
-                  <sdk:WorkButton Height="29" Content="删除表格" Command="{Binding RemoveTableCommand}" />
+                    Padding="10,5" Visibility="{Binding GridVisibility}">
+              <StackPanel>
+                <DockPanel>
+                  <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="复制表格" Command="{Binding CopyCommand}"
+                                  AccessibleName="复制正文表格" />
+                  <StackPanel Orientation="Horizontal">
+                    <sdk:WorkButton Height="30" Content="合并单元格" Command="{Binding MergeCommand}"
+                                    ToolTip="合并选区，并按行保留各单元格的内容" />
+                    <sdk:WorkButton Height="30" Content="取消合并" Command="{Binding SplitCommand}" />
+                  </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,4,0,0">
+                  <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="删除表格" Command="{Binding RemoveTableCommand}" />
+                  <WrapPanel>
+                    <sdk:WorkButton Height="30" Content="插入行" Command="{Binding AddRowCommand}" />
+                    <sdk:WorkButton Height="30" Content="删除行" Command="{Binding RemoveRowCommand}" />
+                    <sdk:WorkButton Height="30" Content="插入列" Command="{Binding AddColumnCommand}" />
+                    <sdk:WorkButton Height="30" Content="删除列" Command="{Binding RemoveColumnCommand}" />
+                  </WrapPanel>
+                </DockPanel>
+                <StackPanel Orientation="Horizontal" Margin="4,6,0,2">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="列宽（磅）" VerticalAlignment="Center" Margin="0,0,8,0" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="30" Width="76" MaxLength="12" IsReadOnly="{Binding ReadOnly}"
+                           Text="{Binding WidthPoints, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="当前列的宽度，单位为磅" />
+                  <sdk:WorkButton Height="30" Margin="5,0,0,0" Content="应用" Command="{Binding ApplyWidthCommand}"
+                                  AccessibleName="应用当前列的宽度" />
                 </StackPanel>
-              </DockPanel>
+              </StackPanel>
             </Border>
             <sdk:CellGrid Grid.Row="2" x:Name="PART_TableGrid" Visibility="{Binding GridVisibility}" Focusable="True"
                              IsTabStop="True" automation:AutomationProperties.Name="正文表格的单元格" />

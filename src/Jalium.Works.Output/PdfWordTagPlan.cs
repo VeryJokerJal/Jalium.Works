@@ -88,14 +88,17 @@ internal sealed class PdfWordTagPlan
             if (table.Rows.IsEmpty || !table.Rows[0].Header || table.Rows.SkipWhile(row => row.Header).Any(row => row.Header))
                 throw new NotSupportedException("带标签表格须在起始位置标记一行或多行表头。");
             var node = plan.Document.Add("/Table");
-            foreach (var row in table.Rows)
+            var grid = new TextTableGrid(table);
+            for (int row = 0; row < table.Rows.Length; row++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 var rowNode = node.Add("/TR");
-                foreach (var cell in row.Cells)
+                foreach (var slot in grid.Row(row))
                 {
-                    var cellNode = rowNode.Add(row.Header ? "/TH" : "/TD", columnSpan: cell.ColumnSpan);
-                    foreach (var paragraph in cell.Paragraphs)
+                    if (!slot.IsOwner) continue;
+                    var cellNode = rowNode.Add(table.Rows[row].Header ? "/TH" : "/TD", columnSpan: slot.Cell.ColumnSpan,
+                        rowSpan: slot.Range.Bottom - row + 1);
+                    foreach (var paragraph in slot.Cell.Paragraphs)
                     {
                         if (paragraph.Numbering is not null || Heading(paragraph) is not null)
                             throw new NotSupportedException("当前带标签表格的单元格支持段落和带描述图片。");
@@ -150,19 +153,20 @@ internal sealed class PdfWordTagPlan
     internal bool HasContent => _fragmentCount != 0;
 }
 
-internal sealed class PdfTagNode(string role, string? alternateText = null, string? listNumbering = null, int columnSpan = 1)
+internal sealed class PdfTagNode(string role, string? alternateText = null, string? listNumbering = null, int columnSpan = 1, int rowSpan = 1)
 {
     internal string Role { get; } = role;
     internal string? AlternateText { get; } = alternateText;
     internal string? ListNumbering { get; } = listNumbering;
     internal int ColumnSpan { get; } = columnSpan;
+    internal int RowSpan { get; } = rowSpan;
     internal int FragmentCount { get; set; }
     internal List<PdfTagNode> Children { get; } = [];
     internal bool HasContent => FragmentCount != 0 || Role is "/Table" or "/TR" or "/TH" or "/TD" or "/LBody" || Children.Any(child => child.HasContent);
 
-    internal PdfTagNode Add(string childRole, string? alternateText = null, string? listNumbering = null, int columnSpan = 1)
+    internal PdfTagNode Add(string childRole, string? alternateText = null, string? listNumbering = null, int columnSpan = 1, int rowSpan = 1)
     {
-        var child = new PdfTagNode(childRole, alternateText, listNumbering, columnSpan);
+        var child = new PdfTagNode(childRole, alternateText, listNumbering, columnSpan, rowSpan);
         Children.Add(child);
         return child;
     }

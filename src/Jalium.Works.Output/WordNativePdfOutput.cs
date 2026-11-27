@@ -114,13 +114,27 @@ public static partial class DocumentOutput
             new(FixedPathVerb.Close, new(x, y))
         ];
 
+        private static FixedPathSegment[] WordTableBorderPath(float x, float y, float width, float height, bool top, bool bottom)
+        {
+            if (top && bottom) return WordTableCellPath(x, y, width, height);
+            float right = x + width, low = y + height;
+            if (top || bottom)
+            {
+                float edge = top ? y : low, open = top ? low : y;
+                return [new(FixedPathVerb.Move, new(x, open)), new(FixedPathVerb.Line, new(x, edge)),
+                    new(FixedPathVerb.Line, new(right, edge)), new(FixedPathVerb.Line, new(right, open))];
+            }
+            return [new(FixedPathVerb.Move, new(x, y)), new(FixedPathVerb.Line, new(x, low)),
+                new(FixedPathVerb.Move, new(right, y)), new(FixedPathVerb.Line, new(right, low))];
+        }
+
         private interface IWordPageOutput
         {
             int? LastPage => null;
             bool Failed { get; }
             bool TryReserveText(string text);
             void BeginPage(int number, double width, double height, uint background);
-            void DrawTableCell(float x, float y, float width, float height, uint fill);
+            void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom);
             void DrawFloatingPictures(FloatingWordPage floating);
             void DrawLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment,
                 float clipLeft, float clipTop, float clipWidth, float clipBottom);
@@ -181,7 +195,7 @@ public static partial class DocumentOutput
                 }
             }
 
-            public void DrawTableCell(float x, float y, float width, float height, uint fill)
+            public void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
             {
                 if (Failed || width <= 0 || height <= 0) return;
                 if (++_tableCells > MaximumTableCellFragments)
@@ -190,7 +204,8 @@ public static partial class DocumentOutput
                     return;
                 }
                 Page.FillRectangle(new(x, y, width, height), FixedPageColor.Pdf(fill));
-                Page.Stroke(NativePdfPath.FromSegments(WordTableCellPath(x, y, width, height)), FixedPageColor.Pdf(WordTableBorder), WordTableBorderWidth);
+                Page.Stroke(NativePdfPath.FromSegments(WordTableBorderPath(x, y, width, height, top, bottom)),
+                    FixedPageColor.Pdf(WordTableBorder), WordTableBorderWidth);
             }
 
             public void DrawLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment,

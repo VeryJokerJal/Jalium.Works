@@ -76,7 +76,10 @@ public sealed class WordRichPastePreview
                     table.Table.ColumnWidths.Select(value => Math.Max(1, value * scale)).ToImmutableArray(),
                     table.Table.Rows.Select(row => new TextTableRow(Guid.NewGuid(), row.Cells.Select(cell =>
                         new TextTableCell(Guid.NewGuid(), cell.Paragraphs.Select(para => Remint(para, inTable: true)).ToImmutableArray(),
-                            cell.ColumnSpan, retain ? cell.Fill : null)).ToImmutableArray(), row.Header)).ToImmutableArray()));
+                            cell.ColumnSpan, retain ? cell.Fill : null)).ToImmutableArray(), row.Header)).ToImmutableArray())
+                {
+                    VerticalMerges = table.Table.VerticalMerges
+                });
                 endsWithTable = true;
             }
             firstBlock = false;
@@ -201,8 +204,6 @@ public static partial class WordSdk
             (leading.Paragraph.Role != ParagraphRole.Body || leading.Paragraph.ExplicitAlignment) &&
             (before.Role != leading.Paragraph.Role || before.Alignment != leading.Paragraph.Alignment))
             notices.Add(new("WORD-HTML-PARAGRAPH", "与现有文字共用的段落会沿用该段的标题级别和对齐方式。"));
-        if (source.Blocks.OfType<WorksRichTable>().Any(table => !table.RowSpans.IsEmpty))
-            notices.Add(new("WORD-HTML-ROWSPAN", "Word 正文表格会保留横向合并，纵向覆盖位置保留为空单元格。"));
         if (document.Paragraphs.Skip(first).Take(last - first + 1).Any(item => !item.Fields.IsEmpty))
             notices.Add(new("WORD-HTML-FIELDS", "与选区边界交叠的正文域会保留显示文字。"));
         return new(snapshot, start, end, first, last, source, notices.ToImmutable());

@@ -64,7 +64,7 @@ public sealed class RichClipboardTests
         Assert.Throws<ArgumentException>(() => WordSdk.PreviewPasteRich(word, new(paragraph.Id, 2), new(paragraph.Id, 4), source));
         var preview = WordSdk.PreviewPasteRich(word, new(paragraph.Id, 3), new(paragraph.Id, 4), source);
         Assert.True(preview.ReplacesSelection);
-        Assert.Contains(preview.Notices, item => item.Code == "WORD-HTML-ROWSPAN");
+        Assert.DoesNotContain(preview.Notices, item => item.Code == "WORD-HTML-ROWSPAN");
         Assert.Throws<InvalidOperationException>(() => WordSdk.PasteRich(word, preview, WorksPasteFormatting.KeepSource));
         Assert.True(WordSdk.PasteRich(word, preview, WorksPasteFormatting.KeepSource, acceptChanges: true).Changed);
         Assert.Equal("REVISION_CONFLICT", Assert.Throws<WorksSdkException>(() =>
@@ -82,8 +82,9 @@ public sealed class RichClipboardTests
         var table = Assert.Single(reopened.Tables);
         Assert.Equal(reopened.Paragraphs[0].Id, table.AfterParagraphId);
         Assert.Equal(2, table.Rows[0].Cells[0].ColumnSpan);
+        Assert.Equal(new CellRange(new(0, 0), new(1, 1)), Assert.Single(table.VerticalMerges));
         Assert.Equal("#DFEEE4", table.Rows[0].Cells[0].Fill);
-        Assert.Equal("=1+2", table.Rows[1].Cells[2].Paragraphs[0].Text);
+        Assert.Equal("=1+2", table.Rows[1].Cells[1].Paragraphs[0].Text);
         AssertPictures(source, reopened.Assets);
         Assert.Equal(2, reopened.Paragraphs[1].Runs.Count(run => run.Picture is not null));
         Assert.True(word.Undo());

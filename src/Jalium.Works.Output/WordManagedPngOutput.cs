@@ -89,12 +89,18 @@ public static partial class DocumentOutput
                 _paper = RasterClip.Rectangle(0, 0, width, height, _device);
             }
 
-            public void DrawTableCell(float x, float y, float width, float height, uint fill)
+            public void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
             {
                 if (Failed || Receipt is null || width <= 0 || height <= 0) return;
-                var path = WordTableCellPath(x, y, width, height);
+                bool closed = top && bottom;
+                float start = top ? y : AlignEdge(y);
+                float end = bottom ? y + height : AlignEdge(y + height);
+                var path = WordTableCellPath(x, start, width, end - start);
                 uint color = fill >> 24 == 0 ? 0 : fill;
-                long work = PngPageWriter.EstimateManagedPathTileWork(path, _device, color, TableBorder, _paper);
+                var border = closed ? path : WordTableBorderPath(x, start, width, end - start, top, bottom);
+                long work = closed ? PngPageWriter.EstimateManagedPathTileWork(path, _device, color, TableBorder, _paper) :
+                    PngPageWriter.EstimateManagedPathTileWork(path, _device, color, null, _paper) +
+                    PngPageWriter.EstimateManagedPathTileWork(border, _device, null, TableBorder, _paper);
                 if (work == 0) return;
                 if (!ReserveWork(work))
                 {
@@ -102,7 +108,11 @@ public static partial class DocumentOutput
                     return;
                 }
                 var paper = new LogicalBounds(0, 0, _pageWidth, _pageHeight);
-                _lines.Add(new(paper, [new(path, Matrix3x2.Identity, color, null, Stroke: TableBorder)]));
+                _lines.Add(new(paper, closed ? [new(path, Matrix3x2.Identity, color, null, Stroke: TableBorder)] :
+                    [new(path, Matrix3x2.Identity, color, null), new(border, Matrix3x2.Identity, 0, null, Stroke: TableBorder)]));
+
+                // Align adjoining fills to the same device row so fractional antialiasing cannot expose the paper between them.
+                float AlignEdge(float edge) => (MathF.Round(edge * _device.M22 + _device.M32) - _device.M32) / _device.M22;
             }
 
             public void DrawFloatingPictures(FloatingWordPage floating)

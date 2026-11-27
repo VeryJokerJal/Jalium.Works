@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.Works.Engine;
@@ -32,6 +33,7 @@ public sealed class WordTables : Control
             _grid.CellEdited -= CellEdited;
             _grid.ClearRequested -= ClearCell;
             _grid.CopyRequested -= CopyTableRequested;
+            _grid.Selected -= SelectionChanged;
         }
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_TableSurface") is FrameworkElement surface)
@@ -42,8 +44,10 @@ public sealed class WordTables : Control
             _grid.CellEdited += CellEdited;
             _grid.ClearRequested += ClearCell;
             _grid.CopyRequested += CopyTableRequested;
+            _grid.Selected += SelectionChanged;
             _grid.Zoom = .87;
             RefreshGrid(reset: true);
+            UpdateToolbar();
         }
     }
 
@@ -110,21 +114,22 @@ public sealed class WordTables : Control
             return;
         }
         var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
-        for (int row = 0; row < table.Rows.Length; row++)
+        var merges = ImmutableArray.CreateBuilder<WorksheetMerge>();
+        foreach (var slot in new TextTableGrid(table).Owners())
         {
-            var target = table.Rows[row];
-            int column = 0;
-            foreach (var cell in target.Cells)
-            {
-                string input = CellText(cell);
-                for (int span = 0; span < cell.ColumnSpan; span++)
-                    cells[new CellAddress(row, column + span)] = new Cell(span == 0 ? input : "", CellValueKind.Text,
-                        new CellStyle(Bold: target.Header, Fill: cell.Fill ?? (target.Header ? "#E5EDE4" : null)));
-                column += cell.ColumnSpan;
-            }
+            bool header = table.Rows[slot.Row].Header;
+            var cell = slot.Cell;
+            var ink = cell.Paragraphs.SelectMany(paragraph => paragraph.Runs).FirstOrDefault(run => run.Text.Length > 0)?.Format;
+            var color = ink?.Color;
+            if (color?.Length != 7) color = null;
+            cells[slot.Range.Start] = new(WordTableStructure.CellText(cell), CellValueKind.Text,
+                new(Bold: header || ink?.Bold == true, Color: color, Fill: cell.Fill ?? (header ? "#E5EDE4" : null),
+                    Italic: ink?.Italic == true));
+            if (slot.Range.Count > 1) merges.Add(new(slot.Cell.Id, slot.Range));
         }
-        var sheet = new Worksheet(table.Id, "Table", cells.ToImmutable());
-        _grid.SetSheet(sheet, new WorkbookCalculation(new WorkbookDocument(table.Id, [sheet])), !CanEdit, table.Rows.Length, table.ColumnWidths.Length);
+        var sheet = new Worksheet(table.Id, "Table", cells.ToImmutable()) { Merges = merges.ToImmutable() };
+        _grid.SetSheet(sheet, new WorkbookCalculation(new WorkbookDocument(table.Id, [sheet])), !CanEdit, table.Rows.Length,
+            table.ColumnWidths.Length, table.ColumnWidths);
         if (reset)
             _grid.Restore(default);
     }
@@ -135,22 +140,49 @@ public sealed class WordTables : Control
         _model.Refresh();
     }
 
-    private void AddRow()
+    private void SelectionChanged(object? sender, EventArgs e) => _model.Refresh();
+
+    private long SelectedCellCount => _grid?.Selection.Count ?? 0;
+    private long ActiveMergeCount => _grid is { Sheet: { } sheet } grid ? sheet.MergeAt(grid.Anchor)?.Range.Count ?? 1 : 0;
+    private bool CanMerge => CanEdit && SelectedCellCount > ActiveMergeCount;
+    private bool CanSplit => CanEdit && ActiveMergeCount > 1 && SelectedCellCount == ActiveMergeCount;
+
+    private void MergeCells()
     {
         Commit();
-        if (Current is { } table)
+        if (CanMerge && _grid is { } grid)
+            Apply(table => WordTableStructure.Merge(_document!, table, grid.Selection));
+    }
+
+    private void SplitCell()
+    {
+        Commit();
+        if (CanSplit && _grid is { } grid)
         {
-            int index = Math.Min(table.Rows.Length, (_grid?.Anchor.Row ?? table.Rows.Length - 1) + 1);
-            Change(table with { Rows = table.Rows.Insert(index, TextTableRow.Create(table.ColumnWidths.Length)) });
-            _grid?.Select(new CellAddress(index, 0), new CellAddress(index, 0), scroll: true);
+            var address = grid.Anchor;
+            if (Apply(table => WordTableStructure.Split(table, address)))
+                grid.Select(address, address, scroll: true);
         }
     }
 
-    private void RemoveRow()
+    private void ChangeAxis(bool rows, bool insert)
     {
         Commit();
-        if (Current is { Rows.Length: > 1 } table && _grid is not null)
-            Change(table with { Rows = table.Rows.RemoveAt(_grid.Anchor.Row) });
+        if (_grid is not { } grid || Current is null) return;
+        var anchor = grid.Anchor;
+        int index = (rows ? anchor.Row : anchor.Column) + (insert ? 1 : 0);
+        if (Apply(table => WordTableStructure.ChangeAxis(table, index, rows, insert)) && insert)
+        {
+            var target = rows ? new CellAddress(index, anchor.Column) : new CellAddress(anchor.Row, index);
+            grid.Select(target, target, scroll: true);
+        }
+    }
+
+    private void SetWidth()
+    {
+        Commit();
+        if (_grid is { } grid && TryWidth(_model.WidthPoints, out double points))
+            Apply(table => WordTableStructure.SetColumnWidth(table, grid.Anchor.Column, points));
     }
 
     private void RemoveTable()
@@ -160,74 +192,78 @@ public sealed class WordTables : Control
             _editor!.ChangeTables(_document!.Tables.Remove(table));
     }
 
-    private void Change(TextTable replacement)
+    private bool Apply(Func<TextTable, TextTable> change)
     {
-        if (CanEdit && Current is { } table)
-            _editor!.ChangeTables(_document!.Tables.Replace(table, replacement));
-    }
-
-    private void CellEdited(object? sender, GridCellEdit e) => Edit(e.Address, e.Text);
-    private void ClearCell(object? sender, EventArgs e)
-    {
-        if (_grid is not null && _grid.Selection.Count == 1)
-            Edit(_grid.Anchor, "");
-    }
-
-    private void Edit(CellAddress address, string value)
-    {
-        if (!CanEdit || Current is not { } table || address.Row >= table.Rows.Length)
-            return;
-        var row = table.Rows[address.Row];
-        int first = 0;
-        foreach (var cell in row.Cells)
+        if (!CanEdit || Current is not { } table) return false;
+        try
         {
-            if (address.Column < first + cell.ColumnSpan)
-            {
-                if (value == CellText(cell))
-                    return;
-                var lines = value.ReplaceLineEndings("\n").Split('\n');
-                var items = lines.Select((line, index) =>
-                {
-                    if (index >= cell.Paragraphs.Length)
-                        return TextParagraph.Create(line);
-                    var old = cell.Paragraphs[index];
-                    return old.Text == line ? old : TextNavigation.ReplaceRuns(old,
-                        [new TextRun(line, old.Runs.FirstOrDefault()?.Format ?? new TextFormat())]);
-                }).ToImmutableArray();
-                var replacement = row with { Cells = row.Cells.Replace(cell, cell with { Paragraphs = items }) };
-                Change(table with { Rows = table.Rows.Replace(row, replacement) });
-                return;
-            }
-            first += cell.ColumnSpan;
+            var replacement = change(table);
+            return !ReferenceEquals(table, replacement) && _editor!.ChangeTables(_document!.Tables.Replace(table, replacement));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _editor?.Report?.Invoke(error.Message);
+            return false;
         }
     }
 
-    private static string CellText(TextTableCell cell) => string.Join('\n', cell.Paragraphs.Select(paragraph => paragraph.Text));
+    private void CellEdited(object? sender, GridCellEdit e) =>
+        Apply(table => WordTableStructure.EditText(table, e.Address, e.Text));
+    private void ClearCell(object? sender, EventArgs e)
+    {
+        if (_grid is { } grid && SelectedCellCount == ActiveMergeCount)
+            Apply(table => WordTableStructure.EditText(table, grid.Anchor, ""));
+    }
+
+    private static bool TryWidth(string text, out double width) =>
+        (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out width) ||
+            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out width)) && width is >= 1 and <= 14_400;
 
     private sealed class TableModel : Bindable
     {
         private readonly WordTables _owner;
+        private string _widthPoints = "";
 
         internal TableModel(WordTables owner)
         {
             _owner = owner;
             CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
-            AddCommand = new(owner.AddRow, () => owner.CanEdit && owner.Current is not null);
-            RemoveRowCommand = new(owner.RemoveRow, () => owner.CanEdit && owner.Current?.Rows.Length > 1);
+            MergeCommand = new(owner.MergeCells, () => owner.CanMerge);
+            SplitCommand = new(owner.SplitCell, () => owner.CanSplit);
+            AddRowCommand = new(() => owner.ChangeAxis(rows: true, insert: true), () => owner.CanEdit && owner.Current?.Rows.Length < 12_000);
+            RemoveRowCommand = new(() => owner.ChangeAxis(rows: true, insert: false), () => owner.CanEdit && owner.Current?.Rows.Length > 1);
+            AddColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: true), () => owner.CanEdit && owner.Current?.ColumnWidths.Length < 63);
+            RemoveColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: false), () => owner.CanEdit && owner.Current?.ColumnWidths.Length > 1);
             RemoveTableCommand = new(owner.RemoveTable, () => owner.CanEdit && owner.Current is not null);
+            ApplyWidthCommand = new(owner.SetWidth, () => owner.CanEdit && owner.Current is not null && TryWidth(WidthPoints, out _));
         }
         public ObservableCollection<TableTab> Tabs { get; } = [];
         public WorksCommand CopyCommand { get; }
-        public WorksCommand AddCommand { get; }
+        public WorksCommand MergeCommand { get; }
+        public WorksCommand SplitCommand { get; }
+        public WorksCommand AddRowCommand { get; }
         public WorksCommand RemoveRowCommand { get; }
+        public WorksCommand AddColumnCommand { get; }
+        public WorksCommand RemoveColumnCommand { get; }
         public WorksCommand RemoveTableCommand { get; }
-        public string Dimensions => _owner.Current is { } current ? $"{current.Rows.Length} 行 · {current.ColumnWidths.Length} 列" : "";
+        public WorksCommand ApplyWidthCommand { get; }
+        public string WidthPoints
+        {
+            get => _widthPoints;
+            set { if (Set(ref _widthPoints, value)) ApplyWidthCommand.Requery(); }
+        }
+        public string Dimensions => _owner.Current is { } current && _owner._grid is { } grid
+            ? $"{current.Rows.Length} 行 · {current.ColumnWidths.Length} 列 · {grid.Selection}" : "";
+        public bool ReadOnly => !_owner.CanEdit;
         public Visibility GridVisibility => UiState.Visible(_owner.Current is not null);
         public Visibility EmptyVisibility => UiState.Visible(_owner.Current is null);
         internal void Refresh()
         {
-            Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility));
-            CopyCommand.Requery(); AddCommand.Requery(); RemoveRowCommand.Requery(); RemoveTableCommand.Requery();
+            WidthPoints = _owner.Current is { } table && _owner._grid is { } grid && grid.Anchor.Column < table.ColumnWidths.Length
+                ? table.ColumnWidths[grid.Anchor.Column].ToString("0.##", CultureInfo.CurrentCulture) : "";
+            Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility)); Notify(nameof(ReadOnly));
+            CopyCommand.Requery(); MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
+            AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery(); ApplyWidthCommand.Requery();
         }
     }
 

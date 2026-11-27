@@ -20,7 +20,7 @@ public static partial class DocumentOutput
             void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null);
             void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment);
             void DrawColumnRule(float x, float top, float bottom);
-            void BeginTableCell(float x, float y, float width, float height, uint fill);
+            void BeginTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom);
             void DrawFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label);
             void DrawEndnote(WordAnchorLocator? anchors, NoteLine note, float x, float top, float width, int page, int label);
         }
@@ -110,12 +110,14 @@ public static partial class DocumentOutput
                 canvas.DrawLine(x, top, x, bottom, renderer._paint);
             }
 
-            public void BeginTableCell(float x, float y, float width, float height, uint fill)
+            public void BeginTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
             {
                 if (_body is not { } canvas) return;
                 var bounds = FixedPageRect.Create(x, y, width, height);
                 Fill(canvas, bounds, fill);
-                Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
+                if (top && bottom) Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
+                else canvas.DrawPath(WordTableBorderPath(x, y, width, height, top, bottom), null,
+                    new(WordTableBorder, WordTableBorderWidth, SlideSvgLineCap.Butt, SlideSvgLineJoin.Miter, 4));
                 canvas.Save();
                 canvas.ClipRect(bounds);
             }

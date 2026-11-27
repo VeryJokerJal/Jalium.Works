@@ -10,7 +10,7 @@ namespace Jalium.Works.Sdk;
 public abstract record WorksRichBlock;
 public sealed record WorksRichParagraph(TextParagraph Paragraph) : WorksRichBlock;
 
-/// <summary>Cell identifiers in RowSpans denote vertical merges. Covered rows contain empty fallback cells.</summary>
+/// <summary>Cell identifiers in RowSpans denote the owners of vertical merges.</summary>
 public sealed record WorksRichTable(TextTable Table, ImmutableDictionary<Guid, int> RowSpans) : WorksRichBlock;
 
 /// <summary>Editable clipboard content expressed in document primitives, with imported resources and review notices.</summary>
@@ -221,6 +221,7 @@ internal sealed class ClipboardHtmlProjection(bool localStyles, bool unsupported
         int columns = specified;
         var draft = new List<(Dictionary<int, TextTableCell> Cells, bool Header)>(rows.Count);
         var vertical = ImmutableDictionary.CreateBuilder<Guid, int>();
+        var rectangles = ImmutableArray.CreateBuilder<CellRange>();
         for (int row = 0; row < rows.Count; row++)
         {
             var (node, rowStyle, header, through) = rows[row];
@@ -250,7 +251,11 @@ internal sealed class ClipboardHtmlProjection(bool localStyles, bool unsupported
                     paragraphs.Count == 0 ? [TextParagraph.Create()] : paragraphs.ToImmutable(), across,
                     cellStyle.Fill);
                 cells.Add(column, model);
-                if (down > 1) vertical.Add(model.Id, down);
+                if (down > 1)
+                {
+                    vertical.Add(model.Id, down);
+                    rectangles.Add(new(new(row, column), new(row + down - 1, column + across - 1)));
+                }
                 Array.Fill(occupiedUntil, row + down, column, across);
                 if (cellStyle.Width is { } hint)
                     for (int index = column; index < column + across; index++)
@@ -264,19 +269,25 @@ internal sealed class ClipboardHtmlProjection(bool localStyles, bool unsupported
         if (columns == 0) return null;
         if ((_tableCells += columns * rows.Count) > WorksClipboard.MaximumTableCells) throw TableLimit();
         var modelRows = ImmutableArray.CreateBuilder<TextTableRow>(draft.Count);
-        foreach (var (cells, header) in draft)
+        var ranges = rectangles.ToImmutable();
+        var mergeMap = new TableMergeMap(ranges, draft.Count, columns);
+        for (int row = 0; row < draft.Count; row++)
         {
+            var (cells, header) = draft[row];
             var ordered = ImmutableArray.CreateBuilder<TextTableCell>();
             for (int column = 0; column < columns;)
             {
                 var cell = cells.GetValueOrDefault(column) ?? TextTableCell.Create();
+                if (mergeMap.At(row, column) is { } merge && row != merge.Top)
+                    cell = cell with { ColumnSpan = merge.Right - merge.Left + 1 };
                 ordered.Add(cell);
                 column += cell.ColumnSpan;
             }
             modelRows.Add(new(Guid.NewGuid(), ordered.ToImmutable(), header));
         }
         var columnWidths = widths.Take(columns).Select(width => Math.Clamp(width > 0 ? width : (style.Width ?? columns * 72) / columns, 1, 1200)).ToImmutableArray();
-        return new(new(Guid.NewGuid(), null, columnWidths, modelRows.MoveToImmutable()), vertical.ToImmutable());
+        return new(new TextTable(Guid.NewGuid(), null, columnWidths, modelRows.MoveToImmutable()) { VerticalMerges = ranges },
+            vertical.ToImmutable());
 
         void AddGroup(IEnumerable<HtmlNode> group, ClipboardHtmlStyle groupStyle, bool header)
         {

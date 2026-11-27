@@ -27,7 +27,7 @@ public static partial class ExcelSdk
         var widths = source.Blocks.OfType<WorksRichTable>()
             .OrderByDescending(table => table.Table.ColumnWidths.Length).FirstOrDefault()?.Table.ColumnWidths ?? [cellWidth];
         var rows = ImmutableArray.CreateBuilder<WorksTableClipboardRow>(total);
-        var spans = new Dictionary<CellAddress, int>();
+        var merges = ImmutableArray.CreateBuilder<CellRange>();
         var notices = source.Notices.ToBuilder();
         bool paragraphs = false;
         foreach (var block in source.Blocks)
@@ -37,16 +37,6 @@ public static partial class ExcelSdk
             {
                 case WorksRichTable rich:
                     projected = WorksClipboard.ProjectTable(rich.Table, source.Assets);
-                    for (int row = 0; row < rich.Table.Rows.Length; row++)
-                    {
-                        int column = 0;
-                        foreach (var cell in rich.Table.Rows[row].Cells)
-                        {
-                            if (rich.RowSpans.TryGetValue(cell.Id, out int height))
-                                spans.Add(new(rows.Count + row, column), height);
-                            column += cell.ColumnSpan;
-                        }
-                    }
                     break;
                 case WorksRichParagraph paragraph:
                     var paragraphCell = new TextTableCell(Guid.NewGuid(), [paragraph.Paragraph]);
@@ -58,6 +48,8 @@ public static partial class ExcelSdk
                     throw new InvalidDataException("无法识别剪贴板结构。");
             }
             notices.AddRange(projected.Notices);
+            foreach (var merge in projected.VerticalMerges)
+                merges.Add(new(new(rows.Count + merge.Top, merge.Left), new(rows.Count + merge.Bottom, merge.Right)));
             int padding = columns - projected.ColumnWidths.Length;
             foreach (var row in projected.Rows)
                 rows.Add(padding == 0 ? row : row with
@@ -68,7 +60,7 @@ public static partial class ExcelSdk
         if (paragraphs && columns > 1)
             notices.Add(new("SHEET-HTML-PARAGRAPHS", "表格外的段落会按原顺序放入区域首列，其余单元格留空。"));
         var result = new WorksTableClipboard(widths, rows.MoveToImmutable(), source.Assets,
-            notices.DistinctBy(item => item.Code).ToImmutableArray());
-        return PreviewPasteTable(snapshot, sheetId, destination, result, spans);
+            notices.DistinctBy(item => item.Code).ToImmutableArray()) { VerticalMerges = merges.ToImmutable() };
+        return PreviewPasteTable(snapshot, sheetId, destination, result);
     }
 }

@@ -227,11 +227,12 @@ internal sealed partial class NativePdfStructure
             {
                 var body = new StringBuilder("<< /Type /StructElem /S ").Append(node.Role).Append(" /P ").Append(tag.Parent).Append(" 0 R");
                 if (node.AlternateText is { } alt) body.Append(" /Alt ").Append(NativePdfSyntax.UnicodeString(alt));
-                if (node.Role == "/TH" || node.ColumnSpan > 1)
+                if (node.Role == "/TH" || node.ColumnSpan > 1 || node.RowSpan > 1)
                 {
                     body.Append(" /A << /O /Table");
                     if (node.Role == "/TH") body.Append(" /Scope /Column");
                     if (node.ColumnSpan > 1) body.Append(" /ColSpan ").Append(node.ColumnSpan);
+                    if (node.RowSpan > 1) body.Append(" /RowSpan ").Append(node.RowSpan);
                     body.Append(" >>");
                 }
                 if (node.ListNumbering is { } numbering)

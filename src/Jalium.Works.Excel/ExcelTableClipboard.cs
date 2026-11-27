@@ -68,7 +68,7 @@ public static partial class ExcelSdk
     }
 
     internal static WorksheetTablePastePreview PreviewPasteTable(DocumentSnapshot snapshot, Guid sheetId, CellAddress destination,
-        WorksTableClipboard table, IReadOnlyDictionary<CellAddress, int>? rowSpans = null)
+        WorksTableClipboard table)
     {
         WorksClipboard.Validate(table);
         if (snapshot.Document is not WorkbookDocument workbook)
@@ -85,6 +85,7 @@ public static partial class ExcelSdk
             throw new InvalidOperationException("请在不含隐藏行或列的连续区域粘贴表格。");
 
         var cells = ImmutableDictionary.CreateBuilder<CellAddress, WorksTableClipboardCell?>();
+        var sourceMerges = new TableMergeMap(table.VerticalMerges, table.Rows.Length, table.ColumnWidths.Length);
         var merges = new HashSet<CellRange>();
         var drawings = new List<WorksheetDrawing>();
         var heights = new SortedDictionary<int, double>();
@@ -97,10 +98,11 @@ public static partial class ExcelSdk
             foreach (var cell in table.Rows[row].Cells)
             {
                 var address = new CellAddress(targetRow, column);
-                cells.Add(address, cell);
-                int down = rowSpans?.GetValueOrDefault(new(row, column - destination.Column), 1) ?? 1;
-                if (cell.ColumnSpan > 1 || down > 1)
-                    merges.Add(new(address, new(targetRow + down - 1, column + cell.ColumnSpan - 1)));
+                var vertical = sourceMerges.At(row, column - destination.Column);
+                bool owner = vertical is null || row == vertical.Value.Top;
+                cells.Add(address, owner ? cell : null);
+                if (owner && (cell.ColumnSpan > 1 || vertical is not null))
+                    merges.Add(new(address, new(destination.Row + (vertical?.Bottom ?? row), column + cell.ColumnSpan - 1)));
                 if (cell.ColumnSpan > 1)
                 {
                     for (int covered = 1; covered < cell.ColumnSpan; covered++)

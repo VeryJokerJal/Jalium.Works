@@ -20,7 +20,10 @@ public sealed record WorksTableClipboardRow(ImmutableArray<WorksTableClipboardCe
 
 /// <summary>A self-contained table transfer, with widths in points and no references to the source session.</summary>
 public sealed record WorksTableClipboard(ImmutableArray<double> ColumnWidths, ImmutableArray<WorksTableClipboardRow> Rows,
-    ImmutableDictionary<Guid, RasterAsset> Assets, ImmutableArray<WorksPasteNotice> Notices);
+    ImmutableDictionary<Guid, RasterAsset> Assets, ImmutableArray<WorksPasteNotice> Notices)
+{
+    public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];
+}
 
 /// <summary>Editable chart data copied at a fixed revision. Dimensions are in points.</summary>
 public sealed record WorksChartClipboard(SlideChart Chart, double Width, double Height, string AlternateText,
@@ -91,7 +94,7 @@ public static partial class WorksClipboard
         return text.ToString();
     }
 
-    /// <summary>Provides a text and cell-format representation for applications which accept HTML tables.</summary>
+    /// <summary>Provides an HTML representation of the table, including its embedded pictures.</summary>
     public static string TableHtml(WorksTableClipboard table)
     {
         Validate(table);
@@ -99,15 +102,23 @@ public static partial class WorksClipboard
         foreach (double width in table.ColumnWidths)
             html.Append("<col style=\"width:").Append(width.ToString("0.##", CultureInfo.InvariantCulture)).Append("pt\">");
         html.Append("</colgroup><tbody>");
-        foreach (var row in table.Rows)
+        var merges = new TableMergeMap(table.VerticalMerges, table.Rows.Length, table.ColumnWidths.Length);
+        for (int rowIndex = 0; rowIndex < table.Rows.Length; rowIndex++)
         {
             html.Append("<tr>");
+            var row = table.Rows[rowIndex];
             string tag = row.Header ? "th" : "td";
+            int column = 0;
             foreach (var cell in row.Cells)
             {
+                var merge = merges.At(rowIndex, column);
+                column += cell.ColumnSpan;
+                if (merge is { } continued && rowIndex != continued.Top) continue;
                 html.Append('<').Append(tag);
                 if (cell.ColumnSpan > 1)
                     html.Append(" colspan=\"").Append(cell.ColumnSpan.ToString(CultureInfo.InvariantCulture)).Append('"');
+                if (merge is { } owner)
+                    html.Append(" rowspan=\"").Append((owner.Bottom - owner.Top + 1).ToString(CultureInfo.InvariantCulture)).Append('"');
                 html.Append(" style=\"white-space:pre-wrap;vertical-align:top;text-align:");
                 html.Append(cell.Style?.HorizontalAlignment switch
                 {
@@ -120,8 +131,17 @@ public static partial class WorksClipboard
                     if (style.Color is { } ink) html.Append(";color:").Append(ink);
                     if (style.Fill is { } fill) html.Append(";background-color:").Append(fill);
                 }
-                html.Append("\">").Append(WebUtility.HtmlEncode(cell.Text))
-                    .Append("</").Append(tag).Append('>');
+                html.Append("\">").Append(WebUtility.HtmlEncode(cell.Text));
+                foreach (var picture in cell.Pictures)
+                {
+                    var asset = table.Assets[picture.AssetId];
+                    html.Append("<img alt=\"").Append(WebUtility.HtmlEncode(picture.AlternateText))
+                        .Append("\" style=\"width:").Append(picture.Width.ToString("0.##", CultureInfo.InvariantCulture))
+                        .Append("pt;height:").Append(picture.Height.ToString("0.##", CultureInfo.InvariantCulture))
+                        .Append("pt\" src=\"data:image/").Append(asset.Format == RasterFormat.Png ? "png" : "jpeg")
+                        .Append(";base64,").Append(Convert.ToBase64String(asset.Bytes.AsSpan())).Append("\">");
+                }
+                html.Append("</").Append(tag).Append('>');
             }
             html.Append("</tr>");
         }
@@ -164,7 +184,8 @@ public static partial class WorksClipboard
                 parsed.PixelWidth != asset.PixelWidth || parsed.PixelHeight != asset.PixelHeight) throw InvalidTable();
         }
 
-        int pictures = 0;
+        var merges = new TableMergeMap(table.VerticalMerges, table.Rows.Length, table.ColumnWidths.Length);
+        int pictures = 0, mergeCells = 0, rowIndex = 0;
         long placedBytes = 0;
         long characters = 0;
         foreach (var row in table.Rows)
@@ -177,6 +198,13 @@ public static partial class WorksClipboard
                     !ValidText(cell.Text, 32_767) || (characters += cell.Text.Length) > 2_000_000 ||
                     !ValidStyle(cell.Style) || cell.Pictures.IsDefault ||
                     (pictures += cell.Pictures.Length) > MaximumPictureCount) throw InvalidTable();
+                if (merges.At(rowIndex, column) is { } merge)
+                {
+                    if (cell.ColumnSpan != merge.Right - merge.Left + 1 ||
+                        rowIndex != merge.Top && (cell.Text.Length != 0 || !cell.Pictures.IsEmpty))
+                        throw InvalidTable();
+                    mergeCells++;
+                }
                 column += cell.ColumnSpan;
                 foreach (var picture in cell.Pictures)
                     if (picture is null || picture.Id == Guid.Empty || !table.Assets.TryGetValue(picture.AssetId, out var asset) ||
@@ -188,7 +216,9 @@ public static partial class WorksClipboard
                         !ValidText(picture.AlternateText, 2048)) throw InvalidTable();
             }
             if (column != table.ColumnWidths.Length) throw InvalidTable();
+            rowIndex++;
         }
+        if (mergeCells != merges.Count) throw InvalidTable();
     }
 
     internal static void Validate(WorksChartClipboard chart)

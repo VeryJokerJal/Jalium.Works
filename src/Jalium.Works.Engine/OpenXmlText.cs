@@ -228,25 +228,40 @@ internal static partial class OpenXmlFormat
         if (rowElements.Length > 12_000)
             throw new InvalidDataException("表格行数超出容量。");
         var widthProperties = Items(Child(node, "tblGrid"), "gridCol").ToArray();
-        int columns = Math.Max(widthProperties.Length, rowElements.Max(row => Items(row, "tc").Sum(CellSpan)));
+        int columns = Math.Max(widthProperties.Length, rowElements.Max(row =>
+            GridOmission(row, "gridBefore") + Items(row, "tc").Sum(CellSpan) + GridOmission(row, "gridAfter")));
         if (columns is < 1 or > 63)
             return null;
         var widths = Enumerable.Range(0, columns).Select(i => i < widthProperties.Length
             ? Math.Clamp(Number(Attr(widthProperties[i], "w"), 1800) / 20, 1, 14_400) : 90d).ToImmutableArray();
 
-        if (!package.UsesWorksIdentities || ChildrenDeep(node, "vMerge").Any() || ChildrenDeep(node, "hMerge").Any()
-            || ChildrenDeep(node, "tbl").Any() || ChildrenDeep(node, "gridBefore").Any())
-            notices.Add(Loss("DOC-TABLE-LAYOUT", part, "表格的纵向合并、嵌套或外部样式以当前支持的网格和正文显示。"));
-        var rows = ImmutableArray.CreateBuilder<TextTableRow>();
+        bool foreignLayout = !package.UsesWorksIdentities &&
+            (Child(node, "tblPr")?.Elements().Any(item => item.Name.LocalName is not ("tblW" or "tblLayout")) == true ||
+            rowElements.Any(row => Child(row, "trPr")?.Elements().Any(item => item.Name.LocalName != "tblHeader") == true ||
+                Items(row, "tc").Any(cell => Child(cell, "tcPr")?.Elements().Any(item =>
+                    item.Name.LocalName is not ("tcW" or "gridSpan" or "vMerge" or "shd")) == true)));
+        if (foreignLayout || ChildrenDeep(node, "hMerge").Any() || ChildrenDeep(node, "tbl").Any() ||
+            ChildrenDeep(node, "gridBefore").Any() || ChildrenDeep(node, "gridAfter").Any())
+            notices.Add(Loss("DOC-TABLE-LAYOUT", part, "源表格的行列版式、样式、旧式横向合并、嵌套或省略格会按当前支持的网格转换。"));
+        var rows = ImmutableArray.CreateBuilder<TextTableRow>(rowElements.Length);
+        var vertical = new List<(CellRange Range, int CellIndex)>();
+        var active = new Dictionary<int, int>();
+        bool orphanMerge = false, recoveredContent = false;
         foreach (var row in rowElements)
         {
             package.CheckCancellation();
-            string rowKey = $"table:{index}:row:{rows.Count}";
+            int rowNumber = rows.Count;
+            string rowKey = $"table:{index}:row:{rowNumber}";
             var cells = ImmutableArray.CreateBuilder<TextTableCell>();
+            var next = new Dictionary<int, int>();
             int occupied = 0;
+            for (int before = GridOmission(row, "gridBefore"); occupied < before; occupied++)
+                cells.Add(Empty($"{rowKey}:before:{occupied}"));
+            int sourceCell = 0;
             foreach (var cell in Items(row, "tc"))
             {
-                string key = $"{rowKey}:cell:{cells.Count}";
+                string key = $"{rowKey}:cell:{sourceCell++}";
+                int column = occupied;
                 int span = CellSpan(cell);
                 occupied += span;
                 var paragraphs = ChildrenDeep(cell, "p").Select((element, n) =>
@@ -254,20 +269,55 @@ internal static partial class OpenXmlFormat
                         allowFloatingPictures: false, styleIds: styleIds)).ToImmutableArray();
                 if (paragraphs.IsEmpty)
                     paragraphs = [new TextParagraph(package.Identity($"{key}:p:0"), [new TextRun("")])];
-                var color = HexColor(Attr(Child(Child(cell, "tcPr"), "shd"), "fill"));
-                cells.Add(new TextTableCell(package.Identity(key), paragraphs, span, color));
+                var properties = Child(cell, "tcPr");
+                var model = new TextTableCell(package.Identity(key), paragraphs, span, HexColor(Attr(Child(properties, "shd"), "fill")));
+                if (Child(properties, "vMerge") is { } merge)
+                {
+                    string? value = Attr(merge, "val");
+                    var end = new CellAddress(rowNumber, occupied - 1);
+                    if (value == "restart")
+                    {
+                        next.Add(column, vertical.Count);
+                        vertical.Add((new(new(rowNumber, column), end), cells.Count));
+                    }
+                    else if (value is null or "continue" && active.TryGetValue(column, out int group) &&
+                        vertical[group].Range.Right == end.Column)
+                    {
+                        var (range, cellIndex) = vertical[group];
+                        vertical[group] = (range with { End = end }, cellIndex);
+                        next.Add(column, group);
+                        if (TextTableGrid.HasContent(model) || cell.Descendants().Any(item => item.Name.LocalName is
+                            "footnoteReference" or "endnoteReference" or "commentRangeStart" or "commentRangeEnd" or "commentReference" or
+                            "permStart" or "permEnd" or "ins" or "del"))
+                        {
+                            recoveredContent = true;
+                            var first = rows[range.Top];
+                            var owner = first.Cells[cellIndex];
+                            rows[range.Top] = first with { Cells = first.Cells.SetItem(cellIndex,
+                                owner with { Paragraphs = owner.Paragraphs.AddRange(model.Paragraphs) }) };
+                            model = model with { Paragraphs = [new(package.Identity($"{key}:continuation"), [new TextRun("")])] };
+                        }
+                    }
+                    else orphanMerge = true;
+                }
+                cells.Add(model);
             }
             for (; occupied < columns; occupied++)
-            {
-                string key = $"{rowKey}:cell:{cells.Count}";
-                cells.Add(new TextTableCell(package.Identity(key), [new TextParagraph(package.Identity($"{key}:p:0"), [new TextRun("")])]));
-            }
+                cells.Add(Empty($"{rowKey}:cell:{sourceCell++}"));
             var header = Child(Child(row, "trPr"), "tblHeader");
             rows.Add(new TextTableRow(package.Identity(rowKey), cells.ToImmutable(), header is not null && Attr(header, "val") is not ("0" or "false")));
+            active = next;
         }
-        return new TextTable(package.Identity($"table:{index}"), anchor, widths, rows.ToImmutable());
+        if (orphanMerge) notices.Add(Loss("DOC-TABLE-VERTICAL-MERGE", part, "无法与上一行对齐的纵向合并已作为独立单元格保留。"));
+        if (recoveredContent) notices.Add(Loss("DOC-TABLE-MERGED-CONTENT", part, "续接格中的正文已追加到所属合并单元格。"));
+        return new TextTable(package.Identity($"table:{index}"), anchor, widths, rows.MoveToImmutable())
+        {
+            VerticalMerges = vertical.Select(item => item.Range).Where(range => range.Bottom > range.Top).ToImmutableArray()
+        };
 
         static int CellSpan(XElement cell) => Math.Clamp(Integer(Attr(Child(Child(cell, "tcPr"), "gridSpan"), "val"), 1), 1, 63);
+        static int GridOmission(XElement row, string name) => Math.Clamp(Integer(Attr(Child(Child(row, "trPr"), name), "val"), 0), 0, 63);
+        TextTableCell Empty(string key) => new(package.Identity(key), [new(package.Identity($"{key}:p:0"), [new TextRun("")])]);
     }
 
     private static TextParagraph ParseParagraph(XElement paragraph, Guid id, string part,
@@ -609,22 +659,24 @@ internal static partial class OpenXmlFormat
                 new XElement(W + edge, new XAttribute(W + "val", "single"), new XAttribute(W + "sz", 4), new XAttribute(W + "color", "C7D6CB")))),
             new XElement(W + "tblLayout", new XAttribute(W + "type", "fixed")));
         var grid = new XElement(W + "tblGrid", table.ColumnWidths.Select(width => new XElement(W + "gridCol", new XAttribute(W + "w", Twips(width)))));
+        var slots = new TextTableGrid(table);
         var rows = table.Rows.Select((row, rowIndex) =>
         {
             string rowKey = $"{key}:row:{rowIndex}";
             package.Identity(rowKey, row.Id);
-            int first = 0;
             return new XElement(W + "tr", row.Header ? new XElement(W + "trPr", new XElement(W + "tblHeader")) : null,
-                row.Cells.Select((cell, cellIndex) =>
+                slots.Row(rowIndex).Select(slot =>
                 {
-                    string cellKey = $"{rowKey}:cell:{cellIndex}";
+                    var cell = slot.Cell;
+                    string cellKey = $"{rowKey}:cell:{slot.Index}";
                     package.Identity(cellKey, cell.Id);
-                    double width = table.ColumnWidths.Skip(first).Take(cell.ColumnSpan).Sum();
-                    first += cell.ColumnSpan;
+                    double width = table.ColumnWidths.Skip(slot.Range.Left).Take(cell.ColumnSpan).Sum();
                     return new XElement(W + "tc",
                         new XElement(W + "tcPr",
                             new XElement(W + "tcW", new XAttribute(W + "w", Twips(width)), new XAttribute(W + "type", "dxa")),
                             cell.ColumnSpan != 1 ? new XElement(W + "gridSpan", new XAttribute(W + "val", cell.ColumnSpan)) : null,
+                            slot.Range.Top != slot.Range.Bottom
+                                ? new XElement(W + "vMerge", slot.IsOwner ? new XAttribute(W + "val", "restart") : null) : null,
                             cell.Fill is { } color ? new XElement(W + "shd", new XAttribute(W + "val", "clear"), new XAttribute(W + "fill", ColorValue(color))) : null),
                         cell.Paragraphs.Select((p, i) =>
                         {

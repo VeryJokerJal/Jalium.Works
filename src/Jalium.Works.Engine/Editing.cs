@@ -566,6 +566,7 @@ internal static class DocumentValidation
                 if (column != table.ColumnWidths.Length)
                     throw new InvalidDataException("表格行的列数不一致。");
             }
+            new TextTableGrid(table).Validate();
         }
 
         bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);

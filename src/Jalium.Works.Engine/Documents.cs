@@ -149,7 +149,11 @@ public sealed record TextTableRow(Guid Id, ImmutableArray<TextTableCell> Cells, 
         Enumerable.Range(0, columns).Select(_ => TextTableCell.Create()).ToImmutableArray());
 }
 
-public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<double> ColumnWidths, ImmutableArray<TextTableRow> Rows);
+public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<double> ColumnWidths, ImmutableArray<TextTableRow> Rows)
+{
+    /// <summary>Rectangles spanning multiple rows. The upper-left cell owns the content.</summary>
+    public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];
+}
 
 public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets) : OfficeDocument(Id)
 {
