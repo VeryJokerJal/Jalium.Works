@@ -21,6 +21,8 @@ public static partial class DocumentOutput
             void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment);
             void DrawColumnRule(float x, float top, float bottom);
             void BeginTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom);
+            void BeginTableHeaderRepeat();
+            void EndTableHeaderRepeat();
             void DrawFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label);
             void DrawEndnote(WordAnchorLocator? anchors, NoteLine note, float x, float top, float width, int page, int label);
         }
@@ -38,6 +40,7 @@ public static partial class DocumentOutput
             private FixedPageCanvas? _output;
             private FixedPageCanvas? _body;
             private FixedPageRecording? _recordedBody;
+            private bool _repeatedHeader;
 
             public int? LastPage => target.LastPage;
             public bool IsDrawing => _body is not null;
@@ -86,7 +89,7 @@ public static partial class DocumentOutput
 
                 void DrawFragment(TextLine fragment, float leftEdge, float topEdge, float measure, ParagraphAlignment alignment, bool label)
                 {
-                    if (renderer.WordTags is not { } tags || !fragment.Spans.Any(span => span.Picture is not null || !string.IsNullOrWhiteSpace(span.Text)))
+                    if (_repeatedHeader || renderer.WordTags is not { } tags || !fragment.Spans.Any(span => span.Picture is not null || !string.IsNullOrWhiteSpace(span.Text)))
                     {
                         renderer.DrawLine(canvas, fragment, leftEdge, topEdge, measure, alignment);
                         return;
@@ -120,6 +123,18 @@ public static partial class DocumentOutput
                     new(WordTableBorder, WordTableBorderWidth, SlideSvgLineCap.Butt, SlideSvgLineJoin.Miter, 4));
                 canvas.Save();
                 canvas.ClipRect(bounds);
+            }
+
+            public void BeginTableHeaderRepeat()
+            {
+                _repeatedHeader = true;
+                _body?.BeginArtifact();
+            }
+
+            public void EndTableHeaderRepeat()
+            {
+                _body?.EndArtifact();
+                _repeatedHeader = false;
             }
 
             public void DrawFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label)

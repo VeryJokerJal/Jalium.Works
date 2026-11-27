@@ -387,6 +387,10 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 DOCX 使用 `gridSpan` 和 `vMerge` 保存矩形区域。JWORK 保留结构与标识。固定版式输出将同一合并格的文字顺序续排，PDF 和 PNG 省去合并区域内部的横线。带标签 PDF 使用一个单元格元素记录行列跨度。 [WordprocessingML 纵向合并](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.verticalmerge?view=openxml-3.0.1) · [合并、分页及 DOCX 回归用例](../tests/Jalium.Works.Tests/WordTableMergeTests.cs)
 
+`SetTableHeaderRows` 设置从第一行起要在续页重复的行数，`0` 关闭重复。`SetTableRowKeepTogether` 使用从零起算的闭区间设置行分页。`true` 尽量整行换页，超过一页的行从新页开始续排。`false` 可从当前页剩余空间开始续排。`null` 使用 Works 默认策略，能在新页放下的行尽量保持完整。合并区域跨越表头和表身时，重复表头只在原位绘制。续页空间紧张时优先排下表身。PDF 续页表头以轮廓绘制，文字搜索及结构标签使用原始表头。 [WordprocessingML 表头](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableheader?view=openxml-3.0.1) · [WordprocessingML 行分页](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.cantsplit?view=openxml-3.0.1)
+
+`SetTableDefaultCellMargins` 设置整张表的默认内边距，`SetTableCellMargins` 设置选区内的内边距，单位为磅。四边各自读取单元格设置、DOCX 行级默认值、表格默认值，最后使用 5 磅。`null` 继承，`0` 表示零边距。`SetTableCellVerticalAlignment` 支持靠上、居中和靠下。合并区域中的地址定位到首格。DOCX 和 JWORK 保存这些属性，固定页面预览、PDF 和 PNG 使用相同的分页设置。桌面表格窗格在「布局」中提供表头、行跨页、对齐和选区内边距。 [WordprocessingML 单元格边距](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1) · [分页和导出回归用例](../tests/Jalium.Works.Tests/WordTablePaginationTests.cs)
+
 ## 跨应用粘贴
 
 `WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。矩形合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。

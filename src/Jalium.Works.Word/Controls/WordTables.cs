@@ -185,6 +185,38 @@ public sealed class WordTables : Control
             Apply(table => WordTableStructure.SetColumnWidth(table, grid.Anchor.Column, points));
     }
 
+    private void SetHeaderRows()
+    {
+        if (!_model.TryHeaderRows(out int count)) return;
+        Commit();
+        Apply(table => WordTablePagination.SetHeaderRows(table, count));
+    }
+
+    private bool RowsKeptTogether => Current is { } table && _grid is { } grid &&
+        grid.Selection.Bottom < table.Rows.Length && Enumerable.Range(grid.Selection.Top, grid.Selection.Bottom - grid.Selection.Top + 1)
+            .All(row => table.Rows[row].KeepTogether == true);
+
+    private void ToggleRowPagination()
+    {
+        Commit();
+        if (_grid is { } grid)
+            Apply(table => WordTablePagination.SetRowKeepTogether(table, grid.Selection.Top, grid.Selection.Bottom, !RowsKeptTogether));
+    }
+
+    private void SetVerticalAlignment(TextTableVerticalAlignment alignment)
+    {
+        Commit();
+        if (_grid is { } grid) Apply(table => WordTablePagination.SetVerticalAlignment(table, grid.Selection, alignment));
+    }
+
+    private void SetMargins()
+    {
+        if (!_model.TryMargins(out var margins)) return;
+        Commit();
+        if (_grid is { } grid)
+            Apply(table => WordTablePagination.SetMargins(table, grid.Selection, margins));
+    }
+
     private void RemoveTable()
     {
         Commit();
@@ -215,14 +247,20 @@ public sealed class WordTables : Control
             Apply(table => WordTableStructure.EditText(table, grid.Anchor, ""));
     }
 
-    private static bool TryWidth(string text, out double width) =>
-        (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out width) ||
-            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out width)) && width is >= 1 and <= 14_400;
+    private static bool TryWidth(string text, out double width) => TryPoints(text, out width) && width >= 1;
+
+    private static bool TryPoints(string text, out double points) =>
+        (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out points) ||
+            double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out points)) && points is >= 0 and <= 14_400;
 
     private sealed class TableModel : Bindable
     {
         private readonly WordTables _owner;
         private string _widthPoints = "";
+        private bool _layoutOpen;
+        private string _headerRows = "0";
+        private string _leftMargin = "", _topMargin = "", _rightMargin = "", _bottomMargin = "";
+        private TextTableVerticalAlignment? _alignment;
 
         internal TableModel(WordTables owner)
         {
@@ -236,6 +274,13 @@ public sealed class WordTables : Control
             RemoveColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: false), () => owner.CanEdit && owner.Current?.ColumnWidths.Length > 1);
             RemoveTableCommand = new(owner.RemoveTable, () => owner.CanEdit && owner.Current is not null);
             ApplyWidthCommand = new(owner.SetWidth, () => owner.CanEdit && owner.Current is not null && TryWidth(WidthPoints, out _));
+            LayoutCommand = new(() => LayoutOpen = !LayoutOpen, () => owner.Current is not null);
+            ApplyHeaderRowsCommand = new(owner.SetHeaderRows, () => CanApply && TryHeaderRows(out _));
+            KeepRowsCommand = new(owner.ToggleRowPagination, () => CanApply);
+            AlignTopCommand = new(() => owner.SetVerticalAlignment(TextTableVerticalAlignment.Top), () => CanApply);
+            AlignCenterCommand = new(() => owner.SetVerticalAlignment(TextTableVerticalAlignment.Center), () => CanApply);
+            AlignBottomCommand = new(() => owner.SetVerticalAlignment(TextTableVerticalAlignment.Bottom), () => CanApply);
+            ApplyMarginsCommand = new(owner.SetMargins, () => CanApply && TryMargins(out _));
         }
         public ObservableCollection<TableTab> Tabs { get; } = [];
         public WorksCommand CopyCommand { get; }
@@ -247,6 +292,51 @@ public sealed class WordTables : Control
         public WorksCommand RemoveColumnCommand { get; }
         public WorksCommand RemoveTableCommand { get; }
         public WorksCommand ApplyWidthCommand { get; }
+        public WorksCommand LayoutCommand { get; }
+        public WorksCommand ApplyHeaderRowsCommand { get; }
+        public WorksCommand KeepRowsCommand { get; }
+        public WorksCommand AlignTopCommand { get; }
+        public WorksCommand AlignCenterCommand { get; }
+        public WorksCommand AlignBottomCommand { get; }
+        public WorksCommand ApplyMarginsCommand { get; }
+        public bool LayoutOpen
+        {
+            get => _layoutOpen;
+            private set { if (Set(ref _layoutOpen, value)) { RefreshLayout(); Notify(nameof(LayoutVisibility)); } }
+        }
+        public Visibility LayoutVisibility => UiState.Visible(LayoutOpen);
+        private bool CanApply => _owner.CanEdit && _owner.Current is not null && _owner._grid is not null;
+        public bool KeepTogether => _owner.RowsKeptTogether;
+        public bool TopAligned => _alignment == TextTableVerticalAlignment.Top;
+        public bool CenterAligned => _alignment == TextTableVerticalAlignment.Center;
+        public bool BottomAligned => _alignment == TextTableVerticalAlignment.Bottom;
+
+        public string HeaderRows
+        {
+            get => _headerRows;
+            set { if (Set(ref _headerRows, value)) ApplyHeaderRowsCommand.Requery(); }
+        }
+        public string LeftMargin
+        {
+            get => _leftMargin;
+            set { if (Set(ref _leftMargin, value)) ApplyMarginsCommand.Requery(); }
+        }
+        public string TopMargin
+        {
+            get => _topMargin;
+            set { if (Set(ref _topMargin, value)) ApplyMarginsCommand.Requery(); }
+        }
+        public string RightMargin
+        {
+            get => _rightMargin;
+            set { if (Set(ref _rightMargin, value)) ApplyMarginsCommand.Requery(); }
+        }
+        public string BottomMargin
+        {
+            get => _bottomMargin;
+            set { if (Set(ref _bottomMargin, value)) ApplyMarginsCommand.Requery(); }
+        }
+
         public string WidthPoints
         {
             get => _widthPoints;
@@ -264,6 +354,48 @@ public sealed class WordTables : Control
             Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility)); Notify(nameof(ReadOnly));
             CopyCommand.Requery(); MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
             AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery(); ApplyWidthCommand.Requery();
+            LayoutCommand.Requery();
+            if (LayoutOpen) RefreshLayout();
+        }
+
+        internal bool TryHeaderRows(out int count) => int.TryParse(HeaderRows, CultureInfo.CurrentCulture, out count) &&
+            count >= 0 && _owner.Current is { } table && count <= table.Rows.Length;
+
+        internal bool TryMargins(out TextTableMargins? margins)
+        {
+            margins = null;
+            if (!TryMargin(LeftMargin, out var left) || !TryMargin(TopMargin, out var top) ||
+                !TryMargin(RightMargin, out var right) || !TryMargin(BottomMargin, out var bottom)) return false;
+            margins = new(left, top, right, bottom);
+            return true;
+
+            static bool TryMargin(string value, out double? margin)
+            {
+                margin = null;
+                if (string.IsNullOrWhiteSpace(value)) return true;
+                if (!TryPoints(value, out double points)) return false;
+                margin = points;
+                return true;
+            }
+        }
+
+        private void RefreshLayout()
+        {
+            var table = _owner.Current;
+            HeaderRows = (table?.RepeatingHeaderRowCount ?? 0).ToString(CultureInfo.CurrentCulture);
+            TextTableCell? cell = table is not null && _owner._grid is { } grid &&
+                grid.Anchor.Row < table.Rows.Length && grid.Anchor.Column < table.ColumnWidths.Length
+                ? new TextTableGrid(table).Resolve(grid.Anchor).Cell : null;
+            LeftMargin = Format(cell?.Margins?.Left);
+            TopMargin = Format(cell?.Margins?.Top);
+            RightMargin = Format(cell?.Margins?.Right);
+            BottomMargin = Format(cell?.Margins?.Bottom);
+            _alignment = cell?.VerticalAlignment;
+            Notify(nameof(KeepTogether)); Notify(nameof(TopAligned)); Notify(nameof(CenterAligned)); Notify(nameof(BottomAligned));
+            ApplyHeaderRowsCommand.Requery(); KeepRowsCommand.Requery(); AlignTopCommand.Requery();
+            AlignCenterCommand.Requery(); AlignBottomCommand.Requery(); ApplyMarginsCommand.Requery();
+
+            static string Format(double? value) => value?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
         }
     }
 

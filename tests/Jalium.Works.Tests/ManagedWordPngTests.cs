@@ -32,7 +32,8 @@ public sealed class ManagedWordPngTests
 
         AssertPixel(full, 1620, 55, 0xDF, 0xF0, 0xEC, 255);
         AssertPixel(full, 1620, 83, 0xED, 0xF2, 0xF7, 255);
-        AssertPixel(continued, 1620, 40, 0xED, 0xF2, 0xF7, 255);
+        AssertPixel(continued, 1620, 30, 0xDF, 0xF0, 0xEC, 255);
+        AssertPixel(continued, 1620, 62, 0xED, 0xF2, 0xF7, 255);
         Assert.InRange(full.Pixels[((55 * scale) * full.Width + 1450 * scale - 1) * 4 + 3], 1, 254);
 
         var legacy = await Render(snapshot with { Document = document with { PageDecorations = new() } }, options);

@@ -23,6 +23,8 @@ internal abstract class FixedPageCanvas
     internal virtual void LinkToDestination(FixedPageRect bounds, string name) { }
     internal virtual void BeginTag() { }
     internal virtual void EndTag() { }
+    internal virtual void BeginArtifact() { }
+    internal virtual void EndArtifact() { }
 
     internal void Translate(float x, float y) => Transform(Matrix3x2.CreateTranslation(x, y));
     internal void Scale(float x, float y) => Transform(Matrix3x2.CreateScale(x, y));
@@ -151,6 +153,8 @@ internal sealed class FixedPageRecording(CancellationToken token) : FixedPageCan
     internal override void LinkToDestination(FixedPageRect bounds, string name) => Add(target => target.LinkToDestination(bounds, name));
     internal override void BeginTag() => Add(static target => target.BeginTag());
     internal override void EndTag() => Add(static target => target.EndTag());
+    internal override void BeginArtifact() => Add(static target => target.BeginArtifact());
+    internal override void EndArtifact() => Add(static target => target.EndArtifact());
 
     private void Add(Action<FixedPageCanvas> command, long bytes = 0)
     {

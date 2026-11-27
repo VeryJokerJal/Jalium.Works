@@ -135,6 +135,8 @@ public static partial class DocumentOutput
             bool TryReserveText(string text);
             void BeginPage(int number, double width, double height, uint background);
             void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom);
+            void BeginTableHeaderRepeat() { }
+            void EndTableHeaderRepeat() { }
             void DrawFloatingPictures(FloatingWordPage floating);
             void DrawLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment,
                 float clipLeft, float clipTop, float clipWidth, float clipBottom);
@@ -150,6 +152,8 @@ public static partial class DocumentOutput
             private readonly Dictionary<ManagedOpenTypeFace, NativePdfFont> _managedFonts = [];
             private Action<InlinePicture, float, float>? _drawWordPicture;
             private int _tableCells, _bodyStart;
+            private bool _repeatedHeader;
+            private PdfArtifactGlyphs? _artifactGlyphs;
             internal List<NativeWordPageGeometry>? Geometry { get; } = capturesGeometry ? [] : null;
             private NativePdfPage? _page;
             internal NativePdfPage Page => _page ?? throw new InvalidOperationException("The output page has not started.");
@@ -161,6 +165,7 @@ public static partial class DocumentOutput
             internal bool TryReserveText(string text)
             {
                 if (Failed) return false;
+                if (_repeatedHeader) return true;
                 if (text.Length > remainingCharacters || !allowShapedText && NeedsComplexTextLayout(text))
                 {
                     Failed = true;
@@ -207,6 +212,9 @@ public static partial class DocumentOutput
                 Page.Stroke(NativePdfPath.FromSegments(WordTableBorderPath(x, y, width, height, top, bottom)),
                     FixedPageColor.Pdf(WordTableBorder), WordTableBorderWidth);
             }
+
+            public void BeginTableHeaderRepeat() => _repeatedHeader = true;
+            public void EndTableHeaderRepeat() => _repeatedHeader = false;
 
             public void DrawLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment,
                 float clipLeft, float clipTop, float clipWidth, float clipBottom) =>
@@ -309,7 +317,12 @@ public static partial class DocumentOutput
             {
                 var (span, font, points, left, glyphs, ink, space, actualText) = positioned;
                 var color = FixedPageColor.Pdf(span.Color);
-                if (ink || space && includeSpaces)
+                if (_repeatedHeader)
+                {
+                    if (ink && span.Font?.Managed is { } managed)
+                        (_artifactGlyphs ??= new()).Draw(page, managed, glyphs, span.Color);
+                }
+                else if (ink || space && includeSpaces)
                 {
                     page.DrawGlyphRun(font!, points, glyphs, color, actualText, actualText is null ? null : baseline);
                     if (Geometry is { } geometry)

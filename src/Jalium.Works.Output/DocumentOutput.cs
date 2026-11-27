@@ -835,157 +835,353 @@ public static partial class DocumentOutput
 
             bool RenderTable(TextTable table)
             {
-                const float padding = 5;
+                const float fitTolerance = .01f;
                 float tableWidth = (float)columns.Min(column => column.Width);
                 float scale = Math.Min(1, tableWidth / (float)table.ColumnWidths.Sum());
                 var edges = new float[table.ColumnWidths.Length + 1];
                 for (int column = 0; column < table.ColumnWidths.Length; column++)
                     edges[column + 1] = edges[column] + Math.Max(1, (float)table.ColumnWidths[column] * scale);
                 var grid = new TextTableGrid(table);
-                var active = new Dictionary<int, WordTableCellFlow>();
+                int headerRows = table.RepeatingHeaderRowCount;
+                bool captureHeader = headerRows > 0 && headerRows < table.Rows.Length &&
+                    !table.VerticalMerges.Any(range => range.Top < headerRows && range.Bottom >= headerRows);
+                var header = new List<(float Height, WordTableCellSlice[] Cells)>();
+                int headerPage = 0, headerColumn = 0;
+                float headerHeight = 0, pendingHeader = 0;
+                int groupStart = 0;
+                WordTableRowFlow[] group = [];
+                bool leadingGap = position <= columnTop;
                 position += 6;
                 for (int rowIndex = 0; rowIndex < table.Rows.Length; rowIndex++)
                 {
                     token.ThrowIfCancellationRequested();
-                    bool header = table.Rows[rowIndex].Header;
-                    var parts = new List<WordTableCellFlow>();
-                    foreach (var slot in grid.Row(rowIndex))
+                    if (rowIndex >= groupStart + group.Length)
                     {
-                        int column = slot.Range.Left;
-                        if (!slot.IsOwner)
+                        groupStart = rowIndex;
+                        group = MeasureRows(rowIndex);
+                    }
+                    var row = group[rowIndex - groupStart];
+                    var parts = row.Cells;
+                    var slices = new WordTableCellSlice[parts.Length];
+                    float remaining = row.Height;
+                    bool? keep = table.Rows[rowIndex].KeepTogether;
+                    float wholeRow = Math.Max(remaining, parts.Where(cell => cell.Range.Bottom == rowIndex)
+                        .Select(cell => cell.RemainingHeight + cell.LeadingSpace + cell.TopPadding + cell.BottomPadding).DefaultIfEmpty().Max());
+                    if (!AtColumnStart() && wholeRow > BodyBottom() - position + fitTolerance &&
+                        (keep == true || keep is null && wholeRow <= bottom - top))
+                    {
+                        if (!MoveColumn(keep == true && wholeRow <= bottom - top ? wholeRow : MinimumStart())) return false;
+                    }
+                    if (rowIndex == groupStart && group.Length > 1)
+                    {
+                        float groupHeight = group.Sum(part => part.Height);
+                        if (position + groupHeight <= BodyBottom() + fitTolerance && (pageNotes is null ||
+                            Reserve(group.SelectMany(part => part.Cells).Distinct().SelectMany(cell => cell.Lines).SelectMany(References),
+                                groupHeight, AtColumnStart())))
                         {
-                            parts.Add(active[column]);
+                            if (!DrawWholeGroup()) return false;
+                            rowIndex += group.Length - 1;
+                            leadingGap = false;
+                            RecordBodyEnd();
                             continue;
                         }
-                        float span = edges[slot.Range.Right + 1] - edges[column];
-                        var lines = slot.Cell.Paragraphs.SelectMany(paragraph => LayoutParagraph(paragraph,
-                            Math.Max(1, span - padding * 2), 10.75f, header, Math.Max(1, bottom - top - 34), gridEnabled: false)).ToArray();
-                        var part = new WordTableCellFlow(slot.Range, edges[column], span,
-                            FixedPageColor.Parse(slot.Cell.Fill, header ? 0xffe6efe7 : FixedPageColor.White), lines);
-                        parts.Add(part);
-                        if (slot.Range.Bottom > rowIndex) active.Add(column, part);
                     }
-                    float minimum = parts.Any(part => part.Range.Bottom > part.Range.Top) ? 18 : padding * 2;
-                    float needed = Math.Max(minimum, parts.Max(part => part.RemainingHeight / (part.Range.Bottom - rowIndex + 1)) + padding * 2);
-                    if (needed <= bottom - columnTop && position + needed > BodyBottom() && position > columnTop && !NextBodyColumn())
-                        return false;
-                    var end = new int[parts.Count];
-                    var topBorder = new bool[parts.Count];
-                    bool spills = true;
-                    do
+
+                    while (true)
                     {
-                        if (BodyBottom() - position < 28 && position > columnTop && !NextBodyColumn())
-                            return false;
+                        token.ThrowIfCancellationRequested();
                         float available = BodyBottom() - position;
-                        for (int cellIndex = 0; cellIndex < parts.Count; cellIndex++)
+                        var (height, spills, progresses) = Plan(available);
+                        if (!progresses)
                         {
-                            var cell = parts[cellIndex];
-                            bool last = cell.Range.Bottom == rowIndex;
-                            topBorder[cellIndex] = cell.Page != pageNumber || cell.Column != columnIndex;
-                            float space = Math.Max(1, (last ? available : Math.Min(available, needed)) -
-                                (topBorder[cellIndex] ? padding : 0) - (last ? padding : 0));
-                            int start = cell.Offset;
-                            int count = start;
-                            float height = 0;
-                            while (count < cell.Lines.Length && (last && count == start || height + cell.Lines[count].Height <= space))
-                                height += cell.Lines[count++].Height;
-                            end[cellIndex] = count;
-                        }
-                        float rowHeight = FragmentHeight();
-                        if (pageNotes is not null && !Reserve(TableReferences(), rowHeight, position <= columnTop))
-                        {
-                            if (position > columnTop || pageNotes.OnPage || columnIndex > 0 || columnTop > top)
+                            if (DropPendingHeader()) continue;
+                            if (leadingGap)
                             {
-                                if (!NextBodyColumn()) return false;
+                                position -= 6;
+                                leadingGap = false;
                                 continue;
                             }
-                            while (true)
-                            {
-                                bool adjusted = false;
-                                for (int cell = 0; cell < parts.Count; cell++)
-                                {
-                                    int count = end[cell] - parts[cell].Offset;
-                                    if (count > 1) { end[cell] = parts[cell].Offset + Math.Max(1, count / 2); adjusted = true; }
-                                }
-                                rowHeight = FragmentHeight();
-                                if (Reserve(TableReferences(), rowHeight, true)) break;
-                                if (!adjusted) throw new InvalidDataException("表格行及脚注无法在当前页同时排下。");
-                            }
+                            if (AtColumnStart() && columnTop == top && columnIndex == 0 && pageNotes?.OnPage != true)
+                                throw new InvalidDataException("单元格的一行内容超出当前页的可印高度。");
+                            if (!MoveColumn(MinimumStart())) return false;
+                            continue;
                         }
-                        spills = false;
-                        for (int cellIndex = 0; cellIndex < parts.Count; cellIndex++)
-                            spills |= parts[cellIndex].Range.Bottom == rowIndex && end[cellIndex] < parts[cellIndex].Lines.Length;
-                        for (int cellIndex = 0; cellIndex < parts.Count; cellIndex++)
+                        if (pageNotes is not null && !Reserve(TableReferences(), height, AtColumnStart()))
                         {
-                            var cell = parts[cellIndex];
-                            if (anchors is not null || drawing?.IsDrawing == true || nativeOutput is not null)
+                            if (!AtColumnStart() && keep != false)
                             {
-                                float cellX = left + cell.X, cellWidth = cell.Width;
-                                bool topEdge = topBorder[cellIndex], bottomEdge = spills || cell.Range.Bottom == rowIndex;
-                                nativeOutput?.DrawTableCell(cellX, position, cellWidth, rowHeight, cell.Fill, topEdge, bottomEdge);
-                                if (nativeOutput?.Failed == true) return false;
-                                drawing?.BeginTableCell(cellX, position, cellWidth, rowHeight, cell.Fill, topEdge, bottomEdge);
-                                try
-                                {
-                                    float y = position + (topEdge ? padding : 0), textWidth = Math.Max(1, cellWidth - padding * 2);
-                                    for (int lineIndex = cell.Offset; lineIndex < end[cellIndex]; lineIndex++)
-                                    {
-                                        var line = cell.Lines[lineIndex];
-                                        LocateLine(line, y);
-                                        if (nativeOutput is not null)
-                                        {
-                                            DrawNativeParagraphLine(line, cellX + padding, y, textWidth, line.Ascent,
-                                                FixedPageRect.Create(cellX, position, cellWidth, rowHeight));
-                                            if (nativeOutput.Failed) return false;
-                                        }
-                                        drawing?.DrawParagraphLine(line, cellX + padding, y, textWidth);
-                                        y += line.Height;
-                                    }
-                                }
-                                finally { drawing?.EndClip(); }
+                                if (!MoveColumn(keep == true && wholeRow <= bottom - top ? wholeRow : MinimumStart())) return false;
+                                continue;
                             }
-                            cell.Advance(end[cellIndex], pageNumber, columnIndex);
+                            // Reduce the physical slice until the first line of every note fits on its reference page.
+                            float trial = height;
+                            do
+                            {
+                                trial *= .8f;
+                                (height, spills, progresses) = Plan(trial);
+                            } while (progresses && !Reserve(TableReferences(), height, AtColumnStart()));
+                            if (!progresses)
+                            {
+                                if (DropPendingHeader()) continue;
+                                if (AtColumnStart() && columnTop == top && columnIndex == 0 && !pageNotes.OnPage)
+                                    throw new InvalidDataException("表格行及脚注无法在当前页同时排下。");
+                                if (!MoveColumn(MinimumStart())) return false;
+                                continue;
+                            }
                         }
-                        position += rowHeight;
+                        if (!DrawPendingHeader() || !DrawSlice(slices, position, height, repeated: false)) return false;
+                        CaptureHeaderRow(rowIndex, height, slices, spills);
+                        foreach (var slice in slices)
+                            slice.Cell.Advance(slice.End, slice.LeadingSpace, pageNumber, columnIndex);
+                        position += height;
+                        leadingGap = false;
                         RecordBodyEnd();
-                        if (spills && !NextBodyColumn())
-                            return false;
+                        if (!spills) break;
+                        remaining = Math.Max(0, remaining - height);
+                        if (!MoveColumn(MinimumStart())) return false;
+                    }
 
-                        IEnumerable<Guid> TableReferences() => parts.SelectMany((cell, index) =>
-                            cell.Lines.Skip(cell.Offset).Take(end[index] - cell.Offset).SelectMany(References));
+                    bool AtColumnStart() => position <= columnTop + pendingHeader + (leadingGap ? 6 : 0) + fitTolerance;
 
-                        float FragmentHeight()
+                    bool MoveColumn(float minimumBody)
+                    {
+                        int previous = pageNumber;
+                        if (!NextBodyColumn()) return false;
+                        leadingGap = false;
+                        pendingHeader = pageNumber != previous && rowIndex >= headerRows && header.Count == headerRows &&
+                            headerHeight + minimumBody <= BodyBottom() - position + fitTolerance ? headerHeight : 0;
+                        position += pendingHeader;
+                        return true;
+                    }
+
+                    float MinimumStart() => Math.Max(Math.Min(remaining, 18), parts.Where(cell =>
+                        cell.Range.Bottom == rowIndex && cell.Offset < cell.Lines.Length).Select(cell =>
+                        cell.TopPadding + cell.BottomPadding + cell.Lines[cell.Offset].Height).DefaultIfEmpty().Max());
+
+                    IEnumerable<Guid> TableReferences() => slices.SelectMany(slice =>
+                        slice.Cell.Lines.Skip(slice.Start).Take(slice.End - slice.Start).SelectMany(References));
+
+                    (float Height, bool Spills, bool Progresses) Plan(float available)
+                    {
+                        if (available < 1) return default;
+                        float nominal = Math.Min(available, remaining);
+                        float height = nominal;
+                        bool spills = nominal + fitTolerance < remaining, progress = false, waitingForLine = false;
+                        for (int i = 0; i < parts.Length; i++)
                         {
-                            float height = minimum;
-                            for (int i = 0; i < parts.Count; i++)
-                            {
-                                var cell = parts[i];
-                                float padded = cell.HeightThrough(end[i]) + (topBorder[i] ? padding : 0) +
-                                    (cell.Range.Bottom == rowIndex ? padding : 0);
-                                height = Math.Max(height, padded);
-                            }
-                            return Math.Min(available, height);
+                            var cell = parts[i];
+                            bool topEdge = cell.Page != pageNumber || cell.Column != columnIndex;
+                            bool last = cell.Range.Bottom == rowIndex;
+                            float topPad = topEdge ? cell.TopPadding : 0;
+                            float bottomPad = last ? cell.BottomPadding : 0;
+                            float capacity = Math.Max(0, (last ? available : nominal) - topPad - bottomPad);
+                            float gap = Math.Min(cell.LeadingSpace, capacity);
+                            float used = gap;
+                            int end = cell.Offset;
+                            while (end < cell.Lines.Length && used + cell.Lines[end].Height <= capacity + fitTolerance)
+                                used += cell.Lines[end++].Height;
+                            waitingForLine |= last && end < cell.Lines.Length;
+                            progress |= end > cell.Offset || gap > fitTolerance;
+                            height = Math.Max(height, topPad + used + bottomPad);
+                            slices[i] = new(cell, cell.Offset, end, topPad + gap, gap, topEdge, last);
                         }
-                    } while (spills);
-                    foreach (var cell in parts)
-                        if (cell.Range.Bottom == rowIndex) active.Remove(cell.Range.Left);
+                        spills |= waitingForLine;
+                        if (spills)
+                            for (int i = 0; i < slices.Length; i++) slices[i] = slices[i] with { BottomEdge = true };
+                        return (Math.Min(available, height), spills, progress || !waitingForLine && nominal > fitTolerance);
+                    }
                 }
                 position += 9;
                 return true;
+
+                void CaptureHeaderRow(int row, float height, WordTableCellSlice[] slices, bool spills)
+                {
+                    if (!captureHeader || row >= headerRows) return;
+                    if (row == 0) (headerPage, headerColumn) = (pageNumber, columnIndex);
+                    if (spills || headerPage != pageNumber || headerColumn != columnIndex)
+                    {
+                        captureHeader = false;
+                        header.Clear();
+                        headerHeight = 0;
+                        return;
+                    }
+                    header.Add((height, (WordTableCellSlice[])slices.Clone()));
+                    headerHeight += height;
+                }
+
+                bool DrawWholeGroup()
+                {
+                    if (!DrawPendingHeader()) return false;
+                    var offsets = new float[group.Length + 1];
+                    for (int index = 0; index < group.Length; index++) offsets[index + 1] = offsets[index] + group[index].Height;
+                    for (int index = 0; index < group.Length; index++)
+                    {
+                        int row = groupStart + index;
+                        var slices = group[index].Cells.Where(cell => cell.Range.Top == row).Select(cell => new WordTableCellSlice(cell,
+                            0, cell.Lines.Length, cell.TopPadding + cell.LeadingSpace, cell.LeadingSpace, true, true,
+                            offsets[cell.Range.Bottom - groupStart + 1] - offsets[index])).ToArray();
+                        float height = group[index].Height;
+                        if (!DrawSlice(slices, position + offsets[index], height, repeated: false)) return false;
+                        CaptureHeaderRow(row, height, slices, spills: false);
+                    }
+                    position += offsets[^1];
+                    return true;
+                }
+
+                bool DropPendingHeader()
+                {
+                    if (pendingHeader <= 0) return false;
+                    position -= pendingHeader;
+                    pendingHeader = 0;
+                    return true;
+                }
+
+                bool DrawPendingHeader()
+                {
+                    if (pendingHeader <= 0) return true;
+                    float y = position - pendingHeader;
+                    pendingHeader = 0;
+                    drawing?.BeginTableHeaderRepeat();
+                    nativeOutput?.BeginTableHeaderRepeat();
+                    try
+                    {
+                        foreach (var (height, cells) in header)
+                        {
+                            if (!DrawSlice(cells, y, height, repeated: true)) return false;
+                            y += height;
+                        }
+                        return true;
+                    }
+                    finally
+                    {
+                        drawing?.EndTableHeaderRepeat();
+                        nativeOutput?.EndTableHeaderRepeat();
+                    }
+                }
+
+                bool DrawSlice(WordTableCellSlice[] slices, float y, float height, bool repeated)
+                {
+                    if (anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
+                    foreach (var slice in slices)
+                    {
+                        var cell = slice.Cell;
+                        float x = left + cell.X;
+                        float cellHeight = slice.Height ?? height;
+                        nativeOutput?.DrawTableCell(x, y, cell.Width, cellHeight, cell.Fill, slice.TopEdge, slice.BottomEdge);
+                        if (nativeOutput?.Failed == true) return false;
+                        drawing?.BeginTableCell(x, y, cell.Width, cellHeight, cell.Fill, slice.TopEdge, slice.BottomEdge);
+                        try
+                        {
+                            float textY = y + slice.TextOffset;
+                            float textX = x + cell.LeftPadding;
+                            for (int index = slice.Start; index < slice.End; index++)
+                            {
+                                var line = cell.Lines[index];
+                                if (!repeated) LocateLine(line, textY);
+                                if (nativeOutput is not null)
+                                {
+                                    DrawNativeParagraphLine(line, textX, textY, cell.TextWidth, line.Ascent,
+                                        FixedPageRect.Create(x, y, cell.Width, cellHeight));
+                                    if (nativeOutput.Failed) return false;
+                                }
+                                drawing?.DrawParagraphLine(line, textX, textY, cell.TextWidth);
+                                textY += line.Height;
+                            }
+                        }
+                        finally { drawing?.EndClip(); }
+                    }
+                    return true;
+                }
+
+                WordTableRowFlow[] MeasureRows(int first)
+                {
+                    // A row-spanning cell shares the measured space of every row it covers.
+                    var groupRows = new List<WordTableRowFlow>();
+                    var owners = new Dictionary<(int Row, int Column), WordTableCellFlow>();
+                    int last = first;
+                    for (int index = first; index <= last; index++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var model = table.Rows[index];
+                        var row = new WordTableRowFlow(grid.Row(index).Select(slot =>
+                        {
+                            var key = (slot.Range.Top, slot.Range.Left);
+                            if (!slot.IsOwner) return owners[key];
+                            last = Math.Max(last, slot.Range.Bottom);
+                            float x = edges[slot.Range.Left], span = edges[slot.Range.Right + 1] - x;
+                            var margins = TextTableMargins.Resolve(slot.Cell.Margins, model.CellMargins, table.CellMargins);
+                            var (insetLeft, insetRight) = FitPadding(margins.Left!.Value, margins.Right!.Value, span - 1);
+                            var (insetTop, insetBottom) = FitPadding(margins.Top!.Value, margins.Bottom!.Value, bottom - top - 34);
+                            var lines = slot.Cell.Paragraphs.SelectMany(paragraph => LayoutParagraph(paragraph,
+                                Math.Max(1, span - insetLeft - insetRight), 10.75f, model.Header,
+                                Math.Max(1, bottom - top - insetTop - insetBottom - 24), gridEnabled: false)).ToArray();
+                            var cell = new WordTableCellFlow(slot.Range, x, span, FixedPageColor.Parse(slot.Cell.Fill,
+                                model.Header ? 0xffe6efe7 : FixedPageColor.White), lines, insetLeft, insetRight, insetTop, insetBottom,
+                                slot.Cell.VerticalAlignment);
+                            owners.Add(key, cell);
+                            return cell;
+                        }).ToArray());
+                        row.Height = Math.Max(row.Cells.Any(cell => cell.Range.Bottom > cell.Range.Top) ? 18 : 10,
+                            row.Cells.Where(cell => cell.Range.Top == cell.Range.Bottom).Select(cell => cell.NaturalHeight).DefaultIfEmpty().Max());
+                        groupRows.Add(row);
+                    }
+                    foreach (var cell in owners.Values.Where(cell => cell.Range.Bottom > cell.Range.Top))
+                    {
+                        float shortfall = cell.NaturalHeight - CellBand(cell);
+                        if (shortfall <= 0) continue;
+                        float share = shortfall / (cell.Range.Bottom - cell.Range.Top + 1);
+                        for (int row = cell.Range.Top; row <= cell.Range.Bottom; row++) groupRows[row - first].Height += share;
+                    }
+                    foreach (var cell in owners.Values.Where(cell => cell.Alignment != TextTableVerticalAlignment.Top))
+                        cell.LeadingSpace = Math.Max(0, CellBand(cell) - cell.NaturalHeight) *
+                            (cell.Alignment == TextTableVerticalAlignment.Center ? .5f : 1);
+                    return groupRows.ToArray();
+
+                    float CellBand(WordTableCellFlow cell)
+                    {
+                        float height = 0;
+                        for (int row = cell.Range.Top; row <= cell.Range.Bottom; row++) height += groupRows[row - first].Height;
+                        return height;
+                    }
+                }
+
+                static (float Before, float After) FitPadding(double before, double after, float available)
+                {
+                    double total = before + after;
+                    double factor = total == 0 ? 1 : Math.Min(1, Math.Max(0, available) / total);
+                    return ((float)(before * factor), (float)(after * factor));
+                }
             }
         }
 
-        private sealed class WordTableCellFlow(CellRange range, float x, float width, uint fill, ParagraphLine[] lines)
+        private sealed class WordTableRowFlow(WordTableCellFlow[] cells)
+        {
+            internal WordTableCellFlow[] Cells { get; } = cells;
+            internal float Height { get; set; }
+        }
+
+        private readonly record struct WordTableCellSlice(WordTableCellFlow Cell, int Start, int End, float TextOffset,
+            float LeadingSpace, bool TopEdge, bool BottomEdge, float? Height = null);
+
+        private sealed class WordTableCellFlow(CellRange range, float x, float width, uint fill, ParagraphLine[] lines,
+            float leftPadding, float rightPadding, float topPadding, float bottomPadding, TextTableVerticalAlignment alignment)
         {
             internal CellRange Range { get; } = range;
             internal float X { get; } = x;
             internal float Width { get; } = width;
             internal uint Fill { get; } = fill;
             internal ParagraphLine[] Lines { get; } = lines;
+            internal float LeftPadding { get; } = leftPadding;
+            internal float TopPadding { get; } = topPadding;
+            internal float BottomPadding { get; } = bottomPadding;
+            internal float TextWidth { get; } = Math.Max(1, width - leftPadding - rightPadding);
+            internal TextTableVerticalAlignment Alignment { get; } = alignment;
+            internal float LeadingSpace { get; set; }
             internal int Offset { get; private set; }
             internal int Page { get; private set; }
             internal int Column { get; private set; }
             internal float RemainingHeight { get; private set; } = lines.Sum(line => line.Height);
+            internal float NaturalHeight => RemainingHeight + TopPadding + BottomPadding;
 
             internal float HeightThrough(int end)
             {
@@ -994,9 +1190,10 @@ public static partial class DocumentOutput
                 return height;
             }
 
-            internal void Advance(int end, int page, int column)
+            internal void Advance(int end, float usedLeadingSpace, int page, int column)
             {
                 RemainingHeight = Math.Max(0, RemainingHeight - HeightThrough(end));
+                LeadingSpace = Math.Max(0, LeadingSpace - usedLeadingSpace);
                 Offset = end;
                 Page = page;
                 Column = column;

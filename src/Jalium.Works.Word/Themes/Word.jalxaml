@@ -1929,8 +1929,11 @@
                     Padding="10,5" Visibility="{Binding GridVisibility}">
               <StackPanel>
                 <DockPanel>
-                  <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="复制表格" Command="{Binding CopyCommand}"
-                                  AccessibleName="复制正文表格" />
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <sdk:WorkButton Height="30" Content="布局" Command="{Binding LayoutCommand}" IsCurrent="{Binding LayoutOpen}"
+                                    AccessibleName="表格分页和单元格布局" />
+                    <sdk:WorkButton Height="30" Content="复制表格" Command="{Binding CopyCommand}" AccessibleName="复制正文表格" />
+                  </StackPanel>
                   <StackPanel Orientation="Horizontal">
                     <sdk:WorkButton Height="30" Content="合并单元格" Command="{Binding MergeCommand}"
                                     ToolTip="合并选区，并按行保留各单元格的内容" />
@@ -1954,6 +1957,64 @@
                   <sdk:WorkButton Height="30" Margin="5,0,0,0" Content="应用" Command="{Binding ApplyWidthCommand}"
                                   AccessibleName="应用当前列的宽度" />
                 </StackPanel>
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="7" Padding="9" Margin="0,6,0,3" Visibility="{Binding LayoutVisibility}">
+                  <StackPanel>
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="禁止行跨页" Command="{Binding KeepRowsCommand}"
+                                      IsCurrent="{Binding KeepTogether}" AccessibleName="禁止所选行跨页" />
+                      <StackPanel Orientation="Horizontal">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="重复表头" VerticalAlignment="Center" Margin="0,0,8,0" />
+                        <TextBox Height="30" Width="48" Style="{StaticResource Works.Field}" MaxLength="5" IsReadOnly="{Binding ReadOnly}"
+                                 Text="{Binding HeaderRows, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="从第一行起重复的表头行数" />
+                        <sdk:WorkButton Height="30" Content="应用" Margin="4,0,0,0" Command="{Binding ApplyHeaderRowsCommand}"
+                                        AccessibleName="应用重复表头行数" />
+                      </StackPanel>
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="垂直对齐" VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <sdk:WorkButton Height="28" Content="靠上" Command="{Binding AlignTopCommand}" IsCurrent="{Binding TopAligned}"
+                                      AccessibleName="所选单元格垂直靠上对齐" />
+                      <sdk:WorkButton Height="28" Content="居中" Command="{Binding AlignCenterCommand}" IsCurrent="{Binding CenterAligned}"
+                                      AccessibleName="所选单元格垂直居中对齐" />
+                      <sdk:WorkButton Height="28" Content="靠下" Command="{Binding AlignBottomCommand}" IsCurrent="{Binding BottomAligned}"
+                                      AccessibleName="所选单元格垂直靠下对齐" />
+                    </StackPanel>
+                    <DockPanel Margin="0,7,0,4">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="28" Content="应用" Command="{Binding ApplyMarginsCommand}"
+                                      AccessibleName="应用所选单元格的内边距" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="单元格内边距（磅）" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,4,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左" Margin="0,0,0,3" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="12" PlaceholderText="继承"
+                                 IsReadOnly="{Binding ReadOnly}" Text="{Binding LeftMargin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="单元格左内边距，单位为磅" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Margin="0,0,4,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="上" Margin="0,0,0,3" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="12" PlaceholderText="继承"
+                                 IsReadOnly="{Binding ReadOnly}" Text="{Binding TopMargin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="单元格上内边距，单位为磅" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Margin="0,0,4,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="右" Margin="0,0,0,3" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="12" PlaceholderText="继承"
+                                 IsReadOnly="{Binding ReadOnly}" Text="{Binding RightMargin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="单元格右内边距，单位为磅" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="3">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="下" Margin="0,0,0,3" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="12" PlaceholderText="继承"
+                                 IsReadOnly="{Binding ReadOnly}" Text="{Binding BottomMargin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="单元格下内边距，单位为磅" />
+                      </StackPanel>
+                    </Grid>
+                  </StackPanel>
+                </Border>
               </StackPanel>
             </Border>
             <sdk:CellGrid Grid.Row="2" x:Name="PART_TableGrid" Visibility="{Binding GridVisibility}" Focusable="True"

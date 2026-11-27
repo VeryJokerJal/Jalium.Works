@@ -36,6 +36,15 @@ if (Compare-Object $packageNames @($packages.Name)) {
     throw "Unexpected package set for $ReleaseVersion."
 }
 
+if ($ReleaseVersion -ge [version]'0.38.0') {
+    $frameworkAssemblies = @(foreach ($runtime in (dotnet --list-runtimes)) {
+        if ($runtime -match '^Microsoft\.NETCore\.App (10\.0\.\d+) \[(.+)\]$') {
+            (Get-ChildItem -LiteralPath (Join-Path $Matches[2] $Matches[1]) -Filter '*.dll' -File).BaseName
+        }
+    })
+    if (!$frameworkAssemblies.Count) { throw 'The .NET 10 shared runtime is required to verify Engine and Output assembly references.' }
+}
+
 function Get-EmbeddedText($reader, $resource) {
     $directory = $reader.PEHeaders.CorHeader.ResourcesDirectory
     $section = $reader.GetSectionData($directory.RelativeVirtualAddress)
@@ -84,10 +93,15 @@ function Get-AssemblyContents($entry, [string] $themeResource) {
                 $resources.Add($name)
                 if ($name -eq $themeResource) { $themeText = Get-EmbeddedText $reader $resource }
             }
+            $moduleCount = [Reflection.Metadata.Ecma335.MetadataReaderExtensions]::GetTableRowCount($metadata, 'ModuleRef')
             [pscustomobject]@{
                 Name = $metadata.GetString($metadata.GetAssemblyDefinition().Name)
                 References = @(foreach ($handle in $metadata.AssemblyReferences) {
                     $metadata.GetString($metadata.GetAssemblyReference($handle).Name)
+                })
+                NativeModules = @(for ($module = 1; $module -le $moduleCount; $module++) {
+                    $handle = [Reflection.Metadata.Ecma335.MetadataTokens]::ModuleReferenceHandle($module)
+                    $metadata.GetString($metadata.GetModuleReference($handle).Name)
                 })
                 Types = $types
                 ThemeFactories = $themeFactories
@@ -179,6 +193,13 @@ foreach ($product in $packageKinds) {
             $references = @($assembly.References | Where-Object { $_ -like 'Jalium.Works.*' })
             if ($assembly.Name -ne $id -or @($references | Where-Object { $_ -notin $referenceAllowlist }).Count) {
                 throw "$id has an unexpected assembly identity or dependency for $target."
+            }
+            if ($firstPartyRuntime) {
+                $allowedAssemblies = $frameworkAssemblies + $worksDependencies
+                $allowedNativeModules = if ($product -eq 'Output') { 'dwrite.dll' }
+                $unexpected = @($assembly.References | Where-Object { $_ -notin $allowedAssemblies }) +
+                    @($assembly.NativeModules | Where-Object { $_ -notin $allowedNativeModules })
+                if ($unexpected.Count) { throw "$id references third-party runtime libraries for ${target}: $($unexpected -join ', ')." }
             }
             $editorTypes = @($assembly.Types | Where-Object { ($_ -split '\.')[-1] -in $knownControls })
             $resources = @($assembly.Resources | Where-Object { $_ -match '\.(jalxaml|uic)$' })

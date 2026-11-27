@@ -36,6 +36,8 @@ public static partial class DocumentOutput
             private Matrix3x2 _transform = Matrix3x2.Identity;
             private RasterClip _clip = RasterClip.Rectangle(0, 0, page.Width, page.Height, Matrix3x2.Identity);
             private int? _tagStart;
+            private int _artifactDepth;
+            private PdfArtifactGlyphs? _artifactGlyphs;
 
             internal override void Save()
             {
@@ -91,6 +93,11 @@ public static partial class DocumentOutput
                     else if (!glyphs.Any(IsVisible)) return;
                 }
                 if (visible.Length == 0) return;
+                if (_artifactDepth != 0)
+                {
+                    (_artifactGlyphs ??= new()).Draw(page, font, visible, color);
+                    return;
+                }
                 if (!fonts.TryGetValue(font.Face, out var embedded))
                 {
                     embedded = new(font.Face, requireSubsets && (font.Face.EmbeddingFlags & 0x100) == 0);
@@ -154,12 +161,14 @@ public static partial class DocumentOutput
 
             internal override void NamedDestination(Vector2 point, string name)
             {
+                if (_artifactDepth != 0) return;
                 var at = Vector2.Transform(point, _transform);
                 writer.AddFirstDestination(name, number, Math.Clamp(at.X, 0, page.Width), Math.Clamp(at.Y, 0, page.Height));
             }
 
             internal override void LinkToDestination(FixedPageRect bounds, string name)
             {
+                if (_artifactDepth != 0) return;
                 var area = RasterClip.Rectangle(bounds.Left, bounds.Top, bounds.Width, bounds.Height, _transform).Intersect(_clip);
                 if (area.IsEmpty) return;
                 var visible = area.Bounds;
@@ -177,6 +186,9 @@ public static partial class DocumentOutput
                 page.FinishTaggedContent(_tagStart ?? throw new InvalidOperationException("固定版式结构标签尚未开始。"));
                 _tagStart = null;
             }
+
+            internal override void BeginArtifact() => _artifactDepth++;
+            internal override void EndArtifact() => _artifactDepth--;
         }
     }
 }

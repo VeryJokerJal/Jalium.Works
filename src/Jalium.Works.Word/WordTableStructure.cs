@@ -106,7 +106,9 @@ internal static class WordTableStructure
         var structureRows = table.Rows;
         var widths = table.ColumnWidths;
         if (rows)
-            structureRows = insert ? structureRows.Insert(index, new(Guid.NewGuid(), [])) : structureRows.RemoveAt(index);
+            structureRows = insert
+                ? structureRows.Insert(index, new(Guid.NewGuid(), [], Header: index < table.RepeatingHeaderRowCount))
+                : structureRows.RemoveAt(index);
         else
             widths = insert ? widths.Insert(index, CheckedWidth(width)) : widths.RemoveAt(index);
 

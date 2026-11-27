@@ -140,11 +140,24 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
 
 public sealed record TextTableCell(Guid Id, ImmutableArray<TextParagraph> Paragraphs, int ColumnSpan = 1, string? Fill = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableMargins? Margins { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public TextTableVerticalAlignment VerticalAlignment { get; init; }
+
     public static TextTableCell Create() => new(Guid.NewGuid(), [TextParagraph.Create()]);
 }
 
 public sealed record TextTableRow(Guid Id, ImmutableArray<TextTableCell> Cells, bool Header = false)
 {
+    /// <summary>True keeps a row together when feasible. False explicitly allows a split.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KeepTogether { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableMargins? CellMargins { get; init; }
+
     public static TextTableRow Create(int columns) => new(Guid.NewGuid(),
         Enumerable.Range(0, columns).Select(_ => TextTableCell.Create()).ToImmutableArray());
 }
@@ -153,6 +166,27 @@ public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<d
 {
     /// <summary>Rectangles spanning multiple rows. The upper-left cell owns the content.</summary>
     public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableMargins? CellMargins { get; init; }
+
+    [JsonIgnore]
+    public int RepeatingHeaderRowCount => Rows.TakeWhile(row => row.Header).Count();
+}
+
+public enum TextTableVerticalAlignment { Top, Center, Bottom }
+
+/// <summary>Cell margins in points. An unspecified side inherits the next applicable default.</summary>
+public sealed record TextTableMargins(double? Left = null, double? Top = null, double? Right = null, double? Bottom = null)
+{
+    internal bool IsEmpty => Left is null && Top is null && Right is null && Bottom is null;
+    internal bool IsValid => Side(Left) && Side(Top) && Side(Right) && Side(Bottom);
+
+    internal static TextTableMargins Resolve(TextTableMargins? cell, TextTableMargins? row, TextTableMargins? table) =>
+        new(cell?.Left ?? row?.Left ?? table?.Left ?? 5, cell?.Top ?? row?.Top ?? table?.Top ?? 5,
+            cell?.Right ?? row?.Right ?? table?.Right ?? 5, cell?.Bottom ?? row?.Bottom ?? table?.Bottom ?? 5);
+
+    private static bool Side(double? value) => value is null or >= 0 and <= 14_400;
 }
 
 public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets) : OfficeDocument(Id)

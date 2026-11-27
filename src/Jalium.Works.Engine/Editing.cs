@@ -549,16 +549,19 @@ internal static class DocumentValidation
         {
             if (table is null || !Unique(table.Id) || table.AfterParagraphId is { } anchor && !anchorIds.Contains(anchor)
                 || table.ColumnWidths.IsDefaultOrEmpty || table.ColumnWidths.Length > 63 || table.Rows.IsDefaultOrEmpty
-                || table.Rows.Length > 12_000 || table.ColumnWidths.Any(width => !double.IsFinite(width) || width is < 1 or > 14_400))
+                || table.Rows.Length > 12_000 || table.ColumnWidths.Any(width => !double.IsFinite(width) || width is < 1 or > 14_400)
+                || table.CellMargins is { IsValid: false })
                 throw new InvalidDataException("表格的标识、尺寸或结构无效。");
             foreach (var row in table.Rows)
             {
-                if (row is null || !Unique(row.Id) || row.Cells.IsDefaultOrEmpty || row.Cells.Length > table.ColumnWidths.Length)
+                if (row is null || !Unique(row.Id) || row.Cells.IsDefaultOrEmpty || row.Cells.Length > table.ColumnWidths.Length ||
+                    row.CellMargins is { IsValid: false })
                     throw new InvalidDataException("表格行结构无效。");
                 int column = 0;
                 foreach (var cell in row.Cells)
                 {
-                    if (cell is null || !Unique(cell.Id) || cell.ColumnSpan < 1 || cell.ColumnSpan > table.ColumnWidths.Length)
+                    if (cell is null || !Unique(cell.Id) || cell.ColumnSpan < 1 || cell.ColumnSpan > table.ColumnWidths.Length ||
+                        cell.Margins is { IsValid: false } || !Enum.IsDefined(cell.VerticalAlignment))
                         throw new InvalidDataException("表格单元格结构无效。");
                     column += cell.ColumnSpan;
                     ValidateParagraphs(cell.Paragraphs, allowFloatingPictures: false);

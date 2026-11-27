@@ -250,8 +250,8 @@ public sealed class WordTableMergeTests
             string continued = misaligned
                 ? """<w:tc><w:tcPr><w:vMerge/></w:tcPr><w:p><w:r><w:t>保留源文本</w:t></w:r></w:p></w:tc><w:tc><w:p/></w:tc>"""
                 : """<w:tc><w:tcPr><w:gridSpan w:val="2"/><w:vMerge/></w:tcPr><w:p/></w:tc>""";
-            string rowProperties = unsupportedLayout ? "<w:trPr><w:cantSplit/></w:trPr>" : "";
-            string cellProperties = unsupportedLayout ? """<w:vAlign w:val="center"/>""" : "";
+            string rowProperties = unsupportedLayout ? """<w:trPr><w:trHeight w:val="400" w:hRule="exact"/></w:trPr>""" : "";
+            string cellProperties = unsupportedLayout ? "<w:noWrap/>" : "";
             Add("word/document.xml", $"""
                 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
                   <w:body><w:p><w:r><w:t>样本</w:t></w:r></w:p>
