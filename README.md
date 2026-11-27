@@ -1,58 +1,124 @@
 # Jalium Works
 
-Jalium Works 是面向 Windows x64 的原生办公工作区。桌面端提供文字文档、电子表格、演示文稿、PDF、本地笔记和邮件。Jalium Works SDK 提供无窗口的文档读取、事务编辑、计算、固定页面布局和导出，并提供可嵌入的 Jalium 控件包。
+Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历和通讯录。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
 
-## 桌面端
+[平台支持](#平台支持) · [功能](#办公工作区) · [从源码运行](#从源码运行) · [SDK 接入](#jalium-works-sdk) · [发布与验证](#发布与验证)
 
-使用 .NET 10 SDK 从解决方案构建并启动。
+## 平台支持
+
+**Jalium.UI 26.11.1** 为 Windows、macOS、Linux 和 Android 提供原生应用宿主。Windows 使用 Win32 与 Direct3D 12，macOS 使用 AppKit 与 Metal，Linux 可运行于 X11 或 Wayland，Android 通过原生 Activity 接入，Linux 和 Android 都提供 Vulkan 与软件渲染路径。依赖属性、数据绑定、命令、资源字典和 JALXAML 模板可在采用对应平台宿主的项目中使用。上游也提供 iOS、iPadOS 和 tvOS 的开发宿主，以及 visionOS 的原生构建路径。各平台和运行时标识的验收范围见上游说明。 [Jalium.UI 平台状态](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/README.zh-CN.md#平台与项目状态) · [Linux 验证矩阵](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/docs/linux-parity-status.md)
+
+**Jalium Works 0.37.0** 的发布验证覆盖以下组件。
+
+| Works 组件 | 已验证平台 | 用途 |
+| --- | --- | --- |
+| 桌面工作区 | Windows x64，`net10.0-windows10.0.19041.0` | 交互式文档编辑、阅读和个人信息管理 |
+| SDK 图形控件 | Windows x64，`net10.0-windows10.0.19041.0` | 将产品控件和默认主题嵌入 Jalium 应用 |
+| 无窗口 SDK、CLI 和转换服务 | Windows x64、Linux x64，`net10.0` | 批处理、服务部署、文档生成和固定版式输出 |
+
+Linux x64 验证在 Ubuntu 24.04 WSL 完成。Works 的 Linux 桌面、macOS 和移动端仍需完成应用适配与发布验收。自建 Linux SDK 宿主进行固定版式输出时需要相应的 SkiaSharp 原生包、系统字体和 fontconfig。 [构建与部署要求](docs/Aot.md)
+
+## 办公工作区
+
+桌面端提供最近文件、固定、搜索、模板、多标签和恢复副本。首次启动会生成可编辑样例，方便直接体验各个模块。
+
+| 模块 | 主要功能 |
+| --- | --- |
+| **文字文档** · DOCX | 段落与字符格式、多级列表、分节、分栏、页眉页脚和页码。支持目录域、书签、链接、题注与交叉引用，以及批注和修订审阅。正文图表可编辑数据，保存为原生图表与内嵌 XLSX。固定页面支持中文禁则、标点挤压和中西文间距。 |
+| **电子表格** · XLSX | 稀疏工作表与虚拟网格，支持跨表引用、依赖增量重算、命名公式、查找函数和受支持的动态数组。提供冻结窗格、结构化表格、筛选、排序、条件格式、数据验证和编辑保护。原生图表可设置轴刻度、网格、数据标签、趋势线和误差线。 |
+| **演示文稿** · PPTX | 管理幻灯片、形状、图像、表格、可编辑图表和讲者备注。支持演示排练、放映计时、切换、基础对象动画和点击跳转，并可编排对象阅读顺序。 |
+| **PDF** | 阅读、按页导航、书签、文字查找和打印预览。可重排、旋转、裁剪、合并及提取页面，并保存独立副本。支持批注、AcroForm 表单和区域脱敏。配置本地验证器后可核验 PDF/A-2b 和 PDF/UA-1。 |
+| **笔记** · JNOTES | 使用层级笔记本组织页面，通过空间画布编排内容。支持带压力墨迹、套索、整笔擦除与对象检索。宿主可接入文字与数学识别。 |
+| **邮件** · EML | 导入和搜索本地邮件，查看安全文本预览，导出 EML 原件和附件。草稿自动保存，并可从通讯录选择收件人、抄送和密送地址。 |
+| **日历和通讯录** · ICS、vCard | 日历提供日、周、月和议程视图，支持时区、重复实例编辑和本地提醒。通讯录提供个人分组、组织目录快照、可撤销的重复项合并，以及 UTF-8 vCard 导入导出。 |
+
+Word、Excel 和 PowerPoint 通过固定页面布局导出可搜索 PDF 和 PNG。原生 `JWORK` 包保存文档模型及兼容信息。原始文件未编辑时，Works 可以复制原文件字节。识别到格式差异时，Works 提供兼容性诊断，并引导用户将可能丢失格式的编辑结果另存为副本。 [格式能力与兼容性](docs/DeliveryProfile.md)
+
+## 从源码运行
+
+安装 `global.json` 指定的 .NET SDK。当前基线为 **10.0.403**。
+
+### Windows 桌面
 
 ```powershell
 dotnet restore Jalium.Works.slnx --locked-mode
-dotnet run --project src/Jalium.Works.Desktop
+dotnet run --project src/Jalium.Works.Desktop --no-restore
 ```
 
-- 工作区提供本地最近文件、固定、名称检索、模板、多标签，以及恢复副本。首次启动生成可以编辑的样例。
-- 文字编辑支持段落样式、对齐、字符格式、查找替换、纸张和方向。正文画布显示 PNG 和 JPEG 图片，可调整尺寸、裁剪、旋转、定位、环绕和替代文字。固定页面支持中文禁则、标点挤压、中西文间距和段落两端对齐。页眉页脚支持首页、奇偶页和动态页码。
-- 工作簿使用稀疏单元格、虚拟网格、跨表引用、选区、基础格式和公式填充。支持冻结窗格、多键排序、命名公式与区域、条件聚合以及 XLOOKUP、INDEX 和 MATCH 等查找与引用函数。普通单元格编辑按已提交的变更地址增量重算。支持整行整列聚合、直接定位单元格和可取消查找。插入或删除工作表行列时，在同一事务中调整受支持的单元格及范围引用。
-- 演示支持幻灯片重排、复制、隐藏、文本框、基础形状、PNG/JPEG 图片、表格、演讲备注及放映。表格可合并单元格、调整行列尺寸和格式，并保存为可编辑的 PPTX。
-- PDF 支持原生页面显示、页码导航、可展开的书签和命名目标、文字检索、复制本页和打印预览。页面整理可以重排、旋转、裁剪、选页提取和合并，并保存到独立文件。
-- Word 正文支持项目符号、多级编号、分节和节内页码重启。目录窗格按标题和书签定位，并可生成带页码和内部链接的 DOCX 目录副本。Excel 支持工作簿结构与工作表编辑保护，可为选区开放编辑并保留 XLSX 规则。
-- Word 可插入并更新原生 DOCX 目录域。Excel 可预览分列、编码导入、类型转换及去重。PowerPoint 支持对象点击跳转。PDF 批注支持标记、便笺、手绘、图章和回复，可保存独立副本并重新打开编辑。
-- Word 支持正文和表格批注线程。Excel 支持绑定数据的原生 XLSX 图表。PowerPoint 提供自动推进和多种切换效果。PDF 支持原生 AcroForm 填写、校验和外观更新。
-- Word 支持图片和表格题注，以及随对象移动更新的交叉引用。Excel 可从单元格检查公式依赖、求值步骤和错误来源。PowerPoint 可编辑随 PPTX 保存的图表数据。PDF 可永久删除标记区域并导出清除原元数据的副本。
-- Word 可折叠、移动和调整整章的标题层级。Excel 支持行列大纲和分类汇总。PowerPoint 支持单页排练重录，并可单独编排对象的阅读顺序。
-- 文字、工作簿和演示的打印预览可将当前页导出为 144 DPI PNG。SDK 和 CLI 可设置页码、DPI、裁剪区域和透明背景。
-- 笔记支持层级组织、空间画布与对象检索。邮件支持本地 EML 导入、原件导出、筛选与持久草稿。
-- 通讯录支持个人分组、组织目录快照、vCard 和可撤销的重复项合并。邮件草稿可按姓名、组织或邮箱选择收件地址。
-- Word 原生 DOCX 图表可编辑数据，并用于固定页面输出。Excel 原生 XLSX 图表可调整轴、网格、标签与图例，并设置线性趋势线和误差线。
+### Windows 或 Linux CLI
 
-已识别的格式差异会进入界面报告。原包未改动时可以复制原始字节。需要降级的编辑结果走另存副本流程。
+在仓库根目录运行。示例检查仓库自带的合成 DOCX，并将结构和兼容性信息输出为 JSON。
+
+```sh
+dotnet restore src/Jalium.Works.Cli --locked-mode
+dotnet run --project src/Jalium.Works.Cli --no-restore -- inspect eng/compatibility/fixtures/word-report.docx
+```
+
+CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`，可将文档转换、公式结果读取、PDF 查找、页面渲染及合规验证接入批处理。 [命令入口](src/Jalium.Works.Cli/Program.cs) · [输出和字体配置](docs/SDK.md#固定页面环境和字体)
 
 ## Jalium Works SDK
 
-按产品引用 `Jalium.Works.Word`、`Jalium.Works.Excel`、`Jalium.Works.PowerPoint`、`Jalium.Works.Pdf`、`Jalium.Works.Notes` 或 `Jalium.Works.Mail`。每个包提供 `net10.0` 无界面 API，Windows 目标同时提供专属 Jalium 控件和默认 JALXAML `ControlTemplate`。宿主可通过产品入口的 `CreateTheme()` 加载样式，也可覆写配色或替换模板。共享 SDK 提供文档会话、事务和服务客户端。
+| 产品包 | 无窗口 API | Jalium 控件 |
+| --- | --- | --- |
+| `Jalium.Works.Word` | `WordSdk` | `WordEditor` |
+| `Jalium.Works.Excel` | `ExcelSdk` | `ExcelEditor` |
+| `Jalium.Works.PowerPoint` | `PowerPointSdk` | `PowerPointEditor` |
+| `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` |
+| `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
+| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace` |
 
-```powershell
-dotnet pack Jalium.Works.slnx -c Release --no-restore -p:WarnOnPackingNonPackableProject=false -o artifacts/nuget
+各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。
+
+### 无窗口导出
+
+引用 `Jalium.Works.Word` 后，可以在后台把 DOCX 生成 PDF。
+
+```csharp
+using Jalium.Works.Word;
+
+await using var session = await WordSdk.OpenAsync("report.docx");
+await using var pdf = new FileStream("report.pdf", FileMode.CreateNew);
+await session.ExportAsync(pdf, "Report");
 ```
 
-完整接口、包引用、无窗口宿主、桌面嵌入及主题替换用法见 [SDK 接入指南](docs/SDK.md)。
+### 嵌入编辑器与替换模板
+
+产品控件采用 **Lookless Control** 模式。控件处理编辑、命令和状态，产品包的 JALXAML `ControlTemplate` 定义工具栏、窗格、内容布局和视觉状态。宿主可以直接使用默认模板、覆盖深色或高对比度配色，或提供自己的模板。自定义模板通过 `TemplateState` 和约定的 `PART_*` 部件接入交互。 [模板和部件契约](docs/SDK.md#嵌入与换肤)
+
+在 Jalium 应用的资源中合并 Word 主题，然后把 `WordSdk.OpenAsync` 返回的会话赋给 `WordEditor.SdkSession`。宿主关闭编辑器时先解绑会话，再释放会话资源。
+
+```csharp
+Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
+```
+
+### 运行独立 SDK 示例
+
+在 Windows 从源码生成本地包，再还原和运行示例。
+
+```powershell
+dotnet restore Jalium.Works.slnx --locked-mode
+dotnet pack Jalium.Works.slnx -c Release --no-restore -p:WarnOnPackingNonPackableProject=false -o artifacts/nuget
+dotnet restore samples/Jalium.Works.Sdk.Headless --configfile samples/NuGet.Config --force-evaluate
+dotnet run --project samples/Jalium.Works.Sdk.Headless --no-restore -- artifacts/sdk-example.pdf
+```
+
+无窗口示例展示工作簿计算、文件往返、PDF 输出和远程会话，还提供 Word 图表、Excel 图表及通讯录专项入口。嵌入示例在宿主窗口中使用 Excel 产品包，可交互验证修改单元格、公式重算和撤销。 [无窗口示例](samples/Jalium.Works.Sdk.Headless/Program.cs) · [嵌入示例](samples/Jalium.Works.Sdk.Embedded/SampleWindow.jalxaml) · [SDK 指南](docs/SDK.md)
 
 ## 转换服务
 
-`Jalium.Works.Server` 提供远程转换、受控文档和版本历史。客户端可以提交转换、下载制品、提交带基线版本的类型化编辑，并恢复历史版本。服务按租户及调用方授权。文档所有者可查询操作审计，调用者可预览和导出自己请求及后台转换的脱敏诊断。[服务部署与验证](docs/Service.md)
+`Jalium.Works.Server` 提供独立 HTTP API。`WorksJobClient` 提交转换任务、查询进度并下载带摘要的制品。`WorksDocumentClient` 管理文档、提交带基线修订的编辑、查询历史版本和恢复旧版本。服务按租户及调用方校验权限，记录所有者可查询的文档审计，并支持调用方预览和下载自己的脱敏诊断。当前部署采用单节点持久队列和独立 CLI 工作进程。 [服务配置与 API](docs/Service.md)
 
 ## 发布与验证
+
+完成还原后，可以运行自动化测试，并在安装 Visual Studio C++ 桌面工具与 Windows SDK 的 x64 环境发布原生桌面程序。
 
 ```powershell
 dotnet test Jalium.Works.slnx -c Release --no-restore
 dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/desktop-win-x64-aot
 ```
 
-当前交付配置为 0.37.0 阶段版。Windows x64 桌面、CLI、服务和独立 SDK 示例提供 Native AOT 发布配置，Linux x64 提供无窗口 SDK、CLI 和服务发布配置。[Native AOT 构建与验收](docs/Aot.md) · [性能基准](docs/Performance.md)
-
-实时协作、专业应用、遗留文件深度兼容、完整 Office 对标语料及其他平台的验收仍待实施。[阶段交付与能力](docs/DeliveryProfile.md)和[公开需求追踪表](docs/requirements.csv)记录逐项编号、状态和实现证据。
+0.37.0 验证通过 634 项托管测试，并验证了 Windows x64 桌面、CLI、服务和独立 SDK 示例，以及 Linux x64 无窗口 SDK、CLI 与服务的 Native AOT 产物。实时协作、更多专业办公流程、历史格式深度兼容及其他平台的应用验收仍在推进。 [Native AOT 构建与验收](docs/Aot.md) · [兼容性语料](eng/compatibility/README.md) · [性能基准](docs/Performance.md) · [逐项覆盖状态](docs/requirements.csv)
 
 ## 开源许可证
 
-Jalium Works 源码采用 [Apache-2.0](LICENSE)。依赖项保留各自的许可证。[第三方依赖与声明](docs/ThirdParty.md)
+Jalium Works 源码采用 Apache-2.0。第三方依赖沿用各自的许可证。 [LICENSE](LICENSE) · [第三方依赖与声明](docs/ThirdParty.md)
