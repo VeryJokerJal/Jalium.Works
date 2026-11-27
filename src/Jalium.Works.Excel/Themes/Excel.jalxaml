@@ -202,6 +202,8 @@
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,4">
             <WrapPanel ItemHeight="34">
               <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <sdk:WorkButton Height="30" Padding="8,0" Content="粘贴" Command="{Binding PasteCommand}"
+                                AccessibleName="粘贴到工作表" ToolTip="粘贴（Ctrl+V）" />
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="格式" VerticalAlignment="Center" Margin="3,0,10,0" />
                 <sdk:WorkButton Content="B" FontWeight="Bold" Height="30" Width="32" Padding="0" Command="{Binding FormatCommand}" CommandParameter="Bold"
                                 automation:AutomationProperties.Name="粗体" ToolTip="粗体" />
@@ -1770,6 +1772,8 @@
                       <DockPanel>
                         <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Margin="6,0,0,0" Command="{Binding Charts.GoTo}"
                                         AccessibleName="定位图表" />
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="复制" Height="28" Margin="6,0,0,0" Command="{Binding Charts.Copy}"
+                                        AccessibleName="复制可编辑图表" ToolTip="复制可编辑图表" />
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Summary}"
                                    TextWrapping="Wrap" VerticalAlignment="Center" />
                       </DockPanel>

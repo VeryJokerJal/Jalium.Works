@@ -7,6 +7,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Controls.Platform;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
@@ -23,6 +24,7 @@ public partial class ExcelEditor : DocumentPane
     private WorkbookCalculation? _calculation;
     private Guid _selectedSheet;
     private bool _formulaDirty;
+    private bool _reviewingClipboard;
     private CancellationTokenSource? _searchCancellation;
 
     static ExcelEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(ExcelEditor), new FrameworkPropertyMetadata(typeof(ExcelEditor)));
@@ -652,9 +654,51 @@ public partial class ExcelEditor : DocumentPane
         }
     }
 
-    private void Paste(object? sender, EventArgs e)
+    private async void Paste(object? sender, EventArgs e) => await PasteAsync();
+
+    private async Task PasteAsync()
     {
-        if (!CanEdit || _grid is not { } grid || ActiveSheet is not { } sheet || Clipboard.GetText() is not { Length: > 0 } text)
+        if (_reviewingClipboard || !CanEdit || _grid is not { } grid || Session is not { } session) return;
+        try
+        {
+            CommitPendingInput();
+            if (ActiveSheet is not { } sheet) return;
+            if (WorksClipboardHost.ReadTable() is not { } table)
+            {
+                if (Clipboard.GetText() is { Length: > 0 } text) PasteText(grid, sheet, text);
+                return;
+            }
+
+            var destination = grid.Anchor;
+            var preview = ExcelSdk.PreviewPasteTable(session.Snapshot, sheet.Id, destination, table);
+            string summary = $"粘贴到「{sheet.Name}」的 {preview.Range}，共 {table.Rows.Length} 行 × {table.ColumnWidths.Length} 列。";
+            if (preview.OverwrittenCells > 0) summary += $" 将覆盖 {preview.OverwrittenCells} 个已有内容的单元格。";
+            _reviewingClipboard = true;
+            var formatting = await WorksClipboardHost.ConfirmAsync("粘贴正文表格", summary, preview.Notices);
+            if (formatting is not { } choice) return;
+            if (!ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) || ActiveSheet?.Id != preview.SheetId || grid.Anchor != destination)
+                throw new InvalidOperationException("粘贴位置已更改。请选择目标单元格后重试。");
+            var result = session.Execute(EditCommand.Create(preview.Snapshot, preview.ToEdit(choice, acceptChanges: true), "Desktop"));
+            if (result.Changed)
+            {
+                grid.Select(preview.Range.Start, preview.Range.End, scroll: false);
+                SetStatus($"已粘贴表格 · {preview.Range}");
+            }
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            SetStatus(error.Message);
+            Report?.Invoke(error.Message);
+        }
+        finally
+        {
+            _reviewingClipboard = false;
+        }
+    }
+
+    private void PasteText(CellGrid grid, Worksheet sheet, string text)
+    {
+        if (text.Length == 0)
             return;
         if (text.Length > 4_000_000)
         {
@@ -800,6 +844,7 @@ public partial class ExcelEditor : DocumentPane
             RemoveSheetCommand = new(owner.RemoveSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length > 1);
             ManageSheetCommand = new(() => ManagerOpen = !ManagerOpen);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
+            PasteCommand = new(() => _ = owner.PasteAsync(), () => owner.CanEdit && owner._grid is not null);
             EditCommand = new(owner.CommitPendingInput, () => owner.CanEdit);
             FormatCommand = new(value => { if (value is string mode) owner.Format(mode); }, _ => owner.CanEdit);
             ToggleFormatTools = new(() => FormatToolsOpen = !FormatToolsOpen);
@@ -856,6 +901,7 @@ public partial class ExcelEditor : DocumentPane
         public WorksCommand AddSheetCommand { get; }
         public WorksCommand RenameSheetCommand { get; }
         public WorksCommand RemoveSheetCommand { get; }
+        public WorksCommand PasteCommand { get; }
         public WorksCommand ManageSheetCommand { get; }
         public WorksCommand FillCommand { get; }
         public WorksCommand EditCommand { get; }
@@ -1017,7 +1063,7 @@ public partial class ExcelEditor : DocumentPane
 
         internal void RefreshCommands()
         {
-            AddSheetCommand.Requery(); EditCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
+            AddSheetCommand.Requery(); EditCommand.Requery(); PasteCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
             ToggleMergeTools.Requery(); EditMergeCommand.Requery();
             RenameSheetCommand.Requery(); RemoveSheetCommand.Requery(); FillCommand.Requery();
             ToggleSortCommand.Requery(); ApplySortCommand.Requery();

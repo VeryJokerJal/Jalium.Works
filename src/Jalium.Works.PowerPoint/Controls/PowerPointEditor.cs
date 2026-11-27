@@ -65,6 +65,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.MoveCompleted -= MoveObject;
             _stage.RemoveRequested -= DeleteObject;
             _stage.ClearCellRequested -= ClearTableCell;
+            _stage.PasteChartRequested -= PasteChartRequested;
         }
         base.OnApplyTemplate();
         _reviewPane = GetTemplateChild("PART_SlideReview") as SlideReviewPane;
@@ -103,6 +104,7 @@ public partial class PowerPointEditor : DocumentPane
             _stage.MoveCompleted += MoveObject;
             _stage.RemoveRequested += DeleteObject;
             _stage.ClearCellRequested += ClearTableCell;
+            _stage.PasteChartRequested += PasteChartRequested;
         }
         UpdateStage(refreshThumbnails: true);
     }
@@ -667,6 +669,7 @@ public partial class PowerPointEditor : DocumentPane
                 NotifyInspectorMode();
             }, () => owner.Session is not null);
             ToggleChartsCommand = new(owner.ToggleChartPane, () => owner.SelectedObject?.Chart is not null);
+            PasteChartCommand = new(() => _ = owner.PasteChartAsync(), () => owner.CanEdit && owner.CurrentSlide is not null);
             ToggleReadingOrderCommand = new(owner.ToggleReadingOrder, () => owner._accessibilityPane is not null && owner.CurrentSlide is not null);
             DeleteObjectCommand = new(() => owner.DeleteObject(null, EventArgs.Empty), () => owner.CanEdit && owner.SelectedObject is not null);
             PlayCommand = new(() => owner.Present(split: false));
@@ -713,6 +716,7 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand ToggleCommentsCommand { get; }
         public WorksCommand ToggleAnimationsCommand { get; }
         public WorksCommand ToggleChartsCommand { get; }
+        public WorksCommand PasteChartCommand { get; }
         public WorksCommand ToggleReadingOrderCommand { get; }
         public WorksCommand DeleteObjectCommand { get; }
         public WorksCommand PlayCommand { get; }
@@ -800,6 +804,7 @@ public partial class PowerPointEditor : DocumentPane
             ToggleAnimationsCommand.Requery();
             RehearseCommand.Requery();
             ToggleChartsCommand.Requery();
+            PasteChartCommand.Requery();
             ToggleReadingOrderCommand.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,

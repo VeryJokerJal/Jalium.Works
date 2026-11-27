@@ -31,6 +31,7 @@ public sealed class WordTables : Control
         {
             _grid.CellEdited -= CellEdited;
             _grid.ClearRequested -= ClearCell;
+            _grid.CopyRequested -= CopyTableRequested;
         }
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_TableSurface") is FrameworkElement surface)
@@ -40,6 +41,7 @@ public sealed class WordTables : Control
         {
             _grid.CellEdited += CellEdited;
             _grid.ClearRequested += ClearCell;
+            _grid.CopyRequested += CopyTableRequested;
             _grid.Zoom = .87;
             RefreshGrid(reset: true);
         }
@@ -49,6 +51,23 @@ public sealed class WordTables : Control
 
     private TextTable? Current => _document?.Tables.FirstOrDefault(table => table.Id == _selected);
     private bool CanEdit => _editor?.Session is { IsReadOnly: false };
+
+    private void CopyTableRequested(object? sender, EventArgs e) => CopyTable();
+
+    private void CopyTable()
+    {
+        Commit();
+        if (Current is not { } table || _editor?.Session?.Snapshot.Document is not TextDocument document) return;
+        try
+        {
+            WorksClipboardHost.CopyTable(WordSdk.CopyTable(document, table.Id));
+            _editor.Report?.Invoke("已复制正文表格。");
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _editor.Report?.Invoke(error.Message);
+        }
+    }
 
     internal void Update(WordEditor editor, TextDocument document)
     {
@@ -192,11 +211,13 @@ public sealed class WordTables : Control
         internal TableModel(WordTables owner)
         {
             _owner = owner;
+            CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
             AddCommand = new(owner.AddRow, () => owner.CanEdit && owner.Current is not null);
             RemoveRowCommand = new(owner.RemoveRow, () => owner.CanEdit && owner.Current?.Rows.Length > 1);
             RemoveTableCommand = new(owner.RemoveTable, () => owner.CanEdit && owner.Current is not null);
         }
         public ObservableCollection<TableTab> Tabs { get; } = [];
+        public WorksCommand CopyCommand { get; }
         public WorksCommand AddCommand { get; }
         public WorksCommand RemoveRowCommand { get; }
         public WorksCommand RemoveTableCommand { get; }
@@ -206,7 +227,7 @@ public sealed class WordTables : Control
         internal void Refresh()
         {
             Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility));
-            AddCommand.Requery(); RemoveRowCommand.Requery(); RemoveTableCommand.Requery();
+            CopyCommand.Requery(); AddCommand.Requery(); RemoveRowCommand.Requery(); RemoveTableCommand.Requery();
         }
     }
 

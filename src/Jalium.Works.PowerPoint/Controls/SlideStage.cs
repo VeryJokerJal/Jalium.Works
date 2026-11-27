@@ -40,6 +40,7 @@ public partial class SlideStage : Control
     internal event EventHandler<ShapeMove>? MoveCompleted;
     internal event EventHandler? RemoveRequested;
     internal event EventHandler? ClearCellRequested;
+    internal event EventHandler? PasteChartRequested;
 
     internal double Zoom
     {
@@ -202,6 +203,12 @@ public partial class SlideStage : Control
         {
             StopMorphPreview();
             if (e.Key == Key.Escape) { e.Handled = true; return; }
+        }
+        if (!_readOnly && e.Key == Key.V && e.KeyboardModifiers == ModifierKeys.Control && PasteChartRequested is { } paste)
+        {
+            paste(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
         }
         if (e.Key is Key.Left or Key.Right && (e.KeyboardModifiers & ModifierKeys.Alt) != 0)
         {

@@ -35,6 +35,8 @@ Linux x64 验证在 Ubuntu 24.04 WSL 完成。Works 的 Linux 桌面、macOS 和
 
 Word、Excel 和 PowerPoint 通过固定页面布局导出可搜索 PDF 和 PNG。原生 `JWORK` 包保存文档模型及兼容信息。原始文件未编辑时，Works 可以复制原文件字节。识别到格式差异时，Works 提供兼容性诊断，并引导用户将可能丢失格式的编辑结果另存为副本。 [格式能力与兼容性](docs/DeliveryProfile.md)
 
+Word 的正文表格可以复制到 Excel，保留可编辑单元格、横向合并和图片。Excel 的常用图表可以粘贴到 PowerPoint，在演示中独立编辑数据。粘贴前可核对覆盖和转换提示，选择保留源格式或匹配目标格式。 [跨应用粘贴](docs/SDK.md#跨应用粘贴)
+
 Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制代码，将 Word、Excel 和 PowerPoint 导出为可搜索 PDF 和分块 PNG。渲染器读取受支持的静态 TrueType 与 OpenType CFF 字体。Linux 可从系统字体目录匹配字体，包含适用于中日韩文字的 Noto CJK。导出报告记录实际字体、样式及文件指纹。 [SDK 固定版式输出](docs/SDK.md)
 
 Word 的列表、表格、脚注、公式、页面装饰及图片环绕使用同一套固定版式布局。工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。 [渲染与第三方依赖](docs/ThirdParty.md)

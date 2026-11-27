@@ -51,6 +51,20 @@
     <Setter Property="FontSize" Value="20" />
     <Setter Property="FontWeight" Value="SemiBold" />
   </Style>
+  <Style TargetType="{x:Type works:WorksPasteReview}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksPasteReview}">
+        <StackPanel MinWidth="280" MaxWidth="480">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{TemplateBinding Summary}" TextWrapping="Wrap" />
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="1" CornerRadius="8" Margin="0,12,0,0" Padding="12,10"
+                  Visibility="{TemplateBinding DetailsVisibility}">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{TemplateBinding Details}" TextWrapping="Wrap" />
+          </Border>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style x:Key="Works.GroupLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
     <Setter Property="FontSize" Value="12" />
     <Setter Property="FontWeight" Value="SemiBold" />

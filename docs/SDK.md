@@ -379,6 +379,16 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 `SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持簇状柱形和条形、折线、面积、饼和环。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。
 
+## 跨应用粘贴
+
+`WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。横向合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。
+
+`ExcelSdk.CopyChart(excel, sheetId, chartId)` 按指定修订计算图表。用 `PowerPointSdk.PreviewPasteChart(deck, slideId, clipboard)` 查看当前幻灯片上的插入位置、类别、系列和转换提示，再调用 `PowerPointSdk.PasteChart`。保留源格式时可携带显式系列颜色。匹配目标格式时应用演示图表默认配色。两种方式都保留可编辑数据，保存 PPTX 时同步写入内嵌工作簿与缓存。跨系列类别差异、工作簿链接和高级图表格式会在预览中列出。散点图仍待支持。
+
+存在转换提示或内容覆盖时，调用方在用户确认后传入 `acceptChanges: true`。预览绑定目标修订，其他编辑使预览失效时可重新生成。提交后的表格、合并、图片与行高可一次撤销。
+
+`WorksClipboard.EncodeTable` / `DecodeTable` 与 `EncodeChart` / `DecodeChart` 提供自包含的版本化数据。无窗口宿主可直接在会话间传递对象，也可使用 `TableText`、`TableHtml` 和 `ChartText` 提供通用剪贴板表示。Windows 编辑器通过 Jalium 剪贴板和可换肤的确认控件使用同一预览与提交逻辑。 [DOCX、XLSX 与 PPTX 回归用例](../tests/Jalium.Works.Tests/CrossApplicationClipboardTests.cs)
+
 ## 演示 SVG 与三维模型
 
 `SlideVisualAsset.ReadSvg` 和 `ReadGlb` 创建携带原始字节的资源。使用 `PowerPointSdk.InsertVisual` 插入资源和可选封面，`GetVisualDisplay` 查询渲染状态。原生 PPTX 和 JWORK 保留受支持的资源。SVG 的受支持图元直接以矢量渲染，复杂 SVG 和三维模型使用可用的静态封面。三维交互和材质编辑待实现。[SVG 与三维回退示例](../samples/Jalium.Works.Sdk.Headless/SlideVectorExample.cs)

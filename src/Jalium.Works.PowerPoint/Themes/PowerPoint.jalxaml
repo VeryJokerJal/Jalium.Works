@@ -470,6 +470,8 @@
                                   automation:AutomationProperties.Name="插入幻灯片表格" />
                   <sdk:WorkButton Height="30" Content="图表" Command="{Binding ObjectCommand}" CommandParameter="Chart"
                                   automation:AutomationProperties.Name="插入幻灯片图表" />
+                  <sdk:WorkButton Height="30" Content="粘贴图表" Command="{Binding PasteChartCommand}"
+                                  AccessibleName="粘贴可编辑图表" ToolTip="粘贴工作表图表（Ctrl+V）" />
                   <sdk:WorkButton Height="30" Content="公式" Command="{Binding InsertEquationCommand}" IsCurrent="{Binding Equations.IsOpen}"
                                   automation:AutomationProperties.Name="插入幻灯片公式" />
                 </StackPanel>

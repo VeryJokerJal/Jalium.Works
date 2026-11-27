@@ -1926,11 +1926,15 @@
             </StackPanel>
             <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,1"
                     Padding="8,3" Visibility="{Binding GridVisibility}">
-              <StackPanel Orientation="Horizontal">
-                <sdk:WorkButton Height="29" Content="+ 插入行" Command="{Binding AddCommand}" />
-                <sdk:WorkButton Height="29" Content="删除行" Command="{Binding RemoveRowCommand}" />
-                <sdk:WorkButton Height="29" Content="删除表格" Command="{Binding RemoveTableCommand}" />
-              </StackPanel>
+              <DockPanel>
+                <sdk:WorkButton DockPanel.Dock="Right" Height="29" Content="复制表格" Command="{Binding CopyCommand}"
+                                AccessibleName="复制正文表格" />
+                <StackPanel Orientation="Horizontal">
+                  <sdk:WorkButton Height="29" Content="+ 插入行" Command="{Binding AddCommand}" />
+                  <sdk:WorkButton Height="29" Content="删除行" Command="{Binding RemoveRowCommand}" />
+                  <sdk:WorkButton Height="29" Content="删除表格" Command="{Binding RemoveTableCommand}" />
+                </StackPanel>
+              </DockPanel>
             </Border>
             <sdk:CellGrid Grid.Row="2" x:Name="PART_TableGrid" Visibility="{Binding GridVisibility}" Focusable="True"
                              IsTabStop="True" automation:AutomationProperties.Name="正文表格的单元格" />

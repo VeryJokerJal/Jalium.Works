@@ -82,6 +82,7 @@ public partial class ExcelEditor
             Apply = new(ApplyChart, () => CanWrite);
             Delete = new(DeleteChart, () => CanWrite && _loaded is not null);
             GoTo = new(GoToChart, () => _loaded is not null && owner._grid is not null);
+            Copy = new(CopyChart, () => _loaded is not null);
             ToggleFormatting = new(() => FormattingOpen = !FormattingOpen);
         }
 
@@ -90,6 +91,7 @@ public partial class ExcelEditor
         public WorksCommand Apply { get; }
         public WorksCommand Delete { get; }
         public WorksCommand GoTo { get; }
+        public WorksCommand Copy { get; }
         public bool IsOpen
         {
             get => _open;
@@ -200,6 +202,7 @@ public partial class ExcelEditor
             Apply.Requery();
             Delete.Requery();
             GoTo.Requery();
+            Copy.Requery();
             Notify(nameof(CanWrite));
         }
 
@@ -427,6 +430,22 @@ public partial class ExcelEditor
             if (_loaded is not { } chart || _owner.ActiveSheet is not { } sheet || !_owner.Execute(new SetWorksheetChart(sheet.Id, chart.Id, null)))
                 return;
             Status = "图表已删除，可撤销。";
+        }
+
+        private void CopyChart()
+        {
+            _owner.CommitPendingInput();
+            if (_loaded is not { } chart || _owner.ActiveSheet is not { } sheet ||
+                _owner.Session?.Snapshot.Document is not WorkbookDocument document) return;
+            try
+            {
+                WorksClipboardHost.CopyChart(ExcelSdk.CopyChart(document, sheet.Id, chart.Id, System.Globalization.CultureInfo.CurrentCulture));
+                Status = "已复制可编辑图表。";
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                Status = error.Message;
+            }
         }
 
         private void GoToChart()
