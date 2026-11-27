@@ -6,7 +6,7 @@ internal static class FixedPageColor
 {
     internal const uint Black = 0xff000000;
     internal const uint White = 0xffffffff;
-    internal const uint Transparent = 0x00ffffff;
+    internal const uint Transparent = 0;
 
     internal static uint Rgb(byte red, byte green, byte blue, byte alpha = 255) =>
         (uint)alpha << 24 | (uint)red << 16 | (uint)green << 8 | blue;
