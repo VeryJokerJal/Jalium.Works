@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Works.JaliumSdk.props" />
+  <PropertyGroup>
+    <Description>Revisioned local notebooks, spatial note pages, search and a themeable Jalium NotesWorkspace.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+  </ItemGroup>
+</Project>

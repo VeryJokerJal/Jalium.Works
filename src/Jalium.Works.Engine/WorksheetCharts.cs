@@ -1,0 +1,448 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json.Serialization;
+using System.Xml;
+
+namespace Jalium.Works.Engine;
+
+public enum WorksheetChartKind { Column, Bar, Line, Area, Pie, Doughnut, Scatter }
+public enum WorksheetChartDataKind { Labels, Numbers }
+public enum WorksheetChartBlankMode { Gap, Zero }
+
+public readonly record struct WorksheetChartMarker(CellAddress Cell, long ColumnOffset = 0, long RowOffset = 0);
+
+/// <summary>Drawing placement relative to worksheet cells. Offsets and extents are measured in EMUs.</summary>
+public sealed record WorksheetChartAnchor(WorksheetChartMarker From, WorksheetChartMarker? To = null,
+    long Width = 4_572_000, long Height = 2_743_200, WorksheetChartPosition? Absolute = null,
+    WorksheetChartAnchorBehavior Behavior = WorksheetChartAnchorBehavior.MoveAndResize)
+{
+    [JsonIgnore]
+    public WorksheetChartAnchorKind Kind => Absolute is not null ? WorksheetChartAnchorKind.Absolute :
+        To is null ? WorksheetChartAnchorKind.OneCell : WorksheetChartAnchorKind.TwoCell;
+}
+
+/// <summary>The source formula and the independently stored OOXML cache or literal values.</summary>
+public sealed record WorksheetChartSource(string? Formula, WorksheetChartDataKind Kind = WorksheetChartDataKind.Numbers)
+{
+    public ImmutableArray<FormulaValue> Cache { get; init; } = [];
+    public string FormatCode { get; init; } = "General";
+}
+
+public sealed record WorksheetChartSeries(Guid Id, string Name, WorksheetChartSource Values,
+    WorksheetChartSource? Categories = null, WorksheetChartSource? NameSource = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartSeriesFormatting? Formatting { get; init; }
+}
+
+public sealed record WorksheetChart(Guid Id, string Title, WorksheetChartKind Kind, WorksheetChartAnchor Anchor,
+    ImmutableArray<WorksheetChartSeries> Series,
+    bool ShowLegend = true, bool IncludeHiddenRows = false, bool DateAxis = false,
+    WorksheetChartBlankMode Blanks = WorksheetChartBlankMode.Gap, bool PrintWithSheet = true)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int DrawingOrder { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public uint NativeNonvisualId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartFormatting? Formatting { get; init; }
+}
+
+public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChart? Chart) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId, ChartId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        if (ChartId == Guid.Empty || Chart is not null && Chart.Id != ChartId)
+            throw new ArgumentException("图表标识无效。", nameof(ChartId));
+        var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        var prior = sheet.Charts.FirstOrDefault(item => item.Id == ChartId);
+        if (prior == Chart) return workbook;
+        if (Chart is not null && !WorkbookCharts.Valid(Chart))
+            throw new InvalidDataException("图表类型、位置或数据系列无效。");
+        var charts = Chart is null ? sheet.Charts.Remove(prior!)
+            : prior is null ? sheet.Charts.Add(Chart) : sheet.Charts.Replace(prior, Chart);
+        var sheets = workbook.Sheets.SetItem(index, sheet with { Charts = charts });
+        WorkbookCharts.Validate(sheets);
+        return workbook with { Sheets = sheets };
+    }
+}
+
+public sealed record WorksheetChartPoint(FormulaValue Value, bool Hidden, CellNumberFormat? SourceFormat = null);
+
+public sealed record WorksheetChartVector(ImmutableArray<WorksheetChartPoint> Points, string FormatCode, bool UsesCache = false,
+    string? Warning = null);
+
+public sealed record WorksheetChartSeriesProjection(string Name, WorksheetChartVector Values, WorksheetChartVector? Categories,
+    string? Warning = null);
+
+public sealed record WorksheetChartProjection(WorksheetChart Chart, ImmutableArray<WorksheetChartSeriesProjection> Series,
+    WorkbookDateSystem DateSystem)
+{
+    public bool HasWarnings => Series.Any(item => item.Warning is not null || item.Values.Warning is not null || item.Categories?.Warning is not null);
+}
+
+public static class WorksheetCharts
+{
+    /// <summary>Creates a chart definition using columns in the selected worksheet range.</summary>
+    public static WorksheetChart FromSelection(WorkbookDocument workbook, Guid sheetId, CellRange range, WorksheetChartKind kind,
+        string title, bool firstRowIsHeader = true, bool firstColumnIsCategories = true)
+    {
+        ArgumentNullException.ThrowIfNull(workbook);
+        var sheet = workbook.Sheets.FirstOrDefault(item => item.Id == sheetId) ??
+            throw new ArgumentException("找不到图表所在的工作表。", nameof(sheetId));
+        int first = range.Top + (firstRowIsHeader ? 1 : 0);
+        int valueColumn = range.Left + (firstColumnIsCategories && range.Left != range.Right ? 1 : 0);
+        int length = range.Bottom - first + 1;
+        int count = range.Right - valueColumn + 1;
+        if (!range.Start.IsValid || !range.End.IsValid || length is < 1 or > WorkbookCharts.MaximumPoints ||
+            count is < 1 or > WorkbookCharts.MaximumSeries || !Enum.IsDefined(kind))
+            throw new ArgumentException("请选择至多 1,024 个数据点和 12 个系列的区域。", nameof(range));
+        bool hasCategories = valueColumn != range.Left;
+        if (kind == WorksheetChartKind.Scatter && !hasCategories)
+            throw new ArgumentException("散点图需要一列横坐标和至少一列数值。", nameof(range));
+        if (kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && count != 1)
+            throw new ArgumentException("饼图与环形图需要一个数据系列。", nameof(range));
+
+        bool dateAxis = hasCategories && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
+            Enumerable.Range(first, length).Any(row => sheet.Cells.GetValueOrDefault(new CellAddress(row, range.Left))?.Style?.NumberFormat
+                is CellNumberFormat.Date or CellNumberFormat.DateTime);
+        var categories = hasCategories ? new WorksheetChartSource(Formula(range.Left, first, range.Bottom),
+            dateAxis || kind == WorksheetChartKind.Scatter ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels) : null;
+        var calculation = firstRowIsHeader ? new WorkbookCalculation(workbook) : null;
+        var series = Enumerable.Range(valueColumn, count).Select(CreateSeries).ToImmutableArray();
+        var chart = new WorksheetChart(Guid.NewGuid(), title, kind,
+            new WorksheetChartAnchor(new WorksheetChartMarker(new CellAddress(range.Top, Math.Min(range.Right + 2, CellAddress.ColumnCount - 1)))),
+            series, ShowLegend: count > 1 || kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut, DateAxis: dateAxis);
+        if (!WorkbookCharts.Valid(chart)) throw new ArgumentException("图表标题或数据源无效。", nameof(title));
+        return chart;
+
+        WorksheetChartSeries CreateSeries(int column)
+        {
+            string name = $"系列 {column - valueColumn + 1}";
+            WorksheetChartSource? binding = null;
+            if (calculation is not null)
+            {
+                var header = new CellAddress(range.Top, column);
+                var value = calculation.Value(sheet.Id, header);
+                var label = value.Display(sheet.Cells.GetValueOrDefault(header)?.Style, CultureInfo.InvariantCulture, workbook.DateSystem);
+                if (value.Kind is not (FormulaValueKind.Blank or FormulaValueKind.Error) && label.Length is > 0 and <= 255)
+                    name = label;
+                binding = new WorksheetChartSource(Formula(column, range.Top, range.Top), WorksheetChartDataKind.Labels);
+            }
+            return new WorksheetChartSeries(Guid.NewGuid(), name, new WorksheetChartSource(Formula(column, first, range.Bottom)), categories, binding);
+        }
+
+        string Formula(int column, int start, int end)
+        {
+            string address = "$" + CellAddress.ColumnLabel(column) + "$";
+            string from = address + (start + 1).ToString(CultureInfo.InvariantCulture);
+            string to = address + (end + 1).ToString(CultureInfo.InvariantCulture);
+            return "='" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!" + from + (start == end ? "" : ":" + to);
+        }
+    }
+}
+
+internal static class WorkbookCharts
+{
+    internal const int MaximumCharts = 128;
+    internal const int MaximumChartsPerSheet = 32;
+    internal const int MaximumSeries = 12;
+    internal const int MaximumPoints = 1024;
+    private const int MaximumCachedPoints = 131_072;
+    private const long MaximumEmu = 2_147_483_647;
+
+    internal static bool Valid(WorksheetChart chart)
+    {
+        if (chart.Id == Guid.Empty || !ValidText(chart.Title, 255) || !Enum.IsDefined(chart.Kind) || !Enum.IsDefined(chart.Blanks) ||
+            !ValidAnchor(chart.Anchor) ||
+            chart.Series.IsDefaultOrEmpty || chart.Series.Length > MaximumSeries ||
+            (chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && chart.Series.Length != 1) ||
+            (chart.DateAxis && chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut or WorksheetChartKind.Scatter) ||
+            !ChartFormattingRules.Valid(chart))
+            return false;
+        var seriesIds = new HashSet<Guid> { chart.Id };
+        return chart.Series.All(series => series is not null && series.Id != Guid.Empty && seriesIds.Add(series.Id) &&
+            ValidText(series.Name, 255) && series.Values is { Kind: WorksheetChartDataKind.Numbers } && ValidSource(series.Values) &&
+            (series.Categories is null || ValidSource(series.Categories)) &&
+            (series.NameSource is null || ValidSource(series.NameSource) && series.NameSource.Cache.Length <= 1) &&
+            (!(chart.DateAxis || chart.Kind == WorksheetChartKind.Scatter) ||
+                series.Categories is { Kind: WorksheetChartDataKind.Numbers }));
+
+    }
+
+    internal static bool ValidAnchor(WorksheetChartAnchor? anchor)
+    {
+        return anchor is not null && ValidMarker(anchor.From) && Enum.IsDefined(anchor.Behavior) &&
+            (anchor.Absolute is not { } point || anchor.To is null && point.X is >= 0 and <= MaximumSheetPosition &&
+                point.Y is >= 0 and <= MaximumSheetPosition) &&
+            (anchor.To is { } to ? ValidMarker(to) && Positive(anchor.From.Cell.Column, anchor.From.ColumnOffset, to.Cell.Column, to.ColumnOffset) &&
+                Positive(anchor.From.Cell.Row, anchor.From.RowOffset, to.Cell.Row, to.RowOffset)
+                : anchor.Width is >= 1 and <= MaximumEmu && anchor.Height is >= 1 and <= MaximumEmu);
+
+        static bool Positive(int first, long start, int last, long end) => last > first || last == first && end > start;
+        static bool ValidMarker(WorksheetChartMarker marker) => marker.Cell.IsValid &&
+            marker.ColumnOffset is >= 0 and <= MaximumEmu && marker.RowOffset is >= 0 and <= MaximumEmu;
+    }
+
+    private const long MaximumSheetPosition = 10_000_000_000_000;
+
+    internal static void Validate(ImmutableArray<Worksheet> sheets)
+    {
+        var ids = new HashSet<Guid>();
+        int cacheCount = 0;
+        foreach (var sheet in sheets)
+        {
+            if (sheet.Charts.IsDefault || sheet.Charts.Length > MaximumChartsPerSheet)
+                throw new InvalidDataException("工作表图表数量超出支持范围。");
+            foreach (var chart in sheet.Charts)
+                if (chart is null || !Valid(chart) || !ids.Add(chart.Id) || ids.Count > MaximumCharts ||
+                    (cacheCount += chart.Series.Sum(CacheCount)) > MaximumCachedPoints)
+                    throw new InvalidDataException("工作簿图表或图表缓存超出支持范围。");
+        }
+    }
+
+    private static bool ValidSource(WorksheetChartSource source) => Enum.IsDefined(source.Kind) &&
+        (source.Formula is null || source.Formula.StartsWith('=') && source.Formula.Length > 1 &&
+            ValidText(source.Formula, WorkbookNames.MaximumFormulaLength)) &&
+        ValidText(source.FormatCode, 255) && !source.Cache.IsDefault && source.Cache.Length <= MaximumPoints &&
+        source.Cache.All(point => Enum.IsDefined(point.Kind) && double.IsFinite(point.Number) &&
+            (point.Text is null || ValidText(point.Text, 32_767)));
+
+    private static bool ValidText(string? text, int maximum)
+    {
+        if (text is null || text.Length > maximum) return false;
+        try { XmlConvert.VerifyXmlChars(text); return true; }
+        catch (XmlException) { return false; }
+    }
+
+    internal static WorkbookDocument PreserveLostSources(WorkbookDocument before, WorkbookDocument after)
+    {
+        if (ReferenceEquals(before, after) || after.Sheets.All(sheet => sheet.Charts.IsEmpty)) return after;
+        var sheets = after.Sheets;
+        var previous = before.Sheets.SelectMany(sheet => sheet.Charts.Select(chart => (ChartId: chart.Id, SheetId: sheet.Id, Chart: chart)))
+            .ToDictionary(entry => entry.ChartId);
+        int remaining = MaximumCachedPoints - sheets.SelectMany(sheet => sheet.Charts).SelectMany(chart => chart.Series).Sum(CacheCount);
+        var oldCalculation = new WorkbookCalculation(before);
+        var newCalculation = new WorkbookCalculation(after);
+        for (int i = 0; i < sheets.Length; i++)
+        {
+            var sheet = sheets[i];
+            var charts = sheet.Charts;
+            for (int j = 0; j < charts.Length; j++)
+            {
+                var chart = charts[j];
+                if (!previous.TryGetValue(chart.Id, out var old)) continue;
+                var series = chart.Series;
+                for (int k = 0; k < series.Length; k++)
+                {
+                    var item = series[k];
+                    var prior = old.Chart.Series.FirstOrDefault(value => value.Id == item.Id);
+                    if (prior is null) continue;
+                    var restored = item with
+                    {
+                        Values = Cache(prior.Values, item.Values, MaximumPoints)!,
+                        Categories = Cache(prior.Categories, item.Categories, MaximumPoints),
+                        NameSource = Cache(prior.NameSource, item.NameSource, 1)
+                    };
+                    if (restored != item) series = series.SetItem(k, restored);
+                }
+                if (series != chart.Series) charts = charts.SetItem(j, chart with { Series = series });
+
+                WorksheetChartSource? Cache(WorksheetChartSource? source, WorksheetChartSource? next, int maximum)
+                {
+                    if (source?.Formula is null || next?.Formula is null || newCalculation.HasChartSource(sheet.Id, next, maximum))
+                        return next;
+                    var vector = oldCalculation.ReadChartSource(old.SheetId, source, maximum);
+                    if (vector.Warning is not null || vector.Points.Length > remaining + next.Cache.Length) return next;
+                    remaining += next.Cache.Length - vector.Points.Length;
+                    return next with { Cache = vector.Points.Select(point => point.Value).ToImmutableArray(), FormatCode = vector.FormatCode };
+                }
+            }
+            if (charts != sheet.Charts) sheets = sheets.SetItem(i, sheet with { Charts = charts });
+        }
+        return sheets == after.Sheets ? after : after with { Sheets = sheets };
+    }
+
+    private static int CacheCount(WorksheetChartSeries value) => value.Values.Cache.Length + (value.Categories?.Cache.Length ?? 0) +
+        (value.NameSource?.Cache.Length ?? 0);
+
+    internal static Worksheet RewriteSources(Worksheet sheet, Func<string, string> change)
+    {
+        var charts = sheet.Charts;
+        for (int index = 0; index < charts.Length; index++)
+        {
+            var chart = charts[index];
+            var series = chart.Series;
+            for (int item = 0; item < series.Length; item++)
+            {
+                var original = series[item];
+                var updated = original with
+                {
+                    Values = Rewrite(original.Values)!, Categories = Rewrite(original.Categories), NameSource = Rewrite(original.NameSource)
+                };
+                if (updated != original) series = series.SetItem(item, updated);
+            }
+            if (series != chart.Series) charts = charts.SetItem(index, chart with { Series = series });
+        }
+        return charts == sheet.Charts ? sheet : sheet with { Charts = charts };
+
+        WorksheetChartSource? Rewrite(WorksheetChartSource? source)
+        {
+            if (source?.Formula is not { } formula) return source;
+            string updated = change(formula);
+            return updated == formula ? source : source with { Formula = updated };
+        }
+    }
+
+    internal static Worksheet Rebase(Worksheet source, Worksheet sheet, WorksheetStructureChange change)
+    {
+        var charts = sheet.Charts;
+        for (int index = 0; index < charts.Length; index++)
+        {
+            var chart = charts[index];
+            var original = chart.Anchor;
+            if (original.Absolute is not null || original.To is not null && original.Behavior == WorksheetChartAnchorBehavior.Fixed) continue;
+            var anchor = original with { From = Move(original.From), To = original.To is { } to ? Move(to) : null };
+            if (anchor.To is { } rebased &&
+                (rebased.Cell.Row == anchor.From.Cell.Row && rebased.RowOffset <= anchor.From.RowOffset ||
+                 rebased.Cell.Column == anchor.From.Cell.Column && rebased.ColumnOffset <= anchor.From.ColumnOffset))
+                anchor = anchor with { To = null };
+            if (anchor != original) charts = charts.SetItem(index, chart with { Anchor = anchor });
+        }
+        return PreserveAnchorGeometry(source, charts == sheet.Charts ? sheet : sheet with { Charts = charts });
+
+        WorksheetChartMarker Move(WorksheetChartMarker marker)
+        {
+            int? position = change.MoveCoordinate(change.Coordinate(marker.Cell));
+            if (position is null && change.Insert)
+                throw new InvalidOperationException("插入会将图表锚点移出工作表边界。");
+            return marker with { Cell = change.At(marker.Cell, position ?? change.Index) };
+        }
+    }
+
+    internal static Worksheet PreserveAnchorGeometry(Worksheet before, Worksheet after)
+    {
+        if (!after.Charts.Any(chart => chart.Anchor.To is not null && chart.Anchor.Behavior != WorksheetChartAnchorBehavior.MoveAndResize))
+            return after;
+        var old = new WorksheetGridLayout(before);
+        var next = new WorksheetGridLayout(after);
+        var charts = after.Charts;
+        for (int i = 0; i < charts.Length; i++)
+        {
+            var chart = charts[i];
+            if (chart.Anchor.To is null || chart.Anchor.Behavior == WorksheetChartAnchorBehavior.MoveAndResize) continue;
+            var prior = before.Charts.FirstOrDefault(item => item.Id == chart.Id);
+            if (prior is null) continue;
+            var bounds = old.ChartBounds(prior.Anchor);
+            if (bounds.Width <= 0 || bounds.Height <= 0) continue;
+            bool fixedPosition = chart.Anchor.Behavior == WorksheetChartAnchorBehavior.Fixed;
+            var start = fixedPosition ? next.MarkerAt(bounds.X, bounds.Y) : chart.Anchor.From;
+            var (x, y) = fixedPosition ? (bounds.X, bounds.Y) : next.MarkerPosition(start);
+            var anchor = chart.Anchor with { From = start, To = next.MarkerAt(x + bounds.Width, y + bounds.Height) };
+            var updated = chart with { Anchor = anchor };
+            if (!Valid(updated)) throw new InvalidOperationException("更改后图表超出锚点坐标范围。");
+            if (updated != chart) charts = charts.SetItem(i, updated);
+        }
+        return charts == after.Charts ? after : after with { Charts = charts };
+    }
+}
+
+public sealed partial class WorkbookCalculation
+{
+    /// <summary>Projects a chart for the current workbook without modifying its stored OOXML caches.</summary>
+    public WorksheetChartProjection CalculateChart(Guid sheetId, WorksheetChart chart)
+    {
+        ArgumentNullException.ThrowIfNull(chart);
+        if (!_sheets.TryGetValue(sheetId, out var sheet)) throw new ArgumentException("找不到图表所在的工作表。", nameof(sheetId));
+        if (!WorkbookCharts.Valid(chart)) throw new InvalidDataException("图表模型无效。");
+        lock (_gate)
+        {
+            EnsureSpillPlan();
+            _remaining = EvaluationBudget;
+            var series = chart.Series.Select(item =>
+            {
+                var name = item.NameSource is { } nameSource ? ChartVector(sheet, nameSource, maximumLength: 1) : null;
+                string title = name?.Points.FirstOrDefault()?.Value.Display(culture: CultureInfo.InvariantCulture) ?? "";
+                return new WorksheetChartSeriesProjection(title.Length != 0 ? title : item.Name,
+                    ChartVector(sheet, item.Values, WorkbookCharts.MaximumPoints),
+                    item.Categories is { } category ? ChartVector(sheet, category, WorkbookCharts.MaximumPoints) : null,
+                    name?.Warning);
+            }).ToImmutableArray();
+            return new WorksheetChartProjection(chart, series, DateSystem);
+        }
+    }
+
+    private WorksheetChartVector ChartVector(Worksheet context, WorksheetChartSource source, int maximumLength)
+    {
+        if (source.Formula is null) return Cached(warning: null);
+        var resolved = ResolveChartArea(context, source.Formula);
+        if (resolved.Area is not { IsVector: true } area || area.Length > maximumLength)
+            return Cached(AreaWarning(resolved.Error));
+        var origin = area.Sheet is { } name ? _names.GetValueOrDefault(name) : context;
+        if (origin is null) return Cached("找不到数据源。");
+        int remaining = _remaining;
+        var visibility = GetRowVisibility(origin.Id);
+        var columns = GetColumnVisibility(origin.Id);
+        _remaining = remaining;
+        if (!visibility.IsComplete) return Cached("数据源的筛选超出计算预算。");
+
+        var points = ImmutableArray.CreateBuilder<WorksheetChartPoint>(area.Length);
+        string formatCode = source.FormatCode;
+        bool hasFormat = formatCode != "General";
+        for (int index = 0; index < area.Length; index++)
+        {
+            var address = new CellAddress(area.Range.Top + (area.Rows == 1 ? 0 : index),
+                area.Range.Left + (area.Rows == 1 ? index : 0));
+            var style = origin.Cells.GetValueOrDefault(address)?.Style;
+            if (!hasFormat && style?.NumberFormat is { } numberFormat && numberFormat != CellNumberFormat.General)
+            {
+                hasFormat = true;
+                formatCode = ChartNumberFormatting.SourceCode(numberFormat);
+            }
+            var value = EvaluateCell(origin, address);
+            if (value is { Kind: FormulaValueKind.Error, Text: "#LIMIT!" })
+                return Cached("数据源超出计算预算。");
+            if (source.Kind == WorksheetChartDataKind.Labels && value.Kind is not (FormulaValueKind.Error or FormulaValueKind.Blank))
+                value = FormulaValue.String(value.Display(style, CultureInfo.InvariantCulture, DateSystem));
+            points.Add(new WorksheetChartPoint(value, !visibility.IsVisible(address.Row) || !columns.IsVisible(address.Column),
+                style?.NumberFormat));
+        }
+        return new WorksheetChartVector(points.MoveToImmutable(), formatCode);
+
+        WorksheetChartVector Cached(string? warning) => new(
+            source.Cache.Select(value => new WorksheetChartPoint(value, Hidden: false)).ToImmutableArray(), source.FormatCode,
+            UsesCache: warning is not null && !source.Cache.IsEmpty, Warning: warning);
+
+        static string AreaWarning(FormulaValue error) => error.Kind == FormulaValueKind.Error
+            ? $"无法读取数据引用（{error.Text}）。" : "数据源须是一行或一列，且在图表数据预算内。";
+    }
+
+    internal WorksheetChartVector ReadChartSource(Guid sheetId, WorksheetChartSource source, int maximumLength)
+    {
+        lock (_gate)
+        {
+            _remaining = EvaluationBudget;
+            return ChartVector(_sheets[sheetId], source, maximumLength);
+        }
+    }
+
+    internal bool HasChartSource(Guid sheetId, WorksheetChartSource source, int maximum)
+    {
+        if (source.Formula is null) return false;
+        lock (_gate)
+        {
+            _remaining = EvaluationBudget;
+            return ResolveChartArea(_sheets[sheetId], source.Formula).Area is { IsVector: true } area && area.Length <= maximum;
+        }
+    }
+
+    private AreaResult ResolveChartArea(Worksheet context, string formula)
+    {
+        try { return Function.ResolveArea(new FormulaParser(formula[1..]).Parse(), new Evaluation(this, context)); }
+        catch (FormulaSyntaxException) { return AreaResult.Failure("#PARSE!"); }
+    }
+}

@@ -1,0 +1,19 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
+    <Project Path="src/Jalium.Works.Output/Jalium.Works.Output.csproj" />
+    <Project Path="src/Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <Project Path="src/Jalium.Works.Word/Jalium.Works.Word.csproj" />
+    <Project Path="src/Jalium.Works.Excel/Jalium.Works.Excel.csproj" />
+    <Project Path="src/Jalium.Works.PowerPoint/Jalium.Works.PowerPoint.csproj" />
+    <Project Path="src/Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
+    <Project Path="src/Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
+    <Project Path="src/Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
+    <Project Path="src/Jalium.Works.Cli/Jalium.Works.Cli.csproj" />
+    <Project Path="src/Jalium.Works.Server/Jalium.Works.Server.csproj" />
+    <Project Path="src/Jalium.Works.Desktop/Jalium.Works.Desktop.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj" />
+  </Folder>
+</Solution>

@@ -1,0 +1,294 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:notes="clr-namespace:Jalium.Works.Notes;assembly=Jalium.Works.Notes"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+
+  <Style x:Key="Notes.TreeItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="Plate" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                CornerRadius="6" Margin="0,0,0,2" MinHeight="33">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            VerticalAlignment="Center" HorizontalAlignment="Stretch" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <DataTemplate x:Key="Notes.TreeRow">
+    <DockPanel Margin="{Binding Indent}">
+      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.Glyph}" Text="{Binding Icon}" Width="23" />
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" TextTrimming="CharacterEllipsis"
+                 automation:AutomationProperties.Name="{Binding Title}" VerticalAlignment="Center" />
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Notes.SearchRow">
+    <StackPanel Margin="9,7,8,7">
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Excerpt}" TextWrapping="Wrap" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Location}" FontSize="11" Margin="0,4,0,0"
+                 TextTrimming="CharacterEllipsis" />
+    </StackPanel>
+  </DataTemplate>
+
+  <Style x:Key="Notes.Select" TargetType="{x:Type ComboBox}">
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="FontFamily" Value="Segoe UI" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Padding" Value="6,4" />
+  </Style>
+
+  <Style x:Key="Notes.CardHandle" TargetType="{x:Type Thumb}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type Thumb}">
+        <Border x:Name="ThumbBorder" Background="Transparent" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type notes:NotesCard}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type notes:NotesCard}">
+        <Border x:Name="CardBorder" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="1" CornerRadius="9" ClipToBounds="True">
+          <DockPanel LastChildFill="True">
+            <Grid DockPanel.Dock="Top" Height="30">
+              <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="10,2">
+                <DockPanel LastChildFill="True">
+                  <TextBlock DockPanel.Dock="Right" Text="⠿" FontSize="15" Foreground="{DynamicResource Works.Muted}" VerticalAlignment="Center" />
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.Glyph}" Text="{Binding Glyph}" Width="22" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Label}" VerticalAlignment="Center" />
+                </DockPanel>
+              </Border>
+              <Thumb x:Name="PART_NoteMove" Style="{StaticResource Notes.CardHandle}" Width="{Binding Width}" Height="30"
+                     ShowGrip="False" automation:AutomationProperties.Name="拖动笔记对象" />
+            </Grid>
+            <DockPanel DockPanel.Dock="Bottom" Margin="10,0,10,7" LastChildFill="True">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="25" Width="28"
+                              Icon="&#xE71B;" Command="{Binding CopyObjectLink}" Visibility="{Binding AccessoryVisibility}"
+                              AccessibleName="复制笔记对象链接" />
+              <sdk:WorkButton DockPanel.Dock="Right" Height="26" Padding="7,0" Content="另存原件" Command="{Binding Export}"
+                              Visibility="{Binding ExportVisibility}" />
+              <sdk:WorkButton DockPanel.Dock="Right" Height="26" Padding="7,0" Content="前往链接" Command="{Binding FollowLink}"
+                              Visibility="{Binding LinkVisibility}" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Caption}" Visibility="{Binding CaptionVisibility}"
+                         TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </DockPanel>
+            <Grid Margin="10,8,10,7">
+              <TextBox Style="{StaticResource Works.Field}" BorderThickness="0" Background="Transparent" Padding="0"
+                       FontSize="{Binding TextSize}" AcceptsReturn="True" AcceptsTab="True" TextWrapping="Wrap" MaxLength="60000"
+                       VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" Visibility="{Binding Writable}" PlaceholderText="{Binding Hint}"
+                       Text="{Binding Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       automation:AutomationProperties.Name="笔记对象文本" />
+              <Image Source="{Binding Image}" Visibility="{Binding PreviewVisibility}" Stretch="Uniform" />
+            </Grid>
+          </DockPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+          <DataTrigger Binding="{Binding IsSelected}" Value="True">
+            <Setter TargetName="CardBorder" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </DataTrigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type notes:NotesWorkspace}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type notes:NotesWorkspace}">
+        <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="263" /><ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Border Grid.Column="0" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="0,0,1,0" Padding="15,17,13,14">
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="24" Text="笔记" Margin="1,0,0,13" />
+                <DockPanel>
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                  Width="32" Height="35" Margin="3,0,0,0" Command="{Binding ClearSearch}" AccessibleName="清空搜索" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="35" PlaceholderText="搜索笔记或 #标签" MaxLength="256"
+                           Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="搜索全部笔记" />
+                </DockPanel>
+              </StackPanel>
+              <StackPanel DockPanel.Dock="Bottom" Visibility="{Binding NavigationVisibility}">
+                <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,3,0,0" Padding="0,12,0,0">
+                  <StackPanel>
+                    <DockPanel Margin="0,0,0,7">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="32" Padding="8,0" Margin="5,0,0,0" Content="新建"
+                                      Icon="&#xE710;" Command="{Binding NewNode}" AccessibleName="新建笔记节点" />
+                      <ComboBox Style="{StaticResource Notes.Select}" Height="32" SelectedIndex="{Binding NewKind, Mode=TwoWay}"
+                                automation:AutomationProperties.Name="新建层级">
+                        <ComboBoxItem Content="笔记本" /><ComboBoxItem Content="分区组" /><ComboBoxItem Content="分区" />
+                        <ComboBoxItem Content="页面" /><ComboBoxItem Content="子页" />
+                      </ComboBox>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,7">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="32" Padding="8,0" Margin="5,0,0,0" Content="改名" Command="{Binding RenameNode}" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="256" PlaceholderText="所选名称"
+                               Text="{Binding NodeName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="所选节点名称" />
+                    </DockPanel>
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="32" Padding="8,0" Margin="5,0,0,0" Content="移页" Command="{Binding MovePage}" />
+                      <ComboBox Style="{StaticResource Notes.Select}" Height="32" ItemsSource="{Binding MoveDestinations}"
+                                SelectedIndex="{Binding MoveIndex, Mode=TwoWay}" PlaceholderText="选择目标分区"
+                                automation:AutomationProperties.Name="移动页面目标分区" />
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+              <Grid>
+                <ListBox Background="Transparent" BorderThickness="0" Padding="0" Visibility="{Binding NavigationVisibility}"
+                         ItemsSource="{Binding Navigation}" SelectedItem="{Binding SelectedNode, Mode=TwoWay}"
+                         ItemTemplate="{StaticResource Notes.TreeRow}" ItemContainerStyle="{StaticResource Notes.TreeItem}"
+                         ScrollViewer.VerticalScrollBarVisibility="Auto" automation:AutomationProperties.Name="笔记层级" />
+                <DockPanel Visibility="{Binding SearchVisibility}">
+                  <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.GroupLabel}" Text="{Binding SearchCount}"
+                             Margin="3,0,0,8" automation:AutomationProperties.Name="{Binding SearchCount}" />
+                  <ListBox Background="Transparent" BorderThickness="0" Padding="0" ItemsSource="{Binding SearchResults}"
+                           SelectedItem="{Binding SearchHit, Mode=TwoWay}" ItemTemplate="{StaticResource Notes.SearchRow}"
+                           ItemContainerStyle="{StaticResource Notes.TreeItem}" automation:AutomationProperties.Name="笔记搜索结果" />
+                </DockPanel>
+              </Grid>
+            </DockPanel>
+          </Border>
+          <DockPanel Grid.Column="1" LastChildFill="True">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,0,1" Padding="23,12,18,9">
+              <StackPanel>
+                <DockPanel Visibility="{Binding PageVisibility}">
+                  <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
+                    <sdk:WorkButton Content="复制链接" Height="33" Padding="9,0" Command="{Binding CopyLink}" />
+                    <sdk:WorkButton Content="复制文字" Height="33" Padding="9,0" Command="{Binding CopyPage}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存笔记" Height="33" Padding="11,0"
+                                    Command="{Binding Commit}" Margin="8,0,0,0" />
+                  </StackPanel>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageTrail}" Margin="0,0,0,4"
+                               TextTrimming="CharacterEllipsis" />
+                    <TextBox Style="{StaticResource Works.Field}" Background="Transparent" BorderThickness="0" Padding="0"
+                             FontSize="24" FontWeight="SemiBold" Height="41" MaxLength="256"
+                             Text="{Binding PageTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="笔记页面标题" />
+                  </StackPanel>
+                </DockPanel>
+                <DockPanel Margin="0,9,0,0">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="29" Height="30" Icon="&#xE738;"
+                                    Command="{Binding ZoomOut}" AccessibleName="缩小笔记画布" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ZoomLabel}" Width="47"
+                               TextAlignment="Center" VerticalAlignment="Center" />
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="29" Height="30" Icon="&#xE710;"
+                                    Command="{Binding ZoomIn}" AccessibleName="放大笔记画布" />
+                  </StackPanel>
+                  <WrapPanel>
+                    <sdk:WorkButton Content="文字" Icon="&#xE8D2;" Height="31" Padding="8,0" Command="{Binding AddText}" AccessibleName="添加文字笔记" />
+                    <sdk:WorkButton Content="表格" Icon="&#xE80A;" Height="31" Padding="8,0" Command="{Binding AddTable}" AccessibleName="添加笔记表格" />
+                    <sdk:WorkButton Content="图片或附件" Icon="&#xE723;" Height="31" Padding="8,0" Command="{Binding AddAttachment}" />
+                    <Border Margin="10,0,9,0" Padding="3,1" CornerRadius="8" Background="{DynamicResource Works.Rail}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                      <StackPanel Orientation="Horizontal">
+                        <sdk:WorkButton Content="编辑" Command="{Binding EditCards}" IsCurrent="{Binding IsEditingCards}"
+                                        Height="27" Padding="8,0" AccessibleName="编辑笔记卡片" />
+                        <sdk:WorkButton Content="画笔" Command="{Binding DrawInk}" IsCurrent="{Binding IsDrawingInk}"
+                                        Height="27" Padding="8,0" AccessibleName="手写画笔" />
+                        <sdk:WorkButton Content="套索" Command="{Binding LassoInk}" IsCurrent="{Binding IsSelectingInk}"
+                                        Height="27" Padding="8,0" AccessibleName="套索选择笔迹" />
+                        <sdk:WorkButton Content="橡皮" Command="{Binding EraseInk}" IsCurrent="{Binding IsErasingInk}"
+                                        Height="27" Padding="8,0" AccessibleName="按笔画擦除墨迹" />
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding RecognizerVisibility}">
+                      <sdk:WorkButton Content="转文字" Command="{Binding RecognizeText}" Height="31" Padding="8,0" />
+                      <sdk:WorkButton Content="转数学" Command="{Binding RecognizeMath}" Height="31" Padding="8,0" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Visibility="{Binding SelectionVisibility}" Margin="9,0,0,0">
+                      <sdk:WorkButton Content="置顶" Height="31" Padding="7,0" Command="{Binding ToFront}" />
+                      <sdk:WorkButton Content="置底" Height="31" Padding="7,0" Command="{Binding ToBack}" />
+                      <TextBox Style="{StaticResource Works.Field}" Width="97" Height="31" MaxLength="80" PlaceholderText="# 标签"
+                               Margin="7,0,0,0" Text="{Binding Tag, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="新对象标签" />
+                      <sdk:WorkButton Content="添加标签" Height="31" Padding="7,0" Command="{Binding AddTag}" />
+                    </StackPanel>
+                  </WrapPanel>
+                </DockPanel>
+                <Border Visibility="{Binding RecognitionVisibility}" Margin="0,8,0,1" Padding="9,4,5,4" CornerRadius="7"
+                        Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="复制结果" Command="{Binding CopyRecognition}" Height="28" Padding="8,0" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding RecognitionText}" MaxHeight="76"
+                               VerticalAlignment="Center" TextWrapping="Wrap" TextTrimming="CharacterEllipsis"
+                               automation:AutomationProperties.Name="墨迹识别结果" />
+                  </DockPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                    Background="{DynamicResource Works.Surface}" Padding="18,8">
+              <DockPanel>
+                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTags}"
+                           TextTrimming="CharacterEllipsis" MaxWidth="320" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}"
+                           automation:AutomationProperties.AutomationId="NotesWorkspaceStatus" />
+              </DockPanel>
+            </Border>
+            <ScrollViewer x:Name="PART_NoteScroll" Background="{DynamicResource Works.Stage}" HorizontalScrollBarVisibility="Auto"
+                          VerticalScrollBarVisibility="Auto" automation:AutomationProperties.Name="笔记画布">
+              <Grid Width="{Binding CanvasWidth}" Height="{Binding CanvasHeight}" HorizontalAlignment="Left" VerticalAlignment="Top">
+                <Border Width="336" Height="120" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="48,52,0,0"
+                        Visibility="{Binding EmptyVisibility}" CornerRadius="10" Padding="16"
+                        Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="此页还没有内容" Margin="0,0,0,9" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="添加文字" Height="35" MinWidth="103"
+                                    HorizontalAlignment="Left" Command="{Binding AddText}" />
+                  </StackPanel>
+                </Border>
+                <sdk:WorkItemsControl ItemsSource="{Binding Cards}">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><Canvas /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemContainerStyle>
+                    <Style TargetType="{x:Type ContentPresenter}">
+                      <Setter Property="Canvas.Left" Value="{Binding Left}" />
+                      <Setter Property="Canvas.Top" Value="{Binding Top}" />
+                    </Style>
+                  </ItemsControl.ItemContainerStyle>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                      <notes:NotesCard Width="{Binding Width}" Height="{Binding Height}" />
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </sdk:WorkItemsControl>
+                <Canvas>
+                  <Grid x:Name="PART_InkViewport" Width="0" Height="0" ClipToBounds="True">
+                    <InkCanvas x:Name="PART_InkCanvas" Background="Transparent" EditingMode="None" EditingModeInverted="None"
+                               IsHitTestVisible="False" Focusable="True" automation:AutomationProperties.Name="笔记手写画布" />
+                    <notes:NotesLassoPreview x:Name="PART_LassoPreview" IsHitTestVisible="False" Outline="{DynamicResource Works.Focus}" />
+                  </Grid>
+                </Canvas>
+              </Grid>
+            </ScrollViewer>
+          </DockPanel>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

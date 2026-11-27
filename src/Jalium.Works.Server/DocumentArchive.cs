@@ -1,0 +1,336 @@
+using System.Collections.Immutable;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Server;
+
+internal sealed partial class DocumentArchive
+{
+    private const int MaximumVersions = 128;
+    private const int MaximumDocuments = 256;
+    private const long MaximumDocumentBytes = 512L * 1024 * 1024;
+    private readonly ServiceConfiguration _configuration;
+    private readonly string _root;
+    private readonly SemaphoreSlim _gate = new(1, 1);
+    private readonly SemaphoreSlim _work = new(4, 4);
+
+    public DocumentArchive(ServiceConfiguration configuration)
+    {
+        _configuration = configuration;
+        _root = Path.Combine(configuration.Root, "documents");
+        if (Directory.Exists(_root))
+            foreach (string scratch in Directory.EnumerateFiles(_root, ".upload-*"))
+                if (Guid.TryParseExact(Path.GetFileName(scratch)[8..], "N", out _))
+                    ConversionQueue.Clean(scratch);
+    }
+
+    internal async Task<RemoteDocument> CreateAsync(ServicePrincipal caller, string name, Guid key, Stream input, CancellationToken token)
+    {
+        if (key == Guid.Empty) throw Invalid("创建文档需要幂等键。");
+        Guid id = NewDocumentId(caller, key);
+        string temporary = await BeginWork(token);
+        try
+        {
+            string sha256 = await ConversionQueue.WriteInput(input, temporary, token);
+            string signature = $"import:{name}:{sha256}";
+            if (await Locked(() => ReadAsync(caller.TenantId, id, token), token) is { } existing)
+                return ImportReplay(existing, caller, signature);
+            await using var session = await OpenAsync(temporary, name, true, token);
+            var format = session.SourceFormat ?? throw Invalid("无法识别上传文档的格式。");
+            var version = new RemoteDocumentVersion(0, name, session.DocumentId, DateTimeOffset.UtcNow, caller.SubjectId,
+                sha256, new FileInfo(temporary).Length, format, Targets: []);
+            var record = new ArchiveDocument(id, caller.TenantId, caller.SubjectId, name, session.Kind, session.Compatibility,
+                [new ArchiveVersion(version, key, signature)], ImmutableDictionary<Guid, RemoteShare>.Empty);
+
+            return await Locked(async () =>
+            {
+                if (await ReadAsync(caller.TenantId, id, token) is { } prior)
+                    return ImportReplay(prior, caller, signature);
+                string tenant = Tenant(caller.TenantId);
+                if (Directory.Exists(tenant) && Directory.EnumerateDirectories(tenant)
+                    .Where(folder => File.Exists(Path.Combine(folder, "versions.json"))).Take(MaximumDocuments).Count() >= MaximumDocuments)
+                    throw Limit("租户的文档数量已达到上限。");
+                await Commit(record, temporary, token);
+                return Describe(record, RemoteDocumentRole.Owner);
+            }, token);
+        }
+        finally { EndWork(temporary); }
+    }
+
+    internal Task<RemoteDocument> GetAsync(ServicePrincipal caller, Guid id, CancellationToken token) => Locked(async () =>
+    {
+        var (record, role) = await Authorize(caller, id, RemoteDocumentRole.Reader, token);
+        return Describe(record, role);
+    }, token);
+
+    internal Task<RemoteVersionPage> VersionsAsync(ServicePrincipal caller, Guid id, long after, int limit, CancellationToken token,
+        Action<long>? observedRevision = null)
+        => Locked(async () =>
+        {
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Reader, token);
+            observedRevision?.Invoke(record.Current.Revision);
+            if (after < -1 || after > record.Current.Revision || limit is < 1 or > 100)
+                throw Invalid("版本游标或页大小超出范围。");
+            var values = record.Versions.Select(value => value.Public).Where(value => value.Revision > after).Take(limit).ToImmutableArray();
+            long next = values.IsEmpty ? after : values[^1].Revision;
+            return new RemoteVersionPage(values, next, next < record.Current.Revision);
+        }, token);
+
+    internal Task<(string Path, RemoteDocumentVersion Version)> ArtifactAsync(ServicePrincipal caller, Guid id, long? revision, CancellationToken token)
+        => Locked(async () =>
+        {
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Reader, token);
+            var version = revision is null ? record.Current : FindVersion(record, revision.Value);
+            string path = Blob(record, version.Sha256);
+            if (!File.Exists(path))
+                throw Error(410, "ARTIFACT_MISSING", "此版本的制品已不可用。", "通过追踪标识联系服务管理员。");
+            return (path, version);
+        }, token);
+
+    internal async Task<RemoteDocumentVersion> ApplyAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request, CancellationToken token)
+    {
+        if (request.IdempotencyKey == Guid.Empty || request.Edits.IsDefaultOrEmpty)
+            throw Invalid("事务需要幂等键和编辑命令。");
+        string actor = caller.SubjectId.ToString("N");
+        string digest = WorksSession.Digest(new ApplyRequest(id, request.BaseRevision, request.IdempotencyKey, actor, request.Edits, "Remote"));
+        string signature = $"edit:{request.AllowLoss}:{digest}";
+        var initial = await Locked(async () =>
+        {
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Editor, token);
+            if (Replay(record, caller, request.IdempotencyKey, signature) is { } prior)
+                return (Record: record, Replay: prior);
+            RequireRevision(record, request.BaseRevision);
+            return (Record: record, Replay: (RemoteDocumentVersion?)null);
+        }, token);
+        if (initial.Replay is { } replay) return replay;
+        var before = initial.Record.Current;
+
+        string temporary = await BeginWork(token);
+        try
+        {
+            await using var session = await OpenAsync(Blob(initial.Record, before.Sha256), before.Name, false, token);
+            var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, session.GetSnapshot().Revision,
+                request.IdempotencyKey, actor, request.Edits, "Remote"));
+            WriteReceipt output;
+            if (result.Changed)
+            {
+                await using var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
+                output = await session.SaveCopyAsync(destination, DocumentFormat.Works, request.AllowLoss, token);
+                destination.Flush(flushToDisk: true);
+            }
+            else
+                output = new WriteReceipt(before.Revision, before.Format, before.Sha256, before.Bytes, false, new SavePreview(before.Format, []));
+
+            return await Locked(async () =>
+            {
+                var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Editor, token);
+                if (Replay(record, caller, request.IdempotencyKey, signature) is { } repeated) return repeated;
+                RequireRevision(record, request.BaseRevision);
+                string name = result.Changed ? Path.GetFileNameWithoutExtension(record.Name) + ".jwork" : before.Name;
+                var version = new RemoteDocumentVersion(before.Revision + 1, name, before.ModelId, DateTimeOffset.UtcNow,
+                    caller.SubjectId, output.Sha256, output.ByteLength, output.Format, Targets: result.Targets);
+                await Append(record, version, request.IdempotencyKey, signature, result.Changed ? temporary : null, token);
+                return version;
+            }, token);
+        }
+        finally { EndWork(temporary); }
+    }
+
+    internal Task<RemoteDocumentVersion> RestoreAsync(ServicePrincipal caller, Guid id, RemoteRestoreRequest request, CancellationToken token)
+        => Locked(async () =>
+        {
+            if (request.IdempotencyKey == Guid.Empty) throw Invalid("恢复版本需要幂等键。");
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Editor, token);
+            string signature = $"restore:{request.BaseRevision}:{request.SourceRevision}";
+            if (Replay(record, caller, request.IdempotencyKey, signature) is { } replay) return replay;
+            RequireRevision(record, request.BaseRevision);
+            var old = FindVersion(record, request.SourceRevision);
+            if (!File.Exists(Blob(record, old.Sha256)))
+                throw Error(410, "ARTIFACT_MISSING", "要恢复的版本制品已不可用。", "通过追踪标识联系服务管理员。");
+            var version = old with
+            {
+                Revision = record.Current.Revision + 1, CreatedBy = caller.SubjectId, CreatedAt = DateTimeOffset.UtcNow,
+                RestoredFrom = old.Revision, Targets = []
+            };
+            await Append(record, version, request.IdempotencyKey, signature, null, token);
+            return version;
+        }, token);
+
+    internal Task<RemoteShare> ShareAsync(ServicePrincipal caller, Guid id, RemoteShareRequest request, CancellationToken token,
+        Action<long>? observedRevision = null)
+        => Locked(async () =>
+        {
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
+            observedRevision?.Invoke(record.Current.Revision);
+            if (request.SubjectId == caller.SubjectId || !_configuration.ContainsSubject(caller.TenantId, request.SubjectId) ||
+                request.Role is not (RemoteDocumentRole.Reader or RemoteDocumentRole.Editor) ||
+                request.ExpiresAt is { } expires && expires <= DateTimeOffset.UtcNow)
+                throw Invalid("分享对象、权限或期限无效。");
+            var grant = new RemoteShare(request.SubjectId, request.Role, request.ExpiresAt);
+            await Commit(record with { Shares = record.Shares.SetItem(grant.SubjectId, grant) }, null, token);
+            return grant;
+        }, token);
+
+    internal Task<bool> RevokeAsync(ServicePrincipal caller, Guid id, Guid subject, CancellationToken token,
+        Action<long>? observedRevision = null)
+        => Locked(async () =>
+        {
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
+            observedRevision?.Invoke(record.Current.Revision);
+            if (!record.Shares.ContainsKey(subject)) return false;
+            await Commit(record with { Shares = record.Shares.Remove(subject) }, null, token);
+            return true;
+        }, token);
+
+    private async Task Append(ArchiveDocument record, RemoteDocumentVersion version, Guid key, string signature, string? temporary,
+        CancellationToken token)
+    {
+        if (record.Versions.Length >= MaximumVersions)
+            throw Limit("当前文档已达到版本数量上限。");
+        var versions = record.Versions.Add(new(version, key, signature));
+        if (version.Bytes > ConversionQueue.MaximumInputBytes || versions.Select(entry => entry.Public)
+            .DistinctBy(entry => entry.Sha256, StringComparer.Ordinal).Sum(entry => entry.Bytes) > MaximumDocumentBytes)
+            throw Limit("当前文档已达到版本容量上限。");
+        await Commit(record with { Versions = versions }, temporary, token);
+    }
+
+    private async Task Commit(ArchiveDocument record, string? temporary, CancellationToken token)
+    {
+        Directory.CreateDirectory(Folder(record.Tenant, record.Id));
+        string blob = Blob(record, record.Current.Sha256);
+        bool inserted = false;
+        try
+        {
+            if (!File.Exists(blob))
+            {
+                if (temporary is null) throw new FileNotFoundException("当前版本缺失制品。");
+                File.Move(temporary, blob);
+                inserted = true;
+            }
+            if (new FileInfo(blob).Length != record.Current.Bytes)
+                throw new InvalidDataException("文档制品的字节数与版本不符。");
+            await AtomicFile.WriteAsync(Index(record.Tenant, record.Id),
+                JsonSerializer.SerializeToUtf8Bytes(record, ServiceJson.Default.ArchiveDocument), true, token);
+        }
+        catch
+        {
+            if (inserted) ConversionQueue.Clean(blob);
+            throw;
+        }
+    }
+
+    private async Task<(ArchiveDocument Record, RemoteDocumentRole Role)> Authorize(ServicePrincipal caller, Guid id, RemoteDocumentRole required,
+        CancellationToken token)
+    {
+        var record = await ReadAsync(caller.TenantId, id, token);
+        if (record is null || RoleFor(record, caller) is not { } role) throw Missing();
+        if ((int)role < (int)required)
+            throw Error(403, "PERMISSION_DENIED", "当前访问权限不足。", "使用具有相应权限的账户。");
+        return (record, role);
+    }
+
+    private static RemoteDocumentRole? RoleFor(ArchiveDocument record, ServicePrincipal caller)
+    {
+        if (record.Tenant != caller.TenantId) return null;
+        if (record.Owner == caller.SubjectId) return RemoteDocumentRole.Owner;
+        if (record.Shares.TryGetValue(caller.SubjectId, out var grant) && (grant.ExpiresAt is null || grant.ExpiresAt > DateTimeOffset.UtcNow))
+            return grant.Role is RemoteDocumentRole.Reader or RemoteDocumentRole.Editor ? grant.Role : null;
+        return null;
+    }
+
+    private async Task<ArchiveDocument?> ReadAsync(Guid tenant, Guid id, CancellationToken token)
+    {
+        string path = Index(tenant, id);
+        if (!File.Exists(path)) return null;
+        byte[] bytes = await File.ReadAllBytesAsync(path, token);
+        var record = JsonSerializer.Deserialize(bytes, ServiceJson.Default.ArchiveDocument);
+        if (record is null || record.Id != id || record.Tenant != tenant || record.Owner == Guid.Empty ||
+            record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
+            record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any())
+            throw new InvalidDataException("版本索引无效。");
+        return record;
+    }
+
+    private static RemoteDocument ImportReplay(ArchiveDocument record, ServicePrincipal caller, string signature)
+    {
+        if (record.Owner != caller.SubjectId || record.Versions[0].Signature != signature)
+            throw Conflict();
+        return Describe(record, RemoteDocumentRole.Owner);
+    }
+
+    private static RemoteDocumentVersion? Replay(ArchiveDocument record, ServicePrincipal caller, Guid key, string signature)
+    {
+        var previous = record.Versions.FirstOrDefault(version => version.Key == key && version.Public.CreatedBy == caller.SubjectId);
+        if (previous is null) return null;
+        if (previous.Signature != signature) throw Conflict();
+        return previous.Public;
+    }
+
+    private static void RequireRevision(ArchiveDocument record, long baseline)
+    {
+        if (record.Current.Revision != baseline)
+            throw Error(409, "REVISION_CONFLICT", "文档已有更新。", "读取新的文档版本后重新提交。", true);
+    }
+
+    private static RemoteDocumentVersion FindVersion(ArchiveDocument record, long revision)
+        => revision >= 0 && revision < record.Versions.Length ? record.Versions[(int)revision].Public :
+            throw Error(404, "VERSION_NOT_FOUND", "找不到该文档版本。", "读取当前文档的版本记录。");
+
+    private static RemoteDocument Describe(ArchiveDocument record, RemoteDocumentRole role)
+        => new(record.Id, record.Name, record.Kind, role, record.Current,
+            record.Current.Format == DocumentFormat.Works ? [] : record.Compatibility);
+
+    private static async Task<WorksSession> OpenAsync(string path, string name, bool readOnly, CancellationToken token)
+    {
+        await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 65_536, FileOptions.Asynchronous);
+        return await WorksSdk.OpenAsync(input, new WorksOpenOptions(name, readOnly), token);
+    }
+
+    private async Task<T> Locked<T>(Func<Task<T>> action, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try { return await action(); }
+        finally { _gate.Release(); }
+    }
+
+    private async Task<string> BeginWork(CancellationToken token)
+    {
+        if (!await _work.WaitAsync(0, token))
+            throw Error(429, "DOCUMENTS_BUSY", "当前文档处理繁忙。", "稍后重试。", true);
+        try
+        {
+            Directory.CreateDirectory(_root);
+            return Path.Combine(_root, $".upload-{Guid.NewGuid():N}");
+        }
+        catch { _work.Release(); throw; }
+    }
+
+    private void EndWork(string path) { ConversionQueue.Clean(path); _work.Release(); }
+    private string Tenant(Guid tenant) => Path.Combine(_root, tenant.ToString("N"));
+    private string Folder(Guid tenant, Guid id) => Path.Combine(Tenant(tenant), id.ToString("N"));
+    private string Index(Guid tenant, Guid id) => Path.Combine(Folder(tenant, id), "versions.json");
+    private string Blob(ArchiveDocument doc, string digest) => Path.Combine(Folder(doc.Tenant, doc.Id), $"{digest}.snapshot");
+    private static bool IsDigest(string digest) => digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
+    private static Guid NewDocumentId(ServicePrincipal caller, Guid key)
+        => new(SHA256.HashData(Encoding.UTF8.GetBytes($"{caller.TenantId:N}/{caller.SubjectId:N}/{key:N}")).AsSpan(0, 16));
+
+    internal static JobFailure Invalid(string message) => Error(400, "INVALID_ARGUMENT", message, "检查请求参数。");
+    private static JobFailure Missing() => Error(404, "DOCUMENT_NOT_FOUND", "找不到该文档。", "检查文档和访问权限。");
+    private static JobFailure Conflict() => Error(409, "IDEMPOTENCY_CONFLICT", "同一幂等键已关联其他请求。", "为新请求分配独立幂等键。");
+    private static JobFailure Limit(string message) => Error(507, "STORAGE_QUOTA", message, "请管理员检查存储配额。");
+    private static JobFailure Error(int status, string code, string message, string action, bool retryable = false)
+        => new(status, WorksSdk.Diagnostic(code, "documents", message, action, retryable));
+
+    internal sealed record ArchiveDocument(Guid Id, Guid Tenant, Guid Owner, string Name, DocumentKind Kind,
+        ImmutableArray<CompatibilityNotice> Compatibility, ImmutableArray<ArchiveVersion> Versions, ImmutableDictionary<Guid, RemoteShare> Shares)
+    {
+        [JsonIgnore]
+        public RemoteDocumentVersion Current => Versions[^1].Public;
+    }
+
+    internal sealed record ArchiveVersion(RemoteDocumentVersion Public, Guid Key, string Signature);
+}

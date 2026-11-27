@@ -1,0 +1,10 @@
+**/bin/
+**/obj/
+**/TestResults/
+.vs/
+.jalium/
+artifacts/
+*.user
+*.suo
+.env
+.env.local

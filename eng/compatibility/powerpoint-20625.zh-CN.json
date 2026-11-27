@@ -1,0 +1,53 @@
+{
+  "id": "powerpoint-16.0.20625.20108-win-x64-zh-CN",
+  "source": "Jalium Works synthetic brand review sample",
+  "fixture": "brand-review.pptx",
+  "fixtureSha256": "FB6799B5B172E1D0FCE60140DBC2326760BE789424DEAD093E2659A2DD16A708",
+  "referenceImage": "powerpoint-page-2.png",
+  "referenceSha256": "E8B652F70324055D298CF16258672F487B42E63F30CB59D0CDC5407C9FDE74FF",
+  "page": 2,
+  "slideCount": 3,
+  "width": 960,
+  "height": 540,
+  "dpi": 72,
+  "reference": {
+    "product": "Microsoft PowerPoint",
+    "platform": "x64",
+    "version": "16.0.20625.20108",
+    "binarySha256": "A02798076CB3236F7C7E6C72BEECC76D85A2B5274A90FA7A99B21425F7AA7CE9",
+    "channel": "Current Channel",
+    "channelId": "492350f6-3a01-4f97-b9c0-c7c6ddf67d60",
+    "clientCulture": "zh-cn",
+    "uiLanguageId": 2052,
+    "printing": "PowerPoint Slide.Export PNG at 960 by 540 pixels. Spooler and printer drivers are outside this baseline."
+  },
+  "host": {
+    "architecture": "X64",
+    "windowsBuild": "26340.9882",
+    "culture": "zh-CN",
+    "uiCulture": "zh-CN",
+    "timeZone": "China Standard Time",
+    "fontFiles": {
+      "segoeui.ttf": "704EADA12961A27FD271F7D3B09E2066520E758390C1776744EFF430FEE30F6E",
+      "segoeuib.ttf": "B169E636719880976A97E94E3B1CB3DBE5F4A38EABC037BF9F2A9165154C3AD2",
+      "msyh.ttc": "D79C55E68B1131EEA0CC1C47BE4F572D964F28C682E143DB2AD09C1E4CB07A3F",
+      "msyhbd.ttc": "4508821B3DFFE01F0EF5E5326A3E60DF705A44633858811F67B6982DCE3F6EE6"
+    }
+  },
+  "thresholds": {
+    "fill": { "channelDelta": 4, "maxEdgeDelta": 1, "maxCoverageDelta": 0.015 },
+    "text": { "channelDelta": 16, "maxEdgeDelta": 2, "edgeNoiseRadius": 1 }
+  },
+  "regions": [
+    { "key": "left-card", "requirement": "PPT-006", "kind": "fill", "rgb": "E5EFE2", "rect": [52, 154, 276, 294] },
+    { "key": "middle-card", "requirement": "PPT-006", "kind": "fill", "rgb": "E9E0CB", "rect": [342, 154, 276, 294] },
+    { "key": "right-card", "requirement": "PPT-006", "kind": "fill", "rgb": "F0DED0", "rect": [632, 154, 276, 294] },
+    { "key": "title", "requirement": "PPT-005", "kind": "text", "rgb": "19372C", "rect": [55, 47, 208, 78], "lines": 1 },
+    { "key": "left-heading", "requirement": "PPT-005", "kind": "text", "rgb": "19372C", "rect": [79, 195, 205, 60], "lines": 1 },
+    { "key": "middle-heading", "requirement": "PPT-005", "kind": "text", "rgb": "19372C", "rect": [369, 195, 205, 60], "lines": 1 },
+    { "key": "right-heading", "requirement": "PPT-005", "kind": "text", "rgb": "19372C", "rect": [659, 195, 205, 60], "lines": 1 },
+    { "key": "left-copy", "requirement": "PPT-005", "kind": "text", "rgb": "365449", "rect": [79, 265, 212, 95], "lines": 2 },
+    { "key": "middle-copy", "requirement": "PPT-005", "kind": "text", "rgb": "365449", "rect": [369, 265, 212, 95], "lines": 2 },
+    { "key": "right-copy", "requirement": "PPT-005", "kind": "text", "rgb": "365449", "rect": [659, 265, 212, 95], "lines": 2 }
+  ]
+}

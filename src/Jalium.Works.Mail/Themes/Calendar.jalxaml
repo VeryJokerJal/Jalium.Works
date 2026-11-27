@@ -1,0 +1,243 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+  <DataTemplate x:Key="Calendar.Mode">
+    <sdk:WorkButton Content="{Binding Text}" IsCurrent="{Binding IsCurrent}" Command="{Binding Open}" MinWidth="33" Height="31"
+                    automation:AutomationProperties.Name="{Binding Text}" />
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.Overlay">
+    <sdk:WorkButton IsCurrent="{Binding IsCurrent}" Command="{Binding Toggle}" HorizontalContentAlignment="Stretch" Height="36"
+                    Margin="0,0,0,3" automation:AutomationProperties.Name="{Binding Name}">
+      <DockPanel>
+        <Ellipse DockPanel.Dock="Left" Width="8" Height="8" Fill="{Binding Color}" VerticalAlignment="Center" Margin="0,0,7,0" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.Event">
+    <sdk:WorkButton Command="{Binding Open}" Height="28" Margin="0,0,0,2" Padding="5,1" HorizontalContentAlignment="Stretch"
+                    automation:AutomationProperties.Name="{Binding AccessibleName}">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" Width="3" CornerRadius="2" Background="{Binding Color}" Margin="0,2,4,2" />
+        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="{Binding Time}" Margin="0,0,4,0" VerticalAlignment="Center" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.DayTile">
+    <Border Opacity="{Binding Opacity}" MinHeight="116" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,1"
+            Background="{DynamicResource Works.Surface}" Padding="6,5,6,5">
+      <StackPanel>
+        <Grid Width="27" Height="26" HorizontalAlignment="Left" Margin="1,0,0,4">
+          <Border Background="{DynamicResource Works.Selection}" CornerRadius="6" Visibility="{Binding TodayVisibility}" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Number}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                     automation:AutomationProperties.Name="{Binding Label}" />
+        </Grid>
+        <sdk:WorkItemsControl ItemsSource="{Binding Events}" ItemTemplate="{StaticResource Calendar.Event}" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding More}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Calendar.AgendaDay">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,11">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="{Binding Label}" Margin="0,0,0,6" />
+        <sdk:WorkItemsControl ItemsSource="{Binding Events}" ItemTemplate="{StaticResource Calendar.Event}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Calendar.ReminderRow">
+    <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Margin="0,0,0,6" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+      <DockPanel>
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="29" Margin="2,4,5,0"
+                        Icon="&#xE711;" Command="{Binding Dismiss}" AccessibleName="{Binding DismissName}" ToolTip="清除提醒" />
+        <sdk:WorkButton Command="{Binding Open}" AccessibleName="{Binding AccessibleName}" Height="49" Padding="10,3"
+                        HorizontalContentAlignment="Stretch">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="11" Text="{Binding Time}" Margin="0,2,0,0" />
+          </StackPanel>
+        </sdk:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type mail:CalendarReminderCenter}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:CalendarReminderCenter}">
+        <Grid x:Name="PART_ReminderSurface">
+          <sdk:WorkButton Command="{Binding Toggle}" IsCurrent="{Binding IsOpen}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                          Margin="0,9,145,0" AccessibleName="日历提醒" ToolTip="日历提醒" Height="32" MinWidth="63" Padding="8,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="提醒" VerticalAlignment="Center" />
+              <Border Visibility="{Binding CountVisibility}" Background="{DynamicResource Works.Accent}" CornerRadius="7" Margin="4,0,0,0" Padding="5,1">
+                <TextBlock Text="{Binding CountLabel}" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource Works.OnAccent}"
+                           automation:AutomationProperties.Name="待查看提醒数量" />
+              </Border>
+            </StackPanel>
+          </sdk:WorkButton>
+            <Border Width="316" Padding="13" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="11" Visibility="{Binding PanelVisibility}" HorizontalAlignment="Right" VerticalAlignment="Top"
+                    Margin="0,52,145,0">
+              <DockPanel>
+                <DockPanel DockPanel.Dock="Top" Margin="1,0,0,8">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="28" Height="28" Icon="&#xE711;"
+                                  Command="{Binding Close}" AccessibleName="关闭提醒面板" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="日历提醒" VerticalAlignment="Center" />
+                </DockPanel>
+                <TextBlock DockPanel.Dock="Bottom" Visibility="{Binding StatusVisibility}" Style="{StaticResource Works.SecondaryText}"
+                           Text="{Binding Status}" TextWrapping="Wrap" Margin="0,5,0,0" />
+                <Grid>
+                  <ScrollViewer MaxHeight="344" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <sdk:WorkItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource Calendar.ReminderRow}" />
+                  </ScrollViewer>
+                  <TextBlock Visibility="{Binding EmptyVisibility}" Style="{StaticResource Works.SecondaryText}" Text="没有待查看的日历提醒"
+                             Margin="1,8,0,14" />
+                </Grid>
+              </DockPanel>
+            </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type mail:CalendarWorkspace}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:CalendarWorkspace}">
+        <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border Grid.Row="0" Padding="14,8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="False">
+              <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="日历" VerticalAlignment="Center" Margin="0,0,12,0" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="新建日程" Icon="&#xE710;" Command="{Binding NewEvent}" Height="34" Margin="0,0,6,0" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="导入 ICS" Command="{Binding Import}" Height="34" />
+              <sdk:WorkItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Modes}" ItemTemplate="{StaticResource Calendar.Mode}">
+                <sdk:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></sdk:WorkItemsControl.ItemsPanel>
+              </sdk:WorkItemsControl>
+            </DockPanel>
+          </Border>
+
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="175" /><ColumnDefinition Width="*" /><ColumnDefinition Width="245" /></Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="11,14">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="显示的日历" Margin="2,0,0,7" />
+                <sdk:WorkItemsControl ItemsSource="{Binding Calendars}" ItemTemplate="{StaticResource Calendar.Overlay}" />
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="显示时区" Margin="2,18,0,6" />
+                <TextBox Style="{StaticResource Works.Field}" Text="{Binding Zone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32"
+                         automation:AutomationProperties.Name="日历显示时区" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="应用时区" Command="{Binding ApplyZone}" Height="30" Margin="0,6,0,0" HorizontalAlignment="Left" />
+              </StackPanel>
+            </Border>
+
+            <DockPanel Grid.Column="1" LastChildFill="True" Background="{DynamicResource Works.Surface}">
+              <Border DockPanel.Dock="Top" Padding="10,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+                <DockPanel LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
+                                  automation:AutomationProperties.Name="上一个时间区间" />
+                  <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}"
+                                  automation:AutomationProperties.Name="下一个时间区间" />
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="今天" Command="{Binding Today}" Height="31" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="16" Text="{Binding RangeLabel}" VerticalAlignment="Center" Margin="8,0,6,0" />
+                </DockPanel>
+              </Border>
+              <Grid>
+                <DockPanel Visibility="{Binding GridVisibility}" LastChildFill="True">
+                  <UniformGrid DockPanel.Dock="Top" Columns="7" Background="{DynamicResource Works.Paper}" Height="31">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周一" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周二" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周三" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周四" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周五" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周六" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="周日" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </UniformGrid>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <sdk:WorkItemsControl ItemsSource="{Binding Days}" ItemTemplate="{StaticResource Calendar.DayTile}">
+                      <sdk:WorkItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="7" /></ItemsPanelTemplate></sdk:WorkItemsControl.ItemsPanel>
+                    </sdk:WorkItemsControl>
+                  </ScrollViewer>
+                </DockPanel>
+                <ScrollViewer Visibility="{Binding AgendaVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding Days}" ItemTemplate="{StaticResource Calendar.AgendaDay}" />
+                </ScrollViewer>
+              </Grid>
+            </DockPanel>
+
+            <Border Grid.Column="2" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0" Padding="13,14">
+              <Grid>
+                <TextBlock Visibility="{Binding HintVisibility}" Style="{StaticResource Works.SecondaryText}" Text="选择日程查看详情。" />
+                <StackPanel Visibility="{Binding DetailsVisibility}">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="{Binding SelectedTitle}" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTime}" TextWrapping="Wrap" Margin="0,5,0,8" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectedLocation}" TextWrapping="Wrap" Margin="0,0,0,7" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectedNotes}" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedReminder}" Visibility="{Binding ReminderVisibility}"
+                             Margin="0,6,0,0" TextWrapping="Wrap" />
+                  <StackPanel Orientation="Horizontal" Visibility="{Binding EditActionsVisibility}" Margin="0,13,0,0">
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="编辑日程" Command="{Binding EditEvent}" Height="31" Margin="0,0,6,0" />
+                    <sdk:WorkButton Content="删除日程" Command="{Binding DeleteEvent}" Foreground="{DynamicResource Works.Red}" Height="31" />
+                  </StackPanel>
+                </StackPanel>
+                <ScrollViewer Visibility="{Binding ComposerVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="{Binding ComposerHeading}" Margin="0,0,0,10" />
+                    <StackPanel Visibility="{Binding ScopeVisibility}" Margin="0,0,0,10">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="范围" Margin="0,0,0,4" />
+                      <Border CornerRadius="7" Padding="2" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                        <WrapPanel>
+                          <sdk:WorkButton Content="仅本次" Command="{Binding SingleScope}" IsCurrent="{Binding IsSingleScope}" Height="29" Padding="6,0" />
+                          <sdk:WorkButton Content="本次及以后" Command="{Binding FutureScope}" IsCurrent="{Binding IsFutureScope}"
+                                          Visibility="{Binding FutureScopeVisibility}" Height="29" Padding="6,0" />
+                          <sdk:WorkButton Content="整个系列" Command="{Binding SeriesScope}" IsCurrent="{Binding IsSeriesScope}" Height="29" Padding="6,0" />
+                        </WrapPanel>
+                      </Border>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding EditFieldsVisibility}">
+                      <TextBox Style="{StaticResource Works.Field}" PlaceholderText="标题" MaxLength="512" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程标题" />
+                      <TextBox Style="{StaticResource Works.Field}" PlaceholderText="YYYY-MM-DD" IsEnabled="{Binding CanEditDate}" Text="{Binding EventDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程日期" />
+                      <TextBox Style="{StaticResource Works.Field}" PlaceholderText="日程时区" Text="{Binding EventZone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程时区" />
+                      <CheckBox Content="全天" IsChecked="{Binding AllDay, Mode=TwoWay}" Margin="0,1,0,7" />
+                      <Grid Visibility="{Binding TimeFields}" Margin="0,0,0,6">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <TextBox Style="{StaticResource Works.Field}" PlaceholderText="HH:mm" Text="{Binding Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,4,0" automation:AutomationProperties.Name="日程开始时间" />
+                        <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" PlaceholderText="分钟" Text="{Binding Duration, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="4,0,0,0" automation:AutomationProperties.Name="日程时长" />
+                      </Grid>
+                      <TextBox Visibility="{Binding AllDayFields}" Style="{StaticResource Works.Field}" PlaceholderText="全天时长（天）" Text="{Binding DayCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="全天日程时长" />
+                      <StackPanel Visibility="{Binding RecurrenceVisibility}">
+                        <ComboBox ItemsSource="{Binding RecurrenceChoices}" SelectedIndex="{Binding Recurrence, Mode=TwoWay}" Height="31" Margin="0,0,0,6" automation:AutomationProperties.Name="日程重复规则" />
+                        <StackPanel Visibility="{Binding RecurrenceOptionsVisibility}">
+                          <TextBox Style="{StaticResource Works.Field}" PlaceholderText="重复间隔" Text="{Binding RepeatEvery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="重复间隔" />
+                          <TextBox Style="{StaticResource Works.Field}" PlaceholderText="结束日期（可选）" Text="{Binding RepeatUntil, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="重复结束日期" />
+                          <TextBox Style="{StaticResource Works.Field}" PlaceholderText="或填写次数" Text="{Binding RepeatCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="重复次数" />
+                        </StackPanel>
+                      </StackPanel>
+                      <TextBox Style="{StaticResource Works.Field}" PlaceholderText="开始前提醒（分钟）" Text="{Binding Reminder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程提醒" />
+                      <TextBox Style="{StaticResource Works.Field}" PlaceholderText="地点" MaxLength="1024" Text="{Binding Location, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="32" Margin="0,0,0,6" automation:AutomationProperties.Name="日程地点" />
+                      <TextBox Style="{StaticResource Works.Field}" PlaceholderText="备注" Text="{Binding Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" Height="72" Margin="0,0,0,10" AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" automation:AutomationProperties.Name="日程备注" />
+                    </StackPanel>
+                    <TextBlock Visibility="{Binding DeleteFieldsVisibility}" Style="{StaticResource Works.SecondaryText}" Text="所选日程将从本地日历中删除。" TextWrapping="Wrap" Margin="0,0,0,10" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,4">
+                      <sdk:WorkButton Visibility="{Binding EditFieldsVisibility}" Style="{StaticResource Works.Primary}" Content="保存日程" Command="{Binding SaveEvent}" Height="31" Margin="0,0,6,0" />
+                      <sdk:WorkButton Visibility="{Binding DeleteFieldsVisibility}" Style="{StaticResource Works.Outline}" Content="确认删除" Foreground="{DynamicResource Works.Red}" Command="{Binding SaveEvent}" Height="31" Margin="0,0,6,0" />
+                      <sdk:WorkButton Content="取消" Command="{Binding CancelEvent}" Height="31" AccessibleName="取消日程编辑" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </Grid>
+            </Border>
+          </Grid>
+          <Border Grid.Row="2" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="12,4">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="17" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

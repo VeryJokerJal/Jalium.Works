@@ -1,0 +1,236 @@
+using System.Collections.Immutable;
+using Jalium.UI;
+using Jalium.UI.Automation;
+using Jalium.UI.Controls;
+using Jalium.UI.Documents;
+using Jalium.UI.Input;
+using Jalium.UI.Media;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Word;
+
+public partial class WordEditor
+{
+    internal const char PictureReplacement = '\uFFFC';
+    private static readonly DependencyProperty ProjectedPictureProperty = DependencyProperty.RegisterAttached(
+        "ProjectedPicture", typeof(TextPicture), typeof(WordEditor), new PropertyMetadata(null));
+    private static readonly DependencyProperty LiteralPictureCharacterProperty = DependencyProperty.RegisterAttached(
+        "LiteralPictureCharacter", typeof(bool), typeof(WordEditor), new PropertyMetadata(false));
+    private static readonly DependencyProperty ColumnBreakMarkerProperty = DependencyProperty.RegisterAttached(
+        "ColumnBreakMarker", typeof(bool), typeof(WordEditor), new PropertyMetadata(false));
+
+    private Inline PresentInline(TextRun run)
+    {
+        if (run.ContentControl is { } control) return PresentContentControl(control);
+        if (run.Equation is { } equation) return PresentEquation(run, equation);
+        if (run.Picture is not { } picture)
+            return PresentRun(run);
+
+        // InlineUIContainer puts Jalium.UI 26.11.1 in a document CSS relayout loop.
+        // The replacement character carries the document position and the canvas paints the image over its bounds.
+        var marker = new Run(PictureReplacement.ToString())
+        {
+            FontFamily = new FontFamily(WordTextCanvas.PictureFont),
+            Foreground = TryFindResource("Works.Accent") as Brush ?? UiState.Brush("#226349")
+        };
+        if (_editor is WordTextCanvas canvas && canvas.HasPictureAsset(picture.AssetId))
+        {
+            marker.FontSize = canvas.PictureSlotFontSize(picture, PaperWidth - PaperPadding.Left - PaperPadding.Right);
+            marker.Foreground = Brushes.Transparent;
+        }
+        marker.SetValue(ProjectedPictureProperty, picture);
+        string name = picture.AlternateText.Length > 0 ? picture.AlternateText : "正文图片";
+        AutomationProperties.SetName(marker, picture.Anchor is not null ? "浮动图片锚点 · " + name : name);
+        return marker;
+    }
+
+    internal static TextPicture? ProjectedPicture(Inline inline) => inline.GetValue(ProjectedPictureProperty) as TextPicture;
+    private static bool IsLiteralPictureCharacter(Run run) => run.GetValue(LiteralPictureCharacterProperty) is true;
+
+    private IEnumerable<Inline> ProjectRun(TextRun run)
+    {
+        if (run.ContentControl is not null || run.Equation is not null || run.Picture is not null ||
+            !run.Text.Contains(PictureReplacement) && !run.Text.Contains(TextColumnLayout.Break))
+        {
+            yield return PresentInline(run);
+            yield break;
+        }
+
+        int start = 0;
+        for (int marker = 0; marker < run.Text.Length; marker++)
+        {
+            char character = run.Text[marker];
+            if (character is not (PictureReplacement or TextColumnLayout.Break)) continue;
+            if (marker > start) yield return PresentRun(run with { Text = run.Text[start..marker] });
+            if (character == TextColumnLayout.Break)
+            {
+                var line = new LineBreak();
+                line.SetValue(ColumnBreakMarkerProperty, true);
+                AutomationProperties.SetName(line, "分栏符");
+                yield return line;
+            }
+            else
+            {
+                var literal = PresentRun(run with { Text = PictureReplacement.ToString() });
+                literal.SetValue(LiteralPictureCharacterProperty, true);
+                yield return literal;
+            }
+            start = marker + 1;
+        }
+        if (start < run.Text.Length) yield return PresentRun(run with { Text = run.Text[start..] });
+    }
+
+    private void KeepMarkerOnParagraphSplit(KeyEventArgs e)
+    {
+        if (e.Key != Key.Enter || !CanEdit || _editor is not { } editor || !editor.Selection.IsEmpty ||
+            (editor.CaretPosition ?? editor.Selection.Start) is not { Parent: Run run, Offset: 0 } ||
+            run.Parent is not Paragraph paragraph || ProjectedPicture(run) is null && ProjectedEquation(run) is null &&
+            ProjectedContentControl(run) is null && !IsLiteralPictureCharacter(run))
+            return;
+
+        // Jalium clones a run split at its start. Move the split point to a plain
+        // empty run so the following one-position picture run retains its identity.
+        var boundary = new Run();
+        _projecting = true;
+        try
+        {
+            paragraph.Inlines.InsertBefore(run, boundary);
+            editor.CaretPosition = boundary.ContentEnd;
+            editor.Selection.Select(boundary.ContentEnd, boundary.ContentEnd);
+        }
+        finally { _projecting = false; }
+    }
+
+    private void OpenPictureMarker(object sender, MouseButtonEventArgs e)
+    {
+        if (_editor is not { } editor) return;
+        var position = e.GetPosition(editor);
+        if (editor.GetPositionFromPoint(position, false)?.Parent is Run controlRun && ProjectedContentControl(controlRun) is { } control)
+        {
+            _tools.ContentControls.Show(control.Id);
+            e.Handled = true;
+            return;
+        }
+        if (editor.GetPositionFromPoint(position, false)?.Parent is Run equationRun && ProjectedEquation(equationRun) is { } equation)
+        {
+            _tools.Equations.Show(equation.Id);
+            e.Handled = true;
+            return;
+        }
+        var canvas = editor as WordTextCanvas;
+        Guid? selected = canvas?.PictureAt(position);
+        if (selected is null && editor.GetPositionFromPoint(position, false)?.Parent is Run run &&
+            run.Text.Contains(PictureReplacement) && ProjectedPicture(run) is { } marker && canvas?.HasPictureAsset(marker.AssetId) != true)
+            selected = marker.Id;
+        if (selected is not { } pictureId) return;
+        _tools.Pictures.Show(pictureId);
+        e.Handled = true;
+    }
+
+    private bool HandlePictureClipboard(KeyEventArgs e)
+    {
+        return _editor is { } editor && e.Key is Key.C or Key.X && Keyboard.Modifiers == ModifierKeys.Control &&
+            (e.Key != Key.X || CanEdit) && CopyWithoutPictures(editor, e.Key == Key.X) && (e.Handled = true);
+    }
+
+    private bool CopyWithoutPictures(RichTextBox editor, bool cut)
+    {
+        var selection = editor.Selection;
+        string text = selection.Text;
+        if (!selection.IsEmpty && text.Contains(PictureReplacement))
+        {
+            int start = selection.Start.DocumentOffset, end = selection.End.DocumentOffset;
+            var replacementCharacters = new List<bool>();
+            foreach (var paragraph in editor.Document.Blocks.OfType<Paragraph>())
+            {
+                if (paragraph.ContentEnd.DocumentOffset <= start) continue;
+                if (paragraph.ContentStart.DocumentOffset >= end) break;
+                foreach (var run in LeafInlines(paragraph.Inlines).OfType<Run>())
+                {
+                    if (!run.Text.Contains(PictureReplacement)) continue;
+                    int offset = run.ContentStart.DocumentOffset;
+                    for (int index = Math.Max(0, start - offset); index < Math.Min(run.Text.Length, end - offset); index++)
+                        if (run.Text[index] == PictureReplacement) replacementCharacters.Add(ProjectedPicture(run) is not null);
+                }
+            }
+            if (!replacementCharacters.Contains(true)) return false;
+            if (cut)
+            {
+                Report?.Invoke("含图片的选区可复制文字。使用图片属性移除图片。");
+                return true;
+            }
+
+            var content = new System.Text.StringBuilder(text.Length);
+            int replacement = 0;
+            foreach (char character in text)
+                if (character != PictureReplacement || replacement < replacementCharacters.Count && !replacementCharacters[replacement++])
+                    content.Append(character);
+            // Picture-only selection never replaces clipboard contents with marker text.
+            if (content.Length > 0) Clipboard.SetText(content.ToString());
+            return true;
+        }
+        return false;
+    }
+
+    private void SetPictureClipboardMenu(RichTextBox editor)
+    {
+        // A host can supply its own context menu through the replaceable editor template.
+        if (ContextMenuService.GetContextMenu(editor) is not null) return;
+        var copy = new WorksCommand(() => { if (!CopyWithoutPictures(editor, cut: false)) editor.Copy(); }, () => !editor.Selection.IsEmpty);
+        var cut = new WorksCommand(() => { if (!CopyWithoutPictures(editor, cut: true)) editor.Cut(); }, () => CanEdit && !editor.Selection.IsEmpty);
+        var paste = new WorksCommand(editor.Paste, () => CanEdit && Clipboard.ContainsText());
+        var select = new WorksCommand(editor.SelectAll);
+        var menu = new ContextMenu();
+        menu.Items.Add(new MenuItem { Header = "剪切", InputGestureText = "Ctrl+X", Command = cut });
+        menu.Items.Add(new MenuItem { Header = "复制", InputGestureText = "Ctrl+C", Command = copy });
+        menu.Items.Add(new MenuItem { Header = "粘贴", InputGestureText = "Ctrl+V", Command = paste });
+        menu.Items.Add(new MenuItem { Header = "全选", InputGestureText = "Ctrl+A", Command = select });
+        menu.Opened += (_, _) => { cut.Requery(); copy.Requery(); paste.Requery(); };
+        ContextMenuService.SetContextMenu(editor, menu);
+    }
+
+    private static string StripPictureCharacters(string text) => text.Replace(PictureReplacement.ToString(), "", StringComparison.Ordinal);
+
+    private static int TextOffset(ImmutableArray<TextRun> runs, int documentOffset)
+    {
+        if (documentOffset < 0)
+            return documentOffset;
+        int text = 0;
+        foreach (var run in runs)
+        {
+            if (documentOffset == 0)
+                break;
+            if (run.Picture is not null)
+                documentOffset--;
+            else
+            {
+                int take = Math.Min(documentOffset, run.Text.Length);
+                text += take;
+                documentOffset -= take;
+            }
+        }
+        return documentOffset == 0 ? text : -1;
+    }
+
+    private static int RichTextOffset(ImmutableArray<TextRun> runs, int textOffset, bool afterPicture)
+    {
+        int position = 0;
+        foreach (var run in runs)
+        {
+            if (run.Picture is not null)
+            {
+                if (textOffset == 0 && !afterPicture)
+                    break;
+                position++;
+            }
+            else
+            {
+                if (textOffset < run.Text.Length)
+                    return position + textOffset;
+                textOffset -= run.Text.Length;
+                position += run.Text.Length;
+            }
+        }
+        return position;
+    }
+}

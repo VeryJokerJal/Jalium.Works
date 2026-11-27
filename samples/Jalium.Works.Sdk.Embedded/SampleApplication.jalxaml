@@ -1,0 +1,14 @@
+<Application xmlns="http://schemas.jalium.ui/2024" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="Jalium.Works.Sdk.Embedded.SampleApplication">
+  <Application.Resources>
+    <ResourceDictionary>
+      <SolidColorBrush x:Key="Works.Paper" Color="#F3F7F8" />
+      <SolidColorBrush x:Key="Works.Rail" Color="#EDF3F6" />
+      <SolidColorBrush x:Key="Works.Line" Color="#DAE5E9" />
+      <SolidColorBrush x:Key="Works.Hover" Color="#E7F0F4" />
+      <SolidColorBrush x:Key="Works.Selection" Color="#DBEAEF" />
+      <SolidColorBrush x:Key="Works.Accent" Color="#305C72" />
+      <SolidColorBrush x:Key="Works.AccentHover" Color="#23485C" />
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

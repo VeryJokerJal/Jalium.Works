@@ -1,0 +1,66 @@
+using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Jalium.Works.Server;
+
+internal sealed record ServicePrincipal(Guid TenantId, Guid SubjectId);
+
+internal sealed class ServiceConfiguration
+{
+    private readonly Dictionary<string, ServicePrincipal> _principals;
+    public string Root { get; }
+    public string Worker { get; }
+    public int Parallelism { get; }
+
+    private ServiceConfiguration(string root, string worker, int parallelism, Dictionary<string, ServicePrincipal> principals)
+    {
+        Root = root;
+        Worker = worker;
+        Parallelism = parallelism;
+        _principals = principals;
+    }
+
+    internal static ServiceConfiguration Load(IConfiguration values)
+    {
+        string Require(string name) => values[name] is { Length: > 0 } value ? value
+            : throw new InvalidOperationException($"请设置 {name}。");
+        string authPath = Path.GetFullPath(Require("JALIUM_WORKS_SERVICE_KEYS"));
+        var worker = Path.GetFullPath(Require("JALIUM_WORKS_WORKER"));
+        if (!File.Exists(worker))
+            throw new InvalidOperationException("找不到转换工作进程。请检查 JALIUM_WORKS_WORKER。");
+        var root = Path.GetFullPath(Require("JALIUM_WORKS_SERVICE_DATA"));
+        KeyEntry[]? entries;
+        try { entries = JsonSerializer.Deserialize(File.ReadAllText(authPath), ServiceJson.Default.KeyEntryArray); }
+        catch (JsonException) { throw new InvalidOperationException("服务密钥清单格式无效。请仅提供租户、调用方和令牌摘要。"); }
+        if (entries is null || entries.Length is < 1 or > 500)
+            throw new InvalidOperationException("服务密钥清单为空或超过数量预算。");
+        var principals = new Dictionary<string, ServicePrincipal>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+        {
+            if (entry.TenantId == Guid.Empty || entry.SubjectId == Guid.Empty || entry.TokenSha256 is not { Length: 64 } hex
+                || !hex.All(Uri.IsHexDigit) || !principals.TryAdd(hex.ToUpperInvariant(), new ServicePrincipal(entry.TenantId, entry.SubjectId)))
+                throw new InvalidOperationException("服务密钥清单包含无效或重复的条目。");
+        }
+        int concurrency = int.TryParse(values["JALIUM_WORKS_WORKERS"], out var budget) ? Math.Clamp(budget, 1, 4) : 2;
+        return new ServiceConfiguration(root, worker, concurrency, principals);
+    }
+
+    internal ServicePrincipal? Authenticate(HttpRequest request)
+    {
+        if (!AuthenticationHeaderValue.TryParse(request.Headers.Authorization, out var header) ||
+            !string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase)
+            || header.Parameter is not { Length: >= 32 and <= 240 } value)
+            return null;
+        var digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+        return _principals.GetValueOrDefault(digest);
+    }
+
+    internal bool ContainsSubject(Guid tenant, Guid subject)
+        => _principals.Values.Any(principal => principal.TenantId == tenant && principal.SubjectId == subject);
+
+    [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
+    internal sealed record KeyEntry(Guid TenantId, Guid SubjectId, string TokenSha256);
+}

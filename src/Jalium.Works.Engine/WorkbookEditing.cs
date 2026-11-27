@@ -1,0 +1,384 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+
+namespace Jalium.Works.Engine;
+
+public enum FillDirection { Down, Right }
+
+public sealed record SetFrozenPane(Guid SheetId, FrozenWorksheetPane Pane) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        if (!Pane.IsValid)
+            throw new ArgumentOutOfRangeException(nameof(Pane), "冻结位置超出工作表范围。");
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        return sheet.FrozenPane == Pane ? workbook : workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { FrozenPane = Pane }) };
+    }
+}
+
+public sealed record FillRange(Guid SheetId, CellRange Range, FillDirection Direction) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        if (!Range.Start.IsValid || !Range.End.IsValid || Range.Count > 20_000 || !Enum.IsDefined(Direction))
+            throw new InvalidDataException("一次填充最多支持 20,000 个有效单元格。");
+        var sheet = workbook.Sheets[DocumentValidation.IndexOf(workbook.Sheets, candidate => candidate.Id == SheetId)];
+        var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+        for (int row = Range.Top; row <= Range.Bottom; row++)
+        for (int column = Range.Left; column <= Range.Right; column++)
+        {
+            var target = new CellAddress(row, column);
+            var source = Direction == FillDirection.Down ? new CellAddress(Range.Top, column) : new CellAddress(row, Range.Left);
+            if (source == target)
+                continue;
+            var cell = sheet.Cells.GetValueOrDefault(source);
+            var result = cell is { IsFormula: true }
+                ? cell with { Input = WorkbookReferences.Relocate(cell.Input, target.Row - source.Row, target.Column - source.Column), ImportedCache = null, ImportedCacheKind = null }
+                : cell;
+            if (result is not null && sheet.Protection is { AllowFormatting: false })
+                result = result with { Style = sheet.Cells.GetValueOrDefault(target)?.Style };
+            cells[target] = result;
+        }
+        return new SetCells(SheetId, cells.ToImmutable()).Apply(workbook);
+    }
+}
+
+public sealed record RenameWorksheet(Guid SheetId, string Name) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var source = workbook.Sheets[index];
+        if (source.Name == Name)
+            return workbook;
+        var sheets = workbook.Sheets.SetItem(index, source with { Name = Name });
+        DocumentValidation.Sheets(sheets);
+        return workbook with {
+            Sheets = WorkbookReferences.RewriteSheets(sheets, source.Name, Name),
+            DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, source, Name)
+        };
+    }
+}
+
+public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        if (workbook.Sheets.Length == 1)
+            throw new InvalidOperationException("工作簿必须保留至少一张工作表。");
+        var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var removed = workbook.Sheets[index];
+        if (workbook.Sheets.Any(sheet => sheet.Id != SheetId &&
+            sheet.PivotTables.Any(pivot => pivot.Definition.Source.SheetId == SheetId)))
+            throw new WorksheetPivotException("其他工作表的数据透视表仍在使用此源工作表。");
+        if (workbook.Sheets.Any(sheet => sheet.Id != SheetId &&
+            sheet.SparklineGroups.Any(group => group.Members.Any(member => member.SourceSheetId == SheetId))))
+            throw new InvalidDataException("其他工作表的迷你图仍在使用此源工作表。请先删除或调整迷你图。");
+        return workbook with {
+            Sheets = WorkbookReferences.RewriteSheets(workbook.Sheets.RemoveAt(index), removed.Name, null),
+            DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, removed, null)
+        };
+    }
+}
+
+public static partial class WorkbookReferences
+{
+    private const string FutureFunctionPrefix = "_xlfn.";
+    private static readonly HashSet<string> FutureFunctionNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "XLOOKUP", "XMATCH", "FILTER", "SORT", "SORTBY", "UNIQUE", "SEQUENCE", "RANDARRAY",
+        "TAKE", "DROP", "HSTACK", "VSTACK", "TOROW", "TOCOL", "LET", "LAMBDA", "MAP", "REDUCE", "SCAN", "ISOMITTED",
+        "COVARIANCE.P", "COVARIANCE.S", "FORECAST.LINEAR", "VAR.P", "VAR.S", "STDEV.P", "STDEV.S",
+        "NORM.DIST", "NORM.S.DIST", "NORM.INV", "NORM.S.INV"
+    };
+
+    internal static string FutureFunctions(string formula, bool toOpenXml)
+    {
+        formula = WorkbookCalculation.ConvertArrayReferences(formula, toOpenXml);
+        if (!formula.Contains('(')) return formula;
+        var tokens = Scan(formula);
+        var output = new StringBuilder(formula.Length);
+        int position = 0;
+        for (int index = 0; index + 1 < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.Kind != ReferenceTokenKind.Word || tokens[index + 1].Text != "(")
+                continue;
+            bool prefixed = token.Text.StartsWith(FutureFunctionPrefix, StringComparison.OrdinalIgnoreCase);
+            if (prefixed == toOpenXml)
+                continue;
+            string name = prefixed ? token.Text[FutureFunctionPrefix.Length..] : token.Text;
+            if (name.StartsWith("_xlws.", StringComparison.OrdinalIgnoreCase)) name = name[6..];
+            if (!FutureFunctionNames.Contains(name)) continue;
+            name = name.ToUpperInvariant();
+            output.Append(formula.AsSpan(position, token.Start - position));
+            if (toOpenXml)
+            {
+                output.Append(FutureFunctionPrefix);
+                if (name is "FILTER" or "SORT") output.Append("_xlws.");
+            }
+            output.Append(name);
+            position = token.End;
+        }
+        if (position == 0) return formula;
+        output.Append(formula.AsSpan(position));
+        return output.ToString();
+    }
+
+    public static string Relocate(string formula, int rowDelta, int columnDelta)
+    {
+        if (formula.Length == 0 || formula[0] != '=' || rowDelta == 0 && columnDelta == 0)
+            return formula;
+        var tokens = Scan(formula);
+        var output = new StringBuilder(formula.Length);
+        int position = 0;
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            if (TryWholeAxisRange(tokens, i, out var firstAxis, out var lastAxis))
+            {
+                string shiftedStart = ShiftAxis(firstAxis, rowDelta, columnDelta);
+                string shiftedEnd = ShiftAxis(lastAxis, rowDelta, columnDelta);
+                output.Append(formula.AsSpan(position, token.Start - position));
+                if (shiftedStart == "#REF!" || shiftedEnd == "#REF!") output.Append("#REF!");
+                else output.Append(shiftedStart).Append(formula.AsSpan(token.End, lastAxis.Token.Start - token.End)).Append(shiftedEnd);
+                i += 2;
+                position = lastAxis.Token.End;
+                continue;
+            }
+            if (!IsAddress(tokens, i, out var address))
+                continue;
+            string translated = Shift(token.Text, address, rowDelta, columnDelta);
+            if (i + 2 < tokens.Count && tokens[i + 1].Text == ":" && IsAddress(tokens, i + 2, out var last))
+            {
+                var end = tokens[i + 2];
+                string endRef = Shift(end.Text, last, rowDelta, columnDelta);
+                if (translated == "#REF!" || endRef == "#REF!")
+                    translated = "#REF!";
+                else
+                    translated += formula[token.End..end.Start] + endRef;
+                i += 2;
+            }
+            output.Append(formula.AsSpan(position, token.Start - position));
+            output.Append(translated);
+            position = tokens[i].End;
+        }
+        output.Append(formula.AsSpan(position));
+        return output.ToString();
+
+        static string ShiftAxis(StructureAddress address, int rows, int columns)
+        {
+            if (address.Token.Text.StartsWith('$')) return address.Token.Text;
+            bool row = address.Kind == StructureAddressKind.Row;
+            long shifted = row ? (long)address.Cell.Row + rows : (long)address.Cell.Column + columns;
+            if (shifted < 0 || shifted >= (row ? CellAddress.RowCount : CellAddress.ColumnCount)) return "#REF!";
+            if (shifted == (row ? address.Cell.Row : address.Cell.Column)) return address.Token.Text;
+            return row ? (shifted + 1).ToString(CultureInfo.InvariantCulture) : CellAddress.ColumnLabel((int)shifted);
+        }
+    }
+
+    private static bool IsAddress(List<ReferenceToken> tokens, int index, out CellAddress address)
+    {
+        address = default;
+        var token = tokens[index];
+        if (token.Kind != ReferenceTokenKind.Word || index + 1 < tokens.Count && (tokens[index + 1].Text is "!" or "(" || tokens[index + 1].Text.StartsWith('['))
+            || index > 0 && (tokens[index - 1].Kind == ReferenceTokenKind.Bracket || tokens[index - 1].Text is "[" or "]"))
+            return false;
+        return CellAddress.TryParse(token.Text, out address);
+    }
+
+    private static string Shift(string original, CellAddress address, int rowDelta, int columnDelta)
+    {
+        bool absoluteColumn = original[0] == '$';
+        bool absoluteRow = original.IndexOf('$', absoluteColumn ? 1 : 0) >= 0;
+        var row = absoluteRow ? address.Row : (long)address.Row + rowDelta;
+        var column = absoluteColumn ? address.Column : (long)address.Column + columnDelta;
+        if (row is < 0 or >= CellAddress.RowCount || column is < 0 or >= CellAddress.ColumnCount)
+            return "#REF!";
+        return (absoluteColumn ? "$" : "") + CellAddress.ColumnLabel((int)column)
+            + (absoluteRow ? "$" : "") + (row + 1).ToString(CultureInfo.InvariantCulture);
+    }
+
+    internal static ImmutableArray<Worksheet> RewriteSheets(ImmutableArray<Worksheet> sheets, string from, string? to) =>
+        sheets.Select(sheet =>
+        {
+            var cells = sheet.Cells.ToBuilder();
+            foreach (var (address, cell) in sheet.Cells)
+            {
+                if (!cell.IsFormula || !cell.Input.Contains('!'))
+                    continue;
+                string next = Rename(cell.Input, from, to);
+                if (next != cell.Input)
+                    cells[address] = cell with { Input = next, ImportedCache = null, ImportedCacheKind = null };
+            }
+            var updated = cells.ToImmutable();
+            var rules = sheet.ConditionalFormats;
+            for (int index = 0; index < rules.Length; index++)
+            {
+                if (rules[index] is not { Condition: FormulaCondition formula } rule || !formula.Formula.Contains('!')) continue;
+                string changed = Rename(formula.Formula, from, to);
+                if (changed != formula.Formula)
+                    rules = rules.SetItem(index, rule with { Condition = formula with { Formula = changed } });
+            }
+            var revised = ReferenceEquals(sheet.Cells, updated) && rules == sheet.ConditionalFormats
+                ? sheet : sheet with { Cells = updated, ConditionalFormats = rules };
+            return WorkbookCharts.RewriteSources(revised, formula => Rename(formula, from, to));
+        }).ToImmutableArray();
+
+    internal static ImmutableArray<WorkbookDefinedName> RewriteNameFormulas(ImmutableArray<WorkbookDefinedName> names, Worksheet sheet, string? replacement)
+        => names.Where(name => replacement is not null || name.WorksheetId != sheet.Id)
+            .Select(name =>
+            {
+                var formula = Rename(name.Formula, sheet.Name, replacement);
+                return formula == name.Formula ? name : name with { Formula = formula };
+            }).ToImmutableArray();
+
+    internal static bool UsesRelativeAddresses(string formula)
+    {
+        var tokens = Scan(formula);
+        for (var i = 0; i < tokens.Count; i++)
+        {
+            if (TryWholeAxisRange(tokens, i, out var first, out var last) &&
+                (!first.Token.Text.StartsWith('$') || !last.Token.Text.StartsWith('$'))) return true;
+            if (IsAddress(tokens, i, out _) &&
+                (!tokens[i].Text.StartsWith('$') || tokens[i].Text.IndexOf('$', 1) < 0))
+                return true;
+        }
+        return false;
+    }
+
+    private static string Rename(string formula, string from, string? to)
+    {
+        var tokens = Scan(formula);
+        var result = new StringBuilder(formula.Length);
+        int position = 0;
+        for (int index = 0; index + 1 < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.Kind is not (ReferenceTokenKind.Word or ReferenceTokenKind.Sheet) || tokens[index + 1].Text != "!"
+                || index > 0 && (tokens[index - 1].Kind == ReferenceTokenKind.Bracket || tokens[index - 1].Text == "]"))
+                continue;
+            string decoded = token.Kind == ReferenceTokenKind.Sheet
+                ? token.Text[1..^1].Replace("''", "'", StringComparison.Ordinal) : token.Text;
+            if (!string.Equals(decoded, from, StringComparison.OrdinalIgnoreCase))
+                continue;
+            result.Append(formula.AsSpan(position, token.Start - position));
+            if (to is not null)
+            {
+                result.Append('\'');
+                result.Append(to.Replace("'", "''", StringComparison.Ordinal));
+                result.Append('\'');
+                position = token.End;
+            }
+            else
+            {
+                result.Append("#REF!");
+                index++;
+                if (TryWholeAxisRange(tokens, index + 1, out _, out _)) index += 3;
+                else if (index + 1 < tokens.Count && tokens[index + 1].Kind == ReferenceTokenKind.Word)
+                {
+                    index++;
+                    if (index + 2 < tokens.Count && tokens[index + 1].Text == ":" && IsAddress(tokens, index + 2, out _))
+                        index += 2;
+                    while (index + 1 < tokens.Count && tokens[index + 1].Text == "(")
+                    {
+                        int callDepth = 1;
+                        int end = index + 2;
+                        while (end < tokens.Count && callDepth > 0)
+                        {
+                            if (tokens[end].Text == "(") callDepth++;
+                            else if (tokens[end].Text == ")") callDepth--;
+                            end++;
+                        }
+                        if (callDepth != 0) break;
+                        index = end - 1;
+                    }
+                }
+                position = tokens[index].End;
+            }
+        }
+        if (position == 0)
+            return formula;
+        result.Append(formula.AsSpan(position));
+        return result.ToString();
+    }
+
+    private enum ReferenceTokenKind { Word, Sheet, String, Bracket, Other }
+    private readonly record struct ReferenceToken(int Start, int End, string Text, ReferenceTokenKind Kind);
+
+    private static List<ReferenceToken> Scan(string formula)
+    {
+        var result = new List<ReferenceToken>();
+        int cursor = 0;
+        while (cursor < formula.Length)
+        {
+            int start = cursor;
+            char first = formula[cursor++];
+            if (char.IsWhiteSpace(first))
+                continue;
+            var kind = ReferenceTokenKind.Other;
+            if (first == '[' && StructuredTableSelection.TryReadBracket(formula, start, out int endBracket))
+            {
+                kind = ReferenceTokenKind.Bracket;
+                cursor = endBracket;
+            }
+            else if (first is '"' or '\'')
+            {
+                while (cursor < formula.Length)
+                {
+                    if (formula[cursor++] != first)
+                        continue;
+                    if (cursor == formula.Length || formula[cursor] != first)
+                    {
+                        kind = first == '"' ? ReferenceTokenKind.String : ReferenceTokenKind.Sheet;
+                        break;
+                    }
+                    cursor++;
+                }
+            }
+            else if (first == '#')
+            {
+                while (cursor < formula.Length && (char.IsAsciiLetterOrDigit(formula[cursor]) || formula[cursor] is '!' or '/' or '?' or '_'))
+                    cursor++;
+            }
+            else if (char.IsDigit(first))
+            {
+                while (cursor < formula.Length && (char.IsAsciiDigit(formula[cursor]) || formula[cursor] == '.'))
+                    cursor++;
+                if (cursor < formula.Length && formula[cursor] is 'e' or 'E')
+                {
+                    cursor++;
+                    if (cursor < formula.Length && formula[cursor] is '+' or '-')
+                        cursor++;
+                    while (cursor < formula.Length && char.IsAsciiDigit(formula[cursor])) cursor++;
+                }
+            }
+            else if (char.IsLetter(first) || first is '_' or '$' or '\\')
+            {
+                kind = ReferenceTokenKind.Word;
+                while (cursor < formula.Length && (char.IsLetterOrDigit(formula[cursor]) || formula[cursor] is '_' or '.' or '$' or '\\'))
+                    cursor++;
+            }
+            result.Add(new ReferenceToken(start, cursor, formula[start..cursor], kind));
+        }
+        return result;
+    }
+}

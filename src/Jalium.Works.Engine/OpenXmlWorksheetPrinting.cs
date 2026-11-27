@@ -1,0 +1,189 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private const string PrintAreaName = "_xlnm.Print_Area";
+    private const string PrintTitlesName = "_xlnm.Print_Titles";
+
+    internal static bool IsWorksheetPrintName(string? name) =>
+        string.Equals(name, PrintAreaName, StringComparison.OrdinalIgnoreCase) ||
+        string.Equals(name, PrintTitlesName, StringComparison.OrdinalIgnoreCase);
+
+    private static WorksheetPrintSettings? ReadWorksheetPrinting(PackageReader package, XElement sheet, string sheetName,
+        IEnumerable<XElement> names, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var properties = Child(Child(sheet, "sheetPr"), "pageSetUpPr");
+        var options = Child(sheet, "printOptions");
+        var margins = Child(sheet, "pageMargins");
+        var setup = Child(sheet, "pageSetup");
+        var bands = ReadWorksheetPageBands(package, sheet, part, notices);
+        var definitions = names.ToArray();
+        if (properties is null && options is null && margins is null && setup is null && bands is null && definitions.Length == 0) return null;
+
+        string? paper = Attr(setup, "paperSize"), orientation = Attr(setup, "orientation"), order = Attr(setup, "pageOrder");
+        bool unsupported = paper is not (null or "1" or "5" or "8" or "9" or "11") ||
+            orientation is not (null or "default" or "portrait" or "landscape") || order is not (null or "downThenOver" or "overThenDown") ||
+            properties is not null && (!HasOnlyAttributes(properties, "fitToPage", "autoPageBreaks") || Attr(properties, "autoPageBreaks") is "0" or "false") ||
+            options is not null && !HasOnlyAttributes(options, "headings", "gridLines", "gridLinesSet", "horizontalCentered", "verticalCentered") ||
+            margins is not null && !HasOnlyAttributes(margins, "left", "right", "top", "bottom", "header", "footer") ||
+            setup is not null && (!HasOnlyAttributes(setup, "paperSize", "orientation", "scale", "fitToWidth", "fitToHeight", "pageOrder", "blackAndWhite", "draft", "usePrinterDefaults", "firstPageNumber", "useFirstPageNumber") ||
+                Attr(setup, "usePrinterDefaults") is "1" or "true");
+        var settings = new WorksheetPrintSettings
+        {
+            Paper = paper switch { "1" => WorksheetPaperSize.Letter, "5" => WorksheetPaperSize.Legal, "8" => WorksheetPaperSize.A3,
+                "11" => WorksheetPaperSize.A5, _ => WorksheetPaperSize.A4 },
+            Orientation = orientation == "landscape" ? WorksheetPageOrientation.Landscape : WorksheetPageOrientation.Portrait,
+            Margins = new(PrintMeasure("left", .7), PrintMeasure("top", .75), PrintMeasure("right", .7), PrintMeasure("bottom", .75),
+                PrintMeasure("header", .3), PrintMeasure("footer", .3)),
+            ScalePercent = PrintCount("scale", 100, 10, 400),
+            FitToPages = Flag(properties, "fitToPage"),
+            FitWidth = PrintCount("fitToWidth", 1, 0, 999),
+            FitHeight = PrintCount("fitToHeight", 1, 0, 999),
+            PageOrder = order == "overThenDown" ? WorksheetPageOrder.OverThenDown : WorksheetPageOrder.DownThenOver,
+            PrintGridLines = Flag(options, "gridLines"),
+            PrintHeadings = Flag(options, "headings"),
+            Monochrome = Flag(setup, "blackAndWhite"),
+            Draft = Flag(setup, "draft"),
+            CenterHorizontally = Flag(options, "horizontalCentered"),
+            CenterVertically = Flag(options, "verticalCentered"),
+            FirstPageNumber = Flag(setup, "useFirstPageNumber") ? PrintCount("firstPageNumber", 1, 1, 100_000) : null,
+            PageBands = bands
+        };
+        var nameKinds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var definition in definitions)
+        {
+            string name = Attr(definition, "name")!;
+            if (!nameKinds.Add(name) || !TryPrintReferences(definition.Value, sheetName, out var ranges))
+            {
+                unsupported = true;
+                continue;
+            }
+            if (string.Equals(name, PrintAreaName, StringComparison.OrdinalIgnoreCase))
+            {
+                if (ranges.Count == 1 && WorksheetPrintSettings.TryParseArea(ranges[0], out var area)) settings = settings with { PrintArea = area };
+                else unsupported = true;
+                continue;
+            }
+            foreach (string range in ranges)
+            {
+                if (settings.RepeatRows is null && WorksheetPrintSpan.TryParseRows(range, out var rows)) settings = settings with { RepeatRows = rows };
+                else if (settings.RepeatColumns is null && WorksheetPrintSpan.TryParseColumns(range, out var columns)) settings = settings with { RepeatColumns = columns };
+                else unsupported = true;
+            }
+        }
+        var (width, height) = settings.PaperPoints();
+        var edges = settings.Margins;
+        if ((edges.Left + edges.Right) * 72 >= width || (edges.Top + edges.Bottom) * 72 >= height)
+        {
+            settings = settings with { Margins = new WorksheetPageMargins() };
+            unsupported = true;
+        }
+        if (settings.FitToPages && settings.FitWidth == 0 && settings.FitHeight == 0)
+        {
+            settings = settings with { FitToPages = false };
+            unsupported = true;
+        }
+        if (unsupported) notices.Add(Loss("XLS-PRINT-SETUP", part, "部分打印机设置、区域或重复标题需要在源文件中保留。"));
+        return settings;
+
+        bool Flag(XElement? node, string name)
+        {
+            string? raw = Attr(node, name);
+            if (raw is null or "0" or "false") return false;
+            if (raw is "1" or "true") return true;
+            unsupported = true;
+            return false;
+        }
+
+        int PrintCount(string name, int fallback, int minimum, int maximum)
+        {
+            string? raw = Attr(setup, name);
+            if (raw is null) return fallback;
+            if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int value) && value >= minimum && value <= maximum) return value;
+            unsupported = true;
+            return fallback;
+        }
+
+        double PrintMeasure(string name, double fallback)
+        {
+            string? raw = Attr(margins, name);
+            if (raw is null) return fallback;
+            if (double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) && double.IsFinite(value) && value >= 0) return value;
+            unsupported = true;
+            return fallback;
+        }
+    }
+
+    private static bool TryPrintReferences(string formula, string sheetName, out List<string> ranges)
+    {
+        ranges = [];
+        formula = formula.Trim().TrimStart('=');
+        bool quoted = false;
+        int first = 0;
+        for (int i = 0; i <= formula.Length; i++)
+        {
+            if (i < formula.Length)
+            {
+                if (formula[i] == '\'') quoted = !quoted;
+                if (formula[i] != ',' || quoted) continue;
+            }
+            if (quoted || ranges.Count == 2) return false;
+            string reference = formula[first..i].Trim();
+            int separator = reference.LastIndexOf('!');
+            if (separator < 1) return false;
+            string qualifier = reference[..separator];
+            if (qualifier.Length > 1 && qualifier[0] == '\'' && qualifier[^1] == '\'')
+                qualifier = qualifier[1..^1].Replace("''", "'", StringComparison.Ordinal);
+            if (!string.Equals(qualifier, sheetName, StringComparison.OrdinalIgnoreCase)) return false;
+            ranges.Add(reference[(separator + 1)..]);
+            first = i + 1;
+        }
+        return ranges.Count != 0;
+    }
+
+    private static XElement? WriteWorksheetProperties(WorksheetPrintSettings? settings, bool filtered, WorksheetOutline? outline) =>
+        !filtered && settings is not { FitToPages: true } && outline is null ? null : new XElement(S + "sheetPr",
+            filtered ? new XAttribute("filterMode", 1) : null,
+            WriteWorksheetOutlineProperties(outline),
+            settings is { FitToPages: true } ? new XElement(S + "pageSetUpPr", new XAttribute("fitToPage", 1)) : null);
+
+    private static IEnumerable<XElement> WriteWorksheetPrinting(WorksheetPrintSettings? settings)
+    {
+        if (settings is null) yield break;
+        yield return new XElement(S + "printOptions", new XAttribute("gridLines", settings.PrintGridLines),
+            new XAttribute("gridLinesSet", true), new XAttribute("headings", settings.PrintHeadings),
+            new XAttribute("horizontalCentered", settings.CenterHorizontally), new XAttribute("verticalCentered", settings.CenterVertically));
+        var margins = settings.Margins;
+        yield return new XElement(S + "pageMargins", new XAttribute("left", margins.Left), new XAttribute("right", margins.Right),
+            new XAttribute("top", margins.Top), new XAttribute("bottom", margins.Bottom),
+            new XAttribute("header", margins.Header), new XAttribute("footer", margins.Footer));
+        int paper = settings.Paper switch { WorksheetPaperSize.Letter => 1, WorksheetPaperSize.Legal => 5, WorksheetPaperSize.A3 => 8,
+            WorksheetPaperSize.A5 => 11, _ => 9 };
+        yield return new XElement(S + "pageSetup", new XAttribute("paperSize", paper),
+            new XAttribute("orientation", settings.Orientation == WorksheetPageOrientation.Landscape ? "landscape" : "portrait"),
+            new XAttribute("scale", settings.ScalePercent), new XAttribute("fitToWidth", settings.FitWidth), new XAttribute("fitToHeight", settings.FitHeight),
+            new XAttribute("pageOrder", settings.PageOrder == WorksheetPageOrder.OverThenDown ? "overThenDown" : "downThenOver"),
+            new XAttribute("blackAndWhite", settings.Monochrome), new XAttribute("draft", settings.Draft),
+            settings.FirstPageNumber is { } first ? new object[] { new XAttribute("useFirstPageNumber", true), new XAttribute("firstPageNumber", first) } : null);
+    }
+
+    private static IEnumerable<XElement> WriteWorksheetPrintNames(Worksheet sheet, int index)
+    {
+        if (sheet.PrintSettings is not { } settings) yield break;
+        string qualifier = "'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!";
+        if (settings.PrintArea is { } range) yield return Name(PrintAreaName, qualifier + FilterRangeText(range, absolute: true));
+        var titles = new List<string>(2);
+        if (settings.RepeatRows is { } rows)
+            titles.Add(FormattableString.Invariant($"{qualifier}${rows.First + 1}:${rows.Last + 1}"));
+        if (settings.RepeatColumns is { } columns)
+            titles.Add($"{qualifier}${CellAddress.ColumnLabel(columns.First)}:${CellAddress.ColumnLabel(columns.Last)}");
+        if (titles.Count > 0) yield return Name(PrintTitlesName, string.Join(',', titles));
+
+        XElement Name(string name, string formula) =>
+            new(S + "definedName", new XAttribute("name", name), new XAttribute("localSheetId", index), formula);
+    }
+}

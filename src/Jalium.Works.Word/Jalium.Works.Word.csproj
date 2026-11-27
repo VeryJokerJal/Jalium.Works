@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Works.JaliumSdk.props" />
+  <PropertyGroup>
+    <Description>Word-processing sessions, DOCX workflows and a themeable Jalium WordEditor.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <Using Include="Jalium.Works.Sdk.UI" Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'" />
+  </ItemGroup>
+</Project>

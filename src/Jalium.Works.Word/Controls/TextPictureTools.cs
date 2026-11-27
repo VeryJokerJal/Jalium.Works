@@ -1,0 +1,334 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Documents;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Word;
+
+public partial class WordEditor
+{
+    private async Task InsertPictureAsync()
+    {
+        if (!CanEdit || Session is not { } session || session.Snapshot.Document is not TextDocument document
+            || Window.GetWindow(this) is not { } window || !_tools.Pictures.Commit())
+            return;
+        _tables?.Commit();
+        if (!_tools.PageBands.Commit() || session.Snapshot.Document is not TextDocument baseline)
+            return;
+        document = baseline;
+        var position = ReadNavigationRange(document);
+        var paragraph = position is { } range ? document.Paragraphs.First(p => p.Id == range.ParagraphId) : document.Paragraphs[^1];
+        int offset = position?.Start ?? paragraph.Text.Length;
+
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "插入正文图片",
+            Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg"
+        };
+        if (dialog.ShowDialog(window) != true)
+            return;
+        try
+        {
+            var asset = await RasterAsset.OpenAsync(dialog.FileName);
+            if (!ReferenceEquals(Session, session) || !CanEdit || !ReferenceEquals(session.Snapshot.Document, document))
+            {
+                Report?.Invoke("正文在选择图片时发生变化，请在新位置插入。");
+                return;
+            }
+            double width = Math.Min(asset.PixelWidth * .75, Math.Min(360, document.Page.Width - document.Page.Left - document.Page.Right));
+            double height = width * asset.PixelHeight / asset.PixelWidth;
+            if (height > 360)
+            {
+                width *= 360 / height;
+                height = 360;
+            }
+            var picture = new TextPicture(Guid.NewGuid(), asset.Id, width, height,
+                AlternateText: System.IO.Path.GetFileNameWithoutExtension(dialog.FileName));
+            if (Execute(new SetParagraphPicture(paragraph.Id, picture, offset, asset)))
+                _tools.Pictures.Show(picture.Id);
+        }
+        catch (Exception error) { Report?.Invoke(error.Message); }
+    }
+
+    private void LocatePicture(Guid paragraphId, Guid pictureId)
+    {
+        if (_editor is not { } editor)
+            return;
+        var paragraph = editor.Document.Blocks.OfType<Paragraph>()
+            .FirstOrDefault(item => _paragraphMap.TryGetValue(item, out var identity) && identity.Id == paragraphId);
+        if (paragraph is null)
+            return;
+        var runs = ReadInlines(paragraph.Inlines).ToImmutableArray();
+        int offset = 0;
+        foreach (var run in runs)
+        {
+            if (run.Picture is { } picture && picture.Id == pictureId)
+            {
+                if (GetBodyPosition(paragraph, offset) is { } first && GetBodyPosition(paragraph, offset + 1) is { } last)
+                {
+                    editor.Focus();
+                    editor.Selection.Select(first, last);
+                    if (editor is WordTextCanvas canvas) canvas.BringPictureIntoView(first, picture);
+                    editor.InvalidateVisual();
+                }
+                return;
+            }
+            offset += run.Picture is null ? run.Text.Length : 1;
+        }
+    }
+
+    private sealed class PictureTools : Bindable
+    {
+        private sealed record Entry(Guid ParagraphId, TextPicture Picture);
+
+        private readonly WordEditor _owner;
+        private ImmutableArray<Entry> _entries = [];
+        private int _index;
+        private bool _isOpen, _loading, _changed;
+        private string _name = "", _width = "", _height = "", _rotation = "";
+        private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
+        private string _anchorX = "0", _anchorY = "0";
+        private int _wrapIndex, _horizontalIndex, _verticalIndex, _horizontalAlignmentIndex, _verticalAlignmentIndex, _wrapSideIndex;
+        private bool _anchorLocked, _allowOverlap = true;
+
+        internal PictureTools(WordEditor owner)
+        {
+            _owner = owner;
+            Insert = new(() => _ = owner.InsertPictureAsync(), () => owner.CanEdit);
+            Toggle = new(() => { if (IsOpen) Close(); else Show(); }, () => !_entries.IsEmpty);
+            CloseCommand = new(() => Close());
+            Previous = new(() => Step(-1), () => _index > 0);
+            Next = new(() => Step(1), () => _index + 1 < _entries.Length);
+            Locate = new(() => { if (Current is { } entry) owner.LocatePicture(entry.ParagraphId, entry.Picture.Id); }, () => Current is not null);
+            Apply = new(() => Commit(), () => owner.CanEdit && Current is not null && _changed);
+            ResetCrop = new(() =>
+            {
+                CropLeft = CropTop = CropRight = CropBottom = "0";
+                Commit();
+            }, () => owner.CanEdit && Current is not null);
+            Delete = new(() =>
+            {
+                if (Current is { } entry)
+                    owner.Execute(new DeleteParagraphPicture(entry.ParagraphId, entry.Picture.Id));
+            }, () => owner.CanEdit && Current is not null);
+        }
+
+        public WorksCommand Insert { get; }
+        public WorksCommand Toggle { get; }
+        public WorksCommand CloseCommand { get; }
+        public WorksCommand Previous { get; }
+        public WorksCommand Next { get; }
+        public WorksCommand Locate { get; }
+        public WorksCommand Apply { get; }
+        public WorksCommand ResetCrop { get; }
+        public WorksCommand Delete { get; }
+        public bool IsOpen => _isOpen;
+        public Visibility Visibility => UiState.Visible(IsOpen);
+        public bool IsReadOnly => !_owner.CanEdit;
+        public bool IsEditable => _owner.CanEdit;
+        public string Position => Current is null ? "" : $"第 {_index + 1} 张 · 共 {_entries.Length} 张";
+        public string AltText { get => _name; set => Change(ref _name, value); }
+        public string Width { get => _width; set => Change(ref _width, value); }
+        public string Height { get => _height; set => Change(ref _height, value); }
+        public string Rotation { get => _rotation; set => Change(ref _rotation, value); }
+        public string CropLeft { get => _cropLeft; set => Change(ref _cropLeft, value); }
+        public string CropTop { get => _cropTop; set => Change(ref _cropTop, value); }
+        public string CropRight { get => _cropRight; set => Change(ref _cropRight, value); }
+        public string CropBottom { get => _cropBottom; set => Change(ref _cropBottom, value); }
+        public int WrapIndex
+        {
+            get => _wrapIndex;
+            set
+            {
+                if (value is >= 0 and <= 4 && Change(ref _wrapIndex, value))
+                {
+                    Notify(nameof(FloatingVisibility));
+                    Notify(nameof(WrapSideVisibility));
+                }
+            }
+        }
+        public int HorizontalIndex { get => _horizontalIndex; set { if (value is >= 0 and <= 3) Change(ref _horizontalIndex, value); } }
+        public int VerticalIndex { get => _verticalIndex; set { if (value is >= 0 and <= 3) Change(ref _verticalIndex, value); } }
+        public int HorizontalAlignmentIndex
+        {
+            get => _horizontalAlignmentIndex;
+            set { if (value is >= 0 and <= 3 && Change(ref _horizontalAlignmentIndex, value)) Notify(nameof(EditHorizontalOffset)); }
+        }
+        public int VerticalAlignmentIndex
+        {
+            get => _verticalAlignmentIndex;
+            set { if (value is >= 0 and <= 3 && Change(ref _verticalAlignmentIndex, value)) Notify(nameof(EditVerticalOffset)); }
+        }
+        public int WrapSideIndex { get => _wrapSideIndex; set { if (value is >= 0 and <= 3) Change(ref _wrapSideIndex, value); } }
+        public string AnchorX { get => _anchorX; set => Change(ref _anchorX, value); }
+        public string AnchorY { get => _anchorY; set => Change(ref _anchorY, value); }
+        public bool AnchorLocked { get => _anchorLocked; set => Change(ref _anchorLocked, value); }
+        public bool AllowOverlap { get => _allowOverlap; set => Change(ref _allowOverlap, value); }
+        public bool EditHorizontalOffset => IsEditable && HorizontalAlignmentIndex == 0;
+        public bool EditVerticalOffset => IsEditable && VerticalAlignmentIndex == 0;
+        public Visibility FloatingVisibility => UiState.Visible(WrapIndex > 0);
+        public Visibility WrapSideVisibility => UiState.Visible(WrapIndex == 1);
+        private Entry? Current => !_entries.IsEmpty && _index < _entries.Length ? _entries[_index] : null;
+
+        internal void Refresh(TextDocument document)
+        {
+            var previous = Current;
+            _entries = document.Paragraphs.SelectMany(paragraph => paragraph.Runs
+                .Where(run => run.Picture is not null).Select(run => new Entry(paragraph.Id, run.Picture!))).ToImmutableArray();
+            int index = previous is null ? -1 : Find(previous.Picture.Id);
+            _index = index >= 0 ? index : Math.Clamp(_index, 0, Math.Max(0, _entries.Length - 1));
+            if (previous != Current)
+                Load();
+            if (_entries.IsEmpty)
+                SetOpen(false);
+            Requery();
+        }
+
+        internal void Show(Guid? pictureId = null)
+        {
+            if (_entries.IsEmpty || !Commit() || _owner._tools.PageBands.IsOpen && !_owner._tools.PageBands.Close())
+                return;
+            _owner._tools.Navigation.Close();
+            _owner._tools.TablesVisible = false;
+            _owner._tools.Sections.Close();
+            _owner.CloseReferences();
+            if (pictureId is { } id)
+            {
+                int index = Find(id);
+                if (index >= 0)
+                    _index = index;
+            }
+            Load();
+            SetOpen(true);
+        }
+
+        internal bool Close()
+        {
+            if (IsOpen && !Commit())
+                return false;
+            SetOpen(false);
+            return true;
+        }
+
+        internal bool Commit()
+        {
+            if (!_changed || !_owner.CanEdit || Current is not { } entry)
+                return true;
+            if (!Number(Width, out double width) || width is < .01 or > 14_400 ||
+                !Number(Height, out double height) || height is < .01 or > 14_400 || !Number(Rotation, out double rotation))
+            {
+                _owner.Report?.Invoke("请输入有效的图片宽度、高度和旋转角度。");
+                return false;
+            }
+            if (!Number(CropLeft, out double left) || !Number(CropTop, out double top) ||
+                !Number(CropRight, out double right) || !Number(CropBottom, out double bottom))
+            {
+                _owner.Report?.Invoke("请输入每条边的裁剪百分比。");
+                return false;
+            }
+            var crop = new ImageCrop(left / 100, top / 100, right / 100, bottom / 100);
+            if (!crop.IsValid)
+            {
+                _owner.Report?.Invoke("左右或上下的裁剪合计必须小于 100%，且各边不得为负数。");
+                return false;
+            }
+            var next = entry.Picture with { Width = width, Height = height, Rotation = rotation % 360,
+                Crop = crop == new ImageCrop(0, 0, 0, 0) ? null : crop, AlternateText = AltText };
+            if (WrapIndex > 0)
+            {
+                double x = 0, y = 0;
+                if (HorizontalAlignmentIndex == 0 && !Number(AnchorX, out x) || VerticalAlignmentIndex == 0 && !Number(AnchorY, out y))
+                {
+                    _owner.Report?.Invoke("请输入有效的浮动图片偏移。");
+                    return false;
+                }
+                var anchor = entry.Picture.Anchor ?? new TextPictureAnchor(DistanceLeft: 6, DistanceRight: 6);
+                next = next with
+                {
+                    Anchor = anchor with
+                    {
+                        Horizontal = (TextPictureHorizontalReference)HorizontalIndex,
+                        Vertical = (TextPictureVerticalReference)VerticalIndex,
+                        HorizontalAlignment = (TextPictureAlignment)HorizontalAlignmentIndex,
+                        VerticalAlignment = (TextPictureAlignment)VerticalAlignmentIndex,
+                        X = x, Y = y, Wrap = (TextPictureWrap)(WrapIndex - 1),
+                        WrapSide = (TextPictureWrapSide)WrapSideIndex, Locked = AnchorLocked, AllowOverlap = AllowOverlap
+                    }
+                };
+            }
+            else next = next with { Anchor = null };
+            if (next != entry.Picture && !_owner.Execute(new SetParagraphPicture(entry.ParagraphId, next)))
+                return false;
+            _changed = false;
+            Requery();
+            return true;
+        }
+
+        internal void Requery()
+        {
+            Notify(nameof(IsReadOnly)); Notify(nameof(IsEditable)); Notify(nameof(Position));
+            Notify(nameof(EditHorizontalOffset)); Notify(nameof(EditVerticalOffset));
+            Insert.Requery(); Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery();
+            Apply.Requery(); ResetCrop.Requery(); Delete.Requery();
+        }
+
+        private int Find(Guid pictureId)
+        {
+            for (int i = 0; i < _entries.Length; i++)
+                if (_entries[i].Picture.Id == pictureId)
+                    return i;
+            return -1;
+        }
+
+        private void Step(int delta)
+        {
+            if (_index + delta < 0 || _index + delta >= _entries.Length || !Commit())
+                return;
+            _index += delta;
+            Load();
+        }
+
+        private void Load()
+        {
+            _loading = true;
+            var picture = Current?.Picture;
+            AltText = picture?.AlternateText ?? "";
+            Width = Format(picture?.Width); Height = Format(picture?.Height); Rotation = Format(picture?.Rotation);
+            CropLeft = Format((picture?.Crop?.Left ?? 0) * 100); CropTop = Format((picture?.Crop?.Top ?? 0) * 100);
+            CropRight = Format((picture?.Crop?.Right ?? 0) * 100); CropBottom = Format((picture?.Crop?.Bottom ?? 0) * 100);
+            var anchor = picture?.Anchor ?? new TextPictureAnchor();
+            WrapIndex = picture?.Anchor is null ? 0 : (int)anchor.Wrap + 1;
+            HorizontalIndex = (int)anchor.Horizontal; VerticalIndex = (int)anchor.Vertical;
+            HorizontalAlignmentIndex = (int)anchor.HorizontalAlignment; VerticalAlignmentIndex = (int)anchor.VerticalAlignment;
+            WrapSideIndex = (int)anchor.WrapSide;
+            AnchorX = Format(anchor.X); AnchorY = Format(anchor.Y);
+            AnchorLocked = anchor.Locked; AllowOverlap = anchor.AllowOverlap;
+            _loading = false;
+            _changed = false;
+            Requery();
+        }
+
+        private void SetOpen(bool value)
+        {
+            if (Set(ref _isOpen, value, nameof(IsOpen)))
+                Notify(nameof(Visibility));
+        }
+
+        private bool Change<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+        {
+            if (!Set(ref field, value, name)) return false;
+            if (!_loading)
+            {
+                _changed = true;
+                Apply.Requery();
+            }
+            return true;
+        }
+
+        private static string Format(double? number) => number?.ToString("0.#####", CultureInfo.CurrentCulture) ?? "";
+        private static bool Number(string value, out double number) =>
+            double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out number) && double.IsFinite(number);
+    }
+}

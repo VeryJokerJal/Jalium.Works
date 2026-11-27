@@ -1,0 +1,308 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.PowerPoint;
+
+/// <summary>A templateable paragraph and character formatting pane for slide text.</summary>
+public sealed class SlideRichTextPane : Control
+{
+    private static readonly DependencyPropertyKey TemplateStateKey = DependencyProperty.RegisterReadOnly(
+        nameof(TemplateState), typeof(object), typeof(SlideRichTextPane), new PropertyMetadata(null));
+    public static readonly DependencyProperty TemplateStateProperty = TemplateStateKey.DependencyProperty;
+    public object? TemplateState => GetValue(TemplateStateProperty);
+    private FrameworkElement? _surface;
+    private TextBox? _paragraph;
+
+    static SlideRichTextPane() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideRichTextPane),
+        new FrameworkPropertyMetadata(typeof(SlideRichTextPane)));
+
+    public override void OnApplyTemplate()
+    {
+        _surface?.ClearValue(DataContextProperty);
+        base.OnApplyTemplate();
+        _surface = GetTemplateChild("PART_RichTextSurface") as FrameworkElement;
+        _paragraph = GetTemplateChild("PART_Paragraph") as TextBox;
+        if (_surface is not null) _surface.DataContext = TemplateState;
+    }
+
+    internal void SetTemplateState(object? state)
+    {
+        SetValue(TemplateStateKey, state);
+        if (_surface is not null) _surface.DataContext = state;
+    }
+
+    internal (int Start, int Length) Selection(string value, bool atCaret = false)
+    {
+        if (_paragraph is not { } input) return atCaret ? (value.Length, 0) : (0, value.Length);
+        if (input.SelectionLength == 0 && !atCaret) return (0, value.Length);
+        string source = input.Text;
+        int first = Math.Clamp(input.SelectionLength == 0 ? input.CaretIndex : input.SelectionStart, 0, source.Length);
+        int last = Math.Clamp(first + input.SelectionLength, first, source.Length);
+        int start = source[..first].ReplaceLineEndings("\n").Length;
+        int end = source[..last].ReplaceLineEndings("\n").Length;
+        return (Math.Min(start, value.Length), Math.Min(end - start, Math.Max(0, value.Length - start)));
+    }
+}
+
+public partial class PowerPointEditor
+{
+    private SlideRichTextPane? _richTextPane;
+
+    private void ToggleRichTextPane()
+    {
+        if (!TryCommitInput() || _richTextPane is null) return;
+        if (_tools.RichText.IsOpen) { _tools.RichText.Close(); return; }
+        if (!PowerPointSdk.CanEditRichText(SelectedObject)) return;
+        if (_tools.Transitions.IsOpen) _tools.Transitions.Toggle();
+        _tools.Review.Close();
+        _tools.Comments.Close();
+        _tools.Animations.Close();
+        _tools.Charts.Close();
+        _tools.ReadingOrder.Close();
+        _tools.Media.Close();
+        _tools.Layout.Close();
+        _tools.RichText.Open();
+    }
+
+    private sealed class RichTextTools : Bindable
+    {
+        private readonly PowerPointEditor _owner;
+        private SlideObject? _source;
+        private SlideRichText? _model;
+        private int _index, _alignment, _bullet, _fit;
+        private bool _loading, _wrap;
+        private string _content = "", _left = "", _right = "", _indent = "", _before = "", _after = "", _spacing = "";
+        private string _insetLeft = "", _insetTop = "", _insetRight = "", _insetBottom = "", _columns = "", _gap = "";
+        private string _size = "", _color = "", _font = "", _status = "";
+
+        internal RichTextTools(PowerPointEditor owner)
+        {
+            _owner = owner;
+            Dismiss = new(owner.ToggleRichTextPane);
+            Apply = new(() => ApplyDraft(), () => CanEdit);
+            Previous = new(() => Select(_index - 1), () => _index > 0);
+            Next = new(() => Select(_index + 1), () => _index + 1 < _model?.Paragraphs.Length);
+            Insert = new(() => ChangeParagraph(remove: false), () => CanEdit && _model?.Paragraphs.Length < SlideRichText.MaximumParagraphs);
+            Remove = new(() => ChangeParagraph(remove: true), () => CanEdit && _model?.Paragraphs.Length > 1);
+            Bold = new(() => Transform(style => style with { Bold = !(style.Bold ?? _source?.Bold ?? false) }), () => CanEdit);
+            Italic = new(() => Transform(style => style with { Italic = !style.Italic }), () => CanEdit);
+            Underline = new(() => Transform(style => style with { Underline = !style.Underline }), () => CanEdit);
+            Format = new(ApplyCharacterStyle, () => CanEdit);
+            ToggleWrap = new(() => Wrap = !Wrap, () => CanEdit);
+            InsertEquation = new(OpenInlineEquation, () => CanEdit && _owner._equationPane is not null);
+        }
+
+        public string[] Alignments { get; } = ["跟随文本框", "左对齐", "居中", "右对齐", "两端对齐"];
+        public string[] Bullets { get; } = ["无项目符号", "圆点", "编号"];
+        public string[] Fits { get; } = ["默认扩框", "固定尺寸", "缩小文字", "自动扩框"];
+        public WorksCommand Dismiss { get; }
+        public WorksCommand Apply { get; }
+        public WorksCommand Previous { get; }
+        public WorksCommand Next { get; }
+        public WorksCommand Insert { get; }
+        public WorksCommand Remove { get; }
+        public WorksCommand Bold { get; }
+        public WorksCommand Italic { get; }
+        public WorksCommand Underline { get; }
+        public WorksCommand Format { get; }
+        public WorksCommand ToggleWrap { get; }
+        public WorksCommand InsertEquation { get; }
+        public bool IsOpen { get; private set; }
+        internal bool Dirty { get; private set; }
+        public Visibility Visibility => UiState.Visible(IsOpen);
+        public bool CanEdit => IsOpen && _source is not null && _owner.CanEdit;
+        public bool IsReadOnly => !CanEdit;
+        public string ParagraphLabel => $"第 {_index + 1} 段 / {_model?.Paragraphs.Length ?? 1}";
+        public string Content { get => _content; set => Edit(ref _content, value); }
+        public string LeftIndent { get => _left; set => Edit(ref _left, value); }
+        public string RightIndent { get => _right; set => Edit(ref _right, value); }
+        public string FirstIndent { get => _indent; set => Edit(ref _indent, value); }
+        public string Before { get => _before; set => Edit(ref _before, value); }
+        public string After { get => _after; set => Edit(ref _after, value); }
+        public string Spacing { get => _spacing; set => Edit(ref _spacing, value); }
+        public string InsetLeft { get => _insetLeft; set => Edit(ref _insetLeft, value); }
+        public string InsetTop { get => _insetTop; set => Edit(ref _insetTop, value); }
+        public string InsetRight { get => _insetRight; set => Edit(ref _insetRight, value); }
+        public string InsetBottom { get => _insetBottom; set => Edit(ref _insetBottom, value); }
+        public string Columns { get => _columns; set => Edit(ref _columns, value); }
+        public string Gap { get => _gap; set => Edit(ref _gap, value); }
+        public string Size { get => _size; set => Set(ref _size, value); }
+        public string Color { get => _color; set => Set(ref _color, value); }
+        public string Font { get => _font; set => Set(ref _font, value); }
+        public string Status { get => _status; private set => Set(ref _status, value); }
+        public int Alignment { get => _alignment; set => Edit(ref _alignment, value); }
+        public int Bullet { get => _bullet; set => Edit(ref _bullet, value); }
+        public int Fit { get => _fit; set => Edit(ref _fit, value); }
+        public bool Wrap { get => _wrap; set => Edit(ref _wrap, value); }
+
+        internal void Open()
+        {
+            IsOpen = true;
+            Notify(nameof(Visibility));
+            _owner._tools.NotifyInspectorMode();
+            Refresh();
+        }
+
+        internal void Close()
+        {
+            if (!IsOpen) return;
+            IsOpen = Dirty = false;
+            _source = null;
+            _model = null;
+            Notify(nameof(Visibility));
+            _owner._tools.NotifyInspectorMode();
+        }
+
+        internal void Refresh()
+        {
+            if (!IsOpen) return;
+            if (_owner.SelectedObject is not { } selected || !PowerPointSdk.CanEditRichText(selected)) { Close(); return; }
+            if (_source?.Id != selected.Id) _index = 0;
+            if (_source?.Id == selected.Id && _source.RichText == selected.RichText && _source.Text == selected.Text && _source.TextBox == selected.TextBox)
+            {
+                _source = selected;
+                return;
+            }
+            _source = selected;
+            _model = selected.RichText ?? SlideRichText.FromPlainText(selected.Text);
+            _index = Math.Clamp(_index, 0, _model.Paragraphs.Length - 1);
+            Load();
+        }
+
+        private void Load()
+        {
+            if (_source is null || _model is null) return;
+            _loading = true;
+            var paragraph = _model.Paragraphs[_index];
+            var box = _source.TextBox ?? SlideTextBox.DefaultFor(_source.Kind);
+            Content = paragraph.PlainText;
+            Alignment = paragraph.Alignment is { } alignment ? (int)alignment + 1 : 0;
+            Bullet = (int)paragraph.Bullet;
+            LeftIndent = Number(paragraph.LeftIndent); RightIndent = Number(paragraph.RightIndent); FirstIndent = Number(paragraph.FirstLineIndent);
+            Before = Number(paragraph.SpaceBefore); After = Number(paragraph.SpaceAfter); Spacing = paragraph.LineSpacingPoints is { } row ? Number(row) : "";
+            InsetLeft = Number(box.LeftInset); InsetTop = Number(box.TopInset); InsetRight = Number(box.RightInset); InsetBottom = Number(box.BottomInset);
+            Columns = Number(box.Columns); Gap = Number(box.ColumnGap); Fit = (int)box.Fit; Wrap = box.Wrap;
+            Size = Color = Font = Status = "";
+            Dirty = _loading = false;
+            Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
+            foreach (var command in new[] { Apply, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation }) command.Requery();
+        }
+
+        private void Select(int index)
+        {
+            if (_model is null || !ApplyDraft() || (uint)index >= (uint)_model.Paragraphs.Length) return;
+            _index = index;
+            Load();
+        }
+
+        private void ChangeParagraph(bool remove)
+        {
+            if (!ApplyDraft() || _model is not { } content || _source is not { } shape) return;
+            var paragraphs = remove ? content.Paragraphs.RemoveAt(_index) : content.Paragraphs.Insert(_index + 1, SlideRichParagraph.FromPlainText(""));
+            _index = remove ? Math.Min(_index, paragraphs.Length - 1) : _index + 1;
+            Save(new(paragraphs), shape.TextBox);
+        }
+
+        private void ApplyCharacterStyle()
+        {
+            if (!Optional(Size, 1, 400, out var size) || Color.Length > 0 &&
+                (Color.Length != 7 || Color[0] != '#' || !Color.Skip(1).All(char.IsAsciiHexDigit)) || Font.Length > 127 || Font.Any(char.IsControl))
+            { Status = "输入 1–400 磅的字号、#RRGGBB 颜色或有效字体名称。"; return; }
+            if (size is null && Color.Length == 0 && string.IsNullOrWhiteSpace(Font)) return;
+            Transform(style => style with
+            {
+                PointSize = size ?? style.PointSize, Color = Color.Length > 0 ? Color.ToUpperInvariant() : style.Color,
+                LatinFont = Font.Trim().Length > 0 ? Font.Trim() : style.LatinFont,
+                EastAsianFont = Font.Trim().Length > 0 ? Font.Trim() : style.EastAsianFont
+            });
+        }
+
+        private void Transform(Func<SlideRunStyle, SlideRunStyle> change)
+        {
+            if (_model is null || !Build(out var paragraph, out var box)) return;
+            var text = paragraph.PlainText;
+            var (start, length) = _owner._richTextPane?.Selection(text) ?? (0, text.Length);
+            if (length == 0) { Status = "输入文字后即可设置字符样式。"; return; }
+            Save(new(_model.Paragraphs.SetItem(_index, paragraph.Format(start, length, change))), box);
+        }
+
+        internal bool ApplyDraft()
+        {
+            if (!Dirty) return true;
+            return _model is not null && Build(out var paragraph, out var box) &&
+                Save(new(_model.Paragraphs.SetItem(_index, paragraph)), box);
+        }
+
+        private void OpenInlineEquation()
+        {
+            var text = Content.ReplaceLineEndings("\n");
+            var (offset, length) = _owner._richTextPane?.Selection(text, atCaret: true) ?? (text.Length, 0);
+            if (!ApplyDraft() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { } shape) return;
+            _owner.OpenEquation(slide.Id, shape, _index, offset, length);
+        }
+
+        private bool Build(out SlideRichParagraph paragraph, out SlideTextBox? box)
+        {
+            paragraph = null!;
+            box = null;
+            if (_source is null || _model is null) return false;
+            if (!Required(LeftIndent, 0, 4_032, out double left) || !Required(RightIndent, 0, 4_032, out double right) ||
+                !Required(FirstIndent, -4_032, 4_032, out double indent) || !Required(Before, 0, 1_584, out double before) ||
+                !Required(After, 0, 1_584, out double after) || !Optional(Spacing, 0, 1_584, out double? spacing) ||
+                !Required(InsetLeft, -14_400, 14_400, out double insetLeft) || !Required(InsetTop, -14_400, 14_400, out double insetTop) ||
+                !Required(InsetRight, -14_400, 14_400, out double insetRight) || !Required(InsetBottom, -14_400, 14_400, out double insetBottom) ||
+                !int.TryParse(Columns, out int columns) || columns is < 1 or > 16 || !Required(Gap, 0, 4_032, out double gap) ||
+                Alignment is < 0 or > 4 || Bullet is < 0 or > 2 || Fit is < 0 or > 3)
+            { Status = "检查段落尺寸和边距，文本列数可填写 1–16。"; return false; }
+            var source = _model.Paragraphs[_index];
+            paragraph = source.EditText(Content) with
+            {
+                Alignment = Alignment == 0 ? null : (ParagraphAlignment)(Alignment - 1), Bullet = (SlideBulletKind)Bullet,
+                StartAt = Bullet == (int)SlideBulletKind.ArabicPeriod ? source.StartAt : null,
+                LeftIndent = left, RightIndent = right, FirstLineIndent = indent, SpaceBefore = before, SpaceAfter = after,
+                LineSpacingPoints = spacing, LineSpacingRatio = spacing is null ? source.LineSpacingRatio : null
+            };
+            var existing = _source.TextBox ?? SlideTextBox.DefaultFor(_source.Kind);
+            box = existing with
+            {
+                LeftInset = insetLeft, TopInset = insetTop, RightInset = insetRight, BottomInset = insetBottom,
+                Columns = columns, ColumnGap = gap, Wrap = Wrap, Fit = (SlideTextFit)Fit,
+                FontScale = Fit == (int)SlideTextFit.ShrinkText ? existing.FontScale : 1,
+                LineSpaceReduction = Fit == (int)SlideTextFit.ShrinkText ? existing.LineSpaceReduction : 0
+            };
+            if (box == SlideTextBox.DefaultFor(_source.Kind) && _source.TextBox is null) box = null;
+            return true;
+        }
+
+        private bool Save(SlideRichText rich, SlideTextBox? box)
+        {
+            if (!CanEdit || _source is not { } source || _owner.CurrentSlide is not { } slide) return false;
+            SlideObject shape;
+            try { shape = source.WithRichText(rich) with { TextBox = box }; }
+            catch (InvalidDataException error) { Status = error.Message; return false; }
+            if (shape != source && !_owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(source, shape) }))
+            { Status = "当前版本发生变化，请重新选择文本。"; return false; }
+            Dirty = false;
+            Status = "富文本已应用。";
+            return true;
+        }
+
+        private void Edit<T>(ref T field, T value, [System.Runtime.CompilerServices.CallerMemberName] string? property = null)
+        { if (Set(ref field, value, property) && !_loading && CanEdit) Dirty = true; }
+
+        private static string Number(double value) => value.ToString("G", CultureInfo.CurrentCulture);
+        private static bool Required(string text, double minimum, double maximum, out double result) =>
+            InspectorNumber(text, out result) && result >= minimum && result <= maximum;
+        private static bool Optional(string text, double minimum, double maximum, out double? value)
+        {
+            value = null;
+            if (string.IsNullOrWhiteSpace(text)) return true;
+            if (!Required(text, minimum, maximum, out double parsed)) return false;
+            value = parsed;
+            return true;
+        }
+    }
+}

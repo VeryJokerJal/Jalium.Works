@@ -1,0 +1,19 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <Deterministic>true</Deterministic>
+    <Version>0.37.0</Version>
+    <Product>Jalium Works</Product>
+    <Authors>Jalium Works</Authors>
+    <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Jalium.Works.Engine' Or '$(MSBuildProjectName)' == 'Jalium.Works.Output' Or '$(MSBuildProjectName)' == 'Jalium.Works.Sdk' Or '$(MSBuildProjectName)' == 'Jalium.Works.Word' Or '$(MSBuildProjectName)' == 'Jalium.Works.Excel' Or '$(MSBuildProjectName)' == 'Jalium.Works.PowerPoint' Or '$(MSBuildProjectName)' == 'Jalium.Works.Pdf' Or '$(MSBuildProjectName)' == 'Jalium.Works.Notes' Or '$(MSBuildProjectName)' == 'Jalium.Works.Mail'">
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageLicenseExpression>Apache-2.0</PackageLicenseExpression>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(PackageReadmeFile)' == 'README.md'">
+    <None Include="$(MSBuildThisFileDirectory)docs/Package.md" Pack="true" PackagePath="README.md" />
+  </ItemGroup>
+</Project>

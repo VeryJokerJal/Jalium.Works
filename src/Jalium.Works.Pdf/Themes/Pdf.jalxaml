@@ -1,0 +1,1022 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:works="clr-namespace:Jalium.Works.Pdf;assembly=Jalium.Works.Pdf"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+  <DataTemplate x:Key="Works.PdfAnnotationRow">
+    <StackPanel>
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Body}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+    </StackPanel>
+  </DataTemplate>
+  <Style x:Key="Works.PdfAnnotationItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="MinHeight" Value="52" />
+    <Setter Property="Padding" Value="8,6" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="Row" Background="{DynamicResource Works.Surface}" Padding="{TemplateBinding Padding}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Row" Property="Background" Value="{DynamicResource Works.Paper}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:PdfAnnotationPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfAnnotationPane}">
+        <Border x:Name="PART_AnnotationSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Top" Margin="15,12,15,0">
+              <DockPanel>
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                Command="{Binding CloseCommand}" AccessibleName="关闭批注" ToolTip="关闭批注" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="页面批注" FontSize="17" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding IdHint}" Margin="0,4,0,10" />
+              <Border BorderBrush="{DynamicResource Works.Line}" Background="{DynamicResource Works.Paper}"
+                      BorderThickness="1" CornerRadius="8" Padding="6" Visibility="{Binding ToolbarVisibility}">
+                <StackPanel>
+                  <UniformGrid Columns="3">
+                    <sdk:WorkButton Command="{Binding NoteCommand}" Content="便笺" Height="31" Padding="5,0" />
+                    <sdk:WorkButton Command="{Binding HighlightCommand}" Content="高亮" Height="31" Padding="5,0" />
+                    <sdk:WorkButton Command="{Binding UnderlineCommand}" Content="下划线" Height="31" Padding="5,0" />
+                  </UniformGrid>
+                  <UniformGrid Columns="3">
+                    <sdk:WorkButton Command="{Binding InkCommand}" Content="手绘" Height="31" Padding="5,0" />
+                    <sdk:WorkButton Command="{Binding StampCommand}" Content="图章" Height="31" Padding="5,0" />
+                  </UniformGrid>
+                </StackPanel>
+              </Border>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap"
+                         Visibility="{Binding StatusVisibility}" Margin="1,10,1,8" />
+            </StackPanel>
+            <Grid Margin="15,7,15,13">
+              <ListBox Background="Transparent" BorderThickness="0" Padding="0" Visibility="{Binding ReadVisibility}"
+                       ScrollViewer.VerticalScrollBarVisibility="Auto" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ItemTemplate="{StaticResource Works.PdfAnnotationRow}" ItemContainerStyle="{StaticResource Works.PdfAnnotationItem}"
+                       ItemsSource="{Binding Rows}" SelectedItem="{Binding SelectedRow, Mode=TwoWay}"
+                       automation:AutomationProperties.Name="批注列表" />
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding ComposeVisibility}">
+                <StackPanel>
+                  <DockPanel Margin="0,0,0,9">
+                    <sdk:WorkButton DockPanel.Dock="Right" Command="{Binding CancelCommand}" Content="返回列表" Height="27" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Title}" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Text="作者" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="34" IsReadOnly="{Binding TextIsReadOnly}"
+                           Text="{Binding Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="可选"
+                           automation:AutomationProperties.Name="批注作者" />
+                  <TextBlock Text="批注内容" Style="{StaticResource Works.SecondaryText}" Margin="0,9,0,4" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="98" IsReadOnly="{Binding TextIsReadOnly}"
+                           Text="{Binding Contents, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           TextWrapping="Wrap" AcceptsReturn="True" VerticalContentAlignment="Top"
+                           automation:AutomationProperties.Name="批注内容" />
+                  <StackPanel Orientation="Horizontal" Visibility="{Binding ExistingVisibility}" Margin="0,8,0,0">
+                    <sdk:WorkButton Command="{Binding ReplyCommand}" Content="回复" Height="30" Margin="0,0,6,0" />
+                    <sdk:WorkButton Command="{Binding RemoveCommand}" Content="移除到副本" Height="30" />
+                  </StackPanel>
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Command="{Binding SaveCommand}"
+                                  Content="保存批注副本" Height="35" HorizontalAlignment="Stretch" Margin="0,10,0,0" />
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfFormFieldRow">
+    <StackPanel>
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.PdfFormOption">
+    <CheckBox Content="{Binding Label}" IsChecked="{Binding Checked, Mode=TwoWay}" Margin="2,4,0,4" />
+  </DataTemplate>
+  <Style TargetType="{x:Type works:PdfFormPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfFormPane}">
+        <Border x:Name="PART_FormSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Top" Margin="15,12,15,0">
+              <DockPanel>
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" AccessibleName="关闭表单"
+                                Command="{Binding CloseCommand}" ToolTip="关闭表单" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="填写表单" FontSize="17" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageSummary}" Margin="0,4,0,9" />
+              <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="查找字段"
+                       Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       Visibility="{Binding Listing}" automation:AutomationProperties.Name="查找表单字段" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap"
+                         Visibility="{Binding StatusVisibility}" Margin="0,9,0,1" />
+            </StackPanel>
+            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                    Padding="15,12,15,15" Background="{DynamicResource Works.Paper}" Visibility="{Binding DraftVisibility}">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DraftSummary}" Margin="0,0,0,7"/>
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Command="{Binding SaveCommand}"
+                                Content="保存表单副本" Height="35" Visibility="{Binding CopyButton}" />
+                <Border Visibility="{Binding CopyEditor}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="8" Padding="10">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="副本路径" FontSize="13" Margin="0,0,0,6" />
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="浏览…"
+                                      Command="{Binding BrowseCopyCommand}" Height="33" Margin="6,0,0,0" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" Text="{Binding CopyPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               PlaceholderText="完整的 .pdf 路径" automation:AutomationProperties.Name="表单副本路径" />
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,9,0,0">
+                      <sdk:WorkButton Content="返回" Height="31" Command="{Binding CancelCopyCommand}" />
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="写入副本" Height="31"
+                                      Command="{Binding WriteCopyCommand}" Margin="6,0,0,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </Border>
+            <Grid Margin="15,8,15,12">
+              <ListBox Visibility="{Binding Listing}" Background="Transparent" BorderThickness="0" Padding="0"
+                       ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                       ItemTemplate="{StaticResource Works.PdfFormFieldRow}" ItemContainerStyle="{StaticResource Works.PdfAnnotationItem}"
+                       ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                       automation:AutomationProperties.Name="表单字段" />
+              <ScrollViewer Visibility="{Binding Editor}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Command="{Binding BackCommand}" Content="返回字段" Height="27" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Caption}" FontSize="16"
+                               TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,4,0" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding FieldName}"
+                             Visibility="{Binding NameVisibility}" Margin="0,4,0,0" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Constraint}"
+                             Visibility="{Binding ConstraintVisibility}" Margin="0,6,0,0" TextWrapping="Wrap" />
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="7" Padding="10" Margin="0,10,0,0" Visibility="{Binding ReadOnly}">
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Readout}" TextWrapping="Wrap" />
+                  </Border>
+                  <StackPanel Visibility="{Binding Editable}" Margin="0,12,0,0">
+                    <ComboBox Visibility="{Binding CandidateVisibility}" ItemsSource="{Binding Options}" DisplayMemberPath="Label"
+                              SelectedItem="{Binding SelectedOption, Mode=TwoWay}" Height="34" Margin="0,0,0,7"
+                              automation:AutomationProperties.Name="预设选项" />
+                    <TextBox Visibility="{Binding TextEditor}" Style="{StaticResource Works.Field}" Height="{Binding TextHeight}"
+                             Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" TextWrapping="Wrap"
+                             AcceptsReturn="{Binding AcceptsReturn}" VerticalContentAlignment="Top" PlaceholderText="输入字段值"
+                             automation:AutomationProperties.Name="表单字段值" />
+                    <CheckBox Visibility="{Binding CheckEditor}" Content="选中" IsChecked="{Binding Checked, Mode=TwoWay}" />
+                    <ComboBox Visibility="{Binding ChoiceEditor}" ItemsSource="{Binding Options}" DisplayMemberPath="Label"
+                              SelectedItem="{Binding SelectedOption, Mode=TwoWay}" Height="35"
+                              automation:AutomationProperties.Name="选择字段值" />
+                    <ItemsControl Visibility="{Binding MultipleEditor}" ItemsSource="{Binding Options}"
+                                  ItemTemplate="{StaticResource Works.PdfFormOption}" />
+                    <DockPanel Margin="0,12,0,0">
+                      <sdk:WorkButton DockPanel.Dock="Right" Command="{Binding ClearCommand}" Height="34" Content="清除"
+                                      Style="{StaticResource Works.Outline}" Margin="7,0,0,0" />
+                      <sdk:WorkButton Command="{Binding StageCommand}" Height="34" Content="暂存字段"
+                                      Style="{StaticResource Works.Outline}" />
+                    </DockPanel>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfSourcePlan">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,9,0,8">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="27" Height="26"
+                            Icon="&#xE711;" Command="{Binding RemoveCommand}" AccessibleName="移除此来源" />
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+        </DockPanel>
+        <TextBox Style="{StaticResource Works.Field}" Height="33" Margin="0,4,0,0" PlaceholderText="{Binding PageHint}"
+                 Text="{Binding PageRange, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 automation:AutomationProperties.Name="附加文件的页码范围" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:PdfPageOrganizer}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfPageOrganizer}">
+        <Border x:Name="PART_OrganizerSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+          <DockPanel Margin="16,13,16,16" LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,10">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="32"
+                                Command="{Binding DismissCommand}" AccessibleName="关闭页面整理" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="整理页面" FontSize="18" VerticalAlignment="Center" />
+            </DockPanel>
+            <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                      CornerRadius="6" Padding="9,7" Margin="0,0,0,8" Visibility="{Binding StatusVisibility}">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" />
+              </Border>
+              <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存整理副本" Icon="&#xE74E;" Command="{Binding ExportCommand}"
+                                Height="36" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+              <sdk:WorkButton Content="确认差异并保存" Height="34" Margin="0,6,0,0" Command="{Binding ConfirmCommand}"
+                                Visibility="{Binding ConfirmationVisibility}" HorizontalAlignment="Stretch" />
+            </StackPanel>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Padding="10,9" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="输出页序" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SourceLabel}" Margin="0,2,0,6" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="留空保留全部页"
+                             automation:AutomationProperties.Name="输出页序"
+                             Text="{Binding MainRange, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="例如 3,1–2。省略的页不会写入副本。" TextWrapping="Wrap" Margin="0,5,0,0" />
+                  </StackPanel>
+                </Border>
+                <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,13,0,10" Padding="0,9,0,0">
+                  <StackPanel>
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="顺时针 90°" Command="{Binding RotateCommand}"
+                                        Icon="&#xE7AD;" Height="31" Padding="7,0" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ActivePageLabel}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="裁剪原始页面 · 左、上、右、下（pt）" Margin="0,7,0,5" TextWrapping="Wrap" />
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="应用" Height="33" Margin="6,0,0,0" Command="{Binding CropCommand}" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" PlaceholderText="12,8,12,8"
+                               automation:AutomationProperties.Name="裁剪边距"
+                               Text="{Binding CropText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
+                <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="添加 PDF" Icon="&#xE710;" Command="{Binding AddCommand}" Height="32" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="合并其他文件" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
+                <ItemsControl ItemsSource="{Binding Sources}" ItemTemplate="{StaticResource Works.PdfSourcePlan}" Margin="0,6,0,0" />
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfNavigationRow">
+    <DockPanel Margin="{Binding Indent}" LastChildFill="True">
+      <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="23" Height="30" Padding="0"
+                      Icon="{Binding DisclosureGlyph}" Command="{Binding ExpandCommand}" Visibility="{Binding DisclosureVisibility}"
+                      automation:AutomationProperties.Name="{Binding DisclosureLabel}" ToolTip="{Binding DisclosureLabel}" />
+      <Grid>
+        <Border Background="{DynamicResource Works.Selection}" CornerRadius="5" Margin="0,1"
+                Visibility="{Binding ActiveVisibility}" IsHitTestVisible="False" />
+        <sdk:WorkButton Command="{Binding OpenCommand}" Height="Auto" MinHeight="32" Padding="7,5" Margin="0,1"
+                        HorizontalContentAlignment="Stretch" automation:AutomationProperties.Name="{Binding Title}"
+                        ToolTip="{Binding Title}">
+          <DockPanel LastChildFill="True">
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding PageLabel}"
+                       Foreground="{DynamicResource Works.Accent}" FontSize="11" Margin="8,0,1,0" VerticalAlignment="Center" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontSize="12"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          </DockPanel>
+        </sdk:WorkButton>
+      </Grid>
+    </DockPanel>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:PdfNavigationPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfNavigationPane}">
+        <Border x:Name="PART_NavigationSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+          <DockPanel Margin="13,10,12,9" LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="2,0,0,6">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="32"
+                              Command="{Binding CloseCommand}" AccessibleName="关闭文档导航" ToolTip="关闭文档导航" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="文档导航" FontSize="17" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}"
+                       TextWrapping="Wrap" Visibility="{Binding StatusVisibility}" Margin="3,7,6,0" />
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel>
+                <StackPanel Visibility="{Binding OutlineVisibility}">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="书签" FontWeight="SemiBold" Margin="3,5,0,4" />
+                  <ItemsControl ItemsSource="{Binding OutlineRows}" ItemTemplate="{StaticResource Works.PdfNavigationRow}" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding NamedVisibility}" Margin="0,12,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="命名目的地" FontWeight="SemiBold" Margin="3,0,0,4" />
+                  <ItemsControl ItemsSource="{Binding NamedRows}" ItemTemplate="{StaticResource Works.PdfNavigationRow}" />
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfHit">
+    <sdk:WorkButton Command="{Binding OpenCommand}" Height="Auto" MinHeight="55" Padding="7,5" Margin="0,1,0,1"
+                      IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding Page}" HorizontalContentAlignment="Stretch">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Page}" FontWeight="SemiBold" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Preview}" TextWrapping="Wrap" Margin="0,3,0,0" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.PdfFindCue">
+    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="{Binding Margin}"
+            Width="{Binding Width}" Height="{Binding Height}" Background="#65F6BD49"
+            BorderBrush="#B36A1D" BorderThickness="1" CornerRadius="2" />
+  </DataTemplate>
+  <DataTemplate x:Key="Works.PdfSigner">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,7,0,2" Margin="0,6,0,0">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Subject}" TextWrapping="Wrap" FontWeight="SemiBold" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Chain}" TextWrapping="Wrap" Margin="0,2,0,4" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Fingerprint}" FontSize="10"
+                   TextWrapping="Wrap" ToolTip="证书 SHA-256 指纹" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.PdfSignature">
+    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            CornerRadius="7" Padding="10,8" Margin="0,0,0,8">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Field}" FontWeight="SemiBold" TextWrapping="Wrap" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Integrity}" TextWrapping="Wrap" Margin="0,5,0,1" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Coverage}" TextWrapping="Wrap" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,4,0,0"
+                   Visibility="{Binding DetailVisibility}" />
+        <ItemsControl ItemsSource="{Binding Signers}" ItemTemplate="{StaticResource Works.PdfSigner}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:PdfSignaturePane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfSignaturePane}">
+        <Border x:Name="PART_SignatureSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+          <DockPanel Margin="13,10,12,9" LastChildFill="True">
+            <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="2,0,0,8">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="32"
+                              Command="{Binding CloseCommand}" AccessibleName="关闭签名报告" ToolTip="关闭签名报告" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数字签名" FontSize="17" VerticalAlignment="Center" />
+            </DockPanel>
+            <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}"
+                       TextWrapping="Wrap" Visibility="{Binding StatusVisibility}" Margin="2,5,5,4" />
+            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                    Visibility="{Binding ResultsVisibility}" Padding="2,8,2,1" Margin="0,5,0,0">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap"
+                         Text="证书链按当前时间离线评估。吊销、签名时间和长期验证未检查。" />
+            </Border>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <ItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Works.PdfSignature}" />
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfConformanceRule">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,10,0,10">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Count}" Margin="12,0,0,0" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Reference}" />
+        </DockPanel>
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Description}" TextWrapping="Wrap" Margin="0,4,0,0" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:PdfTaggedExportSettings}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfTaggedExportSettings}">
+        <StackPanel MinWidth="326" MaxWidth="458">
+          <TextBlock Style="{StaticResource Works.BodyText}" TextWrapping="Wrap"
+                     Text="标题、列表、表格及图片描述会写入 PDF 标签。请选择正文主要使用的语言。" Margin="0,0,0,13" />
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="1" CornerRadius="9" Padding="13,11">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="文档主要语言" Margin="0,0,0,6" />
+              <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="64"
+                       Text="{Binding LanguageTag, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       automation:AutomationProperties.Name="文档主要语言" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="例如 zh-CN、zh-TW 或 en-US" Margin="0,6,0,0" />
+            </StackPanel>
+          </Border>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:PdfConformanceCard}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfConformanceCard}">
+        <StackPanel x:Name="PART_ConformanceSurface" MinWidth="300" MaxWidth="495">
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="1" CornerRadius="10" Padding="16">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <StackPanel Margin="0,0,12,0">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="20" Text="{Binding Profile}" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding FileName}" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+              </StackPanel>
+              <Border x:Name="Outcome" Grid.Column="1" Background="{DynamicResource Works.Selection}" VerticalAlignment="Center"
+                      Padding="10,5" CornerRadius="12">
+                <TextBlock x:Name="OutcomeLabel" Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Accent}"
+                           FontSize="12" FontWeight="SemiBold" Text="{Binding Status}" />
+              </Border>
+            </Grid>
+          </Border>
+          <DockPanel LastChildFill="True" Margin="1,13,1,10">
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Validator}" Margin="12,0,0,0" />
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Summary}" />
+          </DockPanel>
+          <ScrollViewer MaxHeight="235" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                        Visibility="{Binding FailuresVisibility}">
+            <ItemsControl ItemsSource="{Binding Failures}" ItemTemplate="{StaticResource Works.PdfConformanceRule}" />
+          </ScrollViewer>
+        </StackPanel>
+        <ControlTemplate.Triggers>
+          <DataTrigger Binding="{Binding DataContext.IsCompliant, ElementName=PART_ConformanceSurface}" Value="False">
+            <Setter TargetName="Outcome" Property="Background" Value="{DynamicResource Works.WarnTint}" />
+            <Setter TargetName="OutcomeLabel" Property="Foreground" Value="{DynamicResource Works.Warn}" />
+          </DataTrigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfOcrLine">
+    <StackPanel>
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Text}" FontWeight="SemiBold" TextWrapping="Wrap" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,4,0,0" />
+    </StackPanel>
+  </DataTemplate>
+  <Style x:Key="Works.PdfOcrItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="MinHeight" Value="51" />
+    <Setter Property="Padding" Value="10,7" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="LineTile" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="1" CornerRadius="7" Margin="0,0,0,5" Padding="{TemplateBinding Padding}">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="LineTile" Property="Background" Value="{DynamicResource Works.Paper}" />
+          </Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="LineTile" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="LineTile" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="LineTile" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:PdfOcrPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfOcrPane}">
+        <Border x:Name="PART_OcrSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0" Padding="15,14,14,13">
+          <Grid>
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <StackPanel>
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                Command="{Binding Close}" automation:AutomationProperties.Name="关闭文字识别" ToolTip="关闭文字识别" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="扫描文字" FontSize="17" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageLabel}" Margin="0,2,0,8" />
+              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="1" CornerRadius="8" Padding="10">
+                <Grid>
+                  <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="识别语言" Margin="1,0,0,4" />
+                  <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="图像方向" Margin="1,0,0,4" />
+                  <ComboBox Grid.Row="1" Height="33" ItemsSource="{Binding Languages}" DisplayMemberPath="DisplayName"
+                            SelectedItem="{Binding Language, Mode=TwoWay}" automation:AutomationProperties.Name="识别语言" />
+                  <ComboBox Grid.Row="1" Grid.Column="2" Height="33" ItemsSource="{Binding Rotations}" DisplayMemberPath="Caption"
+                            SelectedItem="{Binding Rotation, Mode=TwoWay}" automation:AutomationProperties.Name="图像方向" />
+                  <sdk:WorkButton Grid.Row="2" Grid.ColumnSpan="3" Style="{StaticResource Works.Primary}" Content="识别本页"
+                                  Height="33" Margin="0,8,0,0" Command="{Binding Scan}" />
+                </Grid>
+              </Border>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" Margin="0,9,0,7" TextWrapping="Wrap" />
+              <TextBox Style="{StaticResource Works.Field}" Text="{Binding Filter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       PlaceholderText="筛选本页已识别的行" automation:AutomationProperties.Name="筛选识别文字" Height="33" Margin="0,0,0,8" />
+            </StackPanel>
+            <ListBox Grid.Row="1" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                     ItemTemplate="{StaticResource Works.PdfOcrLine}" ItemContainerStyle="{StaticResource Works.PdfOcrItem}"
+                     Background="{DynamicResource Works.Surface}" BorderThickness="0"
+                     automation:AutomationProperties.Name="识别文字行" ScrollViewer.HorizontalScrollBarVisibility="Disabled" />
+            <StackPanel Grid.Row="2">
+              <Border Visibility="{Binding SelectionVisibility}" Background="{DynamicResource Works.Paper}"
+                      BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,8,0,0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="校正所选行" FontSize="13" Margin="0,0,0,5" />
+                  <TextBox Style="{StaticResource Works.Field}" Text="{Binding Correction, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Height="34" MaxLength="4096" automation:AutomationProperties.Name="校正文字" />
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,7,0,0">
+                    <sdk:WorkButton Content="恢复原文" Height="30" Command="{Binding Restore}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用校正" Height="30" Command="{Binding Apply}" Margin="6,0,0,0" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Visibility="{Binding PrepareCopyVisibility}"
+                              Command="{Binding PrepareCopy}" Content="保存可搜索副本" Height="33" Margin="0,8,0,0" />
+              <Border Visibility="{Binding CopyVisibility}" Background="{DynamicResource Works.Paper}"
+                      BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,8,0,0">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="加上识别文字层" FontSize="13" Margin="0,0,0,6" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="浏览…"
+                                    Command="{Binding BrowseCopy}" Height="33" Margin="6,0,0,0" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" Text="{Binding CopyPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="完整的 .pdf 路径" automation:AutomationProperties.Name="可搜索副本路径" />
+                  </DockPanel>
+                  <CheckBox Content="包含其他已识别页面" IsChecked="{Binding IncludeOtherPages, Mode=TwoWay}" Margin="0,7,0,0" />
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0">
+                    <sdk:WorkButton Content="返回" Height="31" Command="{Binding CancelCopy}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="写入文字层" Height="31"
+                                    Command="{Binding WriteCopy}" Margin="6,0,0,0" />
+                  </StackPanel>
+                </StackPanel>
+              </Border>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <SolidColorBrush x:Key="Works.PdfRedactionFill" Color="#27202A" />
+  <SolidColorBrush x:Key="Works.PdfRedactionLine" Color="#B24860" />
+  <DataTemplate x:Key="Works.PdfRedactionBox">
+    <Border HorizontalAlignment="Left" VerticalAlignment="Top" Margin="{Binding Position}"
+            Width="{Binding Width}" Height="{Binding Height}" Opacity="{Binding Opacity}"
+            BorderBrush="{DynamicResource Works.PdfRedactionLine}" BorderThickness="2"
+            Background="{DynamicResource Works.PdfRedactionFill}" />
+  </DataTemplate>
+  <Style TargetType="{x:Type works:PdfRedactionPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfRedactionPane}">
+        <Border x:Name="PART_RedactionSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Top" Margin="16,13,16,10">
+              <DockPanel>
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                Command="{Binding Close}" AccessibleName="关闭脱敏" ToolTip="关闭脱敏" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="内容脱敏" FontSize="17" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBlock Text="{Binding PageLabel}" Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,7" />
+              <TextBlock Text="在页面上拖动，标记要永久删除的区域。" TextWrapping="Wrap"
+                         Style="{StaticResource Works.BodyText}" Visibility="{Binding MarkVisibility}" />
+            </StackPanel>
+            <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                    Background="{DynamicResource Works.Paper}" Padding="16,12,16,15">
+              <StackPanel>
+                <TextBlock Text="{Binding Status}" TextWrapping="Wrap" Style="{StaticResource Works.SecondaryText}"
+                           Visibility="{Binding StatusVisibility}" Margin="0,0,0,8" />
+                <sdk:WorkButton Content="导出脱敏副本" Style="{StaticResource Works.Primary}" Height="36"
+                                Command="{Binding PrepareCopy}" Visibility="{Binding MarkVisibility}" />
+                <StackPanel Visibility="{Binding CopyVisibility}">
+                  <TextBlock Text="保存位置" Style="{StaticResource Works.SectionTitle}" FontSize="13" Margin="0,0,0,6" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="浏览…"
+                                    Height="33" Margin="6,0,0,0" Command="{Binding Browse}" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" PlaceholderText="完整的 .pdf 路径"
+                             Text="{Binding CopyPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="脱敏副本路径" />
+                  </DockPanel>
+                  <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,9,0,0">
+                    <sdk:WorkButton Content="返回" Height="32" Command="{Binding Back}" />
+                    <sdk:WorkButton Content="确认并写入副本" Style="{StaticResource Works.Primary}"
+                                    Height="32" Margin="6,0,0,0" Command="{Binding Save}" />
+                  </StackPanel>
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Grid Margin="16,0,16,11">
+              <DockPanel LastChildFill="True" Visibility="{Binding MarkVisibility}">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="8" Padding="7" Margin="0,0,0,10">
+                  <StackPanel>
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="输入坐标" Command="{Binding ToggleCoordinates}" Height="29" Padding="6,0" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" VerticalAlignment="Center" Margin="4,0" />
+                    </DockPanel>
+                    <StackPanel Visibility="{Binding CoordinatesVisibility}" Margin="3,7,3,2">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="从页面左上角起算，使用 0–100 的百分比。"
+                                 TextWrapping="Wrap" Margin="0,0,0,6" />
+                      <UniformGrid Columns="2">
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,4,4" MaxLength="10"
+                                 PlaceholderText="左缘 %" Text="{Binding Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="脱敏左缘百分比" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="4,0,0,4" MaxLength="10"
+                                 PlaceholderText="上缘 %" Text="{Binding Top, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="脱敏上缘百分比" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,4,4,0" MaxLength="10"
+                                 PlaceholderText="右缘 %" Text="{Binding Right, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="脱敏右缘百分比" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="4,4,0,0" MaxLength="10"
+                                 PlaceholderText="下缘 %" Text="{Binding Bottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="脱敏下缘百分比" />
+                      </UniformGrid>
+                      <sdk:WorkButton Content="添加区域" Style="{StaticResource Works.Outline}" Height="30"
+                                      Margin="0,7,0,0" HorizontalAlignment="Right" Command="{Binding AddCoordinates}" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <sdk:WorkButton DockPanel.Dock="Bottom" Content="移除所选标记" Command="{Binding Remove}"
+                                Height="29" HorizontalAlignment="Left" Margin="0,8,0,0" />
+                <ListBox Background="Transparent" BorderThickness="0" Padding="0"
+                         ItemTemplate="{StaticResource Works.PdfAnnotationRow}" ItemContainerStyle="{StaticResource Works.PdfAnnotationItem}"
+                         ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                         automation:AutomationProperties.Name="脱敏标记列表" />
+              </DockPanel>
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            Visibility="{Binding CopyVisibility}">
+                <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Paper}"
+                        CornerRadius="8" Padding="12" VerticalAlignment="Top">
+                  <StackPanel>
+                    <TextBlock Text="导出前检查" Style="{StaticResource Works.SectionTitle}" FontSize="14" />
+                    <TextBlock Text="{Binding Summary}" Style="{StaticResource Works.BodyText}" Margin="0,7,0,0" />
+                    <TextBlock Text="副本仅保留页面图像，并永久删除标记内的像素。所有页面的文字搜索、链接、表单、附件、签名和原文件元数据都会被移除。"
+                               Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,7,0,0" />
+                  </StackPanel>
+                </Border>
+              </ScrollViewer>
+            </Grid>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.PdfContentRegionRow">
+    <StackPanel Orientation="Horizontal">
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Kind}" Width="36" Margin="0,0,7,0" VerticalAlignment="Center" />
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" FontWeight="SemiBold"
+                 MaxWidth="230" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+    </StackPanel>
+  </DataTemplate>
+  <Style x:Key="Works.PdfContentRegionItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="Row" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="2,0,0,1" MinHeight="40" Padding="10,3" CornerRadius="4">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Row" Property="Background" Value="{DynamicResource Works.Paper}" />
+          </Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="Row" Property="Background" Value="{DynamicResource Works.Paper}" />
+            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:PdfContentEditPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfContentEditPane}">
+        <Border x:Name="PART_ContentEditSurface" Background="{DynamicResource Works.Surface}"
+                BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel LastChildFill="True">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,0,1" Padding="16,12">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                Command="{Binding Close}" AccessibleName="关闭内容编辑" ToolTip="关闭内容编辑" />
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="编辑内容" FontSize="17" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageLabel}" Margin="0,4,0,0" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,1,0,0" Padding="16,12">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap"
+                           Visibility="{Binding StatusVisibility}" Margin="0,0,0,8" />
+                <StackPanel Visibility="{Binding SelectionVisibility}">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="PDF 副本路径" />
+                  <DockPanel Margin="0,6,0,10">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32"
+                                    Content="浏览" Command="{Binding BrowseCopy}" Margin="7,0,0,0" AccessibleName="浏览 PDF 副本路径" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding IsReadOnly}"
+                             Text="{Binding CopyPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="PDF 编辑副本路径" />
+                  </DockPanel>
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Command="{Binding Save}" Content="保存编辑副本"
+                                  Height="36" HorizontalAlignment="Stretch" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+            <Border DockPanel.Dock="Bottom" Margin="16,8,16,12" Padding="12,10" Background="{DynamicResource Works.Paper}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Visibility="{Binding SelectionVisibility}">
+              <Grid>
+                <StackPanel Visibility="{Binding TextVisibility}">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替换文字" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="36" Margin="0,7,0,5" IsReadOnly="{Binding IsReadOnly}"
+                           Text="{Binding Replacement, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="PDF 替换文字" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap"
+                             Text="替换文字须使用本页同一嵌入字体中的字符，并保持字数和宽度。" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding ImageVisibility}">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替换图片" />
+                  <DockPanel Margin="0,6,0,0">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Content="选择图片"
+                                    Command="{Binding BrowseImage}" AccessibleName="选择 PDF 替换图片" Margin="7,0,0,0" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ImageLabel}" TextTrimming="CharacterEllipsis"
+                               VerticalAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+              </Grid>
+            </Border>
+            <ListBox Margin="16,12,16,5" Background="Transparent" BorderThickness="0" Padding="0" IsEnabled="{Binding CanSelect}"
+                     Visibility="{Binding ListVisibility}" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" ItemsSource="{Binding Rows}"
+                     ItemTemplate="{StaticResource Works.PdfContentRegionRow}" ItemContainerStyle="{StaticResource Works.PdfContentRegionItem}"
+                     SelectedItem="{Binding Selection, Mode=TwoWay}" automation:AutomationProperties.Name="PDF 可编辑对象" />
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:PdfReader}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfReader}">
+        <Grid x:Name="PART_EditorSurface">
+          <Grid.RowDefinitions><RowDefinition Height="43" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,4">
+            <DockPanel LastChildFill="True">
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="9,0" Icon="&#xE8A5;" Content="整理页面"
+                                Command="{Binding OrganizeCommand}" Visibility="{Binding OrganizerButtonVisibility}" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Icon="&#xE8FD;" Content="导航"
+                              Command="{Binding NavigationCommand}" Visibility="{Binding NavigationButtonVisibility}" ToolTip="书签和命名目的地" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Icon="&#xE90A;" Content="批注"
+                              Command="{Binding AnnotationCommand}" Visibility="{Binding AnnotationButtonVisibility}" ToolTip="查看和编辑页面批注" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Icon="&#xE8A5;" Content="表单"
+                              Command="{Binding FormCommand}" Visibility="{Binding FormButtonVisibility}" ToolTip="查看和填写 PDF 表单" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Content="编辑内容"
+                              Command="{Binding ContentEditCommand}" Visibility="{Binding ContentButtonVisibility}" ToolTip="替换本页文字或图片" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Content="扫描文字"
+                              Command="{Binding OcrCommand}" Visibility="{Binding OcrButtonVisibility}" ToolTip="识别并校正当前页扫描文字" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Content="脱敏"
+                              Command="{Binding RedactionCommand}" Visibility="{Binding RedactionButtonVisibility}" ToolTip="标记并永久删除选定区域" />
+              <sdk:WorkButton DockPanel.Dock="Left" Height="32" Padding="8,0" Margin="4,0,0,0" Content="转为 Word"
+                              Command="{Binding TextRecoveryCommand}" Visibility="{Binding TextRecoveryButtonVisibility}" />
+              <sdk:WorkButton DockPanel.Dock="Right" Height="32" Padding="10,0" Content="复制本页文本" Command="{Binding CopyCommand}" />
+              <sdk:WorkButton DockPanel.Dock="Right" Height="32" Padding="8,0" Margin="0,0,4,0" Icon="&#xE8D7;" Content="签名"
+                              Command="{Binding SignaturesCommand}" Visibility="{Binding SignatureButtonVisibility}" ToolTip="检查 PDF 数字签名" />
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding PreviousCommand}" automation:AutomationProperties.Name="上一页" ToolTip="上一页" />
+                <TextBox x:Name="PART_PdfPage" Style="{StaticResource Works.Field}" Text="{Binding PageNumber, Mode=TwoWay}"
+                         Width="44" Height="29" Padding="9,1" automation:AutomationProperties.Name="输入页码" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageCount}" VerticalAlignment="Center" Margin="8,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding NextCommand}" automation:AutomationProperties.Name="下一页" ToolTip="下一页" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <DockPanel Grid.Row="1" LastChildFill="True" Background="{DynamicResource Works.Stage}">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,0,1" Padding="14,3" Visibility="{Binding SecurityVisibility}">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Height="28" Command="{Binding LockCommand}" Content="锁定 PDF"
+                                Padding="10,0" ToolTip="清除当前授权并隐藏页面" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SecurityBadge}" VerticalAlignment="Center" />
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="340" Visibility="{Binding FormVisibility}">
+              <works:PdfFormPane x:Name="PART_PdfForm" />
+            </Border>
+            <Border DockPanel.Dock="Right" Width="342" Visibility="{Binding ContentVisibility}">
+              <works:PdfContentEditPane x:Name="PART_PdfContentEdit" />
+            </Border>
+            <Border DockPanel.Dock="Right" Width="330" Visibility="{Binding AnnotationVisibility}">
+              <works:PdfAnnotationPane x:Name="PART_PdfAnnotations" />
+            </Border>
+            <Border DockPanel.Dock="Right" Width="335" Visibility="{Binding OcrVisibility}">
+              <works:PdfOcrPane x:Name="PART_PdfOcr" />
+            </Border>
+            <Border DockPanel.Dock="Right" Width="336" Visibility="{Binding RedactionVisibility}">
+              <works:PdfRedactionPane x:Name="PART_PdfRedaction" />
+            </Border>
+            <Border DockPanel.Dock="Right" Width="358" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding TextRecoveryVisibility}">
+              <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="0,0,0,1" Padding="16,13">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                    Command="{Binding CloseTextRecoveryCommand}" automation:AutomationProperties.Name="关闭转为 Word" />
+                    <StackPanel VerticalAlignment="Center">
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="转为 Word" FontSize="17" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="从文字层恢复可编辑段落" Margin="0,4,0,0" />
+                    </StackPanel>
+                  </DockPanel>
+                </Border>
+                <Border DockPanel.Dock="Bottom" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="0,1,0,0" Padding="16,13" Visibility="{Binding TextRecoverySaveVisibility}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="Word 副本路径" />
+                    <DockPanel Margin="0,6,0,10" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Content="浏览"
+                                      Margin="7,0,0,0" Command="{Binding ChooseTextRecoveryPathCommand}"
+                                      automation:AutomationProperties.Name="浏览 Word 副本路径" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" IsEnabled="{Binding TextRecoveryInputsEnabled}"
+                               Text="{Binding TextRecoveryPath, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="Word 副本路径" />
+                    </DockPanel>
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" HorizontalAlignment="Right"
+                                    Command="{Binding SaveTextRecoveryCommand}" Content="保存 Word 副本" />
+                  </StackPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="16,15,16,16">
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="起始页" Margin="0,0,0,5" />
+                        <TextBox x:Name="PART_PdfRecoveryFirst" Style="{StaticResource Works.Field}" Height="33" IsEnabled="{Binding TextRecoveryInputsEnabled}"
+                                 Text="{Binding TextRecoveryFirst, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="转换起始页" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="结束页" Margin="0,0,0,5" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" IsEnabled="{Binding TextRecoveryInputsEnabled}"
+                                 Text="{Binding TextRecoveryLast, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="转换结束页" />
+                      </StackPanel>
+                    </Grid>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="34" HorizontalAlignment="Right" Margin="0,10,0,0"
+                                    Command="{Binding PreviewTextRecoveryCommand}" Content="检查可恢复内容" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding TextRecoveryStatus}" TextWrapping="Wrap"
+                               Visibility="{Binding TextRecoveryStatusVisibility}" Margin="0,10,0,0" automation:AutomationProperties.Name="PDF 转 Word 状态" />
+                    <StackPanel Visibility="{Binding TextRecoveryReviewVisibility}" Margin="0,14,0,0">
+                      <Border CornerRadius="8" Background="{DynamicResource Works.WarnTint}" Padding="11">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold"
+                                     Foreground="{DynamicResource Works.Warn}" Text="{Binding TextRecoverySummary}" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,5,0,0"
+                                     Foreground="{DynamicResource Works.Warn}" Text="文字会重新排版。图片、图形、表格结构、批注和表单保留在源 PDF 中。" />
+                        </StackPanel>
+                      </Border>
+                      <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                              CornerRadius="8" Padding="11" Margin="0,10,0,0" Visibility="{Binding TextRecoverySaveVisibility}">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="恢复预览" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding TextRecoverySample}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                        </StackPanel>
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding TextRecoveryReport}" TextWrapping="Wrap"
+                                 Visibility="{Binding TextRecoveryReportVisibility}" Margin="0,11,0,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Left" Width="312" Visibility="{Binding OrganizerVisibility}">
+              <works:PdfPageOrganizer x:Name="PART_PdfOrganizer" />
+            </Border>
+            <Border DockPanel.Dock="Left" Width="270" Visibility="{Binding NavigationVisibility}">
+              <works:PdfNavigationPane x:Name="PART_PdfNavigation" />
+            </Border>
+            <Border DockPanel.Dock="Left" Width="300" Visibility="{Binding SignatureVisibility}">
+              <works:PdfSignaturePane x:Name="PART_PdfSignatures" />
+            </Border>
+            <Border DockPanel.Dock="Left" Width="282" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,1,0" Visibility="{Binding SearchVisibility}">
+              <DockPanel Margin="12" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding DismissCommand}"
+                                      automation:AutomationProperties.Name="关闭 PDF 查找" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="查找 PDF" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <DockPanel LastChildFill="True" Margin="0,7,0,0">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="33" Margin="5,0,0,0" Content="查找"
+                                    Command="{Binding SearchCommand}" automation:AutomationProperties.Name="在 PDF 中查找" />
+                    <TextBox x:Name="PART_PdfSearch" Style="{StaticResource Works.Field}" Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             MaxLength="512" PlaceholderText="关键词" automation:AutomationProperties.Name="搜索 PDF 文本" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SearchStatus}" TextWrapping="Wrap" Margin="0,10,0,8" />
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,1" Padding="0,3"
+                          Margin="0,0,0,5" Visibility="{Binding FindNavigationVisibility}">
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE70E;"
+                                      Command="{Binding PreviousFindCommand}" automation:AutomationProperties.Name="上一处匹配"
+                                      ToolTip="上一处匹配（Shift+F3）" />
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE70D;"
+                                      Command="{Binding NextFindCommand}" automation:AutomationProperties.Name="下一处匹配"
+                                      ToolTip="下一处匹配（F3）" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding CurrentFindPosition}" TextAlignment="Center"
+                                 VerticalAlignment="Center" />
+                    </DockPanel>
+                  </Border>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding Hits}" ItemTemplate="{StaticResource Works.PdfHit}" />
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Grid>
+              <ScrollViewer x:Name="PART_PdfScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
+                <Grid Margin="22,23,22,25">
+                  <Border Background="White" BorderBrush="#D0DAD1" BorderThickness="1" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid ClipToBounds="True">
+                      <Image x:Name="PART_PdfImage" Source="{Binding PageImage}" Width="{Binding PageWidth}" Height="{Binding PageHeight}" Stretch="Uniform"
+                             automation:AutomationProperties.Name="PDF 页面预览" />
+                      <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding FindCues}" ItemTemplate="{StaticResource Works.PdfFindCue}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      </ItemsControl>
+                      <Border IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" BorderThickness="2"
+                              BorderBrush="{DynamicResource Works.Accent}" Background="#26479170" CornerRadius="2"
+                              Visibility="{Binding AnnotationCueVisibility}" Margin="{Binding AnnotationCueMargin}"
+                              Width="{Binding AnnotationCueWidth}" Height="{Binding AnnotationCueHeight}" />
+                      <ItemsControl IsHitTestVisible="False" Visibility="{Binding RedactionVisibility}"
+                                    ItemsSource="{Binding RedactionBoxes}" ItemTemplate="{StaticResource Works.PdfRedactionBox}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      </ItemsControl>
+                    </Grid>
+                  </Border>
+                </Grid>
+              </ScrollViewer>
+              <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Padding="10,6"
+                      CornerRadius="6" Visibility="{Binding MessageVisibility}" HorizontalAlignment="Center" VerticalAlignment="Top" Margin="10,32,10,0">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}" />
+              </Border>
+              <Border Width="386" Padding="24,21" Margin="12" HorizontalAlignment="Center" VerticalAlignment="Center"
+                      Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                      CornerRadius="12" Visibility="{Binding PasswordVisibility}">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="PDF 受口令保护" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="输入口令后查看页面与文件权限。"
+                             Margin="0,6,0,15" TextWrapping="Wrap" />
+                  <PasswordBox x:Name="PART_PdfPassword" Height="37" MaxLength="1024" Padding="9,3"
+                               automation:AutomationProperties.Name="PDF 口令" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding AccessError}" Margin="1,8,0,0"
+                             TextWrapping="Wrap" Visibility="{Binding AccessErrorVisibility}" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打开受保护的 PDF" Height="35"
+                                  Command="{Binding UnlockCommand}" Margin="0,13,0,0" />
+                </StackPanel>
+              </Border>
+            </Grid>
+          </DockPanel>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:PrintPreviewControl}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PrintPreviewControl}">
+        <DockPanel LastChildFill="True" Background="{DynamicResource Works.Paper}">
+          <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,5">
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Content="关闭" Command="{Binding CloseCommand}" Height="32" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出本页 PNG" Command="{Binding SavePngCommand}"
+                                Visibility="{Binding SavePngVisibility}" Height="33" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打印" Command="{Binding PrintCommand}" Height="33" />
+              </StackPanel>
+              <StackPanel VerticalAlignment="Center" Margin="4,3,0,3">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印预览" FontSize="16" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Title}" Margin="0,3,0,0" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+          <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

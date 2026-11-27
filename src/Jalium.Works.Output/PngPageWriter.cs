@@ -1,0 +1,196 @@
+using System.Buffers.Binary;
+using System.IO.Compression;
+using Jalium.Works.Engine;
+using SkiaSharp;
+
+namespace Jalium.Works.Output;
+
+public enum PngBackground { Document, White, Transparent }
+
+public sealed record PngPageOptions(int PageNumber = 1, double Dpi = 144, LogicalBounds? Clip = null,
+    PngBackground Background = PngBackground.Document, DateTimeOffset? CalculationTime = null)
+{
+    public WorksheetPrintSource? WorksheetSource { get; init; }
+    public string? CultureName { get; init; }
+}
+
+public sealed record PngPageReceipt(long Revision, int PageNumber, double Dpi, int PixelWidth, int PixelHeight,
+    LogicalBounds Region, PngBackground Background)
+{
+    public string ColorSpace => "sRGB";
+}
+
+internal static class PngPageWriter
+{
+    private const int MaximumEdge = 32_768;
+    private const long MaximumPixels = 160_000_000;
+    private const int TileWidth = 1536;
+    private const int TileHeight = 64;
+    private const int Guard = 2;
+    private static readonly byte[] Signature = [137, 80, 78, 71, 13, 10, 26, 10];
+    private static readonly byte[] HeaderTag = "IHDR"u8.ToArray();
+    private static readonly byte[] ColorTag = "sRGB"u8.ToArray();
+    private static readonly byte[] DensityTag = "pHYs"u8.ToArray();
+    private static readonly byte[] DataTag = "IDAT"u8.ToArray();
+    private static readonly byte[] EndTag = "IEND"u8.ToArray();
+    private static readonly uint[] CrcTable = CreateCrcTable();
+
+    internal static PngPageReceipt Prepare(long revision, PngPageOptions options, double pageWidth, double pageHeight)
+    {
+        var region = options.Clip ?? new LogicalBounds(0, 0, pageWidth, pageHeight);
+        if (!(region.X >= 0 && region.Y >= 0 && region.Width > 0 && region.Height > 0 &&
+            region.X + region.Width <= pageWidth + 0.000001 && region.Y + region.Height <= pageHeight + 0.000001))
+            throw new ArgumentException("裁剪区域必须完整位于所选页面内。", nameof(options));
+
+        double width = Math.Ceiling(DevicePixels(region.Width, options.Dpi));
+        double height = Math.Ceiling(DevicePixels(region.Height, options.Dpi));
+        if (width > MaximumEdge || height > MaximumEdge || width * height > MaximumPixels)
+            throw new InvalidDataException("PNG 超出单边 32,768 像素或总计 1.6 亿像素的输出预算。");
+        return new PngPageReceipt(revision, options.PageNumber, options.Dpi, (int)width, (int)height, region, options.Background);
+    }
+
+    private static double DevicePixels(double points, double dpi) => points * dpi / 72;
+
+    internal static async Task WriteAsync(Stream output, SKPicture picture, PngPageReceipt receipt, SKColor background,
+        SemaphoreSlim renderGate, CancellationToken token)
+    {
+        int width = receipt.PixelWidth, height = receipt.PixelHeight;
+        int rowBytes = checked(width * 4);
+        double scale = receipt.Dpi / 72;
+        double left = DevicePixels(receipt.Region.X, receipt.Dpi), top = DevicePixels(receipt.Region.Y, receipt.Dpi);
+        int originX = (int)Math.Floor(left), originY = (int)Math.Floor(top);
+        int endX = originX + width, endY = originY + height;
+        float phaseX = (float)(left - originX), phaseY = (float)(top - originY);
+        using var sRgb = SKColorSpace.CreateSrgb();
+        using var bitmap = new SKBitmap(new SKImageInfo(TileWidth + Guard * 2, TileHeight + Guard * 2,
+            SKColorType.Rgba8888, SKAlphaType.Premul, sRgb));
+        if (bitmap.IsNull)
+            throw new InvalidOperationException("无法分配 PNG 渲染分块。");
+        using var canvas = new SKCanvas(bitmap);
+        byte[] row = new byte[rowBytes + 1];
+        byte[] band = new byte[rowBytes * Math.Min(height, TileHeight)];
+
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8;
+        header[9] = 6;
+        var density = new byte[9];
+        int pixelsPerMeter = (int)Math.Round(receipt.Dpi / 0.0254);
+        BinaryPrimitives.WriteInt32BigEndian(density, pixelsPerMeter);
+        BinaryPrimitives.WriteInt32BigEndian(density.AsSpan(4), pixelsPerMeter);
+        density[8] = 1;
+
+        await output.WriteAsync(Signature, token).ConfigureAwait(false);
+        await WriteChunkAsync(output, HeaderTag, header, token).ConfigureAwait(false);
+        await WriteChunkAsync(output, ColorTag, new byte[] { 0 }, token).ConfigureAwait(false);
+        await WriteChunkAsync(output, DensityTag, density, token).ConfigureAwait(false);
+        using var chunks = new ImageDataStream(output, token);
+        await using (var compressed = new ZLibStream(chunks, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            // Clip on a fixed page-space grid to keep pixel-aligned crops identical to the full page.
+            for (int tileY = originY / TileHeight * TileHeight; tileY < endY; tileY += TileHeight)
+            {
+                int firstY = Math.Max(originY, tileY), lastY = Math.Min(endY, tileY + TileHeight);
+                int rows = lastY - firstY;
+                await renderGate.WaitAsync(token).ConfigureAwait(false);
+                try
+                {
+                    for (int tileX = originX / TileWidth * TileWidth; tileX < endX; tileX += TileWidth)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        canvas.Clear(background);
+                        canvas.Save();
+                        canvas.Translate(Guard - tileX - phaseX, Guard - tileY - phaseY);
+                        canvas.Scale((float)scale);
+                        canvas.DrawPicture(picture);
+                        canvas.Restore();
+                        canvas.Flush();
+                        int firstX = Math.Max(originX, tileX), lastX = Math.Min(endX, tileX + TileWidth);
+                        int copyBytes = (lastX - firstX) * 4, bandOffset = (firstX - originX) * 4;
+                        int sourceX = firstX - tileX + Guard, sourceY = firstY - tileY + Guard;
+                        for (int y = 0; y < rows; y++)
+                            bitmap.GetPixelSpan(sourceX, sourceY + y)[..copyBytes].CopyTo(band.AsSpan(y * rowBytes + bandOffset, copyBytes));
+                    }
+                }
+                finally { renderGate.Release(); }
+                for (int y = 0; y < rows; y++)
+                {
+                    band.AsSpan(y * rowBytes, rowBytes).CopyTo(row.AsSpan(1));
+                    if (background.Alpha != 255)
+                        Unpremultiply(row.AsSpan(1));
+                    await compressed.WriteAsync(row, token).ConfigureAwait(false);
+                }
+            }
+        }
+        await WriteChunkAsync(output, EndTag, ReadOnlyMemory<byte>.Empty, token).ConfigureAwait(false);
+    }
+
+    private static void Unpremultiply(Span<byte> pixels)
+    {
+        for (int offset = 0; offset < pixels.Length; offset += 4)
+        {
+            int alpha = pixels[offset + 3];
+            if (alpha is 0 or 255)
+                continue;
+            for (int channel = 0; channel < 3; channel++)
+                pixels[offset + channel] = (byte)Math.Min(255, (pixels[offset + channel] * 255 + alpha / 2) / alpha);
+        }
+    }
+
+    private static async ValueTask WriteChunkAsync(Stream output, ReadOnlyMemory<byte> tag, ReadOnlyMemory<byte> data,
+        CancellationToken token)
+    {
+        byte[] prefix = new byte[8], suffix = new byte[4];
+        BinaryPrimitives.WriteInt32BigEndian(prefix, data.Length);
+        tag.CopyTo(prefix.AsMemory(4));
+        uint crc = UpdateCrc(UpdateCrc(uint.MaxValue, tag.Span), data.Span);
+        BinaryPrimitives.WriteUInt32BigEndian(suffix, ~crc);
+        await output.WriteAsync(prefix, token).ConfigureAwait(false);
+        await output.WriteAsync(data, token).ConfigureAwait(false);
+        await output.WriteAsync(suffix, token).ConfigureAwait(false);
+    }
+
+    private static uint UpdateCrc(uint crc, ReadOnlySpan<byte> data)
+    {
+        foreach (byte value in data)
+            crc = (crc >> 8) ^ CrcTable[(byte)(crc ^ value)];
+        return crc;
+    }
+
+    private static uint[] CreateCrcTable()
+    {
+        var table = new uint[256];
+        for (uint index = 0; index < table.Length; index++)
+        {
+            uint crc = index;
+            for (int bit = 0; bit < 8; bit++)
+                crc = (crc >> 1) ^ ((crc & 1) == 1 ? 0xedb88320u : 0);
+            table[index] = crc;
+        }
+        return table;
+    }
+
+    private sealed class ImageDataStream(Stream output, CancellationToken token) : Stream
+    {
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Flush() { }
+
+        public override void Write(byte[] buffer, int offset, int count) =>
+            WriteAsync(buffer.AsMemory(offset, count), token).AsTask().GetAwaiter().GetResult();
+
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) =>
+            buffer.IsEmpty ? ValueTask.CompletedTask
+                : WriteChunkAsync(output, DataTag, buffer, cancellationToken.CanBeCanceled ? cancellationToken : token);
+    }
+}

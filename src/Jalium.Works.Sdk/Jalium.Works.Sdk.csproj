@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <WorksGenerateXamlMetadata>false</WorksGenerateXamlMetadata>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+  <Import Project="../Works.JaliumSdk.props" />
+  <PropertyGroup>
+    <PackageId>Jalium.Works.Sdk</PackageId>
+    <Description>Shared document sessions, revision and export contracts, service clients, and Jalium hosting primitives for the Works product SDKs.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
+    <ProjectReference Include="../Jalium.Works.Output/Jalium.Works.Output.csproj" />
+    <InternalsVisibleTo Include="Jalium.Works.Server" />
+    <InternalsVisibleTo Include="Jalium.Works.Word" />
+    <InternalsVisibleTo Include="Jalium.Works.Excel" />
+    <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
+    <InternalsVisibleTo Include="Jalium.Works.Pdf" />
+    <InternalsVisibleTo Include="Jalium.Works.Notes" />
+    <InternalsVisibleTo Include="Jalium.Works.Mail" />
+    <InternalsVisibleTo Include="Jalium.Works" />
+    <InternalsVisibleTo Include="Jalium.Works.Tests" />
+  </ItemGroup>
+  <Target Name="UseExplicitJaliumMetadata" BeforeTargets="CoreCompile"
+          Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <ItemGroup>
+      <Analyzer Remove="@(Analyzer)" Condition="'%(Analyzer.Filename)' == 'Jalium.UI.Xaml.SourceGenerator'" />
+    </ItemGroup>
+  </Target>
+</Project>

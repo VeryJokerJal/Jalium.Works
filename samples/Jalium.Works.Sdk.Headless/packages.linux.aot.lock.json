@@ -1,0 +1,239 @@
+{
+  "version": 1,
+  "dependencies": {
+    "net10.0": {
+      "Jalium.Works.Excel": {
+        "type": "Direct",
+        "requested": "[0.37.0, 0.37.0]",
+        "resolved": "0.37.0",
+        "contentHash": "j+TslFV1WViIGNKx5n/IGYjUciuzlZE9M+rkHcKYMqmwnpJtqOeej0DkURqbuJ8OzedDfL06XgZ8doErup7q0Q==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.37.0"
+        }
+      },
+      "Jalium.Works.Mail": {
+        "type": "Direct",
+        "requested": "[0.37.0, 0.37.0]",
+        "resolved": "0.37.0",
+        "contentHash": "xIuRdI9Om/ZSt0Jw08NQqzXwxSf+JyKYcqxXwWR+0hN8zyF8v1+/gkdig/N2hCgKWNRSobrIAzE8chvG07pJwg==",
+        "dependencies": {
+          "MimeKitLite": "[4.18.1]"
+        }
+      },
+      "Jalium.Works.Notes": {
+        "type": "Direct",
+        "requested": "[0.37.0, 0.37.0]",
+        "resolved": "0.37.0",
+        "contentHash": "3yCGcO5yFSdxO6jnkLyoER01FEVrNtcIGiEGGsuL3ITp3HpykbZdPpGstL54FdN2FT0Tth9wHpT98Om6r4vf5g==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.37.0"
+        }
+      },
+      "Jalium.Works.Pdf": {
+        "type": "Direct",
+        "requested": "[0.37.0, 0.37.0]",
+        "resolved": "0.37.0",
+        "contentHash": "ItYKNPKNQxsp7Cqr2nExhiG9YbpgrQKUmrh5D3P6kR9zqT3aXEWvkyC5oYUYPgeQx/L+UEj9y7Z1nM1wT9Gn/Q==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.37.0"
+        }
+      },
+      "Jalium.Works.PowerPoint": {
+        "type": "Direct",
+        "requested": "[0.37.0, 0.37.0]",
+        "resolved": "0.37.0",
+        "contentHash": "Yu04LEKPIJ8oinTz+FK6Wet1OgQUcJoWvBb40k0itJwn3UCFa4j1u7NSrpNaQ3TlEvDOLuaB/C8JsAl+empkBg==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.37.0"
+        }
+      },
+      "Jalium.Works.Word": {
+        "type": "Direct",
+        "requested": "[0.37.0, 0.37.0]",
+        "resolved": "0.37.0",
+        "contentHash": "SOPaUnjo3PPne38jq/OdmQjZKwAFcCOIXl0Fgx3/5mznU3idtdanzNr2JvlAJlsBbJvwH54rSPlEJgcuBolHxA==",
+        "dependencies": {
+          "Jalium.Works.Sdk": "0.37.0"
+        }
+      },
+      "Microsoft.DotNet.ILCompiler": {
+        "type": "Direct",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "CDQ/+XRT1JT/0u87j9exR1AociehKUzxae4KCOWxCQ1PIKbYS0F8ovxaCrqRlkylGmbhywKxV/zbbrEhWa5NXg=="
+      },
+      "Microsoft.NET.ILLink.Tasks": {
+        "type": "Direct",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "YlTamXppEQls6DYWt7RdUuwWDb0lyw/vXCaGeQpLCpsLmfwGuCkOz/vIGgMTV7ECsJcavkCOkxZXv9s8rdAHkQ=="
+      },
+      "SkiaSharp.NativeAssets.Linux": {
+        "type": "Direct",
+        "requested": "[3.119.4, 3.119.4]",
+        "resolved": "3.119.4",
+        "contentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw=="
+      },
+      "HarfBuzzSharp": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "NGZ2+ZVNPM+NdHB/asW0/ykWngyHWwcqjrbN2nDeH1B/aptPGlCUl8wkQ2cSJxw5fdWgdmIPmNuTPWpLwNVXWg==",
+        "dependencies": {
+          "HarfBuzzSharp.NativeAssets.Win32": "8.3.1.3",
+          "HarfBuzzSharp.NativeAssets.macOS": "8.3.1.3"
+        }
+      },
+      "HarfBuzzSharp.NativeAssets.Linux": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "RI6A1LgmooU30+4QIyFt5rmBCzP0VzTR+587IJSGvYIsHHWlahFufihYxtraLfsIhW7I8dn6+xX+DZGygOPKWQ=="
+      },
+      "HarfBuzzSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "KPTq0xnslkI6nAo0jh3ptcQPJvZZr7MWYXa2jUe4SnHc9q+JlHElmNXp0sfFoiTgoCX7WOYpYsurypuH9Gehxw=="
+      },
+      "HarfBuzzSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "bx8CE8Js+XGX8PUxAHCBDEORt5aaBYtMN4Hr9QFs57Xithh6yjUyYqksizH6eRDhJkwsGI+SXWmPmMm8lZC9Pw=="
+      },
+      "Jalium.Works.Engine": {
+        "type": "Transitive",
+        "resolved": "0.37.0",
+        "contentHash": "FhC0QqBoHd7CAAeHKnEwTazx5ND5NnuQ+QJFBGrGH3RJi6KO3cb3D9Ezhio93xoh7NB6O1YqYEeH0p4YWCr6Uw=="
+      },
+      "Jalium.Works.Output": {
+        "type": "Transitive",
+        "resolved": "0.37.0",
+        "contentHash": "GC/9sTT+/uQ8lLbYsNmDwkFdxRnZTYuu9LEE5jrEeBhzbu3hCXoSJgGkZAExXwD4q5cWk6q9pxL9cHlgYrBz0w==",
+        "dependencies": {
+          "HarfBuzzSharp": "[8.3.1.3]",
+          "HarfBuzzSharp.NativeAssets.Linux": "[8.3.1.3]",
+          "Jalium.Works.Engine": "0.37.0",
+          "PDFsharp": "[6.2.4]",
+          "PdfPig": "0.1.16",
+          "SkiaSharp": "3.119.4",
+          "System.Security.Cryptography.Pkcs": "10.0.15"
+        }
+      },
+      "Jalium.Works.Sdk": {
+        "type": "Transitive",
+        "resolved": "0.37.0",
+        "contentHash": "Slf9ftUCOavnoBXCgGjWqiACC0b+yoNsj0zd7yYFFS4SoWx/IZgNFr54c9VR9OmG0Lqaw33/11DFMVWzo0eTOg==",
+        "dependencies": {
+          "Jalium.Works.Engine": "0.37.0",
+          "Jalium.Works.Output": "0.37.0"
+        }
+      },
+      "Microsoft.Extensions.DependencyInjection.Abstractions": {
+        "type": "Transitive",
+        "resolved": "8.0.2",
+        "contentHash": "3iE7UF7MQkCv1cxzCahz+Y/guQbTqieyxyaWKhrRO91itI9cOKO76OHeQDahqG4MmW5umr3CcCvGmK92lWNlbg=="
+      },
+      "Microsoft.Extensions.Logging.Abstractions": {
+        "type": "Transitive",
+        "resolved": "8.0.3",
+        "contentHash": "dL0QGToTxggRLMYY4ZYX5AMwBb+byQBd/5dMiZE07Nv73o6I5Are3C7eQTh7K2+A4ct0PVISSr7TZANbiNb2yQ==",
+        "dependencies": {
+          "Microsoft.Extensions.DependencyInjection.Abstractions": "8.0.2"
+        }
+      },
+      "MimeKitLite": {
+        "type": "Transitive",
+        "resolved": "4.18.1",
+        "contentHash": "lZdJDlHonEeObqHx64+FOl2BoPeSpfzT9GyuRZ4KF0SUS8chMarrk9we6K1pR3SiRVe8TwGGbGh7yvEXFyfUMw=="
+      },
+      "PdfPig": {
+        "type": "Transitive",
+        "resolved": "0.1.16",
+        "contentHash": "qQcbsNMYVY+K5ELptax2S8thNMk0+rSQq3H/KdYj3LLcko8yTCz8y5KIvsKxIyAuTN0ZYNnfsZkM+0EvxTwHVA=="
+      },
+      "PDFsharp": {
+        "type": "Transitive",
+        "resolved": "6.2.4",
+        "contentHash": "GhTr9F1uOYXHCIEOB5PXIgqn5a8WLsJL2m0eewTA0IvY1j6N4HGXHKKmEyB90/N6vrjmYamf41V9zbmdW2HY3g==",
+        "dependencies": {
+          "Microsoft.Extensions.Logging.Abstractions": "8.0.3",
+          "System.Security.Cryptography.Pkcs": "8.0.1"
+        }
+      },
+      "SkiaSharp": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
+        "dependencies": {
+          "SkiaSharp.NativeAssets.Win32": "3.119.4",
+          "SkiaSharp.NativeAssets.macOS": "3.119.4"
+        }
+      },
+      "SkiaSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "fgBOWEqbY012x7gMfJU4ezgz6dfhJb30Z6YdW35h85Zoe39+a8YNbAAwL29ihPfWoppg5AjvyKNzD1oCvlqWwA=="
+      },
+      "SkiaSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg=="
+      },
+      "System.Security.Cryptography.Pkcs": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "4jEv/lXDuQkh60lPU3hlwASErXdv1ZMKmsxVuBfZWiVKT5Q2QGo58kTa6rN519+PU+m4Hsj1m3yT8fN+Xw0XZw=="
+      }
+    },
+    "net10.0/linux-x64": {
+      "Microsoft.DotNet.ILCompiler": {
+        "type": "Direct",
+        "requested": "[10.0.14, )",
+        "resolved": "10.0.14",
+        "contentHash": "CDQ/+XRT1JT/0u87j9exR1AociehKUzxae4KCOWxCQ1PIKbYS0F8ovxaCrqRlkylGmbhywKxV/zbbrEhWa5NXg==",
+        "dependencies": {
+          "runtime.linux-x64.Microsoft.DotNet.ILCompiler": "10.0.14"
+        }
+      },
+      "SkiaSharp.NativeAssets.Linux": {
+        "type": "Direct",
+        "requested": "[3.119.4, 3.119.4]",
+        "resolved": "3.119.4",
+        "contentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw=="
+      },
+      "HarfBuzzSharp.NativeAssets.Linux": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "RI6A1LgmooU30+4QIyFt5rmBCzP0VzTR+587IJSGvYIsHHWlahFufihYxtraLfsIhW7I8dn6+xX+DZGygOPKWQ=="
+      },
+      "HarfBuzzSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "KPTq0xnslkI6nAo0jh3ptcQPJvZZr7MWYXa2jUe4SnHc9q+JlHElmNXp0sfFoiTgoCX7WOYpYsurypuH9Gehxw=="
+      },
+      "HarfBuzzSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "8.3.1.3",
+        "contentHash": "bx8CE8Js+XGX8PUxAHCBDEORt5aaBYtMN4Hr9QFs57Xithh6yjUyYqksizH6eRDhJkwsGI+SXWmPmMm8lZC9Pw=="
+      },
+      "runtime.linux-x64.Microsoft.DotNet.ILCompiler": {
+        "type": "Transitive",
+        "resolved": "10.0.14",
+        "contentHash": "RbHp9HXSvTnYCy1X8LUQmL0LcW++jP8Crqvt6ZjSH2MXqJ7w3FBHS9sUf1iFuCD6ztYdAQNd/QgMpDGZE/aRIA=="
+      },
+      "SkiaSharp.NativeAssets.macOS": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "fgBOWEqbY012x7gMfJU4ezgz6dfhJb30Z6YdW35h85Zoe39+a8YNbAAwL29ihPfWoppg5AjvyKNzD1oCvlqWwA=="
+      },
+      "SkiaSharp.NativeAssets.Win32": {
+        "type": "Transitive",
+        "resolved": "3.119.4",
+        "contentHash": "XOpbx/4CReO2wYsq2s6rbvdauc6dntG4Zv499sHGTJ87bwZaFXszFkwql3+FIZMc8kUPeaj3Mx2ezIJmo8a1Kg=="
+      },
+      "System.Security.Cryptography.Pkcs": {
+        "type": "Transitive",
+        "resolved": "10.0.15",
+        "contentHash": "4jEv/lXDuQkh60lPU3hlwASErXdv1ZMKmsxVuBfZWiVKT5Q2QGo58kTa6rN519+PU+m4Hsj1m3yT8fN+Xw0XZw=="
+      }
+    }
+  }
+}

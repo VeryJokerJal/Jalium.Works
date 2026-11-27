@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <EmbedJalxamlSources>true</EmbedJalxamlSources>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksNativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <UseJaliumNativeAot>true</UseJaliumNativeAot>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Jalium.Works.Excel" Version="[$(Version)]" />
+    <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all" />
+  </ItemGroup>
+</Project>

@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksNativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <NuGetLockFilePath>packages.linux.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(WorksNativeAot)' == 'true'">packages.linux.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Jalium.Works.Word;Jalium.Works.Excel;Jalium.Works.PowerPoint;Jalium.Works.Pdf;Jalium.Works.Notes;Jalium.Works.Mail" Version="[$(Version)]" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
+  </ItemGroup>
+</Project>

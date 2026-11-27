@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <Description>Headless document inspection, calculation and conversion for Jalium Works.</Description>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksNativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <NuGetLockFilePath>packages.linux.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(WorksNativeAot)' == 'true'">packages.linux.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
+    <ProjectReference Include="../Jalium.Works.Output/Jalium.Works.Output.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
+  </ItemGroup>
+</Project>

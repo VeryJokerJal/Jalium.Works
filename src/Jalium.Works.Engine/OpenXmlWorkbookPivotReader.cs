@@ -1,0 +1,230 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static ImmutableArray<Worksheet> ReadPivotTables(PackageReader package, string workbookPart, XElement workbook,
+        ImmutableArray<Worksheet> sheets, IReadOnlyList<string> sheetParts, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var links = new Dictionary<int, string>();
+        foreach (var pivotCache in Items(Child(workbook, "pivotCaches"), "pivotCache"))
+            if (links.Count < WorkbookPivots.MaximumTables && Integer(Attr(pivotCache, "cacheId"), -1) is >= 0 and var index &&
+                RelationshipId(pivotCache) is { } id && package.Related(workbookPart, "pivotCacheDefinition", id) is { } target)
+                links.TryAdd(index, target);
+
+        var scope = sheets.ToDictionary(sheet => sheet.Name, StringComparer.OrdinalIgnoreCase);
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var caches = new Dictionary<int, NativePivotCache?>();
+        var updated = sheets;
+        int processed = 0, totalCells = 0;
+        for (int sheetIndex = 0; sheetIndex < sheets.Length; sheetIndex++)
+        {
+            var sheet = sheets[sheetIndex];
+            var sheetPart = sheetParts[sheetIndex];
+            var instances = ImmutableArray.CreateBuilder<WorkbookPivotTable>();
+            foreach (var part in package.RelatedParts(sheetPart, "pivotTable").Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                package.CheckCancellation();
+                int slot = processed++;
+                var pivot = slot < WorkbookPivots.MaximumTables ? package.TryXml(part) : null;
+                var result = pivot is null ? null : ParseTable(pivot, part);
+                if (result is null || names.Contains(result.Definition.Name) ||
+                    instances.Any(table => table.Output.Intersects(result.Output)) ||
+                    sheet.Tables.Any(table => table.Range.Intersects(result.Output)) ||
+                    sheet.ArrayFormulas.Any(array => array.Range.Intersects(result.Output)) ||
+                    sheet.Merges.Any(merge => merge.Range.Intersects(result.Output)) ||
+                    result.Definition.Source.SheetId == sheet.Id && result.Definition.Source.Range.Intersects(result.Output) ||
+                    totalCells + result.Cache.Records.Length * result.Cache.Fields.Length > WorkbookPivots.MaximumWorkbookCacheCells)
+                {
+                    if (!notices.Any(notice => notice.Code == "XLS-PIVOT-LIMITED" && notice.Location == sheetPart))
+                        notices.Add(Loss("XLS-PIVOT-LIMITED", sheetPart, "不支持的透视表布局、数据源或缓存保留为原文件中的内容；可继续查看工作表中的汇总值。"));
+                    continue;
+                }
+                totalCells += result.Cache.Records.Length * result.Cache.Fields.Length;
+                names.Add(result.Definition.Name);
+                instances.Add(result);
+            }
+            if (instances.Count > 0) updated = updated.SetItem(sheetIndex, sheet with { PivotTables = instances.ToImmutable() });
+
+            WorkbookPivotTable? ParseTable(XElement table, string part)
+            {
+                if (table.Name.LocalName != "pivotTableDefinition" || Attr(table, "name") is not { } name ||
+                    Attr(table, "dataOnRows") is "1" or "true" ||
+                    table.Elements().Any(element => element.Name.LocalName is not
+                        ("location" or "pivotFields" or "rowFields" or "rowItems" or "colFields" or "colItems" or "pageFields" or
+                         "dataFields" or "pivotTableStyleInfo")) ||
+                    !TryPivotRange(Attr(Child(table, "location"), "ref"), out var location) ||
+                    Integer(Attr(table, "cacheId"), -1) is not (>= 0 and var cacheId) || !links.TryGetValue(cacheId, out var cachePart) ||
+                    !string.Equals(package.Related(part, "pivotCacheDefinition"), cachePart, StringComparison.OrdinalIgnoreCase))
+                    return null;
+                if (!caches.TryGetValue(cacheId, out var stored))
+                    caches[cacheId] = stored = ReadPivotCache(package, cachePart, scope);
+                if (stored is null) return null;
+                var (source, cache, members) = stored;
+                var metadata = Items(Child(table, "pivotFields"), "pivotField").ToArray();
+                if (metadata.Length != cache.Fields.Length ||
+                    metadata.Any(field => Attr(field, "multipleItemSelectionAllowed") is "1" or "true")) return null;
+                var rowFields = ReadAxis("rowFields");
+                var colFields = ReadAxis("colFields");
+                if (!colFields.IsEmpty && colFields[^1] == -2) colFields = colFields.RemoveAt(colFields.Length - 1);
+                var data = ImmutableArray.CreateBuilder<WorkbookPivotMeasure>();
+                foreach (var field in Items(Child(table, "dataFields"), "dataField"))
+                {
+                    int column = Integer(Attr(field, "fld"), -1);
+                    WorkbookPivotAggregate? aggregate = Attr(field, "subtotal") switch
+                    {
+                        null or "sum" => WorkbookPivotAggregate.Sum,
+                        "count" => WorkbookPivotAggregate.Count,
+                        "average" => WorkbookPivotAggregate.Average,
+                        _ => null
+                    };
+                    if (column < 0 || column >= cache.Fields.Length || aggregate is null ||
+                        Attr(field, "showDataAs") is not (null or "normal")) return null;
+                    string? caption = Attr(field, "name");
+                    var item = new WorkbookPivotMeasure(column, aggregate.Value);
+                    if (caption is not null && caption != WorkbookPivots.Caption(item, cache.Fields)) item = item with { Caption = caption };
+                    data.Add(item);
+                }
+                var filters = ImmutableArray.CreateBuilder<WorkbookPivotFilter>();
+                foreach (var page in Items(Child(table, "pageFields"), "pageField"))
+                {
+                    int field = Integer(Attr(page, "fld"), -1), item = Integer(Attr(page, "item"), -1);
+                    if (field < 0 || field >= members.Length || item < 0 ||
+                        Items(Child(metadata[field], "items"), "item").Skip(item).FirstOrDefault() is not { } selected)
+                        return null;
+                    int member = Integer(Attr(selected, "x"), -1);
+                    if (member < 0 || member >= members[field].Length) return null;
+                    filters.Add(new(field, members[field][member]));
+                }
+                int filterRows = filters.Count == 0 ? 0 : filters.Count + 1;
+                if (location.Top < filterRows) return null;
+                var anchor = new CellAddress(location.Top - filterRows, location.Left);
+                var definition = new WorkbookPivotDefinition(package.Identity($"pivot:{sheetIndex}:{instances.Count}"), name, source, anchor,
+                    rowFields, colFields, data.ToImmutable())
+                {
+                    Filters = filters.ToImmutable(), RowTotals = Attr(table, "rowGrandTotals") is not ("0" or "false"),
+                    ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false")
+                };
+                try
+                {
+                    var state = WorkbookPivots.Project(definition, cache);
+                    var summary = new CellRange(anchor, location.End);
+                    if (state.Projection.Range != summary || state.FilterRows != filterRows ||
+                        Integer(Attr(Child(table, "location"), "firstDataRow"), -1) != state.HeaderRows ||
+                        Integer(Attr(Child(table, "location"), "firstDataCol"), -1) != state.LabelColumns)
+                        return null;
+                    foreach (var address in WorkbookPivots.Addresses(summary))
+                    {
+                        var cell = sheet.Cells.GetValueOrDefault(address);
+                        if (cell?.IsFormula == true || (cell is null ? FormulaValue.Blank : FormulaValue.FromCell(cell)) != state.Projection.ValueAt(address))
+                            return null;
+                    }
+                    return new(definition, cache, summary);
+                }
+                catch (WorksheetPivotException) { return null; }
+
+                ImmutableArray<int> ReadAxis(string tag) =>
+                    [.. Items(Child(table, tag), "field").Select(item => Integer(Attr(item, "x"), -1))];
+            }
+        }
+        return updated;
+    }
+
+    private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members);
+
+    private static NativePivotCache? ReadPivotCache(PackageReader package, string part, IReadOnlyDictionary<string, Worksheet> sheets)
+    {
+        if (package.TryXml(part) is not { } root || root.Name.LocalName != "pivotCacheDefinition" ||
+            Child(root, "cacheSource") is not { } cacheSource || Attr(cacheSource, "type") != "worksheet" ||
+            Child(cacheSource, "worksheetSource") is not { } worksheet || Attr(worksheet, "sheet") is not { } name ||
+            RelationshipId(worksheet) is not null || !sheets.TryGetValue(name, out var source) ||
+            !TryPivotRange(Attr(worksheet, "ref"), out var range) || !WorkbookPivots.ValidSource(range) ||
+            (RelationshipId(root) is { } id ? package.Related(part, "pivotCacheRecords", id) : package.Related(part, "pivotCacheRecords")) is not { } recordPart ||
+            package.TryXml(recordPart) is not { } records || records.Name.LocalName != "pivotCacheRecords")
+            return null;
+
+        var fields = Items(Child(root, "cacheFields"), "cacheField").Take(WorkbookPivots.MaximumFields + 1).ToArray();
+        if (fields.Length != range.Right - range.Left + 1 || fields.Any(field => Attr(field, "formula") is not null ||
+                field.Elements().Any(element => element.Name.LocalName != "sharedItems"))) return null;
+        int cachedMembers = 0, cacheText = 0;
+        var members = new FormulaValue[fields.Length][];
+        for (int field = 0; field < fields.Length; field++)
+        {
+            var group = new List<FormulaValue>();
+            var shared = Child(fields[field], "sharedItems");
+            if (shared is not null)
+                foreach (var entry in shared.Elements())
+                {
+                    if (++cachedMembers > WorkbookPivots.MaximumCacheCells + WorkbookPivots.MaximumFields ||
+                        ParsePivotValue(entry) is not { } item) return null;
+                    cacheText += item.Text?.Length ?? 0;
+                    if (cacheText > WorkbookPivots.MaximumCacheText) return null;
+                    group.Add(item);
+                }
+            members[field] = group.ToArray();
+        }
+
+        int row = range.Top;
+        var data = ImmutableArray.CreateBuilder<WorkbookPivotSourceRecord>();
+        foreach (var record in Items(records, "r"))
+        {
+            package.CheckCancellation();
+            if (++row > range.Bottom) return null;
+            var values = ImmutableArray.CreateBuilder<FormulaValue>(fields.Length);
+            foreach (var entry in record.Elements())
+            {
+                int field = values.Count;
+                if (field >= fields.Length) return null;
+                if (entry.Name.LocalName == "x")
+                {
+                    int member = Integer(Attr(entry, "v"), -1);
+                    if (member < 0 || member >= members[field].Length) return null;
+                    values.Add(members[field][member]);
+                }
+                else if (ParsePivotValue(entry) is { } value)
+                {
+                    cacheText += value.Text?.Length ?? 0;
+                    if (cacheText > WorkbookPivots.MaximumCacheText) return null;
+                    values.Add(value);
+                }
+                else return null;
+            }
+            if (values.Count != fields.Length) return null;
+            data.Add(new(row, values.MoveToImmutable()));
+        }
+        if (row != range.Bottom) return null;
+        return new(new(source.Id, range), new([.. fields.Select(field => Attr(field, "name") ?? "")], data.ToImmutable()), members);
+    }
+
+    private static FormulaValue? ParsePivotValue(XElement entry)
+    {
+        var value = Attr(entry, "v");
+        return entry.Name.LocalName switch
+        {
+            "m" => FormulaValue.Blank,
+            "n" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)
+                => FormulaValue.Numeric(number),
+            "s" when value is not null => FormulaValue.String(value),
+            "b" when value is "0" or "false" => FormulaValue.Boolean(false),
+            "b" when value is "1" or "true" => FormulaValue.Boolean(true),
+            "e" when value is { Length: > 0 and < 32 } => FormulaValue.Error(value),
+            _ => null
+        };
+    }
+
+    private static bool TryPivotRange(string? text, out CellRange range)
+    {
+        range = default;
+        if (text is null) return false;
+        var terms = text.AsSpan();
+        int colon = terms.IndexOf(':');
+        if (!CellAddress.TryParse(colon < 0 ? terms : terms[..colon], out var first) ||
+            !CellAddress.TryParse(colon < 0 ? terms : terms[(colon + 1)..], out var last) ||
+            first.Row > last.Row || first.Column > last.Column) return false;
+        range = new(first, last);
+        return true;
+    }
+}

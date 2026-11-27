@@ -1,0 +1,18 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <Description>Versioned documents and local conversion jobs API for Jalium Works.</Description>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksNativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <EnableRequestDelegateGenerator>true</EnableRequestDelegateGenerator>
+    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <NuGetLockFilePath Condition="'$(WorksNativeAot)' == 'true'">packages.linux.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <Content Update="packages*.lock.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
+  </ItemGroup>
+</Project>

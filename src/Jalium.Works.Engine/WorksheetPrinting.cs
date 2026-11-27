@@ -1,0 +1,134 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json.Serialization;
+
+namespace Jalium.Works.Engine;
+
+public enum WorksheetPaperSize { A4, A3, A5, Letter, Legal }
+public enum WorksheetPageOrientation { Portrait, Landscape }
+public enum WorksheetPageOrder { DownThenOver, OverThenDown }
+
+public sealed record WorksheetPageMargins(double Left = .7, double Top = .75, double Right = .7, double Bottom = .75,
+    double Header = .3, double Footer = .3);
+
+/// <summary>An inclusive, zero-based worksheet row or column span.</summary>
+public readonly record struct WorksheetPrintSpan(int First, int Last)
+{
+    public static bool TryParseRows(string value, out WorksheetPrintSpan span) => TryParse(value, true, out span);
+    public static bool TryParseColumns(string value, out WorksheetPrintSpan span) => TryParse(value, false, out span);
+
+    private static bool TryParse(string value, bool rows, out WorksheetPrintSpan span)
+    {
+        span = default;
+        var fields = value.Split(':', 3, StringSplitOptions.TrimEntries);
+        if (fields.Length > 2 || !Parse(fields[0], out int first) || !Parse(fields[^1], out int last) || first > last) return false;
+        span = new(first, last);
+        return true;
+
+        bool Parse(string field, out int index)
+        {
+            field = field.TrimStart('$');
+            if (rows)
+            {
+                bool valid = int.TryParse(field, NumberStyles.None, CultureInfo.InvariantCulture, out int number);
+                index = number - 1;
+                return valid && index >= 0 && index < CellAddress.RowCount;
+            }
+            bool validColumn = CellAddress.TryParse(field + "1", out var address) && field.All(char.IsAsciiLetter);
+            index = address.Column;
+            return validColumn;
+        }
+    }
+}
+
+public sealed record WorksheetPrintSettings
+{
+    public WorksheetPaperSize Paper { get; init; }
+    public WorksheetPageOrientation Orientation { get; init; }
+    /// <summary>Margins in inches.</summary>
+    public WorksheetPageMargins Margins { get; init; } = new();
+    public int ScalePercent { get; init; } = 100;
+    public bool FitToPages { get; init; }
+    /// <summary>Zero leaves the corresponding page count unconstrained.</summary>
+    public int FitWidth { get; init; } = 1;
+    public int FitHeight { get; init; } = 1;
+    public CellRange? PrintArea { get; init; }
+    public WorksheetPrintSpan? RepeatRows { get; init; }
+    public WorksheetPrintSpan? RepeatColumns { get; init; }
+    public WorksheetPageOrder PageOrder { get; init; }
+    public bool PrintGridLines { get; init; }
+    public bool PrintHeadings { get; init; }
+    public bool Monochrome { get; init; }
+    public bool Draft { get; init; }
+    public bool CenterHorizontally { get; init; }
+    public bool CenterVertically { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetPageBands? PageBands { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FirstPageNumber { get; init; }
+
+    public static bool TryParseArea(string value, out CellRange area)
+    {
+        area = default;
+        var fields = value.Split(':', 3, StringSplitOptions.TrimEntries);
+        if (fields.Length > 2 || !CellAddress.TryParse(fields[0], out var first) || !CellAddress.TryParse(fields[^1], out var last)) return false;
+        area = new(new(Math.Min(first.Row, last.Row), Math.Min(first.Column, last.Column)),
+            new(Math.Max(first.Row, last.Row), Math.Max(first.Column, last.Column)));
+        return true;
+    }
+
+    public (double Width, double Height) PaperPoints()
+    {
+        const double mm = 72 / 25.4;
+        var (width, height) = Paper switch
+        {
+            WorksheetPaperSize.A3 => (297 * mm, 420 * mm),
+            WorksheetPaperSize.A5 => (148 * mm, 210 * mm),
+            WorksheetPaperSize.Letter => (8.5 * 72, 11 * 72),
+            WorksheetPaperSize.Legal => (8.5 * 72, 14 * 72),
+            _ => (210 * mm, 297 * mm)
+        };
+        return Orientation == WorksheetPageOrientation.Landscape ? (height, width) : (width, height);
+    }
+
+    internal static void Validate(WorksheetPrintSettings? settings)
+    {
+        if (settings is null) return;
+        var (width, height) = settings.PaperPoints();
+        if (!Enum.IsDefined(settings.Paper) || !Enum.IsDefined(settings.Orientation) || !Enum.IsDefined(settings.PageOrder) ||
+            settings.Margins is not { } margins || !Margin(margins.Left) || !Margin(margins.Top) ||
+            !Margin(margins.Right) || !Margin(margins.Bottom) || !Margin(margins.Header) || !Margin(margins.Footer) ||
+            (margins.Left + margins.Right) * 72 >= width || (margins.Top + margins.Bottom) * 72 >= height)
+            throw new InvalidOperationException("纸张、方向、页面顺序或页边距无效。页边距必须保留可打印区域。");
+        if (settings.ScalePercent is < 10 or > 400 || settings.FitWidth is < 0 or > 999 || settings.FitHeight is < 0 or > 999 ||
+            settings.FitToPages && settings.FitWidth == 0 && settings.FitHeight == 0)
+            throw new InvalidOperationException("缩放比例需为 10–400%。适合页数的宽或高至少有一项为 1–999 页。");
+        if (settings.PrintArea is { } area && (!area.Start.IsValid || !area.End.IsValid) ||
+            !ValidSpan(settings.RepeatRows, CellAddress.RowCount) || !ValidSpan(settings.RepeatColumns, CellAddress.ColumnCount))
+            throw new InvalidOperationException("打印区域或重复标题超出工作表范围。");
+        if (settings.FirstPageNumber is < 1 or > 100_000)
+            throw new ArgumentException("起始页码必须为 1–100,000。");
+        settings.PageBands?.Validate();
+    }
+
+    private static bool Margin(double value) => double.IsFinite(value) && value >= 0;
+
+    private static bool ValidSpan(WorksheetPrintSpan? span, int limit) =>
+        span is not { } value || value.First >= 0 && value.First <= value.Last && value.Last < limit;
+}
+
+public sealed record SetWorksheetPrintSettings(Guid SheetId, WorksheetPrintSettings? Settings) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        WorksheetPrintSettings.Validate(Settings);
+        return Settings == sheet.PrintSettings ? workbook :
+            workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { PrintSettings = Settings }) };
+    }
+}

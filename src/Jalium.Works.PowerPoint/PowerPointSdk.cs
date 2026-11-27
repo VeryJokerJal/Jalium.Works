@@ -1,0 +1,74 @@
+using System.Collections.Immutable;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.PowerPoint;
+
+/// <summary>Counts presentation scenes recorded and reused by fixed-page layout and export.</summary>
+public readonly record struct PresentationRenderStatistics(long RecordedPages, long ReusedPages,
+    int RetainedPages, long EstimatedRetainedBytes);
+
+/// <summary>Creates and opens presentation sessions for PPTX and JWORK documents.</summary>
+public static partial class PowerPointSdk
+{
+    public const string ThemeUri = "/Jalium.Works.PowerPoint;component/Themes/PowerPoint.jalxaml";
+
+#if WINDOWS
+    /// <summary>Creates the default PowerPoint control theme for an initialized Jalium application.</summary>
+    public static Jalium.UI.ResourceDictionary CreateTheme() => WorksTheme.Load(typeof(PowerPointEditor), ThemeUri);
+#endif
+
+    public static WorksSession Create() => WorksSdk.Create(DocumentKind.Presentation);
+    public static WorksSession FromDocument(PresentationDocument document) => WorksSdk.FromDocument(document);
+    public static PresentationDocument GetDocument(WorksSession session, long? revision = null) =>
+        ProductSession.Read<PresentationDocument>(session, revision);
+
+    internal static Slide DuplicateSlide(Slide slide)
+    {
+        var ids = slide.Objects.ToDictionary(item => item.Id, _ => Guid.NewGuid());
+        return slide with
+        {
+            Id = Guid.NewGuid(),
+            Hidden = false,
+            Objects = slide.Objects.Select(item => item with { Id = ids[item.Id] }).ToImmutableArray(),
+            Animations = slide.Animations.Select(effect => effect with { Id = Guid.NewGuid(), ObjectId = ids[effect.ObjectId] }).ToImmutableArray(),
+            ReadingOrder = slide.ReadingOrder.Select(id => ids[id]).ToImmutableArray()
+        };
+    }
+
+    /// <summary>Inspects a fixed presentation revision without changing the document.</summary>
+    public static Task<SlideInspectionPreview> InspectAsync(WorksSession session, double minimumImageDpi = 150,
+        long? revision = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var authority = session.GetEditorSession();
+        var snapshot = session.GetSnapshot(revision);
+        return Task.Run(() => SlideInspection.InspectAsync(authority, snapshot, session.Compatibility, minimumImageDpi, cancellationToken),
+            cancellationToken);
+    }
+
+    /// <summary>Applies the selected cleanup operations against the previewed revision as one undoable edit.</summary>
+    public static EditResult ApplyCleanup(WorksSession session, SlideCleanupPreview preview, Guid idempotencyKey, string actorId)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(preview);
+        if (!preview.CanApply) throw new InvalidOperationException("预览没有完整的可应用修改。");
+        if (!preview.BelongsTo(session.GetEditorSession()))
+            throw new ArgumentException("清理预览来自另一个会话。", nameof(preview));
+        return session.ApplyCommands(new(preview.DocumentId, preview.Revision, idempotencyKey, actorId, [new CleanPresentation(preview.Operations)]));
+    }
+
+    /// <summary>Reads the presentation session's fixed-page scene counters.</summary>
+    public static PresentationRenderStatistics GetPageRenderStatistics(WorksSession session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var (recorded, reused, retained, estimatedBytes) = session.GetPresentationRenderStatistics();
+        return new(recorded, reused, retained, estimatedBytes);
+    }
+
+    public static Task<WorksSession> OpenAsync(string path, CancellationToken cancellationToken = default) =>
+        ProductSession.OpenAsync(WorksSdk.OpenAsync(path, cancellationToken), DocumentKind.Presentation);
+
+    public static Task<WorksSession> OpenAsync(Stream input, WorksOpenOptions options, CancellationToken cancellationToken = default) =>
+        ProductSession.OpenAsync(WorksSdk.OpenAsync(input, options, cancellationToken), DocumentKind.Presentation);
+}

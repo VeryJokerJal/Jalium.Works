@@ -1,0 +1,846 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using System.Text.RegularExpressions;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Input;
+using Jalium.UI.Media;
+using Jalium.UI.Media.Imaging;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.PowerPoint;
+
+internal sealed record ShapeMove(Guid Id, SlideTranslation Translation);
+internal enum SlidePickMode { Replace, Add, Remove, Toggle, Preserve }
+internal sealed record SlidePick(Guid? Id, SlideTableRange? Cell = null, bool Extend = false, bool Edit = false,
+    SlidePickMode Mode = SlidePickMode.Replace);
+
+public partial class SlideStage : Control
+{
+    private SlideArtwork? _artwork;
+    private Slide? _slide;
+    private double _width = 960, _height = 540, _zoom = 1;
+    private bool _readOnly;
+    private Guid? _selected;
+    private ImmutableHashSet<Guid> _selection = ImmutableHashSet<Guid>.Empty;
+    private SlideViewSettings _view = SlideViewSettings.Default;
+    private SlideTableRange? _cell;
+    private SlideTableRange? _cellFocus;
+    private RasterImageStore? _images;
+    private IReadOnlyDictionary<Guid, SlideVisualAsset>? _visualAssets;
+    private Guid? _dragged;
+    private SlideSnapLayout? _dragSnap;
+    private Point _start;
+    private SlideTranslation? _preview;
+
+    static SlideStage() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideStage), new FrameworkPropertyMetadata(typeof(SlideStage)));
+
+    internal event EventHandler<SlidePick>? SelectionChanged;
+    internal event EventHandler<ShapeMove>? MoveCompleted;
+    internal event EventHandler? RemoveRequested;
+    internal event EventHandler? ClearCellRequested;
+
+    internal double Zoom
+    {
+        get => _zoom;
+        set
+        {
+            if (_zoom == value) return;
+            _zoom = value;
+            DrawScene();
+        }
+    }
+
+    public override void OnApplyTemplate()
+    {
+        StopMorphPreview();
+        base.OnApplyTemplate();
+        _artwork = GetTemplateChild("PART_SlideArtwork") as SlideArtwork;
+        DrawScene();
+    }
+
+    internal void SetScene(Slide slide, double width, double height, Guid? selected, ImmutableHashSet<Guid> selection,
+        SlideTableRange? cell, SlideTableRange? focus, bool readOnly, RasterImageStore images, SlideViewSettings view,
+        IReadOnlyDictionary<Guid, SlideVisualAsset>? visualAssets = null)
+    {
+        var previousSlide = _slide;
+        if (!ReferenceEquals(previousSlide, slide)) StopMorphPreview();
+        var previousSelection = _selected;
+        var previousSet = _selection;
+        if (_dragged is not null && (!ReferenceEquals(_slide, slide) || !_selection.SetEquals(selection) || readOnly)) CancelDrag();
+        _slide = slide; _width = width; _height = height; _selected = selected; _readOnly = readOnly;
+        _selection = selection;
+        _view = view;
+        _cell = cell;
+        _cellFocus = focus;
+        _images = images;
+        _visualAssets = visualAssets;
+        DrawScene();
+        UpdateAutomation(previousSlide, previousSelection, previousSet);
+    }
+
+    private void DrawScene()
+    {
+        if (_artwork is null)
+            return;
+        _artwork.Scene = _slide;
+        _artwork.SceneWidth = _width;
+        _artwork.SceneHeight = _height;
+        _artwork.Zoom = Zoom;
+        _artwork.Images = _images;
+        _artwork.VisualAssets = _visualAssets;
+        _artwork.SelectedObject = _selected;
+        _artwork.SelectedObjects = _selection;
+        _artwork.SelectedCells = _cell;
+        _artwork.EditingView = _view;
+        _artwork.PreviewTransform = _preview;
+        _artwork.InvalidateVisual();
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (e.Handled || _slide is null || _artwork is null)
+            return;
+        StopMorphPreview();
+        var point = e.GetPosition(_artwork);
+        if (_view.ShowRulers && (point.X < SlideArtwork.RulerDepth || point.Y < SlideArtwork.RulerDepth)) return;
+        var frame = _artwork.Frame();
+        Focus();
+        _dragged = null;
+        if (frame.Scale > 0 && frame.Bounds.Contains(point))
+        {
+            var local = frame.DocumentPoint(point);
+            var selected = _slide.Objects.Reverse().FirstOrDefault(shape => Hit(shape, local));
+            var target = selected is null ? local : Unrotate(selected, local);
+            bool toggle = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
+            bool preserve = !toggle && selected is not null && _selection.Count > 1 && _selection.Contains(selected.Id);
+            SlideTableRange? cell = toggle || preserve ? null : selected?.Table?.Layout(selected.Bounds).FirstOrDefault(entry => AsRect(entry.Bounds).Contains(target))?.Range;
+            var mode = toggle ? SlidePickMode.Toggle : preserve ? SlidePickMode.Preserve : SlidePickMode.Replace;
+            SelectionChanged?.Invoke(this, new SlidePick(selected?.Id, cell, (e.KeyboardModifiers & ModifierKeys.Shift) != 0, e.ClickCount > 1, mode));
+            double border = 5 / frame.Scale;
+            bool tableEdge = selected is not null && Math.Min(Math.Min(target.X - selected.Bounds.X, selected.Bounds.X + selected.Bounds.Width - target.X),
+                Math.Min(target.Y - selected.Bounds.Y, selected.Bounds.Y + selected.Bounds.Height - target.Y)) < border;
+            if (selected is not null && _selected == selected.Id && _selection.Contains(selected.Id) && !_readOnly && !toggle &&
+                (selected.Table is null || preserve || tableEdge || (e.KeyboardModifiers & ModifierKeys.Alt) != 0) && CaptureMouse())
+            {
+                _dragged = selected.Id;
+                _dragSnap = Snap(frame.Scale);
+                _start = local;
+            }
+        }
+        else
+            SelectionChanged?.Invoke(this, new SlidePick(null));
+        e.Handled = true;
+    }
+
+    private static bool Hit(SlideObject item, Point point) => AsRect(item.Bounds).Contains(Unrotate(item, point));
+
+    private static Rect AsRect(LogicalBounds bounds) => new(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+
+    private static Point Unrotate(SlideObject item, Point point)
+    {
+        var bounds = item.Bounds;
+        if (item.Rotation != 0)
+        {
+            double angle = -item.Rotation * Math.PI / 180;
+            double cx = bounds.X + bounds.Width / 2, cy = bounds.Y + bounds.Height / 2;
+            double x = point.X - cx, y = point.Y - cy;
+            return new Point(x * Math.Cos(angle) - y * Math.Sin(angle) + cx, x * Math.Sin(angle) + y * Math.Cos(angle) + cy);
+        }
+        return point;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (_dragged is null || _artwork is null || !IsMouseCaptured)
+            return;
+        var position = _artwork.Frame().DocumentPoint(e.GetPosition(_artwork));
+        if (_preview is null && Math.Abs(position.X - _start.X) + Math.Abs(position.Y - _start.Y) < 2.5)
+            return;
+        _preview = _dragSnap?.Resolve(position.X - _start.X, position.Y - _start.Y, (e.KeyboardModifiers & ModifierKeys.Alt) != 0);
+        DrawScene();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (_dragged is not { } id)
+            return;
+        var position = _preview;
+        CancelDrag();
+        if (position is { } movement)
+            MoveCompleted?.Invoke(this, new ShapeMove(id, movement));
+        e.Handled = true;
+    }
+
+    private void CancelDrag()
+    {
+        _dragged = null;
+        _dragSnap = null;
+        _preview = null;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        DrawScene();
+    }
+
+    protected override void OnLostMouseCapture()
+    {
+        base.OnLostMouseCapture();
+        if (_dragged is not null)
+            CancelDrag();
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled)
+            return;
+        if (IsMorphPreviewRunning)
+        {
+            StopMorphPreview();
+            if (e.Key == Key.Escape) { e.Handled = true; return; }
+        }
+        if (e.Key is Key.Left or Key.Right && (e.KeyboardModifiers & ModifierKeys.Alt) != 0)
+        {
+            e.Handled = NavigateReadingOrder(e.Key == Key.Left ? -1 : 1);
+            return;
+        }
+        if (_cellFocus is { } cell && _selected is { } tableId && _slide?.Objects.FirstOrDefault(shape => shape.Id == tableId)?.Table is { } table
+            && (e.KeyboardModifiers & (ModifierKeys.Alt | ModifierKeys.Control)) == 0)
+        {
+            var active = table.ResolveCell(cell.Top, cell.Left);
+            var target = e.Key switch
+            {
+                Key.Left => (active.Top, active.Left - 1), Key.Right => (active.Top, active.Right + 1),
+                Key.Up => (active.Top - 1, active.Left), Key.Down => (active.Bottom + 1, active.Left),
+                _ => (-1, -1)
+            };
+            if (target.Item1 >= 0 && target.Item1 < table.RowCount && target.Item2 >= 0 && target.Item2 < table.ColumnCount)
+                SelectionChanged?.Invoke(this, new SlidePick(tableId, table.ResolveCell(target.Item1, target.Item2), (Keyboard.Modifiers & ModifierKeys.Shift) != 0));
+            else if (e.Key == Key.F2 && !_readOnly)
+                SelectionChanged?.Invoke(this, new SlidePick(tableId, cell, Edit: true));
+            else if (e.Key == Key.Delete && !_readOnly)
+                ClearCellRequested?.Invoke(this, EventArgs.Empty);
+            else if (e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down))
+                return;
+            e.Handled = true;
+            return;
+        }
+        if (_readOnly)
+            return;
+        if (e.Key == Key.Escape && _dragged is not null)
+            CancelDrag();
+        else if (e.Key == Key.Delete)
+            RemoveRequested?.Invoke(this, EventArgs.Empty);
+        else if (_selected is { } id && _selection.Contains(id) && _slide is not null && _artwork is not null)
+        {
+            var (horizontal, vertical) = e.Key switch
+            {
+                Key.Left => (-1, 0), Key.Right => (1, 0), Key.Up => (0, -1), Key.Down => (0, 1), _ => (0, 0)
+            };
+            if (horizontal == 0 && vertical == 0) return;
+            var plan = Snap(_artwork.Frame().Scale).Nudge(horizontal, vertical, (e.KeyboardModifiers & ModifierKeys.Shift) != 0,
+                (e.KeyboardModifiers & ModifierKeys.Control) != 0);
+            MoveCompleted?.Invoke(this, new ShapeMove(id, plan));
+        }
+        else return;
+        e.Handled = true;
+    }
+
+    private SlideSnapLayout Snap(double scale) => new(_slide!, _selection, _view, _width, _height, Math.Clamp(6 / Math.Max(.01, scale), .125, 24));
+}
+
+internal readonly record struct SlideMotion(Slide Outgoing, ImmutableDictionary<Guid, double> OutgoingOpacity, Guid Incoming,
+    SlideTransition Transition, double Progress, SlideMorphFrame? Morph = null);
+internal readonly record struct SlideObjectFrame(Guid SlideId, ImmutableDictionary<Guid, double> Opacities);
+
+/// <summary>Presentation drawing primitive shared by thumbnails, the edit stage and playback.</summary>
+public sealed partial class SlideArtwork : FrameworkElement
+{
+    private (Guid Slide, Guid? Object, Point Point)? _pressedAction;
+    private SlideMotion? _motion;
+    private SlideObjectFrame? _objects;
+    private readonly Dictionary<string, Brush> _colors = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Brush DefaultPaper = UiState.Brush("#FFFFFF");
+    private static readonly Brush DefaultInk = UiState.Brush("#172922");
+    private static readonly Brush Shadow = new SolidColorBrush(Color.FromArgb(28, 16, 39, 29));
+
+    public static readonly DependencyProperty SceneProperty = VisualProperty(nameof(Scene), typeof(Slide), null);
+    public static readonly DependencyProperty SceneWidthProperty = VisualProperty(nameof(SceneWidth), typeof(double), 960d);
+    public static readonly DependencyProperty SceneHeightProperty = VisualProperty(nameof(SceneHeight), typeof(double), 540d);
+    public static readonly DependencyProperty ZoomProperty = VisualProperty(nameof(Zoom), typeof(double), 1d);
+    public static readonly DependencyProperty InsetProperty = VisualProperty(nameof(Inset), typeof(double), 0d);
+    public static readonly DependencyProperty ImagesProperty = VisualProperty(nameof(Images), typeof(RasterImageStore), null);
+    public static readonly DependencyProperty SelectionBrushProperty = VisualProperty(nameof(SelectionBrush), typeof(Brush), UiState.Brush("#348963"));
+    private static DependencyProperty VisualProperty(string name, Type type, object? value)
+        => DependencyProperty.Register(name, type, typeof(SlideArtwork), new FrameworkPropertyMetadata(value, FrameworkPropertyMetadataOptions.AffectsRender));
+
+    public Slide? Scene { get => (Slide?)GetValue(SceneProperty); set => SetValue(SceneProperty, value); }
+    public double SceneWidth { get => (double)GetValue(SceneWidthProperty)!; set => SetValue(SceneWidthProperty, value); }
+    public double SceneHeight { get => (double)GetValue(SceneHeightProperty)!; set => SetValue(SceneHeightProperty, value); }
+    public double Zoom { get => (double)GetValue(ZoomProperty)!; set => SetValue(ZoomProperty, value); }
+    public double Inset { get => (double)GetValue(InsetProperty)!; set => SetValue(InsetProperty, value); }
+    public RasterImageStore? Images { get => (RasterImageStore?)GetValue(ImagesProperty); set => SetValue(ImagesProperty, value); }
+    public Brush SelectionBrush { get => (Brush)GetValue(SelectionBrushProperty)!; set => SetValue(SelectionBrushProperty, value); }
+    internal Guid? SelectedObject { get; set; }
+    internal ImmutableHashSet<Guid> SelectedObjects { get; set; } = ImmutableHashSet<Guid>.Empty;
+    internal SlideTableRange? SelectedCells { get; set; }
+    internal SlideViewSettings? EditingView { get; set; }
+    internal SlideTranslation? PreviewTransform { get; set; }
+    internal event EventHandler<SlideAction>? ActionInvoked;
+    internal event EventHandler<SlideMedia>? MediaInvoked;
+    internal event EventHandler? AdvanceInvoked;
+
+    internal void ShowMotion(SlideMotion? motion)
+    {
+        if (_motion == motion) return;
+        _motion = motion;
+        if (motion is not null)
+        {
+            CancelActionPress();
+            Cursor = null;
+        }
+        InvalidateVisual();
+    }
+
+    internal void ShowObjects(SlideObjectFrame? objects)
+    {
+        if (_objects == objects) return;
+        _objects = objects;
+        InvalidateVisual();
+    }
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs args)
+    {
+        base.OnMouseLeftButtonDown(args);
+        if (args.Handled || (ActionInvoked is null && MediaInvoked is null && AdvanceInvoked is null) || _motion is not null ||
+            Scene is not { } slide || args.ClickCount > 1) return;
+        var point = args.GetPosition(this);
+        if (!Frame().Bounds.Contains(point) || !CaptureMouse()) return;
+        var target = ActionAt(point);
+        _pressedAction = (slide.Id, CanInvoke(target) ? target!.Id : null, point);
+        args.Handled = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs args)
+    {
+        base.OnMouseMove(args);
+        if ((ActionInvoked is null && MediaInvoked is null) || _motion is not null) return;
+        var point = args.GetPosition(this);
+        if (_pressedAction is { } press && (Math.Abs(press.Point.X - point.X) > 5 || Math.Abs(press.Point.Y - point.Y) > 5))
+            CancelActionPress();
+        Cursor = CanInvoke(ActionAt(point)) ? Cursors.Hand : null;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs args)
+    {
+        base.OnMouseLeftButtonUp(args);
+        if (_pressedAction is not { } press) return;
+        CancelActionPress();
+        var point = args.GetPosition(this);
+        if (!args.Handled && _motion is null && Scene?.Id == press.Slide && Frame().Bounds.Contains(point) &&
+            Math.Abs(press.Point.X - point.X) <= 5 && Math.Abs(press.Point.Y - point.Y) <= 5)
+        {
+            var item = ActionAt(point);
+            if (item is { ClickAction: { } action } && item.Id == press.Object)
+                ActionInvoked?.Invoke(this, action);
+            else if (item is { Media: { } media } && item.Id == press.Object)
+                MediaInvoked?.Invoke(this, media);
+            else if (!CanInvoke(item) && press.Object is null)
+                AdvanceInvoked?.Invoke(this, EventArgs.Empty);
+        }
+        args.Handled = true;
+    }
+
+    protected override void OnLostMouseCapture()
+    {
+        base.OnLostMouseCapture();
+        _pressedAction = null;
+    }
+
+    internal void CancelActionPress()
+    {
+        if (_pressedAction is null) return;
+        _pressedAction = null;
+        if (IsMouseCaptured) ReleaseMouseCapture();
+    }
+
+    private SlideObject? ActionAt(Point point)
+    {
+        if (Scene is not { } scene || Frame() is not { Scale: > 0 } frame || !frame.Bounds.Contains(point)) return null;
+        var local = frame.DocumentPoint(point);
+        if (_objects is { } objects && objects.SlideId == scene.Id)
+            return SlideActionHitTest.ObjectAt(scene, local.X, local.Y, 5 / frame.Scale,
+                id => objects.Opacities.GetValueOrDefault(id, 1) > 0);
+        return SlideActionHitTest.ObjectAt(scene, local.X, local.Y, 5 / frame.Scale);
+    }
+
+    private bool CanInvoke(SlideObject? item) => item?.ClickAction is not null && ActionInvoked is not null ||
+        item?.Media is not null && MediaInvoked is not null;
+
+    internal (Rect Bounds, double Scale) Frame()
+    {
+        double fit = Math.Min(Math.Max(0, ActualWidth - Inset * 2) / SceneWidth, Math.Max(0, ActualHeight - Inset * 2) / SceneHeight);
+        double scale = Math.Max(0, fit * Zoom);
+        double width = SceneWidth * scale, height = SceneHeight * scale;
+        return (new Rect((ActualWidth - width) / 2, (ActualHeight - height) / 2, width, height), scale);
+    }
+
+    protected override void OnRender(DrawingContext context)
+    {
+        if (Scene is not { } slide || Frame() is not { Scale: > 0 } frame)
+            return;
+        var area = frame.Bounds;
+        double scale = frame.Scale;
+        context.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
+        if (Inset > 0)
+            context.DrawRectangle(Shadow, null, new Rect(area.X + 1, area.Y + 4, area.Width, area.Height));
+        context.PushClip(new RectangleGeometry(area));
+        if (_motion is { } motion && motion.Incoming == slide.Id)
+            DrawMotion(context, slide, area, scale, motion);
+        else
+            DrawSlide(context, slide, area, scale);
+        context.Pop();
+        if (EditingView?.ShowRulers == true) DrawRulers(context, area, scale);
+        context.Pop();
+    }
+
+    private void DrawMotion(DrawingContext context, Slide slide, Rect area, double scale, SlideMotion motion)
+    {
+        double progress = motion.Progress;
+        switch (motion.Transition.Kind)
+        {
+            case SlideTransitionKind.Morph when motion.Morph is { } morph:
+                DrawMorph(context, area, scale, morph);
+                break;
+            case SlideTransitionKind.Push:
+                var movement = motion.Transition.Direction switch
+                {
+                    SlideTransitionDirection.Right => new Vector(area.Width, 0),
+                    SlideTransitionDirection.Up => new Vector(0, -area.Height),
+                    SlideTransitionDirection.Down => new Vector(0, area.Height),
+                    _ => new Vector(-area.Width, 0)
+                };
+                DrawSlide(context, motion.Outgoing, Shift(progress), scale, motion.OutgoingOpacity);
+                DrawSlide(context, slide, Shift(progress - 1), scale);
+
+                Rect Shift(double step) => new(area.X + movement.X * step, area.Y + movement.Y * step, area.Width, area.Height);
+                break;
+            case SlideTransitionKind.Wipe:
+                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity);
+                var reveal = motion.Transition.Direction switch
+                {
+                    SlideTransitionDirection.Right => new Rect(area.Left, area.Top, area.Width * progress, area.Height),
+                    SlideTransitionDirection.Up => new Rect(area.Left, area.Bottom - area.Height * progress, area.Width, area.Height * progress),
+                    SlideTransitionDirection.Down => new Rect(area.Left, area.Top, area.Width, area.Height * progress),
+                    _ => new Rect(area.Right - area.Width * progress, area.Top, area.Width * progress, area.Height)
+                };
+                context.PushClip(new RectangleGeometry(reveal));
+                DrawSlide(context, slide, area, scale);
+                context.Pop();
+                break;
+            case SlideTransitionKind.FadeThroughBlack:
+                if (progress < .5) DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity);
+                else DrawSlide(context, slide, area, scale);
+                byte alpha = (byte)Math.Round((1 - Math.Abs(progress * 2 - 1)) * 255);
+                context.DrawRectangle(new SolidColorBrush(Color.FromArgb(alpha, 0, 0, 0)), null, area);
+                break;
+            default:
+                DrawSlide(context, motion.Outgoing, area, scale, motion.OutgoingOpacity);
+                context.PushOpacity(progress);
+                DrawSlide(context, slide, area, scale);
+                context.Pop();
+                break;
+        }
+    }
+
+    private void DrawSlide(DrawingContext context, Slide slide, Rect area, double scale, ImmutableDictionary<Guid, double>? opacities = null)
+    {
+        if (opacities is null && _objects is { } frame && frame.SlideId == slide.Id) opacities = frame.Opacities;
+        context.DrawRectangle(ColorOf(slide.Background, DefaultPaper), null, area);
+        context.PushClip(new RectangleGeometry(area));
+        if (EditingView?.ShowGrid == true) DrawGrid(context, area, scale);
+        foreach (var item in slide.Objects)
+        {
+            double opacity = opacities?.GetValueOrDefault(item.Id, 1) ?? 1;
+            bool selected = SelectedObjects.Contains(item.Id);
+            DrawObject(context, item, area, scale, opacity, selected, selected ? PreviewTransform : null, null);
+        }
+        if (EditingView is { } view) DrawGuides(context, area, scale, view, PreviewTransform);
+        context.Pop();
+    }
+
+    private void DrawMorph(DrawingContext context, Rect area, double scale, SlideMorphFrame morph)
+    {
+        if (morph.BackgroundProgress < 1)
+        {
+            context.DrawRectangle(ColorOf(morph.PreviousBackground, DefaultPaper), null, area);
+            context.PushOpacity(morph.BackgroundProgress);
+        }
+        context.DrawRectangle(ColorOf(morph.Background, DefaultPaper), null, area);
+        if (morph.BackgroundProgress < 1) context.Pop();
+        foreach (var layer in morph.Layers)
+            DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction);
+    }
+
+    private void DrawObject(DrawingContext context, SlideObject item, Rect area, double scale, double opacity,
+        bool selected, SlideTranslation? preview, double? corner)
+    {
+        if (opacity <= 0) return;
+        if (opacity < 1) context.PushOpacity(opacity);
+        var bounds = new Rect(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
+            area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);
+        var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
+        if (item.Rotation != 0) context.PushTransform(new RotateTransform(item.Rotation, center.X, center.Y));
+        var brush = ColorOf(item.Fill, null);
+        var outline = item.Stroke is { } stroke ? new Pen(ColorOf(stroke, DefaultInk)!, Math.Max(.65, scale)) : null;
+        if (corner is { } radius)
+        {
+            if (brush is not null || outline is not null)
+                context.DrawRoundedRectangle(brush, outline, bounds, bounds.Width * radius / 2, bounds.Height * radius / 2);
+        }
+        else switch (item.Kind)
+        {
+            case SlideObjectKind.Table:
+                DrawTable(context, item.Table!, bounds, scale, selected && item.Id == SelectedObject ? SelectedCells : null);
+                break;
+            case SlideObjectKind.Chart:
+                DrawChart(context, item, bounds);
+                break;
+            case SlideObjectKind.Image:
+                DrawImage(context, item, bounds);
+                break;
+            case SlideObjectKind.Media:
+                DrawMedia(context, item, bounds, scale);
+                break;
+            case SlideObjectKind.Line:
+                context.DrawLine(outline ?? new Pen(ColorOf(item.Color, DefaultInk)!, Math.Max(.65, scale)),
+                    new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+                break;
+            case SlideObjectKind.Ellipse: context.DrawEllipse(brush, outline, center, bounds.Width / 2, bounds.Height / 2); break;
+            default: if (brush is not null || outline is not null) context.DrawRectangle(brush, outline, bounds); break;
+        }
+        if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
+            (item.Text.Length > 0 || item.RichText is not null) && bounds.Width > 1 && bounds.Height > 1)
+            Text(context, item, bounds, scale);
+        if (selected) context.DrawRectangle(null, new Pen(SelectionBrush, 1.5), bounds);
+        if (item.Rotation != 0) context.Pop();
+        if (opacity < 1) context.Pop();
+    }
+
+    private void DrawChart(DrawingContext context, SlideObject item, Rect bounds)
+    {
+        double width = Math.Max(180, item.Bounds.Width), height = Math.Max(180, item.Bounds.Height);
+        context.DrawRectangle(DefaultPaper, null, bounds);
+        context.PushTransform(new TranslateTransform(bounds.X, bounds.Y));
+        context.PushTransform(new ScaleTransform(bounds.Width / width, bounds.Height / height));
+        item.Chart!.Draw(new JaliumChartDrawing(context, ChartPaint), width, height);
+        context.Pop();
+        context.Pop();
+    }
+
+    private Brush ChartPaint(WorksheetChartPaint paint) => ColorOf(paint switch
+    {
+        WorksheetChartPaint.Ink => "#182B25", WorksheetChartPaint.Muted => "#586862", WorksheetChartPaint.Rule => "#DCE5DE",
+        WorksheetChartPaint.SeriesOne => "#267C68", WorksheetChartPaint.SeriesTwo => "#5266B9",
+        WorksheetChartPaint.SeriesThree => "#BA6A38", WorksheetChartPaint.SeriesFour => "#885B9E",
+        WorksheetChartPaint.SeriesFive => "#328295", _ => "#916D36"
+    }, DefaultInk)!;
+
+    private void DrawTable(DrawingContext context, SlideTable table, Rect bounds, double scale, SlideTableRange? selection)
+    {
+        var cells = table.Layout(new(bounds.X / scale, bounds.Y / scale, bounds.Width / scale, bounds.Height / scale)).ToArray();
+        foreach (var cell in cells)
+            if (ColorOf(cell.Cell.Fill, null) is { } brush)
+                context.DrawRectangle(brush, null, ToScreen(cell.Bounds));
+        foreach (var cell in cells)
+        {
+            var rect = ToScreen(cell.Bounds);
+            if (cell.Cell.Borders is { } borders)
+            {
+                Edge(borders.Left, rect.Left, rect.Top, rect.Left, rect.Bottom);
+                Edge(borders.Right, rect.Right, rect.Top, rect.Right, rect.Bottom);
+                Edge(borders.Top, rect.Left, rect.Top, rect.Right, rect.Top);
+                Edge(borders.Bottom, rect.Left, rect.Bottom, rect.Right, rect.Bottom);
+            }
+            if (selection is { } selected && cell.Range.Intersects(selected))
+                context.DrawRectangle(null, new Pen(SelectionBrush, 2), rect);
+            if (cell.Cell.Text.Length == 0 || cell.Cell.PointSize * scale < 2)
+                continue;
+            var textBounds = ToScreen(cell.TextBounds);
+            if (textBounds.Width < 1 || textBounds.Height < 1)
+                continue;
+            context.PushClip(new RectangleGeometry(rect));
+            if (cell.TextRotation != 0)
+                context.PushTransform(new RotateTransform(cell.TextRotation, rect.Left + rect.Width / 2, rect.Top + rect.Height / 2));
+            DrawTextBlock(context, cell.Cell.Text, textBounds, Math.Max(1, cell.Cell.PointSize * scale),
+                ColorOf(cell.Cell.Color, DefaultInk)!, cell.Cell.Font ?? "Segoe UI", cell.Cell.Bold, cell.Cell.Italic,
+                cell.Cell.Alignment, cell.Cell.Anchor);
+            if (cell.TextRotation != 0)
+                context.Pop();
+            context.Pop();
+        }
+
+        Rect ToScreen(LogicalBounds box) => new(box.X * scale, box.Y * scale, box.Width * scale, box.Height * scale);
+        void Edge(SlideTableBorder? edge, double x1, double y1, double x2, double y2)
+        {
+            if (edge is not null)
+                context.DrawLine(new Pen(ColorOf(edge.Color, DefaultInk)!, Math.Max(.35, edge.Width * scale)), new Point(x1, y1), new Point(x2, y2));
+        }
+    }
+
+    private void DrawMedia(DrawingContext context, SlideObject item, Rect bounds, double scale)
+    {
+        if (item.AssetId is { } id && Images?.Get(id) is not null)
+        {
+            DrawImage(context, item, bounds);
+            return;
+        }
+        var media = item.Media!;
+        context.DrawRectangle(ColorOf("#EDF4F0", DefaultPaper), new Pen(ColorOf("#C5DACF", DefaultInk)!, .8), bounds);
+        if (bounds.Width < 30 || bounds.Height < 14) return;
+        string label = media.Kind == SlideMediaKind.Audio ? "音频" : "视频";
+        context.PushClip(new RectangleGeometry(bounds));
+        Text(context, item with { Kind = SlideObjectKind.Text, Text = $"{label} · {media.Name}",
+            PointSize = Math.Clamp(item.Bounds.Height * .2, 9, 21), Bold = true, Color = "#214738", TextBox = null }, bounds, scale);
+        context.Pop();
+    }
+
+    private void DrawImage(DrawingContext context, SlideObject item, Rect bounds)
+    {
+        if (DrawVector(context, item, bounds)) return;
+        if (item.AssetId is not { } id || Images?.Get(id) is not { } image)
+        {
+            var outline = new Pen(DefaultInk, 0.7);
+            context.DrawRectangle(null, outline, bounds);
+            context.DrawLine(outline, new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
+            return;
+        }
+        if (item.Crop is not { } crop)
+        {
+            context.DrawImage(image, bounds);
+            return;
+        }
+        double width = bounds.Width / (1 - crop.Left - crop.Right);
+        double height = bounds.Height / (1 - crop.Top - crop.Bottom);
+        context.PushClip(new RectangleGeometry(bounds));
+        context.DrawImage(image, new Rect(bounds.X - width * crop.Left, bounds.Y - height * crop.Top, width, height));
+        context.Pop();
+    }
+
+    private void Text(DrawingContext context, SlideObject item, Rect bounds, double scale)
+    {
+        var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
+        if (item.RichText is { } rich)
+        {
+            DrawRichText(context, item, box, rich, bounds, scale);
+            return;
+        }
+        if (box.Columns > 1)
+        {
+            DrawRichText(context, item, box, SlideRichText.FromPlainText(item.Text), bounds, scale);
+            return;
+        }
+        var content = box.ContentBounds(item.Bounds);
+        DrawTextBlock(context, item.Text, new Rect(bounds.Left + box.LeftInset * scale, bounds.Top + box.TopInset * scale,
+                content.Width * scale, content.Height * scale),
+            Math.Max(.01, item.PointSize * box.FontScale * scale), ColorOf(item.Color, DefaultInk)!,
+            box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, false, item.Alignment, SlideCellAnchor.Top, box, scale);
+    }
+
+    private static void DrawTextBlock(DrawingContext context, string value, Rect rect, double pointSize, Brush brush,
+        string font, bool bold, bool italic, ParagraphAlignment alignment, SlideCellAnchor anchor,
+        SlideTextBox? box = null, double scale = 1)
+    {
+        bool grows = box?.Fit == SlideTextFit.GrowShape, wrap = box?.Wrap ?? true;
+        if ((!grows || wrap) && rect.Width <= 0 || !grows && rect.Height <= 0)
+            return;
+        var latin = Face(font);
+        string eastAsianFamily = box?.EastAsianFont ?? SlideTextBox.DefaultEastAsianFont;
+        bool separateFamilies = box is not null && !font.Equals(eastAsianFamily, StringComparison.OrdinalIgnoreCase);
+        var eastAsian = separateFamilies ? Face(eastAsianFamily) : latin;
+        var latinSample = FormatRun("Ag", latin);
+        var boxMetrics = box?.LineMetrics(pointSize, latinSample.Baseline, latinSample.LineHeight);
+        double advance = boxMetrics is { } lineMetrics ? box!.LineAdvance(lineMetrics.Height / scale) * scale : 0;
+        var lines = new List<(StageTextLine Line, bool EndsParagraph)>();
+        double height = 0;
+        foreach (string paragraph in value.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (!grows && height >= rect.Height)
+                break;
+            if (!wrap)
+            {
+                lines.Add((Format(paragraph), true));
+                height += advance;
+                continue;
+            }
+            var graphemes = StringInfo.ParseCombiningCharacters(paragraph);
+            int start = 0;
+            do
+            {
+                int end = start;
+                var line = Format("");
+                if (start < graphemes.Length)
+                {
+                    // A bounded probe avoids measuring the rest of a long cell on each rendered line.
+                    int maximum = Math.Min(graphemes.Length, start + Math.Max(16, (int)Math.Ceiling(rect.Width / pointSize) * 10));
+                    int low = start + 1, high = maximum;
+                    while (low <= high)
+                    {
+                        int middle = (low + high) / 2;
+                        if (Format(paragraph[Offset(start)..Offset(middle)]).Width <= rect.Width)
+                        {
+                            end = middle;
+                            low = middle + 1;
+                        }
+                        else high = middle - 1;
+                    }
+                    if (end == start)
+                        end++;
+                    int next = end;
+                    if (end < graphemes.Length && !char.IsWhiteSpace(paragraph[Offset(end)]))
+                    {
+                        for (int gap = end - 1; gap > start; gap--)
+                            if (char.IsWhiteSpace(paragraph[Offset(gap)]))
+                            {
+                                end = gap;
+                                next = gap + 1;
+                                break;
+                            }
+                    }
+                    line = Format(paragraph[Offset(start)..Offset(end)].TrimEnd());
+                    start = next;
+                    while (start < graphemes.Length && char.IsWhiteSpace(paragraph[Offset(start)])) start++;
+                }
+                lines.Add((line, start == graphemes.Length));
+                height += box is null ? Math.Max(pointSize * 1.2, line.Height) : advance;
+            } while (start < graphemes.Length && (grows || height < rect.Height));
+
+            int Offset(int index) => index == graphemes.Length ? paragraph.Length : graphemes[index];
+        }
+        if (lines.Count == 0)
+            return;
+        double textHeight = boxMetrics is { } metrics ? height - advance + metrics.Height : height;
+        if (grows)
+            rect = new Rect(rect.X, rect.Y, wrap ? rect.Width : Math.Max(rect.Width, lines.Max(item => item.Line.Width)),
+                Math.Max(rect.Height, textHeight));
+        double free = Math.Max(0, rect.Height - textHeight);
+        double top = rect.Top + (box?.Offset(rect.Height, textHeight) ??
+            (anchor == SlideCellAnchor.Center ? free / 2 : anchor == SlideCellAnchor.Bottom ? free : 0));
+        context.PushClip(new RectangleGeometry(rect));
+        foreach (var (line, endsParagraph) in lines)
+        {
+            double remaining = Math.Max(0, rect.Width - line.Width);
+            double left = rect.Left + (alignment == ParagraphAlignment.Center ? remaining / 2 : alignment == ParagraphAlignment.Right ? remaining : 0);
+            if (alignment == ParagraphAlignment.Justify && !endsParagraph && remaining > 0)
+            {
+                var words = Regex.Split(line.Text, @"\s+");
+                if (words.Length > 1)
+                {
+                    var parts = words.Select(Format).ToArray();
+                    double gap = Math.Max(0, (rect.Width - parts.Sum(word => word.Width)) / (parts.Length - 1));
+                    foreach (var word in parts)
+                    {
+                        Draw(word, left);
+                        left += word.Width + gap;
+                    }
+                }
+                else Draw(line, left);
+            }
+            else Draw(line, left);
+            top += box is null ? Math.Max(pointSize * 1.2, line.Height) : advance;
+        }
+        context.Pop();
+
+        Typeface Face(string family) => new(new FontFamily(family), italic ? FontStyles.Italic : FontStyles.Normal,
+            bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
+
+        FormattedText FormatRun(string text, Typeface family) => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            family, pointSize, brush, 1)
+        {
+            MaxLineCount = 1
+        };
+
+        StageTextLine Format(string text)
+        {
+            if (!separateFamilies || text.Length == 0)
+                return new StageTextLine(text, [FormatRun(text, latin)]);
+
+            // Jalium measures a FormattedText item using its base font. Keep each font run
+            // separate so wrapping and raster output measure the same face that they draw.
+            List<FormattedText>? runs = null;
+            bool usesEastAsian = Rune.TryGetRuneAt(text, 0, out var first) && SlideTextBox.UsesEastAsianFont(first.Value);
+            int start = 0;
+            var elements = StringInfo.GetTextElementEnumerator(text);
+            while (elements.MoveNext())
+            {
+                int at = elements.ElementIndex;
+                bool next = Rune.TryGetRuneAt(text, at, out var rune) && SlideTextBox.UsesEastAsianFont(rune.Value);
+                if (next == usesEastAsian) continue;
+                (runs ??= []).Add(FormatRun(text[start..at], usesEastAsian ? eastAsian : latin));
+                start = at;
+                usesEastAsian = next;
+            }
+            var last = FormatRun(text[start..], usesEastAsian ? eastAsian : latin);
+            if (runs is null) return new StageTextLine(text, [last]);
+            runs.Add(last);
+            return new StageTextLine(text, runs);
+        }
+
+        void Draw(StageTextLine line, double left)
+        {
+            double baseline = top + (boxMetrics?.Ascent ?? line.Ascent);
+            foreach (var run in line.Runs)
+            {
+                context.DrawText(run, new Point(left, baseline - run.Baseline));
+                left += run.WidthIncludingTrailingWhitespace;
+            }
+        }
+    }
+
+    private readonly struct StageTextLine
+    {
+        internal StageTextLine(string text, IReadOnlyList<FormattedText> runs)
+        {
+            Text = text;
+            Runs = runs;
+            Width = 0;
+            Ascent = 0;
+            double descent = 0;
+            for (int index = 0; index < runs.Count; index++)
+            {
+                var run = runs[index];
+                Width += index == runs.Count - 1 ? run.Width : run.WidthIncludingTrailingWhitespace;
+                Ascent = Math.Max(Ascent, run.Baseline);
+                descent = Math.Max(descent, run.Height - run.Baseline);
+            }
+            Height = Ascent + descent;
+        }
+
+        internal string Text { get; }
+        internal IReadOnlyList<FormattedText> Runs { get; }
+        internal double Width { get; }
+        internal double Ascent { get; }
+        internal double Height { get; }
+    }
+
+    private Brush? ColorOf(string? value, Brush? fallback)
+    {
+        if (value is null)
+            return fallback;
+        if (_colors.TryGetValue(value, out var brush))
+            return brush;
+        brush = UiState.Brush(value);
+        if (_colors.Count < 256) _colors[value] = brush;
+        return brush;
+    }
+}
+
+internal static class SlideFrameExtensions
+{
+    internal static Point DocumentPoint(this (Rect Bounds, double Scale) frame, Point point) =>
+        new((point.X - frame.Bounds.X) / Math.Max(frame.Scale, .0001), (point.Y - frame.Bounds.Y) / Math.Max(frame.Scale, .0001));
+}

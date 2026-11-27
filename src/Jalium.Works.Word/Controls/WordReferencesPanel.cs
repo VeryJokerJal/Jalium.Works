@@ -1,0 +1,205 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Word;
+
+public enum WordReferenceActionKind { AddCaption, Locate, InsertReference, MoveCaption, DeleteCaption, UpdateFields }
+
+public sealed record WordReferenceAction(WordReferenceActionKind Kind, Guid? ObjectId = null, Guid? CaptionId = null,
+    Guid? ParagraphId = null, int Start = 0, int Length = 0, string? Text = null,
+    WordCrossReferenceKind ReferenceKind = WordCrossReferenceKind.FullCaption);
+
+/// <summary>A lookless command and navigation pane for native Word captions and cross-references.</summary>
+public sealed class WordReferencesPanel : Control
+{
+    private readonly ReferenceModel _model;
+
+    static WordReferencesPanel() =>
+        DefaultStyleKeyProperty.OverrideMetadata(typeof(WordReferencesPanel), new FrameworkPropertyMetadata(typeof(WordReferencesPanel)));
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReferenceModel))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReferenceRow))]
+    public WordReferencesPanel() => _model = new(this);
+
+    public static readonly DependencyProperty DocumentProperty = DependencyProperty.Register(nameof(Document), typeof(TextDocument),
+        typeof(WordReferencesPanel), new PropertyMetadata(null, (owner, _) => ((WordReferencesPanel)owner)._model.Refresh()));
+    public static readonly DependencyProperty CanModifyProperty = DependencyProperty.Register(nameof(CanModify), typeof(bool),
+        typeof(WordReferencesPanel), new PropertyMetadata(false, (owner, _) => ((WordReferencesPanel)owner)._model.Requery()));
+
+    public TextDocument? Document { get => (TextDocument?)GetValue(DocumentProperty); set => SetValue(DocumentProperty, value); }
+    public bool CanModify { get => (bool)GetValue(CanModifyProperty)!; set => SetValue(CanModifyProperty, value); }
+    public event EventHandler<WordReferenceAction>? ActionRequested;
+    public event EventHandler? Dismissed;
+
+    public override void OnApplyTemplate()
+    {
+        base.OnApplyTemplate();
+        if (GetTemplateChild("PART_ReferencesSurface") is FrameworkElement surface) surface.DataContext = _model;
+    }
+
+    internal string Status { set => _model.Status = value; }
+    internal void FocusCaption(Guid paragraphId)
+    {
+        _model.EndDraft();
+        _model.Selected = _model.Rows.FirstOrDefault(row => row.Caption?.ParagraphId == paragraphId) ?? _model.Selected;
+    }
+    internal void Reset() => _model.Reset();
+
+    private sealed record ReferenceRow(string Badge, string Title, string Detail, WordCaptionInfo? Caption = null, WordReferenceIssue? Issue = null)
+    {
+        public Guid Id => Caption?.Id ?? Issue!.FieldId;
+    }
+
+    private sealed class ReferenceModel : Bindable
+    {
+        private readonly WordReferencesPanel _owner;
+        private WordCaptionObject[] _objects = [];
+        private ReferenceRow? _selected;
+        private bool _draftOpen, _issues, _refreshing;
+        private int _objectIndex = -1, _kind = 1, _issueCount;
+        private string _draft = "", _status = "";
+
+        internal ReferenceModel(WordReferencesPanel owner)
+        {
+            _owner = owner;
+            Close = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
+            Switch = new(value =>
+            {
+                if (value is not string tab || (tab == "Issues") == _issues) return;
+                _issues = tab == "Issues";
+                EndDraft();
+                Refresh();
+            });
+            New = new(() =>
+            {
+                _draftOpen = true;
+                ObjectIndex = _objects.Length > 0 ? 0 : -1;
+                Draft = "";
+                Status = "";
+                Requery();
+            }, () => CanModify && !_issues && _objects.Length > 0);
+            CancelDraft = new(EndDraft);
+            Add = new(() => Request(new(WordReferenceActionKind.AddCaption, ObjectId: _objects[ObjectIndex].Id, Text: Draft)),
+                () => CanModify && _draftOpen && ObjectIndex >= 0 && ObjectIndex < _objects.Length);
+            Insert = new(() => Request(new(WordReferenceActionKind.InsertReference, CaptionId: Selected!.Id, ReferenceKind: (WordCrossReferenceKind)Kind)),
+                () => CanModify && !_draftOpen && Selected?.Caption is not null && Kind is >= 0 and <= 2);
+            Move = new(() => Request(new(WordReferenceActionKind.MoveCaption, CaptionId: Selected!.Id)),
+                () => CanModify && !_draftOpen && Selected?.Caption?.ObjectId is not null);
+            Delete = new(() => Request(new(WordReferenceActionKind.DeleteCaption, CaptionId: Selected!.Id)),
+                () => CanModify && !_draftOpen && Selected?.Caption is not null);
+            Locate = new(() =>
+            {
+                if (Selected?.Issue is { } issue)
+                    Request(new(WordReferenceActionKind.Locate, ParagraphId: issue.ParagraphId, Start: issue.Start, Length: issue.Length));
+                else if (Selected?.Caption is { } caption)
+                    Request(new(WordReferenceActionKind.Locate, ParagraphId: caption.ParagraphId, Length: caption.Text.Length));
+            }, () => Selected is not null);
+            Update = new(() => Request(new(WordReferenceActionKind.UpdateFields)), () => CanModify);
+        }
+
+        public WorksCommand Close { get; }
+        public WorksCommand Switch { get; }
+        public WorksCommand New { get; }
+        public WorksCommand CancelDraft { get; }
+        public WorksCommand Add { get; }
+        public WorksCommand Insert { get; }
+        public WorksCommand Move { get; }
+        public WorksCommand Delete { get; }
+        public WorksCommand Locate { get; }
+        public WorksCommand Update { get; }
+        public ObservableCollection<ReferenceRow> Rows { get; } = [];
+        public IReadOnlyList<string> ObjectNames { get; private set; } = [];
+        public IReadOnlyList<string> Kinds { get; } = ["标签和编号", "完整题注", "页码"];
+        public bool CanModify => _owner.CanModify;
+        public bool CaptionsActive => !_issues;
+        public bool IssuesActive => _issues;
+        public string IssueTab => _issueCount == 0 ? "引用问题" : $"引用问题 ({_issueCount})";
+        public string EmptyText => _issues ? "当前没有发现缺失的引用目标。" : "此文档还没有图片或表格题注。";
+        public Visibility EmptyVisibility => UiState.Visible(Rows.Count == 0);
+        public Visibility DraftVisibility => UiState.Visible(_draftOpen);
+        public Visibility SelectedCaptionVisibility => UiState.Visible(!_draftOpen && Selected?.Caption is not null);
+        public Visibility SelectedIssueVisibility => UiState.Visible(Selected?.Issue is not null);
+        public Visibility StatusVisibility => UiState.Visible(Status.Length > 0);
+        public int ObjectIndex { get => _objectIndex; set { if (Set(ref _objectIndex, value)) Add.Requery(); } }
+        public int Kind { get => _kind; set { if (Set(ref _kind, value)) Insert.Requery(); } }
+        public string Draft { get => _draft; set => Set(ref _draft, value); }
+        public string Status
+        {
+            get => _status;
+            set { if (Set(ref _status, value)) Notify(nameof(StatusVisibility)); }
+        }
+
+        public ReferenceRow? Selected
+        {
+            get => _selected;
+            set
+            {
+                if (_refreshing || !Set(ref _selected, value)) return;
+                Status = "";
+                Requery();
+            }
+        }
+
+        internal void Refresh()
+        {
+            Guid? selectedId = Selected?.Id;
+            Guid? selectedObject = ObjectIndex >= 0 && ObjectIndex < _objects.Length ? _objects[ObjectIndex].Id : null;
+            _refreshing = true;
+            try
+            {
+                Rows.Clear();
+                var document = _owner.Document;
+                var captions = document is null ? [] : WordSdk.Captions(document);
+                var issues = document is null ? [] : WordSdk.ReferenceIssues(document);
+                _issueCount = issues.Length;
+                var occupied = captions.Select(caption => caption.ObjectId).OfType<Guid>().ToHashSet();
+                _objects = document is null ? [] : [.. WordSdk.CaptionObjects(document).Where(item => !occupied.Contains(item.Id))];
+                ObjectNames = [.. _objects.Select(item => item.Name)];
+                if (_issues)
+                {
+                    foreach (var issue in issues) Rows.Add(new("!", issue.Message, $"目标 {issue.Target}", Issue: issue));
+                }
+                else
+                {
+                    foreach (var caption in captions)
+                    {
+                        string badge = caption.Sequence.Equals("Figure", StringComparison.OrdinalIgnoreCase) ? "图" :
+                            caption.Sequence.Equals("Table", StringComparison.OrdinalIgnoreCase) ? "表" : "域";
+                        Rows.Add(new(badge, caption.LabelAndNumber, caption.Text[caption.LabelAndNumber.Length..].TrimStart(), Caption: caption));
+                    }
+                }
+                _selected = Rows.FirstOrDefault(row => row.Id == selectedId) ?? Rows.FirstOrDefault();
+                ObjectIndex = selectedObject is { } id ? Array.FindIndex(_objects, item => item.Id == id) : _objects.Length == 0 ? -1 : 0;
+            }
+            finally { _refreshing = false; }
+            Notify(nameof(ObjectNames)); Notify(nameof(Selected)); Notify(nameof(EmptyVisibility)); Notify(nameof(EmptyText));
+            Notify(nameof(CaptionsActive)); Notify(nameof(IssuesActive)); Notify(nameof(IssueTab));
+            Requery();
+        }
+
+        internal void Reset()
+        {
+            _issues = false;
+            EndDraft();
+            Refresh();
+        }
+
+        internal void EndDraft()
+        {
+            _draftOpen = false;
+            Status = "";
+            Requery();
+        }
+
+        internal void Requery()
+        {
+            New.Requery(); Add.Requery(); Insert.Requery(); Move.Requery(); Delete.Requery(); Locate.Requery(); Update.Requery();
+            Notify(nameof(CanModify)); Notify(nameof(DraftVisibility)); Notify(nameof(SelectedCaptionVisibility)); Notify(nameof(SelectedIssueVisibility));
+        }
+
+        private void Request(WordReferenceAction action) => _owner.ActionRequested?.Invoke(_owner, action);
+    }
+}

@@ -1,0 +1,198 @@
+using System.Collections.Immutable;
+using Jalium.UI;
+using Jalium.UI.Input;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Word;
+
+public partial class WordEditor
+{
+    private readonly LatestUiRequest _revisionLocation = new();
+    private WordRevisionsPanel? _revisions;
+    private (DocumentSnapshot Snapshot, Guid Paragraph, int Start, int Length)? _moveSelection;
+    private RevisionInput? _revisionInput;
+    private sealed record RevisionInput(TextDocument Document, Guid Paragraph, int Start, int Length);
+
+    public static readonly DependencyProperty RevisionVisibilityProperty = DependencyProperty.Register(nameof(RevisionVisibility), typeof(Visibility),
+        typeof(WordEditor), new PropertyMetadata(Visibility.Collapsed));
+    public Visibility RevisionVisibility { get => (Visibility)GetValue(RevisionVisibilityProperty)!; private set => SetValue(RevisionVisibilityProperty, value); }
+
+    private void BindRevisions()
+    {
+        UnbindRevisions();
+        _revisions = GetTemplateChild("PART_Revisions") as WordRevisionsPanel;
+        if (_revisions is null) { CloseRevisions(); return; }
+        _revisions.Dismissed += RevisionsDismissed;
+        _revisions.ActionRequested += RevisionAction;
+    }
+
+    private void UnbindRevisions()
+    {
+        _revisionLocation.Cancel();
+        ClearMove();
+        if (_revisions is null) return;
+        _revisions.Dismissed -= RevisionsDismissed;
+        _revisions.ActionRequested -= RevisionAction;
+        _revisions = null;
+    }
+
+    private void ToggleRevisions()
+    {
+        if (RevisionVisibility == Visibility.Visible) { CloseRevisions(); return; }
+        if (_revisions is null || Session?.Snapshot.Document is not TextDocument document) return;
+        CloseProofing();
+        _tools.Figures.Close();
+        CloseComments();
+        CloseDecorations();
+        CloseNotes();
+        CloseReferences();
+        RevisionVisibility = Visibility.Visible;
+        RefreshRevisions(document);
+    }
+
+    private void CloseRevisions()
+    {
+        _revisionLocation.Cancel();
+        ClearMove();
+        RevisionVisibility = Visibility.Collapsed;
+        if (_revisions is not { } panel) return;
+        panel.Document = null;
+        panel.Status = "";
+        panel.CanModify = false;
+    }
+
+    private void RefreshRevisions(TextDocument document)
+    {
+        if (_moveSelection is { } source && source.Snapshot.Document != document) ClearMove();
+        if (RevisionVisibility != Visibility.Visible || _revisions is not { } panel) return;
+        panel.Document = document;
+        panel.CanModify = CanEdit;
+    }
+
+    private void RevisionsDismissed(object? sender, EventArgs args) => CloseRevisions();
+
+    private void RevisionAction(object? sender, WordRevisionAction action)
+    {
+        if (_revisions is not { } panel || Session is not { } session || session.Snapshot is not { Document: TextDocument document } snapshot) return;
+        panel.Status = "";
+        if (action.Kind == WordRevisionActionKind.Locate)
+        {
+            var item = document.Revisions.FirstOrDefault(item => action.Ids.Contains(item.Id));
+            if (item is null) return;
+            _revisionLocation.Cancel();
+            if (IsPageViewOpen || !NavigateTo(item.ParagraphId, item.Start, item.Length)) _ = LocateRevisionPageAsync(snapshot, item.Id);
+            return;
+        }
+        if (!panel.CanModify) return;
+        try
+        {
+            DocumentEdit? edit = action.Kind switch
+            {
+                WordRevisionActionKind.ToggleTracking => new SetTextRevisionTracking(!document.TrackTextRevisions),
+                WordRevisionActionKind.Accept or WordRevisionActionKind.Reject => new ReviewTextRevisions(action.Ids, action.Kind == WordRevisionActionKind.Accept),
+                WordRevisionActionKind.Move => PrepareMove(snapshot, document, panel, action.Author),
+                _ => null
+            };
+            if (edit is null) return;
+            if (!session.Execute(new EditCommand(Guid.NewGuid(), document.Id, snapshot.Revision, action.Author, edit, "Desktop")).Changed) return;
+            if (action.Kind == WordRevisionActionKind.Move) { ClearMove(); panel.Status = "已记录移动。"; }
+        }
+        catch (Exception error) { panel.Status = error.Message; }
+    }
+
+    private DocumentEdit? PrepareMove(DocumentSnapshot snapshot, TextDocument document, WordRevisionsPanel panel, string author)
+    {
+        var range = ReadNavigationRange(document);
+        if (_moveSelection is not { } source)
+        {
+            if (range is not { Length: > 0 } selected) { panel.Status = "请先选中同一正文段落中的文字。"; return null; }
+            _moveSelection = (snapshot, selected.ParagraphId, selected.Start, selected.Length);
+            panel.MovePending = true;
+            panel.Status = "将光标放在目标位置，再选择“移到当前插入点”。";
+            return null;
+        }
+        if (source.Snapshot.Revision != snapshot.Revision) { ClearMove(); panel.Status = "文档发生变化，请重新选择移动范围。"; return null; }
+        if (range is not { Length: 0 } destination) { panel.Status = "请将光标放在目标插入点。"; return null; }
+        return new MoveTextWithRevision(source.Paragraph, source.Start, source.Length, destination.ParagraphId, destination.Start,
+            author, DateTimeOffset.UtcNow, Guid.NewGuid());
+    }
+
+    private void ClearMove()
+    {
+        _moveSelection = null;
+        if (_revisions is { } panel) panel.MovePending = false;
+    }
+
+    private async Task LocateRevisionPageAsync(DocumentSnapshot snapshot, Guid id)
+    {
+        using var request = _revisionLocation.Begin();
+        if (request is null) return;
+        try
+        {
+            var location = await WordSdk.LocateRevisionAsync(snapshot, id, request.Token).ConfigureAwait(false);
+            await UiState.PublishAsync(Dispatcher, request, () =>
+            {
+                if (_revisions is not { } panel || Session?.Snapshot != snapshot) return;
+                if (location is null) { panel.Status = "无法在当前版式定位修订。"; return; }
+                if (!IsPageViewOpen) OpenPageView();
+                _pageView?.NavigateOutlinePage(location.PageNumber);
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
+        catch (Exception error)
+        {
+            await UiState.PublishAsync(Dispatcher, request, () => { if (_revisions is { } panel) panel.Status = error.Message; }).ConfigureAwait(false);
+        }
+    }
+
+    private string CurrentRevisionAuthor => _revisions?.Author ?? "本机用户";
+
+    private void RememberRevisionDelete(KeyEventArgs args)
+    {
+        _revisionInput = null;
+        if (args.Key is Key.Back or Key.Delete && Keyboard.Modifiers == ModifierKeys.None)
+            RememberRevisionInput(args.Key);
+    }
+
+    private void RememberRevisionInput(Key? delete = null)
+    {
+        _revisionInput = null;
+        if (!CanEdit || Session?.Snapshot.Document is not TextDocument document ||
+            !document.TrackTextRevisions && document.EditingProtection is not { IsActive: true, Mode: TextEditingMode.ReadOnly } ||
+            ReadNavigationRange(document) is not { } range) return;
+        int start = range.Start, end = start + range.Length;
+        if (delete is Key.Back && start == end && start > 0)
+        {
+            start--;
+            if (!TextNavigation.Boundary(range.Text, start)) start--;
+        }
+        else if (delete is Key.Delete && start == end && end < range.Text.Length)
+        {
+            end++;
+            if (!TextNavigation.Boundary(range.Text, end)) end++;
+        }
+        _revisionInput = new(document, range.ParagraphId, start, end - start);
+    }
+
+    private DocumentEdit? ExactRevisionInput(TextDocument document, ImmutableArray<TextParagraph> projected, RevisionInput? hint, DateTimeOffset now)
+    {
+        if (hint is null || !ReferenceEquals(hint.Document, document) || projected.Length != document.Paragraphs.Length) return null;
+        TextParagraph? original = null, replacement = null;
+        for (int i = 0; i < projected.Length; i++)
+        {
+            if (projected[i].Id == hint.Paragraph && document.Paragraphs[i].Id == hint.Paragraph)
+                (original, replacement) = (document.Paragraphs[i], projected[i]);
+            else if (projected[i] != document.Paragraphs[i]) return null;
+        }
+        if (original is null || replacement is null || original.Runs.Any(run => run.Picture is not null) || replacement.Runs.Any(run => run.Picture is not null))
+            return null;
+        string before = original.Text, after = replacement.Text;
+        int addedLength = after.Length - before.Length + hint.Length;
+        if (before == after || addedLength < 0 || !TextComments.ValidRange(after, hint.Start, addedLength) ||
+            !before.AsSpan(0, hint.Start).SequenceEqual(after.AsSpan(0, hint.Start)) ||
+            !before.AsSpan(hint.Start + hint.Length).SequenceEqual(after.AsSpan(hint.Start + addedLength))) return null;
+        return new ReviseText(original.Id, hint.Start, hint.Length, TextRevisions.Slice(replacement.Runs, hint.Start, addedLength),
+            CurrentRevisionAuthor, now, Guid.NewGuid()) { RespectTracking = true };
+    }
+}

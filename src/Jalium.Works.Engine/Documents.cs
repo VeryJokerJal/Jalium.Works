@@ -1,0 +1,443 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Jalium.Works.Engine;
+
+public enum DocumentKind { Text, Workbook, Presentation, Pdf }
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "$document")]
+[JsonDerivedType(typeof(TextDocument), "text")]
+[JsonDerivedType(typeof(WorkbookDocument), "workbook")]
+[JsonDerivedType(typeof(PresentationDocument), "presentation")]
+public abstract record OfficeDocument(Guid Id)
+{
+    [JsonIgnore]
+    public abstract DocumentKind Kind { get; }
+}
+
+public enum ParagraphRole { Body, Title, Heading, Subheading, Caption }
+public enum ParagraphAlignment { Left, Center, Right, Justify }
+public enum TextPunctuationCompression { None, Punctuation, PunctuationAndKana }
+
+public sealed record TextTypography(bool? UseKinsoku = null, bool? SpaceLatin = null, bool? SpaceDigits = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SnapToGrid { get; init; }
+}
+
+public sealed record TextFormat(
+    string? Font = null, double? PointSize = null, string? Color = null,
+    bool Bold = false, bool Italic = false, bool Underline = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? SnapToGrid { get; init; }
+}
+
+[method: JsonConstructor]
+public sealed record TextRun(string Text, TextFormat Format)
+{
+    public TextRun(string text) : this(text, new TextFormat()) { }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextPicture? Picture { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextEquation? Equation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextContentControl? ContentControl { get; init; }
+
+    public static TextRun FromPicture(TextPicture picture) => new("") { Picture = picture };
+    public static TextRun FromEquation(TextEquation equation) => new(TextEquation.Anchor.ToString()) { Equation = equation };
+    public static TextRun FromContentControl(TextContentControl control) => new(TextContentControl.Anchor.ToString()) { ContentControl = control };
+}
+
+public sealed record TextParagraph(
+    Guid Id, ImmutableArray<TextRun> Runs, ParagraphRole Role = ParagraphRole.Body,
+    ParagraphAlignment Alignment = ParagraphAlignment.Left)
+{
+    public ImmutableArray<ParagraphLink> Links { get; init; } = [];
+    public ImmutableArray<ParagraphBookmark> Bookmarks { get; init; } = [];
+    public ImmutableArray<TextField> Fields { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextListAssignment? Numbering { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTypography? Typography { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SuppressLineNumbering { get; init; }
+    /// <summary>Optional explicit outline level. Zero denotes body text. Null uses the paragraph role.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? OutlineLevel { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphProofing? Proofing { get; init; }
+
+    [JsonIgnore]
+    public string Text => string.Concat(Runs.Select(run => run.Text));
+
+    public static TextParagraph Create(string text = "", ParagraphRole role = ParagraphRole.Body)
+        => new(Guid.NewGuid(), [new TextRun(text)], role);
+}
+
+public sealed record PageSetup(
+    double Width = 595.28, double Height = 841.89,
+    double Left = 56.7, double Top = 56.7, double Right = 56.7, double Bottom = 56.7);
+
+public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragraphs, PageSetup Page)
+    : OfficeDocument(Id)
+{
+    public ImmutableArray<TextCommentThread> CommentThreads { get; init; } = [];
+    private readonly ImmutableArray<TextFigure> _figures = [];
+    public ImmutableArray<TextFigure> Figures { get => _figures; init => _figures = value.IsDefault ? [] : value; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextProofingSettings? Proofing { get; init; }
+    public ImmutableArray<TextNote> Notes { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextNoteSettings? NoteSettings { get; init; }
+    public ImmutableArray<TextRevision> Revisions { get; init; } = [];
+    public bool TrackTextRevisions { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextEditingProtection? EditingProtection { get; init; }
+    public ImmutableArray<TextEditableRange> EditableRanges { get; init; } = [];
+    public ImmutableArray<TextTable> Tables { get; init; } = [];
+    public ImmutableArray<TextListStyle> ListStyles { get; init; } = [];
+    public ImmutableArray<TextListInstance> Lists { get; init; } = [];
+    public ImmutableDictionary<Guid, RasterAsset> Assets { get; init; } = ImmutableDictionary<Guid, RasterAsset>.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PageHeaderFooter? HeaderFooter { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? FirstPageNumber { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextPunctuationCompression? PunctuationCompression { get; init; }
+    public ImmutableArray<TextSectionBreak> SectionBreaks { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextColumnLayout? Columns { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextLineNumbering? LineNumbering { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextDocumentGrid? DocumentGrid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextPageDecorations? PageDecorations { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? PageBackgroundColor { get; init; }
+    public ImmutableArray<TextCustomXmlItem> CustomXmlItems { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NativeGlossaryXml { get; init; }
+
+    /// <summary>Returns effective section settings in body order, including the first section.</summary>
+    public ImmutableArray<TextSectionLayout> GetSectionLayouts() => TextSections.Resolve(this);
+
+    [JsonIgnore]
+    public override DocumentKind Kind => DocumentKind.Text;
+}
+
+public sealed record TextTableCell(Guid Id, ImmutableArray<TextParagraph> Paragraphs, int ColumnSpan = 1, string? Fill = null)
+{
+    public static TextTableCell Create() => new(Guid.NewGuid(), [TextParagraph.Create()]);
+}
+
+public sealed record TextTableRow(Guid Id, ImmutableArray<TextTableCell> Cells, bool Header = false)
+{
+    public static TextTableRow Create(int columns) => new(Guid.NewGuid(),
+        Enumerable.Range(0, columns).Select(_ => TextTableCell.Create()).ToImmutableArray());
+}
+
+public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<double> ColumnWidths, ImmutableArray<TextTableRow> Rows);
+
+public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets) : OfficeDocument(Id)
+{
+    [JsonIgnore]
+    public override DocumentKind Kind => DocumentKind.Workbook;
+    public ImmutableArray<WorkbookDefinedName> DefinedNames { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookProtection? Protection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorkbookDateSystem DateSystem { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LegacyImplicitIntersection { get; init; }
+}
+
+public sealed record WorkbookDefinedName(Guid Id, string Name, Guid? WorksheetId, string Formula, bool Hidden = false, string? Comment = null);
+
+public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAddress, Cell> Cells)
+{
+    private readonly ImmutableArray<WorksheetDrawing> _drawings = [];
+    private readonly ImmutableArray<WorksheetDrawingPassthrough> _drawingPassthrough = [];
+    public ImmutableDictionary<CellAddress, WorksheetNote> Notes { get; init; } = ImmutableDictionary<CellAddress, WorksheetNote>.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public FrozenWorksheetPane FrozenPane { get; init; }
+    public ImmutableArray<WorksheetValidation> Validations { get; init; } = [];
+    public ImmutableArray<WorksheetMerge> Merges { get; init; } = [];
+    public ImmutableArray<WorkbookTable> Tables { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorksheetArrayFormula> ArrayFormulas { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookPivotTable> PivotTables { get; init; } = [];
+    public ImmutableArray<WorksheetChart> Charts { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorksheetDrawing> Drawings
+    {
+        get => _drawings;
+        init => _drawings = value.IsDefault ? [] : value;
+    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorksheetDrawingPassthrough> DrawingPassthrough
+    {
+        get => _drawingPassthrough;
+        init => _drawingPassthrough = value.IsDefault ? [] : value;
+    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorksheetSparklineGroup> SparklineGroups { get; init; } = [];
+    public double? DefaultRowHeight { get; init; }
+    public ImmutableDictionary<int, double> RowHeights { get; init; } = ImmutableDictionary<int, double>.Empty;
+    public ImmutableArray<WorksheetConditionalFormat> ConditionalFormats { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetProtection? Protection { get; init; }
+    public ImmutableArray<WorksheetEditableRange> EditableRanges { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetFilter? AutoFilter { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetPrintSettings? PrintSettings { get; init; }
+    public ImmutableArray<int> ManuallyHiddenRows { get; init; } = [];
+    public ImmutableArray<int> ManuallyHiddenColumns { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetOutline? Outline { get; init; }
+    public WorksheetMerge? MergeAt(CellAddress address) => Merges.FirstOrDefault(merge => merge.Range.Contains(address));
+    public WorksheetArrayFormula? ArrayFormulaAt(CellAddress address) => ArrayFormulas.FirstOrDefault(item => item.Range.Contains(address));
+    public WorkbookPivotTable? PivotAt(CellAddress address) => PivotTables.FirstOrDefault(item => item.Output.Contains(address));
+    public CellRange ExpandMergedSelection(CellRange selection) => WorksheetMerges.Expand(Merges, selection);
+
+    public CellRange CenteredAcrossRange(CellAddress anchor)
+    {
+        int last = anchor.Column;
+        if (Cells.GetValueOrDefault(anchor) is { Input.Length: > 0, Style.HorizontalAlignment: CellHorizontalAlignment.CenterAcross })
+            while (last + 1 < CellAddress.ColumnCount)
+            {
+                var adjacent = new CellAddress(anchor.Row, last + 1);
+                if (Cells.GetValueOrDefault(adjacent) is not { Input.Length: 0, Style.HorizontalAlignment: CellHorizontalAlignment.CenterAcross }
+                    || MergeAt(adjacent) is not null)
+                    break;
+                last++;
+            }
+        return new CellRange(anchor, new CellAddress(anchor.Row, last));
+    }
+    public static Worksheet Create(string name) => new(Guid.NewGuid(), name, ImmutableDictionary<CellAddress, Cell>.Empty);
+}
+
+public readonly record struct FrozenWorksheetPane(int Rows, int Columns)
+{
+    [JsonIgnore]
+    public bool IsActive => Rows != 0 || Columns != 0;
+    [JsonIgnore]
+    public bool IsValid => Rows is >= 0 and < CellAddress.RowCount && Columns is >= 0 and < CellAddress.ColumnCount;
+}
+
+public enum CellValueKind { Auto, Text, Number, Boolean, Error }
+public enum CellNumberFormat { General, Decimal, Percent, Currency, Date, Time, DateTime }
+public enum CellHorizontalAlignment { General, Left, Center, Right, CenterAcross }
+
+public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.Auto, CellStyle? Style = null, string? ImportedCache = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CellValueKind? ImportedCacheKind { get; init; }
+    [JsonIgnore]
+    public bool IsFormula => ValueKind == CellValueKind.Auto && Input.StartsWith('=');
+
+    internal static bool ContentChanged(Cell? previous, Cell? current)
+        => !(string.IsNullOrEmpty(current?.Input) && string.IsNullOrEmpty(previous?.Input)) &&
+            (current?.Input != previous?.Input || current?.ValueKind != previous?.ValueKind);
+}
+
+public sealed record CellStyle(
+    bool Bold = false, string? Color = null, string? Fill = null,
+    CellNumberFormat NumberFormat = CellNumberFormat.General, bool Italic = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public CellHorizontalAlignment HorizontalAlignment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Locked { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool HiddenFormula { get; init; }
+}
+
+[JsonConverter(typeof(CellAddressJsonConverter))]
+public readonly record struct CellAddress(int Row, int Column) : IComparable<CellAddress>
+{
+    public const int RowCount = 1_048_576;
+    public const int ColumnCount = 16_384;
+
+    public bool IsValid => Row is >= 0 and < RowCount && Column is >= 0 and < ColumnCount;
+
+    public int CompareTo(CellAddress other)
+        => Row == other.Row ? Column.CompareTo(other.Column) : Row.CompareTo(other.Row);
+
+    public override string ToString() => ColumnLabel(Column) + (Row + 1).ToString(CultureInfo.InvariantCulture);
+
+    public static string ColumnLabel(int column)
+    {
+        if (column is < 0 or >= ColumnCount)
+            throw new ArgumentOutOfRangeException(nameof(column));
+
+        Span<char> label = stackalloc char[3];
+        var index = label.Length;
+        for (int remaining = column + 1; remaining > 0; remaining = (remaining - 1) / 26)
+            label[--index] = (char)('A' + (remaining - 1) % 26);
+        return new string(label[index..]);
+    }
+
+    public static bool TryParse(ReadOnlySpan<char> text, out CellAddress address)
+    {
+        address = default;
+        text = text.Trim();
+        if (!text.IsEmpty && text[0] == '$')
+            text = text[1..];
+
+        int index = 0, column = 0;
+        while (index < text.Length && char.ToUpperInvariant(text[index]) is >= 'A' and <= 'Z')
+        {
+            column = column * 26 + char.ToUpperInvariant(text[index++]) - 'A' + 1;
+            if (column > ColumnCount)
+                return false;
+        }
+
+        if (index < text.Length && text[index] == '$')
+            index++;
+
+        if (column == 0 || !int.TryParse(text[index..], NumberStyles.None, CultureInfo.InvariantCulture, out int row))
+            return false;
+
+        address = new CellAddress(row - 1, column - 1);
+        return address.IsValid;
+    }
+}
+
+public sealed class CellAddressJsonConverter : JsonConverter<CellAddress>
+{
+    public override CellAddress Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => Parse(reader.GetString());
+
+    public override CellAddress ReadAsPropertyName(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        => Parse(reader.GetString());
+
+    public override void Write(Utf8JsonWriter writer, CellAddress value, JsonSerializerOptions options)
+        => writer.WriteStringValue(value.ToString());
+
+    public override void WriteAsPropertyName(Utf8JsonWriter writer, CellAddress value, JsonSerializerOptions options)
+        => writer.WritePropertyName(value.ToString());
+
+    private static CellAddress Parse(string? text) => CellAddress.TryParse(text, out var address)
+        ? address : throw new JsonException("无效的单元格地址。");
+}
+
+public readonly record struct CellRange(CellAddress Start, CellAddress End)
+{
+    public int Top => Math.Min(Start.Row, End.Row);
+    public int Bottom => Math.Max(Start.Row, End.Row);
+    public int Left => Math.Min(Start.Column, End.Column);
+    public int Right => Math.Max(Start.Column, End.Column);
+    public long Count => (long)(Bottom - Top + 1) * (Right - Left + 1);
+    public bool Contains(CellAddress address)
+        => address.Row >= Top && address.Row <= Bottom && address.Column >= Left && address.Column <= Right;
+    public bool Intersects(CellRange other)
+        => Top <= other.Bottom && Bottom >= other.Top && Left <= other.Right && Right >= other.Left;
+
+    public override string ToString() => Start == End ? Start.ToString() : $"{new CellAddress(Top, Left)}:{new CellAddress(Bottom, Right)}";
+}
+
+public record LogicalBounds(double X, double Y, double Width, double Height);
+public enum SlideObjectKind { Text, Rectangle, Ellipse, Line, Image, Table, Chart, Media }
+
+public sealed record SlideObject(
+    Guid Id, SlideObjectKind Kind, LogicalBounds Bounds, string Text = "",
+    double PointSize = 24, string Color = "#172A24", string? Fill = null, bool Bold = false,
+    string? Stroke = null, double Rotation = 0, ParagraphAlignment Alignment = ParagraphAlignment.Left,
+    Guid? AssetId = null, ImageCrop? Crop = null, string AlternateText = "")
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideTable? Table { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideChart? Chart { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideMedia? Media { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideVisual? Visual { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideTextBox? TextBox { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideRichText? RichText { get; init; }
+
+    /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
+    public SlideObject WithRichText(SlideRichText value)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        value.Validate();
+        return this with { Text = value.PlainText, RichText = value };
+    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideAction? ClickAction { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsDecorative { get; init; }
+    /// <summary>Explicit cross-slide pairing name. PPTX stores it with the native double-exclamation prefix.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? MorphKey { get; init; }
+}
+
+public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObject> Objects, string Notes = "", bool Hidden = false)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideTransition? Transition { get; init; }
+    public ImmutableArray<SlideAnimation> Animations { get; init; } = [];
+    public ImmutableArray<Guid> ReadingOrder { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideRehearsal? Rehearsal { get; init; }
+
+    [JsonIgnore]
+    public string Label
+    {
+        get
+        {
+            var content = Objects.Where(item => !item.IsDecorative);
+            return content.Where(item => item.Kind != SlideObjectKind.Image && !string.IsNullOrWhiteSpace(item.Text))
+                .OrderByDescending(item => item.PointSize).Select(item => FirstLine(item.Text)).FirstOrDefault()
+                ?? content.SelectMany(item => item.Table?.Rows.SelectMany(row => row.Cells) ?? [])
+                    .Select(cell => FirstLine(cell.Text)).FirstOrDefault(text => text.Length > 0)
+                ?? content.Select(item => item.Chart?.Title).FirstOrDefault(title => !string.IsNullOrWhiteSpace(title))
+                ?? content.Select(item => item.Media?.Name).FirstOrDefault(name => name is not null)
+                ?? (content.Any(item => item.Kind == SlideObjectKind.Chart) ? "图表" :
+                    content.Any(item => item.Kind == SlideObjectKind.Table) ? "表格" : "空白幻灯片");
+        }
+    }
+
+    private static string FirstLine(string text) => text.ReplaceLineEndings("\n").Trim().Split('\n')[0];
+}
+
+public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides, double Width = 960, double Height = 540)
+    : OfficeDocument(Id)
+{
+    public ImmutableDictionary<Guid, RasterAsset> Assets { get; init; } = ImmutableDictionary<Guid, RasterAsset>.Empty;
+    public ImmutableDictionary<Guid, SlideMediaAsset> MediaAssets { get; init; } = ImmutableDictionary<Guid, SlideMediaAsset>.Empty;
+    public ImmutableDictionary<Guid, SlideVisualAsset> VisualAssets { get; init; } = ImmutableDictionary<Guid, SlideVisualAsset>.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideViewSettings? ViewSettings { get; init; }
+    public ImmutableArray<SlideCommentThread> CommentThreads { get; init; } = [];
+    [JsonIgnore]
+    public override DocumentKind Kind => DocumentKind.Presentation;
+}
+
+public sealed record PdfDocument(Guid Id, ImmutableArray<byte> Bytes)
+    : OfficeDocument(Id)
+{
+    public override DocumentKind Kind => DocumentKind.Pdf;
+}
+
+public static class DocumentFactory
+{
+    public static OfficeDocument Create(DocumentKind kind) => kind switch
+    {
+        DocumentKind.Text => new TextDocument(Guid.NewGuid(), [TextParagraph.Create()], new PageSetup()),
+        DocumentKind.Workbook => new WorkbookDocument(Guid.NewGuid(), [Worksheet.Create("Sheet1")]),
+        DocumentKind.Presentation => new PresentationDocument(Guid.NewGuid(), [CreateSlide()]),
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    public static Slide CreateSlide() => new(Guid.NewGuid(), "#FFFFFF", []);
+}

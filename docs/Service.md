@@ -1,0 +1,87 @@
+# Jalium Works 转换服务
+
+服务可以独立运行，并由 Jalium Works SDK 调用。`WorksJobClient` 提交转换任务，`WorksDocumentClient` 管理文档及其版本。转换进程从本地队列读取任务，提交成功状态后才发布制品。
+
+## 本地启动
+
+构建解决方案。在仅当前账户可访问的目录中创建 JSON 密钥清单，每条记录包含 `tenantId`、`subjectId` 和 `tokenSha256`。为每位调用方分配使用安全随机源生成的高熵令牌，服务保存令牌的 UTF-8 SHA-256 十六进制摘要。每个租户和调用方使用 GUID。调用方可通过 SDK 将实际令牌保存在 Windows 凭据管理器，或使用宿主的系统凭据库。下面的命令使用已准备好的密钥清单。[SDK 凭据配置](SDK.md#远程转换)
+
+```powershell
+dotnet build Jalium.Works.slnx --no-restore
+$env:JALIUM_WORKS_SERVICE_KEYS = (Resolve-Path './service-keys.json').Path
+$env:JALIUM_WORKS_SERVICE_DATA = Join-Path $PWD 'artifacts/service-data'
+$env:JALIUM_WORKS_WORKER = (Resolve-Path './src/Jalium.Works.Cli/bin/Debug/net10.0/Jalium.Works.Cli.dll').Path
+$env:JALIUM_WORKS_WORKERS = '2'
+dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0.1:5184
+```
+
+数据目录由单个服务实例独占，包括上传、任务记录和制品。复制部署时一并携带 CLI 发布目录，`JALIUM_WORKS_WORKER` 可指向该目录的 DLL 或自包含可执行文件。公网入口需要 HTTPS，环回地址用于本地开发。通过 ASP.NET Core 配置证书和监听地址。[Native AOT 服务与工作进程](Aot.md)
+
+`WorksDocumentClient.SearchAsync` 搜索当前有权读取的文档名称、正文和批注，可按产品类型、字段或文档筛选。结果包含当前修订和类型化 UTF-16 锚点。`ResolveSearchHitAsync` 重新验证文档权限和修订。服务在发出摘要和定位结果前分别校验权限，撤权和过期授权会阻止暖缓存继续提供文本。PDF 当前索引文件名，OCR 和跨进程索引待实施。
+
+## v1 接口
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| GET | `/healthz` | 启动完成后返回 `ready` |
+| POST | `/v1/render-jobs?format=Pdf&allowLoss=false` | `application/octet-stream` 文件内容，`Idempotency-Key` 为 GUID，`X-Works-Filename` 为 URL 编码后的名称。返回 `202`、作业状态及状态地址 |
+| GET | `/v1/jobs/{id}` | 阶段、尝试次数和终态。成功时提供 SHA-256、字节数和可用的页数 |
+| POST | `/v1/jobs/{id}/replay` | 按已完成作业的原始输入和固定页面环境创建新作业。使用新的 `Idempotency-Key` |
+| DELETE | `/v1/jobs/{id}` | 请求取消；运行中的任务提交取消后会终止转换子进程 |
+| GET | `/v1/jobs/{id}/artifact` | 成功提交的文件，支持范围下载 |
+
+所有 v1 调用使用 `Authorization: Bearer <token>`。再次提交前把输入流移回原来的位置。相同调用方以同一键提交同一字节及转换参数时复用原任务。键与参数不匹配时返回 `409` 和 `IDEMPOTENCY_CONFLICT`。服务对越权或不存在的作业使用 `404`，避免暴露其他调用方的任务标识。
+
+队列每个作业的输入上限为 96 MiB，活动作业上限为 64，每个调用方上限为 12。子进程并发数为 1–4，单次转换超时为 3 分钟。服务重启时恢复待处理和中断的任务。当前持久化为单节点文件系统，工作进程以服务账户运行，身份清单启动时加载。部署时依据使用环境配置服务账户权限、目录访问和制品留存周期。
+
+生成 PDF 的作业返回 `renderEnvironment`，包含区域、时区、计算时间、布局版本、运行平台、实际字体及缺字信息。服务保存该报告和输入摘要。SDK 的 `WorksJobClient.ReplayAsync` 使用原始输入和同一计算设置重放，并校验真实字号布局所形成的页数、文字位置和字体清单。匹配失败时作业报告 `RENDER_ENVIRONMENT_MISMATCH`，制品下载只接受成功的作业。源文件直接复制及清单不完整的作业不提供重放。
+
+PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成可编辑段落。成功状态为 `SucceededWithWarnings`，`pdfTextRecovery` 提供页码、恢复段落范围、阅读顺序策略、无文字页和图形省略说明。源 PDF 保留在作业数据中。这一路径每次最多处理 160 页。
+
+## 文档、版本与共享
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| POST | `/v1/documents` | 上传文档字节，附带 `Idempotency-Key` 和 `X-Works-Filename`。返回文档标识和起始版本 0 |
+| GET | `/v1/documents/{id}` | 调用方角色、当前版本及导入差异 |
+| GET | `/v1/documents/{id}/capabilities` | 当前角色和文档类型对应的能力 |
+| POST | `/v1/documents/{id}/commands` | 提交 `baseRevision`、`idempotencyKey`、`edits` 和可选 `allowLoss` |
+| GET | `/v1/documents/{id}/versions` | 按 `after` 修订游标和 `limit` 页大小查询历史 |
+| GET | `/v1/documents/{id}/changes` | 按同一游标读取新版本及受影响的对象标识 |
+| GET | `/v1/documents/{id}/artifact` | 下载当前版本，响应包含内容摘要 ETag |
+| GET | `/v1/documents/{id}/versions/{revision}/artifact` | 下载历史版本，支持范围读取 |
+| POST | `/v1/documents/{id}/versions/restore` | 提交当前基线、源版本和幂等键，将旧版本作为新版本恢复 |
+| POST | `/v1/documents/{id}/shares` | 所有者为同租户的登记主体设置 `Reader` 或 `Editor`，可附带到期时间 |
+| DELETE | `/v1/documents/{id}/shares/{subject}` | 所有者撤回该主体的访问权 |
+| GET | `/v1/documents/{id}/audit` | 文档所有者分页查看审计事件，支持 `after` 游标和 `limit` |
+
+导入版保留上传字节。改变语义的命令会生成独立的 JWORK 版本。服务在提交前复核写入者权限和基线版本，更新了基线的并发写入返回 `REVISION_CONFLICT`。相同操作者以同一键重试提交时返回已有版本。恢复保留原有版本。变更游标可用于决定何时重新下载快照。
+
+文档上传上限为 96 MiB，类型化命令请求上限为 8 MiB。单租户最多创建 256 份文档，每份文档最多保留 128 个版本及 512 MiB 独立制品。按租户保存版本和内容摘要。同租户的访问者须具有显式角色，撤回后新请求需要重新授权。
+
+## 审计与诊断
+
+审计覆盖经过身份验证的文档导入、读取、搜索、编辑、版本恢复、下载、授权和撤权，以及转换作业的提交、取消、重放、执行和下载。事件包含主体标识、操作、时间、阶段、结果及追踪标识。服务取得文档或作业标识后会关联资源，文档操作在取得对应修订时记录修订号。文档权限变更还可记录授权对象和角色。
+
+文档审计只向当前所有者提供。读者和编辑者收到 `403`，撤权后的访问者和其他租户收到 `404`。每页按最近事件排序，默认 50 条，可请求 1–100 条。用响应中的 `nextCursor` 作为下一页的 `after`，失效或不属于当前文档的游标返回 `410 AUDIT_CURSOR_EXPIRED`。SDK 对应方法为 `WorksDocumentClient.ListAuditAsync`。
+
+每个租户的审计保留最近 90 天内最多 2,048 个阶段事件。服务以同一条追踪标识关联请求入口、响应或断开连接。HTTP 响应的 `X-Works-Trace-Id` 可用于查找诊断事件。后台转换的开始及终态复用提交时的追踪标识，后台错误也会出现在对应作业的状态中。记录仅包含约定的标识、状态和错误代码。
+
+服务使用独立保管的本地密钥和 HMAC-SHA256 验证租户日志链。已签名序列的篡改或截断将返回 `503 AUDIT_INTEGRITY_FAILED`。审计存储不可用时，需先记录的请求会返回 `503 AUDIT_UNAVAILABLE`。若操作已执行而完成事件无法落盘，入口记录仍可用于追查。完整性验证依赖服务账户控制的本地数据和密钥，整体存储回滚需要独立的可信检查点。
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| GET | `/v1/diagnostics` | 预览当前认证主体的诊断 JSON，包含服务和运行环境、分类计数以及最近 100 个阶段事件 |
+| GET | `/v1/diagnostics?download=true` | 将同一结构下载为 `jalium-works-diagnostics.json` |
+
+诊断导出的字段限于版本、运行时、操作系统、架构、时间、阶段、状态、时长、错误分类和追踪标识。令牌、正文、批注、查询词、文件名、私人路径、资源与主体标识均被排除。宿主可通过 `GetServiceDiagnosticsAsync` 先呈现可检查的预览，再通过 `DownloadServiceDiagnosticsAsync` 写入调用方提供的流。可选复现文件和桌面诊断面板尚待接入。
+
+## 验证
+
+```powershell
+./eng/Verify-Service.ps1
+```
+
+此脚本在环回地址启动临时实例，验证转换、100 次重复提交、同基线并发写入、版本恢复、跨租户隔离、权限撤回、制品摘要和重启持久性。脚本在 `artifacts` 中保留本次验证的 PDF、JWORK、授权错误和日志，并扫描这些文件及归档条目，确认生成的测试令牌没有泄露。
+
+`eng/Verify-ServiceAudit.ps1` 接收 `-ServerPath`、`-WorkerPath` 和 `-OutputDirectory`。它使用隔离的合成文件与临时身份，验证审计权限及撤权、HTTP 和后台阶段的追踪关联、重启保留、篡改拒绝和敏感数据排除。无界面的 SDK 示例可通过 `--remote <地址>` 检查类型化审计、诊断预览和下载。

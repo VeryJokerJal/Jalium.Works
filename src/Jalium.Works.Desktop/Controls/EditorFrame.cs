@@ -1,0 +1,195 @@
+using System.Diagnostics.CodeAnalysis;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+using Jalium.Works.Output;
+using Jalium.Works.Pdf;
+using Jalium.Works.PowerPoint;
+using Jalium.Works.Word;
+
+namespace Jalium.Works.Desktop;
+
+public class EditorFrame : ContentControl
+{
+    static EditorFrame() => DefaultStyleKeyProperty.OverrideMetadata(typeof(EditorFrame), new FrameworkPropertyMetadata(typeof(EditorFrame)));
+}
+
+internal sealed class DocumentTab : Bindable, IDisposable
+{
+    private readonly WorkspaceModel _workspace;
+    private bool _current;
+    private bool _busy;
+    private string _title;
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DocumentTab))]
+    internal DocumentTab(WorkspaceModel workspace, DocumentSession session, string title, string recoveryPath)
+    {
+        _workspace = workspace;
+        Session = session;
+        _title = title;
+        RecoveryPath = recoveryPath;
+        Kind = session.Snapshot.Document.Kind;
+        PresentationPages = Kind == DocumentKind.Presentation ? new() : null;
+        Editor = Kind switch
+        {
+            DocumentKind.Text => new WordEditor(),
+            DocumentKind.Workbook => new ExcelEditor(),
+            DocumentKind.Presentation => new PowerPointEditor(),
+            DocumentKind.Pdf => new PdfReader(),
+            _ => throw new ArgumentOutOfRangeException()
+        };
+        Editor.Report = workspace.Inform;
+        Editor.Session = session;
+        if (Editor is WordEditor word)
+        {
+            workspace.BindProofingDictionary(word);
+            word.PersonalProofingWordAdded += workspace.AddPersonalProofingWord;
+        }
+        if (Editor is PdfReader reader)
+        {
+            reader.PageCopySaved += OpenPdfCopy;
+            reader.TextCopySaved += OpenPdfCopy;
+        }
+        Frame = new EditorFrame { Content = Editor, DataContext = this };
+
+        HomeCommand = workspace.HomeCommand;
+        SelectCommand = new(() => workspace.SelectTab(this));
+        CloseCommand = new(() => _ = workspace.Run(() => workspace.CloseTabAsync(this)), () => !Busy);
+        SaveCommand = new(() => _ = workspace.Run(() => workspace.SaveAsync(this)), () => !Busy);
+        SaveAsCommand = new(() => _ = workspace.Run(() => workspace.SaveAsync(this, true)), () => !Busy);
+        UndoCommand = new(Undo, () => Session.CanUndo && !Busy);
+        RedoCommand = new(Redo, () => Session.CanRedo && !Busy);
+        FindCommand = new(Editor.Find);
+        ExportCommand = new(() => _ = workspace.Run(() => workspace.ExportAsync(this)), () => !Busy);
+        ValidatePdfCommand = new(() => _ = workspace.Run(() => workspace.ValidatePdfAsync(this)), () => !Busy);
+        PreviewCommand = new(() => _ = workspace.Run(() => workspace.PreviewAsync(this)), () => !Busy);
+        NoticesCommand = new(() => _ = workspace.Run(() => workspace.ShowNoticesAsync(this)));
+        ZoomOutCommand = new(() => ChangeZoom(-0.1), () => Editor.Zoom > 0.5);
+        ZoomInCommand = new(() => ChangeZoom(0.1), () => Editor.Zoom < 2.0);
+        ZoomResetCommand = new(() => Editor.Zoom = 1);
+        Session.Changed += OnSessionChanged;
+        Editor.StatusChanged += OnViewState;
+        Editor.ZoomChanged += OnZoomChanged;
+    }
+
+    public DocumentSession Session { get; }
+    public DocumentKind Kind { get; }
+    internal DocumentOutput.PresentationPageCache? PresentationPages { get; }
+    public DocumentPane Editor { get; }
+    public EditorFrame Frame { get; }
+    public string Title => _title;
+    public string Display => _title + (Session.IsDirty && !Session.IsReadOnly ? "  •" : "");
+    public string KindLabel => FileAppearance.KindLabel(Kind);
+    public string Icon => FileAppearance.Icon(Kind);
+    public Jalium.UI.Media.Brush Accent => FileAppearance.Brush(Kind, false);
+    public Jalium.UI.Media.Brush Tint => FileAppearance.Brush(Kind, true);
+    internal void RefreshAppearance()
+    {
+        Notify(nameof(Accent));
+        Notify(nameof(Tint));
+    }
+
+    public string FileStatus => Busy ? "正在处理…" : Session.IsReadOnly ? "只读" :
+        Session.IsDirty ? "有未保存的修改" : "已保存到此设备";
+    public string SaveLabel => Session.IsReadOnly ? "保存副本" : "保存";
+    public string PageStatus => Editor.ViewStatus;
+    public string ZoomLabel => $"{Editor.Zoom:P0}";
+    public Visibility EditingVisibility => WorkspaceModel.Visible(!Session.IsReadOnly);
+    public Visibility ExportVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf);
+    public Visibility PdfValidationVisibility => WorkspaceModel.Visible(Kind == DocumentKind.Pdf);
+    public Visibility NoticeVisibility => WorkspaceModel.Visible(!Session.Notices.IsDefaultOrEmpty);
+    public string NoticeHeading => $"格式差异 · {Session.Notices.Length}";
+    public string RecoveryPath { get; }
+    public long RecoveryRevision { get; set; } = -1;
+    public bool IsCurrent { get => _current; set => Set(ref _current, value); }
+    public bool Busy
+    {
+        get => _busy;
+        set
+        {
+            if (!Set(ref _busy, value))
+                return;
+            Notify(nameof(FileStatus));
+            Requery();
+        }
+    }
+
+    public WorksCommand HomeCommand { get; }
+    public WorksCommand SelectCommand { get; }
+    public WorksCommand CloseCommand { get; }
+    public WorksCommand SaveCommand { get; }
+    public WorksCommand SaveAsCommand { get; }
+    public WorksCommand UndoCommand { get; }
+    public WorksCommand RedoCommand { get; }
+    public WorksCommand FindCommand { get; }
+    public WorksCommand ExportCommand { get; }
+    public WorksCommand ValidatePdfCommand { get; }
+    public WorksCommand PreviewCommand { get; }
+    public WorksCommand NoticesCommand { get; }
+    public WorksCommand ZoomOutCommand { get; }
+    public WorksCommand ZoomInCommand { get; }
+    public WorksCommand ZoomResetCommand { get; }
+
+    internal void UpdateTitle(string title)
+    {
+        _title = title;
+        Notify(nameof(Title));
+        Notify(nameof(Display));
+        Notify(nameof(FileStatus));
+    }
+
+    private void OnSessionChanged(object? sender, DocumentSnapshot eventArgs)
+    {
+        Notify(nameof(Display));
+        Notify(nameof(FileStatus));
+        Requery();
+    }
+
+    private void OnViewState(object? sender, EventArgs e) => Notify(nameof(PageStatus));
+    private void OpenPdfCopy(object? sender, string path) => _ = _workspace.Run(() => _workspace.OpenPathAsync(path));
+    private void OnZoomChanged(object? sender, EventArgs e)
+    {
+        Notify(nameof(ZoomLabel));
+        ZoomInCommand.Requery();
+        ZoomOutCommand.Requery();
+    }
+
+    private void ChangeZoom(double delta) => Editor.Zoom = Math.Round(Editor.Zoom + delta, 2);
+
+    internal void Undo()
+    {
+        Editor.CommitPendingInput();
+        if (Session.CanUndo && !Busy)
+            Session.Undo();
+    }
+
+    internal void Redo()
+    {
+        Editor.CommitPendingInput();
+        if (Session.CanRedo && !Busy)
+            Session.Redo();
+    }
+
+    private void Requery()
+    {
+        CloseCommand.Requery(); SaveCommand.Requery(); SaveAsCommand.Requery(); UndoCommand.Requery();
+        RedoCommand.Requery(); ExportCommand.Requery(); ValidatePdfCommand.Requery(); PreviewCommand.Requery();
+    }
+
+    public void Dispose()
+    {
+        Session.Changed -= OnSessionChanged;
+        Editor.StatusChanged -= OnViewState;
+        Editor.ZoomChanged -= OnZoomChanged;
+        if (Editor is WordEditor word) word.PersonalProofingWordAdded -= _workspace.AddPersonalProofingWord;
+        if (Editor is PdfReader reader)
+        {
+            reader.PageCopySaved -= OpenPdfCopy;
+            reader.TextCopySaved -= OpenPdfCopy;
+        }
+        Editor.Dispose();
+        if (PresentationPages is { } pages)
+            _ = pages.DisposeAsync();
+    }
+}

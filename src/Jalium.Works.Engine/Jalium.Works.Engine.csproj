@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsAotCompatible>true</IsAotCompatible>
+    <Description>Document, workbook and presentation model and file engine for Jalium Works.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Jalium.Works.Word" />
+    <InternalsVisibleTo Include="Jalium.Works.Output" />
+    <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
+  </ItemGroup>
+</Project>

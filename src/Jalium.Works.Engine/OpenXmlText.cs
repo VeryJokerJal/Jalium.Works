@@ -1,0 +1,721 @@
+using System.Collections.Immutable;
+using System.Text;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static TextDocument ReadText(PackageReader package, string part, XElement main,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var body = Child(main, "body") ?? throw new InvalidDataException("文字文档缺少正文。");
+        var paragraphs = ImmutableArray.CreateBuilder<TextParagraph>();
+        var tables = ImmutableArray.CreateBuilder<TextTable>();
+        var comments = new WordCommentReader(package, part, notices);
+        var notes = new WordNoteReader(package, part, notices);
+        notes.Load();
+        var revisions = new WordRevisionReader(package, part, notices);
+        var permissions = new WordPermissionReader(package, part, notices);
+        var navigation = new TextNavigationReader(package, part, notices, comments, permissions);
+        var pictures = new WordPictureReader(package, part, notices);
+        var figures = new WordFigureReader(package, part, notices);
+        var controls = new WordContentControlReader(package, part, notices, pictures);
+        string? glossary = controls.ReadGlossary();
+        var watermarkReader = new WordWatermarkReader(package, pictures, notices);
+        var numbering = new WordNumberingReader(package, part, notices);
+        var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
+        var elements = body.Elements().ToArray();
+        foreach (var element in elements)
+        {
+            package.CheckCancellation();
+            if (element.Name.LocalName == "p")
+            {
+                var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
+                    numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures);
+                paragraphs.Add(paragraph);
+                if (Child(Child(element, "pPr"), "sectPr") is { } section)
+                {
+                    if (sectionEnds.Count == TextSections.MaximumBreaks)
+                        throw new InvalidDataException("分节数量超出支持范围。");
+                    sectionEnds.Add((paragraph.Id, section));
+                }
+            }
+            else if (element.Name.LocalName == "sdt")
+            {
+                Guid id = package.Identity($"paragraph:{paragraphs.Count}");
+                int pictureIndex = 0;
+                var control = controls.Read(element, id, 0, true, ref pictureIndex);
+                if (control is not null)
+                    paragraphs.Add(new TextParagraph(id, [TextRun.FromContentControl(control)]));
+                else
+                    foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
+                        paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls));
+            }
+            else if (element.Name.LocalName == "tbl" && ParseTable(element, package, tables.Count,
+                         paragraphs.Count == 0 ? null : paragraphs[^1].Id, part, notices, navigation, pictures, numbering, revisions, notes, controls) is { } table)
+                tables.Add(table);
+            else if (element.Name.LocalName != "sectPr")
+            {
+                foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
+                    paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls));
+                notices.Add(Loss("DOC-STRUCTURE", part, "表格、文档控件等复杂正文结构以文字投影显示。"));
+            }
+        }
+
+        var settings = package.Related(part, "settings") is { } path ? package.TryXml(path) : null;
+        if (Child(settings, "mailMerge") is not null)
+            notices.Add(Loss("DOC-MAIL-MERGE-CONNECTION", part, "原生邮件合并连接和查询仍由源文件保留。可在 Jalium Word 中绑定本地数据副本。"));
+        bool evenPages = PageFlag(Child(settings, "evenAndOddHeaders"));
+        var protection = ReadWordEditingProtection(settings, part, notices);
+        var compression = ReadPunctuationCompression(settings, part, notices);
+        var layouts = new TextSectionLayout[sectionEnds.Count + 1];
+        var watermarks = new Dictionary<TextPageVariant, TextPageWatermark?>[layouts.Length];
+        var defaults = new PageSetup();
+        for (int index = sectionEnds.Count; index >= 0; index--)
+        {
+            package.CheckCancellation();
+            var properties = index == sectionEnds.Count ? Child(body, "sectPr") : sectionEnds[index].Properties;
+            var fallback = index < sectionEnds.Count && Attr(Child(properties, "type"), "val") is "continuous" or "nextColumn"
+                ? layouts[index + 1].Page : defaults;
+            watermarks[index] = [];
+            layouts[index] = ReadTextSection(package, part, properties, fallback, index == 0 && evenPages, notices, index, watermarkReader, watermarks[index]);
+        }
+        var inheritedDecorations = new TextPageDecorations();
+        for (int index = 0; index < layouts.Length; index++)
+        {
+            var sectionDecorations = new TextPageDecorations(layouts[index].Decorations?.Border,
+                watermarks[index].GetValueOrDefault(TextPageVariant.Regular, inheritedDecorations.Regular),
+                watermarks[index].GetValueOrDefault(TextPageVariant.First, inheritedDecorations.First),
+                watermarks[index].GetValueOrDefault(TextPageVariant.Even, inheritedDecorations.Even));
+            bool explicitDecoration = package.Identity(DecorationKey(index)) == DecorationMarker || sectionDecorations != inheritedDecorations;
+            layouts[index] = layouts[index] with { Decorations = explicitDecoration ? sectionDecorations : null };
+            inheritedDecorations = sectionDecorations;
+        }
+        var firstLayout = layouts[0];
+        var breaks = ImmutableArray.CreateBuilder<TextSectionBreak>(sectionEnds.Count);
+        for (int index = 0; index < sectionEnds.Count; index++)
+        {
+            var layout = layouts[index + 1];
+            breaks.Add(new(sectionEnds[index].Paragraph, layout.Start, layout.Page, layout.HeaderFooter, layout.PageNumberStart, layout.Decorations)
+            {
+                Columns = layout.Columns == new TextColumnLayout() && layouts[index].Columns == layout.Columns ? null : layout.Columns,
+                LineNumbering = layout.LineNumbering, DocumentGrid = layout.DocumentGrid
+            });
+        }
+        if (package.RelationshipTypes(part).Any(type => type is not ("styles" or "settings" or "webSettings" or "fontTable" or "theme" or "header" or "footer" or "hyperlink" or "image" or "numbering" or
+                "comments" or "commentsExtended" or "commentAnchors" or "footnotes" or "endnotes" or "customXml" or "glossaryDocument" or "chart")))
+            notices.Add(Loss("DOC-RELATIONS", part, "部分未识别的关联对象需要在源文件中保留。"));
+        if (!package.UsesWorksIdentities && package.Related(part, "styles") is not null)
+            notices.Add(Loss("DOC-STYLESET", part, "外部样式集合以可识别的段落角色和直接格式呈现。"));
+        if (paragraphs.Count == 0)
+            paragraphs.Add(new TextParagraph(package.Identity("paragraph:0"), [new TextRun("")]));
+
+        var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
+        {
+            Proofing = ReadWordDefaultProofing(package, part),
+            Tables = tables.ToImmutable(),
+            ListStyles = numbering.Styles,
+            Lists = numbering.Lists,
+            Assets = pictures.Assets,
+            Figures = figures.Figures,
+            HeaderFooter = firstLayout.HeaderFooter,
+            FirstPageNumber = firstLayout.PageNumberStart,
+            Columns = firstLayout.Columns == new TextColumnLayout() ? null : firstLayout.Columns,
+            LineNumbering = firstLayout.LineNumbering,
+            DocumentGrid = firstLayout.DocumentGrid,
+            PunctuationCompression = compression,
+            PageBackgroundColor = ReadWordBackground(main, part, notices),
+            PageDecorations = firstLayout.Decorations,
+            TrackTextRevisions = protection is { IsActive: true, Mode: TextEditingMode.TrackedChanges } || PageFlag(Child(settings, "trackRevisions")),
+            EditingProtection = protection,
+            NoteSettings = notes.Settings(settings),
+            SectionBreaks = breaks.MoveToImmutable(),
+            CustomXmlItems = controls.ReadItems(),
+            NativeGlossaryXml = glossary
+        };
+        return TextReferenceFields.WithLinks(document with
+        {
+            CommentThreads = comments.Complete(document), Revisions = revisions.Complete(), Notes = notes.Complete(),
+            EditableRanges = permissions.Complete(document)
+        });
+    }
+
+    private static TextSectionLayout ReadTextSection(PackageReader package, string part, XElement? section, PageSetup inherited,
+        bool evenPages, ImmutableArray<CompatibilityNotice>.Builder notices, int sectionIndex, WordWatermarkReader reader,
+        Dictionary<TextPageVariant, TextPageWatermark?> watermarks)
+    {
+        if (section?.Elements().Any(element => element.Name.LocalName is not
+                ("type" or "pgSz" or "pgMar" or "pgBorders" or "lnNumType" or "pgNumType" or "cols" or "docGrid" or "titlePg" or "headerReference" or "footerReference")) == true)
+            notices.Add(Loss("DOC-SECTION", part, "部分高级分节设置需要保留在源文件中。"));
+        var kind = Attr(Child(section, "type"), "val");
+        var start = kind switch
+        {
+            "continuous" => TextSectionStart.Continuous,
+            "oddPage" => TextSectionStart.OddPage,
+            "evenPage" => TextSectionStart.EvenPage,
+            "nextColumn" => TextSectionStart.NextColumn,
+            _ => TextSectionStart.NextPage
+        };
+        if (kind is not (null or "nextPage" or "continuous" or "oddPage" or "evenPage" or "nextColumn"))
+            notices.Add(Loss("DOC-SECTION-START", part, "当前以另起一页呈现暂未支持的分节起始方式。"));
+
+        var size = Child(section, "pgSz");
+        var margins = Child(section, "pgMar");
+        var page = new PageSetup(Measure(size, "w", inherited.Width), Measure(size, "h", inherited.Height),
+            Measure(margins, "left", inherited.Left), Measure(margins, "top", inherited.Top),
+            Measure(margins, "right", inherited.Right), Measure(margins, "bottom", inherited.Bottom));
+        try { DocumentValidation.Page(page); }
+        catch (InvalidDataException)
+        {
+            page = inherited;
+            notices.Add(Loss("DOC-PAGE", part, "源文件的页幅或页边距超出支持范围，预览使用继承的页面设置。"));
+        }
+        if (Number(Attr(margins, "gutter"), 0) != 0)
+            notices.Add(Loss("DOC-SECTION-GUTTER", part, "装订线宽度需要保留在源文件中。"));
+
+        var pageNumbers = Child(section, "pgNumType");
+        string? initial = Attr(pageNumbers, "start");
+        int parsedNumber = Integer(initial, -1);
+        int? pageNumberStart = parsedNumber is >= 0 and <= 32767 ? parsedNumber : null;
+        if ((initial is not null && pageNumberStart is null) || Attr(pageNumbers, "fmt") is not (null or "decimal") ||
+            Attr(pageNumbers, "chapStyle") is not null || Attr(pageNumbers, "chapSep") is not null)
+            notices.Add(Loss("DOC-SECTION-PAGE-NUMBER", part, "超出支持范围的起始页码和自定义编号格式需要保留在源文件中。"));
+        var border = ReadWordPageBorder(section, part, notices);
+        return new(start, page, ReadPageHeaderFooter(package, part, section, margins, evenPages, notices, sectionIndex, reader, watermarks),
+            pageNumberStart, border is null ? null : new TextPageDecorations(border))
+        {
+            Columns = ReadWordColumns(Child(section, "cols"), page, part, notices),
+            LineNumbering = ReadWordLineNumbering(Child(section, "lnNumType"), part, notices),
+            DocumentGrid = ReadWordDocumentGrid(Child(section, "docGrid"), part, notices)
+        };
+
+        static double Measure(XElement? element, string attribute, double fallback) => Number(Attr(element, attribute), fallback * 20) / 20;
+    }
+
+    private static TextColumnLayout ReadWordColumns(XElement? element, PageSetup page, string part,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        if (element is null) return new();
+        double gap = Number(Attr(element, "space"), 720) / 20;
+        bool separator = Attr(element, "sep") is "1" or "true" or "on";
+        var slots = Items(element, "col").ToArray();
+        bool equal = Attr(element, "equalWidth") is not ("0" or "false" or "off");
+        var layout = new TextColumnLayout(equal ? Integer(Attr(element, "num"), 1) : slots.Length, gap, separator);
+        if (!equal)
+            layout = layout with
+            {
+                CustomColumns = slots.Select((slot, index) => new TextColumn(Number(Attr(slot, "w"), -1) / 20,
+                    index == slots.Length - 1 ? 0 : Number(Attr(slot, "space"), gap * 20) / 20)).ToImmutableArray()
+            };
+        try { layout.GetColumns(page); }
+        catch (InvalidDataException)
+        {
+            notices.Add(Loss("DOC-COLUMNS", part, "源文件的栏宽或间距超出支持范围，使用单栏显示。"));
+            return new();
+        }
+        return layout;
+    }
+
+    private static TextTable? ParseTable(XElement node, PackageReader package, int index, Guid? anchor, string part,
+        ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures, WordNumberingReader numbering,
+        WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls)
+    {
+        var rowElements = Items(node, "tr").ToArray();
+        if (rowElements.Length == 0)
+            return null;
+        if (rowElements.Length > 12_000)
+            throw new InvalidDataException("表格行数超出容量。");
+        var widthProperties = Items(Child(node, "tblGrid"), "gridCol").ToArray();
+        int columns = Math.Max(widthProperties.Length, rowElements.Max(row => Items(row, "tc").Sum(CellSpan)));
+        if (columns is < 1 or > 63)
+            return null;
+        var widths = Enumerable.Range(0, columns).Select(i => i < widthProperties.Length
+            ? Math.Clamp(Number(Attr(widthProperties[i], "w"), 1800) / 20, 1, 14_400) : 90d).ToImmutableArray();
+
+        if (!package.UsesWorksIdentities || ChildrenDeep(node, "vMerge").Any() || ChildrenDeep(node, "hMerge").Any()
+            || ChildrenDeep(node, "tbl").Any() || ChildrenDeep(node, "gridBefore").Any())
+            notices.Add(Loss("DOC-TABLE-LAYOUT", part, "表格的纵向合并、嵌套或外部样式以当前支持的网格和正文显示。"));
+        var rows = ImmutableArray.CreateBuilder<TextTableRow>();
+        foreach (var row in rowElements)
+        {
+            package.CheckCancellation();
+            string rowKey = $"table:{index}:row:{rows.Count}";
+            var cells = ImmutableArray.CreateBuilder<TextTableCell>();
+            int occupied = 0;
+            foreach (var cell in Items(row, "tc"))
+            {
+                string key = $"{rowKey}:cell:{cells.Count}";
+                int span = CellSpan(cell);
+                occupied += span;
+                var paragraphs = ChildrenDeep(cell, "p").Select((element, n) =>
+                    ParseParagraph(element, package.Identity($"{key}:p:{n}"), part, notices, navigation, pictures, numbering, revisions, notes, controls,
+                        allowFloatingPictures: false)).ToImmutableArray();
+                if (paragraphs.IsEmpty)
+                    paragraphs = [new TextParagraph(package.Identity($"{key}:p:0"), [new TextRun("")])];
+                var color = HexColor(Attr(Child(Child(cell, "tcPr"), "shd"), "fill"));
+                cells.Add(new TextTableCell(package.Identity(key), paragraphs, span, color));
+            }
+            for (; occupied < columns; occupied++)
+            {
+                string key = $"{rowKey}:cell:{cells.Count}";
+                cells.Add(new TextTableCell(package.Identity(key), [new TextParagraph(package.Identity($"{key}:p:0"), [new TextRun("")])]));
+            }
+            var header = Child(Child(row, "trPr"), "tblHeader");
+            rows.Add(new TextTableRow(package.Identity(rowKey), cells.ToImmutable(), header is not null && Attr(header, "val") is not ("0" or "false")));
+        }
+        return new TextTable(package.Identity($"table:{index}"), anchor, widths, rows.ToImmutable());
+
+        static int CellSpan(XElement cell) => Math.Clamp(Integer(Attr(Child(Child(cell, "tcPr"), "gridSpan"), "val"), 1), 1, 63);
+    }
+
+    private static TextParagraph ParseParagraph(XElement paragraph, Guid id, string part,
+        ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures,
+        WordNumberingReader numbering, WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls,
+        bool sectionAtParagraph = false, bool allowFloatingPictures = true, WordFigureReader? figures = null)
+    {
+        var properties = Child(paragraph, "pPr");
+        string roleText = (Attr(Child(properties, "pStyle"), "val") ?? "").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+        int styledLevel = roleText.Length == 8 && roleText.StartsWith("HEADING", StringComparison.Ordinal) && roleText[7] is >= '1' and <= '9'
+            ? roleText[7] - '0' : 0;
+        int explicitLevel = Integer(Attr(Child(properties, "outlineLvl"), "val"), -1);
+        int? outlineLevel = explicitLevel is >= 0 and < 9 ? explicitLevel + 1 : explicitLevel == 9 ? 0 : styledLevel >= 3 ? styledLevel :
+            roleText == "SUBTITLE" ? 0 : null;
+        var role = roleText switch
+        {
+            "TITLE" => ParagraphRole.Title,
+            "CAPTION" => ParagraphRole.Caption,
+            _ when styledLevel == 1 => ParagraphRole.Heading,
+            _ when styledLevel >= 2 || roleText == "SUBTITLE" => ParagraphRole.Subheading,
+            _ => ParagraphRole.Body
+        };
+        var alignment = Attr(Child(properties, "jc"), "val") switch
+        {
+            "center" => ParagraphAlignment.Center,
+            "right" or "end" => ParagraphAlignment.Right,
+            "both" or "distribute" => ParagraphAlignment.Justify,
+            _ => ParagraphAlignment.Left
+        };
+        var list = numbering.Read(properties);
+        if (properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
+            && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof"))
+            && !(sectionAtParagraph && item.Name.LocalName == "sectPr")
+            && !(list is not null && item.Name.LocalName is "ind" or "tabs")) == true
+            || paragraph.Elements().Any(item => !IsMathObject(item) && FigureChoice(item) is null && item.Name.LocalName is not ("pPr" or "r" or "proofErr" or "hyperlink" or "bookmarkStart" or "bookmarkEnd" or "fldSimple" or
+                "commentRangeStart" or "commentRangeEnd" or "permStart" or "permEnd" or "ins" or "del" or "moveFrom" or "moveTo" or "sdt" or
+                "moveFromRangeStart" or "moveFromRangeEnd" or "moveToRangeStart" or "moveToRangeEnd")))
+            notices.Add(Loss("DOC-PARAGRAPH", part, "部分段落格式、修订或域仅显示可提取的文字。"));
+
+        var runs = ImmutableArray.CreateBuilder<TextRun>();
+        var positions = navigation.StartParagraph(id);
+        var revisionPositions = revisions.StartParagraph(id);
+        var fields = new WordFieldReader(() => positions.Offset, index => navigation.FieldIdentity(id, index),
+            () => notices.Add(Loss("DOC-FIELD", part, "部分跨段、无效或超出容量的域仅随原文件保留。")));
+        var ns = paragraph.Name.Namespace;
+        int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
+        foreach (var (run, inlineEvent) in WordInlines(paragraph, ns, revisions: true))
+        {
+            if (inlineEvent == WordInlineEvent.MoveBoundary)
+            {
+                revisionPositions.MoveBoundary(run);
+                continue;
+            }
+            if (inlineEvent == WordInlineEvent.HiddenRevision)
+            {
+                if (fields.IsVisible) revisionPositions.Hidden(run, positions.Offset);
+                else revisions.Loss();
+                continue;
+            }
+            if (inlineEvent == WordInlineEvent.SimpleBegin)
+            {
+                fields.Begin(run, true);
+                continue;
+            }
+            if (inlineEvent == WordInlineEvent.SimpleEnd)
+            {
+                fields.End(true);
+                continue;
+            }
+            if (run.Name == ns + "drawing")
+            {
+                if (!fields.IsVisible) fields.Loss();
+                else if (figures?.Read(run, id) != true && pictures.Read(run, id, pictureIndex++, allowFloatingPictures) is { } alternatePicture)
+                    runs.Add(TextRun.FromPicture(alternatePicture));
+                continue;
+            }
+            if (IsMathObject(run))
+            {
+                if (fields.IsVisible)
+                {
+                    Guid equationId = navigation.EquationIdentity(id, equationIndex++);
+                    if (ReadWordEquation(run, equationId, part, notices) is { } equation)
+                    {
+                        runs.Add(TextRun.FromEquation(equation));
+                        revisionPositions.Visible(run, positions.Offset, TextEquation.Anchor.ToString(), null);
+                    }
+                    else runs.Add(new TextRun("□"));
+                    positions.AddText(1, run.Ancestors(ns + "hyperlink").FirstOrDefault());
+                }
+                else fields.Loss();
+                continue;
+            }
+            if (run.Name.LocalName == "sdt")
+            {
+                if (!fields.IsVisible) { fields.Loss(); continue; }
+                var control = controls.Read(run, id, controlIndex++, false, ref pictureIndex);
+                var content = control is null ? new TextRun(ControlText(Child(run, "sdtContent"))) : TextRun.FromContentControl(control);
+                if (content.Text.Length > 0)
+                {
+                    runs.Add(content);
+                    revisionPositions.Visible(run, positions.Offset, content.Text, null);
+                    positions.AddText(content.Text.Length, run.Ancestors(ns + "hyperlink").FirstOrDefault());
+                }
+                continue;
+            }
+            if (run.Name.LocalName != "r")
+            {
+                if (fields.IsVisible)
+                {
+                    if (run.Name.LocalName is "commentRangeStart" or "commentRangeEnd") positions.Comment(run);
+                    else if (run.Name.LocalName is "permStart" or "permEnd") positions.Permission(run);
+                    else positions.Mark(run);
+                }
+                else fields.Loss();
+                continue;
+            }
+            var leaf = Child(run, "rPr");
+            var format = ReadWordRunFormat(leaf);
+            bool noteReference = run.Elements().Any(node => node.Name.LocalName is "footnoteReference" or "endnoteReference");
+            if (UnsupportedWordRunFormat(leaf, noteReference)
+                || run.Elements().Any(item => FigureChoice(item) is null && !IsWordObject(item) && item.Name.LocalName is not ("rPr" or "t" or "tab" or "br" or "cr" or "noBreakHyphen" or "drawing" or "fldChar" or "instrText" or "commentReference" or "footnoteReference" or "endnoteReference")))
+                notices.Add(Loss("DOC-RUN", part, "部分嵌入对象或高级字符格式无法在编辑副本中保留。"));
+            var buffer = new StringBuilder();
+            var link = run.Ancestors(ns + "hyperlink").FirstOrDefault();
+            foreach (var item in run.Elements())
+            {
+                if (item.Name.LocalName is "footnoteReference" or "endnoteReference")
+                {
+                    FlushText();
+                    notes.Reference(item, id, positions.Offset, fields.IsVisible);
+                }
+                else if (item.Name.LocalName is "fldChar" or "instrText" or "commentReference")
+                {
+                    FlushText();
+                    if (item.Name.LocalName == "fldChar") fields.Marker(item);
+                    else if (item.Name.LocalName == "instrText") fields.Code(item.Value);
+                    else if (fields.IsVisible) positions.Comment(item);
+                    else fields.Loss();
+                }
+                else if ((item.Name.LocalName == "drawing" ? item : FigureChoice(item)) is { } drawing)
+                {
+                    FlushText();
+                    if (!fields.IsVisible) fields.Loss();
+                    else if (figures?.Read(drawing, id) != true && pictures.Read(drawing, id, pictureIndex++, allowFloatingPictures) is { } picture)
+                        runs.Add(TextRun.FromPicture(picture));
+                }
+                else if (IsWordObject(item))
+                {
+                    FlushText();
+                    if (!fields.IsVisible) fields.Loss();
+                    else if (pictures.ReadObjectPreview(item, id, pictureIndex++) is { } preview)
+                        runs.Add(TextRun.FromPicture(preview));
+                }
+                else
+                    buffer.Append(item.Name.LocalName switch
+                    {
+                        "t" => item.Value, "tab" => "\t", "br" when Attr(item, "type") == "column" => TextColumnLayout.Break.ToString(),
+                        "br" or "cr" => "\n", "noBreakHyphen" => "‑", _ => ""
+                    });
+            }
+            FlushText();
+
+            void FlushText()
+            {
+                if (buffer.Length == 0)
+                    return;
+                string text = buffer.ToString();
+                if (fields.Cache(text))
+                {
+                    runs.Add(new TextRun(text, format));
+                    revisionPositions.Visible(run, positions.Offset, text, Child(leaf, "rPrChange"));
+                    positions.AddText(buffer.Length, link);
+                }
+                buffer.Clear();
+            }
+        }
+        if (runs.Count == 0)
+            runs.Add(new TextRun(""));
+        revisionPositions.Complete();
+        var typography = new TextTypography(ParagraphFlag("kinsoku"), ParagraphFlag("autoSpaceDE"), ParagraphFlag("autoSpaceDN"))
+        {
+            SnapToGrid = ParagraphFlag("snapToGrid")
+        };
+        return positions.Apply(new TextParagraph(id, runs.ToImmutable(), role, alignment)
+        {
+            Numbering = list,
+            Typography = typography == new TextTypography() ? null : typography,
+            SuppressLineNumbering = ParagraphFlag("suppressLineNumbers") == true,
+            Fields = fields.Complete(),
+            OutlineLevel = outlineLevel,
+            Proofing = ReadWordParagraphProofing(paragraph, properties, part, notices)
+        });
+
+        bool? ParagraphFlag(string name) => Child(properties, name) is { } flag ? PageFlag(flag) : null;
+    }
+
+    private static void WriteText(PackageWriter package, TextDocument document)
+    {
+        const string part = "word/document.xml";
+        var content = new List<XElement>();
+        var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
+        var notes = new WordNoteWriter(package, document, relationships);
+        var navigation = new TextNavigationWriter(package, new WordCommentWriter(package, document, relationships),
+            new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document));
+        var pictures = new WordPictureWriter(package, document.Assets);
+        var figureWriter = new WordFigureWriter(package, relationships);
+        var figureGroups = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
+        var controls = new WordContentControlWriter(package, document, relationships, pictures);
+        var numbering = new WordNumberingWriter(package, document);
+        var tableGroups = document.Tables.ToLookup(table => table.AfterParagraphId);
+        var layouts = TextSections.Resolve(document);
+        if (numbering.HasLists) relationships.Add(("rIdNumbering", "numbering", "numbering.xml"));
+        WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PunctuationCompression,
+            document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
+            notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings));
+        int sectionIndex = 0;
+        int tableIndex = 0;
+        foreach (var table in tableGroups[null])
+            content.Add(WriteTable(package, table, tableIndex++, navigation, pictures, numbering, controls));
+        for (int index = 0; index < document.Paragraphs.Length; index++)
+        {
+            var paragraph = document.Paragraphs[index];
+            package.Identity($"paragraph:{index}", paragraph.Id);
+            bool sectionEnd = sectionIndex < document.SectionBreaks.Length && document.SectionBreaks[sectionIndex].AfterParagraphId == paragraph.Id;
+            int pictureIndex = 0;
+            var element = !sectionEnd && !navigation.HasAnnotations(paragraph.Id) && paragraph.Runs.Length == 1 && paragraph.Runs[0].ContentControl is { Block: true } block
+                ? controls.Write(block, paragraph.Id, 0, ref pictureIndex, block: true)
+                : WriteParagraph(paragraph, navigation, pictures, numbering, controls);
+            if (sectionEnd)
+            {
+                var properties = Child(element, "pPr");
+                if (properties is null)
+                {
+                    properties = new XElement(W + "pPr");
+                    element.AddFirst(properties);
+                }
+                properties.Add(WriteSection(sectionIndex++));
+            }
+            if (figureGroups.Contains(paragraph.Id)) element.Add(figureGroups[paragraph.Id].Select(figureWriter.Write));
+            content.Add(element);
+            foreach (var table in tableGroups[paragraph.Id])
+                content.Add(WriteTable(package, table, tableIndex++, navigation, pictures, numbering, controls));
+        }
+        controls.WriteParts();
+        package.Main(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+            new XElement(W + "document", new XAttribute(XNamespace.Xmlns + "w", W), new XAttribute(XNamespace.Xmlns + "r", R),
+                new XAttribute(XNamespace.Xmlns + "m", Omml),
+                new XAttribute(XNamespace.Xmlns + "w14", Word14), new XAttribute(XNamespace.Xmlns + "w15", Word15),
+                new XAttribute(XNamespace.Xmlns + "mc", MarkupCompatibility), new XAttribute(MarkupCompatibility + "Ignorable", "w14 w15"),
+                pictures.Namespaces,
+                document.PageBackgroundColor is { } paperColor ? new XElement(W + "background", new XAttribute(W + "color", ColorValue(paperColor))) : null,
+                new XElement(W + "body", content, WriteSection(sectionIndex))));
+        relationships.AddRange(pictures.Relationships);
+        package.Relationships(part, relationships, navigation.Relationships);
+        var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing);
+        styles.Add(notes.Styles());
+        package.Add("word/styles.xml", styles, "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
+
+        XElement WriteSection(int index)
+        {
+            var layout = layouts[index];
+            var page = layout.Page;
+            var bands = index == 0 ? document.HeaderFooter : document.SectionBreaks[index - 1].HeaderFooter;
+            var explicitDecoration = index == 0 ? document.PageDecorations : document.SectionBreaks[index - 1].Decorations;
+            if (explicitDecoration is not null) package.Identity(DecorationKey(index), DecorationMarker);
+            return new XElement(W + "sectPr",
+                WritePageHeaderFooter(package, bands, relationships, index, layout, index == 0 ? null : layouts[index - 1].Decorations, document.Assets),
+                index == 0 || layout.Start == TextSectionStart.NextPage ? null : new XElement(W + "type", new XAttribute(W + "val", layout.Start switch
+                {
+                    TextSectionStart.Continuous => "continuous", TextSectionStart.OddPage => "oddPage",
+                    TextSectionStart.NextColumn => "nextColumn", _ => "evenPage"
+                })),
+                new XElement(W + "pgSz", Measure("w", page.Width), Measure("h", page.Height),
+                    page.Width > page.Height ? new XAttribute(W + "orient", "landscape") : null),
+                new XElement(W + "pgMar", Measure("top", page.Top), Measure("right", page.Right), Measure("bottom", page.Bottom),
+                    Measure("left", page.Left), Measure("header", layout.HeaderFooter?.HeaderDistance ?? 24),
+                    Measure("footer", layout.HeaderFooter?.FooterDistance ?? 24), Measure("gutter", 0)),
+                WriteWordPageBorder(layout.Decorations?.Border),
+                WriteWordLineNumbering(layout.LineNumbering),
+                layout.PageNumberStart is { } number ? new XElement(W + "pgNumType", new XAttribute(W + "start", number)) : null,
+                WriteWordColumns(layout.Columns),
+                layout.HeaderFooter?.DifferentFirstPage == true ? new XElement(W + "titlePg") : null,
+                WriteWordDocumentGrid(layout.DocumentGrid));
+        }
+
+        static XAttribute Measure(string name, double points) => new(W + name, (int)Math.Round(points * 20));
+
+        static XElement? WriteWordColumns(TextColumnLayout layout)
+        {
+            if (layout == new TextColumnLayout()) return null;
+            bool custom = !layout.CustomColumns.IsDefaultOrEmpty;
+            return new XElement(W + "cols", new XAttribute(W + "num", layout.Count), Measure("space", layout.Gap),
+                layout.Separator ? new XAttribute(W + "sep", 1) : null,
+                custom ? new XAttribute(W + "equalWidth", 0) : null,
+                custom ? layout.CustomColumns.Select((column, index) => new XElement(W + "col", Measure("w", column.Width),
+                    index == layout.Count - 1 ? null : Measure("space", column.GapAfter))) : null);
+        }
+    }
+
+    private static XElement WriteParagraph(TextParagraph paragraph, TextNavigationWriter navigation, WordPictureWriter pictures,
+        WordNumberingWriter numbering, WordContentControlWriter controls)
+    {
+        var properties = new XElement(W + "pPr", numbering.WriteParagraphStyle(paragraph), numbering.WriteNumbering(paragraph.Numbering),
+            paragraph.SuppressLineNumbering ? new XElement(W + "suppressLineNumbers") : null,
+            ParagraphFlag("kinsoku", paragraph.Typography?.UseKinsoku),
+            ParagraphFlag("autoSpaceDE", paragraph.Typography?.SpaceLatin),
+            ParagraphFlag("autoSpaceDN", paragraph.Typography?.SpaceDigits),
+            ParagraphFlag("snapToGrid", paragraph.Typography?.SnapToGrid),
+            WordNumberingWriter.WriteIndent(paragraph.Numbering));
+        if (paragraph.Alignment != ParagraphAlignment.Left)
+            properties.Add(new XElement(W + "jc", new XAttribute(W + "val", paragraph.Alignment switch
+            {
+                ParagraphAlignment.Center => "center", ParagraphAlignment.Right => "right", _ => "both"
+            })));
+        if (paragraph.OutlineLevel is { } level)
+            properties.Add(new XElement(W + "outlineLvl", new XAttribute(W + "val", level == 0 ? 9 : level - 1)));
+        if (paragraph.Proofing is { } proofing && (proofing.Language is not null || proofing.Disabled))
+            properties.Add(new XElement(W + "rPr", WriteProofingProperties(proofing.Language, proofing.Disabled)));
+        var result = new XElement(W + "p", properties.HasElements ? properties : null);
+        int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
+        if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
+            result.Add(paragraph.Runs.Select(WriteContent));
+        else
+            navigation.Append(result, paragraph, WriteContent);
+        return result;
+
+        XElement WriteContent(TextRun run)
+        {
+            if (run.ContentControl is { } control) return controls.Write(control, paragraph.Id, controlIndex++, ref pictureIndex);
+            if (run.Equation is { } equation)
+            {
+                navigation.EquationIdentity(paragraph.Id, equationIndex++, equation.Id);
+                return WriteWordEquation(equation);
+            }
+            return run.Picture is { } picture ? pictures.Write(picture, paragraph.Id, pictureIndex++) : WriteProofedRun(run, paragraph.Proofing);
+        }
+        static XElement? ParagraphFlag(string name, bool? enabled) => enabled is { } value
+            ? new XElement(W + name, new XAttribute(W + "val", value ? "1" : "0")) : null;
+    }
+
+    private static XElement WriteTable(PackageWriter package, TextTable table, int tableIndex, TextNavigationWriter navigation, WordPictureWriter pictures,
+        WordNumberingWriter numbering, WordContentControlWriter controls)
+    {
+        string key = $"table:{tableIndex}";
+        package.Identity(key, table.Id);
+        var properties = new XElement(W + "tblPr",
+            new XElement(W + "tblW", new XAttribute(W + "w", Twips(table.ColumnWidths.Sum())), new XAttribute(W + "type", "dxa")),
+            new XElement(W + "tblBorders", new[] { "top", "left", "bottom", "right", "insideH", "insideV" }.Select(edge =>
+                new XElement(W + edge, new XAttribute(W + "val", "single"), new XAttribute(W + "sz", 4), new XAttribute(W + "color", "C7D6CB")))),
+            new XElement(W + "tblLayout", new XAttribute(W + "type", "fixed")));
+        var grid = new XElement(W + "tblGrid", table.ColumnWidths.Select(width => new XElement(W + "gridCol", new XAttribute(W + "w", Twips(width)))));
+        var rows = table.Rows.Select((row, rowIndex) =>
+        {
+            string rowKey = $"{key}:row:{rowIndex}";
+            package.Identity(rowKey, row.Id);
+            int first = 0;
+            return new XElement(W + "tr", row.Header ? new XElement(W + "trPr", new XElement(W + "tblHeader")) : null,
+                row.Cells.Select((cell, cellIndex) =>
+                {
+                    string cellKey = $"{rowKey}:cell:{cellIndex}";
+                    package.Identity(cellKey, cell.Id);
+                    double width = table.ColumnWidths.Skip(first).Take(cell.ColumnSpan).Sum();
+                    first += cell.ColumnSpan;
+                    return new XElement(W + "tc",
+                        new XElement(W + "tcPr",
+                            new XElement(W + "tcW", new XAttribute(W + "w", Twips(width)), new XAttribute(W + "type", "dxa")),
+                            cell.ColumnSpan != 1 ? new XElement(W + "gridSpan", new XAttribute(W + "val", cell.ColumnSpan)) : null,
+                            cell.Fill is { } color ? new XElement(W + "shd", new XAttribute(W + "val", "clear"), new XAttribute(W + "fill", ColorValue(color))) : null),
+                        cell.Paragraphs.Select((p, i) =>
+                        {
+                            package.Identity($"{cellKey}:p:{i}", p.Id);
+                            return WriteParagraph(p, navigation, pictures, numbering, controls);
+                        }));
+                }));
+        });
+        return new XElement(W + "tbl", properties, grid, rows);
+
+        static int Twips(double value) => (int)Math.Round(value * 20);
+    }
+
+    private static string RoleName(ParagraphRole role) => role switch
+    {
+        ParagraphRole.Title => "Title", ParagraphRole.Heading => "Heading1", ParagraphRole.Subheading => "Heading2",
+        ParagraphRole.Caption => "Caption", _ => "Normal"
+    };
+
+    private static XElement WriteRun(TextRun run)
+    {
+        var properties = WriteWordRunFormat(run.Format);
+        var item = new XElement(W + "r", properties.HasElements ? properties : null);
+        var value = run.Text.Contains(TextColumnLayout.Break)
+            ? string.Join(TextColumnLayout.Break, run.Text.Split(TextColumnLayout.Break).Select(text => text.ReplaceLineEndings("\n")))
+            : run.Text.ReplaceLineEndings("\n");
+        int start = 0;
+        for (int i = 0; i < value.Length; i++)
+        {
+            if (value[i] is not ('\t' or '\n' or TextColumnLayout.Break))
+                continue;
+            if (i > start)
+                item.Add(Literal(W + "t", value[start..i]));
+            item.Add(new XElement(W + (value[i] == '\t' ? "tab" : "br"),
+                value[i] == TextColumnLayout.Break ? new XAttribute(W + "type", "column") : null));
+            start = i + 1;
+        }
+        if (start < value.Length || value.Length == 0)
+            item.Add(Literal(W + "t", value[start..]));
+        return item;
+    }
+
+    private static XElement WriteTextStyles(bool hasLinks, WordNumberingWriter numbering, TextProofingSettings? proofing)
+    {
+        var styles = new XElement(W + "styles", new XAttribute(XNamespace.Xmlns + "w", W));
+        if (proofing is { } options && (options.DefaultLanguage is not null || !options.Enabled))
+            styles.Add(new XElement(W + "docDefaults", new XElement(W + "rPrDefault",
+                new XElement(W + "rPr", WriteProofingProperties(options.DefaultLanguage, !options.Enabled)))));
+        foreach (var role in Enum.GetValues<ParagraphRole>())
+        {
+            var name = RoleName(role);
+            bool normal = role == ParagraphRole.Body;
+            bool caption = role == ParagraphRole.Caption;
+            var outline = role == ParagraphRole.Heading ? 0 : role == ParagraphRole.Subheading ? 1 : (int?)null;
+            styles.Add(new XElement(W + "style",
+                new XAttribute(W + "type", "paragraph"), new XAttribute(W + "styleId", name),
+                normal ? new XAttribute(W + "default", 1) : null,
+                new XElement(W + "name", new XAttribute(W + "val", name)),
+                normal ? null : new XElement(W + "basedOn", new XAttribute(W + "val", "Normal")),
+                normal ? null : new XElement(W + "next", new XAttribute(W + "val", "Normal")),
+                new XElement(W + "qFormat"),
+                new XElement(W + "pPr",
+                    normal || caption ? null : new XElement(W + "keepNext"),
+                    new XElement(W + "spacing", new XAttribute(W + "before", normal ? 0 : caption ? 40 : 180),
+                        new XAttribute(W + "after", normal ? 140 : caption ? 130 : 170)),
+                    outline is { } level ? new XElement(W + "outlineLvl", new XAttribute(W + "val", level)) : null),
+                new XElement(W + "rPr",
+                    new XElement(W + "rFonts", new XAttribute(W + "ascii", "Aptos"), new XAttribute(W + "hAnsi", "Aptos"), new XAttribute(W + "eastAsia", "Microsoft YaHei")),
+                    normal || caption ? null : new XElement(W + "b"),
+                    caption ? new XElement(W + "color", new XAttribute(W + "val", "4A5E56")) : null,
+                    new XElement(W + "sz", new XAttribute(W + "val", role switch
+                    {
+                        ParagraphRole.Title => 58, ParagraphRole.Heading => 36, ParagraphRole.Subheading => 28,
+                        ParagraphRole.Caption => 20, _ => 23
+                    })))));
+        }
+        if (hasLinks)
+            styles.Add(new XElement(W + "style", new XAttribute(W + "type", "character"), new XAttribute(W + "styleId", "Hyperlink"),
+                new XElement(W + "name", new XAttribute(W + "val", "Hyperlink")),
+                new XElement(W + "rPr", new XElement(W + "color", new XAttribute(W + "val", "315F9D")),
+                    new XElement(W + "u", new XAttribute(W + "val", "single")))));
+        styles.Add(numbering.WriteAdditionalStyles());
+        return styles;
+    }
+}

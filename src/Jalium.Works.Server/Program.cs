@@ -1,0 +1,166 @@
+using System.Net;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+using Jalium.Works.Server;
+
+var builder = WebApplication.CreateSlimBuilder(args);
+var configuration = ServiceConfiguration.Load(builder.Configuration);
+builder.WebHost.UseKestrelHttpsConfiguration();
+builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = ConversionQueue.MaximumInputBytes);
+if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
+    builder.WebHost.UseUrls("http://127.0.0.1:5184");
+builder.Services.AddSingleton(configuration);
+builder.Services.AddSingleton<ConversionQueue>();
+builder.Services.AddSingleton<DocumentArchive>();
+builder.Services.AddSingleton<ServiceAuditJournal>();
+builder.Services.AddHostedService(services => services.GetRequiredService<ConversionQueue>());
+builder.Services.ConfigureHttpJsonOptions(options =>
+{
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, ServiceJson.Default);
+    options.SerializerOptions.TypeInfoResolverChain.Insert(0, WorksProtocolJson.Default);
+});
+
+var app = builder.Build();
+var subjectKey = new object();
+var audit = app.Services.GetRequiredService<ServiceAuditJournal>();
+app.UseRouting();
+app.Use(async (context, next) =>
+{
+    if (!context.Request.Path.StartsWithSegments("/v1"))
+    {
+        await next(context);
+        return;
+    }
+    ServiceAuditScope? scope = null;
+    bool recorded = false;
+    string? diagnostic = null;
+    bool disconnected = false;
+    async Task WriteFailure(int status, WorksDiagnostic issue)
+    {
+        diagnostic = issue.Code;
+        context.Response.StatusCode = status;
+        await context.Response.WriteAsJsonAsync(scope is null ? issue : issue with { TraceId = scope.Trace },
+            WorksProtocolJson.Default.WorksDiagnostic, cancellationToken: context.RequestAborted);
+    }
+
+    try
+    {
+        if (!context.Request.IsHttps && (context.Connection.RemoteIpAddress is not { } host || !IPAddress.IsLoopback(host)))
+            throw ConversionQueue.Failure(403, "TRANSPORT_REQUIRED", "远程请求需要 HTTPS。", "使用服务的 HTTPS 入口。");
+        if (configuration.Authenticate(context.Request) is not { } principal)
+            throw ConversionQueue.Failure(401, "AUTH_REQUIRED", "需要有效的服务凭据。", "使用管理员分配的访问令牌。");
+        context.Items[subjectKey] = principal;
+        context.Response.Headers.CacheControl = "no-store";
+        scope = ServiceAuditScope.ForRequest(context, principal);
+        if (scope is not null)
+        {
+            await scope.StartAsync(context, audit);
+            recorded = true;
+        }
+        await next(context);
+    }
+    catch (JobFailure error) when (!context.Response.HasStarted)
+    {
+        if (error.Status == 401)
+            context.Response.Headers.WWWAuthenticate = "Bearer";
+        await WriteFailure(error.Status, error.Issue);
+    }
+    catch (WorksSdkException error) when (!context.Response.HasStarted)
+    {
+        var status = error.Diagnostic.Code switch
+        {
+            "PERMISSION_DENIED" or "WORKSHEET_PROTECTED" => 403,
+            "DOCUMENT_CORRUPT" => 422,
+            "FORMAT_UNSUPPORTED" => 415,
+            "REVISION_CONFLICT" or "EXPORT_LOSS_BLOCKED" or "IDEMPOTENCY_CONFLICT" => 409,
+            "RESOURCE_LIMIT" => 413,
+            "SOURCE_NOT_FOUND" => 404,
+            "FEATURE_UNSUPPORTED" or "INVALID_ARGUMENT" or "CELL_VALIDATION_FAILED" or "MERGED_CELL_CONFLICT" or
+                "SPILL_DESTINATION_READ_ONLY" or "FIXED_ARRAY_EDIT_CONFLICT" or "PIVOT_EDIT_CONFLICT" => 400,
+            _ => 500
+        };
+        await WriteFailure(status, error.Diagnostic);
+    }
+    catch (BadHttpRequestException error) when (error.StatusCode == 413 && !context.Response.HasStarted)
+    {
+        var failure = ConversionQueue.Failure(413, "RESOURCE_LIMIT", "请求超出接口的大小预算。", "拆分输入后重试。");
+        await WriteFailure(failure.Status, failure.Issue);
+    }
+    catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { disconnected = true; }
+    catch (Exception error) when (!context.Response.HasStarted)
+    {
+        app.Logger.LogError("Works API request failed for {TraceId}: {ErrorKind}", scope?.Trace ?? context.TraceIdentifier, error.GetType().Name);
+        var failure = ConversionQueue.Failure(500, "INTERNAL_ERROR", "服务暂时无法处理作业。", "使用追踪标识由管理员检查服务状态。", true);
+        await WriteFailure(failure.Status, failure.Issue);
+    }
+    catch
+    {
+        diagnostic = "INTERNAL_ERROR";
+        disconnected = true;
+        throw;
+    }
+    finally
+    {
+        if (recorded && scope is not null)
+        {
+            try
+            {
+                await scope.CompleteAsync(audit, context.Response.StatusCode, diagnostic,
+                    disconnected || context.RequestAborted.IsCancellationRequested);
+            }
+            catch (Exception error)
+            {
+                app.Logger.LogError("Works audit completion failed for {TraceId}: {ErrorKind}", scope.Trace, error.GetType().Name);
+            }
+        }
+    }
+});
+
+ServicePrincipal Principal(HttpContext context) => (ServicePrincipal)context.Items[subjectKey]!;
+
+DocumentRoutes.Map(app, Principal);
+ServiceAuditRoutes.Map(app, Principal);
+
+app.MapGet("/healthz", () => TypedResults.Ok(new HealthStatus("ready")));
+app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, CancellationToken token) =>
+{
+    var upload = ctx.Request;
+    if (!Guid.TryParse(upload.Headers["Idempotency-Key"], out var key) || key == Guid.Empty)
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效幂等键。", "使用 Idempotency-Key 发送 GUID。");
+    if (!Enum.GetNames<DocumentFormat>().Any(name => string.Equals(name, upload.Query["format"], StringComparison.OrdinalIgnoreCase))
+        || !Enum.TryParse<DocumentFormat>(upload.Query["format"], true, out var outputFormat))
+        throw ConversionQueue.Failure(400, "FORMAT_UNSUPPORTED", "输出格式无效。", "使用 Pdf、Works、Docx、Xlsx、Pptx、Text、Csv 或 Tsv。");
+    if (upload.ContentLength is > ConversionQueue.MaximumInputBytes)
+        throw ConversionQueue.Failure(413, "RESOURCE_LIMIT", "上传文件超过 96 MB。", "拆分输入后重试。");
+    bool allowLoss = false;
+    if (upload.Query.TryGetValue("allowLoss", out var flag) && !bool.TryParse(flag, out allowLoss))
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "兼容性转换标记无效。", "使用 true 或 false。");
+    string encoded = upload.Headers["X-Works-Filename"].ToString();
+    if (encoded.Length is 0 or > 768)
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效文件名提示。", "使用 X-Works-Filename 发送编码后的文件名。");
+    string extension = Path.GetExtension(Uri.UnescapeDataString(encoded)).ToLowerInvariant();
+    if (!ConversionQueue.IsExtension(extension)) extension = ".bin";
+    var job = await queue.SubmitAsync(Principal(ctx), upload.Body, key, extension, outputFormat, allowLoss, token,
+        auditTraceId: ServiceAuditScope.GetTraceId(ctx));
+    ServiceAuditScope.SetResource(ctx, job.Id);
+    return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
+}).WithAudit(RemoteServiceOperation.SubmitJob);
+
+app.MapGet("/v1/jobs/{id:guid}", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token)
+    => TypedResults.Ok(await queue.GetAsync(Principal(ctx), id, token))).WithAudit(RemoteServiceOperation.ReadJob);
+app.MapDelete("/v1/jobs/{id:guid}", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token)
+    => TypedResults.Ok(await queue.CancelAsync(Principal(ctx), id, token))).WithAudit(RemoteServiceOperation.CancelJob);
+app.MapPost("/v1/jobs/{id:guid}/replay", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token) =>
+{
+    if (!Guid.TryParse(ctx.Request.Headers["Idempotency-Key"], out var key) || key == Guid.Empty)
+        throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效幂等键。", "使用 Idempotency-Key 发送 GUID。");
+    var job = await queue.ReplayAsync(Principal(ctx), id, key, token, ServiceAuditScope.GetTraceId(ctx));
+    return TypedResults.Accepted($"/v1/jobs/{job.Id:D}", job);
+}).WithAudit(RemoteServiceOperation.ReplayJob);
+app.MapGet("/v1/jobs/{id:guid}/artifact", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token) =>
+{
+    string path = await queue.ArtifactAsync(Principal(ctx), id, token);
+    return Results.File(path, Path.GetExtension(path) == ".pdf" ? "application/pdf" : "application/octet-stream",
+        $"works-{id:N}{Path.GetExtension(path)}", enableRangeProcessing: true);
+}).WithAudit(RemoteServiceOperation.DownloadJob);
+await app.RunAsync();

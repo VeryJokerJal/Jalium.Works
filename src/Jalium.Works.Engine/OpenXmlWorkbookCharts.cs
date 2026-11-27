@@ -1,0 +1,293 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static readonly XNamespace ChartXml = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+    private static readonly XNamespace WorksheetDrawing = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    private const string ChartMime = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
+    private const string DrawingMime = "application/vnd.openxmlformats-officedocument.drawing+xml";
+
+    private static bool TryReadChartAnchor(XElement element, out WorksheetChartAnchor anchor)
+    {
+        anchor = null!;
+        if (element.Name == WorksheetDrawing + "absoluteAnchor" && element.Element(WorksheetDrawing + "pos") is { } position &&
+            TryLong(Attr(position, "x"), out long absoluteX) && TryLong(Attr(position, "y"), out long absoluteY) &&
+            TryReadExtent(element, out long absoluteWidth, out long absoluteHeight))
+        {
+            anchor = new(default, Width: absoluteWidth, Height: absoluteHeight, Absolute: new(absoluteX, absoluteY));
+            return true;
+        }
+        if (!ReadMarker(element.Element(WorksheetDrawing + "from"), out var from)) return false;
+        if (element.Name == WorksheetDrawing + "twoCellAnchor" && ReadMarker(element.Element(WorksheetDrawing + "to"), out var to))
+        {
+            var behavior = Attr(element, "editAs") switch
+            {
+                "oneCell" => WorksheetChartAnchorBehavior.MoveOnly,
+                "absolute" => WorksheetChartAnchorBehavior.Fixed,
+                _ => WorksheetChartAnchorBehavior.MoveAndResize
+            };
+            anchor = new WorksheetChartAnchor(from, to, Behavior: behavior);
+            return true;
+        }
+        if (element.Name != WorksheetDrawing + "oneCellAnchor" || !TryReadExtent(element, out long width, out long height))
+            return false;
+        anchor = new WorksheetChartAnchor(from, Width: width, Height: height);
+        return true;
+
+        static bool TryReadExtent(XElement element, out long width, out long height)
+        {
+            var extent = Child(element, "ext");
+            bool validWidth = TryLong(Attr(extent, "cx"), out width);
+            return TryLong(Attr(extent, "cy"), out height) && validWidth;
+        }
+
+        static bool ReadMarker(XElement? marker, out WorksheetChartMarker result)
+        {
+            result = default;
+            if (marker is null || !TryLong(Child(marker, "colOff")?.Value, out long x) ||
+                !TryLong(Child(marker, "rowOff")?.Value, out long y)) return false;
+            var cell = new CellAddress(Integer(Child(marker, "row")?.Value, -1), Integer(Child(marker, "col")?.Value, -1));
+            if (!cell.IsValid) return false;
+            result = new WorksheetChartMarker(cell, x, y);
+            return true;
+        }
+    }
+
+    private static WorksheetChart? ReadWorksheetChart(PackageReader package, XElement space, string file, string identity,
+        WorksheetChartAnchor anchor, bool printWithSheet, ImmutableArray<CompatibilityNotice>.Builder notices,
+        bool reportWorksheetDesign = true)
+    {
+        var chart = space.Element(ChartXml + "chart");
+        var plot = chart?.Element(ChartXml + "plotArea");
+        if (plot is null) return null;
+        var groups = plot.Elements().Where(element => element.Name.Namespace == ChartXml &&
+            element.Name.LocalName.EndsWith("Chart", StringComparison.Ordinal)).ToArray();
+        if (groups.Length != 1) return null;
+        var group = groups[0];
+        var kind = group.Name.LocalName switch
+        {
+            "barChart" when Val(group, "barDir") == "bar" => WorksheetChartKind.Bar,
+            "barChart" when Val(group, "barDir") == "col" => WorksheetChartKind.Column,
+            "lineChart" => WorksheetChartKind.Line,
+            "areaChart" => WorksheetChartKind.Area,
+            "pieChart" => WorksheetChartKind.Pie,
+            "doughnutChart" => WorksheetChartKind.Doughnut,
+            "scatterChart" => WorksheetChartKind.Scatter,
+            _ => (WorksheetChartKind)(-1)
+        };
+        if (!Enum.IsDefined(kind)) return null;
+        bool dates = plot.Element(ChartXml + "dateAx") is not null;
+        var series = ImmutableArray.CreateBuilder<WorksheetChartSeries>();
+        foreach (var item in group.Elements(ChartXml + "ser").Take(WorkbookCharts.MaximumSeries + 1))
+        {
+            bool scatter = kind == WorksheetChartKind.Scatter;
+            if (series.Count == WorkbookCharts.MaximumSeries ||
+                !TryReadChartSource(item.Element(ChartXml + (scatter ? "yVal" : "val")), out var values) || values is null ||
+                !TryReadChartSource(item.Element(ChartXml + (scatter ? "xVal" : "cat")), out var categories))
+                return null;
+            var title = item.Element(ChartXml + "tx");
+            WorksheetChartSource? nameSource = null;
+            if (title?.Element(ChartXml + "strRef") is not null && !TryReadChartSource(title, out nameSource)) return null;
+            string name = title?.Element(ChartXml + "v")?.Value ?? nameSource?.Cache.FirstOrDefault().Text ?? $"系列 {series.Count + 1}";
+            series.Add(new WorksheetChartSeries(package.Identity(identity + ":series:" + series.Count), name, values, categories, nameSource)
+            {
+                Formatting = reportWorksheetDesign ? ReadWorksheetSeriesFormatting(item, kind) : null
+            });
+        }
+        string titleText = string.Concat(chart!.Element(ChartXml + "title")?.Descendants(A + "t").Select(item => item.Value) ?? []);
+        var result = new WorksheetChart(package.Identity(identity), titleText, kind, anchor, series.ToImmutable(),
+            ShowLegend: chart.Element(ChartXml + "legend") is not null,
+            IncludeHiddenRows: Val(chart, "plotVisOnly") is "0" or "false", DateAxis: dates,
+            Blanks: Val(chart, "dispBlanksAs") == "zero" ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
+            PrintWithSheet: printWithSheet)
+        {
+            Formatting = reportWorksheetDesign ? ReadWorksheetChartFormatting(chart, plot, group, kind, dates) : null
+        };
+        if (!WorkbookCharts.Valid(result)) return null;
+        if (reportWorksheetDesign && (Val(group, "grouping") is { } grouping && grouping is not ("standard" or "clustered") ||
+            Val(group, "scatterStyle") is { } style && style != "marker" ||
+            Val(chart, "dispBlanksAs") == "span" ||
+            space.Descendants().Any(item => item.Name.Namespace == ChartXml && (item.Name.LocalName is
+                "multiLvlStrRef" or "pivotSource" or "externalData" or "style" or "dTable" ||
+                item.Name.LocalName == "dLbls" && (item.Parent != group || item.Elements(ChartXml + "dLbl").Any() ||
+                    ChartFlag(item, "showSerName") || ChartFlag(item, "showLegendKey")) ||
+                item.Name.LocalName == "trendline" && (Val(item, "trendlineType") != "linear" || item.Elements().Any(child =>
+                    child.Name.LocalName is not ("name" or "trendlineType") &&
+                    !(child.Name.LocalName is "dispRSqr" or "dispEq" && Attr(child, "val") is "0" or "false"))) ||
+                item.Name.LocalName == "errBars" && (Val(item, "errValType") is not ("fixedVal" or "percentage" or "stdDev") ||
+                    (Val(item, "errDir") == "x" && kind != WorksheetChartKind.Bar)) ||
+                item.Name.LocalName == "spPr" && (item.Parent?.Name.LocalName is not ("ser" or "marker") ||
+                    !item.Descendants(A + "srgbClr").Any()))) ||
+            chart.Element(ChartXml + "title")?.Descendants(ChartXml + "strRef").Any() == true ||
+            plot.Elements(ChartXml + "valAx").Count() > (kind == WorksheetChartKind.Scatter ? 2 : 1)))
+            notices.Add(Loss("XLS-CHART-DESIGN", file, "图表已载入，部分原始样式、标签或专业坐标轴设置仅随原文件保留。"));
+        return result;
+    }
+
+    private static bool TryReadChartSource(XElement? container, out WorksheetChartSource? result)
+    {
+        result = null;
+        if (container is null) return true;
+        if (container.Elements().FirstOrDefault() is not { } node || node.Name.Namespace != ChartXml ||
+            container.Elements().Skip(1).Any()) return false;
+        string name = node.Name.LocalName;
+        bool numbers = name is "numRef" or "numLit";
+        bool reference = name is "numRef" or "strRef";
+        if (!numbers && name is not ("strRef" or "strLit")) return false;
+        string? formula = reference ? node.Element(ChartXml + "f")?.Value : null;
+        if (reference && string.IsNullOrWhiteSpace(formula)) return false;
+        var cache = reference ? node.Element(ChartXml + (numbers ? "numCache" : "strCache")) : node;
+        int count = Integer(Val(cache, "ptCount"));
+        if (count is < 0 or > WorkbookCharts.MaximumPoints) return false;
+        var points = new FormulaValue[count];
+        var unique = new HashSet<int>();
+        foreach (var point in cache?.Elements(ChartXml + "pt") ?? [])
+        {
+            int position = Integer(Attr(point, "idx"), -1);
+            if (position < 0 || position >= count || !unique.Add(position)) return false;
+            string token = point.Element(ChartXml + "v")?.Value ?? "";
+            points[position] = numbers ? double.TryParse(token, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+                ? FormulaValue.Numeric(value) : token.StartsWith('#') ? FormulaValue.Error(token) : FormulaValue.Blank
+                : FormulaValue.String(token);
+        }
+        result = new WorksheetChartSource(formula is null ? null :
+            "=" + WorkbookReferences.FutureFunctions(formula.TrimStart('='), toOpenXml: false),
+            numbers ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels)
+        {
+            Cache = [.. points],
+            FormatCode = cache?.Element(ChartXml + "formatCode")?.Value ?? "General"
+        };
+        return true;
+    }
+
+    private static XElement WriteWorksheetChartFrame(uint id, string relation, string? description = null)
+        => new(WorksheetDrawing + "graphicFrame",
+            new XElement(WorksheetDrawing + "nvGraphicFramePr",
+                new XElement(WorksheetDrawing + "cNvPr", new XAttribute("id", id), new XAttribute("name", $"Chart {id}"),
+                    string.IsNullOrEmpty(description) ? null : new XAttribute("descr", description)),
+                new XElement(WorksheetDrawing + "cNvGraphicFramePr")),
+            new XElement(WorksheetDrawing + "xfrm",
+                new XElement(A + "off", new XAttribute("x", 0), new XAttribute("y", 0)),
+                new XElement(A + "ext", new XAttribute("cx", 0), new XAttribute("cy", 0))),
+            new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", ChartXml.NamespaceName),
+                new XElement(ChartXml + "chart", new XAttribute(R + "id", relation)))));
+
+    private static XElement WriteWorksheetChart(WorksheetChartProjection projection)
+    {
+        var chart = projection.Chart;
+        var format = chart.Formatting;
+        bool scatter = chart.Kind == WorksheetChartKind.Scatter;
+        bool horizontal = chart.Kind == WorksheetChartKind.Bar;
+        bool pie = chart.Kind is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut;
+        bool bar = chart.Kind is WorksheetChartKind.Bar or WorksheetChartKind.Column;
+        const int categoryAxis = 123101, valueAxis = 123102;
+        var group = new XElement(ChartXml + (chart.Kind switch
+        {
+            WorksheetChartKind.Line => "lineChart", WorksheetChartKind.Area => "areaChart",
+            WorksheetChartKind.Pie => "pieChart", WorksheetChartKind.Doughnut => "doughnutChart",
+            WorksheetChartKind.Scatter => "scatterChart", _ => "barChart"
+        }),
+            bar ? ChartValue("barDir", horizontal ? "bar" : "col") : null,
+            !pie && !scatter ? ChartValue("grouping", bar ? "clustered" : "standard") : null,
+            scatter ? ChartValue("scatterStyle", "marker") : null,
+            ChartValue("varyColors", pie ? 1 : 0));
+        for (int index = 0; index < chart.Series.Length; index++)
+        {
+            var item = chart.Series[index];
+            var values = projection.Series[index];
+            group.Add(new XElement(ChartXml + "ser", ChartValue("idx", index), ChartValue("order", index),
+                item.NameSource is { } names && names.Formula is not null
+                    ? WriteChartSource("tx", names, new WorksheetChartVector([new(FormulaValue.String(values.Name), false)], "General"))
+                    : new XElement(ChartXml + "tx", new XElement(ChartXml + "v", values.Name)),
+                WriteWorksheetSeriesPaint(item.Formatting, chart.Kind),
+                scatter ? new XElement(ChartXml + "marker", ChartValue("symbol", "circle"), ChartValue("size", 6),
+                    WriteWorksheetSeriesPaint(item.Formatting, WorksheetChartKind.Column)) : null,
+                WriteWorksheetTrend(item.Formatting), WriteWorksheetErrorBars(item.Formatting, chart.Kind),
+                item.Categories is { } categories && values.Categories is { } category
+                    ? WriteChartSource(scatter ? "xVal" : "cat", categories, category) : null,
+                WriteChartSource(scatter ? "yVal" : "val", item.Values, values.Values)));
+        }
+        string sourceFormat = projection.Series.FirstOrDefault()?.Values.FormatCode ?? "General";
+        group.Add(WriteChartLabels(format?.DataLabels, sourceFormat));
+        if (chart.Kind == WorksheetChartKind.Doughnut) group.Add(ChartValue("holeSize", 55));
+        if (!pie) group.Add(ChartValue("axId", categoryAxis), ChartValue("axId", valueAxis));
+        var plot = new XElement(ChartXml + "plotArea", group);
+        if (!pie)
+        {
+            string dateFormat = projection.Series.FirstOrDefault()?.Categories?.FormatCode ?? "yyyy-mm-dd";
+            if (dateFormat == "General") dateFormat = "yyyy-mm-dd";
+            plot.Add(ChartAxis(scatter ? "valAx" : chart.DateAxis ? "dateAx" : "catAx", categoryAxis, valueAxis,
+                horizontal ? "l" : "b", chart.DateAxis ? dateFormat : null, options: format?.CategoryAxis),
+                ChartAxis("valAx", valueAxis, categoryAxis, horizontal ? "b" : "l", null, grid: true,
+                    crossesCategories: !scatter, options: format?.ValueAxis, sourceFormat: sourceFormat));
+        }
+        return new XElement(ChartXml + "chartSpace", new XAttribute(XNamespace.Xmlns + "a", A),
+            ChartValue("date1904", projection.DateSystem == WorkbookDateSystem.Excel1904 ? 1 : 0),
+            new XElement(ChartXml + "chart",
+                WriteChartTitle(chart.Title),
+                ChartValue("autoTitleDeleted", chart.Title.Length == 0 ? 1 : 0), plot,
+                chart.ShowLegend ? new XElement(ChartXml + "legend", ChartValue("legendPos", format?.LegendPosition switch
+                {
+                    WorksheetChartLegendPosition.Top => "t", WorksheetChartLegendPosition.Left => "l",
+                    WorksheetChartLegendPosition.Right => "r", _ => "b"
+                })) : null,
+                ChartValue("plotVisOnly", chart.IncludeHiddenRows ? 0 : 1),
+                ChartValue("dispBlanksAs", chart.Blanks == WorksheetChartBlankMode.Zero ? "zero" : "gap")));
+    }
+
+    private static XElement ChartAxis(string kind, int id, int cross, string position, string? format, bool grid = false,
+        bool crossesCategories = false, WorksheetChartAxis? options = null, string? sourceFormat = null) => new(ChartXml + kind,
+        ChartValue("axId", id), new XElement(ChartXml + "scaling",
+            options?.LogarithmicBase is { } basis ? ChartValue("logBase", basis) : null,
+            ChartValue("orientation", options?.Reversed == true ? "maxMin" : "minMax"),
+            options?.Maximum is { } max ? ChartValue("max", max) : null,
+            options?.Minimum is { } min ? ChartValue("min", min) : null),
+        ChartValue("delete", 0), ChartValue("axPos", position),
+        (options?.MajorGridlines ?? grid) ? new XElement(ChartXml + "majorGridlines") : null,
+        options?.MinorGridlines == true ? new XElement(ChartXml + "minorGridlines") : null,
+        WriteChartTitle(options?.Title),
+        options is null ? WriteChartNumbering(format, linked: false) :
+            WriteChartNumbering(options.NumberFormat, options.LinkNumberFormat, format ?? (options.LinkNumberFormat ? sourceFormat : "General")),
+        ChartValue("tickLblPos", options?.ShowTickLabels == false ? "none" : "nextTo"),
+        ChartValue("crossAx", cross), ChartValue("crosses", "autoZero"),
+        kind is "catAx" or "dateAx" ? ChartValue("auto", 1) : null,
+        kind == "catAx" ? ChartValue("lblAlgn", "ctr") : null,
+        kind is "catAx" or "dateAx" ? ChartValue("lblOffset", 100) : null,
+        kind == "dateAx" ? ChartValue("baseTimeUnit", "days") : null,
+        crossesCategories ? ChartValue("crossBetween", "between") : null,
+        options?.MajorUnit is { } major ? ChartValue("majorUnit", major) : null,
+        kind == "dateAx" && options?.MajorUnit is not null ? ChartValue("majorTimeUnit", "days") : null,
+        options?.MinorUnit is { } minor ? ChartValue("minorUnit", minor) : null,
+        kind == "dateAx" && options?.MinorUnit is not null ? ChartValue("minorTimeUnit", "days") : null);
+
+    private static XElement WriteChartSource(string container, WorksheetChartSource source, WorksheetChartVector vector)
+    {
+        bool numbers = source.Kind == WorksheetChartDataKind.Numbers && container != "tx";
+        string type = numbers ? "num" : "str";
+        var cache = new XElement(ChartXml + (type + (source.Formula is null ? "Lit" : "Cache")),
+            numbers ? new XElement(ChartXml + "formatCode", vector.FormatCode) : null,
+            ChartValue("ptCount", vector.Points.Length));
+        for (int index = 0; index < vector.Points.Length; index++)
+        {
+            var value = vector.Points[index].Value;
+            string? text = numbers ? value.Kind == FormulaValueKind.Number ? value.Number.ToString("R", CultureInfo.InvariantCulture) : null
+                : value.Kind is FormulaValueKind.Blank or FormulaValueKind.Error ? null : value.Display(culture: CultureInfo.InvariantCulture);
+            if (text is not null)
+                cache.Add(new XElement(ChartXml + "pt", new XAttribute("idx", index), new XElement(ChartXml + "v", text)));
+        }
+        return new XElement(ChartXml + container, source.Formula is { } formula
+            ? new XElement(ChartXml + (type + "Ref"), new XElement(ChartXml + "f",
+                WorkbookReferences.FutureFunctions(formula[1..], toOpenXml: true)), cache)
+            : cache);
+    }
+
+    private static XElement ChartValue(string name, object value) => new(ChartXml + name, new XAttribute("val", value));
+    private static string? Val(XElement? parent, string name) => Attr(parent?.Element(ChartXml + name), "val");
+    private static string ChartIdentity(int sheetIndex, int index) => $"sheet:{sheetIndex}:chart:{index}";
+    private static bool TryLong(string? text, out long result) =>
+        long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out result);
+}

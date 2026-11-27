@@ -1,0 +1,356 @@
+[CmdletBinding()]
+param(
+    [string]$Configuration = 'Debug',
+    [int]$RetryCount = 100,
+    [string]$ServerPath,
+    [string]$WorkerPath,
+    [string]$SdkSamplePath,
+    [string]$CredentialSdkPath
+)
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
+$artifacts = New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force
+$run = New-Item -ItemType Directory -Path (Join-Path $artifacts.FullName ('service-proof-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)))
+if (!$ServerPath) { $ServerPath = Join-Path $root "src/Jalium.Works.Server/bin/$Configuration/net10.0/Jalium.Works.Server.exe" }
+if (!$WorkerPath) { $WorkerPath = Join-Path $root "src/Jalium.Works.Cli/bin/$Configuration/net10.0/Jalium.Works.Cli.dll" }
+$binary = (Resolve-Path -LiteralPath $ServerPath).Path
+$worker = (Resolve-Path -LiteralPath $WorkerPath).Path
+$sample = if ($SdkSamplePath) { (Resolve-Path -LiteralPath $SdkSamplePath).Path }
+$credentialSdk = if ($CredentialSdkPath) {
+    if (!$IsWindows -or !$sample -or [Environment]::Version.Major -lt 10) {
+        throw 'CredentialSdkPath requires Windows, PowerShell on .NET 10, and the SDK sample executable.'
+    }
+    (Resolve-Path -LiteralPath $CredentialSdkPath).Path
+}
+
+function Get-TokenHash([string] $token) {
+    [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($token)))
+}
+
+$ownerKey = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$memberKey = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$foreignKey = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$unknownKey = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+$tenant = [Guid]::NewGuid()
+$owner = [Guid]::NewGuid()
+$member = [Guid]::NewGuid()
+$settingsPath = Join-Path $run.FullName 'keys.json'
+@(
+    @{ tenantId = $tenant; subjectId = $owner; tokenSha256 = (Get-TokenHash $ownerKey) },
+    @{ tenantId = $tenant; subjectId = $member; tokenSha256 = (Get-TokenHash $memberKey) },
+    @{ tenantId = [Guid]::NewGuid(); subjectId = [Guid]::NewGuid(); tokenSha256 = (Get-TokenHash $foreignKey) }
+) | ConvertTo-Json | Set-Content -LiteralPath $settingsPath -Encoding utf8
+$serviceEnvironment = @{
+    JALIUM_WORKS_SERVICE_KEYS = $settingsPath
+    JALIUM_WORKS_SERVICE_DATA = (Join-Path $run.FullName 'store')
+    JALIUM_WORKS_WORKER = $worker
+    Logging__LogLevel__Default = 'Warning'
+}
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try {
+    $listener.Start()
+    $address = "http://127.0.0.1:$($listener.LocalEndpoint.Port)"
+} finally { $listener.Stop() }
+
+function Start-WorksTestService([string] $attempt) {
+    $arguments = @{
+        FilePath = $binary
+        WorkingDirectory = (Split-Path $binary)
+        ArgumentList = @('--urls', $address)
+        Environment = $serviceEnvironment
+        WindowStyle = 'Hidden'
+        PassThru = $true
+        RedirectStandardOutput = (Join-Path $run.FullName "$attempt.out.txt")
+        RedirectStandardError = (Join-Path $run.FullName "$attempt.err.txt")
+    }
+    $process = Start-Process @arguments
+    for ($try = 0; $try -lt 60; $try++) {
+        $process.Refresh()
+        if ($process.HasExited) {
+            Get-Content -LiteralPath $arguments.RedirectStandardError -TotalCount 20 | Out-Host
+            throw 'The conversion service exited before it became ready.'
+        }
+        try {
+            $health = Invoke-RestMethod "$address/healthz" -TimeoutSec 1
+            if ($health.status -eq 'ready') { return $process }
+        } catch { }
+        Start-Sleep -Milliseconds 120
+    }
+    if (!$process.HasExited) { Stop-Process -Id $process.Id }
+    throw 'The conversion service did not become ready.'
+}
+
+function Assert-ServiceStatus([hashtable] $request, [int] $expected, [string] $code) {
+    $response = Invoke-WebRequest @request -SkipHttpErrorCheck
+    if ($response.StatusCode -ne $expected) {
+        throw "Expected HTTP $expected but received $($response.StatusCode)."
+    }
+    if ($code -and (ConvertFrom-Json -InputObject $response.Content).code -ne $code) {
+        throw "Expected diagnostic $code."
+    }
+}
+
+function Assert-SyntheticTokensAbsent([string[]] $tokens) {
+    $encoding = [Text.Encoding]::Latin1
+    $needles = @($tokens | ForEach-Object {
+        $_
+        $encoding.GetString([Text.Encoding]::Unicode.GetBytes($_))
+        $encoding.GetString([Text.Encoding]::BigEndianUnicode.GetBytes($_))
+    })
+    function Test-Content([string] $content) {
+        foreach ($needle in $needles) {
+            if ($content.Contains($needle, [StringComparison]::Ordinal)) {
+                throw 'A synthetic bearer token was found in service verification output.'
+            }
+        }
+    }
+
+    $files = @(Get-ChildItem -LiteralPath $run.FullName -Recurse -File)
+    foreach ($file in $files) {
+        Test-Content $file.FullName
+        $body = [IO.File]::ReadAllBytes($file.FullName)
+        Test-Content ($encoding.GetString($body))
+        if ($body.Length -lt 4 -or $body[0] -ne 0x50 -or $body[1] -ne 0x4B -or $body[2] -ne 3 -or $body[3] -ne 4) { continue }
+
+        $archive = [IO.Compression.ZipFile]::OpenRead($file.FullName)
+        try {
+            foreach ($entry in $archive.Entries) {
+                Test-Content $entry.FullName
+                $stream = $entry.Open()
+                $buffer = [IO.MemoryStream]::new()
+                try {
+                    $stream.CopyTo($buffer)
+                    Test-Content ($encoding.GetString($buffer.GetBuffer(), 0, [int]$buffer.Length))
+                } finally {
+                    $stream.Dispose()
+                    $buffer.Dispose()
+                }
+            }
+        } finally { $archive.Dispose() }
+    }
+    return $files.Count
+}
+
+function Test-DocumentArchive {
+    $ownerHeaders = @{ Authorization = 'Bearer ' + $ownerKey }
+    $memberHeaders = @{ Authorization = 'Bearer ' + $memberKey }
+    $foreignHeaders = @{ Authorization = 'Bearer ' + $foreignKey }
+    $upload = $ownerHeaders.Clone()
+    $upload['Idempotency-Key'] = [Guid]::NewGuid().ToString()
+    $upload['X-Works-Filename'] = 'version-proof.txt'
+    $original = [Text.Encoding]::UTF8.GetBytes('Version controlled local document' + [Environment]::NewLine + 'Additional paragraph')
+    $request = @{
+        Uri = "$address/v1/documents"; Headers = $upload; Method = 'Post'; ContentType = 'application/octet-stream'; Body = $original
+    }
+    $document = Invoke-RestMethod @request
+    if ($document.kind -ne 'Text' -or $document.role -ne 'Owner' -or $document.currentVersion.revision -ne 0 -or
+        (Invoke-RestMethod @request).id -ne $document.id) { throw 'Document import or replay failed.' }
+    $different = $request.Clone()
+    $different.Body = [Text.Encoding]::UTF8.GetBytes('different document')
+    Assert-ServiceStatus $different 409 'IDEMPOTENCY_CONFLICT'
+
+    $url = "$address/v1/documents/$($document.id)"
+    Assert-ServiceStatus @{Uri = $url; Headers = $foreignHeaders } 404 'DOCUMENT_NOT_FOUND'
+    Assert-ServiceStatus @{Uri = $url; Headers = $memberHeaders } 404 'DOCUMENT_NOT_FOUND'
+    $share = @{
+        Uri = "$url/shares"; Headers = $ownerHeaders; Method = 'Post'; ContentType = 'application/json'
+        Body = (@{ subjectId = $member; role = 'Reader' } | ConvertTo-Json)
+    }
+    if ((Invoke-RestMethod @share).role -ne 'Reader' -or (Invoke-RestMethod $url -Headers $memberHeaders).role -ne 'Reader') {
+        throw 'The registered reader could not access the shared document.'
+    }
+    $change = @{
+        baseRevision = 0; idempotencyKey = [Guid]::NewGuid()
+        edits = @(@{ type = 'setPageSetup'; page = @{ width = 612; height = 792; left = 48; top = 54; right = 48; bottom = 54 } })
+    }
+    $command = @{
+        Uri = "$url/commands"; Headers = $memberHeaders; Method = 'Post'; ContentType = 'application/json'
+        Body = ($change | ConvertTo-Json -Depth 8)
+    }
+    Assert-ServiceStatus $command 403 'PERMISSION_DENIED'
+    $share.Body = @{ subjectId = $member; role = 'Editor' } | ConvertTo-Json
+    Invoke-RestMethod @share | Out-Null
+    $version = Invoke-RestMethod @command
+    if ($version.revision -ne 1 -or $version.format -ne 'Works' -or $version.createdBy -ne $member -or
+        (Invoke-RestMethod @command).sha256 -ne $version.sha256) { throw 'Typed command or replay failed.' }
+
+    $change.edits[0].page.width = 600
+    $command.Body = $change | ConvertTo-Json -Depth 8
+    Assert-ServiceStatus $command 409 'IDEMPOTENCY_CONFLICT'
+    $change.idempotencyKey = [Guid]::NewGuid()
+    $command.Body = $change | ConvertTo-Json -Depth 8
+    Assert-ServiceStatus $command 409 'REVISION_CONFLICT'
+    $page = Invoke-RestMethod "$url/changes?after=0&limit=1" -Headers $memberHeaders
+    if ($page.nextRevision -ne 1 -or $page.versions[0].revision -ne 1 -or $page.hasMore) { throw 'Change cursor failed.' }
+
+    $edited = Join-Path $run.FullName 'history-one.jwork'
+    Invoke-WebRequest "$url/versions/1/artifact" -Headers $memberHeaders -OutFile $edited
+    if ((Get-FileHash -LiteralPath $edited -Algorithm SHA256).Hash -ne $version.sha256) { throw 'Versioned artifact hash mismatch.' }
+    $check = if ([IO.Path]::GetExtension($worker) -eq '.dll') { & dotnet $worker inspect $edited | ConvertFrom-Json }
+             else { & $worker inspect $edited | ConvertFrom-Json }
+    if ($LASTEXITCODE -ne 0 -or $check.content.page.width -ne 612) { throw 'Stored version did not contain the typed edit.' }
+
+    $http = [Net.Http.HttpClient]::new()
+    try {
+        $http.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::new('Bearer', $memberKey)
+        $change.baseRevision = 1
+        $competing = @(604, 608 | ForEach-Object {
+            $change.idempotencyKey = [Guid]::NewGuid()
+            $change.edits[0].page.width = $_
+            $payload = [Net.Http.StringContent]::new(($change | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8, 'application/json')
+            @{ Task = $http.PostAsync("$url/commands", $payload); Payload = $payload }
+        })
+        $statuses = @($competing | ForEach-Object {
+            try {
+                $response = $_.Task.GetAwaiter().GetResult()
+                try { [int]$response.StatusCode } finally { $response.Dispose() }
+            } finally { $_.Payload.Dispose() }
+        } | Sort-Object)
+        if (($statuses -join ',') -ne '200,409') { throw 'Concurrent document writes did not settle on one revision.' }
+    } finally { $http.Dispose() }
+
+    $restore = @{baseRevision = 2; sourceRevision = 0; idempotencyKey = [Guid]::NewGuid()} | ConvertTo-Json
+    $new = Invoke-RestMethod "$url/versions/restore" -Headers $ownerHeaders -Method Post -ContentType 'application/json' -Body $restore
+    if ($new.revision -ne 3 -or $new.restoredFrom -ne 0 -or $new.sha256 -ne $document.currentVersion.sha256) {
+        throw 'Restoring the original did not create the expected new version.'
+    }
+    Assert-ServiceStatus @{Uri = "$url/shares/$member"; Headers = $ownerHeaders; Method = 'Delete'} 204
+    Assert-ServiceStatus @{Uri = "$url/versions/1/artifact"; Headers = $memberHeaders} 404 'DOCUMENT_NOT_FOUND'
+    return $url
+}
+
+$server = Start-WorksTestService 'first'
+try {
+    $bytes = [Text.Encoding]::UTF8.GetBytes("Jalium Works remote SDK sample`nFixed revision")
+    $headers = @{
+        Authorization = 'Bearer ' + $ownerKey
+        'Idempotency-Key' = [Guid]::NewGuid().ToString()
+        'X-Works-Filename' = 'proof.txt'
+    }
+    $submit = @{
+        Uri = "$address/v1/render-jobs?format=Pdf"
+        Method = 'Post'
+        Body = $bytes
+        ContentType = 'application/octet-stream'
+        Headers = $headers
+    }
+    $job = Invoke-RestMethod @submit
+    for ($attempt = 0; $attempt -lt $RetryCount; $attempt++) {
+        if ((Invoke-RestMethod @submit).id -ne $job.id) { throw 'Idempotent retries diverged.' }
+    }
+
+    $jobUrl = "$address/v1/jobs/$($job.id)"
+    $unauthorized = Invoke-WebRequest $jobUrl -Headers @{ Authorization = 'Bearer ' + $unknownKey } -SkipHttpErrorCheck
+    if ($unauthorized.StatusCode -ne 401 -or (ConvertFrom-Json -InputObject $unauthorized.Content).code -ne 'AUTH_REQUIRED') {
+        throw 'An unregistered credential did not return the expected diagnostic.'
+    }
+    $unauthorized.Content | Set-Content -LiteralPath (Join-Path $run.FullName 'authorization-error.json') -Encoding utf8
+    $foreign = Invoke-WebRequest $jobUrl -Headers @{ Authorization = 'Bearer ' + $foreignKey } -SkipHttpErrorCheck
+    if ($foreign.StatusCode -ne 404) { throw 'A foreign principal could access the job.' }
+    $changed = $submit.Clone()
+    $changed.Body = [Text.Encoding]::UTF8.GetBytes('different input')
+    if ((Invoke-WebRequest @changed -SkipHttpErrorCheck).StatusCode -ne 409) { throw 'Different input did not conflict.' }
+
+    for ($try = 0; $try -lt 120; $try++) {
+        $state = Invoke-RestMethod $jobUrl -Headers $headers
+        if ($state.state -notin @('Queued', 'Running')) { break }
+        Start-Sleep -Milliseconds 120
+    }
+    if ($state.state -ne 'Succeeded' -or $state.pageCount -ne 1) { throw 'The PDF conversion failed.' }
+    $artifact = Join-Path $run.FullName 'result.pdf'
+    Invoke-WebRequest "$jobUrl/artifact" -Headers $headers -OutFile $artifact
+    if ((Get-FileHash -LiteralPath $artifact -Algorithm SHA256).Hash -ne $state.sha256) { throw 'Artifact hash mismatch.' }
+
+    $documentUrl = Test-DocumentArchive
+    if ($sample) {
+        $sampleArguments = @{
+            FilePath = $sample
+            WorkingDirectory = (Split-Path $sample)
+            ArgumentList = @('--remote', $address)
+            Environment = @{ JALIUM_WORKS_SAMPLE_TOKEN = $ownerKey }
+            WindowStyle = 'Hidden'
+            RedirectStandardOutput = (Join-Path $run.FullName 'sdk.out.txt')
+            RedirectStandardError = (Join-Path $run.FullName 'sdk.err.txt')
+            PassThru = $true
+        }
+        $credentials = $null
+        try {
+            if ($credentialSdk) {
+                [Reflection.Assembly]::LoadFrom($credentialSdk) | Out-Null
+                $profile = "qa-$([Guid]::NewGuid().ToString('N'))"
+                $endpoint = [Uri]"$address/"
+                $credentials = [Jalium.Works.Sdk.WorksServiceCredentials]::OpenWindows($endpoint, $profile)
+                $credentials.SaveAsync($ownerKey, [Threading.CancellationToken]::None).GetAwaiter().GetResult()
+                $sampleArguments.ArgumentList = @('--remote', $endpoint.AbsoluteUri, '--credential-profile', $profile)
+                $sampleArguments.Environment = @{ JALIUM_WORKS_SAMPLE_TOKEN = $null }
+            }
+            $client = Start-Process @sampleArguments
+            if (!$client.WaitForExit(30000)) {
+                Stop-Process -Id $client.Id
+                throw 'The packaged SDK sample exceeded the service test budget.'
+            }
+            if ($client.ExitCode -ne 0) { throw "The packaged SDK sample exited with code $($client.ExitCode)." }
+        } finally {
+            if ($credentials) { $credentials.RemoveAsync([Threading.CancellationToken]::None).GetAwaiter().GetResult() }
+        }
+    }
+
+    Stop-Process -Id $server.Id
+    $server.WaitForExit(5000) | Out-Null
+    $server = Start-WorksTestService 'restart'
+    $after = Invoke-RestMethod $jobUrl -Headers $headers
+    if ($after.state -ne 'Succeeded' -or $after.sha256 -ne $state.sha256 -or (Invoke-RestMethod @submit).id -ne $job.id) {
+        throw 'Restart lost the terminal state or idempotency record.'
+    }
+    $persisted = Invoke-RestMethod "$documentUrl/versions" -Headers @{ Authorization = 'Bearer ' + $ownerKey }
+    if ($persisted.versions.Count -ne 4 -or $persisted.versions[3].restoredFrom -ne 0) {
+        throw 'Restart lost version history.'
+    }
+    Assert-ServiceStatus @{Uri = "$documentUrl/artifact"; Headers = @{ Authorization = 'Bearer ' + $memberKey }} 404 'DOCUMENT_NOT_FOUND'
+    $replayVerified = $false
+    if ($state.renderEnvironment) {
+        $environment = $after.renderEnvironment
+        if (!$environment.fontManifestComplete -or $environment.layoutSha256 -ne $state.renderEnvironment.layoutSha256 -or
+            $environment.fontManifestSha256 -ne $state.renderEnvironment.fontManifestSha256 -or !$environment.fonts.Count) {
+            throw 'Restart lost the recorded render environment.'
+        }
+        $replayRequest = @{ Uri = "$jobUrl/replay"; Method = 'Post'; Headers = @{
+            Authorization = 'Bearer ' + $ownerKey; 'Idempotency-Key' = [Guid]::NewGuid().ToString()
+        } }
+        $foreignReplay = $replayRequest.Clone()
+        $foreignReplay.Headers = @{ Authorization = 'Bearer ' + $foreignKey; 'Idempotency-Key' = [Guid]::NewGuid().ToString() }
+        Assert-ServiceStatus $foreignReplay 404 'JOB_NOT_FOUND'
+        $replayed = Invoke-RestMethod @replayRequest
+        if ((Invoke-RestMethod @replayRequest).id -ne $replayed.id) { throw 'Replay idempotency diverged.' }
+        for ($try = 0; $try -lt 120; $try++) {
+            $replica = Invoke-RestMethod "$address/v1/jobs/$($replayed.id)" -Headers $headers
+            if ($replica.state -notin @('Queued', 'Running')) { break }
+            Start-Sleep -Milliseconds 120
+        }
+        if ($replica.state -ne 'Succeeded' -or $replica.replayedFromJobId -ne $job.id -or
+            $replica.renderEnvironment.layoutSha256 -ne $environment.layoutSha256 -or
+            $replica.renderEnvironment.fontManifestSha256 -ne $environment.fontManifestSha256) {
+            throw 'Replay failed to preserve provenance, pagination or font selection.'
+        }
+        $fixtureInput = Join-Path $serviceEnvironment.JALIUM_WORKS_SERVICE_DATA "$($tenant.ToString('N'))/$(([Guid]$job.id).ToString('N'))/input.txt"
+        $saved = [IO.File]::ReadAllBytes($fixtureInput)
+        try {
+            [IO.File]::WriteAllBytes($fixtureInput, [Text.Encoding]::UTF8.GetBytes('changed replay fixture'))
+            $replayRequest.Headers['Idempotency-Key'] = [Guid]::NewGuid().ToString()
+            Assert-ServiceStatus $replayRequest 409 'REPLAY_INPUT_CHANGED'
+        } finally { [IO.File]::WriteAllBytes($fixtureInput, $saved) }
+        $replayVerified = $true
+    }
+    $verification = [pscustomobject]@{ State = $after.state; Pages = $after.pageCount; Retries = $RetryCount
+        CrossTenantStatus = $foreign.StatusCode; RestartPreservedState = $true; Artifact = $artifact
+        DurableDocumentVersions = $persisted.versions.Count; AclRevocationVerified = $true; ConcurrentWriteConflictVerified = $true
+        SdkSampleVerified = [bool]$sample; WindowsCredentialStoreVerified = [bool]$credentialSdk; FixedPageReplayVerified = $replayVerified }
+} finally {
+    if ($server -and !$server.HasExited) {
+        Stop-Process -Id $server.Id
+        $server.WaitForExit(5000) | Out-Null
+    }
+}
+$scanned = Assert-SyntheticTokensAbsent @($ownerKey, $memberKey, $foreignKey, $unknownKey)
+$verification | Add-Member -NotePropertyName CredentialLeakScanFiles -NotePropertyValue $scanned -PassThru

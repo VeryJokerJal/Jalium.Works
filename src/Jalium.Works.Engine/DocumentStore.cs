@@ -1,0 +1,645 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace Jalium.Works.Engine;
+
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf }
+public enum CompatibilityImpact { Information, Limited, PotentialLoss }
+
+public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
+public sealed record SavePreview(DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices)
+{
+    public bool RequiresConfirmation => Notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss);
+    public bool RequiresNewDestination { get; init; }
+}
+
+public sealed record SaveOptions(bool AllowLoss = false, bool Overwrite = false);
+
+public sealed class CompatibilityException(SavePreview preview) : InvalidOperationException("保存前需确认以下格式差异。")
+{
+    public SavePreview Preview { get; } = preview;
+}
+
+internal sealed record SourceFile(DocumentFormat Format, string Digest, OfficeDocument Original, bool FromExternal,
+    ImmutableArray<byte> DetachedBytes = default, int? NativeVersion = null);
+
+public sealed record WriteReceipt(long Revision, DocumentFormat Format, string Sha256, long ByteLength,
+    bool SourceCommitted, SavePreview Preview);
+
+public sealed record RecoveryRecord(
+    int SchemaVersion, DateTimeOffset SavedAt, string? OriginalPath, string Title, long Revision, OfficeDocument Document);
+
+public static partial class DocumentStore
+{
+    public const int SchemaVersion = 2;
+    internal const int MaximumFileBytes = 96 * 1024 * 1024;
+    private static readonly byte[] PackageMarker = "JALIUM-WORKS\n"u8.ToArray();
+    private static readonly UTF8Encoding Utf8 = new(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: true);
+    private static readonly SemaphoreSlim[] DestinationGates = Enumerable.Range(0, 64).Select(_ => new SemaphoreSlim(1, 1)).ToArray();
+
+    public static string Extension(DocumentFormat format) => format switch
+    {
+        DocumentFormat.Works => ".jwork", DocumentFormat.Text => ".txt", DocumentFormat.Csv => ".csv",
+        DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
+        DocumentFormat.Pptx => ".pptx", DocumentFormat.Pdf => ".pdf", _ => throw new ArgumentOutOfRangeException(nameof(format))
+    };
+
+    public static DocumentFormat DefaultFormat(DocumentKind kind) => kind switch
+    {
+        DocumentKind.Text => DocumentFormat.Docx, DocumentKind.Workbook => DocumentFormat.Xlsx,
+        DocumentKind.Presentation => DocumentFormat.Pptx, DocumentKind.Pdf => DocumentFormat.Pdf,
+        _ => throw new ArgumentOutOfRangeException(nameof(kind))
+    };
+
+    public static DocumentFormat FormatForPath(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".jwork" => DocumentFormat.Works, ".txt" => DocumentFormat.Text, ".csv" => DocumentFormat.Csv,
+        ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
+        ".pptx" => DocumentFormat.Pptx, ".pdf" => DocumentFormat.Pdf,
+        _ => throw new NotSupportedException("文件扩展名不在当前保存格式范围内。")
+    };
+
+    public static async Task<DocumentSession> OpenAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var fullPath = Path.GetFullPath(path);
+        var bytes = await ReadFileAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        return await Task.Run(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var (document, format, notices, foreign) = Read(bytes, fullPath, cancellationToken, out int? nativeVersion);
+            bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
+            return new DocumentSession(document, fullPath, new SourceFile(format, Digest(bytes), document, foreign, NativeVersion: nativeVersion), notices, readOnly);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task<DocumentSession> OpenAsync(Stream input, string fileNameHint, bool readOnly = false,
+        int maximumBytes = MaximumFileBytes, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        ArgumentException.ThrowIfNullOrWhiteSpace(fileNameHint);
+        if (!input.CanRead)
+            throw new ArgumentException("输入流需要可读。", nameof(input));
+        if (maximumBytes is < 1 or > MaximumFileBytes)
+            throw new ArgumentOutOfRangeException(nameof(maximumBytes));
+        using var temporary = new MemoryStream();
+        byte[] block = new byte[65536];
+        for (int count; (count = await input.ReadAsync(block, cancellationToken).ConfigureAwait(false)) != 0;)
+        {
+            if (temporary.Length + count > maximumBytes)
+                throw new InvalidDataException("输入文档超过读取预算。");
+            temporary.Write(block, 0, count);
+        }
+        byte[] bytes = temporary.ToArray();
+        return await Task.Run(() =>
+        {
+            var (document, format, notices, foreign) = Read(bytes, fileNameHint, cancellationToken, out int? nativeVersion);
+            var detached = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(bytes);
+            return new DocumentSession(document, source: new SourceFile(format, Digest(bytes), document, foreign, detached, nativeVersion),
+                notices: notices, readOnly: readOnly || document.Kind == DocumentKind.Pdf,
+                displayName: Path.GetFileNameWithoutExtension(fileNameHint));
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public static SavePreview PreviewSave(DocumentSession session, string path)
+    {
+        var capture = session.Capture();
+        var target = Path.GetFullPath(path);
+        return NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, PathsEqual(target, capture.Path))
+            ? ProtectedLegacySave()
+            : Preview(capture.Snapshot.Document, capture.Source, session.Notices, TargetFormat(target, capture.Path, capture.Source));
+    }
+
+    public static SavePreview PreviewSave(DocumentSession session, DocumentFormat format)
+    {
+        var capture = session.Capture();
+        return Preview(capture.Snapshot.Document, capture.Source, session.Notices, format);
+    }
+
+    public static async Task<string> SaveAsync(DocumentSession session, string path, SaveOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var target = Path.GetFullPath(path);
+        await SaveFileAsync(session, target, options, cancellationToken).ConfigureAwait(false);
+        return target;
+    }
+
+    public static async Task<WriteReceipt> SaveFileAsync(DocumentSession session, string path, SaveOptions? options = null,
+        CancellationToken cancellationToken = default)
+    {
+        var target = Path.GetFullPath(path);
+        options ??= new SaveOptions();
+        await session.SaveGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var capture = session.Capture();
+            var samePath = PathsEqual(target, capture.Path);
+            if (NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, samePath))
+                throw LegacyOriginal();
+            if (samePath && session.IsReadOnly)
+                throw new IOException("原文件处于只读模式，请使用另存副本。");
+            var format = TargetFormat(target, capture.Path, capture.Source);
+            var document = capture.Snapshot.Document;
+            var preview = Preview(document, capture.Source, session.Notices, format);
+            if (preview.RequiresConfirmation && !options.AllowLoss)
+                throw new CompatibilityException(preview);
+            if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
+                throw new IOException("当前格式有保真差异。请将编辑结果另存到新文件，源文件会保留。");
+
+            bool original = capture.Source is { } source && format == source.Format && ReferenceEquals(document, source.Original);
+            byte[] bytes = original
+                ? await ReadOriginalAsync(capture.Path, capture.Source!, cancellationToken).ConfigureAwait(false)
+                : await Task.Run(() => Write(document, format, cancellationToken), cancellationToken).ConfigureAwait(false);
+
+            await WithDestinationAsync(target, async () =>
+            {
+                bool replace = File.Exists(target);
+                if (!samePath && replace && !options.Overwrite)
+                    throw new IOException("目标文件已存在。");
+                Func<CancellationToken, Task>? verify = samePath && capture.Source is { } previous
+                    ? token => AssertUnchangedAsync(target, previous, token)
+                    : replace ? token => ProtectNativeDestinationAsync(target, token) : null;
+                if (samePath && original)
+                {
+                    if (verify is not null) await verify(cancellationToken).ConfigureAwait(false);
+                }
+                else
+                    await AtomicFile.WriteVerifiedAsync(target, bytes, replace, verify, cancellationToken).ConfigureAwait(false);
+            }, cancellationToken).ConfigureAwait(false);
+
+            var digest = Digest(bytes);
+            session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
+                original && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
+                    ? original ? capture.Source!.NativeVersion : SchemaVersion : null));
+            return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
+        }
+        finally
+        {
+            session.SaveGate.Release();
+        }
+    }
+
+    public static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
+        bool allowLoss = false, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(output);
+        if (!output.CanWrite)
+            throw new ArgumentException("输出流需要可写。", nameof(output));
+        var capture = session.Capture();
+        var document = capture.Snapshot.Document;
+        var preview = Preview(document, capture.Source, session.Notices, format);
+        if (preview.RequiresConfirmation && !allowLoss)
+            throw new CompatibilityException(preview);
+        cancellationToken.ThrowIfCancellationRequested();
+        var bytes = capture.Source is { } source && format == source.Format && ReferenceEquals(document, source.Original)
+            ? await ReadOriginalAsync(capture.Path, source, cancellationToken).ConfigureAwait(false)
+            : await Task.Run(() => Write(document, format, cancellationToken), cancellationToken).ConfigureAwait(false);
+        await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
+        return new WriteReceipt(capture.Snapshot.Revision, format, Digest(bytes), bytes.Length, false, preview);
+    }
+
+    public static async Task WriteRecoveryAsync(string path, DocumentSession session, string title,
+        CancellationToken cancellationToken = default)
+    {
+        var capture = session.Capture();
+        if (capture.Snapshot.Document.Kind == DocumentKind.Pdf)
+            return;
+        await WriteRecoveryAsync(path, new RecoveryRecord(RecoverySchemaVersion, DateTimeOffset.UtcNow, capture.Path,
+            title, capture.Snapshot.Revision, capture.Snapshot.Document), cancellationToken).ConfigureAwait(false);
+    }
+
+    public static async Task WriteRecoveryAsync(string path, RecoveryRecord record, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.SchemaVersion is not (LegacySchemaVersion or RecoverySchemaVersion))
+            throw new NativeSchemaException(NativeSchemaFailure.UnsupportedEnvelope, "恢复副本版本不受支持。", record.SchemaVersion);
+        if (record.Revision < 0 || record.Document is null || record.Title is null || record.SavedAt == default)
+            throw UnrecognizedContent(record.SchemaVersion);
+        cancellationToken.ThrowIfCancellationRequested();
+        DocumentValidation.Validate(record.Document);
+        var envelope = new CurrentRecoveryPackage(RecoverySchemaVersion, ModelSchemaVersion, record.SavedAt,
+            record.OriginalPath, record.Title, record.Revision, record.Document);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, StrictNativeJson.CurrentRecoveryPackage);
+        if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("恢复副本超过当前 96 MB 写入预算。");
+        string target = Path.GetFullPath(path);
+        await WithDestinationAsync(target, () =>
+        {
+            bool replace = File.Exists(target);
+            return AtomicFile.WriteVerifiedAsync(target, bytes, replace, replace ? Verify : null, cancellationToken);
+        }, cancellationToken).ConfigureAwait(false);
+
+        async Task Verify(CancellationToken token)
+        {
+            var prior = ReadNativeRecovery(await ReadFileAsync(target, token).ConfigureAwait(false));
+            DocumentValidation.Validate(prior.Document);
+            if (prior.Document.Id != record.Document.Id || prior.Revision > record.Revision)
+                throw new NativeSchemaException(NativeSchemaFailure.RecoveryConflict, "恢复位置包含其他文档或更高修订。原记录会保留。", prior.SchemaVersion);
+        }
+    }
+
+    public static async Task<DocumentSession> RecoverAsync(string path, CancellationToken cancellationToken = default)
+    {
+        var bytes = await ReadFileAsync(path, cancellationToken).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        var recovered = ReadNativeRecovery(bytes);
+        return new DocumentSession(recovered.Document, revision: recovered.Revision, recovered: true, displayName: recovered.Title);
+    }
+
+    private static DocumentFormat TargetFormat(string path, string? originalPath, SourceFile? source)
+        => source is not null && PathsEqual(path, originalPath) ? source.Format : FormatForPath(path);
+
+    private static SavePreview Preview(OfficeDocument document, SourceFile? source, ImmutableArray<CompatibilityNotice> originalNotices, DocumentFormat format)
+    {
+        var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
+        if (source is { } original && format == original.Format && ReferenceEquals(document, original.Original))
+            return new SavePreview(format, []);
+
+        bool matches = (document.Kind, format) switch
+        {
+            (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
+            (DocumentKind.Text, DocumentFormat.Docx or DocumentFormat.Text or DocumentFormat.Works) => true,
+            (DocumentKind.Workbook, DocumentFormat.Xlsx or DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works) => true,
+            (DocumentKind.Presentation, DocumentFormat.Pptx or DocumentFormat.Works) => true,
+            _ => false
+        };
+        if (!matches)
+            throw new NotSupportedException("目标格式与当前文档类型不匹配。");
+
+        if (source is { FromExternal: true } && !originalNotices.IsDefaultOrEmpty)
+            notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss));
+        if (document is PresentationDocument presentation && format == DocumentFormat.Pptx && !presentation.CommentThreads.IsEmpty)
+        {
+            var slides = presentation.Slides.Select(slide => slide.Id).ToHashSet();
+            if (presentation.CommentThreads.Any(thread => !slides.Contains(thread.Anchor.SlideId)))
+                notices.Add(new("PPT-COMMENT-SLIDE-REMOVED", "审阅", CompatibilityImpact.PotentialLoss,
+                    "所在页已删除的批注仍可在 JWORK 中保留，但无法写入 PPTX 的幻灯片批注部件。"));
+        }
+        if (document is TextDocument text && format == DocumentFormat.Text
+            && (text.Page != new PageSetup() || !text.Tables.IsEmpty || !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
+                || !text.SectionBreaks.IsEmpty || text.FirstPageNumber is not null || !text.Notes.IsEmpty || !text.Figures.IsEmpty
+                || text.Paragraphs.Any(p => p.Role != ParagraphRole.Body || p.Alignment != ParagraphAlignment.Left ||
+                    !p.Links.IsEmpty || !p.Bookmarks.IsEmpty || p.Runs.Any(run => run.Equation is not null || run.ContentControl is not null || run.Format != new TextFormat()))))
+            notices.Add(new("EXPORT-TEXT", "正文", CompatibilityImpact.PotentialLoss, "纯文本会固定列表编号，把表格和公式转换为文本，并移除图片、样式和页面设置。"));
+        if (document is TextDocument protectedText && format == DocumentFormat.Text &&
+            (protectedText.EditingProtection is not null || !protectedText.EditableRanges.IsEmpty))
+            notices.Add(new("EXPORT-PROTECTION", "正文", CompatibilityImpact.PotentialLoss, "纯文本无法保留文档的编辑限制和权限区域。"));
+        if (document is TextDocument proofed && (format == DocumentFormat.Text &&
+            (proofed.Proofing is not null || TextComments.Paragraphs(proofed).Any(paragraph => paragraph.Proofing is not null)) ||
+            format == DocumentFormat.Docx && proofed.Proofing is { } proofing &&
+            (!proofing.DictionaryWords.IsEmpty || !proofing.IgnoredWords.IsEmpty || !proofing.IgnoredRules.IsEmpty)))
+            notices.Add(new("EXPORT-PROOFING", "校对", CompatibilityImpact.PotentialLoss,
+                format == DocumentFormat.Text ? "纯文本无法保留校对设置。" : "DOCX 保留校对语言和开关。忽略规则和本文词典可随 JWORK 保存。"));
+        if (document is TextDocument chartText && format == DocumentFormat.Docx &&
+            chartText.Figures.Any(item => item.Root.ChartSourceUnavailable))
+            notices.Add(new("EXPORT-CHART-LINK", "图表", CompatibilityImpact.PotentialLoss,
+                "缺少可读取数据源的图表将用当前缓存重建为内嵌数据副本。原文件仍保留原链接。"));
+        if (document is WorkbookDocument workbook && format is DocumentFormat.Csv or DocumentFormat.Tsv)
+        {
+            if (workbook.Sheets.Length > 1)
+                notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张工作表。"));
+            if (workbook.Sheets[0].FrozenPane.IsActive)
+                notices.Add(new("EXPORT-PANES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留冻结位置。"));
+            if (workbook.Protection is not null || workbook.Sheets[0].Protection is not null || !workbook.Sheets[0].EditableRanges.IsEmpty)
+                notices.Add(new("EXPORT-PROTECTION", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作簿和单元格的编辑保护。"));
+            if (!workbook.Sheets[0].Tables.IsEmpty)
+                notices.Add(new("EXPORT-TABLES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本会保留结构化表格的单元格数据。表名、计算列和样式随源工作簿保留。"));
+            if (!workbook.Sheets[0].Merges.IsEmpty || !workbook.Sheets[0].Validations.IsEmpty || !workbook.Sheets[0].ConditionalFormats.IsEmpty)
+                notices.Add(new("EXPORT-REGIONS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留合并区域、数据验证或条件格式。"));
+            if (workbook.Sheets[0].AutoFilter is not null || !workbook.Sheets[0].ManuallyHiddenRows.IsEmpty ||
+                !workbook.Sheets[0].ManuallyHiddenColumns.IsEmpty || workbook.Sheets[0].Outline is { Groups.IsEmpty: false })
+                notices.Add(new("EXPORT-FILTER", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本包含各行列的数据。筛选、大纲和隐藏状态随源工作簿保留。"));
+            if (workbook.Sheets.Any(sheet => !sheet.Charts.IsEmpty))
+                notices.Add(new("EXPORT-CHARTS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本保存单元格数据。图表、系列引用和缓存随工作簿保留。"));
+            if (workbook.Sheets.Any(sheet => !sheet.Drawings.IsEmpty || !sheet.DrawingPassthrough.IsEmpty))
+                notices.Add(new("EXPORT-XLS-DRAWINGS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表图片、形状和文本框。"));
+            if (!workbook.Sheets[0].Notes.IsEmpty)
+                notices.Add(new("EXPORT-XLS-NOTES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留单元格备注。"));
+            if (workbook.Sheets[0].PrintSettings is not null)
+                notices.Add(new("EXPORT-PRINT-SETUP", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留页面设置。"));
+            if (workbook.Sheets[0].Cells.Values.Any(cell => cell.IsFormula || cell.Style != null))
+                notices.Add(new("EXPORT-CELLS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本保存计算结果，无法保留公式和格式。"));
+            if (workbook.Sheets[0].Cells.Values.Any(cell => !cell.IsFormula && FormulaValue.FromCell(cell) is { Kind: FormulaValueKind.Text, Text: { Length: > 0 } value }
+                && DelimitedText.PotentialFormula(value)))
+                notices.Add(new("EXPORT-FORMULATEXT", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "可能被其他程序当作公式的文字会添加前导单引号。"));
+        }
+        return new SavePreview(format, notices.ToImmutable());
+    }
+
+    private static (OfficeDocument Document, DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices, bool Foreign)
+        Read(byte[] bytes, string path, CancellationToken token, out int? nativeVersion)
+    {
+        nativeVersion = null;
+        var prefix = bytes.AsSpan();
+        if (prefix.StartsWith(PackageMarker))
+        {
+            var (document, version) = ReadNativePackage(prefix[PackageMarker.Length..]);
+            nativeVersion = version;
+            return (document, DocumentFormat.Works, NativeNotices(version), false);
+        }
+        if (prefix.StartsWith("%PDF-"u8))
+            return (new PdfDocument(StableIds.From("pdf", Digest(bytes)), ImmutableArray.Create(bytes)), DocumentFormat.Pdf, [], false);
+        if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
+            return OpenXmlFormat.Read(bytes, token);
+        if (prefix.StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 }))
+            throw new NotSupportedException("此文件是旧式二进制 Office 文件或加密的 Office 容器。");
+
+        var extension = Path.GetExtension(path).ToLowerInvariant();
+        if (extension is not (".txt" or ".csv" or ".tsv"))
+            throw new NotSupportedException("未识别到可打开的文档格式。");
+        string content = DecodeText(bytes);
+        if (content.IndexOf('\0') >= 0)
+            throw new InvalidDataException("此文件不是有效的文本。");
+        string identity = Digest(bytes);
+        if (extension == ".txt")
+        {
+            var paragraphs = content.ReplaceLineEndings("\n").Split('\n')
+                .Select((line, index) => new TextParagraph(StableIds.From(identity, $"p:{index}"), [new TextRun(line)]))
+                .ToImmutableArray();
+            return (new TextDocument(StableIds.From("text", identity), paragraphs, new PageSetup()), DocumentFormat.Text, [], false);
+        }
+        var separator = extension == ".csv" ? ',' : '\t';
+        var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
+        foreach (var (row, column, value) in DelimitedText.Read(content, separator))
+        {
+            token.ThrowIfCancellationRequested();
+            var address = new CellAddress(row, column);
+            if (!address.IsValid || cells.Count >= DocumentValidation.MaximumCells)
+                throw new InvalidDataException("分隔文本超出支持的工作表容量。");
+            if (value.Length > 0)
+                cells[address] = new Cell(value, DelimitedText.ImportKind(value));
+        }
+        var sheet = new Worksheet(StableIds.From(identity, "sheet"), "Sheet1", cells.ToImmutable());
+        return (new WorkbookDocument(StableIds.From("delimited", identity), [sheet]),
+            extension == ".csv" ? DocumentFormat.Csv : DocumentFormat.Tsv, [], false);
+    }
+
+    private static string DecodeText(byte[] bytes)
+    {
+        var span = bytes.AsSpan();
+        if (span.StartsWith(Encoding.UTF8.GetPreamble()))
+            return Utf8.GetString(span[3..]);
+        if (span.StartsWith(Encoding.Unicode.GetPreamble()))
+            return new UnicodeEncoding(false, true, true).GetString(span[2..]);
+        if (span.StartsWith(Encoding.BigEndianUnicode.GetPreamble()))
+            return new UnicodeEncoding(true, true, true).GetString(span[2..]);
+        return Utf8.GetString(bytes);
+    }
+
+    private static byte[] Write(OfficeDocument document, DocumentFormat format, CancellationToken token)
+    {
+        var bytes = format switch
+        {
+            DocumentFormat.Works => WriteNativePackage(document),
+            DocumentFormat.Text => Utf8.GetBytes(TextProjection((TextDocument)document)),
+            DocumentFormat.Csv or DocumentFormat.Tsv => Utf8.GetBytes(DelimitedText.Write((WorkbookDocument)document, format == DocumentFormat.Csv ? ',' : '\t', token)),
+            DocumentFormat.Docx or DocumentFormat.Xlsx or DocumentFormat.Pptx => OpenXmlFormat.Write(document, token),
+            DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),
+            _ => throw new NotSupportedException()
+        };
+        if (bytes.Length > MaximumFileBytes)
+            throw new InvalidDataException("输出文件超过当前 96 MB 文档预算。");
+        return bytes;
+    }
+
+    private static string TextProjection(TextDocument text)
+    {
+        var tables = text.Tables.ToLookup(table => table.AfterParagraphId);
+        var numbering = TextNumbering.Resolve(text);
+        var lines = new List<string>();
+        AddRows(null);
+        foreach (var paragraph in text.Paragraphs)
+        {
+            lines.Add(Project(paragraph));
+            AddRows(paragraph.Id);
+        }
+        return string.Join(Environment.NewLine, lines);
+
+        void AddRows(Guid? anchor)
+        {
+            foreach (var table in tables[anchor])
+                foreach (var row in table.Rows)
+                    lines.Add(string.Join('\t', row.Cells.Select(cell => string.Join(' ', cell.Paragraphs.Select(Project)))));
+        }
+
+        string Project(TextParagraph paragraph) => numbering.GetValueOrDefault(paragraph.Id)?.PlainText + string.Concat(
+            paragraph.Runs.Select(run => run.Equation is { } equation ? LinearMath.Format(equation.Expression) : run.ContentControl?.DisplayText() ?? run.Text));
+    }
+
+    private static async Task<TResult> WithDestinationAsync<TResult>(string path, Func<Task<TResult>> action, CancellationToken token)
+    {
+        var gate = DestinationGates[(uint)PathComparer.GetHashCode(path) % DestinationGates.Length];
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try { return await action().ConfigureAwait(false); }
+        finally { gate.Release(); }
+    }
+
+    private static Task WithDestinationAsync(string path, Func<Task> action, CancellationToken token)
+        => WithDestinationAsync(path, async () => { await action().ConfigureAwait(false); return true; }, token);
+
+    private static async Task<byte[]> ReadOriginalAsync(string? path, SourceFile source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var bytes = path is not null ? await ReadFileAsync(path, token).ConfigureAwait(false)
+            : !source.DetachedBytes.IsDefault ? source.DetachedBytes.ToArray() : throw new InvalidOperationException("源包已释放。");
+        if (Digest(bytes) != source.Digest)
+            throw new IOException("源文件已被其他程序修改，请重新打开，或另存编辑后的副本。");
+        return bytes;
+    }
+
+    private static async Task AssertUnchangedAsync(string path, SourceFile source, CancellationToken token)
+        => _ = await ReadOriginalAsync(path, source, token).ConfigureAwait(false);
+
+    internal static async Task<byte[]> ReadFileAsync(string path, CancellationToken token)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete,
+            bufferSize: 65_536, FileOptions.Asynchronous | FileOptions.SequentialScan);
+        if (stream.Length > MaximumFileBytes)
+            throw new InvalidDataException("文件超过当前 96 MB 导入预算。");
+        byte[] result = GC.AllocateUninitializedArray<byte>((int)stream.Length);
+        await stream.ReadExactlyAsync(result, token).ConfigureAwait(false);
+        if (stream.ReadByte() != -1)
+            throw new IOException("文件在读取过程中已变化。");
+        return result;
+    }
+
+    private static StringComparer PathComparer => OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private static bool PathsEqual(string? left, string? right) => PathComparer.Equals(left, right);
+    internal static string Digest(ReadOnlySpan<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes));
+}
+
+[JsonSourceGenerationOptions(JsonSerializerDefaults.Web, MaxDepth = 48, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(DocumentStore.LegacyNativePackage))]
+[JsonSerializable(typeof(DocumentStore.CurrentNativePackage))]
+[JsonSerializable(typeof(DocumentStore.CurrentRecoveryPackage))]
+[JsonSerializable(typeof(RecoveryRecord))]
+internal sealed partial class DocumentJson : JsonSerializerContext;
+
+internal static class StableIds
+{
+    internal static Guid From(string scope, string path)
+    {
+        Span<byte> hash = stackalloc byte[32];
+        SHA256.HashData(Encoding.UTF8.GetBytes(scope + "\0" + path), hash);
+        return new Guid(hash[..16]);
+    }
+}
+
+public static class AtomicFile
+{
+    public static Task WriteAsync(string destination, ReadOnlyMemory<byte> content, bool overwrite, CancellationToken token = default) =>
+        WriteVerifiedAsync(destination, content, overwrite, null, token);
+
+    internal static Task WriteVerifiedAsync(string destination, ReadOnlyMemory<byte> content, bool overwrite,
+        Func<CancellationToken, Task>? verify, CancellationToken token) =>
+        WriteCoreAsync(destination, overwrite, async (stream, cancellation) =>
+        {
+            await stream.WriteAsync(content, cancellation).ConfigureAwait(false);
+            return true;
+        }, verify, token);
+
+    public static Task<T> WriteAsync<T>(string destination, bool overwrite, Func<Stream, CancellationToken, Task<T>> write,
+        CancellationToken token = default) => WriteCoreAsync(destination, overwrite, write, null, token);
+
+    private static async Task<T> WriteCoreAsync<T>(string destination, bool overwrite, Func<Stream, CancellationToken, Task<T>> write,
+        Func<CancellationToken, Task>? verify, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        var path = Path.GetFullPath(destination);
+        var directory = Path.GetDirectoryName(path) ?? throw new IOException("找不到目标目录。");
+        string temporary = Path.Combine(directory, $".jalium-{Guid.NewGuid():N}.tmp");
+        try
+        {
+            T result;
+            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous))
+            {
+                result = await write(stream, token).ConfigureAwait(false);
+                await stream.FlushAsync(token).ConfigureAwait(false);
+                stream.Flush(flushToDisk: true);
+            }
+            token.ThrowIfCancellationRequested();
+            if (verify is not null) await verify(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            File.Move(temporary, path, overwrite);
+            return result;
+        }
+        finally
+        {
+            try { File.Delete(temporary); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+}
+
+public static class DelimitedText
+{
+    public static IEnumerable<(int Row, int Column, string Value)> Read(string text, char separator)
+    {
+        if (text.Length == 0)
+            yield break;
+        var value = new StringBuilder();
+        int row = 0, column = 0;
+        bool quoted = false, closed = false, atEndOfRow = false;
+        for (int i = 0; i < text.Length; i++)
+        {
+            char item = text[i];
+            atEndOfRow = false;
+            if (quoted)
+            {
+                if (item == '"' && i + 1 < text.Length && text[i + 1] == '"')
+                {
+                    value.Append('"');
+                    i++;
+                }
+                else if (item == '"')
+                {
+                    quoted = false;
+                    closed = true;
+                }
+                else
+                    value.Append(item);
+                if (value.Length > 32_767)
+                    throw new InvalidDataException("字段超出单元格长度限制。");
+                continue;
+            }
+
+            if (item == separator || item is '\r' or '\n')
+            {
+                yield return (row, column++, value.ToString());
+                value.Clear();
+                closed = false;
+                if (item is '\r' or '\n')
+                {
+                    if (item == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
+                        i++;
+                    row++;
+                    column = 0;
+                    atEndOfRow = true;
+                }
+                continue;
+            }
+            if (closed)
+                throw new InvalidDataException("带引号字段后出现意外字符。");
+            if (item == '"' && value.Length == 0)
+                quoted = true;
+            else
+                value.Append(item);
+            if (value.Length > 32_767)
+                throw new InvalidDataException("字段超出单元格长度限制。");
+        }
+        if (quoted)
+            throw new InvalidDataException("分隔文本存在未闭合的引号。");
+        if (!atEndOfRow)
+            yield return (row, column, value.ToString());
+    }
+
+    public static string Escape(string value, char separator) =>
+        value.IndexOfAny([separator, '"', '\r', '\n']) >= 0 ? "\"" + value.Replace("\"", "\"\"", StringComparison.Ordinal) + "\"" : value;
+
+    internal static bool PotentialFormula(string text) => text.AsSpan().TrimStart() is [var first, ..] && first is '=' or '+' or '-' or '@';
+
+    internal static CellValueKind ImportKind(string text)
+    {
+        if (double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value)
+            && double.IsFinite(value) && text == value.ToString("G", CultureInfo.InvariantCulture))
+            return CellValueKind.Number;
+        if (text is "TRUE" or "FALSE")
+            return CellValueKind.Boolean;
+        return CellValueKind.Text;
+    }
+
+    internal static string Write(WorkbookDocument workbook, char separator, CancellationToken token)
+    {
+        var sheet = workbook.Sheets[0];
+        if (sheet.Cells.IsEmpty)
+            return "";
+        var calculation = new WorkbookCalculation(workbook);
+        var used = sheet.Cells.Keys.Concat(calculation.CalculatedDestinations(sheet.Id)).ToHashSet();
+        int endRow = used.Max(address => address.Row), endColumn = used.Max(address => address.Column);
+        if ((long)(endRow + 1) * (endColumn + 1) > 2_000_000)
+            throw new InvalidDataException("工作表矩形区域过大，无法导出为分隔文本。");
+        var result = new StringBuilder();
+        for (int row = 0; row <= endRow; row++)
+        {
+            token.ThrowIfCancellationRequested();
+            for (int column = 0; column <= endColumn; column++)
+            {
+                if (column > 0)
+                    result.Append(separator);
+                var address = new CellAddress(row, column);
+                if (!used.Contains(address))
+                    continue;
+                var value = calculation.Value(sheet.Id, address);
+                string display = value.Display(culture: CultureInfo.InvariantCulture);
+                if (value.Kind == FormulaValueKind.Text && PotentialFormula(display))
+                    display = "'" + display;
+                result.Append(Escape(display, separator));
+            }
+            result.Append("\r\n");
+        }
+        return result.ToString();
+    }
+}

@@ -1,0 +1,20 @@
+<Application x:Class="Jalium.Works.Desktop.WorksApplication"
+             xmlns="http://schemas.jalium.ui/2024"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceDictionary Source="/Jalium.Works.Word;component/Themes/Word.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Excel;component/Themes/Excel.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.PowerPoint;component/Themes/PowerPoint.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Pdf;component/Themes/Pdf.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Notes;component/Themes/Notes.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Mail.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Calendar.jalxaml" />
+        <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Contacts.jalxaml" />
+        <ResourceDictionary Source="Themes/Workspace.jalxaml" />
+        <ResourceDictionary Source="Themes/Editors.jalxaml" />
+      </ResourceDictionary.MergedDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

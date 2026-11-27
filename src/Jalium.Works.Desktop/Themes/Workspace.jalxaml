@@ -1,0 +1,406 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:works="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:widgets="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+
+  <DataTemplate x:Key="Works.EditorTab">
+    <Border Background="{DynamicResource Works.Surface}" CornerRadius="7,7,0,0" Margin="0,4,3,0" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,1,1,0">
+      <DockPanel LastChildFill="True" Height="33">
+        <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="30" Height="29"
+                          Accent="{DynamicResource Works.Muted}" Command="{Binding CloseCommand}" automation:AutomationProperties.Name="关闭标签" ToolTip="关闭标签" />
+        <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="31" Margin="0" CornerRadius="6,6,0,0" IsCurrent="{Binding IsCurrent}"
+                          Icon="{Binding Icon}" Accent="{Binding Accent}" Content="{Binding Display}" AccessibleName="{Binding Display}"
+                          Command="{Binding SelectCommand}" MaxWidth="194" />
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:WorkspaceControl}">
+    <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkspaceControl}">
+        <Grid Background="{TemplateBinding Background}">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="51" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="218" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="Auto" />
+              </Grid.ColumnDefinitions>
+              <Border x:Name="PART_DragSurface" Grid.ColumnSpan="3" Background="Transparent" />
+              <widgets:WorkButton Command="{Binding HomeCommand}" HorizontalAlignment="Left" Margin="15,0,0,0" Padding="7,0,10,0"
+                                automation:AutomationProperties.Name="Jalium Works 主页" ToolTip="返回主页">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                  <Border Width="27" Height="27" Background="{DynamicResource Works.DarkInk}" CornerRadius="7">
+                    <Path Data="M 2,11 L 8,6 L 15,8 L 9,13 Z M 2,7 L 8,2 L 15,4 L 9,9 Z M 2,15 L 8,10 L 15,12 L 9,17 Z"
+                          Fill="{DynamicResource Works.AccentBright}" Width="16" Height="18" VerticalAlignment="Center" HorizontalAlignment="Center" Stretch="Uniform" />
+                  </Border>
+                  <TextBlock Text="Jalium Works" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Works.Ink}" VerticalAlignment="Center" Margin="10,0,0,1" />
+                </StackPanel>
+              </widgets:WorkButton>
+
+              <Grid Grid.Column="1" Width="360" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding LibraryVisibility}">
+                <TextBox x:Name="PART_Search" Style="{StaticResource Works.Field}" Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="搜索工作区" Padding="32,3,48,3" Background="{DynamicResource Works.Paper}" automation:AutomationProperties.Name="搜索工作区" />
+                <TextBlock Style="{StaticResource Works.Glyph}" Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left" FontSize="13"
+                           Foreground="{DynamicResource Works.Secondary}" IsHitTestVisible="False" />
+                <Border CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Padding="4,1"
+                        VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,7,0" IsHitTestVisible="False">
+                  <TextBlock Text="Ctrl K" FontSize="10" Foreground="{DynamicResource Works.Muted}" />
+                </Border>
+              </Grid>
+              <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="{Binding CurrentWindowTitle}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding TitleVisibility}"
+                         MaxWidth="550" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
+
+              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,1,1,0">
+                <widgets:WorkButton Style="{StaticResource Works.Caption}" Icon="&#xE921;" Command="{Binding MinimizeCommand}" automation:AutomationProperties.Name="最小化" ToolTip="最小化" />
+                <widgets:WorkButton Style="{StaticResource Works.Caption}" Icon="{Binding MaximizeIcon}" Command="{Binding MaximizeCommand}"
+                                  automation:AutomationProperties.Name="最大化或还原" ToolTip="最大化或还原" />
+                <widgets:WorkButton Style="{StaticResource Works.Caption}" Icon="&#xE8BB;" Command="{Binding ExitCommand}" automation:AutomationProperties.Name="关闭窗口" ToolTip="关闭窗口" />
+              </StackPanel>
+            </Grid>
+          </Border>
+
+          <Border Grid.Row="1" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
+                  Padding="14,0,14,0" Visibility="{Binding TabVisibility}">
+            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <widgets:WorkItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}">
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+              </widgets:WorkItemsControl>
+            </ScrollViewer>
+          </Border>
+
+          <DockPanel Grid.Row="2" LastChildFill="True">
+            <Border DockPanel.Dock="Left" Width="218" Background="{DynamicResource Works.Rail}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Visibility="{Binding LibraryVisibility}">
+              <DockPanel Margin="15,24,15,16" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Bottom">
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="设置" Icon="&#xE713;" Accent="{DynamicResource Works.Secondary}"
+                                    Command="{Binding SettingsCommand}" IsCurrent="{Binding SettingsCurrent}" />
+                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="2,12,2,0" Padding="7,13,2,1">
+                    <StackPanel Orientation="Horizontal">
+                      <Border Background="{DynamicResource Works.GreenTint}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Width="32" Height="32">
+                        <TextBlock Style="{StaticResource Works.Glyph}" Text="&#xE7F4;" Foreground="{DynamicResource Works.Accent}" FontSize="14" />
+                      </Border>
+                      <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="本地工作区" FontSize="12" FontWeight="SemiBold" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="此设备" FontSize="11" Margin="0,2,0,0" />
+                      </StackPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作区" Margin="10,0,0,8" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="主页" Icon="&#xE80F;" Accent="{DynamicResource Works.Accent}"
+                                    Command="{Binding HomeCommand}" IsCurrent="{Binding HomeCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="所有文件" Icon="&#xE8B7;" Accent="{DynamicResource Works.Secondary}"
+                                    Command="{Binding FilesCommand}" IsCurrent="{Binding FilesCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="模板" Icon="&#xE8A9;" Accent="{DynamicResource Works.Secondary}"
+                                    Command="{Binding TemplatesCommand}" IsCurrent="{Binding TemplatesCurrent}" />
+                  <Border Background="{DynamicResource Works.Line}" Height="1" Margin="7,17,7,16" />
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="应用" Margin="10,0,0,7" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="文字文档" Icon="&#xE8A5;" Accent="{DynamicResource Works.Blue}"
+                                    Command="{Binding FilterTextCommand}" IsCurrent="{Binding TextCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="电子表格" Icon="&#xE80A;" Accent="{DynamicResource Works.Green}"
+                                    Command="{Binding FilterSheetCommand}" IsCurrent="{Binding SheetCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="演示文稿" Icon="&#xE7F8;" Accent="{DynamicResource Works.Orange}"
+                                    Command="{Binding FilterDeckCommand}" IsCurrent="{Binding DeckCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="PDF" Icon="&#xEA90;" Accent="{DynamicResource Works.Red}"
+                                    Command="{Binding FilterPdfCommand}" IsCurrent="{Binding PdfCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="笔记" Icon="&#xE70B;" Accent="{DynamicResource Works.Blue}"
+                                    Command="{Binding NotesCommand}" IsCurrent="{Binding NotesCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="邮件" Icon="&#xE715;" Accent="{DynamicResource Works.Green}"
+                                    Command="{Binding MailCommand}" IsCurrent="{Binding MailCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="日历" Icon="&#xE787;" Accent="{DynamicResource Works.Orange}"
+                                    Command="{Binding CalendarCommand}" IsCurrent="{Binding CalendarCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="通讯录" Icon="&#xE779;" Accent="{DynamicResource Works.Blue}"
+                                    Command="{Binding ContactsCommand}" IsCurrent="{Binding ContactsCurrent}" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Left" Width="62" Background="{DynamicResource Works.Rail}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Visibility="{Binding ProductNavigationVisibility}">
+              <DockPanel Margin="9,14,9,14" LastChildFill="True">
+                <widgets:WorkButton DockPanel.Dock="Bottom" Style="{StaticResource Works.IconButton}" Height="43" Width="43"
+                                    Icon="&#xE713;" Command="{Binding SettingsCommand}" AccessibleName="设置" ToolTip="设置" />
+                <StackPanel>
+                  <widgets:WorkButton Style="{StaticResource Works.IconButton}" Height="43" Width="43" Icon="&#xE80F;"
+                                      Command="{Binding HomeCommand}" AccessibleName="主页" ToolTip="主页" />
+                  <Border Background="{DynamicResource Works.Line}" Height="1" Margin="6,8" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,0,0,3" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE70B;" Accent="{DynamicResource Works.Blue}"
+                                      Command="{Binding NotesCommand}" IsCurrent="{Binding NotesCurrent}" AccessibleName="笔记" ToolTip="笔记" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,0,0,3" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE715;" Accent="{DynamicResource Works.Green}"
+                                      Command="{Binding MailCommand}" IsCurrent="{Binding MailCurrent}" AccessibleName="邮件" ToolTip="邮件" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE787;" Accent="{DynamicResource Works.Orange}"
+                                      Command="{Binding CalendarCommand}" IsCurrent="{Binding CalendarCurrent}" AccessibleName="日历" ToolTip="日历" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE779;" Accent="{DynamicResource Works.Blue}"
+                                      Command="{Binding ContactsCommand}" IsCurrent="{Binding ContactsCurrent}" AccessibleName="通讯录" ToolTip="通讯录" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <ContentPresenter Content="{Binding CurrentContent}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+          </DockPanel>
+
+          <Border Grid.Row="3" Visibility="{Binding NotificationVisibility}" Background="{DynamicResource Works.DarkInk}" Padding="18,5,12,5">
+            <DockPanel LastChildFill="True">
+              <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Accent="White"
+                                Command="{Binding DismissCommand}" automation:AutomationProperties.Name="关闭通知" />
+              <TextBlock Text="{Binding Notification}" Foreground="White" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </DockPanel>
+          </Border>
+          <mail:CalendarReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}"
+                                       OpenCommand="{Binding OpenCalendarReminderCommand}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <DataTemplate x:Key="Works.FileRow">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <DockPanel LastChildFill="True" Height="48">
+        <widgets:WorkButton DockPanel.Dock="Right" Margin="0,0,9,0" Style="{StaticResource Works.IconButton}"
+                          Icon="{Binding PinIcon}" IsCurrent="{Binding IsPinned}" Command="{Binding PinCommand}"
+                          automation:AutomationProperties.Name="{Binding PinLabel}" ToolTip="{Binding PinLabel}" />
+                <widgets:WorkButton Height="46" CornerRadius="0" Padding="13,0,0,0" HorizontalContentAlignment="Stretch"
+                          Command="{Binding OpenCommand}" AccessibleName="{Binding Title}">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="2.8*" />
+              <ColumnDefinition Width="1.1*" />
+              <ColumnDefinition Width="1.35*" />
+              <ColumnDefinition Width="0.95*" />
+            </Grid.ColumnDefinitions>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <Border Width="30" Height="29" Background="{Binding Tint}" CornerRadius="6">
+                <TextBlock Style="{StaticResource Works.Glyph}" Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="14" />
+              </Border>
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="Medium"
+                         VerticalAlignment="Center" Margin="9,0,0,0" MaxWidth="235" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Text="{Binding FormatLabel}" />
+            <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Text="{Binding LocationLabel}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Grid.Column="3" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Text="{Binding TimeLabel}" TextTrimming="CharacterEllipsis" />
+          </Grid>
+        </widgets:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:LibraryControl}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:LibraryControl}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel Margin="33,26,33,28" MaxWidth="1240">
+            <Grid Margin="0,0,0,17">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding LibraryHeading}" FontSize="28" FontWeight="SemiBold" VerticalAlignment="Center" />
+              <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Command="{Binding OpenCommand}" ToolTip="打开文件（Ctrl+O）"
+                                automation:AutomationProperties.Name="打开文件">
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Style="{StaticResource Works.Glyph}" Text="&#xE838;" Foreground="{DynamicResource Works.Accent}" Margin="0,0,8,0" />
+                  <TextBlock Text="打开文件" VerticalAlignment="Center" />
+                </StackPanel>
+              </widgets:WorkButton>
+            </Grid>
+
+            <Border Height="220" Background="{DynamicResource Works.DarkInk}" CornerRadius="13" ClipToBounds="True" Visibility="{Binding WelcomeVisibility}">
+              <Grid>
+                <Image Source="{Binding Folio}" Stretch="UniformToFill" IsHitTestVisible="False" />
+                <StackPanel HorizontalAlignment="Left" VerticalAlignment="Center" Margin="31,0,0,0">
+                  <TextBlock Text="从模板开始" FontSize="34" FontWeight="SemiBold" Foreground="White" />
+                  <TextBlock Text="会议纪要、年度预算和方案评审，打开即可编辑。" FontSize="14" Foreground="{DynamicResource Works.DarkText}" Margin="1,9,0,19" />
+                  <widgets:WorkButton Style="{StaticResource Works.Outline}" Command="{Binding TemplatesCommand}" HorizontalAlignment="Left"
+                                    Background="#DAE8CD" Foreground="#163526" Height="35" Padding="13,0" Content="浏览模板  →" />
+                </StackPanel>
+              </Grid>
+            </Border>
+
+            <StackPanel Visibility="{Binding CreateVisibility}" Margin="0,20,0,3">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="创建或打开" Margin="0,0,0,11" />
+              <Grid>
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" /><ColumnDefinition Width="11" /><ColumnDefinition Width="*" /><ColumnDefinition Width="11" />
+                  <ColumnDefinition Width="*" /><ColumnDefinition Width="11" /><ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <widgets:WorkButton Style="{StaticResource Works.Tile}" Content="文字文档" Detail="新建 · DOCX" Icon="&#xE8A5;" Command="{Binding NewTextCommand}"
+                                  Accent="{DynamicResource Works.Blue}" Tint="{DynamicResource Works.BlueTint}" />
+                <widgets:WorkButton Grid.Column="2" Style="{StaticResource Works.Tile}" Content="电子表格" Detail="新建 · XLSX" Icon="&#xE80A;" Command="{Binding NewSheetCommand}"
+                                  Accent="{DynamicResource Works.Green}" Tint="{DynamicResource Works.GreenTint}" />
+                <widgets:WorkButton Grid.Column="4" Style="{StaticResource Works.Tile}" Content="演示文稿" Detail="新建 · PPTX" Icon="&#xE7F8;" Command="{Binding NewDeckCommand}"
+                                  Accent="{DynamicResource Works.Orange}" Tint="{DynamicResource Works.OrangeTint}" />
+                <widgets:WorkButton Grid.Column="6" Style="{StaticResource Works.Tile}" Content="PDF" Detail="打开 · PDF" Icon="&#xEA90;" Command="{Binding OpenPdfCommand}"
+                                  Accent="{DynamicResource Works.Red}" Tint="{DynamicResource Works.RedTint}" />
+              </Grid>
+            </StackPanel>
+
+            <Grid Margin="0,21,0,9">
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding FilesHeading}" VerticalAlignment="Center" />
+              <Border Grid.Column="1" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="2">
+                <StackPanel Orientation="Horizontal">
+                  <widgets:WorkButton Height="29" Content="最近" IsCurrent="{Binding RecentCurrent}" Command="{Binding RecentCommand}" Padding="11,0" />
+                  <widgets:WorkButton Height="29" Content="已固定" IsCurrent="{Binding PinsCurrent}" Command="{Binding PinsCommand}" Padding="11,0" />
+                </StackPanel>
+              </Border>
+            </Grid>
+
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" ClipToBounds="True">
+              <StackPanel>
+                <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,0,42,0" Height="35">
+                  <Grid>
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="2.8*" /><ColumnDefinition Width="1.1*" /><ColumnDefinition Width="1.35*" /><ColumnDefinition Width="0.95*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="名称" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="1" Style="{StaticResource Works.GroupLabel}" Text="格式" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="2" Style="{StaticResource Works.GroupLabel}" Text="位置" VerticalAlignment="Center" />
+                    <TextBlock Grid.Column="3" Style="{StaticResource Works.GroupLabel}" Text="打开时间" VerticalAlignment="Center" />
+                  </Grid>
+                </Border>
+                <widgets:WorkItemsControl ItemsSource="{Binding Files}" ItemTemplate="{StaticResource Works.FileRow}" />
+                <StackPanel Margin="19,21" Visibility="{Binding EmptyVisibility}">
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding EmptyTitle}" FontWeight="SemiBold" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EmptyDetail}" Margin="0,5,0,0" />
+                </StackPanel>
+              </StackPanel>
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <DataTemplate x:Key="Works.TemplateRow">
+    <widgets:WorkButton Style="{StaticResource Works.Tile}" Height="86" Width="252" Margin="0,0,13,13"
+                      Icon="{Binding Icon}" Accent="{Binding Accent}" Tint="{Binding Tint}" Content="{Binding Title}"
+                      Detail="{Binding Detail}" Command="{Binding UseCommand}" />
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:TemplateGallery}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:TemplateGallery}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+          <StackPanel Margin="33,28,33,25" MaxWidth="1240">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="模板" FontSize="28" FontWeight="SemiBold" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选择模板以创建可单独编辑的副本。" FontSize="13" Margin="0,8,0,23" />
+            <widgets:WorkItemsControl ItemsSource="{Binding Templates}" ItemTemplate="{StaticResource Works.TemplateRow}">
+              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+            </widgets:WorkItemsControl>
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Works.AppearanceChoice" TargetType="RadioButton">
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Height" Value="38" />
+    <Setter Property="MinWidth" Value="100" />
+    <Setter Property="Margin" Value="0,0,8,0" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="RadioButton">
+        <Border x:Name="Choice" Background="{TemplateBinding Background}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="1" CornerRadius="7" Padding="12,0">
+          <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Border x:Name="Marker" Width="13" Height="13" CornerRadius="6.5" BorderThickness="1"
+                    BorderBrush="{DynamicResource Works.Secondary}" Margin="0,0,8,0" VerticalAlignment="Center" />
+            <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Choice" Property="Background" Value="{DynamicResource Works.Hover}" />
+          </Trigger>
+          <Trigger Property="IsChecked" Value="True">
+            <Setter TargetName="Choice" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="Marker" Property="Background" Value="{DynamicResource Works.Accent}" />
+            <Setter TargetName="Marker" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Choice" Property="BorderBrush" Value="{DynamicResource Works.Focus}" />
+            <Setter TargetName="Choice" Property="BorderThickness" Value="2" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type works:PreferencesControl}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PreferencesControl}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto">
+        <StackPanel Margin="33,28,33,28" MaxWidth="1240" HorizontalAlignment="Stretch">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="设置" FontSize="28" FontWeight="SemiBold" />
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" Margin="0,21,0,0" Padding="20">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="显示与辅助功能" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="工作区和工具栏的配色。页面与打印保留文档原色。" Margin="0,5,0,0" />
+              <StackPanel Orientation="Horizontal" Margin="0,15,0,0">
+                <RadioButton x:Name="PART_Light" Content="浅色" Style="{StaticResource Works.AppearanceChoice}"
+                             IsChecked="{Binding LightAppearance, Mode=TwoWay}" />
+                <RadioButton x:Name="PART_Dark" Content="深色" Style="{StaticResource Works.AppearanceChoice}"
+                             IsChecked="{Binding DarkAppearance, Mode=TwoWay}" />
+                <RadioButton x:Name="PART_HighContrast" Content="高对比度" Style="{StaticResource Works.AppearanceChoice}"
+                             IsChecked="{Binding HighContrastAppearance, Mode=TwoWay}" />
+              </StackPanel>
+              <Border Background="{DynamicResource Works.Line}" Height="1" Margin="0,17,0,12" />
+              <CheckBox Content="减少动态效果" Foreground="{DynamicResource Works.Ink}" HorizontalAlignment="Left"
+                        IsChecked="{Binding ReduceMotion, Mode=TwoWay}" />
+            </StackPanel>
+          </Border>
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" Margin="0,12,0,0" Padding="20">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="恢复副本" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="定期在此设备上保留未保存的修改。" Margin="0,6,0,0" />
+              </StackPanel>
+              <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="{Binding RecoverySettingLabel}" Command="{Binding ToggleRecoveryCommand}" />
+            </Grid>
+          </Border>
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="9" Margin="0,12,0,0" Padding="20">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="本地工作区" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding StorageFolder}" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+              </StackPanel>
+              <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="打开文件夹" Command="{Binding StorageCommand}" />
+            </Grid>
+          </Border>
+        </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type works:PromptContent}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PromptContent}">
+        <StackPanel MinWidth="300" MaxWidth="540">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Message}" TextWrapping="Wrap" />
+          <ScrollViewer MaxHeight="240" Margin="0,12,0,0" Visibility="{Binding DetailVisibility}">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" />
+          </ScrollViewer>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

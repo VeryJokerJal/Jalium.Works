@@ -1,0 +1,9 @@
+<Window xmlns="http://schemas.jalium.ui/2024"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:Jalium.Works.Desktop"
+        x:Class="Jalium.Works.Desktop.WorksWindow"
+        Title="Jalium Works" Width="1392" Height="920" MinWidth="990" MinHeight="660"
+        WindowStartupLocation="CenterScreen" WindowStyle="None" TitleBarStyle="Native" ResizeMode="CanResize"
+        IsShowTitleBar="False" Background="{DynamicResource Works.Paper}" FontFamily="Segoe UI">
+  <local:WorkspaceControl x:Name="Workspace" />
+</Window>

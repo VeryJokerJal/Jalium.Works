@@ -1,0 +1,458 @@
+# Jalium Works SDK 接入指南
+
+## 包与版本
+
+| 产品包 | 无界面入口 | Windows 控件 | 默认主题 |
+| --- | --- | --- | --- |
+| `Jalium.Works.Word` | `WordSdk` | `WordEditor` | `Themes/Word.jalxaml` |
+| `Jalium.Works.Excel` | `ExcelSdk` | `ExcelEditor` | `Themes/Excel.jalxaml` |
+| `Jalium.Works.PowerPoint` | `PowerPointSdk` | `PowerPointEditor` | `Themes/PowerPoint.jalxaml` |
+| `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` | `Themes/Pdf.jalxaml` |
+| `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` | `Themes/Notes.jalxaml` |
+| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml` |
+
+各产品包都提供 `net10.0` 和 `net10.0-windows10.0.19041.0` 目标。Windows 目标内嵌该产品的 Jalium 控件和默认模板。宿主按需添加单个产品包，NuGet 解析所选目标用到的依赖。`Jalium.Works.Sdk`、`Jalium.Works.Engine` 和 `Jalium.Works.Output` 分别提供会话和通用宿主基础设施、办公文档模型及输出。Word 表格和 Excel 共用网格基元。跨格式工具可直接使用 `WorksSdk`。
+
+SDK 包版本为 `0.37.0`，文档接口契约号为 `WorksSdk.ProtocolVersion == 1`。桌面控件使用 Jalium.UI `26.11.1`。Word、Excel、PowerPoint 和 PDF 的会话入口检查对应的文档类型，类型不匹配时返回 `DOCUMENT_KIND_MISMATCH`。
+
+## Native AOT 宿主
+
+无窗口宿主可通过 `PublishAot` 发布。命令摘要、JWORK、恢复记录与 HTTP 契约使用生成的 JSON 元数据。桌面宿主可同时设置 `UseJaliumNativeAot`，链接 Jalium 原生归档。替换控件模板时，如果宿主添加了自己的字符串路径绑定，应保留这些路径访问的公开属性。[发布配置和示例](Aot.md)
+
+## 本地笔记和邮件
+
+`NotesSdk.OpenOrCreateAsync` 接受一个宿主指定的 `.jnotes` 文件路径。`NotesSession` 读写修订快照。`NotesSdk.CreateLink` 和 `ResolveLink` 使用稳定的页面及对象 ID。`NotesSdk.Search` 返回页面、对象及匹配来源，`ExportPageText` 返回可编辑的文本表示。Windows 宿主在创建 `NotesWorkspace` 时设置 `StoragePath`，可在结束时调用 `FlushAsync` 再释放控件。
+
+`MailSdk.OpenWorkspaceAsync` 接受一个本地邮箱目录。`MailWorkspaceSession` 可导入 EML 流，按文件夹、日期、发件人和文本查找，获取会话，并把原始 EML 或指定附件写入宿主流。`SaveDraftAsync` 使用预期修订避免覆盖较新的草稿。预览只呈现本地解析得到的文字，邮件中的外链、远程图片和脚本不会执行。Windows 宿主为 `MailWorkspace.StoragePath` 设置邮箱目录，可直接调用 `ImportFileAsync` 与 `FlushAsync`。
+
+`AddNotesInkStroke` 和 `TransformNotesStrokes` 接受按页面坐标表达的笔画。`EraseNotesStrokes` 按笔画 ID 操作。宿主可以实现 `INotesInkRecognizer`，通过 `NotesSdk.RecognizeInkAsync` 接收指定修订和范围内的墨迹、压力及识别语言，也可将识别器绑定到 `NotesWorkspace.InkRecognizer`。默认模板提供手写、套索、移动、缩放和整笔擦除。
+
+`CalendarSdk.OpenAsync` 接受绝对存储目录。日历以 `calendar.json` 存储，可与本地 Mail 工作区使用同一目录。`CalendarTiming` 保存原时区、墙上时间、绝对时刻与重叠时间选择。`GetOccurrencesAsync` 按显示时区投影。`SetOccurrenceAsync` 支持单次变更或删除，`SplitFutureAsync` 从指定实例更新后续分支。`ImportIcsAsync` 接受常见规则和系列级邀请，`ClaimDueRemindersAsync` 为宿主提供持久的提醒去重。Windows 宿主可用 `CalendarSdk.CreateTheme()` 和 `CalendarWorkspace.StoragePath` 嵌入日历。
+
+`GetEventAsync` 同时读取指定实例和其系列修订。`DeleteLocalEventAsync` 支持单次、本次及以后、整个系列三种范围，并拒绝旧修订。`RefreshReminderInboxAsync` 在保存领取记录的同一次事务中写入待查看提醒，`DismissReminderAsync` 清除提醒并保留去重记录。`CalendarReminderCenter` 使用同一主题，宿主将它放到窗口覆盖层并为 `OpenCommand` 提供日历定位动作。日历从模式 v1 加载旧数据，首次实际写入时升级为 v2。
+
+`ContactsSdk.OpenAsync` 接受本地绝对目录。`AddressBookSession` 用 `SnapshotAsync` 输出不可变快照，各写入操作接受预期通讯录修订。`ContactsSdk.Search` 按个人、组织和分组筛选，`FindDuplicates` 按相同邮箱列出候选。`MergeAsync` 返回持久的合并凭据，`UndoMergeAsync` 将两位联系人恢复，主记录有后续改动时拒绝撤销。`ReplaceDirectoryAsync` 供宿主更新只读组织快照，`SetDirectoryNoteAsync` 按稳定目录记录标识保存个人备注。`ImportVCardAsync` 接受 UTF-8 vCard 3.0 和 4.0，`ExportVCardAsync` 写 vCard 4.0 的个人联系人和分组。Windows 宿主可加载 `ContactsSdk.CreateTheme()`，并以共享 Mail 目录设置 `ContactsWorkspace.StoragePath`。[无窗口通讯录样例](../samples/Jalium.Works.Sdk.Headless/ContactsExample.cs)
+
+## 文档图形
+
+`WordSdk.GetChart` 和 `WordSdk.SetChart` 读写正文图表，更新也可作为 `SetTextChart` 提交。图表是 `TextFigureKind.Chart` 的 `TextFigureNode`，通过 `Chart` 保存系列和分类。DOCX 使用图表部件、缓存和随文档嵌入的 XLSX，固定页面与桌面使用同一图表几何。缺失的数据源使用可用的缓存并产生兼容性诊断。[Word 图表样例](../samples/Jalium.Works.Sdk.Headless/WordChartExample.cs)
+
+Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTextFigures` 是修订化编辑。`WordSdk.LayoutFiguresAsync` 查询固定版面位置，用同一组图形变换提供旋转组合的命中测试。DOCX 保存支持类型的 DrawingML 层级和图形中的文字。
+
+`ExcelSdk.SetDrawing` 创建、替换或删除工作表的绘图对象。`GetDrawings` 和 `HitTestDrawing` 按修订读取或定位。绘图与图表共用锚点坐标，插删行列时遵循随单元格移动并缩放、仅移动或固定位置。XLSX 支持常用图形、PNG/JPEG、裁剪和文本框，未建模的绘图内容在受支持的被动关系内可随工作簿往返。
+
+## 公式语言与文字校对
+
+`ExcelSdk.SetLocalizedFormula` 接受 `WorksheetFormulaLocale.EnUs`、`ZhCn` 和 `DeDe`，用规范公式提交编辑。`GetLocalizedFormula` 按修订和语言读取。德语显示常用函数名、本地参数和小数分隔符以及数组常量；字符串、结构化引用和名称作用域保留。桌面公式栏、单元格编辑和命名公式使用编辑器选择的语言。
+
+`WordSdk.ProofreadAsync` 返回带文档、修订、段落和字符范围的建议。宿主可用 `IWordProofingProvider` 提供拼写、语法、自动更正、同义词和语言检测。建议通过 `WordSdk.AcceptProofingSuggestion` 进入可撤销的文档编辑，校验当前修订和原文，维护现有批注锚点。Word 默认提供有限的离线规则；宿主可通过字典流接口读取和保存个人词典。
+
+## JWORK 保留原件的模式升级
+
+`WorksSdk.PreviewNativeMigrationAsync` 返回文件的包模式、模型模式和输入摘要。`UpgradeNativeAsync` 复核原件后在新的目标路径原子生成升级副本。旧包可正常读取。保存编辑过的旧包时，用 `WorksSession.PreviewSave(path).RequiresNewDestination` 判断是否需要新路径。未知包版本、未知模型字段和重复 JSON 成员会返回诊断，保护原内容。
+
+## 无窗口计算和导出
+
+添加 `Jalium.Works.Excel` 后，宿主可以通过 `ExcelSdk` 打开本地工作簿，或传入由宿主管理的输入流。下面计算指定修订的单元格，并把同一修订导出为 PDF。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+
+await using var session = await ExcelSdk.OpenAsync("budget.xlsx", cancellationToken);
+var snapshot = session.GetSnapshot();
+var workbook = ExcelSdk.GetDocument(session, snapshot.Revision);
+var address = new CellAddress(0, 0);
+var result = await session.CalculateAsync(workbook.Sheets[0].Id,
+    new CellRange(address, address), snapshot.Revision, cancellationToken);
+Console.WriteLine(result.Cells[0].Display);
+
+await using var output = new FileStream("budget.pdf", FileMode.CreateNew);
+await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken: cancellationToken);
+```
+
+序号从零开始的 `CellAddress` 对应工作表行列。固定布局 API 的页码从一开始，几何以页面左上角为原点，以点为单位。发布样例通过 NuGet 包完成创建、计算和导出。[无窗口示例程序](../samples/Jalium.Works.Sdk.Headless/Program.cs)
+
+`SortRows` 可以添加到 `ApplyRequest.Edits`。键使用从零开始的绝对列索引，排序范围内的整条记录一起移动，相同键保留原有相对顺序。可指定首行为标题。空白键留在末尾，文本按不区分大小写的序数规则比较，单次处理最多 20,000 个单元格及 8 个键。选区以外的公式继续按原单元格地址读取。
+
+`SetFrozenPane` 接受需固定的顶部行数和左侧列数，并随 XLSX 或 JWORK 保存。窗格保持同一语义坐标，用户缩放或调整可见空间时，网格为未冻结区域保留至少一行及一列。
+
+`SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。同名的本地定义优先，跨表使用本地定义时需要加工作表前缀。支持常量、公式和绝对地址的连续区域，并随 XLSX 和 JWORK 保存。相对命名公式保留表达式，重新计算、跨簿引用和多区域定义待完善。[Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
+
+`SetWorksheetValidation` 与 `DeleteWorksheetValidation` 配置或移除 `WorksheetValidation`。规则范围在同一工作表内互不重叠，行列结构编辑会同步调整范围。整数、小数、日期、时间和文本长度可使用数值比较，列表可给出显式的允许值。日期和时间边界使用工作簿序列号。使用启用了错误反馈的阻止型规则时，无效的输入、填充或粘贴使整批命令保持原修订，并返回带单元格地址的 `CELL_VALIDATION_FAILED`。XLSX 和 JWORK 会保存选择显示、空白、提示及错误设置。警告和信息级别可往返，其确认交互待实施。
+
+`WorkbookDocument.DateSystem` 保存工作簿的 1900 或 1904 日期系统。`SetWorkbookDateSystem` 保留底层序列号，随后按新系统计算和显示。`WorkbookCalendar.TryGetSerial` 和 `TryParseInput` 可用于构造日期时间单元格。`TryConvertSerial` 保留两套系统都能表示的日期及小数部分。直接构造 `WorkbookCalculation` 时可传入 `TimeProvider`，同一计算快照中的 `TODAY` 和 `NOW` 使用同一取样时间。
+
+`WorkbookCalculation.WithDocument` 从已有计算创建新修订的计算，复用未受影响的公式结果。`DependencyStatistics` 提供求值、复用、失效和依赖计数。Excel 编辑器和 `WorksSession.CalculateAsync` 在修订之间复用这一计算图。整列及整行引用用范围记录，常用聚合按已填单元格计算。名称、表结构及筛选配置变化可触发重建，跨工作簿外链计算仍待实现。
+
+`ExcelSdk.FindNextAsync` 在指定修订的工作表中搜索，从指定单元格之后查找并在末尾回绕。结果含修订、地址和匹配数。可传入 `IProgress<WorksheetSearchProgress>` 接收按填充单元格计数的进度，并用 `CancellationToken` 取消。
+
+`SetWorksheetPrintSettings` 设置工作表的 `WorksheetPrintSettings`，可指定纸型、方向、边距、比例、适合页数、打印顺序、区域和重复标题。`PrintArea` 接收连续区域，`WorksheetPrintSpan` 的起点和终点从零开始且都包含在范围内。PDF、PNG 和桌面预览使用这些设置分页。
+
+`SetWorksheetMerge` 和 `DeleteWorksheetMerge` 设置或移除由 `WorksheetMerge` 标识的合并区域。新合并不会丢弃现有内容，发生冲突时返回 `MERGED_CELL_CONFLICT` 并保留原修订。插删行列会同步更新区域。跨列居中可为连续单元格分别设置 `CellStyle.HorizontalAlignment` 为 `CenterAcross`，可用 `Worksheet.CenteredAcrossRange` 查询绘制区间。
+
+`SetWorksheetConditionalFormats` 按从高到低的顺序原子更新工作表规则。`WorksheetConditionalFormat` 包含适用区域、类型化条件、覆盖样式和 `StopIfTrue`。计算结果的 `DisplayStyle` 提供实际显示样式，底层单元格样式和值保持独立。XLSX 和 JWORK 保留优先级、区域及规则标识。
+
+`SetWorkbookTable` 提交表名、标题、范围、计算列、总计和表样式。`ConvertWorkbookTableToRange` 移除表定义并保留单元格内容和受支持的样式。连续录入扩展表范围并生成新行的计算列。常用列引用、当前行和表区域选择器参与重算，表名或列名变更会改写受支持的引用。
+
+`SetWorksheetFilter` 接受带标题行的区域和列条件。条件列索引从区域左边界开始计数。一个列可使用显式值与空白选项，或至多两项比较。列间同时满足。传入空规则清除筛选。`WorkbookCalculation` 提供可见行投影和受筛选影响的 `SUBTOTAL`。
+
+`SetTextList` 原子提交列表样式、实例和段落指派。级别从零开始，`TextNumbering.Resolve` 按正文顺序计算标记，包括锚定表格单元格的段落。编号定义支持起始值、重启层、占位符、缩进和段落样式绑定。应用新的实例可重启或自定义起点，重复引用已有实例可继续编号。
+
+`SetTextSectionBreak` 按正文段落 ID 设置节断点、节起始方式和可选的节内版式。`SetFirstPageNumber` 设置首节的页码起点。`TextDocument.GetSectionLayouts()` 返回按正文排列的有效布局。`RemoveTextSectionBreak` 将断点两侧内容合并到后节的版式。连续分节在纸张和边距一致且页码连续时可共用物理页面，页面沿用开启该页的节的页眉页脚。
+
+`WordSdk.SetSectionColumns` 接受节内等宽或自定义栏宽、栏间距及分隔线，最多 12 栏。`WordSdk.InsertColumnBreak` 按正文段落的 UTF-16 偏移插入分栏符。DOCX、JWORK、PDF 和 PNG 处理这些设置。[Word 分栏示例](../samples/Jalium.Works.Sdk.Headless/WordColumnsExample.cs)
+
+`WordSdk.SetSectionTypography` 设置首节或指定节的行号和文档网格。`WordSdk.SetParagraphGrid` 设置段落是否跳过行号及是否贴合网格。行号可按页、按节或连续计数，固定页面使用行网格及受支持的东亚字符网格。[Word 行号与网格示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
+
+`WordSdk.SetEquation` 在正文段落中插入或更新 `TextEquation`。`InsertDisplayEquation` 创建独立公式段，`RemoveEquation` 按对象标识删除公式。调用方可构造数学表达式树，或使用 `LinearMath.Parse` 与 `LinearMath.Format` 处理支持的线性输入。DOCX 使用 OMML 保存支持的结构，固定页面以矢量排版呈现。[Word 公式示例](../samples/Jalium.Works.Sdk.Headless/WordEquationsExample.cs)
+
+`WordSdk.SetContentControl` 插入或更新段落内容控件。`RemoveContentControl` 删除可移除的控件，`SetCustomXmlItem` 更新绑定的数据源，`GetUnfilledRequiredControls` 返回仍需填写的必填控件。支持纯文本、富文本、日期、下拉、组合框、复选和图片。复杂 XML 路径及重复节编辑仍待实施。[Word 内容控件示例](../samples/Jalium.Works.Sdk.Headless/WordContentControlsExample.cs)
+
+`WordSdk.GetEditingProtection` 和 `SetEditingProtection` 读写编辑限制。`GetEditableRanges` 和 `SetEditableRanges` 管理可编辑区域，`GetEditingTargets` 返回可定位的范围和表单控件。填表模式使用 `FillContentControl` 提交字段值。命令事务会执行保护规则，DOCX 保留原生模式与支持的段落范围。宿主身份授权和原生保护密码验证仍待实施。[Word 编辑保护示例](../samples/Jalium.Works.Sdk.Headless/WordEditingProtectionExample.cs)
+
+[编号、分节、表格、筛选与页面设置的独立及远程示例](../samples/Jalium.Works.Sdk.Headless/StructuredEditingExample.cs)
+
+`SetParagraphNavigation` 在一个正文段落中设置 `ParagraphLink` 和 `ParagraphBookmark`。起点和长度使用段落正文的 UTF-16 偏移，边界须落在完整字符之间。书签名称在文档中唯一，链接目标可以是书签名或外部地址。DOCX 和 JWORK 保留标识和目标。单次段落替换会调整相邻和部分重叠的链接范围。`TextNavigation.TryBrowserTarget` 为交互宿主检查 Web 或邮件目标。
+
+`SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、JWORK 和 PDF 支持这一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
+
+`TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。[浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
+
+`SetSlides` 可插入带 `SlideTable` 的表格对象，`SetSlideTable` 按幻灯片和对象标识提交已有表格的编辑。`SlideTable.WithCell` 更新合并区域的左上角。行列索引从零开始，`SlideTableRange` 包含两端。插入或删除行列会更新合并范围，合并区域剩余部分会保留原有文字。默认按实际行列尺寸等比例调整对象边界，设置 `ResizeWithTable: false` 可保持外框尺寸。`WorksLayout` 将可见单元格作为表格的辅助功能子节点，并提供单元格命中。[独立示例](../samples/Jalium.Works.Sdk.Headless/SlideTableExample.cs)
+
+`PowerPointSdk.GetRichText` 和 `SetRichText` 读写形状中的段落、文字片段和可选文本框设置。段落支持列表、对齐、缩进和间距，文字可分配中西文字体、字号、颜色和强调。Jalium 画布、PDF 和 PNG 共用分栏与自适应计算，PPTX 和 JWORK 保留受支持的原生结构。纵排、复杂列表继承和 Office 像素级对照待扩展。[演示富文本示例](../samples/Jalium.Works.Sdk.Headless/SlideRichTextExample.cs)
+
+`PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
+
+`PowerPointSdk.SetMorphKey` 为对象设置跨页匹配名。`CreateMorphPlan` 使用指定修订的起止页，返回确定的匹配列表以及多义匹配提示。通过 `SlideMorphPlan.Evaluate(progress)` 读取 0 到 1 的中间帧，桌面放映与预览使用同一计划。[变形示例](../samples/Jalium.Works.Sdk.Headless/SlideMorphExample.cs)
+
+`PowerPointSdk.InsertEquation` 插入独立公式，`SetInlineEquation` 按文本框段落和 UTF-16 偏移设置行内公式，`GetEquations` 返回位置和 `MathExpression` 结构。PPTX 保存原生 DrawingML OMML 和旧版文字回退。放映和固定页面使用相同的分式、根式、上下标等结构及文本基线。[PowerPoint 公式示例](../samples/Jalium.Works.Sdk.Headless/SlideEquationExample.cs)
+
+`PowerPointSdk.GetMedia` 读取指定幻灯片和修订上的媒体。`PowerPointSdk.SetMediaObject` 原子提交媒体对象、可选封面和可选嵌入数据。支持 WAV、MP3、M4A 和 MP4，单个嵌入文件上限为 24 MiB。链接目标随文件保存，宿主显式选定本地文件后可播放。固定页面使用封面。[演示媒体示例](../samples/Jalium.Works.Sdk.Headless/SlideMediaExample.cs)
+
+`InsertWorksheetAxis` 与 `DeleteWorksheetAxis` 使用工作表 ID、行列类型、从零开始的索引和数量。命令移动单元格，更新冻结位置及受影响的 A1 引用和命名区域。完全删除引用目标会生成 `#REF!`。插入导致已有数据超出工作表边界时，整批命令失败。
+
+计算引擎支持 `XLOOKUP`、`XMATCH`、`LOOKUP`、`VLOOKUP`、`HLOOKUP`、`INDEX`、`MATCH`、`OFFSET` 和 `INDIRECT` 的常用本地范围语义。`INDEX`、`OFFSET` 和 A1 形式的 `INDIRECT` 可向聚合函数提供连续区域。`XLOOKUP` 传回单个值。外部工作簿和 R1C1 引用待实施。[XLOOKUP 参考](https://support.microsoft.com/en-gb/excel/functions/xlookup-function) · [XMATCH 参考](https://support.microsoft.com/en-gb/excel/functions/xmatch-function) · [XLSX 函数规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/5d1b6d44-6fc1-4ecd-8fef-0b27406cc2bf)
+
+`ExcelSdk.GetSpill(session, sheetId, address, revision)` 返回锚点、范围、行列数、阻塞类型及地址。向溢出目标格写入时整批返回 `SPILL_DESTINATION_READ_ONLY`。支持同工作簿的 `A1#` 和 `@` 引用，单个数组上限 100,000 个结果。函数包括 `FILTER`、`SORT`、`SORTBY`、`UNIQUE`、`SEQUENCE`、`RANDARRAY`、`TAKE`、`DROP`、`HSTACK`、`VSTACK`、`TOROW` 和 `TOCOL`。[溢出示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSpillExample.cs)
+
+`ExcelSdk.GetArrayFormulas` 读取工作表的固定范围 CSE 公式，`SetArrayFormula` 和 `DeleteArrayFormula` 可整组提交、重设范围和删除。普通单元格编辑会拒绝部分覆盖。`SetLegacyImplicitIntersection` 控制普通标量公式使用传统隐式交集。XLSX 和 JWORK 可在同一工作簿保留 CSE 声明与动态数组。[传统数组示例](../samples/Jalium.Works.Sdk.Headless/WorksheetLegacyArrayExample.cs)
+
+`LET` 和 `LAMBDA` 支持词法作用域、闭包和命名函数。可使用现有 `SetWorkbookName` 保存函数定义。支持 `MAP`、`REDUCE`、`SCAN` 和 `ISOMITTED`，命名函数可以返回溢出数组。调用深度达到 64 层后返回确定错误。`MAP` 要求数组同形，`MAP` 与 `SCAN` 的单项结果需要是标量。[LAMBDA 示例](../samples/Jalium.Works.Sdk.Headless/WorksheetLambdaExample.cs)
+
+`ExcelSdk.ReadPivotSource` 和 `PreviewPivot` 读取源字段及当前聚合预览。`SetPivot`、`RefreshPivot` 和 `DeletePivot` 按修订提交修改。`DrillDownPivot` 返回参与指定汇总单元格的源行。`GetPivotTables` 可读取指定修订保存的透视表。[透视表示例](../samples/Jalium.Works.Sdk.Headless/WorksheetPivotExample.cs)
+
+`ExcelSdk.PreviewGoalSeekAsync` 根据指定修订、公式格、目标值和可变输入地址求解。可用 `WorkbookGoalSeekOptions` 指定输入区间、误差容限和试算次数。预览不写入原工作簿。调用 `ExcelGoalSeekPreview.Cancel()` 关闭结果，或通过 `ExcelSdk.ApplyGoalSeek` 在相同会话和修订上提交有效解。[单变量求解示例](../samples/Jalium.Works.Sdk.Headless/WorksheetGoalSeekExample.cs)
+
+支持 `SUMIF`、`SUMIFS`、`COUNTIF`、`COUNTIFS`、`AVERAGEIF` 和 `AVERAGEIFS` 的本地连续范围、比较运算及通配符。多条件版本检查范围形状。[SUMIF 参考](https://support.microsoft.com/en-us/excel/functions/sumif-function) · [SUMIFS 参考](https://support.microsoft.com/en-gb/excel/functions/sumifs-function)
+
+无法计算的导入公式可返回 `CalculatedCell.ImportedStaleValue` 和 `FORMULA_STALE_CACHE`。`Value` 继续代表当前计算，表内引用也使用当前结果。新写出的 XLSX 将保留公式并要求打开方重新计算。
+
+文字文档可用 `SetPageHeaderFooter` 变更默认、首页和偶数页的页眉页脚。`RunningPageText` 以 `{PAGE}` 标记页码，以 `{NUMPAGES}` 标记总页数。双花括号表示字面花括号。DOCX 保留两个字段，固定版式输出根据实际分页求值。
+
+## 会话和数据交付
+
+- `OpenAsync` 通过容器内容识别 OOXML 和 PDF。流参数的文件名提示用于识别 TXT、CSV 和 TSV。流从当前位置读取，所有权留给宿主。
+- `GetSnapshot` 返回不可变领域数据。快照窗口保留最近 64 次变更，调用方可继续使用已经取得的快照。
+- `ApplyCommands` 使用基线修订、操作者和幂等键原子提交命令。重试使用同一键和逻辑请求，改变请求参数时分配新键。
+- `SubscribeChanges` 由修订游标继续读取变更。遇到 `CHANGE_WINDOW_MISSED` 时重新读取快照，然后从当前修订订阅。
+- `LayoutAsync` 生成固定页面 PDF、页面外框、文本词块和可识别的演示对象。通过 `WorksLayout.RenderViewport` 获取裁剪绘制指令和可见节点，`HitTest` 查询几何命中，`GetAccessibilityTree` 返回视口语义。文本几何以固定页面词块为粒度，精细排版、键入选区和完整表格模式使用编辑器自身契约。
+- `SaveAsync` 提交到本地文件并返回修订、SHA-256 和兼容报告。`SaveCopyAsync` 从输出流当前位置写入副本，`SourceCommitted` 为 `false`，宿主完成后续提交。
+- `ExportAsync` 绑定请求的修订；需要内容降级时抛出带报告的 `EXPORT_LOSS_BLOCKED`。确认兼容差异后宿主可传入 `allowLoss: true`。
+- `WorksSdkException.Diagnostic` 包含代码、位置、级别、可重试性、追踪标识和补救建议。长任务支持 `CancellationToken`。关闭会话时取消活跃任务，等待操作退出，并停止变更订阅。
+
+## PDF 文字搜索
+
+`PdfSdk.SearchTextAsync` 返回命中数量、逐处位置及无文字层页码。每个命中的矩形按旋转和裁剪后页面从左上角归一化，跨行的匹配由多块矩形表示。重复词密集时报告完整命中数并限制逐处定位数量。授权阅读加密文档时可使用 `PdfReadAccess.SearchTextAsync`。[搜索示例](../samples/Jalium.Works.Sdk.Headless/PdfSearchExample.cs)
+
+## PDF 归档与合规验证
+
+`PdfSdk.ExportArchiveAsync` 将一个 Word、Excel 或 PowerPoint 修订导出为 PDF/A-2b。生成的 PDF 通过本地 veraPDF 检查后才写入目标位置。验证未通过时，结果的 `Path` 为空，`Validation` 包含失败规则。原件带潜在内容损失的兼容告知时，可在核对后传入 `allowLoss: true`。
+
+`PdfSdk.ExportTaggedAsync` 从 Word 修订导出带标签的 PDF，调用方须提供正文语言，例如 `zh-CN`。支持标题、跨页段落、单级列表、有表头的表格和带替代文字的独立图片。输出保留绘制位置和可搜索文字，验证通过才写入。有嵌套列表、链接、域、脚注、公式或内容控件的文档会提示当前限制。[带标签 PDF 示例](../samples/Jalium.Works.Sdk.Headless/PdfTaggedExample.cs)
+
+`PdfSdk.ValidateConformanceAsync` 验证现有 PDF 的 PDF/A-2b 或 PDF/UA-1 规则。`PdfValidationReport.SaveAsync` 写出包含版本、规则和文件 SHA-256 的 JSON。桌面宿主可加载 PDF SDK 的默认 `PdfConformanceCard` 和 `PdfTaggedExportSettings` 模板，或替换模板。[PDF/UA 检查规则](https://pdfa.org/resource/the-matterhorn-protocol/)
+
+将 `PdfValidationOptions.VeraPdfJar` 指向已安装的 veraPDF CLI JAR，例如安装目录中 `bin/cli-1.30.4.jar`。`JavaExecutable` 可指定 Java 的绝对路径。CLI 从 `JALIUM_WORKS_VERAPDF_JAR` 读取 JAR，并从 `JALIUM_WORKS_JAVA`、`JAVA_HOME` 和 `PATH` 依次解析 Java。桌面也可在首次使用时选择本地 JAR。[veraPDF 安装说明](https://docs.verapdf.org/install/) · [归档 SDK 示例](../samples/Jalium.Works.Sdk.Headless/PdfArchiveExample.cs)
+
+```text
+Jalium.Works.Cli archive-pdf Letter.docx Letter.archive.pdf
+Jalium.Works.Cli validate-pdf Letter.archive.pdf 2b --report Letter.validation.json
+Jalium.Works.Cli export-tagged-pdf Letter.docx Letter.tagged.pdf --language en-US
+```
+
+验证通过时退出码为 `0`，验证完成且存在合规失败时为 `5`。工具故障与无法解析文件走现有错误出口。
+
+## 从 PDF 恢复可编辑文字
+
+`PdfSdk.RecoverTextAsync` 读取指定修订和页码范围，返回可编辑的 `TextDocument`、页级范围和兼容告知。一次最多处理 160 页。加密文件可在显式授权后调用 `PdfReadAccess.RecoverTextAsync`，并遵守文字提取权限。返回的 Word 文档可交给 `WordSdk.FromDocument` 保存为 DOCX。缺少文字层的页会报出页码，所选范围全部缺少文字时仅返回报告。源 PDF 中的图形、表格结构、批注和表单仍保存在原件内。[恢复示例](../samples/Jalium.Works.Sdk.Headless/PdfTextRecoveryExample.cs)
+
+`WorksJobClient` 提交 PDF 到 DOCX 的转换时需要允许格式损失。成功作业的 `PdfTextRecovery` 返回结构恢复报告，包括无文字页、使用内容流顺序的页和被省略的图形对象数。[服务转换](Service.md)
+
+## 页面 PNG
+
+`WorksSession.RenderPagePngAsync` 从指定修订渲染文字、工作簿或演示的固定页面。页码从 1 开始，演示隐藏页跳过。裁剪从页面左上角按点坐标指定，选区须位于页面内。目标流从当前位置写入并由调用方持有。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+using Jalium.Works.Word;
+
+await using var document = await WordSdk.OpenAsync("brief.docx");
+await using var output = File.Create("detail.png");
+var png = await document.RenderPagePngAsync(output,
+    new PngPageOptions(1, 144, new LogicalBounds(48, 48, 320, 210), PngBackground.Transparent),
+    revision: document.GetSnapshot().Revision);
+```
+
+输出为 sRGB RGBA，写入 DPI 元数据并返回修订号、区域和像素尺寸。分辨率支持 36 到 600 DPI，背景可使用文档颜色、白色或透明。大图按页面固定像素坐标分块，单边上限为 32,768 像素，总量上限为 1.6 亿像素。工作簿默认采用本地当前时间。用 `CalculationTime` 固定时间及偏移可复现含日期、时间公式的输出。同一版本、字体和渲染环境下，重复请求应得到相同像素。流写入被取消或遇到 I/O 错误时，调用方应舍弃未完成的内容。
+
+无窗口 PNG 接口当前覆盖文字、工作簿和演示。CLI 的文件输出使用原子替换。覆盖已有目标须显式添加 `--overwrite`。
+
+```powershell
+Jalium.Works.Cli render-png brief.docx detail.png --page 1 --dpi 144 --crop "48,48,320,210" --background transparent
+```
+
+## 远程转换
+
+将指向服务地址的 `HttpClient` 传给 `WorksJobClient`。调用 `SubmitAsync` 上传文件，`GetAsync` 查询状态，`CancelAsync` 请求取消，成功后调用 `DownloadAsync` 写入宿主提供的流。每次调用都可独立取消。宿主继续拥有 `HttpClient` 和输入输出流，并负责调度轮询。[转换服务](Service.md)
+
+Windows 宿主通过 `WorksServiceCredentials.OpenWindows` 选择当前用户的凭据库。服务地址以斜杠结尾，应使用 HTTPS 或环回 HTTP。首次配置或轮换时，将宿主从安全输入取得的令牌传给 `SaveAsync`。`RemoveAsync` 删除指定服务和配置的凭据。客户端每次请求读取当前令牌，并只对请求设置 Bearer 认证头。
+
+```csharp
+var endpoint = new Uri("https://works.example.com/");
+var credentials = WorksServiceCredentials.OpenWindows(endpoint, "office");
+await credentials.SaveAsync(tokenFromSecureInput, cancellationToken);
+
+using var http = new HttpClient { BaseAddress = endpoint };
+var jobs = new WorksJobClient(http, credentials);
+```
+
+其他平台可将系统凭据库或托管密钥服务实现为 `IWorksServiceCredentialStore`，传给 `WorksServiceCredentials`。已有的单参数客户端构造函数继续接收由宿主管理认证的 `HttpClient`。
+
+## 版本化文档
+
+`WorksDocumentClient` 使用同一服务。以下代码对上传的文字文档设置 Letter 页幅并下载确认的版本。示例中的 `http` 和 `credentials` 使用上述宿主配置。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+var documents = new WorksDocumentClient(http, credentials);
+await using var input = File.OpenRead("brief.txt");
+var doc = await documents.ImportAsync(input, "brief.txt", Guid.NewGuid(), token);
+var update = new RemoteApplyRequest(doc.CurrentVersion.Revision, Guid.NewGuid(),
+    [new SetPageSetup(new PageSetup(612, 792))]);
+var committed = await documents.ApplyCommandsAsync(doc.Id, update, token);
+await using var copy = new FileStream(committed.Name, FileMode.CreateNew);
+await documents.DownloadAsync(doc.Id, copy, committed.Revision, token);
+```
+
+重试沿用同一幂等键与请求内容。收到版本冲突时读取最新版本并根据应用策略重新编辑。`ListVersionsAsync` 与 `ReadChangesAsync` 返回可续读游标。`RestoreAsync` 基于当前修订新建版本，同租户的所有者可以用 `ShareAsync` 与 `RevokeAsync` 管理读取和编辑权。[文档接口](Service.md#文档版本与共享)
+
+## 嵌入与换肤
+
+在 Windows Jalium 宿主里引用所需产品包，然后在应用资源中合并它的默认主题。产品主题内置所需的共享基础资源。下例使用 `Jalium.Works.Word`，主题路径也可从 `WordSdk.ThemeUri` 取得。
+
+```xml
+<ResourceDictionary Source="/Jalium.Works.Word;component/Themes/Word.jalxaml" />
+```
+
+以 C# 创建界面的宿主可在 Jalium 应用的 UI 线程合并主题。各产品入口的 `CreateTheme()` 每次返回新的字典。
+
+```csharp
+Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
+```
+
+产品模板使用公共的工作区颜色资源。在产品主题之后合并 `WorksAppearance.CreatePalette(WorksAppearanceMode.Dark)` 或 `WorksAppearanceMode.HighContrast` 以覆盖界面用色。`WorksAppearance.SetReduceMotion(window, true)` 为后代编辑控件提供减少动态效果的偏好。这两个入口位于 Windows 目标的 `Jalium.Works.Sdk.UI` 命名空间内。
+
+在窗口中声明该产品的编辑控件。
+
+```xml
+<word:WordEditor xmlns:word="clr-namespace:Jalium.Works.Word;assembly=Jalium.Works.Word"
+                 x:Name="DocumentHost" />
+```
+
+将 `WordSdk.OpenAsync` 返回的会话赋给 `DocumentHost.SdkSession`。可调用 `CommitPendingInput()` 在保存、导出或关闭前提交活动编辑框，再使用 SDK 保存和导出。宿主拥有会话生命周期，关闭时先清空 `SdkSession`，再异步释放会话。
+
+控件通过 `DefaultStyleKey` 选取默认样式。Word、Excel 和 PowerPoint 的默认工具栏随可用宽度按功能组换行。宿主可覆写 `Works.Accent`、`Works.Selection` 等画刷，或为单个控件分配全新的 `ControlTemplate`。编辑器可直接绑定宿主的 `DataContext`。模板需要访问编辑器工具状态时，将内部容器命名为 `PART_EditorSurface`，控件会向该容器提供 `TemplateState`。保留模板中对应的 `PART_*` 部件即可接入相应交互。
+
+| 编辑控件 | 交互部件 |
+| --- | --- |
+| `WordEditor` | `PART_Text` 富文本、`PART_Paper` 纸张布局、`PART_SearchText` 查找、`PART_Tables` 表格窗格 |
+| `WordPageView` | `PART_PageSurface` 页面视图、`PART_PageInput` 页码、`PART_PageScroll` 滚动区 |
+| `ExcelEditor` | `PART_SheetGrid` 视口、`PART_Formula` 公式栏、`PART_Address` 地址框 |
+| `CellGrid` | `PART_GridSurface` 绘制、`PART_InlineEditor` 活动单元格、`PART_Vertical` / `PART_Horizontal` 滚动条 |
+| `PowerPointEditor` | `PART_Stage` 舞台、`PART_DeckSearch` 查找 |
+| `SlideStage` | `PART_SlideArtwork` 绘制 |
+| `PdfReader` | `PART_PdfScroll`、`PART_PdfPage`、`PART_PdfSearch`、`PART_PdfNavigation`、`PART_PdfImage` |
+
+`PdfReader` 可通过 `PART_PdfOrganizer` 提供页面整理。`IsPageOrganizationEnabled` 控制入口，`PageCopySaved` 通知宿主已经写出的副本路径。页面整理控件将 `TemplateState` 设为模板部件 `PART_OrganizerSurface` 的数据上下文。
+
+`PART_PdfNavigation` 可放置 `PdfNavigationPane`。它的默认模板通过 `PART_NavigationSurface` 绑定 `TemplateState`。读者可以收起或展开书签层级，按书签和命名目的地跳转。模板部件 `PART_PdfImage` 提供图像相对于可滚动内容的位置。
+
+内嵌示例只引用 Excel 产品包，用自己的窗口和色板呈现支持编辑和公式计算的工作簿。[嵌入示例窗口](../samples/Jalium.Works.Sdk.Embedded/SampleWindow.jalxaml)
+
+## 文档审阅和页面输出
+
+- `WordSdk.SetRevisionTracking` 控制后续文字编辑是否记录修订。宿主可用 `ReviseText` 和 `MoveText` 提交带作者与时间的修订，用 `GetRevisions` 枚举条目，再用 `ReviewRevisions` 原子接受或拒绝。配对移动一起处理。位置采用最终正文中的 UTF-16 偏移。[Word 修订示例](../samples/Jalium.Works.Sdk.Headless/WordRevisionsExample.cs)
+- Excel 的 `WorksheetChartAnchor` 支持绝对、单单元格和双单元格锚点，偏移和尺寸以 EMU 表示。`SetWorksheetRowHeight` 以磅更新行高，`PrintWithSheet` 控制图表是否进入固定页面。分页按同一图表的实际边界裁切。[Excel 图表打印示例](../samples/Jalium.Works.Sdk.Headless/ExcelChartPrintExample.cs)
+- `PowerPointSdk.InspectAsync` 对固定修订生成检查结果。`PreviewCleanup` 预览选定操作，`PowerPointSdk.ApplyCleanup` 对同一修订一次提交。检查会报告原包中的未用母版，清理操作覆盖受支持的越界位置、外部点击动作和未用图片。[PowerPoint 检查示例](../samples/Jalium.Works.Sdk.Headless/SlideInspectionExample.cs)
+- `PdfSdk.AuthorizeAsync` 返回绑定到当前 PDF 修订的 `PdfReadAccess`。宿主使用完毕应释放它。`Info` 报告所有者或查看授权及其有效权限，受限的正文读取和搜索返回明确错误。`PdfSdk.ProtectCopyAsync` 以未签名的普通 PDF 为输入，生成独立 AES-128 或 AES-256 副本。[PDF 授权示例](../samples/Jalium.Works.Sdk.Headless/PdfProtectionExample.cs)
+
+## 页面装饰与审阅
+
+- `WordSdk.SetPageDecorations` 提交分节水印与边框，`SetPageBackgroundColor` 设置文档底色。水印区分常规、首页与偶数页。原生 DOCX 和固定页输出使用相同的分节策略。[Word 页面装饰示例](../samples/Jalium.Works.Sdk.Headless/WordWatermarkExample.cs)
+- `ExcelSdk.GetNotes` 按工作表返回传统单元格备注。宿主可提交 `SetWorksheetNote`，行列修改、排序和撤销时同步更新备注锚点。原生 XLSX 重开保留内容与作者。[Excel 备注示例](../samples/Jalium.Works.Sdk.Headless/ExcelNotesExample.cs)
+- `PowerPointSdk.AddComment` 接受幻灯片及可选对象锚点，`ReplyToComment` 和 `SetCommentResolved` 更新线程。可用 `CompareRevisions` 读取对象变化，`ReviewObjectMerge` 返回冲突的基线与双方记录。检查过程不修改会话。[PowerPoint 审阅示例](../samples/Jalium.Works.Sdk.Headless/SlideCommentsExample.cs)
+
+## 脚注、页眉页脚与对象动画
+
+- `WordSdk.AddNote` 接收段落标识及 UTF-16 锚点。`SetNoteSettings` 配置脚注和尾注编号，`LocateNoteAsync` 返回固定页面中的引用和注释位置。宿主可更新、删除及撤销。[Word 脚注与尾注示例](../samples/Jalium.Works.Sdk.Headless/WordNotesExample.cs)
+- `WorksheetPrintSettings.PageBands` 配置首页、奇偶页及常规页的页眉页脚。每个页带含左中右三区和可选图像。一次固定页任务使用同一分页与时间，XLSX 保留支持的字段、格式和图像。[Excel 页眉页脚示例](../samples/Jalium.Works.Sdk.Headless/ExcelHeaderFooterExample.cs)
+- `PowerPointSdk.SetAnimations` 按顺序提交单页对象动画，`EvaluateAnimations` 给定绝对时间及单击时点后返回对象播放状态。求值保持编辑态对象属性。[PowerPoint 对象动画示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationExample.cs)
+
+## Word 域与目录
+
+`WordSdk.GetFields(session, revision)` 读取段落及表格中的域代码、缓存结果和锁定状态。`WordSdk.UpdateFieldsAsync(session, calculationTime)` 用同一修订更新已支持的顶层域，包括 PAGE、NUMPAGES、DATE、TIME、REF、PAGEREF 和 TOC。更新使用实际分页和可选固定时间。未知域和锁定域保留原缓存与状态。
+
+`WordSdk.InsertTableOfContentsAsync(session, title)` 插入可更新的原生 DOCX TOC 域，根据标题层级和 TC 域生成带内部书签链接的目录。正文改名或重新分页后可再次更新域。导入域的支持范围为单段正文及表格单元格。
+
+## Word 题注和交叉引用
+
+`WordSdk.GetCaptionObjects` 返回可添加题注的正文图片和表格。`InsertCaptionAsync` 添加原生 SEQ 域和书签，图与表独立计数。`InsertCrossReferenceAsync` 在正文 UTF-16 偏移处插入带链接的 REF 或 PAGEREF，可选择标签和编号、完整题注或固定版式页码。`MoveCaptionedObjectAsync` 在同一事务移动对象和题注并更新引用。移除题注后可通过 `GetReferenceIssues` 得到发生错误的段落、域标识和文字范围。[原生往返示例](../samples/Jalium.Works.Sdk.Headless/WordCaptionsExample.cs)
+
+## Word 邮件合并
+
+`ReadMailMergeSourceAsync` 读取 CSV、TSV 或 XLSX 的收件人数据，`BindMailMergeSource` 将数据快照写入模板修订。`InsertMailMergeField` 插入 `MERGEFIELD` 或可选的原生 `IF` 条件域。`PreviewMailMerge` 按原始数据行返回可分页的单条结果，`ExportMailMergeAsync` 使用同一规则按组生成独立 DOCX，并返回每个错误行的详情。预览和生成支持正文、4×6 英寸单张标签和 #10 信封尺寸。[合并示例](../samples/Jalium.Works.Sdk.Headless/WordMailMergeExample.cs)
+
+## Word 章节
+
+`WordSdk.GetChapters` 按修订返回标题标识、父标题、标题级别和正文范围。`MoveChapterAsync` 将一个章节移到同级章节之前或之后，原有段落及其脚注、表格、图片和书签一起移动。`SetChapterLevelAsync` 调整选中章节及子标题，级别范围为 1–9。桌面折叠属于视图状态，编辑可见正文时保留隐藏章节。[章节示例](../samples/Jalium.Works.Sdk.Headless/WordChaptersExample.cs)
+
+## Word 批注
+
+`WordSdk.GetCommentThreads` 读取批注线程、带作者与时间的回复、提及、解决历史和锚点状态。通过 `AddComment`、`ReplyToComment`、`SetCommentResolved` 和 `ReanchorComment` 更新。锚点使用段落 ID、UTF-16 范围和原文，`LocateCommentAsync` 返回可定位锚点的固定页位置。出现删改歧义时可保留原文并由宿主重新锚定。
+
+## 演示固定页面
+
+同一个演示会话会在 PDF、PNG 和固定页面布局之间复用未变更的幻灯片绘制内容。变更对象、图片资源或幻灯片尺寸会重录对应场景。重排、隐藏、背景或备注的变化会使用当前快照应用到输出。可调用 `PowerPointSdk.GetPageRenderStatistics(session)` 读取会话的绘制计数和缓存大小。
+
+PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接收无备注的放映画面，演讲者窗口显示备注、下一页、缩略图、计时和显示器选择。两窗共享可见页的播放进度。
+
+图形、图片和表格可通过 `SlideObject.ClickAction` 保存原生 PPTX 点击动作。使用 `SlideActionKind.Slide` 和幻灯片 ID 建立稳定的内部链接，或使用播放顺序、上次访问页及结束放映动作。放映时，用户可主动打开 HTTP、HTTPS 和 mailto 外部链接。顺序翻页跳过隐藏页，直接链接仍可访问指定隐藏页。
+
+`Slide.Transition` 保存进入该页的效果、方向和时长，以及离开该页的单击与自动推进规则。使用 `SetSlides` 对稳定幻灯片 ID 提交变更。PPTX 与 JWORK 保留切换参数，Windows 演讲者和观众窗口共用一条放映时间线。
+
+## 演示图表
+
+`SlideChart` 保存分类、数值系列、系列颜色、标题、数据标签和图例，支持簇状柱形和条形、折线、面积、饼和环。`PowerPointSdk.GetChart` 读取指定修订，`SetChart` 原子更新已有图表并支持撤销。新图表可用含 `SlideChart` 的幻灯片对象加入 `SetSlides`。PPTX 保存可编辑的内嵌 XLSX，另写入同步的图表缓存。外链、组合图和次轴仍待扩展。
+
+## 演示 SVG 与三维模型
+
+`SlideVisualAsset.ReadSvg` 和 `ReadGlb` 创建携带原始字节的资源。使用 `PowerPointSdk.InsertVisual` 插入资源和可选封面，`GetVisualDisplay` 查询渲染状态。原生 PPTX 和 JWORK 保留受支持的资源。SVG 的受支持图元直接以矢量渲染，复杂 SVG 和三维模型使用可用的静态封面。三维交互和材质编辑待实现。[SVG 与三维回退示例](../samples/Jalium.Works.Sdk.Headless/SlideVectorExample.cs)
+
+## 演示排练和阅读顺序
+
+`PowerPointSdk.GetRehearsal` 读取各页已有的排练记录，`SetRehearsal` 原子提交指定页的排练和动画点击时间。PPTX 原生推进时间供其他编辑器使用，Works 扩展保存动画提示以供本应用重播。放映中可在私有排练窗记录、暂停、重录及预览选中页。摄像、旁白和墨迹录制仍待实现。[排练示例](../samples/Jalium.Works.Sdk.Headless/SlideRehearsalExample.cs)
+
+`PowerPointSdk.SetReadingOrder` 接收每个对象恰好一次的标识列表，绘制顺序由原对象数组决定。`SetObjectAccessibility` 设置原生替代文字及装饰标记。`GetReadingOrder` 默认跳过装饰对象，编辑工具可包含它们。独立顺序保存在 JWORK 及 PPTX 的 Works 扩展内，供 Jalium 编辑器和 `WorksLayout.GetAccessibilityTree` 使用。桌面画布可用 Alt 加左右方向键按该顺序选择。[阅读顺序示例](../samples/Jalium.Works.Sdk.Headless/SlideAccessibilityExample.cs)
+
+## 工作簿和工作表编辑保护
+
+`SetWorkbookProtection`、`SetWorksheetProtection` 和 `SetWorksheetEditableRanges` 通过常规事务提交保护规则。文件和命令仅保存校验值。使用 `SpreadsheetProtectionKey.Create` 从宿主短时持有的密码生成校验信息，或传空校验值启用无需密码的保护。Windows 编辑器提供相同操作以及选区锁定。
+
+`ExcelSdk.RemoveWorksheetProtectionAsync` 和 `ExcelSdk.RemoveWorkbookProtectionAsync` 在本地验证密码，避免把密码放入文档命令。支持经典 XLSX 的兼容校验及已支持的标准 SHA 校验。锁定位置返回 `WORKSHEET_PROTECTED`，未通过的批量操作保留原修订。改变启用状态时清除旧撤销历史。工作表保护约束编辑，文件内容机密性和远程访问控制依赖各自的加密和权限机制。[Microsoft XLSX 实现安全说明](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/ee25665d-67fa-42f9-b08e-f4a54c555a3e)
+
+## Excel 数据整理
+
+`ExcelSdk.PreviewTextToColumns` 预览选区分列，`PreviewDelimitedBytes` 使用选择的 UTF 编码或 GB18030 解析分隔文本。`PreviewRemoveDuplicates` 按所选列查重或保留首次记录。检查预览中的类型转换、歧义值、覆盖区域和 `CanApply` 后，再用 `ApplyCleanup` 对原修订应用整组修改。每次写入有一个撤销点，与日常命令相同地执行编辑保护和数据验证。
+
+## Excel 公式审计
+
+`ExcelSdk.AuditFormulaAsync` 根据工作表、单元格和指定修订返回直接及间接引用、从属项、实际求值步骤、错误源格及循环路径。整行整列引用保留为范围，步骤沿实际求值分支记录，受保护的隐藏公式遵守工作表权限。超出预算时结果包含限制标记。外部工作簿数据未纳入追踪。[只读公式审计示例](../samples/Jalium.Works.Sdk.Headless/FormulaAuditExample.cs)
+
+`PV`、`FV`、`PMT`、`NPER`、`IPMT`、`PPMT` 和 `RATE` 支持固定周期利率与摊销。`NPV`、`IRR`、`MIRR`、`XNPV` 和 `XIRR` 处理有序现金流。给定不同初始值时，`IRR` 可收敛到不同的根。日计现金流使用工作簿日期序列与 365 日折现，迭代不收敛时返回 `#NUM!`。[财务函数示例](../samples/Jalium.Works.Sdk.Headless/FinancialFormulaExample.cs)
+
+支持相关系数、线性回归、协方差、方差、标准差，及 `NORM.DIST`、`NORM.S.DIST`、`NORM.INV`、`NORM.S.INV` 和兼容旧名。配对输入按照原位置比较，每侧引用最多处理 100,000 个位置。正态分布下尾按数值精度保留，示例验证 `NORM.S.DIST(-8,TRUE)` 的 XLSX 往返。 [统计函数示例](../samples/Jalium.Works.Sdk.Headless/FinancialFormulaExample.cs)
+
+## Excel 大纲和分类汇总
+
+`ExcelSdk.GetOutline` 与 `SetOutline` 读取或提交指定工作表的大纲。分组索引从零开始，支持行列嵌套、独立折叠和汇总位置。`InsertSubtotals` 对连续类别分组插入可追踪的原生 SUBTOTAL 公式，并生成对应大纲。`GetVisibleSelection` 投影可见的原始行列，计入手动隐藏、筛选和折叠结果。[大纲示例](../samples/Jalium.Works.Sdk.Headless/WorksheetOutlineExample.cs)
+
+## Excel 工作表图表
+
+`ExcelSdk.CreateChart` 用工作表选区建立图表，提交 `SetWorksheetChart` 写入、更新或删除。支持柱、条、折线、面积、饼、环和散点图。`ExcelSdk.CalculateChart` 从选定修订读取源值，支持范围、跨表引用、命名区域和结构化表。引用公式与图表缓存分别保存，无法读取某系列的源数据时，结果保留已有缓存与提示。Windows 宿主可给 `WorksheetChartView` 绑定投影并替换其模板。
+
+`WorksheetChartFormatting` 携带坐标轴范围、步长、对数基底、网格、图例位置、数据标签和辅助阅读描述。`WorksheetChartSeriesFormatting` 携带颜色、线性趋势线及固定值、百分比或标准差误差线。XLSX 和 JWORK 保留受支持的设置，图表显示可沿用源单元格数字格式或使用显式格式。[Excel 图表格式样例](../samples/Jalium.Works.Sdk.Headless/ExcelChartFormatExample.cs)
+
+## Excel 迷你图
+
+`ExcelSdk.SetSparklineGroup` 提交折线、柱形或盈亏组。每个目标单元格对应本工作簿中的一行或一列连续源数据。`GetSparkline` 返回指定修订的单格投影，`DeleteSparkline` 与 `DeleteSparklineGroup` 支持单图与整组撤销。网格和固定页面共用轴范围、特殊点与空格规则，原生 XLSX 和 JWORK 保留设置。[迷你图示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSparklineExample.cs)
+
+## 固定页面环境和字体
+
+包含阿拉伯文、希伯来文和天城文的 Word 固定页面使用 ICU 双向算法和 HarfBuzz 字形塑形。PDF 和 PNG 共用字形位置，PDF 保留原字簇文本供查找和读取。Windows 使用系统 ICU，Linux 部署依赖见 [Native AOT](Aot.md)。
+
+调用 `session.ExportWithEnvironmentAsync(stream, title)` 导出生成的 PDF 并获取 `PdfArtifact.Environment`。报告记录布局版本、渲染器、区域、时区、计算时间、字体来源及指纹，并提供基于逐页尺寸和文字基线的布局 SHA-256。要固定计算条件，可传入 `FixedPageSettings`。时区必须和时间戳携带的 UTC 偏移一致。
+
+`FixedPageFontUse.Issues` 区分字体族缺失、样式替换、字形回退和缺字。复现验收可通过 `FixedPageEnvironment.Matches` 比较两个完整环境。超出报告预算时 `FontManifestComplete` 为假。报告保留实际使用的字体信息。
+
+宿主可通过 `FixedPageSettings.FontAssets` 提供已获嵌入许可的 OpenType 字体资源。同名注册字体会参与对应样式匹配，受限嵌入和禁止子集化等字体标记会导致请求失败。已对静态 TrueType 字体验证 PDF 内嵌和可检索文字。字体字节只用于当前导出，报告保存其指纹。多页 Word 可在页面视图中查看与固定版式导出相同的分页。
+
+## 整理 PDF 页面
+
+用 `PdfSdk.GetDocument` 取得 `PdfDocument`，再调用 `PdfSdk.ComposePagesAsync`。每个 `PdfPagePlacement` 包含从零开始的来源索引、从一开始的源页码、可选的顺时针四分之一圈数和裁剪边距。结果是独立 `PdfDocument`，可通过 `PdfSdk.FromDocument` 取得保存会话。页面完整重排保留受支持的直接目标和命名目的地引用。提取和合并涉及书签、链接、批注或表单时，以 `EXPORT_LOSS_BLOCKED` 报告差异，确认后可用 `allowLoss: true` 另存。
+
+调用 `PdfSdk.ReadNavigationAsync(session, revision, cancellationToken)` 可在无界面应用中读取多级书签和命名目的地。目标页码从 1 开始。`Left` 和 `Top` 使用裁剪及旋转后可见页左上角为原点，按页宽和页高使用 0 到 1 的比例。外部动作会保留书签标题，页内跳转目标为空。
+
+## PDF 批注
+
+`PdfSdk.ReadAnnotationsAsync(session, pageNumber, revision)` 从指定页读取高亮、下划线、便笺、手绘及图章，包括作者、内容和同页回复关系。`PdfAnnotationBox` 使用旋转后可见页的归一化坐标，左上角为原点。地址仅针对当前 PDF 版本，保存或重新打开后应重新读取。
+
+`PdfSdk.EditAnnotationsAsync` 接收添加、回复、更新正文与作者、删除等操作，返回独立 PDF。使用 `PdfSdk.FromDocument` 和 `SaveCopyAsync` 写入宿主控制的文件或流。签名、认证和加密 PDF 的重写会被拒绝。桌面宿主可在 `PART_PdfAnnotations` 放置 `PdfAnnotationPane`，使用模板部件 `PART_AnnotationSurface` 绑定 `TemplateState`，通过 `PageCopySaved` 接收已保存的副本。
+
+## PDF 局部内容替换
+
+`PdfSdk.ReadPageContentAsync(session, pageNumber, revision)` 枚举当前页可替换的文字片段与图片。对象编号只在该页同一修订中有效。`PdfSdk.ReplacePageContentAsync` 用相同修订和对象编号生成独立 PDF 副本。文字替换沿用嵌入字体和字符映射，支持同页同字体中已有的字符，替换前后须保持字符数量及排版位置。图片支持静态 PNG 或 JPEG，并用原有放置尺寸与变换绘制。受口令保护、签名及带语义标签的 PDF 阻止重写。此版本覆盖直接页面操作，复杂嵌套对象和版面重排尚待实现。
+
+桌面宿主可在 `PART_PdfContentEdit` 放置 `PdfContentEditPane`，默认模板通过 `PART_ContentEditSurface` 绑定可替换对象、选区和保存操作。`PdfReader.PageCopySaved` 提供副本路径。[完整示例](../samples/Jalium.Works.Sdk.Headless/PdfContentEditExample.cs)
+
+## PDF 表单
+
+`PdfSdk.ReadFormAsync` 读取字段路径、当前值、支持情况、选项与页面控件位置。`PdfSdk.FillFormAsync` 接收一组 `PdfFormEdit`，验证后写出独立 PDF，保持原文档和字段树，更新相关控件的原生外观。支持受控数值范围和按表单顺序计算的 SUM 与 PRD。XFA、签名和不支持的计算路径返回限制说明。
+
+`PdfFormPane` 的默认模板用 `PART_FormSurface` 绑定 `TemplateState`。宿主可在阅读器的 `PART_PdfForm` 放置该控件，并通过 `PageCopySaved` 取得副本路径。桌面表单可在写入前核对完整路径，已有文件会受到保护。SDK 生成的副本可通过 `PdfSdk.FromDocument` 写入指定文件或流。带复杂文字塑形、富文本和控件旋转的字段外观尚待扩展。
+
+## PDF 扫描文字
+
+Windows 目标的 `PdfSdk.GetOcrLanguages()` 返回系统已安装的语言包。`PdfSdk.RecognizePageAsync` 处理一页原始扫描图，可选择语言和识别用的四分之一圈旋转。需要口令的文档先用 `AuthorizeAsync` 获取授权，再调用 `PdfReadAccess.RecognizePageAsync`。读取原图文字遵循 PDF 的文本提取权限。
+
+结果包含词块、文字行、原 PDF 的 SHA-256 及在可见页上的归一化坐标。可通过 `CorrectLine` 创建带校正的结果，`FindLines` 用校正后的有效文字查找。`PdfSdk.CreateOcrSearchableCopyAsync` 把选定页面的校正文字写入独立 PDF。每页保留原始内容流，并将文字留在对应原图区域。已有可提取文字层、带签名、加密及识别结果与当前版本不符的输入会收到诊断。
+
+宿主在 `PART_PdfOcr` 使用 `PdfOcrPane`，默认模板的 `PART_OcrSurface` 接收工具状态。无界面宿主也可传入来自其他识别器的结果，`SourceSha256` 使用确切输入 PDF 字节的十六进制 SHA-256。[搜索层示例](../samples/Jalium.Works.Sdk.Headless/PdfOcrLayerExample.cs)
+
+## PDF 脱敏
+
+`PdfSdk.CreateRedactedCopyAsync` 接收从一开始的页码以及以旋转后可见页左上角为原点的归一化矩形，返回独立 PDF。Windows 重载使用阅读器的系统渲染器。便携重载由宿主提供 `PdfRedactionRenderer`，回调接收固定来源、裁剪与旋转后的物理尺寸及指定像素尺寸，须完整输出左上角原点的 PNG。空区域集可清除文档隐藏数据。受口令保护的源文件会被拒绝。
+
+输出文件以各页处理后的像素重建。会移除原文件的全页文字层、元数据、链接、表单、附件及签名。桌面可在 `PdfReader` 的 `PART_PdfRedaction` 放置 `PdfRedactionPane`，模板使用 `PART_RedactionSurface` 绑定工具状态。写入副本后通过 `PageCopySaved` 返回路径。桌面默认 216 DPI，大尺寸页受位图上限约束。[便携宿主示例](../samples/Jalium.Works.Sdk.Headless/PdfRedactionExample.cs)
+
+## 检查 PDF 数字签名
+
+调用 `PdfSdk.ValidateSignaturesAsync(session, revision, cancellationToken)` 检查当前文档可达的签名字段和认证签名。每条结果分别报告当前文件或早期版本的字节范围、签名完整性和签名者的本地证书链状态。追加的后续内容不会获得早期签名的完整性保证。书页上的签章图形不会生成密码学签名结果。
+
+支持带 SHA-256、SHA-384 或 SHA-512 摘要的分离式 CMS 字节范围验证。链评估使用当前时间和系统信任根，关闭证书下载及吊销检查。可信签名时间、PAdES 合规性以及签名后修改是否符合认证权限仍需专用验证。阅读器可由宿主通过 `PART_PdfSignatures` 放置 `PdfSignaturePane`，默认模板的 `PART_SignatureSurface` 绑定其 `TemplateState`。
+
+## 运行本地包样例
+
+从仓库根目录生成 NuGet 包。样例的还原入口接受本地包目录和 NuGet 源。
+
+```powershell
+dotnet pack Jalium.Works.slnx -c Release --no-restore -p:WarnOnPackingNonPackableProject=false -o artifacts/nuget
+dotnet restore samples/Jalium.Works.Sdk.Headless --configfile samples/NuGet.Config
+dotnet run --project samples/Jalium.Works.Sdk.Headless --no-restore -- artifacts/sdk-example.pdf
+dotnet restore samples/Jalium.Works.Sdk.Embedded --configfile samples/NuGet.Config
+dotnet run --project samples/Jalium.Works.Sdk.Embedded --no-restore
+```

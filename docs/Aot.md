@@ -1,0 +1,81 @@
+# Native AOT
+
+Jalium Works 使用 .NET 10 Native AOT 发布 Windows x64 桌面端、CLI 和服务。桌面端链接 Jalium 的原生渲染组件。分发时请保留发布目录中的 SkiaSharp、HarfBuzz 本机库及图像等资源。复杂文字排版使用 Windows 系统 ICU。
+
+## 从解决方案发布
+
+安装 `global.json` 指定的 .NET 10 SDK、Visual Studio 的 C++ 桌面工具和 Windows SDK。在具备 x64 工具链的命令行发布。
+
+```powershell
+dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/desktop-win-x64-aot
+dotnet publish src/Jalium.Works.Cli -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/cli-win-x64-aot
+dotnet publish src/Jalium.Works.Server -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/server-win-x64-aot
+```
+
+服务部署使用服务与 CLI 的各自目录。把 `JALIUM_WORKS_WORKER` 设置为 `Jalium.Works.Cli.exe` 的绝对路径。[部署文档](Service.md)
+
+## 构建独立 NuGet 消费者
+
+源码工作区先构建 NuGet 包。SDK 发行包附带本地源、引用各产品 SDK 的无界面示例和单独引用 Excel 的 Jalium 示例。重新打包后，用 `dotnet restore --force-evaluate` 更新对应示例的包锁文件。
+
+```powershell
+dotnet restore Jalium.Works.slnx --locked-mode
+dotnet pack Jalium.Works.slnx -c Release --no-restore -p:WarnOnPackingNonPackableProject=false -o artifacts/nuget
+dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/sdk-headless-win-x64-aot
+dotnet publish samples/Jalium.Works.Sdk.Embedded -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/sdk-embedded-win-x64-aot
+```
+
+业务项目直接设置 `PublishAot` 和目标 RID。使用 Jalium 原生归档的桌面宿主同时启用 `UseJaliumNativeAot`。编辑器的 JALXAML 模板可替换，宿主新增的 CLR 数据绑定需要保留对应属性。当前 Jalium.UI 26.11.1 的框架程序集和窗口代码生成可能报告裁剪、反射或 AOT 告警。[SDK 接入指南](SDK.md)
+
+## Linux x64 无窗口宿主
+
+使用 `global.json` 指定的 .NET 10 SDK、Clang 和 zlib 开发包进行构建。部署 Ubuntu 24.04 构建产物时需要相容的系统库。PDF 输出依赖 fontconfig 和覆盖正文语言的字体，复杂文字排版使用系统 ICU。自建 Linux SDK 宿主添加 `SkiaSharp.NativeAssets.Linux` 3.119.4，分发 `libSkiaSharp.so` 和 SDK 引入的 `libHarfBuzzSharp.so`。[.NET Native AOT 平台依赖](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
+
+```bash
+dotnet publish src/Jalium.Works.Cli -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/cli-linux-x64-aot
+dotnet publish src/Jalium.Works.Server -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/server-linux-x64-aot
+dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/sdk-headless-linux-x64-aot
+```
+
+服务环境变量 `JALIUM_WORKS_WORKER` 指向 Linux CLI 的可执行文件绝对路径。WSL 上的无窗口验证属于 Linux 软件环境验证。
+
+## 复现验收
+
+```powershell
+./artifacts/sdk-headless-win-x64-aot/Jalium.Works.Sdk.Headless.exe artifacts/sdk-calculation.pdf
+./eng/Verify-Service.ps1 -ServerPath artifacts/server-win-x64-aot/Jalium.Works.Server.exe -WorkerPath artifacts/cli-win-x64-aot/Jalium.Works.Cli.exe -SdkSamplePath artifacts/sdk-headless-win-x64-aot/Jalium.Works.Sdk.Headless.exe
+```
+
+无窗口示例重算工作簿，检查 1904 日期系统、合并区域、条件格式和无效单元格编辑，读回 JWORK 和 XLSX，导出 PDF，并重组页面后查找原文。单独的会话验证 DOCX 书签、链接、图片原始字节与图片 PDF 布局，以及演示表格的事务编辑、PPTX 往返、可搜索 PDF 与辅助功能节点。服务验证通过同一 SDK 客户端提交持久表格版本、正文图片和转换。桌面验收应打开四种示例并交互核查页签、查找和编辑器各自的操作面板。
+
+无窗口与远程示例还验证原生 DOCX 编号、Word 分节、Excel 页面设置、XLSX 结构化表格及会改变 `SUBTOTAL` 的工作表筛选。无窗口示例验证 Word 浮动锚点与 PDF 环绕、Excel 整列依赖和按修订查找，并同时提交 12 个 PDF 导出请求、检查每份文件的可搜索文字。Linux 打包前校验 CLI、服务和示例及其 SkiaSharp 库与验证时的摘要一致。Windows 发行附带逐项覆盖与兼容基准结果。[兼容基准](Compatibility.md)
+
+无窗口示例还会重开带缓存的原生 DOCX 目录域、校对 GB18030 导入后的 XLSX 文字和前导零、核对指向隐藏页的 PPTX 动作，以及验证旋转后的原生 PDF 高亮坐标和回复关系。
+
+0.22.0 的同一示例重开 DOCX 批注线程和解决历史、核对 XLSX 图表源引用及随源数据修改更新的缓存、验证 PPTX 切换与推进参数，以及校验 AcroForm 字段值、控件坐标和计算结果。
+
+0.23.0 的无窗口示例重开原生 DOCX 修订、验证 XLSX 图表锚点和 PDF 跨页裁切、对 PPTX 和 JWORK 复验可撤销清理，并验证 AES-128 和 AES-256 PDF 的读写权限。独立 Windows 嵌入示例仅引用 Excel 产品包，通过 `ExcelSdk.CreateTheme()` 合并模板，在宿主数据上下文与色板下验证编辑、公式重算和撤销。
+
+0.24.0 的无窗口示例重开原生 DOCX 水印和页面边框、验证 XLSX 备注随行列更新与撤销，并核对 PPTX、JWORK 对象批注和两方修订的冲突证据。Windows 桌面验收覆盖扫描识别、原图定位、校正后查找及表单副本另存。
+
+0.25.0 的无窗口示例验证原生脚注及尾注分页、Excel 页眉页脚字段与图像、PPTX 动画时序和 OCR 文字层的持久化。Windows 桌面验证扫描识别、校正、另存并重开副本，以及复查原扫描图。
+
+0.26.0 的无窗口示例重开带题注和交叉引用的 DOCX、审计指定 XLSX 修订、核对 PPTX 可编辑图表，并检验脱敏 PDF 的像素及原元数据移除。
+
+0.27.0 的示例重开移动章节后的 DOCX、包含行列分组和分类汇总公式的 XLSX，以及独立阅读顺序和逐页排练计时的 PPTX。
+
+0.28.0 的示例核对溢出范围与受阻恢复，重开带分栏和分栏符的 DOCX，并验证 PPTX 与 JWORK 中的嵌入媒体、链接和封面。Word 分栏验证通过无窗口示例的 `--word-columns-sample <输出目录>` 入口运行。
+
+0.29.0 的示例验证名为 LAMBDA 的公式与数组回调、幻灯片多段富文本及与其对应的固定页面、Word 行号和文档网格，以及 PDF 恢复后可编辑的 DOCX 和服务端页级报告。可用 `--word-page-typography-sample <目录>` 与 `--pdf-text-recovery-sample <目录>` 生成独立验收文件。
+
+0.32.0 的独立示例覆盖 Word 编辑保护、Excel 传统 CSE 与动态数组同簿往返，以及 PowerPoint 原生公式和固定页面基线。运行 `--word-editing-protection-sample <目录>` 保存表单验收文档。配置本机 veraPDF 后，可用 `--pdf-tagged-sample <目录>` 验证 PDF/UA-1、跨页阅读顺序、列表、表头、图片替代文字和未改变的页面文字位置。[归档配置](SDK.md#pdf-归档与合规验证)
+
+0.33.0 的独立示例重开 XLSX 迷你图组，验证原生 SVG 矢量和 PPTX 内的三维模型封面，以及 PDF 局部替换后的位置和文字映射。运行 `--word-mail-merge-sample <目录>` 检查原生合并域、分组输出和错误行，运行 `--pdf-content-edit-sample <目录>` 生成可供桌面复核的原件与副本。
+
+0.34.0 的独立示例重开旧 JWORK 的升级副本并校验原件摘要，以 XLSX 重开验证不同初值的内部收益率和固定利率还款。运行 `--notes-workspace-sample <目录>` 检查页面移动后的链接，并用 `--mail-workspace-sample <目录>` 检查 EML 原件、预览和持久草稿。
+
+0.35.0 的 `--office-authoring-sample <目录>` 使用发布的产品包重开德语公式 XLSX 和已校对 DOCX，验证未选中笔画和压力往返，以及跨夏令时日历、重复邀请和删除实例的持久性。
+
+0.36.0 的 `--drawing-roundtrip-sample <目录>` 重开 DOCX 图形组和插行后重定位的 XLSX 文本框，检查命中坐标并生成固定页面输出。同一版本的 `--office-authoring-sample` 增加日历后续删除和提醒清除的持久性验收，远程示例解析恢复后修订的搜索命中。`eng/Publish-WindowsArchives.ps1` 按发布的原生可执行文件生成 Windows 归档。`eng/Publish-LinuxAot.sh` 在 Linux 构建、运行并打包无窗口产物。
+
+0.37.0 增加 `--contacts-workspace-sample <目录>`、`--word-chart-sample <目录>` 和 `--excel-chart-format-sample <目录>`。样例分别重开 vCard、带内嵌数据工作簿的 DOCX，以及保存轴和分析设置的 XLSX。远程样例验证所有者可以查询审计，调用者可以预览并下载脱敏诊断。`eng/Verify-ServiceAudit.ps1` 验证真实 HTTP 调用、后台追踪、持久性与审计完整性。

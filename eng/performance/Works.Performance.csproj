@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <IsPackable>false</IsPackable>
+    <IsAotCompatible>true</IsAotCompatible>
+  </PropertyGroup>
+  <PropertyGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <NuGetLockFilePath>packages.linux.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksBenchmarkVersion)' != ''">
+    <RestoreConfigFile>$(MSBuildThisFileDirectory)../../samples/NuGet.Config</RestoreConfigFile>
+    <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+    <NuGetLockFilePath>$(MSBuildProjectExtensionsPath)packages.baseline.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(WorksBenchmarkVersion)' == ''">
+    <ProjectReference Include="../../src/Jalium.Works.Excel/Jalium.Works.Excel.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Word/Jalium.Works.Word.csproj" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(WorksBenchmarkVersion)' != ''">
+    <PackageReference Include="Jalium.Works.Excel;Jalium.Works.Word" Version="[$(WorksBenchmarkVersion)]" />
+  </ItemGroup>
+  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
+  </ItemGroup>
+</Project>

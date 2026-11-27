@@ -1,0 +1,957 @@
+using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Diagnostics;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Media;
+using Jalium.UI.Media.Imaging;
+using Jalium.UI.Threading;
+using Jalium.Works.Engine;
+using Jalium.Works.Mail;
+using Jalium.Works.Notes;
+using Jalium.Works.Pdf;
+using Jalium.Works.Output;
+using Jalium.Works.Sdk.UI;
+using Microsoft.Win32;
+
+namespace Jalium.Works.Desktop;
+
+internal enum WorkspacePage { Home, Files, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts }
+
+internal sealed class WorkspaceModel : Bindable, IDisposable
+{
+    private readonly WorksWindow _window;
+    private readonly WorkspaceStorage _storage = new();
+    private readonly LibraryControl _library = new();
+    private readonly TemplateGallery _templates = new();
+    private readonly PreferencesControl _preferences = new();
+    private NotesWorkspace? _notes;
+    private MailWorkspace? _mail;
+    private CalendarWorkspace? _calendar;
+    private ContactsWorkspace? _contacts;
+    private readonly HashSet<string> _opening = new(StringComparer.OrdinalIgnoreCase);
+    private readonly DispatcherTimer _recoveryTimer = new() { Interval = TimeSpan.FromSeconds(12) };
+    private readonly SemaphoreSlim _recoveryGate = new(1, 1);
+    private readonly CancellationTokenSource _lifetime = new();
+    private WorkspacePreferences _settings = new();
+    private WorkspacePage _page;
+    private DocumentKind? _filter;
+    private DocumentTab? _active;
+    private string _search = "";
+    private bool _pinnedOnly;
+    private string _notification = "";
+    private int _untitledSequence;
+    private bool _initialized;
+    private bool _closing;
+    private PdfValidationOptions? _selectedPdfValidator;
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkspaceModel))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TemplateRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PromptModel))]
+    public WorkspaceModel(WorksWindow window)
+    {
+        _window = window;
+        var brandPath = Path.Combine(AppContext.BaseDirectory, "Assets", "folio.png");
+        if (File.Exists(brandPath))
+            Folio = new BitmapImage(new Uri(brandPath));
+
+        HomeCommand = new(GoHome);
+        FilesCommand = new(() => Navigate(WorkspacePage.Files));
+        TemplatesCommand = new(() => Navigate(WorkspacePage.Templates));
+        SettingsCommand = new(() => Navigate(WorkspacePage.Settings));
+        NotesCommand = new(() => Navigate(WorkspacePage.Notes));
+        MailCommand = new(() => Navigate(WorkspacePage.Mail));
+        CalendarCommand = new(() => Navigate(WorkspacePage.Calendar));
+        ContactsCommand = new(() => Navigate(WorkspacePage.Contacts));
+        OpenCalendarReminderCommand = new(parameter =>
+        {
+            if (parameter is CalendarOccurrenceKey key) OpenCalendarReminder(key);
+        });
+        FilterTextCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Text));
+        FilterSheetCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Workbook));
+        FilterDeckCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Presentation));
+        FilterPdfCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Pdf));
+        OpenCommand = new(() => _ = Run(() => PickOpenAsync(false)));
+        OpenPdfCommand = new(() => _ = Run(() => PickOpenAsync(true)));
+        NewTextCommand = new(() => NewDocument(DocumentKind.Text));
+        NewSheetCommand = new(() => NewDocument(DocumentKind.Workbook));
+        NewDeckCommand = new(() => NewDocument(DocumentKind.Presentation));
+        RecentCommand = new(() => FilterPins(false));
+        PinsCommand = new(() => FilterPins(true));
+        MinimizeCommand = new(() => _window.WindowState = WindowState.Minimized);
+        MaximizeCommand = new(_window.ToggleMaximize);
+        ExitCommand = new(_window.Close);
+        DismissCommand = new(() => Inform(""));
+        StorageCommand = new(() => _ = Run(() =>
+        {
+            Directory.CreateDirectory(_storage.Folder);
+            Process.Start(new ProcessStartInfo(_storage.Folder) { UseShellExecute = true });
+            return Task.CompletedTask;
+        }));
+        ToggleRecoveryCommand = new(() => _ = Run(async () =>
+        {
+            _settings = _settings with { RecoveryEnabled = !_settings.RecoveryEnabled };
+            Notify(nameof(RecoverySettingLabel));
+            await PersistAsync();
+        }));
+        Templates =
+        [
+            new("项目交付简报", "文字文档 · 交付与复盘", DocumentKind.Text, () => ApplyTemplate("项目交付简报", WorkspaceSamples.Brief)),
+            new("会议纪要", "文字文档 · 议题与行动", DocumentKind.Text, () => ApplyTemplate("会议纪要", WorkspaceSamples.Meeting)),
+            new("年度经营预算", "电子表格 · 含公式", DocumentKind.Workbook, () => ApplyTemplate("年度经营预算", WorkspaceSamples.Budget)),
+            new("品牌方案评审", "演示文稿 · 3 张幻灯片", DocumentKind.Presentation, () => ApplyTemplate("品牌方案评审", WorkspaceSamples.Proposal))
+        ];
+        _recoveryTimer.Tick += (_, _) => _ = Run(WriteRecoveryAsync);
+    }
+
+    public ImageSource? Folio { get; }
+    public ObservableCollection<DocumentTab> Tabs { get; } = [];
+    public ObservableCollection<FileRow> Files { get; } = [];
+    public IReadOnlyList<TemplateRow> Templates { get; }
+    public WorksCommand HomeCommand { get; }
+    public WorksCommand FilesCommand { get; }
+    public WorksCommand TemplatesCommand { get; }
+    public WorksCommand SettingsCommand { get; }
+    public WorksCommand NotesCommand { get; }
+    public WorksCommand MailCommand { get; }
+    public WorksCommand CalendarCommand { get; }
+    public WorksCommand ContactsCommand { get; }
+    public WorksCommand OpenCalendarReminderCommand { get; }
+    public string CalendarStoragePath => Path.Combine(_storage.Folder, "Mail");
+    public WorksCommand FilterTextCommand { get; }
+    public WorksCommand FilterSheetCommand { get; }
+    public WorksCommand FilterDeckCommand { get; }
+    public WorksCommand FilterPdfCommand { get; }
+    public WorksCommand OpenCommand { get; }
+    public WorksCommand OpenPdfCommand { get; }
+    public WorksCommand NewTextCommand { get; }
+    public WorksCommand NewSheetCommand { get; }
+    public WorksCommand NewDeckCommand { get; }
+    public WorksCommand RecentCommand { get; }
+    public WorksCommand PinsCommand { get; }
+    public WorksCommand MinimizeCommand { get; }
+    public WorksCommand MaximizeCommand { get; }
+    public WorksCommand ExitCommand { get; }
+    public WorksCommand DismissCommand { get; }
+    public WorksCommand ToggleRecoveryCommand { get; }
+    public WorksCommand StorageCommand { get; }
+    private NotesWorkspace NotesPane => _notes ??= new NotesWorkspace { StoragePath = Path.Combine(_storage.Folder, "Notes", "notebooks.jnotes") };
+    private MailWorkspace MailPane => _mail ??= new MailWorkspace { StoragePath = Path.Combine(_storage.Folder, "Mail") };
+    private CalendarWorkspace CalendarPane => _calendar ??= new CalendarWorkspace { StoragePath = CalendarStoragePath };
+    private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
+
+    private void OpenCalendarReminder(CalendarOccurrenceKey key) => _ = Run(async () =>
+    {
+        Navigate(WorkspacePage.Calendar);
+        if (!await CalendarPane.OpenOccurrenceAsync(key, _lifetime.Token)) Inform("此提醒对应的日程已移除。");
+    });
+    public DocumentTab? ActiveTab => _page == WorkspacePage.Editor ? _active : null;
+    public object CurrentContent => _page switch
+    {
+        WorkspacePage.Editor => _active?.Frame ?? (object)_library,
+        WorkspacePage.Templates => _templates,
+        WorkspacePage.Settings => _preferences,
+        WorkspacePage.Notes => NotesPane,
+        WorkspacePage.Mail => MailPane,
+        WorkspacePage.Calendar => CalendarPane,
+        WorkspacePage.Contacts => ContactsPane,
+        _ => _library
+    };
+    public string CurrentWindowTitle => _page switch
+    {
+        WorkspacePage.Notes => "笔记",
+        WorkspacePage.Mail => "邮件",
+        WorkspacePage.Calendar => "日历",
+        WorkspacePage.Contacts => "通讯录",
+        _ => ActiveTab?.Title ?? "Jalium Works"
+    };
+    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts;
+    public Visibility LibraryVisibility => Visible(_page != WorkspacePage.Editor && !InProductWorkspace);
+    public Visibility ProductNavigationVisibility => Visible(InProductWorkspace);
+    public Visibility TitleVisibility => Visible(_page == WorkspacePage.Editor || InProductWorkspace);
+    public Visibility TabVisibility => Visible(Tabs.Count != 0);
+    public Visibility WelcomeVisibility => Visible(_page == WorkspacePage.Home && _search.Length == 0);
+    public Visibility CreateVisibility => WelcomeVisibility;
+    public bool HomeCurrent => _page == WorkspacePage.Home;
+    public bool FilesCurrent => _page == WorkspacePage.Files && _filter is null;
+    public bool TemplatesCurrent => _page == WorkspacePage.Templates;
+    public bool SettingsCurrent => _page == WorkspacePage.Settings;
+    public bool NotesCurrent => _page == WorkspacePage.Notes;
+    public bool MailCurrent => _page == WorkspacePage.Mail;
+    public bool CalendarCurrent => _page == WorkspacePage.Calendar;
+    public bool ContactsCurrent => _page == WorkspacePage.Contacts;
+    public bool TextCurrent => FilterCurrent(DocumentKind.Text);
+    public bool SheetCurrent => FilterCurrent(DocumentKind.Workbook);
+    public bool DeckCurrent => FilterCurrent(DocumentKind.Presentation);
+    public bool PdfCurrent => FilterCurrent(DocumentKind.Pdf);
+    public bool RecentCurrent => !_pinnedOnly;
+    public bool PinsCurrent => _pinnedOnly;
+    public string LibraryHeading => _search.Length != 0 ? "搜索结果" :
+        _page == WorkspacePage.Home ? "工作区" : _filter is { } kind ? FileAppearance.KindLabel(kind) : "所有文件";
+    public string FilesHeading => _pinnedOnly ? "已固定的文件" : "最近打开";
+    public string EmptyTitle => _search.Length != 0 ? "没有匹配的文件" : _pinnedOnly ? "暂无固定文件" : "暂无文件";
+    public string EmptyDetail => _search.Length != 0 ? "试试文档名称、扩展名或文件夹名称。" :
+        _pinnedOnly ? "点击文件右侧的图钉将它固定在这里。" : "打开设备上的文件，或从模板创建。";
+    public Visibility EmptyVisibility => Visible(Files.Count == 0);
+    public string Notification => _notification;
+    public Visibility NotificationVisibility => Visible(_notification.Length != 0);
+    public string MaximizeIcon => _window.WindowState == WindowState.Maximized ? "\uE923" : "\uE922";
+    public string StorageFolder => _storage.Folder;
+    public string RecoverySettingLabel => _settings.RecoveryEnabled ? "开启 · 点击关闭" : "关闭 · 点击开启";
+    public bool LightAppearance
+    {
+        get => _settings.DisplayMode == WorksAppearanceMode.Light;
+        set { if (value) ChooseAppearance(WorksAppearanceMode.Light); }
+    }
+    public bool DarkAppearance
+    {
+        get => _settings.DisplayMode == WorksAppearanceMode.Dark;
+        set { if (value) ChooseAppearance(WorksAppearanceMode.Dark); }
+    }
+    public bool HighContrastAppearance
+    {
+        get => _settings.DisplayMode == WorksAppearanceMode.HighContrast;
+        set { if (value) ChooseAppearance(WorksAppearanceMode.HighContrast); }
+    }
+    public bool ReduceMotion
+    {
+        get => _settings.ReduceMotion;
+        set
+        {
+            if (value == _settings.ReduceMotion)
+                return;
+            _settings = _settings with { ReduceMotion = value };
+            _window.ApplyAppearance(_settings.DisplayMode, value);
+            Notify();
+            _ = Run(PersistAsync);
+        }
+    }
+
+    public string SearchText
+    {
+        get => _search;
+        set
+        {
+            if (!Set(ref _search, value ?? ""))
+                return;
+            if (_search.Length != 0 && _page is WorkspacePage.Templates or WorkspacePage.Settings)
+                _page = WorkspacePage.Files;
+            RefreshFiles();
+            RefreshRoute();
+        }
+    }
+
+    private bool FilterCurrent(DocumentKind kind) => _page == WorkspacePage.Files && _filter == kind;
+    internal static Visibility Visible(bool value) => value ? Visibility.Visible : Visibility.Collapsed;
+
+    internal async Task InitializeAsync()
+    {
+        if (_initialized)
+            return;
+        try { _settings = await _storage.LoadAsync(); }
+        catch (System.Text.Json.JsonException) { Inform("工作区设置无法读取。文件可从设备重新打开。"); }
+        if (!Enum.IsDefined(_settings.DisplayMode))
+            _settings = _settings with { DisplayMode = WorksAppearanceMode.Light };
+        ApplyAppearance();
+
+        if (!_settings.Initialized)
+            await SeedAsync();
+        _initialized = true;
+        RefreshFiles();
+        Notify(nameof(RecoverySettingLabel));
+
+        foreach (string path in _settings.OpenPaths?.Take(12).ToArray() ?? [])
+        {
+            if (!File.Exists(path))
+                continue;
+            await Run(() => OpenPathAsync(path, activate: false, remember: false));
+        }
+        int recoveredCount = 0;
+        foreach (var path in _storage.RecoveryPaths().Take(12))
+        {
+            await Run(async () =>
+            {
+                var session = await DocumentStore.RecoverAsync(path, _lifetime.Token);
+                string title = session.DisplayName ?? "未命名";
+                AddSession(session, title.EndsWith("（恢复）", StringComparison.Ordinal) ? title : title + "（恢复）",
+                    activate: true, recoveryPath: path);
+                recoveredCount++;
+            });
+        }
+        if (recoveredCount > 0)
+            Inform($"已载入 {recoveredCount} 份未保存的恢复副本。保存时可以选择新的文件位置。");
+        _recoveryTimer.Start();
+        if (Application.Current is WorksApplication application)
+        {
+            foreach (var file in application.InitialFiles)
+                await Run(() => OpenPathAsync(file));
+        }
+    }
+
+    private async Task SeedAsync()
+    {
+        async Task<RecentFile> Write(string name, DocumentFormat format, OfficeDocument doc, int order)
+        {
+            string file = Path.Combine(_storage.ExamplesFolder, name + DocumentStore.Extension(format));
+            if (!File.Exists(file))
+            {
+                if (format == DocumentFormat.Pdf)
+                    await DocumentOutput.ExportPdfAsync(new DocumentSnapshot(0, doc), name, file, false, _lifetime.Token);
+                else
+                    await DocumentStore.SaveAsync(DocumentSession.FromDocument(doc), file, cancellationToken: _lifetime.Token);
+            }
+            return new RecentFile(file, format == DocumentFormat.Pdf ? DocumentKind.Pdf : doc.Kind, DateTimeOffset.Now.AddMinutes(-order), false, true);
+        }
+
+        var items = await Task.WhenAll(
+            Write("项目交付简报", DocumentFormat.Docx, WorkspaceSamples.Brief(), 0),
+            Write("年度经营预算", DocumentFormat.Xlsx, WorkspaceSamples.Budget(), 1),
+            Write("品牌方案评审", DocumentFormat.Pptx, WorkspaceSamples.Proposal(), 2),
+            Write("发布审阅清单", DocumentFormat.Pdf, WorkspaceSamples.Checklist(), 3));
+        _settings = _settings with { Initialized = true, Recents = [.. items] };
+        await PersistAsync();
+    }
+
+    public void GoHome() => Navigate(WorkspacePage.Home);
+
+    private void Navigate(WorkspacePage page, DocumentKind? filter = null)
+    {
+        _page = page;
+        _filter = filter;
+        _search = "";
+        _pinnedOnly = false;
+        Notify(nameof(SearchText));
+        RefreshFiles();
+        RefreshRoute();
+    }
+
+    private void RefreshRoute()
+    {
+        foreach (var tab in Tabs) tab.IsCurrent = tab == ActiveTab;
+        foreach (var name in new[]
+        {
+            nameof(CurrentContent), nameof(CurrentWindowTitle), nameof(LibraryVisibility), nameof(TitleVisibility), nameof(ProductNavigationVisibility),
+            nameof(TabVisibility), nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
+            nameof(FilesCurrent), nameof(TemplatesCurrent), nameof(SettingsCurrent), nameof(TextCurrent),
+            nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
+            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(LibraryHeading)
+        }) Notify(name);
+        _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
+    }
+
+    private void FilterPins(bool pinned)
+    {
+        _pinnedOnly = pinned;
+        RefreshFiles();
+    }
+
+    private void RefreshFiles()
+    {
+        Files.Clear();
+        foreach (var item in (_settings.Recents ?? [])
+            .Where(item => (!_pinnedOnly || item.Pinned) && (_filter is null || _filter == item.Kind)
+                && (_search.Trim().Length == 0 || item.Path.Contains(_search.Trim(), StringComparison.OrdinalIgnoreCase)))
+            .OrderByDescending(item => item.LastOpened))
+        {
+            Files.Add(new FileRow(item, () => _ = Run(() => OpenPathAsync(item.Path)), () => _ = Run(() => TogglePinAsync(item))));
+        }
+        foreach (var name in new[] { nameof(FilesHeading), nameof(EmptyVisibility), nameof(EmptyTitle), nameof(EmptyDetail), nameof(RecentCurrent), nameof(PinsCurrent) })
+            Notify(name);
+    }
+
+    private async Task TogglePinAsync(RecentFile file)
+    {
+        var list = new List<RecentFile>(_settings.Recents ?? []);
+        int index = list.FindIndex(item => SamePath(item.Path, file.Path));
+        if (index < 0)
+            return;
+        list[index] = list[index] with { Pinned = !list[index].Pinned };
+        _settings = _settings with { Recents = list };
+        RefreshFiles();
+        await PersistAsync();
+    }
+
+    private void NewDocument(DocumentKind kind)
+    {
+        string title = $"未命名{FileAppearance.KindLabel(kind)} {++_untitledSequence}";
+        AddSession(DocumentSession.Create(kind), title);
+    }
+
+    private void ApplyTemplate(string title, Func<OfficeDocument> create) => AddSession(DocumentSession.FromDocument(create()), title + " 副本");
+
+    private async Task PickOpenAsync(bool pdfOnly)
+    {
+        var picker = new OpenFileDialog
+        {
+            Title = pdfOnly ? "打开 PDF" : "在 Jalium Works 中打开",
+            Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf" :
+                "支持的文件|*.docx;*.xlsx;*.pptx;*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.docm;*.xlsm;*.pptm;*.jnotes;*.eml;*.ics;*.vcf|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
+            Multiselect = true
+        };
+        if (picker.ShowDialog(_window) != true)
+            return;
+        foreach (var file in picker.FileNames.Take(12))
+            await Run(() => OpenPathAsync(file));
+    }
+
+    internal async Task OpenPathAsync(string path, bool activate = true, bool remember = true)
+    {
+        path = Path.GetFullPath(path);
+        string extension = Path.GetExtension(path);
+        if (extension.Equals(".eml", StringComparison.OrdinalIgnoreCase))
+        {
+            if (activate) Navigate(WorkspacePage.Mail);
+            await MailPane.ImportFileAsync(path, _lifetime.Token);
+            return;
+        }
+        if (extension.Equals(".jnotes", StringComparison.OrdinalIgnoreCase))
+        {
+            NotesPane.StoragePath = path;
+            if (activate) Navigate(WorkspacePage.Notes);
+            return;
+        }
+        if (extension.Equals(".ics", StringComparison.OrdinalIgnoreCase))
+        {
+            if (activate) Navigate(WorkspacePage.Calendar);
+            await CalendarPane.ImportFileAsync(path, _lifetime.Token);
+            return;
+        }
+        if (extension.Equals(".vcf", StringComparison.OrdinalIgnoreCase))
+        {
+            if (activate) Navigate(WorkspacePage.Contacts);
+            await ContactsPane.ImportFileAsync(path, _lifetime.Token);
+            return;
+        }
+        if (Tabs.FirstOrDefault(tab => tab.Session.Path is { } existing && SamePath(existing, path)) is { } open)
+        {
+            if (activate) SelectTab(open);
+            return;
+        }
+        if (!_opening.Add(path))
+            return;
+        try
+        {
+            var session = await DocumentStore.OpenAsync(path, _lifetime.Token);
+            AddSession(session, Path.GetFileNameWithoutExtension(path), activate);
+            if (remember)
+            {
+                Remember(path, session.Snapshot.Document.Kind);
+                await PersistAsync();
+            }
+        }
+        finally { _opening.Remove(path); }
+    }
+
+    private void AddSession(DocumentSession session, string title, bool activate = true, string? recoveryPath = null)
+    {
+        if (Tabs.Count >= 24)
+            throw new InvalidOperationException("当前最多打开 24 个标签。");
+        var tab = new DocumentTab(this, session, title, recoveryPath ?? _storage.RecoveryPath(session.Snapshot.Document.Id));
+        Tabs.Add(tab);
+        if (activate) SelectTab(tab);
+        else Notify(nameof(TabVisibility));
+    }
+
+    internal void SelectTab(DocumentTab tab)
+    {
+        if (!Tabs.Contains(tab))
+            return;
+        _active = tab;
+        _page = WorkspacePage.Editor;
+        RefreshRoute();
+        tab.Editor.Activate();
+    }
+
+    internal void SaveActive(bool asCopy)
+    {
+        if (ActiveTab is { } active)
+            _ = Run(() => SaveAsync(active, asCopy));
+    }
+
+    internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false)
+    {
+        if (tab.Busy)
+            return false;
+        tab.Editor.CommitPendingInput();
+        string? current = tab.Session.Path;
+        var currentPreview = current is null ? null : DocumentStore.PreviewSave(tab.Session, current);
+        bool protectsOriginal = currentPreview?.RequiresNewDestination == true;
+        if (tab.Session.IsReadOnly)
+            saveAs = true;
+        var path = current;
+        if (currentPreview?.RequiresConfirmation == true)
+            saveAs = true;
+
+        var doc = tab.Session.Snapshot.Document;
+        if (saveAs || path is null)
+        {
+            const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
+            var picker = new SaveFileDialog
+            {
+                Title = protectsOriginal ? "保存新版 JWORK 副本" : "保存 " + tab.Title,
+                InitialDirectory = DialogDirectory(current),
+                DefaultExt = DocumentStore.Extension(protectsOriginal ? DocumentFormat.Works : DocumentStore.DefaultFormat(doc.Kind)),
+                Filter = protectsOriginal ? worksFilter : doc.Kind switch
+                {
+                    DocumentKind.Text => $"Word 文档 (*.docx)|*.docx|{worksFilter}|纯文本 (*.txt)|*.txt",
+                    DocumentKind.Workbook => $"Excel 工作簿 (*.xlsx)|*.xlsx|{worksFilter}|CSV 文件 (*.csv)|*.csv|TSV 文件 (*.tsv)|*.tsv",
+                    DocumentKind.Presentation => $"PowerPoint 演示 (*.pptx)|*.pptx|{worksFilter}",
+                    _ => "PDF 文件 (*.pdf)|*.pdf"
+                }
+            };
+            if (picker.ShowDialog(_window) != true)
+                return false;
+            path = picker.FileName;
+        }
+        if (Tabs.Any(other => other != tab && other.Session.Path is { } otherPath && SamePath(otherPath, path)))
+            throw new IOException("目标文件已经在另一个标签中打开。");
+        var preview = DocumentStore.PreviewSave(tab.Session, path);
+        if (preview.RequiresNewDestination)
+            throw new IOException("旧版 JWORK 原件需要保留。请选择新的文件名保存升级副本。");
+        if (preview.RequiresConfirmation)
+        {
+            var answer = await Prompt("保存兼容副本", "请检查保存后会改变的内容。", "保存副本", null, "取消",
+                string.Join(Environment.NewLine, preview.Notices.Select(item => "• " + item.Message).Distinct()));
+            if (answer != ContentDialogResult.Primary)
+                return false;
+        }
+
+        tab.Busy = true;
+        try
+        {
+            var saved = await DocumentStore.SaveAsync(tab.Session, path, new SaveOptions(preview.RequiresConfirmation, saveAs || current is null), _lifetime.Token);
+            tab.UpdateTitle(Path.GetFileNameWithoutExtension(saved));
+            tab.RecoveryRevision = -1;
+            await _recoveryGate.WaitAsync(_lifetime.Token);
+            try { if (!tab.Session.IsDirty) File.Delete(tab.RecoveryPath); }
+            finally { _recoveryGate.Release(); }
+            Remember(saved, doc.Kind);
+            Notify(nameof(CurrentWindowTitle));
+            _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
+            await PersistAsync();
+            Inform("");
+            return true;
+        }
+        finally { tab.Busy = false; }
+    }
+
+    internal async Task ExportAsync(DocumentTab tab)
+    {
+        if (tab.Busy)
+            return;
+        tab.Editor.CommitPendingInput();
+        if (tab.Session.Notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
+        {
+            var answer = await Prompt("导出当前可显示内容", "PDF 会使用当前编辑器的内容和版式。", "继续", null, "取消",
+                string.Join(Environment.NewLine, tab.Session.Notices.Select(n => "• " + n.Message).Distinct()));
+            if (answer != ContentDialogResult.Primary)
+                return;
+        }
+        const string formats = "PDF 文档 (*.pdf)|*.pdf|归档 PDF/A-2b (*.pdf)|*.pdf";
+        var picker = new SaveFileDialog
+        {
+            Title = "导出 PDF", DefaultExt = ".pdf",
+            Filter = tab.Kind == DocumentKind.Text ? formats + "|带标签 PDF/UA-1 (*.pdf)|*.pdf" : formats,
+            InitialDirectory = DialogDirectory(tab.Session.Path)
+        };
+        if (picker.ShowDialog(_window) != true)
+            return;
+        var output = Path.GetFullPath(picker.FileName);
+        if (Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
+            throw new IOException("导出位置不能覆盖正在打开的文档。");
+        tab.Busy = true;
+        try
+        {
+            var snapshot = tab.Session.Snapshot;
+            var printSource = PrintSource(snapshot, tab.Session.Path, tab.Title);
+            if (picker.FilterIndex == 3 && snapshot.Document.Kind == DocumentKind.Text)
+            {
+                var options = new PdfTaggedExportSettings { LanguageTag = System.Globalization.CultureInfo.CurrentUICulture.Name };
+                var choice = await new ContentDialog
+                {
+                    Title = "导出带标签 PDF", Content = options, PrimaryButtonText = "验证并导出",
+                    CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
+                }.ShowAsync();
+                if (choice != ContentDialogResult.Primary || await SelectPdfValidatorAsync() is not { } validator) return;
+                Inform("正在生成标签并检查 PDF/UA-1…");
+                var tagged = await DocumentOutput.ExportTaggedPdfAsync(snapshot, tab.Title, output, options.LanguageTag.Trim(),
+                    validator, overwrite: true, cancellationToken: _lifetime.Token);
+                Inform(tagged.Path is not null
+                    ? $"已导出带标签的「{Path.GetFileName(output)}」，共 {tagged.PageCount} 页。"
+                    : "带标签 PDF 验证失败，目标文件未写入。");
+                await ShowPdfValidationAsync(tagged.Validation, output);
+            }
+            else if (picker.FilterIndex == 2)
+            {
+                if (await SelectPdfValidatorAsync() is not { } validator) return;
+                Inform("正在生成并验证 PDF/A-2b…");
+                var settings = FixedPageSettings.Capture() with { WorksheetSource = printSource };
+                var archive = await DocumentOutput.ExportPdfArchiveAsync(snapshot, tab.Title, output, validator,
+                    overwrite: true, settings, _lifetime.Token);
+                Inform(archive.Path is not null
+                    ? $"已导出归档「{Path.GetFileName(output)}」，共 {archive.PageCount} 页。"
+                    : "归档验证失败，目标文件未写入。");
+                await ShowPdfValidationAsync(archive.Validation, output);
+            }
+            else
+            {
+                var result = await DocumentOutput.ExportPdfAsync(snapshot, tab.Title, output, true,
+                    tab.PresentationPages, _lifetime.Token, printSource);
+                Inform($"已导出「{Path.GetFileName(output)}」，共 {result.PageCount} 页。");
+            }
+        }
+        finally { tab.Busy = false; }
+    }
+
+    internal async Task ValidatePdfAsync(DocumentTab tab)
+    {
+        if (tab.Busy || tab.Session.Snapshot.Document is not PdfDocument pdf) return;
+        tab.Busy = true;
+        try
+        {
+            var choice = await Prompt("验证 PDF 合规性", "选择要验证的标准。PDF/A-2b 用于视觉归档，PDF/UA-1 用于检查文档标签和可访问性规则。",
+                "PDF/A-2b", "PDF/UA-1", "取消");
+            if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary) || await SelectPdfValidatorAsync() is not { } validator)
+                return;
+            var profile = choice == ContentDialogResult.Primary ? PdfValidationProfile.PdfA2b : PdfValidationProfile.PdfUa1;
+            Inform("正在验证 PDF…");
+            var report = await DocumentOutput.ValidatePdfAsync(pdf.Bytes, profile, validator, _lifetime.Token);
+            Inform(report.IsCompliant ? "PDF 已通过所选标准的自动验证。" : "PDF 未通过所选标准的自动验证。");
+            await ShowPdfValidationAsync(report, tab.Session.Path ?? tab.Title + ".pdf");
+        }
+        finally { tab.Busy = false; }
+    }
+
+    private async Task<PdfValidationOptions?> SelectPdfValidatorAsync()
+    {
+        if (PdfValidationOptions.FromEnvironment() is { } configured) return configured;
+        if (_selectedPdfValidator is not null) return _selectedPdfValidator;
+        var answer = await Prompt("设置本地验证器", "从已安装 veraPDF 的 bin 文件夹选择命令行 JAR。验证由系统上的 Java 在本机运行。",
+            "选择 JAR", null, "取消");
+        if (answer != ContentDialogResult.Primary) return null;
+        var picker = new OpenFileDialog { Title = "选择本地 veraPDF CLI", Filter = "veraPDF 命令行 JAR (cli-*.jar)|cli-*.jar" };
+        if (picker.ShowDialog(_window) != true) return null;
+        return _selectedPdfValidator = new PdfValidationOptions(Path.GetFullPath(picker.FileName), Environment.GetEnvironmentVariable("JALIUM_WORKS_JAVA"));
+    }
+
+    private async Task ShowPdfValidationAsync(PdfValidationReport report, string file)
+    {
+        var answer = await new ContentDialog
+        {
+            Title = "PDF 合规报告", Content = new PdfConformanceCard { Report = report, FileName = Path.GetFileName(file) },
+            PrimaryButtonText = "保存报告", CloseButtonText = "关闭", DefaultButton = ContentDialogButton.Close
+        }.ShowAsync();
+        if (answer != ContentDialogResult.Primary) return;
+        var picker = new SaveFileDialog
+        {
+            Title = "保存 PDF 验证报告", DefaultExt = ".json", Filter = "JSON 报告 (*.json)|*.json",
+            InitialDirectory = DialogDirectory(file), FileName = Path.GetFileNameWithoutExtension(file) + ".validation.json"
+        };
+        if (picker.ShowDialog(_window) == true)
+        {
+            await report.SaveAsync(picker.FileName, overwrite: true, _lifetime.Token);
+            Inform($"已保存验证报告「{Path.GetFileName(picker.FileName)}」。");
+        }
+    }
+
+    internal async Task PreviewAsync(DocumentTab tab)
+    {
+        if (tab.Busy)
+            return;
+        tab.Editor.CommitPendingInput();
+        tab.Busy = true;
+        try
+        {
+            var snapshot = tab.Session.Snapshot;
+            var sourcePath = tab.Session.Path;
+            var calculationTime = DateTimeOffset.Now;
+            var pages = tab.PresentationPages;
+            var printSource = PrintSource(snapshot, sourcePath, tab.Title);
+            var pdf = await DocumentOutput.RenderPdfAsync(snapshot, tab.Title, calculationTime, pages, _lifetime.Token, printSource);
+            if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab))
+                return;
+            var preview = new PdfPreviewWindow(_window, tab.Title, pdf.Bytes, Inform,
+                snapshot.Document.Kind == DocumentKind.Pdf ? null :
+                    (owner, page, token) => ExportPreviewPngAsync(sourcePath, snapshot, owner, page, calculationTime, pages, printSource, token));
+            preview.Show();
+        }
+        finally { tab.Busy = false; }
+    }
+
+    private async Task ExportPreviewPngAsync(string? sourcePath, DocumentSnapshot snapshot, Window owner, int page,
+        DateTimeOffset calculationTime, DocumentOutput.PresentationPageCache? pages, WorksheetPrintSource? printSource, CancellationToken previewToken)
+    {
+        using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, previewToken);
+        var token = operation.Token;
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            var picker = new SaveFileDialog
+            {
+                Title = $"导出第 {page} 页", DefaultExt = ".png", Filter = "PNG 图像 (*.png)|*.png",
+                InitialDirectory = DialogDirectory(sourcePath)
+            };
+            if (picker.ShowDialog(owner) != true)
+                return;
+            token.ThrowIfCancellationRequested();
+            var output = Path.GetFullPath(picker.FileName);
+            if (!string.Equals(Path.GetExtension(output), ".png", StringComparison.OrdinalIgnoreCase) ||
+                Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
+                throw new IOException("请选择单独的 .png 输出路径。");
+            var options = new PngPageOptions(page, CalculationTime: calculationTime) { WorksheetSource = printSource };
+            var result = await DocumentOutput.ExportPagePngAsync(snapshot, output, options, true, pages, token);
+            token.ThrowIfCancellationRequested();
+            Inform($"已导出「{Path.GetFileName(output)}」，{result.PixelWidth} × {result.PixelHeight} 像素。");
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+        }
+    }
+
+    private static WorksheetPrintSource? PrintSource(DocumentSnapshot snapshot, string? path, string title)
+        => snapshot.Document is WorkbookDocument ? WorksheetPrintSource.FromPath(path ?? title) : null;
+
+    internal async Task CloseTabAsync(DocumentTab tab)
+    {
+        if (_closing || tab.Busy || !await ConfirmClose(tab))
+            return;
+        int index = Tabs.IndexOf(tab);
+        if (index < 0)
+            return;
+        await _recoveryGate.WaitAsync(_lifetime.Token);
+        try
+        {
+            Tabs.RemoveAt(index);
+            File.Delete(tab.RecoveryPath);
+        }
+        finally { _recoveryGate.Release(); }
+        tab.Dispose();
+        if (_active == tab)
+        {
+            _active = null;
+            if (_page == WorkspacePage.Editor && Tabs.Count > 0)
+                SelectTab(Tabs[Math.Min(index, Tabs.Count - 1)]);
+            else if (_page == WorkspacePage.Editor)
+                GoHome();
+        }
+        Notify(nameof(TabVisibility));
+        await PersistAsync();
+    }
+
+    internal async Task<bool> CanCloseWindowAsync()
+    {
+        if (Tabs.Any(tab => tab.Busy))
+        {
+            Inform("文件操作正在进行，请在完成后关闭窗口。");
+            return false;
+        }
+        foreach (var tab in Tabs.ToArray())
+            if (!await ConfirmClose(tab))
+                return false;
+        if (_notes is not null) await _notes.FlushAsync(_lifetime.Token);
+        if (_mail is not null) await _mail.FlushAsync(_lifetime.Token);
+        _closing = true;
+        _recoveryTimer.Stop();
+        await _recoveryGate.WaitAsync(_lifetime.Token);
+        try { foreach (var tab in Tabs) File.Delete(tab.RecoveryPath); }
+        finally { _recoveryGate.Release(); }
+        await PersistAsync();
+        return true;
+    }
+
+    private async Task<bool> ConfirmClose(DocumentTab tab)
+    {
+        tab.Editor.CommitPendingInput();
+        if (!tab.Session.IsDirty || tab.Session.IsReadOnly)
+            return true;
+        var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");
+        return answer == ContentDialogResult.Secondary || answer == ContentDialogResult.Primary && await SaveAsync(tab);
+    }
+
+    internal Task ShowNoticesAsync(DocumentTab tab) => Prompt("格式与兼容性", "打开文件时检测到以下格式差异。", null, null, "关闭",
+        string.Join(Environment.NewLine, tab.Session.Notices.Select(notice => $"• {notice.Message}（{notice.Location}）")));
+
+    private static Task<ContentDialogResult> Prompt(string title, string message, string? primary, string? secondary, string close, string detail = "")
+    {
+        return new ContentDialog
+        {
+            Title = title, Content = new PromptContent { DataContext = new PromptModel(message, detail) },
+            PrimaryButtonText = primary ?? "", SecondaryButtonText = secondary ?? "", CloseButtonText = close,
+            DefaultButton = primary is null ? ContentDialogButton.Close : ContentDialogButton.Primary
+        }.ShowAsync();
+    }
+
+    private async Task WriteRecoveryAsync()
+    {
+        if (!_initialized || !_settings.RecoveryEnabled || _closing || !await _recoveryGate.WaitAsync(0))
+            return;
+        try
+        {
+            foreach (var tab in Tabs.ToArray())
+            {
+                if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Busy)
+                    continue;
+                var snapshot = tab.Session.Snapshot;
+                if (snapshot.Revision == tab.RecoveryRevision)
+                    continue;
+                var record = new RecoveryRecord(DocumentStore.SchemaVersion, DateTimeOffset.UtcNow, tab.Session.Path, tab.Title, snapshot.Revision, snapshot.Document);
+                await DocumentStore.WriteRecoveryAsync(tab.RecoveryPath, record, _lifetime.Token);
+                tab.RecoveryRevision = snapshot.Revision;
+            }
+        }
+        finally { _recoveryGate.Release(); }
+    }
+
+    private void Remember(string path, DocumentKind kind)
+    {
+        var history = new List<RecentFile>(_settings.Recents ?? []);
+        var old = history.FirstOrDefault(item => SamePath(item.Path, path));
+        history.RemoveAll(item => SamePath(item.Path, path));
+        history.Insert(0, new RecentFile(path, kind, DateTimeOffset.Now, old?.Pinned ?? false, old?.Example ?? false));
+        _settings = _settings with { Recents = history.Where(item => item.Pinned).Concat(history.Where(item => !item.Pinned).Take(35)).ToList() };
+        RefreshFiles();
+    }
+
+    private Task PersistAsync()
+    {
+        var settings = _settings with { OpenPaths = Tabs.Select(tab => tab.Session.Path).OfType<string>().ToList() };
+        return _storage.SaveAsync(settings);
+    }
+
+    internal void ApplyAppearance()
+    {
+        if (_window.ApplyAppearance(_settings.DisplayMode, _settings.ReduceMotion))
+        {
+            foreach (var tab in Tabs)
+                tab.RefreshAppearance();
+            foreach (var template in Templates)
+                template.RefreshAppearance();
+            RefreshFiles();
+        }
+        Notify(nameof(LightAppearance));
+        Notify(nameof(DarkAppearance));
+        Notify(nameof(HighContrastAppearance));
+        Notify(nameof(ReduceMotion));
+    }
+
+    private void ChooseAppearance(WorksAppearanceMode mode)
+    {
+        if (mode == _settings.DisplayMode)
+            return;
+        _settings = _settings with { DisplayMode = mode };
+        ApplyAppearance();
+        _ = Run(PersistAsync);
+    }
+
+    internal void ShowAppearanceSettings()
+    {
+        Navigate(WorkspacePage.Settings);
+        _ = _window.Dispatcher.BeginInvoke(_preferences.FocusAppearance);
+    }
+
+    private static bool SamePath(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static string DialogDirectory(string? documentPath)
+        => documentPath is not null && Path.GetDirectoryName(documentPath) is { } folder && Directory.Exists(folder) ? folder : "";
+    public void WindowStateChanged() => Notify(nameof(MaximizeIcon));
+
+    public void Inform(string message)
+    {
+        _notification = message;
+        Notify(nameof(Notification));
+        Notify(nameof(NotificationVisibility));
+    }
+
+    internal void BindProofingDictionary(Jalium.Works.Word.WordEditor editor)
+    {
+        try { editor.ProofingDictionary = _settings.ProofingDictionary; }
+        catch (InvalidDataException) { Inform("本机校对词典无法读取。"); }
+    }
+
+    internal void AddPersonalProofingWord(object? sender, TextProofingTerm term)
+    {
+        if (sender is not Jalium.Works.Word.WordEditor word) return;
+        _settings = _settings with { ProofingDictionary = word.ProofingDictionary };
+        foreach (var editor in Tabs.Select(tab => tab.Editor).OfType<Jalium.Works.Word.WordEditor>())
+            if (!ReferenceEquals(editor, word)) BindProofingDictionary(editor);
+        _ = Run(PersistAsync);
+    }
+
+    internal async Task Run(Func<Task> action)
+    {
+        try { await action(); }
+        catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
+        catch (Exception error) { Inform(error.Message); }
+    }
+
+    public void Dispose()
+    {
+        _recoveryTimer.Stop();
+        _lifetime.Cancel();
+        _notes?.Dispose();
+        _mail?.Dispose();
+        _calendar?.Dispose();
+        _contacts?.Dispose();
+        foreach (var tab in Tabs)
+            tab.Dispose();
+        if (Folio is IDisposable bitmap)
+            bitmap.Dispose();
+    }
+
+    private sealed record PromptModel(string Message, string Detail)
+    {
+        public Visibility DetailVisibility => Visible(Detail.Length != 0);
+    }
+}
+
+internal sealed class FileRow(RecentFile file, Action open, Action pin)
+{
+    public string Title => Path.GetFileNameWithoutExtension(file.Path);
+    public string FormatLabel => Path.GetExtension(file.Path).TrimStart('.').ToUpperInvariant();
+    public string LocationLabel => file.Example ? "内置示例" : Path.GetFileName(Path.GetDirectoryName(file.Path)) ?? "此设备";
+    public string TimeLabel => file.LastOpened.LocalDateTime.Date == DateTime.Today
+        ? "今天 " + file.LastOpened.LocalDateTime.ToString("HH:mm") : file.LastOpened.LocalDateTime.ToString("yyyy-MM-dd");
+    public bool IsPinned => file.Pinned;
+    public string PinLabel => file.Pinned ? "取消固定 " + Title : "固定 " + Title;
+    public string PinIcon => file.Pinned ? "\uE77A" : "\uE718";
+    public string Icon => FileAppearance.Icon(file.Kind);
+    public Brush Accent => FileAppearance.Brush(file.Kind, false);
+    public Brush Tint => FileAppearance.Brush(file.Kind, true);
+    public WorksCommand OpenCommand { get; } = new(open);
+    public WorksCommand PinCommand { get; } = new(pin);
+}
+
+internal sealed class TemplateRow(string title, string detail, DocumentKind kind, Action create) : Bindable
+{
+    public string Title { get; } = title;
+    public string Detail { get; } = detail;
+    public string Icon => FileAppearance.Icon(kind);
+    public Brush Accent => FileAppearance.Brush(kind, false);
+    public Brush Tint => FileAppearance.Brush(kind, true);
+    public WorksCommand UseCommand { get; } = new(create);
+    internal void RefreshAppearance()
+    {
+        Notify(nameof(Accent));
+        Notify(nameof(Tint));
+    }
+}
+
+internal static class FileAppearance
+{
+    internal static string Icon(DocumentKind kind) => kind switch
+    {
+        DocumentKind.Text => "\uE8A5", DocumentKind.Workbook => "\uE80A", DocumentKind.Presentation => "\uE7F8", _ => "\uEA90"
+    };
+
+    internal static string KindLabel(DocumentKind kind) => kind switch
+    {
+        DocumentKind.Text => "文字文档", DocumentKind.Workbook => "电子表格", DocumentKind.Presentation => "演示文稿", _ => "PDF"
+    };
+
+    internal static SolidColorBrush Brush(DocumentKind kind, bool tint)
+    {
+        var name = kind switch { DocumentKind.Text => "Blue", DocumentKind.Workbook => "Green", DocumentKind.Presentation => "Orange", _ => "Red" };
+        return Application.Current?.TryFindResource("Works." + name + (tint ? "Tint" : "")) as SolidColorBrush
+            ?? new SolidColorBrush(Color.FromRgb(34, 99, 73));
+    }
+}

@@ -1,0 +1,42 @@
+using System.Collections.Immutable;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Excel;
+
+public static partial class ExcelSdk
+{
+    public static ImmutableArray<WorkbookPivotTable> GetPivotTables(WorksSession session, Guid sheetId, long? revision = null) =>
+        SheetForOutline(GetDocument(session, revision), sheetId).PivotTables;
+
+    public static WorkbookPivotCache ReadPivotSource(WorksSession session, WorkbookPivotSource source, long? revision = null) =>
+        WorkbookPivots.ReadSource(GetDocument(session, revision), source);
+
+    public static WorkbookPivotProjection PreviewPivot(WorksSession session, Guid sheetId, WorkbookPivotDefinition definition, long? revision = null)
+    {
+        var workbook = GetDocument(session, revision);
+        var existing = SheetForOutline(workbook, sheetId).PivotTables.FirstOrDefault(item => item.Definition.Id == definition.Id);
+        var source = existing?.Definition.Source == definition.Source ? existing.Cache : WorkbookPivots.ReadSource(workbook, definition.Source);
+        return WorkbookPivots.Preview(definition, source);
+    }
+
+    public static EditResult SetPivot(WorksSession session, Guid sheetId, WorkbookPivotDefinition definition, long? expectedRevision = null) =>
+        ApplyPivotEdit(session, new SetWorksheetPivot(sheetId, definition), expectedRevision);
+
+    public static EditResult RefreshPivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
+        ApplyPivotEdit(session, new RefreshWorksheetPivot(sheetId, pivotId), expectedRevision);
+
+    public static EditResult DeletePivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
+        ApplyPivotEdit(session, new DeleteWorksheetPivot(sheetId, pivotId), expectedRevision);
+
+    public static WorkbookPivotDrilldown DrillDownPivot(WorksSession session, Guid sheetId, Guid pivotId, CellAddress address, long? revision = null) =>
+        WorkbookPivots.DrillDown(GetDocument(session, revision), sheetId, pivotId, address);
+
+    private static EditResult ApplyPivotEdit(WorksSession session, DocumentEdit edit, long? expectedRevision)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "excel.pivot", [edit]));
+    }
+}

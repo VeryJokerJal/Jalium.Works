@@ -1,0 +1,603 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private const string SheetMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
+
+    private static WorkbookDocument ReadWorkbook(PackageReader package, string part, XElement main,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        if (main.Elements().Any(element => element.Name.LocalName is not ("sheets" or "definedNames" or "bookViews" or "fileVersion" or "workbookPr" or "workbookProtection" or "calcPr" or "pivotCaches") &&
+            (element.Name.LocalName != "extLst" || element.Elements().Any(extension => !IsLegacyFormulaExtension(extension)))))
+            notices.Add(Loss("XLS-METADATA", part, "外部数据、保护或其他高级工作簿属性仅随原文件保留。"));
+        var dateSystem = Attr(Child(main, "workbookPr"), "date1904") is "1" or "true"
+            ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
+        var stylePart = package.Related(part, "styles");
+        var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
+        var styles = ReadCellStyles(styleDocument, stylePart ?? part, notices);
+        if (styles.Length > 0 && styles[0]?.Locked == false)
+            notices.Add(Loss("XLS-DEFAULT-PROTECTION", stylePart ?? part, "默认未锁定样式仅应用于显式单元格，空白位置在保护模式下保持锁定。"));
+        var differential = ReadDifferentialFormats(Child(styleDocument, "dxfs"));
+        var sharedPart = package.Related(part, "sharedStrings");
+        string[] strings = sharedPart is not null && package.TryXml(sharedPart) is { } table
+            ? Items(table, "si").Select(SpreadsheetText).ToArray() : [];
+        var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
+        var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
+            Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
+        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition"))
+            || dynamicMetadata.HasUnsupportedMetadata)
+            notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型、图表工作表等部件需要在源文件中保留。"));
+
+        var sheets = ImmutableArray.CreateBuilder<Worksheet>();
+        var sheetParts = new List<string>();
+        var sparklineExtensions = new List<KeyValuePair<string, XElement>?>();
+        var scopes = new List<Guid?>();
+        var printNames = Items(Child(main, "definedNames"), "definedName")
+            .Where(name => IsWorksheetPrintName(Attr(name, "name"))).ToLookup(name => Integer(Attr(name, "localSheetId"), -1));
+        var tableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var explicitManualRows = new Dictionary<Guid, ImmutableArray<int>>();
+        var noteBudget = new NoteReadBudget();
+        var drawingBudget = new WorksheetDrawingReadBudget();
+        int totalArrays = 0, totalArrayCells = 0;
+        foreach (var item in Items(Child(main, "sheets"), "sheet"))
+        {
+            package.CheckCancellation();
+            var id = RelationshipId(item);
+            var sheetPart = id is null ? null : package.Related(part, "worksheet", id);
+            if (sheetPart is null)
+            {
+                notices.Add(Loss("XLS-SHEET-KIND", part, "存在当前编辑器无法显示的工作表类型。"));
+                scopes.Add(null);
+                continue;
+            }
+            var sheet = package.Xml(sheetPart);
+            var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
+            if (sheet.Elements().Any(el => el.Name.LocalName is not
+                ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
+                || extensions.Any(element => !IsSparklineExtension(element)) || extensions.Count(IsSparklineExtension) > 1
+                || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr")) || !HasOnlyAttributes(properties, "filterMode"))
+                || Items(Child(sheet, "sheetData"), "row").Any(row => row.Attributes().Any(at => at.Name.LocalName is not ("r" or "spans" or "hidden" or "ht" or "customHeight" or "outlineLevel" or "collapsed")))
+                || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol")
+                || Attr(item, "state") is "hidden" or "veryHidden")
+                notices.Add(Loss("XLS-SHEET-DESIGN", sheetPart, "列宽、筛选、绘图或隐藏状态的高级设置需要在源文件中保留。"));
+            var pane = ReadFrozenPane(sheet, sheetPart, notices);
+            var dynamicCaches = ReadDynamicArrayCaches(package, sheet, dynamicMetadata.CellIndexes, callableNames);
+            var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
+            var legacyRanges = new List<CellRange>();
+            var hiddenRows = new SortedSet<int>();
+            var rowHeights = ImmutableDictionary.CreateBuilder<int, double>();
+            double? defaultHeight = ReadRowHeight(Child(sheet, "sheetFormatPr"), "defaultRowHeight", sheetPart, notices);
+            int nextRow = 0;
+            foreach (var row in Items(Child(sheet, "sheetData"), "row"))
+            {
+                package.CheckCancellation();
+                int rowIndex = Integer(Attr(row, "r"), nextRow + 1) - 1;
+                nextRow = rowIndex + 1;
+                if (rowIndex is >= 0 and < CellAddress.RowCount && Attr(row, "hidden") is "1" or "true")
+                    hiddenRows.Add(rowIndex);
+                if (rowIndex is >= 0 and < CellAddress.RowCount && ReadRowHeight(row, "ht", sheetPart, notices) is { } height)
+                {
+                    if (rowHeights.Count >= WorksheetGridLayout.MaximumRowHeights)
+                        throw new InvalidDataException("工作表自定义行高超出预算。");
+                    rowHeights[rowIndex] = height;
+                }
+                int column = 0;
+                foreach (var cell in Items(row, "c"))
+                {
+                    var address = Attr(cell, "r") is { } cellReference && CellAddress.TryParse(cellReference, out var parsed)
+                        ? parsed : new CellAddress(rowIndex, column);
+                    if (!address.IsValid || cells.Count >= DocumentValidation.MaximumCells)
+                        throw new InvalidDataException("工作表超出单元格地址或数量预算。");
+                    column = address.Column + 1;
+                    int styleIndex = Integer(Attr(cell, "s"));
+                    CellStyle? style = styleIndex >= 0 && styleIndex < styles.Length ? styles[styleIndex] : null;
+                    string? value = Child(cell, "v")?.Value;
+                    string? type = Attr(cell, "t");
+                    var formula = Child(cell, "f");
+                    Cell? data;
+                    if (formula is null && dynamicCaches.Destinations.Contains(address))
+                        data = style is null ? null : new Cell("", Style: style);
+                    else if (formula is not null && formula.Value.Length != 0)
+                    {
+                        if (TryLegacyArray(cell, formula, address, out var fixedArea)) legacyRanges.Add(fixedArea);
+                        else if (formula.HasAttributes && !dynamicCaches.Anchors.Contains(address))
+                            notices.Add(Loss("XLS-FORMULA-KIND", sheetPart, "数组、共享或数据表公式的特殊范围标记无法保留。"));
+                        var (cachedValue, cachedKind) = ReadFormulaCache(value, type, strings);
+                        data = new Cell("=" + WorkbookReferences.FutureFunctions(formula.Value, toOpenXml: false), Style: style, ImportedCache: cachedValue)
+                            { ImportedCacheKind = cachedKind };
+                    }
+                    else
+                    {
+                        if (formula is not null)
+                            notices.Add(Loss("XLS-SHARED-FORMULA", sheetPart, "部分共享公式仅显示源文件缓存值。"));
+                        data = type switch
+                        {
+                            "s" when int.TryParse(value, out var index) && index >= 0 && index < strings.Length => new Cell(strings[index], CellValueKind.Text, style),
+                            "s" => throw new InvalidDataException("共享字符串索引无效。"),
+                            "inlineStr" => new Cell(SpreadsheetText(Child(cell, "is")), CellValueKind.Text, style),
+                            "str" or "d" => new Cell(value ?? "", CellValueKind.Text, style),
+                            "b" => new Cell(value == "1" ? "TRUE" : "FALSE", CellValueKind.Boolean, style),
+                            "e" => new Cell(value ?? "#VALUE!", CellValueKind.Error, style),
+                            _ when value is { Length: > 0 } => new Cell(value, CellValueKind.Number, style),
+                            _ when style is not null => new Cell("", Style: style),
+                            _ => null
+                        };
+                    }
+                    if (data is not null && !cells.TryAdd(address, data))
+                        throw new InvalidDataException("工作表包含重复的单元格地址。");
+                }
+            }
+            var sheetId = package.Identity($"sheet:{sheets.Count}");
+            var outline = ReadWorksheetOutline(package, sheet, sheetPart, hiddenRows, notices);
+            if (!outline.VerifiedManualRows.IsEmpty) explicitManualRows[sheetId] = outline.VerifiedManualRows;
+            var merges = ReadMerges(package, Child(sheet, "mergeCells"), sheets.Count, sheetPart, notices);
+            var nativeTables = ReadTableParts(package, sheet, sheetPart, sheets.Count, merges, tableNames, notices);
+            var legacyArrays = ReadLegacyArrays(package, sheetPart, sheets.Count, cells, legacyRanges, merges, nativeTables,
+                ref totalArrays, ref totalArrayCells, notices);
+            string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
+            var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices);
+            sheets.Add(new Worksheet(sheetId, sheetName, cells.ToImmutable())
+            {
+                FrozenPane = pane,
+                Protection = ReadWorksheetProtection(Child(sheet, "sheetProtection"), sheetPart, notices),
+                EditableRanges = ReadEditableRanges(Child(sheet, "protectedRanges"), sheetPart, notices),
+                AutoFilter = ReadWorksheetFilter(Child(sheet, "autoFilter"), sheetPart, notices),
+                PrintSettings = ReadWorksheetPrinting(package, sheet, sheetName, printNames[scopes.Count], sheetPart, notices),
+                ManuallyHiddenRows = outline.ManualRows,
+                ManuallyHiddenColumns = outline.ManualColumns,
+                Outline = outline.Outline,
+                Validations = ReadValidations(package, Child(sheet, "dataValidations"), sheets.Count, sheetPart, notices),
+                Merges = merges,
+                Tables = nativeTables,
+                ArrayFormulas = legacyArrays,
+                Charts = worksheetDrawing.Charts,
+                Drawings = worksheetDrawing.Drawings,
+                DrawingPassthrough = worksheetDrawing.Passthrough,
+                Notes = ReadWorksheetNotes(package, sheet, sheetPart, sheets.Count, noteBudget, notices),
+                DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(),
+                ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"), differential, sheets.Count, sheetPart, notices)
+            });
+            scopes.Add(sheetId);
+            sheetParts.Add(sheetPart);
+            sparklineExtensions.Add(extensions.FirstOrDefault(IsSparklineExtension)?.Elements().FirstOrDefault() is { } groups
+                ? new KeyValuePair<string, XElement>(sheetPart, groups) : null);
+        }
+        if (sheets.Count == 0)
+            throw new NotSupportedException("工作簿没有可读取的工作表。");
+        var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
+        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
+        return SeparateFilteredRows(new WorkbookDocument(package.Identity("document"), withPivots)
+        {
+            DefinedNames = ReadDefinedNames(package, Child(main, "definedNames"), scopes, part, notices),
+            DateSystem = dateSystem,
+            LegacyImplicitIntersection = ReadLegacyFormulaMode(main),
+            Protection = ReadWorkbookProtection(Child(main, "workbookProtection"), part, notices)
+        }, explicitManualRows);
+    }
+
+    private static ImmutableArray<WorkbookDefinedName> ReadDefinedNames(PackageReader package, XElement? source,
+        IReadOnlyList<Guid?> scopes, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var definitions = ImmutableArray.CreateBuilder<WorkbookDefinedName>();
+        var keys = new HashSet<(Guid?, string)>();
+        bool lost = false, relative = false;
+        int index = 0;
+        foreach (var item in Items(source, "definedName"))
+        {
+            package.CheckCancellation();
+            int entry = index++;
+            if (string.Equals(Attr(item, "name"), FilterDatabaseName, StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (IsWorksheetPrintName(Attr(item, "name")))
+            {
+                int localScope = Integer(Attr(item, "localSheetId"), -1);
+                if (localScope < 0 || localScope >= scopes.Count || scopes[localScope] is null) lost = true;
+                continue;
+            }
+            if (definitions.Count >= WorkbookNames.MaximumNames)
+            {
+                lost = true;
+                break;
+            }
+            Guid? scope = null;
+            if (Attr(item, "localSheetId") is { } local)
+            {
+                if (!int.TryParse(local, NumberStyles.None, CultureInfo.InvariantCulture, out int position) ||
+                    position < 0 || position >= scopes.Count || scopes[position] is not { } sheetId)
+                {
+                    lost = true;
+                    continue;
+                }
+                scope = sheetId;
+            }
+            string formula = item.Value.Trim();
+            if (!formula.StartsWith('=')) formula = "=" + formula;
+            var definition = new WorkbookDefinedName(package.Identity($"definedName:{entry}"), Attr(item, "name") ?? "", scope,
+                WorkbookReferences.FutureFunctions(formula, toOpenXml: false), Attr(item, "hidden") is "1" or "true", Attr(item, "comment"));
+            if (!WorkbookNames.Valid(definition) || item.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration &&
+                attribute.Name.LocalName is not ("name" or "localSheetId" or "hidden" or "comment")) ||
+                !keys.Add(WorkbookNames.Key(scope, definition.Name)))
+            {
+                lost = true;
+                continue;
+            }
+            relative |= WorkbookReferences.UsesRelativeAddresses(definition.Formula);
+            definitions.Add(definition);
+        }
+        if (lost)
+            notices.Add(Loss("XLS-DEFINED-NAME", part, "部分名称的作用域、属性或数量超出支持范围，可在原文件中保留。"));
+        if (relative)
+            notices.Add(new CompatibilityNotice("XLS-NAME-RELATIVE", part, CompatibilityImpact.Limited, "相对地址的命名公式会保留原表达式。当前计算支持绝对地址。"));
+        return definitions.ToImmutable();
+    }
+
+    private static (string? Value, CellValueKind? Kind) ReadFormulaCache(string? value, string? type, string[] strings)
+    {
+        if (value is null) return (null, null);
+        return type switch
+        {
+            "s" when int.TryParse(value, out int index) && index >= 0 && index < strings.Length => (strings[index], CellValueKind.Text),
+            "s" => (null, null),
+            "str" or "d" => (value, CellValueKind.Text),
+            "b" => (value == "1" ? "TRUE" : "FALSE", CellValueKind.Boolean),
+            "e" => (value, CellValueKind.Error),
+            _ => (value, CellValueKind.Number)
+        };
+    }
+
+    private static FrozenWorksheetPane ReadFrozenPane(XElement sheet, string location, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var views = Items(Child(sheet, "sheetViews"), "sheetView").ToArray();
+        if (views.Length > 1)
+            notices.Add(Loss("XLS-VIEW-LAYOUT", location, "保留首个工作表视图的冻结位置。额外视图随原文件保留。"));
+        var pane = Child(views.FirstOrDefault(), "pane");
+        if (pane is null) return default;
+        if (Attr(pane, "state") is "frozen" or "frozenSplit" &&
+            TryPaneAxis(Attr(pane, "ySplit"), CellAddress.RowCount, out int rows) &&
+            TryPaneAxis(Attr(pane, "xSplit"), CellAddress.ColumnCount, out int columns))
+            return new FrozenWorksheetPane(rows, columns);
+        notices.Add(Loss("XLS-VIEW-SPLIT", location, "独立拆分视图和无法识别的冻结位置随原文件保留。"));
+        return default;
+
+        static bool TryPaneAxis(string? text, int limit, out int units)
+        {
+            units = 0;
+            if (text is null) return true;
+            if (!double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out double value) ||
+                value < 0 || value >= limit || Math.Truncate(value) != value)
+                return false;
+            units = (int)value;
+            return true;
+        }
+    }
+
+    private static string SpreadsheetText(XElement? element)
+        => string.Concat(element?.Elements().Select(node => node.Name.LocalName switch
+        {
+            "t" => node.Value, "r" => Child(node, "t")?.Value ?? "", _ => ""
+        }) ?? []);
+
+    private static CellStyle?[] ReadCellStyles(XElement? source, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        if (source is null)
+            return [];
+        var fonts = Items(Child(source, "fonts"), "font").ToArray();
+        var fills = Items(Child(source, "fills"), "fill").ToArray();
+        var inherited = Items(Child(source, "cellStyleXfs"), "xf").ToArray();
+        var customFormats = new Dictionary<int, CellNumberFormat>();
+        foreach (var element in Items(Child(source, "numFmts"), "numFmt"))
+        {
+            var code = Attr(element, "formatCode")?.Replace("\\-", "-", StringComparison.Ordinal)
+                .Replace("\\ ", " ", StringComparison.Ordinal).ToLowerInvariant();
+            customFormats.TryAdd(Integer(Attr(element, "numFmtId")), code switch
+            {
+                "yyyy-mm-dd" => CellNumberFormat.Date,
+                "hh:mm:ss" => CellNumberFormat.Time,
+                "yyyy-mm-dd hh:mm:ss" => CellNumberFormat.DateTime,
+                _ => CellNumberFormat.General
+            });
+        }
+        return Items(Child(source, "cellXfs"), "xf").Select(xf =>
+        {
+            int fontIndex = Integer(Attr(xf, "fontId")), fillIndex = Integer(Attr(xf, "fillId")), number = Integer(Attr(xf, "numFmtId"));
+            var font = fontIndex >= 0 && fontIndex < fonts.Length ? fonts[fontIndex] : null;
+            var fill = fillIndex >= 0 && fillIndex < fills.Length ? Child(fills[fillIndex], "patternFill") : null;
+            var numeric = number switch
+            {
+                2 or 4 => CellNumberFormat.Decimal, 9 or 10 => CellNumberFormat.Percent,
+                5 or 6 or 7 or 8 or 44 => CellNumberFormat.Currency,
+                14 or 15 or 16 or 17 => CellNumberFormat.Date,
+                18 or 19 or 20 or 21 or 45 or 47 => CellNumberFormat.Time,
+                22 => CellNumberFormat.DateTime,
+                _ => CellNumberFormat.General
+            };
+            if (customFormats.TryGetValue(number, out var customFormat)) numeric = customFormat;
+            var alignment = Child(xf, "alignment");
+            var horizontal = Attr(alignment, "horizontal") switch
+            {
+                "left" => CellHorizontalAlignment.Left, "center" => CellHorizontalAlignment.Center, "right" => CellHorizontalAlignment.Right,
+                "centerContinuous" => CellHorizontalAlignment.CenterAcross,
+                _ => CellHorizontalAlignment.General
+            };
+            if (number > 0 && numeric == CellNumberFormat.General || number is >= 14 and <= 22 or 45 or 47
+                || Integer(Attr(xf, "borderId")) > 0
+                || alignment is not null && (Attr(alignment, "horizontal") is not (null or "general" or "left" or "center" or "right" or "centerContinuous") ||
+                    alignment.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "horizontal"))
+                || font?.Elements().Any(element => element.Name.LocalName is not ("name" or "sz" or "family" or "color" or "scheme" or "charset" or "b" or "i")) == true
+                || (fontIndex > 0 && Child(font, "color") is { } custom && Attr(custom, "rgb") is null)
+                || (fillIndex > 1 && (Attr(fill, "patternType") != "solid" || Attr(Child(fill, "fgColor"), "rgb") is null)))
+                notices.Add(Loss("XLS-FORMATTING", part, "日期、定制数字格式、主题样式、边框或特殊对齐以受支持的样式呈现。"));
+            var protection = ReadCellProtection(xf, inherited);
+            var style = new CellStyle(Child(font, "b") is { } bold && Attr(bold, "val") is not ("0" or "false"),
+                HexColor(Attr(Child(font, "color"), "rgb")), HexColor(Attr(Child(fill, "fgColor"), "rgb")),
+                numeric, Child(font, "i") is { } italic && Attr(italic, "val") is not ("0" or "false"))
+                { HorizontalAlignment = horizontal, Locked = protection.Locked, HiddenFormula = protection.Hidden };
+            return style == new CellStyle() ? null : style;
+        }).ToArray();
+    }
+
+    private static void WriteWorkbook(PackageWriter package, WorkbookDocument document)
+    {
+        const string part = "xl/workbook.xml";
+        var styles = new List<CellStyle> { new() };
+        var indices = new Dictionary<CellStyle, int> { [styles[0]] = 0 };
+        var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats).Where(NeedsDifferentialFormat).Select(rule => rule.Format)
+            .Distinct().Select((format, index) => (format, index)).ToDictionary(item => item.format, item => item.index);
+        var relationship = new List<(string Id, string Type, string Target)>();
+        var cacheLinks = new List<XElement>();
+        var sheetList = new XElement(S + "sheets");
+        var calculation = new WorkbookCalculation(document);
+        var sourceNames = document.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
+        bool writeDynamicMetadata = false;
+        int tableId = 0, chartId = 0;
+        for (int i = 0; i < document.Sheets.Length; i++)
+        {
+            var sheet = document.Sheets[i];
+            package.Identity($"sheet:{i}", sheet.Id);
+            string relationshipId = $"rId{i + 1}", filename = $"worksheets/sheet{i + 1}.xml";
+            relationship.Add((relationshipId, "worksheet", filename));
+            sheetList.Add(new XElement(S + "sheet", new XAttribute("name", sheet.Name), new XAttribute("sheetId", i + 1), new XAttribute(R + "id", relationshipId)));
+            var visibility = calculation.GetRowVisibility(sheet.Id);
+            var columns = calculation.GetColumnVisibility(sheet.Id);
+            var rowOutline = new OutlineAxisExport(sheet.Outline, WorksheetAxis.Row);
+            var columnOutline = new OutlineAxisExport(sheet.Outline, WorksheetAxis.Column);
+            if (!visibility.IsComplete)
+                throw new InvalidDataException($"工作表「{sheet.Name}」的筛选超出计算预算。");
+            var spills = calculation.Spills(sheet.Id).ToDictionary(spill => spill.Anchor);
+            var spillDestinations = calculation.SpillDestinations(sheet.Id).ToHashSet();
+            var legacyAnchors = sheet.ArrayFormulas.ToDictionary(array => array.Anchor);
+            var legacyDestinations = calculation.LegacyArrayDestinations(sheet.Id).ToHashSet();
+            foreach (var legacy in sheet.ArrayFormulas) package.Identity($"cse:{i}:{legacy.Anchor}", legacy.Id);
+            writeDynamicMetadata |= spills.Count > 0;
+            var rows = WorksheetRowsForExport(sheet, visibility.HiddenRows, rowOutline, spillDestinations.Union(legacyDestinations).ToHashSet()).Select(row =>
+                new XElement(S + "row", new XAttribute("r", row.Index + 1), row.Hidden ? new XAttribute("hidden", 1) : null,
+                    rowOutline.Level(row.Index) is > 0 and var level ? new XAttribute("outlineLevel", level) : null,
+                    rowOutline.IsSummary(row.Index) ? new XAttribute("collapsed", 1) : null,
+                    sheet.RowHeights.TryGetValue(row.Index, out double height)
+                        ? new object[] { new XAttribute("ht", height), new XAttribute("customHeight", 1) } : null,
+                    row.Cells.Select(item =>
+                {
+                    var (address, cell) = item;
+                    var value = legacyAnchors.ContainsKey(address) || legacyDestinations.Contains(address)
+                        ? calculation.Inspect(sheet.Id, address).DisplayValue : calculation.Value(sheet.Id, address);
+                    var el = new XElement(S + "c", new XAttribute("r", address.ToString()));
+                    if (cell.Style is { } style)
+                    {
+                        if (!indices.TryGetValue(style, out int index))
+                        {
+                            index = styles.Count;
+                            styles.Add(style);
+                            indices[style] = index;
+                        }
+                        if (index > 0)
+                            el.Add(new XAttribute("s", index));
+                    }
+                    if (cell.IsFormula)
+                    {
+                        bool cache = value.Text is not ("#PARSE!" or "#NAME?" or "#LIMIT!" or "#CYCLE!");
+                        if (cache)
+                            el.SetAttributeValue("t", value.Kind switch { FormulaValueKind.Text => "str", FormulaValueKind.Boolean => "b", FormulaValueKind.Error => "e", _ => null });
+                        var formula = new XElement(S + "f", WorkbookReferences.FutureFunctions(cell.Input[1..], toOpenXml: true));
+                        if (spills.TryGetValue(address, out var spill))
+                        {
+                            el.SetAttributeValue("cm", 1);
+                            formula.Add(new XAttribute("t", "array"),
+                                new XAttribute("ref", spill.IsBlocked ? address.ToString() : spill.Range?.ToString() ?? address.ToString()));
+                        }
+                        else if (legacyAnchors.TryGetValue(address, out var legacy))
+                            formula.Add(new XAttribute("t", "array"), new XAttribute("ref", legacy.Range.ToString()));
+                        el.Add(formula);
+                        if (cache && value.Kind != FormulaValueKind.Blank)
+                            el.Add(new XElement(S + "v", SpreadsheetValue(value)));
+                    }
+                    else if (spillDestinations.Contains(address) || legacyDestinations.Contains(address))
+                    {
+                        if (value.Kind != FormulaValueKind.Blank)
+                        {
+                            el.SetAttributeValue("t", value.Kind switch
+                            {
+                                FormulaValueKind.Text => "str", FormulaValueKind.Boolean => "b", FormulaValueKind.Error => "e", _ => null
+                            });
+                            el.Add(new XElement(S + "v", SpreadsheetValue(value)));
+                        }
+                    }
+                    else if (value.Kind == FormulaValueKind.Text)
+                    {
+                        el.SetAttributeValue("t", "inlineStr");
+                        el.Add(new XElement(S + "is", Literal(S + "t", value.Text ?? "")));
+                    }
+                    else if (value.Kind != FormulaValueKind.Blank)
+                    {
+                        el.SetAttributeValue("t", value.Kind switch { FormulaValueKind.Boolean => "b", FormulaValueKind.Error => "e", _ => null });
+                        el.Add(new XElement(S + "v", SpreadsheetValue(value)));
+                    }
+                    return el;
+                })));
+            string worksheetPart = "xl/" + filename;
+            var sheetRelationships = new List<(string Id, string Type, string Target)>();
+            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks);
+            WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
+            package.Add(worksheetPart, new XElement(S + "worksheet",
+                WriteWorksheetProperties(sheet.PrintSettings, !visibility.FilteredRows.IsEmpty, sheet.Outline),
+                WriteFrozenPane(sheet.FrozenPane),
+                sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty ||
+                    rowOutline.MaximumLevel > 0 || columnOutline.MaximumLevel > 0
+                    ? new XElement(S + "sheetFormatPr", new XAttribute("defaultRowHeight",
+                        sheet.DefaultRowHeight ?? WorksheetGridLayout.DefaultRowHeightPoints),
+                        rowOutline.MaximumLevel > 0 ? new XAttribute("outlineLevelRow", rowOutline.MaximumLevel) : null,
+                        columnOutline.MaximumLevel > 0 ? new XAttribute("outlineLevelCol", columnOutline.MaximumLevel) : null) : null,
+                WriteWorksheetColumns(columns, columnOutline),
+                new XElement(S + "sheetData", rows),
+                WriteWorksheetProtection(sheet.Protection), WriteEditableRanges(sheet.EditableRanges),
+                WriteWorksheetFilter(sheet.AutoFilter), WriteMerges(package, sheet.Merges, i),
+                WriteConditionalFormats(package, sheet.ConditionalFormats, i, differential), WriteValidations(package, sheet.Validations, i),
+                WriteWorksheetPrinting(sheet.PrintSettings),
+                WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
+                WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId),
+                WriteWorksheetNotes(package, sheet, i, sheetRelationships),
+                WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
+                WriteTableParts(package, sheet.Tables, i, sheetRelationships, ref tableId),
+                WriteSparklines(package, sheet, sourceNames, i)),
+                SheetMime + "worksheet+xml");
+            if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
+        }
+        relationship.Add(("rIdStyles", "styles", "styles.xml"));
+        if (writeDynamicMetadata)
+        {
+            relationship.Add(("rIdMetadata", "sheetMetadata", "metadata.xml"));
+            package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
+        }
+        package.Main(part, SheetMime + "sheet.main+xml", new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
+            document.DateSystem == WorkbookDateSystem.Excel1904 ? new XElement(S + "workbookPr", new XAttribute("date1904", 1)) : null,
+            WriteWorkbookProtection(document.Protection),
+            document.Sheets.Any(sheet => sheet.FrozenPane.IsActive) ? new XElement(S + "bookViews", new XElement(S + "workbookView")) : null, sheetList,
+            WriteDefinedNames(package, document),
+            new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
+            cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
+            WriteLegacyFormulaMode(document.LegacyImplicitIntersection)));
+        package.Relationships(part, relationship.ToArray());
+        package.Add("xl/styles.xml", WriteCellStyles(styles, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
+    }
+
+    private static double? ReadRowHeight(XElement? row, string attribute, string part,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        if (Attr(row, attribute) is not { } input) return null;
+        if (double.TryParse(input, NumberStyles.Float, CultureInfo.InvariantCulture, out double height) && WorksheetGridLayout.ValidHeight(height))
+            return height;
+        if (!notices.Any(notice => notice.Code == "XLS-ROW-HEIGHT" && notice.Location == part))
+            notices.Add(Loss("XLS-ROW-HEIGHT", part, "部分行高超出可编辑范围。"));
+        return null;
+    }
+
+    private static XElement? WriteDefinedNames(PackageWriter package, WorkbookDocument document)
+    {
+        if (document.DefinedNames.IsDefaultOrEmpty && document.Sheets.All(sheet => sheet.AutoFilter is null &&
+                sheet.PrintSettings is null or { PrintArea: null, RepeatRows: null, RepeatColumns: null })) return null;
+        var indices = document.Sheets.Select((sheet, index) => (sheet.Id, index)).ToDictionary(entry => entry.Id, entry => entry.index);
+        return new XElement(S + "definedNames", document.DefinedNames.Select((definition, index) =>
+        {
+            package.Identity($"definedName:{index}", definition.Id);
+            return new XElement(S + "definedName", new XAttribute("name", definition.Name),
+                definition.WorksheetId is { } sheet ? new XAttribute("localSheetId", indices[sheet]) : null,
+                definition.Hidden ? new XAttribute("hidden", 1) : null,
+                definition.Comment is { } comment ? new XAttribute("comment", comment) : null,
+                WorkbookReferences.FutureFunctions(definition.Formula[1..], toOpenXml: true));
+        }), document.Sheets.Select((sheet, index) => sheet.AutoFilter is { } filter
+            ? new XElement(S + "definedName", new XAttribute("name", FilterDatabaseName), new XAttribute("localSheetId", index),
+                new XAttribute("hidden", 1), "'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!" +
+                FilterRangeText(filter.Range, absolute: true)) : null), document.Sheets.SelectMany(WriteWorksheetPrintNames));
+    }
+
+    private static XElement? WriteFrozenPane(FrozenWorksheetPane pane)
+    {
+        if (!pane.IsActive) return null;
+        string active = pane.Rows == 0 ? "topRight" : pane.Columns == 0 ? "bottomLeft" : "bottomRight";
+        string origin = new CellAddress(pane.Rows, pane.Columns).ToString();
+        return new XElement(S + "sheetViews", new XElement(S + "sheetView", new XAttribute("workbookViewId", 0),
+            new XElement(S + "pane", pane.Columns == 0 ? null : new XAttribute("xSplit", pane.Columns),
+                pane.Rows == 0 ? null : new XAttribute("ySplit", pane.Rows),
+                new XAttribute("topLeftCell", origin),
+                new XAttribute("activePane", active), new XAttribute("state", "frozen")),
+            new XElement(S + "selection", new XAttribute("pane", active), new XAttribute("activeCell", origin), new XAttribute("sqref", origin))));
+    }
+
+    private static string SpreadsheetValue(FormulaValue value) => value.Kind switch
+    {
+        FormulaValueKind.Boolean => value.Number == 0 ? "0" : "1",
+        FormulaValueKind.Number => value.Number.ToString("G17", CultureInfo.InvariantCulture),
+        _ => value.Text ?? ""
+    };
+
+    private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, IReadOnlyList<ConditionalCellFormat> differential)
+    {
+        var dates = new XElement(S + "numFmts");
+        foreach (var format in styles.Select(style => style.NumberFormat).Distinct())
+        {
+            string? code = format switch
+            {
+                CellNumberFormat.Date => "yyyy-mm-dd",
+                CellNumberFormat.Time => "hh:mm:ss",
+                CellNumberFormat.DateTime => "yyyy-mm-dd hh:mm:ss",
+                _ => null
+            };
+            if (code is not null)
+                dates.Add(new XElement(S + "numFmt", new XAttribute("numFmtId", NumberFormatId(format)), new XAttribute("formatCode", code)));
+        }
+        dates.SetAttributeValue("count", dates.Elements().Count());
+        var fonts = new XElement(S + "fonts", new XAttribute("count", styles.Count));
+        var fills = new XElement(S + "fills",
+            new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", "none"))),
+            new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", "gray125"))));
+        var formats = new XElement(S + "cellXfs", new XAttribute("count", styles.Count));
+        for (int index = 0; index < styles.Count; index++)
+        {
+            var style = styles[index];
+            var font = new XElement(S + "font", style.Bold ? new XElement(S + "b") : null,
+                style.Italic ? new XElement(S + "i") : null, new XElement(S + "sz", new XAttribute("val", 11)),
+                HexColor(style.Color) is { } color ? new XElement(S + "color", new XAttribute("rgb", "FF" + color[1..])) : null,
+                new XElement(S + "name", new XAttribute("val", "Aptos")));
+            fonts.Add(font);
+            int fillId = 0;
+            if (HexColor(style.Fill) is { } fill)
+            {
+                fillId = fills.Elements().Count();
+                fills.Add(new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", "solid"),
+                    new XElement(S + "fgColor", new XAttribute("rgb", "FF" + fill[1..])), new XElement(S + "bgColor", new XAttribute("indexed", 64)))));
+            }
+            int number = NumberFormatId(style.NumberFormat);
+            var alignment = style.HorizontalAlignment switch
+            {
+                CellHorizontalAlignment.Left => "left", CellHorizontalAlignment.Center => "center", CellHorizontalAlignment.Right => "right",
+                CellHorizontalAlignment.CenterAcross => "centerContinuous",
+                _ => null
+            };
+            formats.Add(new XElement(S + "xf", new XAttribute("numFmtId", number), new XAttribute("fontId", index),
+                new XAttribute("fillId", fillId), new XAttribute("borderId", 0), new XAttribute("xfId", 0),
+                index > 0 ? new XAttribute("applyFont", 1) : null, fillId > 0 ? new XAttribute("applyFill", 1) : null,
+                number > 0 ? new XAttribute("applyNumberFormat", 1) : null,
+                alignment is null ? null : new XAttribute("applyAlignment", 1),
+                style.Locked.HasValue || style.HiddenFormula ? new XAttribute("applyProtection", 1) : null,
+                alignment is null ? null : new XElement(S + "alignment", new XAttribute("horizontal", alignment)),
+                WriteCellProtection(style)));
+        }
+        fills.SetAttributeValue("count", fills.Elements().Count());
+        return new XElement(S + "styleSheet", dates.HasElements ? dates : null, fonts, fills,
+            new XElement(S + "borders", new XAttribute("count", 1), new XElement(S + "border", new XElement(S + "left"),
+                new XElement(S + "right"), new XElement(S + "top"), new XElement(S + "bottom"), new XElement(S + "diagonal"))),
+            new XElement(S + "cellStyleXfs", new XAttribute("count", 1), new XElement(S + "xf", new XAttribute("numFmtId", 0),
+                new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0))),
+            formats, new XElement(S + "cellStyles", new XAttribute("count", 1), new XElement(S + "cellStyle",
+                new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))), WriteDifferentialFormats(differential));
+    }
+
+    private static int NumberFormatId(CellNumberFormat format) => format switch
+    {
+        CellNumberFormat.Decimal => 4, CellNumberFormat.Percent => 10, CellNumberFormat.Currency => 7,
+        CellNumberFormat.Date => 164, CellNumberFormat.Time => 165, CellNumberFormat.DateTime => 166, _ => 0
+    };
+}

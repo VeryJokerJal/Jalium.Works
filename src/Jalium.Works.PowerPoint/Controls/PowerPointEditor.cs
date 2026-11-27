@@ -1,0 +1,856 @@
+using System.Collections.Immutable;
+using System.Collections.ObjectModel;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Input;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.PowerPoint;
+
+public partial class PowerPointEditor : DocumentPane
+{
+    private readonly PresentationTools _tools;
+    private readonly RasterImageStore _images = new();
+    private SlideStage? _stage;
+    private SlideReviewPane? _reviewPane;
+    private SlideCommentsPane? _commentsPane;
+    private SlideAnimationPane? _animationPane;
+    private SlideChartPane? _chartPane;
+    private TextBox? _searchBox;
+    private PresentationDocument? _document;
+    private SlideShowSession? _show;
+    private int _index;
+    private Guid? _picked;
+    private ImmutableHashSet<Guid> _selection = ImmutableHashSet<Guid>.Empty;
+    private bool _updatingInspector;
+
+    static PowerPointEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PowerPointEditor), new FrameworkPropertyMetadata(typeof(PowerPointEditor)));
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresentationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideThumbnail))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTableTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideActionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTransitionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideReviewTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideCommentTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AnimationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReadingOrderTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MediaTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RichTextTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(EquationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayoutTools))]
+    public PowerPointEditor() : base(DocumentKind.Presentation)
+    {
+        _tools = new PresentationTools(this);
+        TemplateState = _tools;
+    }
+
+    public override void OnApplyTemplate()
+    {
+        _reviewPane?.SetTemplateState(null);
+        _commentsPane?.SetTemplateState(null);
+        _animationPane?.SetTemplateState(null);
+        _chartPane?.SetTemplateState(null);
+        _accessibilityPane?.SetTemplateState(null);
+        _mediaPane?.SetTemplateState(null);
+        _richTextPane?.SetTemplateState(null);
+        _equationPane?.SetTemplateState(null);
+        _layoutPane?.SetTemplateState(null);
+        if (_stage is not null)
+        {
+            _stage.SelectionChanged -= Picked;
+            _stage.MoveCompleted -= MoveObject;
+            _stage.RemoveRequested -= DeleteObject;
+            _stage.ClearCellRequested -= ClearTableCell;
+        }
+        base.OnApplyTemplate();
+        _reviewPane = GetTemplateChild("PART_SlideReview") as SlideReviewPane;
+        _reviewPane?.SetTemplateState(_tools.Review);
+        _commentsPane = GetTemplateChild("PART_SlideComments") as SlideCommentsPane;
+        _commentsPane?.SetTemplateState(_tools.Comments);
+        _animationPane = GetTemplateChild("PART_SlideAnimations") as SlideAnimationPane;
+        _animationPane?.SetTemplateState(_tools.Animations);
+        _chartPane = GetTemplateChild("PART_SlideCharts") as SlideChartPane;
+        _chartPane?.SetTemplateState(_tools.Charts);
+        _mediaPane = GetTemplateChild("PART_SlideMedia") as SlideMediaPane;
+        _mediaPane?.SetTemplateState(_tools.Media);
+        if (_mediaPane is null) _tools.Media.Close();
+        _richTextPane = GetTemplateChild("PART_SlideRichText") as SlideRichTextPane;
+        _richTextPane?.SetTemplateState(_tools.RichText);
+        if (_richTextPane is null) _tools.RichText.Close();
+        _equationPane = GetTemplateChild("PART_SlideEquation") as SlideEquationPane;
+        _equationPane?.SetTemplateState(_tools.Equations);
+        if (_equationPane is null) _tools.Equations.Close();
+        _layoutPane = GetTemplateChild("PART_SlideLayout") as SlideLayoutPane;
+        _layoutPane?.SetTemplateState(_tools.Layout);
+        if (_layoutPane is null) _tools.Layout.Close();
+        _accessibilityPane = GetTemplateChild("PART_SlideAccessibility") as SlideAccessibilityPane;
+        _accessibilityPane?.SetTemplateState(_tools.ReadingOrder);
+        if (_accessibilityPane is null)
+        {
+            _tools.ReadingOrder.Close();
+            _tools.NotifyInspectorMode();
+        }
+        _stage = GetTemplateChild("PART_Stage") as SlideStage;
+        _searchBox = GetTemplateChild("PART_DeckSearch") as TextBox;
+        _tableTextBox = GetTemplateChild("PART_TableText") as TextBox;
+        if (_stage is not null)
+        {
+            _stage.SelectionChanged += Picked;
+            _stage.MoveCompleted += MoveObject;
+            _stage.RemoveRequested += DeleteObject;
+            _stage.ClearCellRequested += ClearTableCell;
+        }
+        UpdateStage(refreshThumbnails: true);
+    }
+
+    protected override void Refresh(DocumentSnapshot snapshot)
+    {
+        if (snapshot.Document is not PresentationDocument deck)
+            return;
+        Guid? previous = CurrentSlide?.Id;
+        _document = deck;
+        _images.Update(deck.Assets);
+        if (previous is { } id && deck.Slides.FirstOrDefault(slide => slide.Id == id) is { } existing)
+            _index = deck.Slides.IndexOf(existing);
+        _index = Math.Clamp(_index, 0, deck.Slides.Length - 1);
+        _tools.Review.Observe(snapshot);
+        UpdateStage(refreshThumbnails: true);
+    }
+
+    protected override void SessionChanged()
+    {
+        _show?.Dispose();
+        _tools.Review.Close();
+        _tools.Comments.Close(resetDraft: true);
+        _tools.Animations.Close();
+        _tools.Charts.Close();
+        _tools.ReadingOrder.Close();
+        _tools.Media.Close();
+        _tools.RichText.Close();
+        _tools.Equations.Close();
+        _tools.Layout.Close();
+        _selection = ImmutableHashSet<Guid>.Empty;
+        _tools.NotifyInspectorMode();
+        _tools.Requery();
+    }
+    protected override void OnZoomChanged() { if (_stage is not null) _stage.Zoom = Zoom; }
+    public override void Activate() => _stage?.Focus();
+
+    public override void Find()
+    {
+        _tools.SearchVisible = true;
+        _searchBox?.Focus();
+        _searchBox?.SelectAll();
+    }
+
+    public override void CommitPendingInput() => TryCommitInput();
+
+    private bool TryCommitInput() =>
+        ((!_tools.InspectorDirty && !_tools.Table.Dirty && !_tools.Actions.Dirty && !_tools.Transitions.Dirty) || ApplyInspector()) &&
+        _tools.RichText.ApplyDraft();
+
+    private bool CanEdit => Session is { IsReadOnly: false };
+    private Slide? CurrentSlide => _document is { } document && _index >= 0 && _index < document.Slides.Length
+        ? document.Slides[_index] : null;
+    private SlideObject? SelectedObject => _picked is { } id ? CurrentSlide?.Objects.FirstOrDefault(shape => shape.Id == id) : null;
+
+    private void UpdateStage(bool refreshThumbnails)
+    {
+        if (_document is not { } document || CurrentSlide is not { } slide)
+            return;
+        if (SelectedObject is null)
+        {
+            _picked = null;
+            _selection = ImmutableHashSet<Guid>.Empty;
+        }
+        else if (!_selection.Contains(_picked!.Value)) _selection = ImmutableHashSet.Create(_picked.Value);
+        else _selection = _selection.Intersect(slide.Objects.Select(item => item.Id));
+        NormalizeTablePosition();
+        _stage?.SetScene(slide, document.Width, document.Height, _picked, _selection, _tableSelection, _tableFocus, !CanEdit, _images,
+            document.ViewSettings ?? SlideViewSettings.Default, document.VisualAssets);
+        OnZoomChanged();
+        SetStatus($"幻灯片 {_index + 1} / {document.Slides.Length}" + (slide.Hidden ? " · 隐藏" : ""));
+        _tools.SlideLabel = $"第 {_index + 1} 张";
+        _tools.HiddenLabel = slide.Hidden ? "取消隐藏" : "隐藏";
+        if (refreshThumbnails)
+            _tools.SetSlides(document, _index);
+        else
+            _tools.Highlight(_index);
+        LoadInspector();
+        _tools.Comments.Refresh();
+        _tools.Animations.Refresh();
+        _tools.Charts.Refresh();
+        _tools.ReadingOrder.Refresh();
+        _tools.Media.Refresh();
+        _tools.RichText.Refresh();
+        _tools.Equations.Refresh();
+        _tools.Layout.Refresh();
+        _tools.Requery();
+    }
+
+    private void Select(int index)
+    {
+        if (_document is null || index < 0 || index >= _document.Slides.Length || _index == index)
+            return;
+        if (!TryCommitInput())
+            return;
+        _index = index;
+        _picked = null;
+        _tableSelection = _tableFocus = _tableAnchor = null;
+        UpdateStage(refreshThumbnails: false);
+    }
+
+    private void Select(Guid id)
+    {
+        if (_document?.Slides.FirstOrDefault(slide => slide.Id == id) is { } slide)
+            Select(_document.Slides.IndexOf(slide));
+    }
+
+    private void AddSlide(bool duplicate)
+    {
+        CommitPendingInput();
+        if (_document is not { } doc || CurrentSlide is not { } slide)
+            return;
+        var next = duplicate ? PowerPointSdk.DuplicateSlide(slide) : DocumentFactory.CreateSlide();
+        if (Execute(new SetSlides(doc.Slides.Insert(_index + 1, next))))
+            Select(next.Id);
+    }
+
+    private void RemoveSlide()
+    {
+        if (_document is not { } deck || deck.Slides.Length <= 1)
+            return;
+        _picked = null;
+        _tools.InspectorDirty = false;
+        _tools.Actions.Dirty = false;
+        _tools.Transitions.Dirty = false;
+        Execute(new SetSlides(deck.Slides.RemoveAt(_index)));
+    }
+
+    private void Reorder(int delta)
+    {
+        CommitPendingInput();
+        if (_document is not { } doc || CurrentSlide is not { } current || _index + delta < 0 || _index + delta >= doc.Slides.Length)
+            return;
+        Execute(new SetSlides(doc.Slides.RemoveAt(_index).Insert(_index + delta, current)));
+    }
+
+    private void ToggleHidden()
+    {
+        CommitPendingInput();
+        if (CurrentSlide is { } slide)
+            ChangeSlide(slide with { Hidden = !slide.Hidden });
+    }
+
+    private void Insert(string value)
+    {
+        if (!TryCommitInput() || !CanEdit || _document is not { } doc || CurrentSlide is not { } slide
+            || !Enum.TryParse<SlideObjectKind>(value, out var kind) || kind is SlideObjectKind.Image or SlideObjectKind.Media)
+            return;
+        double width = doc.Width * (kind == SlideObjectKind.Text ? .43 : kind is SlideObjectKind.Table or SlideObjectKind.Chart ? .58 : .24);
+        double height = doc.Height * (kind == SlideObjectKind.Text ? .13 : kind == SlideObjectKind.Chart ? .56 : .28);
+        var bounds = new LogicalBounds((doc.Width - width) / 2, (doc.Height - height) / 2, width, height);
+        var shape = new SlideObject(Guid.NewGuid(), kind, bounds, kind == SlideObjectKind.Text ? "输入文字" : "",
+            Math.Clamp(doc.Height / 19, 10, 60), Fill: kind is not (SlideObjectKind.Text or SlideObjectKind.Line or SlideObjectKind.Table or SlideObjectKind.Chart) ? "#BFD7B3" : null)
+        {
+            Table = kind == SlideObjectKind.Table ? SlideTable.Create(3, 3, bounds.Width, bounds.Height) : null,
+            Chart = kind == SlideObjectKind.Chart ? new SlideChart(WorksheetChartKind.Column, "季度趋势",
+                ["第一季度", "第二季度", "第三季度", "第四季度"], [new SlideChartSeries("实际", [25, 38, 35, 52])]) : null
+        };
+        _tableSelection = _tableFocus = _tableAnchor = null;
+        _picked = shape.Id;
+        if (ChangeSlide(slide with { Objects = slide.Objects.Add(shape) }) && kind == SlideObjectKind.Chart)
+            OpenChartPane();
+    }
+
+    private async Task InsertImageAsync()
+    {
+        CommitPendingInput();
+        if (!CanEdit || _document is not { } doc || CurrentSlide is not { } slide || Window.GetWindow(this) is not { } owner)
+            return;
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "插入图片", Filter = "图片（PNG、JPEG、SVG）|*.png;*.jpeg;*.jpg;*.svg|所有文件|*.*"
+        };
+        if (dialog.ShowDialog(owner) != true)
+            return;
+        try
+        {
+            if (Path.GetExtension(dialog.FileName).Equals(".svg", StringComparison.OrdinalIgnoreCase))
+            {
+                var vector = await SlideVisualAsset.OpenSvgAsync(dialog.FileName);
+                InsertPreparedVisual(doc, slide, vector, null, Path.GetFileNameWithoutExtension(dialog.FileName));
+                return;
+            }
+            var asset = await RasterAsset.OpenAsync(dialog.FileName);
+            if (!ReferenceEquals(_document, doc) || CurrentSlide?.Id != slide.Id || !CanEdit)
+            {
+                Report?.Invoke("幻灯片在打开图片期间发生变化，请重新插入。");
+                return;
+            }
+            var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Image,
+                PowerPointSdk.VisualBounds(doc, asset.PixelWidth, asset.PixelHeight),
+                AssetId: asset.Id, AlternateText: Path.GetFileNameWithoutExtension(dialog.FileName));
+            _picked = shape.Id;
+            Execute(new SetSlides(doc.Slides.SetItem(_index, slide with { Objects = slide.Objects.Add(shape) }), [asset]));
+        }
+        catch (Exception error) { Report?.Invoke(error.Message); }
+    }
+
+    private void ResetCrop()
+    {
+        CommitPendingInput();
+        if (SelectedObject is { Crop: not null } shape)
+            ChangeShape(shape with { Crop = null });
+    }
+
+    private void Picked(object? sender, SlidePick pick)
+    {
+        if (!TryCommitInput())
+            return;
+        Guid? previous = _picked;
+        if (pick.Id is not { } id) _selection = ImmutableHashSet<Guid>.Empty;
+        else _selection = pick.Mode switch
+        {
+            SlidePickMode.Add => _selection.Add(id),
+            SlidePickMode.Remove => _selection.Remove(id),
+            SlidePickMode.Toggle => _selection.Contains(id) ? _selection.Remove(id) : _selection.Add(id),
+            SlidePickMode.Preserve => _selection,
+            _ => ImmutableHashSet.Create(id)
+        };
+        _picked = pick.Id is { } candidate && _selection.Contains(candidate) ? candidate :
+            previous is { } old && _selection.Contains(old) ? old : CurrentSlide?.Objects.LastOrDefault(item => _selection.Contains(item.Id))?.Id;
+        bool sameObject = previous == _picked;
+        if (!sameObject || _selection.Count != 1)
+            _tableSelection = _tableFocus = _tableAnchor = null;
+        if (_selection.Count == 1 && pick.Cell is { } cell)
+            SetTablePosition(cell, sameObject && pick.Extend);
+        UpdateStage(refreshThumbnails: false);
+        if (pick.Edit && CanEdit && _tableTextBox is not null)
+        {
+            _tableTextBox.Focus();
+            _tableTextBox.SelectAll();
+        }
+    }
+
+    private void MoveObject(object? sender, ShapeMove change)
+    {
+        if (TryCommitInput() && CurrentSlide is { } slide && _picked == change.Id)
+            ChangeSlide(SlideObjectLayout.Translate(slide, _selection, change.Translation));
+    }
+
+    private void DeleteObject(object? sender, EventArgs e)
+    {
+        if (CurrentSlide is not { } slide || _selection.IsEmpty)
+            return;
+        var removing = _selection;
+        _picked = null;
+        _tools.InspectorDirty = false;
+        ChangeSlide(slide with { Objects = slide.Objects.Where(item => !removing.Contains(item.Id)).ToImmutableArray() });
+    }
+
+    private void ChangeShape(SlideObject value)
+    {
+        if (CurrentSlide is not { } slide || slide.Objects.FirstOrDefault(item => item.Id == value.Id) is not { } old)
+            return;
+        ChangeSlide(slide with { Objects = slide.Objects.Replace(old, value) });
+    }
+
+    private bool ChangeSlide(Slide value) => _document is { } doc && Execute(new SetSlides(doc.Slides.SetItem(_index, value)));
+
+    private void LoadInspector()
+    {
+        _updatingInspector = true;
+        try
+        {
+            var item = SelectedObject;
+            _tools.Text = item?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? item.AlternateText : item?.Text ?? "";
+            _tools.MorphKey = item?.MorphKey ?? "";
+            _tools.Left = Format(item?.Bounds.X);
+            _tools.Top = Format(item?.Bounds.Y);
+            _tools.Width = Format(item?.Bounds.Width);
+            _tools.Height = Format(item?.Bounds.Height);
+            _tools.FontSize = Format(item?.PointSize);
+            _tools.Rotation = Format(item?.Rotation);
+            _tools.Notes = CurrentSlide?.Notes ?? "";
+            _tools.InspectorTitle = item?.Kind switch
+            {
+                SlideObjectKind.Image => "图片", SlideObjectKind.Text => "文本对象", SlideObjectKind.Table => "表格", SlideObjectKind.Chart => "图表",
+                SlideObjectKind.Media => item?.Media?.Kind == SlideMediaKind.Audio ? "音频对象" : "视频对象",
+                null => "幻灯片", _ => "形状对象"
+            };
+            _tools.Table.Load(_selection.Count == 1 ? item : null, _tableSelection);
+            _tools.Actions.Load(_document, item);
+            _tools.Transitions.Load(CurrentSlide?.Transition);
+            _tools.NotifyInspector();
+            _tools.InspectorDirty = false;
+        }
+        finally { _updatingInspector = false; }
+
+        static string Format(double? value) => value?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
+    }
+
+    private bool ApplyInspector()
+    {
+        if (!CanEdit || CurrentSlide is not { } slide)
+            return false;
+        var updated = slide with { Notes = _tools.Notes };
+        if (_tools.Transitions.Dirty)
+        {
+            if (!_tools.Transitions.TryBuild(out var transition))
+            {
+                Report?.Invoke("请输入非负整数毫秒数，自动推进延迟上限为 2 147 483 647 毫秒。");
+                return false;
+            }
+            updated = updated with { Transition = transition };
+        }
+        if (SelectedObject is { } item)
+        {
+            var shape = item;
+            if (_tools.InspectorDirty)
+            {
+                string? key = string.IsNullOrWhiteSpace(_tools.MorphKey) ? null : _tools.MorphKey.Trim();
+                if (key is not null && !SlideMorphKeys.IsValid(key))
+                {
+                    Report?.Invoke("变形匹配名最多 180 个字符，请使用不含前缀感叹号的名称。");
+                    return false;
+                }
+                if (!InspectorNumber(_tools.Left, out double x) || !InspectorNumber(_tools.Top, out double y)
+                    || !InspectorNumber(_tools.Width, out double w) || !InspectorNumber(_tools.Height, out double h)
+                    || !InspectorNumber(_tools.FontSize, out double size) || !InspectorNumber(_tools.Rotation, out double rotation)
+                    || w is < 1 or > 14_400 || h is < 1 or > 14_400 || size is < 1 or > 400)
+                {
+                    Report?.Invoke("请输入有效的坐标、尺寸、字号和旋转角度。");
+                    return false;
+                }
+                shape = item with { Bounds = new(x, y, w, h), PointSize = size, Rotation = rotation % 360, MorphKey = key };
+            }
+            if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media)
+                shape = shape with { AlternateText = _tools.Text };
+            else if (shape.Table is not null && _tools.Table.Dirty)
+            {
+                try { shape = _tools.Table.Apply(shape, item.Bounds); }
+                catch (InvalidDataException error)
+                {
+                    Report?.Invoke(error.Message);
+                    return false;
+                }
+            }
+            else if (item.Kind != SlideObjectKind.Table && shape.RichText is null)
+                shape = shape with { Text = _tools.Text };
+            if (_tools.Actions.Dirty)
+            {
+                if (!_tools.Actions.TryBuild(out var action))
+                {
+                    Report?.Invoke("请选择目标幻灯片或填写有效的放映链接地址和提示文字。");
+                    return false;
+                }
+                shape = shape with { ClickAction = action };
+            }
+            updated = updated with { Objects = updated.Objects.Replace(item, shape) };
+        }
+        if (updated != slide && !ChangeSlide(updated))
+            return false;
+        _tools.InspectorDirty = false;
+        _tools.Table.Dirty = false;
+        _tools.Actions.Dirty = false;
+        _tools.Transitions.Dirty = false;
+        return true;
+    }
+
+    private static bool InspectorNumber(string value, out double number) =>
+        double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out number) && double.IsFinite(number);
+
+    private void Fill(string value)
+    {
+        CommitPendingInput();
+        if (SelectedObject is { } item)
+        {
+            if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media)
+                return;
+            if (value == "Bold")
+                ChangeShape(item with { Bold = !item.Bold });
+            else
+                ChangeShape(item.Kind == SlideObjectKind.Text ? item with { Color = value } : item with { Fill = value == "None" ? null : value });
+        }
+        else if (CurrentSlide is { } slide && value is not ("Bold" or "None"))
+            ChangeSlide(slide with { Background = value });
+    }
+
+    private void Search()
+    {
+        if (_document is not { } deck || _tools.Query.Length == 0)
+            return;
+        var found = Enumerable.Range(0, deck.Slides.Length).Where(i =>
+            deck.Slides[i].Notes.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase) ||
+            deck.Slides[i].Objects.Any(shape => (shape.RichText?.AccessibleText ?? shape.Text).Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
+                || shape.AlternateText.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
+                || shape.Chart?.Title.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase) == true
+                || shape.Table?.Rows.Any(row => row.Cells.Any(cell => cell.Text.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase))) == true)).ToList();
+        if (found.Count > 0)
+            Select(found.FirstOrDefault(i => i > _index, found[0]));
+        _tools.SearchStatus = found.Count > 0 ? $"{found.Count} 张幻灯片" : "没有匹配项";
+    }
+
+    private void Present(bool split, bool rehearse = false)
+    {
+        if (_show is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        if (!TryCommitInput() || _document is not { } deck || Session is not { } session ||
+            Window.GetWindow(this) is not { } owner || rehearse && session.IsReadOnly)
+            return;
+        if (!deck.Slides.Any(slide => !slide.Hidden))
+        {
+            Report?.Invoke("演示文稿没有可放映的幻灯片。");
+            return;
+        }
+        try
+        {
+            _tools.Media.Close();
+            var baseline = session.Snapshot;
+            var show = new SlideShowSession(owner, deck, _index, split, Report, rehearse ? ApplyRehearsal : null);
+            _show = show;
+            show.Closed += ShowClosed;
+            show.Show();
+
+            string? ApplyRehearsal(ImmutableArray<SlideRehearsalUpdate> updates)
+            {
+                if (!ReferenceEquals(Session, session)) return "编辑器已切换文档，排练结果尚未应用。";
+                try
+                {
+                    session.Execute(EditCommand.Create(baseline, new SetSlideRehearsal(updates), "Rehearsal"));
+                    return null;
+                }
+                catch (EditConflictException) { return "文稿在排练时有新修改，请关闭排练后从最新版本重录。"; }
+                catch (InvalidDataException error) { return error.Message; }
+            }
+        }
+        catch (Exception error)
+        {
+            _show?.Dispose();
+            Report?.Invoke(error.Message);
+        }
+    }
+
+    private void ShowClosed(object? sender, EventArgs args)
+    {
+        if (sender is SlideShowSession show) show.Closed -= ShowClosed;
+        _show = null;
+    }
+
+    public override void Dispose()
+    {
+        _show?.Dispose();
+        _tools.Review.Close();
+        _tools.Comments.Close(resetDraft: true);
+        _tools.Animations.Close();
+        _tools.Equations.Close();
+        _reviewPane?.SetTemplateState(null);
+        _commentsPane?.SetTemplateState(null);
+        _animationPane?.SetTemplateState(null);
+        _accessibilityPane?.SetTemplateState(null);
+        _equationPane?.SetTemplateState(null);
+        _images.Dispose();
+        base.Dispose();
+    }
+
+    private sealed class PresentationTools : Bindable
+    {
+        private readonly PowerPointEditor _owner;
+        private bool _searchVisible;
+        private string _query = "", _searchStatus = "", _slideLabel = "", _hidden = "隐藏", _inspector = "幻灯片";
+        private string _text = "", _left = "", _top = "", _width = "", _height = "", _font = "", _rotation = "", _notes = "", _morphKey = "";
+
+        internal PresentationTools(PowerPointEditor owner)
+        {
+            _owner = owner;
+            Transitions = new(owner);
+            Table = new SlideTableTools(owner);
+            Review = new SlideReviewTools(owner);
+            Comments = new SlideCommentTools(owner);
+            Animations = new AnimationTools(owner);
+            Charts = new ChartTools(owner);
+            ReadingOrder = new ReadingOrderTools(owner);
+            NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
+            DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
+            DeleteCommand = new(owner.RemoveSlide, () => owner.CanEdit && owner._document?.Slides.Length > 1);
+            EarlierCommand = new(() => owner.Reorder(-1), () => owner.CanEdit && owner._index > 0);
+            LaterCommand = new(() => owner.Reorder(1), () => owner.CanEdit && owner._document is { } deck && owner._index < deck.Slides.Length - 1);
+            HiddenCommand = new(owner.ToggleHidden, () => owner.CanEdit);
+            ObjectCommand = new(value => { if (value is string kind) owner.Insert(kind); }, _ => owner.CanEdit);
+            ImageCommand = new(() => _ = owner.InsertImageAsync(), () => owner.CanEdit);
+            ModelCommand = new(() => _ = owner.InsertModelAsync(), () => owner.CanEdit);
+            EmbedMediaCommand = new(() => _ = owner.ChooseMediaAsync(link: false, replace: false), () => owner.CanEdit);
+            LinkMediaCommand = new(() => _ = owner.ChooseMediaAsync(link: true, replace: false), () => owner.CanEdit);
+            Media = new(owner);
+            ToggleMediaCommand = new(owner.ToggleMediaPane, () => owner._mediaPane is not null && owner.SelectedObject?.Media is not null);
+            RichText = new(owner);
+            ToggleRichTextCommand = new(owner.ToggleRichTextPane, () => owner._richTextPane is not null && PowerPointSdk.CanEditRichText(owner.SelectedObject));
+            Equations = new(owner);
+            InsertEquationCommand = new(() => owner.ShowEquationPane(edit: false), () => owner._equationPane is not null && owner.CanEdit && owner.CurrentSlide is not null);
+            EditEquationCommand = new(() => owner.ShowEquationPane(edit: true), () => owner._equationPane is not null && owner.SelectedObject?.RichText?.EquationCount > 0);
+            Layout = new(owner);
+            ToggleLayoutCommand = new(owner.ToggleLayoutPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
+            ResetCropCommand = new(owner.ResetCrop, () => owner.CanEdit && owner.SelectedObject?.Crop is not null);
+            FillCommand = new(value => { if (value is string color) owner.Fill(color); }, _ => owner.CanEdit);
+            ApplyCommand = new(() => owner.ApplyInspector(), () => owner.CanEdit);
+            ToggleTransitionCommand = new(() =>
+            {
+                if (!owner.TryCommitInput()) return;
+                if (Review.IsOpen) Review.Close();
+                if (Comments.IsOpen) Comments.Close();
+                if (Animations.IsOpen) Animations.Close();
+                if (Charts.IsOpen) Charts.Close();
+                ReadingOrder.Close();
+                Media.Close();
+                RichText.Close();
+                Layout.Close();
+                Transitions.Toggle();
+                NotifyInspectorMode();
+            });
+            ToggleReviewCommand = new(() =>
+            {
+                if (Review.IsOpen) Review.Close();
+                else if (owner.TryCommitInput())
+                {
+                    if (Transitions.IsOpen) Transitions.Toggle();
+                    if (Comments.IsOpen) Comments.Close();
+                    if (Animations.IsOpen) Animations.Close();
+                    if (Charts.IsOpen) Charts.Close();
+                    ReadingOrder.Close();
+                    Media.Close();
+                    RichText.Close();
+                    Layout.Close();
+                    Review.Open();
+                }
+                NotifyInspectorMode();
+            }, () => owner.Session is not null);
+            ToggleCommentsCommand = new(() =>
+            {
+                if (Comments.IsOpen) Comments.Close();
+                else if (owner.TryCommitInput())
+                {
+                    if (Transitions.IsOpen) Transitions.Toggle();
+                    if (Review.IsOpen) Review.Close();
+                    if (Animations.IsOpen) Animations.Close();
+                    if (Charts.IsOpen) Charts.Close();
+                    ReadingOrder.Close();
+                    Media.Close();
+                    RichText.Close();
+                    Layout.Close();
+                    Comments.Open();
+                }
+                NotifyInspectorMode();
+            }, () => owner.Session is not null);
+            ToggleAnimationsCommand = new(() =>
+            {
+                if (Animations.IsOpen) Animations.Close();
+                else if (owner.TryCommitInput())
+                {
+                    if (Transitions.IsOpen) Transitions.Toggle();
+                    if (Review.IsOpen) Review.Close();
+                    if (Comments.IsOpen) Comments.Close();
+                    if (Charts.IsOpen) Charts.Close();
+                    ReadingOrder.Close();
+                    Media.Close();
+                    RichText.Close();
+                    Layout.Close();
+                    Animations.Open();
+                }
+                NotifyInspectorMode();
+            }, () => owner.Session is not null);
+            ToggleChartsCommand = new(owner.ToggleChartPane, () => owner.SelectedObject?.Chart is not null);
+            ToggleReadingOrderCommand = new(owner.ToggleReadingOrder, () => owner._accessibilityPane is not null && owner.CurrentSlide is not null);
+            DeleteObjectCommand = new(() => owner.DeleteObject(null, EventArgs.Empty), () => owner.CanEdit && owner.SelectedObject is not null);
+            PlayCommand = new(() => owner.Present(split: false));
+            PresenterCommand = new(() => owner.Present(split: true));
+            RehearseCommand = new(() => owner.Present(split: true, rehearse: true), () => owner.CanEdit);
+            FindCommand = new(owner.Search);
+            DismissSearchCommand = new(() => { SearchVisible = false; owner.Activate(); });
+        }
+
+        public ObservableCollection<SlideThumbnail> Slides { get; } = [];
+        public SlideTableTools Table { get; }
+        public SlideActionTools Actions { get; } = new();
+        public SlideTransitionTools Transitions { get; }
+        public SlideReviewTools Review { get; }
+        public SlideCommentTools Comments { get; }
+        public AnimationTools Animations { get; }
+        public ChartTools Charts { get; }
+        public ReadingOrderTools ReadingOrder { get; }
+        public MediaTools Media { get; }
+        public RichTextTools RichText { get; }
+        public EquationTools Equations { get; }
+        public LayoutTools Layout { get; }
+        public WorksCommand NewCommand { get; }
+        public WorksCommand DuplicateCommand { get; }
+        public WorksCommand DeleteCommand { get; }
+        public WorksCommand EarlierCommand { get; }
+        public WorksCommand LaterCommand { get; }
+        public WorksCommand HiddenCommand { get; }
+        public WorksCommand ObjectCommand { get; }
+        public WorksCommand ImageCommand { get; }
+        public WorksCommand ModelCommand { get; }
+        public WorksCommand EmbedMediaCommand { get; }
+        public WorksCommand LinkMediaCommand { get; }
+        public WorksCommand ToggleMediaCommand { get; }
+        public WorksCommand ToggleRichTextCommand { get; }
+        public WorksCommand InsertEquationCommand { get; }
+        public WorksCommand EditEquationCommand { get; }
+        public WorksCommand ToggleLayoutCommand { get; }
+        public WorksCommand ResetCropCommand { get; }
+        public WorksCommand FillCommand { get; }
+        public WorksCommand ApplyCommand { get; }
+        public WorksCommand ToggleTransitionCommand { get; }
+        public WorksCommand ToggleReviewCommand { get; }
+        public WorksCommand ToggleCommentsCommand { get; }
+        public WorksCommand ToggleAnimationsCommand { get; }
+        public WorksCommand ToggleChartsCommand { get; }
+        public WorksCommand ToggleReadingOrderCommand { get; }
+        public WorksCommand DeleteObjectCommand { get; }
+        public WorksCommand PlayCommand { get; }
+        public WorksCommand PresenterCommand { get; }
+        public WorksCommand RehearseCommand { get; }
+        public WorksCommand FindCommand { get; }
+        public WorksCommand DismissSearchCommand { get; }
+        public bool IsReadOnly => !_owner.CanEdit;
+        public bool IsEditable => _owner.CanEdit;
+        public bool InspectorDirty { get; set; }
+        private bool OtherInspectorOpen => Review.IsOpen || Comments.IsOpen || Animations.IsOpen || Charts.IsOpen || ReadingOrder.IsOpen || Media.IsOpen || RichText.IsOpen || Layout.IsOpen;
+        public Visibility EditorInspectorVisibility => UiState.Visible(!OtherInspectorOpen && !Equations.IsOpen);
+        public double InspectorWidth => RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 : ReadingOrder.IsOpen || Media.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
+        public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
+        public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
+        public Visibility SelectedRichTextVisibility => UiState.Visible(PowerPointSdk.CanEditRichText(_owner.SelectedObject));
+        public Visibility SelectedEquationVisibility => UiState.Visible(_owner.SelectedObject?.RichText?.EquationCount > 0);
+        public Visibility SelectedVisualVisibility => UiState.Visible(_owner.SelectedObject?.Visual is not null);
+        public string SelectedVisualTitle => _owner.SelectedObject?.Visual?.Kind == SlideVisualKind.Model3D ? "三维模型" : "SVG 矢量图";
+        public string SelectedVisualStatus => _owner._document is { } deck && _owner.SelectedObject is { Visual: not null } item
+            ? PowerPointSdk.VisualDisplay(deck, item) switch
+            {
+                SlideVisualDisplay.Vector => "当前以矢量路径绘制。PPTX 同时保留 SVG 和兼容预览。",
+                SlideVisualDisplay.Poster => item.Visual.Kind == SlideVisualKind.Model3D ? "显示静态预览，保留嵌入的 GLB 和原生视图。" : "显示兼容预览，PPTX 保留 SVG 原件。",
+                _ => "已保留原始资源。此图形缺少可用的预览。"
+            } : "";
+        public Visibility ObjectVisibility => UiState.Visible(_owner.SelectedObject is not null);
+        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject?.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media));
+        public Visibility TypeVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) });
+        public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null });
+        public Visibility CropVisibility => UiState.Visible(_owner.SelectedObject?.Crop is not null);
+        public string ObjectTextLabel => _owner.SelectedObject?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? "替代文字" : "对象文字";
+        public string InspectorTitle { get => _inspector; set => Set(ref _inspector, value); }
+        public string SlideLabel { get => _slideLabel; set => Set(ref _slideLabel, value); }
+        public string HiddenLabel { get => _hidden; set => Set(ref _hidden, value); }
+        public string Text { get => _text; set => Edit(ref _text, value); }
+        public string MorphKey { get => _morphKey; set => Edit(ref _morphKey, value); }
+        public string Left { get => _left; set => Edit(ref _left, value); }
+        public string Top { get => _top; set => Edit(ref _top, value); }
+        public string Width { get => _width; set => Edit(ref _width, value); }
+        public string Height { get => _height; set => Edit(ref _height, value); }
+        public string FontSize { get => _font; set => Edit(ref _font, value); }
+        public string Rotation { get => _rotation; set => Edit(ref _rotation, value); }
+        public string Notes { get => _notes; set => Edit(ref _notes, value); }
+        public string Query { get => _query; set { if (Set(ref _query, value)) SearchStatus = ""; } }
+        public string SearchStatus { get => _searchStatus; set => Set(ref _searchStatus, value); }
+        public bool SearchVisible { set { if (Set(ref _searchVisible, value)) Notify(nameof(SearchVisibility)); } }
+        public Visibility SearchVisibility => UiState.Visible(_searchVisible);
+
+        private void Edit(ref string field, string value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
+        {
+            if (Set(ref field, value, name) && !_owner._updatingInspector)
+                InspectorDirty = true;
+        }
+
+        internal void NotifyInspector()
+        {
+            Notify(nameof(ObjectVisibility)); Notify(nameof(FillVisibility)); Notify(nameof(TypeVisibility));
+            Notify(nameof(CropVisibility)); Notify(nameof(ObjectTextLabel));
+            Notify(nameof(ObjectTextVisibility));
+            Notify(nameof(SelectedChartVisibility));
+            Notify(nameof(SelectedMediaVisibility));
+            Notify(nameof(SelectedRichTextVisibility));
+            Notify(nameof(SelectedEquationVisibility));
+            Notify(nameof(SelectedVisualVisibility)); Notify(nameof(SelectedVisualTitle)); Notify(nameof(SelectedVisualStatus));
+        }
+        internal void NotifyInspectorMode()
+        {
+            if (Equations.IsOpen && (OtherInspectorOpen || Transitions.IsOpen))
+            {
+                Equations.Close();
+                return;
+            }
+            Notify(nameof(EditorInspectorVisibility));
+            Notify(nameof(InspectorWidth));
+        }
+
+        internal void Requery()
+        {
+            Notify(nameof(IsReadOnly));
+            Notify(nameof(IsEditable));
+            Table.Requery();
+            ToggleReviewCommand.Requery();
+            ToggleCommentsCommand.Requery();
+            ToggleAnimationsCommand.Requery();
+            RehearseCommand.Requery();
+            ToggleChartsCommand.Requery();
+            ToggleReadingOrderCommand.Requery();
+            foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
+                ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
+                ToggleLayoutCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })
+                command.Requery();
+        }
+
+        internal void SetSlides(PresentationDocument model, int selected)
+        {
+            if (!Slides.Select(item => item.Slide.Id).SequenceEqual(model.Slides.Select(slide => slide.Id)))
+            {
+                Slides.Clear();
+                for (int i = 0; i < model.Slides.Length; i++)
+                {
+                    var slide = model.Slides[i];
+                    Slides.Add(new SlideThumbnail(slide, i + 1, model.Width, model.Height, _owner._images, model.VisualAssets, () => _owner.Select(slide.Id)));
+                }
+            }
+            else
+                for (int i = 0; i < Slides.Count; i++)
+                {
+                    Slides[i].VisualAssets = model.VisualAssets;
+                    Slides[i].Slide = model.Slides[i];
+                }
+            Highlight(selected);
+        }
+
+        internal void Highlight(int selected)
+        {
+            for (int i = 0; i < Slides.Count; i++) Slides[i].IsCurrent = selected == i;
+        }
+    }
+
+    private sealed class SlideThumbnail(Slide slide, int number, double width, double height, RasterImageStore images,
+        IReadOnlyDictionary<Guid, SlideVisualAsset> assets, Action select) : Bindable
+    {
+        private bool _current;
+        private Slide _slide = slide;
+        public Slide Slide
+        {
+            get => _slide;
+            set { if (Set(ref _slide, value)) Notify(nameof(Label)); }
+        }
+        public string Number => number.ToString("00", CultureInfo.InvariantCulture);
+        public string Label => Slide.Label + (Slide.Hidden ? " · 隐藏" : "");
+        public double Width { get; } = width;
+        public double Height { get; } = height;
+        public RasterImageStore Images { get; } = images;
+        private IReadOnlyDictionary<Guid, SlideVisualAsset> _visualAssets = assets;
+        public IReadOnlyDictionary<Guid, SlideVisualAsset> VisualAssets { get => _visualAssets; set => Set(ref _visualAssets, value); }
+        public bool IsCurrent { get => _current; set => Set(ref _current, value); }
+        public WorksCommand SelectCommand { get; } = new(select);
+    }
+}

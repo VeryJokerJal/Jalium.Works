@@ -1,0 +1,983 @@
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Automation.Peers;
+using Jalium.UI.Controls;
+using Jalium.UI.Controls.Primitives;
+using Jalium.UI.Input;
+using Jalium.UI.Media;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Sdk.UI;
+
+internal readonly record struct SheetViewState(CellAddress Anchor, CellAddress Edge, int Row, int Column);
+internal sealed record GridCellEdit(CellAddress Address, string Text);
+
+public class CellGrid : Control
+{
+    private CellSurface? _surface;
+    private ScrollBar? _vertical;
+    private ScrollBar? _horizontal;
+    private TextBox? _input;
+    private bool _syncing;
+    private bool _editing;
+    private bool _dragging;
+    private double _zoom = 1;
+    private int _firstRow, _firstColumn;
+    private CellAddress _anchor, _edge;
+    private CellRange _selection;
+    private bool _readOnly;
+    private bool _showFormulas;
+    private Worksheet? _sheet;
+    private WorkbookCalculation? _calculation;
+    private WorksheetRowVisibility _rows = WorksheetRowVisibility.All;
+    private WorksheetColumnVisibility _columns = WorksheetColumnVisibility.All;
+    private WorksheetGridLayout? _layout;
+    private int _visibleRowCount = CellAddress.RowCount;
+    private int _visibleColumnCount = CellAddress.ColumnCount;
+    private CellGridAutomationPeer? _automation;
+
+    static CellGrid() => DefaultStyleKeyProperty.OverrideMetadata(typeof(CellGrid), new FrameworkPropertyMetadata(typeof(CellGrid)));
+
+    internal event EventHandler? Selected;
+    internal event EventHandler<GridCellEdit>? CellEdited;
+    internal event EventHandler? CopyRequested;
+    internal event EventHandler? CutRequested;
+    internal event EventHandler? PasteRequested;
+    internal event EventHandler? ClearRequested;
+    internal event EventHandler? ViewportChanged;
+    internal bool CanEditCell(CellAddress address) => !_readOnly && _sheet is { } sheet &&
+        WorksheetProtectionPolicy.CanWriteCell(sheet, MergeAnchor(address)) &&
+        sheet.PivotAt(address) is null &&
+        sheet.ArrayFormulaAt(address) is null &&
+        _calculation?.IsSpillDestination(sheet.Id, address) != true;
+    public CellAddress Anchor => _anchor;
+    public CellRange Selection => _selection;
+    internal Worksheet? Sheet => _sheet;
+    internal WorkbookCalculation? Calculation => _calculation;
+    internal Func<string, string>? FormulaPresenter { get; set; }
+    internal Func<Point, bool>? DrawingPicker { get; set; }
+
+    internal void RefreshFormulaPresentation()
+    {
+        _surface?.InvalidateVisual();
+        _automation?.InvalidatePeer();
+    }
+
+    internal bool ShowFormulas
+    {
+        get => _showFormulas;
+        set
+        {
+            if (_showFormulas == value) return;
+            _showFormulas = value;
+            RefreshFormulaPresentation();
+        }
+    }
+
+    internal int FrozenRows => Math.Min(_rows.CountBefore(Math.Min(_sheet?.FrozenPane.Rows ?? 0, RowLimit)),
+        Math.Max(0, RowsThatFit(0, DataHeight, includePartial: false) - 1));
+    internal int FrozenColumns => Math.Min(_columns.CountBefore(Math.Min(_sheet?.FrozenPane.Columns ?? 0, ColumnLimit)),
+        Math.Max(0, VisibleColumns - 1));
+    internal double ColumnWidth => WorksheetGridLayout.ColumnWidth * _zoom;
+    internal double HeaderHeight => 28 * _zoom;
+    internal double RowHeaderWidth => 53 * _zoom;
+    internal int RowLimit { get; private set; } = CellAddress.RowCount;
+    internal int ColumnLimit { get; private set; } = CellAddress.ColumnCount;
+    internal int RealizedRows => _visibleRowCount == 0 ? 0 : VisibleRows;
+    internal int RealizedColumns => VisibleColumns;
+    internal int RemainingRows => _visibleRowCount - _firstRow + FrozenRows;
+    internal int RemainingColumns => _visibleColumnCount - _firstColumn + FrozenColumns;
+    internal WorksheetGridLayout? SheetLayout => _layout;
+    internal Rect ContentViewport => _surface is { } surface
+        ? new Rect(RowHeaderWidth, HeaderHeight, Math.Max(0, surface.ActualWidth - RowHeaderWidth),
+            Math.Max(0, surface.ActualHeight - HeaderHeight)) : Rect.Empty;
+
+    internal Rect ProjectSheetBounds(LogicalBounds bounds)
+    {
+        double left = bounds.X * _zoom, top = bounds.Y * _zoom;
+        if (left >= FrozenColumns * ColumnWidth) left -= (_firstColumn - FrozenColumns) * ColumnWidth;
+        if (top >= RowPosition(FrozenRows)) top -= RowPosition(_firstRow) - RowPosition(FrozenRows);
+        return bounds.Width > 0 && bounds.Height > 0
+            ? new Rect(RowHeaderWidth + left, HeaderHeight + top, bounds.Width * _zoom, bounds.Height * _zoom) : Rect.Empty;
+    }
+    internal double Zoom
+    {
+        get => _zoom;
+        set
+        {
+            if (_zoom == value) return;
+            CommitEditor();
+            _zoom = value;
+            EnsureVisible(_edge);
+            RefreshViewport();
+        }
+    }
+
+    public override void OnApplyTemplate()
+    {
+        if (_surface is not null)
+        {
+            _surface.SizeChanged -= SurfaceSizeChanged;
+            _surface.Owner = null;
+        }
+        if (_vertical is not null) _vertical.ValueChanged -= VerticalChanged;
+        if (_horizontal is not null) _horizontal.ValueChanged -= HorizontalChanged;
+        if (_input is not null)
+        {
+            _input.PreviewKeyDown -= EditKey;
+            _input.LostFocus -= EditFocusLost;
+        }
+        base.OnApplyTemplate();
+        _surface = GetTemplateChild("PART_GridSurface") as CellSurface;
+        _vertical = GetTemplateChild("PART_Vertical") as ScrollBar;
+        _horizontal = GetTemplateChild("PART_Horizontal") as ScrollBar;
+        _input = GetTemplateChild("PART_InlineEditor") as TextBox;
+        _editing = false;
+        if (_surface is not null)
+        {
+            _surface.SizeChanged += SurfaceSizeChanged;
+            _surface.Owner = this;
+        }
+        if (_vertical is not null) _vertical.ValueChanged += VerticalChanged;
+        if (_horizontal is not null) _horizontal.ValueChanged += HorizontalChanged;
+        if (_input is not null)
+        {
+            _input.PreviewKeyDown += EditKey;
+            _input.LostFocus += EditFocusLost;
+        }
+        RefreshViewport();
+    }
+
+    private void SurfaceSizeChanged(object sender, SizeChangedEventArgs e)
+    {
+        RefreshViewport();
+        _automation?.InvalidatePeer();
+    }
+    private void VerticalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_syncing) MoveViewport((int)e.NewValue, _firstColumn);
+    }
+    private void HorizontalChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (!_syncing) MoveViewport(_firstRow, (int)e.NewValue);
+    }
+
+    internal void SetSheet(Worksheet? sheet, WorkbookCalculation? calculation, bool readOnly,
+        int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount)
+    {
+        bool changedSheet = _sheet?.Id != sheet?.Id;
+        bool changedPanes = _sheet?.FrozenPane != sheet?.FrozenPane;
+        bool changedMerges = _sheet?.Merges != sheet?.Merges;
+        int firstPhysicalRow = RowForRank(_firstRow);
+        int firstPhysicalColumn = ColumnForRank(_firstColumn);
+        var previousVisibility = _rows;
+        var previousColumns = _columns;
+        _sheet = sheet;
+        _calculation = calculation;
+        _readOnly = readOnly;
+        RowLimit = Math.Clamp(rowLimit, 1, CellAddress.RowCount);
+        ColumnLimit = Math.Clamp(columnLimit, 1, CellAddress.ColumnCount);
+        _rows = sheet is not null && calculation is not null ? calculation.GetRowVisibility(sheet.Id) : WorksheetRowVisibility.All;
+        _columns = sheet is not null && calculation is not null ? calculation.GetColumnVisibility(sheet.Id) : WorksheetColumnVisibility.All;
+        if (sheet is null) _layout = null;
+        else _layout = new WorksheetGridLayout(sheet, _rows, _columns);
+        _visibleRowCount = _rows.CountBefore(RowLimit);
+        _visibleColumnCount = _columns.CountBefore(ColumnLimit);
+        _firstRow = _rows.CountBefore(firstPhysicalRow);
+        _firstColumn = _columns.CountBefore(firstPhysicalColumn);
+        _anchor = MergeAnchor(Clamp(NearestVisibleRow(_anchor.Row), NearestVisibleColumn(_anchor.Column)));
+        _edge = Clamp(NearestVisibleRow(_edge.Row), NearestVisibleColumn(_edge.Column));
+        UpdateRange();
+        if (changedPanes)
+        {
+            var split = sheet?.FrozenPane ?? default;
+            _firstRow = split.Rows > 0 ? FrozenRows : _firstRow;
+            _firstColumn = split.Columns > 0 ? FrozenColumns : _firstColumn;
+        }
+        RefreshViewport();
+        if (changedSheet || changedPanes || changedMerges || !_rows.HiddenRows.SequenceEqual(previousVisibility.HiddenRows) ||
+            !_columns.Hidden.SequenceEqual(previousColumns.Hidden))
+            _automation?.InvalidatePeer();
+    }
+
+    internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn));
+
+    internal void Restore(SheetViewState state)
+    {
+        _firstRow = _rows.CountBefore(state.Row);
+        _firstColumn = _columns.CountBefore(state.Column);
+        Select(state.Anchor, state.Edge, scroll: false);
+        RefreshViewport();
+    }
+
+    public void Select(CellAddress anchor, CellAddress edge, bool scroll)
+    {
+        if (!Contains(anchor) || !Contains(edge))
+            return;
+        bool single = anchor == edge;
+        if (single) anchor = new CellAddress(NearestVisibleRow(anchor.Row), NearestVisibleColumn(anchor.Column));
+        anchor = MergeAnchor(anchor);
+        if (single) edge = anchor;
+        if (_anchor == anchor && _edge == edge)
+        {
+            if (scroll) EnsureVisible(edge);
+            return;
+        }
+        CommitEditor();
+        _anchor = anchor;
+        _edge = edge;
+        UpdateRange();
+        if (scroll)
+            EnsureVisible(edge);
+        _surface?.InvalidateVisual();
+        Selected?.Invoke(this, EventArgs.Empty);
+        _automation?.RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated);
+    }
+
+    internal void CommitEditor() => EndEditor(commit: true);
+
+    protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonDown(e);
+        if (e.Handled || _surface is null || _sheet is null || _visibleRowCount == 0 || _visibleColumnCount == 0 ||
+            _input is { IsKeyboardFocusWithin: true } input && ReferenceEquals(e.OriginalSource, input))
+            return;
+        var point = e.GetPosition(_surface);
+        if (point.X < 0 || point.Y < 0 || point.X >= _surface.ActualWidth || point.Y >= _surface.ActualHeight)
+            return;
+        if (_editing && EditorBounds().Contains(point))
+            return;
+        if (DrawingPicker?.Invoke(point) == true)
+        {
+            CommitEditor();
+            e.Handled = true;
+            return;
+        }
+        CommitEditor();
+        Focus();
+        var address = AddressAt(point);
+        if (point.X < RowHeaderWidth && point.Y < HeaderHeight)
+            Select(default, new CellAddress(RowLimit - 1, ColumnLimit - 1), scroll: false);
+        else if (point.Y < HeaderHeight)
+            Select(new CellAddress(0, address.Column), new CellAddress(RowLimit - 1, address.Column), scroll: false);
+        else if (point.X < RowHeaderWidth)
+            Select(new CellAddress(address.Row, 0), new CellAddress(address.Row, ColumnLimit - 1), scroll: false);
+        else
+        {
+            Select((e.KeyboardModifiers & ModifierKeys.Shift) != 0 ? _anchor : address, address, scroll: false);
+            if (e.ClickCount == 2)
+                BeginEditor();
+            else
+                _dragging = CaptureMouse();
+        }
+        e.Handled = true;
+    }
+
+    protected override void OnMouseMove(MouseEventArgs e)
+    {
+        base.OnMouseMove(e);
+        if (!_dragging || _surface is null || !IsMouseCaptured)
+            return;
+        var point = e.GetPosition(_surface);
+        int rowDelta = point.Y >= _surface.ActualHeight ? 1 : point.Y < 0 ? -1 : 0;
+        int columnDelta = point.X >= _surface.ActualWidth ? 1 : point.X < 0 ? -1 : 0;
+        if (rowDelta != 0 || columnDelta != 0)
+            MoveViewport(_firstRow + rowDelta, _firstColumn + columnDelta);
+        Select(_anchor, AddressAt(point), scroll: false);
+        e.Handled = true;
+    }
+
+    protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
+    {
+        base.OnMouseLeftButtonUp(e);
+        if (!_dragging)
+            return;
+        _dragging = false;
+        if (IsMouseCaptured)
+            ReleaseMouseCapture();
+        e.Handled = true;
+    }
+
+    protected override void OnMouseWheel(MouseWheelEventArgs e)
+    {
+        base.OnMouseWheel(e);
+        if (e.Handled)
+            return;
+        int jump = -Math.Sign(e.Delta) * Math.Max(1, Math.Abs(e.Delta) / 120) * 3;
+        if ((e.KeyboardModifiers & ModifierKeys.Shift) != 0)
+            MoveViewport(_firstRow, _firstColumn + jump);
+        else
+            MoveViewport(_firstRow + jump, _firstColumn);
+        e.Handled = true;
+    }
+
+    protected override void OnKeyDown(KeyEventArgs e)
+    {
+        base.OnKeyDown(e);
+        if (e.Handled || _editing || _sheet is null || _visibleRowCount == 0 || _visibleColumnCount == 0)
+            return;
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+        var active = _edge;
+        if (ctrl)
+        {
+            switch (e.Key)
+            {
+                case Key.C: CopyRequested?.Invoke(this, EventArgs.Empty); break;
+                case Key.V: PasteRequested?.Invoke(this, EventArgs.Empty); break;
+                case Key.X:
+                    if (!_readOnly) CutRequested?.Invoke(this, EventArgs.Empty);
+                    break;
+                case Key.Home: Select(default, default, scroll: true); break;
+                case Key.A: Select(default, new CellAddress(RowLimit - 1, ColumnLimit - 1), scroll: false); break;
+                default: return;
+            }
+            e.Handled = true;
+            return;
+        }
+        var target = e.Key switch
+        {
+            Key.Left => MoveCell(active, 0, -1),
+            Key.Right => MoveCell(active, 0, 1),
+            Key.Up => MoveCell(active, -1, 0),
+            Key.Down => MoveCell(active, 1, 0),
+            Key.PageUp => new CellAddress(RowForRank(_rows.CountBefore(active.Row) - ScrollableRows), active.Column),
+            Key.PageDown => new CellAddress(RowForRank(_rows.CountBefore(active.Row) + ScrollableRows), active.Column),
+            Key.Enter => MoveCell(active, shift ? -1 : 1, 0),
+            Key.Tab => MoveCell(active, 0, shift ? -1 : 1),
+            Key.Home => Clamp(active.Row, 0),
+            _ => (CellAddress?)null
+        };
+        if (target is { } next)
+            Select(shift && e.Key is not (Key.Enter or Key.Tab) ? _anchor : next, next, scroll: true);
+        else if (e.Key is Key.Delete or Key.Back)
+            ClearRequested?.Invoke(this, EventArgs.Empty);
+        else if (e.Key == Key.F2)
+            BeginEditor();
+        else
+            return;
+        e.Handled = true;
+    }
+
+    protected override void OnTextInput(TextCompositionEventArgs e)
+    {
+        base.OnTextInput(e);
+        if (!_editing && !_readOnly && !e.Handled && !string.IsNullOrEmpty(e.Text) && !char.IsControl(e.Text[0]))
+        {
+            BeginEditor(e.Text);
+            e.Handled = true;
+        }
+    }
+
+    private void BeginEditor(string? initial = null)
+    {
+        if (!CanEditCell(_anchor) || _sheet is null || _input is null || _editing || _visibleRowCount == 0 || _visibleColumnCount == 0)
+            return;
+        if (initial is null && !WorksheetProtectionPolicy.CanShowFormula(_sheet, _anchor))
+            return;
+        EnsureVisible(_anchor);
+        _editing = true;
+        var cell = _sheet.Cells.GetValueOrDefault(_anchor);
+        _input.Text = initial ?? (cell is { IsFormula: true } ? PresentFormula(cell.Input) : cell?.Input ?? "");
+        PositionInput();
+        _input.Visibility = Visibility.Visible;
+        _input.Focus();
+        if (initial is null)
+            _input.SelectAll();
+        else
+            _input.CaretIndex = _input.Text.Length;
+    }
+
+    private void EndEditor(bool commit)
+    {
+        if (!_editing || _input is null)
+            return;
+        _editing = false;
+        var text = _input.Text;
+        _input.Visibility = Visibility.Collapsed;
+        if (commit)
+            CellEdited?.Invoke(this, new GridCellEdit(_anchor, text));
+    }
+
+    private void EditFocusLost(object sender, RoutedEventArgs e) => CommitEditor();
+
+    private void EditKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape)
+        {
+            EndEditor(commit: false);
+            Focus();
+        }
+        else if (e.Key is Key.Enter or Key.Tab)
+        {
+            CommitEditor();
+            bool backwards = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            int delta = backwards ? -1 : 1;
+            var next = e.Key == Key.Enter ? MoveCell(_anchor, delta, 0) : MoveCell(_anchor, 0, delta);
+            Select(next, next, scroll: true);
+            Focus();
+        }
+        else
+            return;
+        e.Handled = true;
+    }
+
+    internal string Display(CellAddress address)
+    {
+        if (_sheet is not { } sheet || _calculation is not { } calculation) return "";
+        address = MergeAnchor(address);
+        var cell = sheet.Cells.GetValueOrDefault(address);
+        if (VisibleFormula(address) is { } formula) return formula;
+        var reading = calculation.Inspect(sheet.Id, address);
+        return reading.DisplayValue.Display(cell?.Style, culture: null, calculation.DateSystem) +
+            (reading.ImportedStaleValue.HasValue ? "（原缓存，需重算）" : "");
+    }
+
+    internal string? VisibleFormula(CellAddress address)
+    {
+        if (!_showFormulas || _sheet is not { } sheet || sheet.Cells.GetValueOrDefault(address) is not { IsFormula: true } cell ||
+            !WorksheetProtectionPolicy.CanShowFormula(sheet, address)) return null;
+        var formula = PresentFormula(cell.Input);
+        return sheet.ArrayFormulaAt(address) is null ? formula : "{" + formula + "}";
+    }
+
+    private string PresentFormula(string formula) => FormulaPresenter?.Invoke(formula) ?? formula;
+
+    internal int RowAtSlot(int slot) => RowForRank(AxisAtSlot(slot, FrozenRows, _firstRow));
+    internal int ColumnAtSlot(int slot) => ColumnForRank(AxisAtSlot(slot, FrozenColumns, _firstColumn));
+
+    internal Rect BoundsFor(CellAddress address)
+    {
+        if (!_rows.IsVisible(address.Row) || !_columns.IsVisible(address.Column)) return Rect.Empty;
+        int rank = _rows.CountBefore(address.Row);
+        int slot = AxisSlot(rank, FrozenRows, _firstRow);
+        double height = RowPosition(rank + 1) - RowPosition(rank);
+        return new(RowHeaderWidth + AxisSlot(_columns.CountBefore(address.Column), FrozenColumns, _firstColumn) * ColumnWidth,
+            slot < 0 ? HeaderHeight - height : RowTopAtSlot(slot), ColumnWidth, height);
+    }
+
+    internal double RowTopAtSlot(int slot)
+    {
+        int frozen = FrozenRows;
+        int rank = AxisAtSlot(slot, frozen, _firstRow);
+        return HeaderHeight + (slot < frozen ? RowPosition(rank) : RowPosition(frozen) + RowPosition(rank) - RowPosition(_firstRow));
+    }
+
+    internal double RowHeightAtSlot(int slot)
+    {
+        int rank = AxisAtSlot(slot, FrozenRows, _firstRow);
+        return RowPosition(rank + 1) - RowPosition(rank);
+    }
+
+    internal double RowsHeight(int start, int count) => count == 0 ? 0 :
+        RowTopAtSlot(start + count - 1) + RowHeightAtSlot(start + count - 1) - RowTopAtSlot(start);
+
+    internal double FrozenRowsHeight => RowPosition(FrozenRows);
+    internal int VisibleRowsIncludingPartial => Math.Min(RemainingRows,
+        FrozenRows + RowsThatFit(_firstRow, Math.Max(0, DataHeight - FrozenRowsHeight), includePartial: true));
+
+    internal CellAddress MergeAnchor(CellAddress address) => _sheet?.MergeAt(address)?.Anchor ?? address;
+
+    internal Rect VisibleBounds(CellRange range, int rows, int columns)
+    {
+        var vertical = VisibleSpan(_rows.CountBefore(range.Top), _rows.CountBefore(range.Bottom + 1) - 1, FrozenRows, _firstRow, rows);
+        var horizontal = VisibleSpan(_columns.CountBefore(range.Left), _columns.CountBefore(range.Right + 1) - 1, FrozenColumns, _firstColumn, columns);
+        return vertical.Count == 0 || horizontal.Count == 0 ? Rect.Empty
+            : new Rect(RowHeaderWidth + horizontal.Start * ColumnWidth, RowTopAtSlot(vertical.Start),
+                horizontal.Count * ColumnWidth, RowsHeight(vertical.Start, vertical.Count));
+    }
+
+    private static (int Start, int Count) VisibleSpan(int low, int high, int frozen, int first, int visible)
+    {
+        int frozenLast = Math.Min(high, Math.Min(frozen, visible) - 1);
+        int scrollFirst = Math.Max(low, first);
+        int scrollLast = Math.Min(high, first + visible - frozen - 1);
+        bool hasFrozen = frozenLast >= low;
+        bool hasScrolling = scrollLast >= scrollFirst;
+        if (!hasFrozen && !hasScrolling) return default;
+        int start = hasFrozen ? low : frozen + scrollFirst - first;
+        int last = hasScrolling ? frozen + scrollLast - first : frozenLast;
+        return (start, last - start + 1);
+    }
+
+    private void UpdateRange()
+    {
+        var range = new CellRange(_anchor, _edge);
+        _selection = _sheet?.ExpandMergedSelection(range) ?? range;
+    }
+
+    private CellAddress MoveCell(CellAddress start, int rowOffset, int columnOffset)
+    {
+        var merge = _sheet?.MergeAt(start);
+        var range = merge?.Range ?? new CellRange(start, start);
+        int row = rowOffset < 0 ? RowForRank(_rows.CountBefore(range.Top) - 1)
+            : rowOffset > 0 ? RowForRank(_rows.CountBefore(range.Bottom + 1)) : start.Row;
+        int column = columnOffset < 0 ? ColumnForRank(_columns.CountBefore(range.Left) - 1)
+            : columnOffset > 0 ? ColumnForRank(_columns.CountBefore(range.Right + 1)) : start.Column;
+        return Clamp(row, column);
+    }
+
+    private Rect EditorBounds() => _sheet?.MergeAt(_anchor) is { } merge
+        ? VisibleBounds(merge.Range, VisibleRows, VisibleColumns) : BoundsFor(_anchor);
+
+    private static int AxisAtSlot(int slot, int frozen, int first) => slot < frozen ? slot : first + slot - frozen;
+    private static int AxisSlot(int index, int frozen, int first) => index < frozen ? index : index < first ? -1 : frozen + index - first;
+    private int RowForRank(int rank) => _visibleRowCount == 0 ? 0 : _rows.RowAt(Math.Clamp(rank, 0, _visibleRowCount - 1));
+    private int NearestVisibleRow(int row) => RowForRank(_rows.CountBefore(row));
+    private int ColumnForRank(int rank) => _visibleColumnCount == 0 ? 0 : _columns.ColumnAt(Math.Clamp(rank, 0, _visibleColumnCount - 1));
+    private int NearestVisibleColumn(int column) => ColumnForRank(_columns.CountBefore(column));
+
+    private CellAddress AddressAt(Point point)
+    {
+        double offset = Math.Max(0, point.Y - HeaderHeight);
+        int frozen = FrozenRows;
+        double band = RowPosition(frozen);
+        int rank = Math.Clamp(VisibleRankAt(offset < band ? offset : RowPosition(_firstRow) + offset - band),
+            0, Math.Max(0, _visibleRowCount - 1));
+        int column = Math.Clamp((int)Math.Floor((point.X - RowHeaderWidth) / ColumnWidth), 0, Math.Max(0, VisibleColumns - 1));
+        return Clamp(RowForRank(rank), ColumnAtSlot(column));
+    }
+
+    private bool Contains(CellAddress address) => address.IsValid && address.Row < RowLimit && address.Column < ColumnLimit;
+    private CellAddress Clamp(int row, int column) => new(Math.Clamp(row, 0, RowLimit - 1), Math.Clamp(column, 0, ColumnLimit - 1));
+    private double DataHeight => Math.Max(0, (_surface?.ActualHeight ?? 0) - HeaderHeight);
+    private int VisibleRows => FrozenRows + Math.Max(1, RowsThatFit(_firstRow, Math.Max(0, DataHeight - FrozenRowsHeight), includePartial: false));
+    private int VisibleColumns => _visibleColumnCount == 0 ? 0 :
+        Math.Clamp((int)(((_surface?.ActualWidth ?? 0) - RowHeaderWidth) / ColumnWidth), 1, _visibleColumnCount);
+    private int ScrollableRows => VisibleRows - FrozenRows;
+    private int ScrollableColumns => VisibleColumns - FrozenColumns;
+
+    private double RowPosition(int rank) => (_layout?.VisibleRowPosition(rank) ?? rank * 28) * _zoom;
+    private int VisibleRankAt(double offset) => _layout?.VisibleRowAt(offset / _zoom) ?? (int)(offset / (28 * _zoom));
+
+    private int RowsThatFit(int first, double height, bool includePartial)
+    {
+        if (height <= 0 || first >= _visibleRowCount) return 0;
+        double end = RowPosition(first) + height;
+        int last = VisibleRankAt(end);
+        if (includePartial && RowPosition(last) < end - 1e-7) last++;
+        return Math.Clamp(last - first, 0, _visibleRowCount - first);
+    }
+
+    private void EnsureVisible(CellAddress address)
+    {
+        int target = _rows.CountBefore(address.Row);
+        int row = _firstRow;
+        if (target >= FrozenRows)
+        {
+            if (target < _firstRow) row = target;
+            else if (RowPosition(target + 1) - RowPosition(_firstRow) > DataHeight - FrozenRowsHeight)
+            {
+                var first = RowPosition(target + 1) - (DataHeight - FrozenRowsHeight);
+                row = VisibleRankAt(first);
+                if (RowPosition(row) < first - 1e-7) row++;
+                row = Math.Min(row, target);
+            }
+        }
+        MoveViewport(row,
+            ScrollTo(_columns.CountBefore(address.Column), FrozenColumns, _firstColumn, ScrollableColumns));
+    }
+
+    private static int ScrollTo(int target, int frozen, int first, int count)
+        => target < frozen ? first : target < first ? target : Math.Max(first, target - count + 1);
+
+    private void MoveViewport(int row, int column)
+    {
+        int oldRow = _firstRow, oldColumn = _firstColumn;
+        _firstRow = row;
+        _firstColumn = column;
+        RefreshViewport();
+        if (_firstRow != oldRow || _firstColumn != oldColumn)
+            _automation?.InvalidatePeer();
+    }
+
+    private void RefreshViewport()
+    {
+        double firstAtBottom = Math.Max(0, RowPosition(_visibleRowCount) - (DataHeight - FrozenRowsHeight));
+        int lastStart = VisibleRankAt(firstAtBottom);
+        if (RowPosition(lastStart) < firstAtBottom - 1e-7) lastStart++;
+        int maximumRow = Math.Max(FrozenRows, Math.Min(_visibleRowCount - 1, lastStart));
+        _firstRow = Math.Clamp(_firstRow, FrozenRows, maximumRow);
+        _firstColumn = Math.Clamp(_firstColumn, FrozenColumns, _visibleColumnCount - ScrollableColumns);
+        _syncing = true;
+        try
+        {
+            if (_vertical is not null)
+            {
+                _vertical.Maximum = maximumRow;
+                _vertical.Minimum = FrozenRows;
+                _vertical.ViewportSize = ScrollableRows;
+                _vertical.SmallChange = 1;
+                _vertical.LargeChange = ScrollableRows;
+                _vertical.Value = _firstRow;
+            }
+            if (_horizontal is not null)
+            {
+                _horizontal.Maximum = _visibleColumnCount - ScrollableColumns;
+                _horizontal.Minimum = FrozenColumns;
+                _horizontal.ViewportSize = ScrollableColumns;
+                _horizontal.SmallChange = 1;
+                _horizontal.LargeChange = ScrollableColumns;
+                _horizontal.Value = _firstColumn;
+            }
+        }
+        finally { _syncing = false; }
+        if (_editing)
+        {
+            var rect = EditorBounds();
+            if (rect.IsEmpty || rect.X < RowHeaderWidth || rect.Y < HeaderHeight || rect.X > (_surface?.ActualWidth ?? 0) || rect.Y > (_surface?.ActualHeight ?? 0))
+                CommitEditor();
+            else PositionInput();
+        }
+        _surface?.InvalidateVisual();
+        ViewportChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void PositionInput()
+    {
+        if (_input is null || _surface is null)
+            return;
+        var rect = EditorBounds();
+        if (rect.IsEmpty) return;
+        Canvas.SetLeft(_input, rect.X);
+        Canvas.SetTop(_input, rect.Y);
+        double width = _columns.CountBefore(_anchor.Column) < FrozenColumns ? rect.Width : Math.Max(rect.Width, 150);
+        _input.Width = Math.Max(1, Math.Min(width, _surface.ActualWidth - rect.X));
+        _input.Height = rect.Height;
+    }
+
+    protected override AutomationPeer OnCreateAutomationPeer() => _automation ??= new CellGridAutomationPeer(this);
+
+    internal void UpdateFromAutomation(CellAddress address, string value)
+    {
+        if (!CanEditCell(address) || !Contains(address))
+            throw new InvalidOperationException("当前工作表为只读。");
+        CellEdited?.Invoke(this, new GridCellEdit(MergeAnchor(address), value));
+    }
+
+    internal Rect ScreenCell(CellAddress address, bool rowHeader, bool columnHeader)
+    {
+        if (_surface is null)
+            return Rect.Empty;
+        var cell = !rowHeader && !columnHeader && _sheet?.MergeAt(address) is { } merge
+            ? VisibleBounds(merge.Range, VisibleRows, VisibleColumns) : BoundsFor(address);
+        if (cell.IsEmpty) return Rect.Empty;
+        if (rowHeader) cell = new Rect(0, cell.Y, RowHeaderWidth, cell.Height);
+        if (columnHeader) cell = new Rect(cell.X, 0, cell.Width, HeaderHeight);
+        var clipped = Rect.Intersect(cell, new Rect(rowHeader ? 0 : RowHeaderWidth, columnHeader ? 0 : HeaderHeight,
+            Math.Max(0, _surface.ActualWidth - (rowHeader ? 0 : RowHeaderWidth)), Math.Max(0, _surface.ActualHeight - (columnHeader ? 0 : HeaderHeight))));
+        if (clipped.IsEmpty || clipped.Width == 0 || clipped.Height == 0)
+            return Rect.Empty;
+        var topLeft = _surface.PointToScreen(new Point(clipped.Left, clipped.Top));
+        var bottomRight = _surface.PointToScreen(new Point(clipped.Right, clipped.Bottom));
+        return new Rect(topLeft, bottomRight);
+    }
+}
+
+/// <summary>Viewport drawing primitive mounted by the CellGrid control template.</summary>
+public sealed class CellSurface : FrameworkElement
+{
+    private const int TextCacheCapacity = 4_096;
+    private readonly Dictionary<string, Brush> _colors = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<TextKey, FormattedText> _textLayouts = [];
+    private readonly Queue<TextKey> _textOrder = [];
+    internal CellGrid? Owner { get; set; }
+
+    public static readonly DependencyProperty PaperProperty = BrushProperty(nameof(Paper), "#FFFFFF");
+    public static readonly DependencyProperty HeaderProperty = BrushProperty(nameof(Header), "#F0F4EF");
+    public static readonly DependencyProperty LineProperty = BrushProperty(nameof(Line), "#DFE7DE");
+    public static readonly DependencyProperty HeaderLineProperty = BrushProperty(nameof(HeaderLine), "#DFE7DE");
+    public static readonly DependencyProperty InkProperty = BrushProperty(nameof(Ink), "#172922");
+    public static readonly DependencyProperty MutedProperty = BrushProperty(nameof(Muted), "#50635A");
+    public static readonly DependencyProperty SelectionFillProperty = BrushProperty(nameof(SelectionFill), "#DDEBE0");
+    public static readonly DependencyProperty DocumentSecondaryProperty = BrushProperty(nameof(DocumentSecondary), "#50635A");
+    public static readonly DependencyProperty DocumentSelectionProperty = DependencyProperty.Register(nameof(DocumentSelection), typeof(Brush), typeof(CellSurface),
+        new FrameworkPropertyMetadata(new SolidColorBrush(Color.FromArgb(48, 161, 193, 170)), FrameworkPropertyMetadataOptions.AffectsRender));
+    public static readonly DependencyProperty SelectionLineProperty = BrushProperty(nameof(SelectionLine), "#226349");
+    public static readonly DependencyProperty PaneDividerProperty = BrushProperty(nameof(PaneDivider), "#899C91");
+    public static readonly DependencyProperty StaleCacheIndicatorProperty = BrushProperty(nameof(StaleCacheIndicator), "#A36C27");
+    public Brush Paper { get => (Brush)GetValue(PaperProperty)!; set => SetValue(PaperProperty, value); }
+    public Brush Header { get => (Brush)GetValue(HeaderProperty)!; set => SetValue(HeaderProperty, value); }
+    public Brush Line { get => (Brush)GetValue(LineProperty)!; set => SetValue(LineProperty, value); }
+    public Brush HeaderLine { get => (Brush)GetValue(HeaderLineProperty)!; set => SetValue(HeaderLineProperty, value); }
+    public Brush Ink { get => (Brush)GetValue(InkProperty)!; set => SetValue(InkProperty, value); }
+    public Brush Muted { get => (Brush)GetValue(MutedProperty)!; set => SetValue(MutedProperty, value); }
+    public Brush SelectionFill { get => (Brush)GetValue(SelectionFillProperty)!; set => SetValue(SelectionFillProperty, value); }
+    public Brush DocumentSecondary { get => (Brush)GetValue(DocumentSecondaryProperty)!; set => SetValue(DocumentSecondaryProperty, value); }
+    public Brush DocumentSelection { get => (Brush)GetValue(DocumentSelectionProperty)!; set => SetValue(DocumentSelectionProperty, value); }
+    public Brush SelectionLine { get => (Brush)GetValue(SelectionLineProperty)!; set => SetValue(SelectionLineProperty, value); }
+    public Brush PaneDivider { get => (Brush)GetValue(PaneDividerProperty)!; set => SetValue(PaneDividerProperty, value); }
+    public Brush StaleCacheIndicator { get => (Brush)GetValue(StaleCacheIndicatorProperty)!; set => SetValue(StaleCacheIndicatorProperty, value); }
+
+    private static DependencyProperty BrushProperty(string name, string value) => DependencyProperty.Register(name, typeof(Brush), typeof(CellSurface),
+        new FrameworkPropertyMetadata(UiState.Brush(value), FrameworkPropertyMetadataOptions.AffectsRender));
+
+    protected override void OnRender(DrawingContext context)
+    {
+        if (Owner is not { Sheet: { } sheet, Calculation: { } calc } grid || ActualWidth <= 1 || ActualHeight <= 1)
+            return;
+        var area = new Rect(0, 0, ActualWidth, ActualHeight);
+        context.DrawRectangle(Paper, null, area);
+        context.PushClip(new RectangleGeometry(area));
+        var range = grid.Selection;
+        double gutter = grid.RowHeaderWidth, heading = grid.HeaderHeight;
+        double columnWidth = grid.ColumnWidth, zoom = grid.Zoom;
+        int rows = Math.Max(0, grid.VisibleRowsIncludingPartial);
+        int columns = Math.Max(0, Math.Min(grid.RemainingColumns, (int)Math.Ceiling((ActualWidth - gutter) / columnWidth)));
+        context.DrawRectangle(Header, null, new Rect(0, 0, ActualWidth, heading));
+        context.DrawRectangle(Header, null, new Rect(0, 0, gutter, ActualHeight));
+        var line = new Pen(Line, 1);
+        var headerLine = new Pen(HeaderLine, 1);
+        var ink = new Pen(SelectionLine, 1.6);
+        var acrossValues = new List<(CellAddress Address, CellStyle? Style, Rect Bounds)>();
+        var rowLabels = new int[rows];
+        var columnLabels = new int[columns];
+        var merges = new List<(WorksheetMerge Merge, Rect Bounds)>();
+        foreach (var merge in sheet.Merges)
+        {
+            var bounds = grid.VisibleBounds(merge.Range, rows, columns);
+            if (!bounds.IsEmpty) merges.Add((merge, bounds));
+        }
+
+        for (int col = 0; col < columns; col++)
+        {
+            int column = columnLabels[col] = grid.ColumnAtSlot(col);
+            var label = new Rect(gutter + col * columnWidth, 0, columnWidth, heading);
+            if (column >= range.Left && column <= range.Right)
+                context.DrawRectangle(SelectionFill, null, label);
+            DrawText(context, CellAddress.ColumnLabel(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
+        }
+
+        for (int r = 0; r < rows; r++)
+        {
+            int row = rowLabels[r] = grid.RowAtSlot(r);
+            double rowHeight = grid.RowHeightAtSlot(r);
+            double y = grid.RowTopAtSlot(r);
+            var label = new Rect(0, y, gutter, rowHeight);
+            if (row >= range.Top && row <= range.Bottom)
+                context.DrawRectangle(SelectionFill, null, label);
+            DrawText(context, (row + 1).ToString(CultureInfo.InvariantCulture), label, 11.5 * zoom, Muted, TextAlignment.Center);
+
+            for (int c = 0; c < columns; c++)
+            {
+                var address = new CellAddress(row, columnLabels[c]);
+                if (IsMerged(address)) continue;
+                var rect = new Rect(gutter + c * columnWidth, y, columnWidth, rowHeight);
+                var cell = sheet.Cells.GetValueOrDefault(address);
+                var appearance = calc.GetCellAppearance(sheet.Id, address);
+                var style = appearance.Style;
+                if (style?.Fill is { } fill)
+                    context.DrawRectangle(ColorBrush(fill), null, rect);
+                if (range.Contains(address) && address != grid.Anchor)
+                    context.DrawRectangle(DocumentSelection, null, rect);
+                DrawSparkline(address, rect);
+                if (cell is null && !calc.IsCalculatedDestination(sheet.Id, address)) continue;
+                double inset = DrawConditionalMarks(appearance, rect);
+                if (!appearance.ShowValue) continue;
+                if (style?.HorizontalAlignment == CellHorizontalAlignment.CenterAcross &&
+                    sheet.CenteredAcrossRange(address) is { Count: > 1 } centered)
+                    acrossValues.Add((address, style, InsetLeft(grid.VisibleBounds(centered, rows, columns), inset)));
+                else
+                    DrawValue(address, style, InsetLeft(rect, inset));
+            }
+        }
+        for (int column = 0; column <= columns; column++)
+        {
+            double x = Math.Round(gutter + column * columnWidth) + 0.5;
+            context.DrawLine(headerLine, new Point(x, 0), new Point(x, heading));
+            context.DrawLine(line, new Point(x, heading), new Point(x, ActualHeight));
+        }
+        for (int row = 0; row <= rows; row++)
+        {
+            double position = row == rows ? (row == 0 ? heading : grid.RowTopAtSlot(row - 1) + grid.RowHeightAtSlot(row - 1))
+                : grid.RowTopAtSlot(row);
+            double y = Math.Round(position) + 0.5;
+            context.DrawLine(headerLine, new Point(0, y), new Point(gutter, y));
+            context.DrawLine(line, new Point(gutter, y), new Point(ActualWidth, y));
+        }
+        var clip = new Rect(gutter, heading, Math.Max(0, ActualWidth - gutter), Math.Max(0, ActualHeight - heading));
+        context.PushClip(new RectangleGeometry(clip));
+        foreach (var (merge, rectangle) in merges)
+        {
+            var cell = sheet.Cells.GetValueOrDefault(merge.Anchor);
+            var appearance = calc.GetCellAppearance(sheet.Id, merge.Anchor);
+            var style = appearance.Style;
+            var fill = style?.Fill is { } color ? ColorBrush(color) : Paper;
+            var bounds = new Rect(rectangle.X + .5, rectangle.Y + .5, rectangle.Width, rectangle.Height);
+            context.DrawRectangle(fill, line, bounds);
+            if (range.Intersects(merge.Range) && !merge.Range.Contains(grid.Anchor))
+                context.DrawRectangle(DocumentSelection, null, bounds);
+            var anchor = grid.BoundsFor(merge.Anchor);
+            if (anchor.Left >= gutter && anchor.Top >= heading &&
+                anchor.Left < ActualWidth && anchor.Top < ActualHeight)
+            {
+                DrawSparkline(merge.Anchor, rectangle);
+                if (cell is not null)
+                {
+                    double inset = DrawConditionalMarks(appearance, rectangle);
+                    if (appearance.ShowValue) DrawValue(merge.Anchor, style, InsetLeft(rectangle, inset));
+                }
+            }
+        }
+        foreach (var (address, style, bounds) in acrossValues)
+            DrawValue(address, style, bounds);
+        var arrayRange = sheet.ArrayFormulaAt(grid.Anchor)?.Range ?? calc.SpillAt(sheet.Id, grid.Anchor)?.Range;
+        if (arrayRange is { } spillRange)
+        {
+            var spill = grid.VisibleBounds(spillRange, rows, columns);
+            if (!spill.IsEmpty)
+                context.DrawRectangle(null, new Pen(DocumentSecondary, 1), new Rect(spill.X + .5, spill.Y + .5,
+                    Math.Max(0, spill.Width - 1), Math.Max(0, spill.Height - 1)));
+        }
+        var selectedRows = SelectionSlots(rowLabels, grid.FrozenRows, range.Top, range.Bottom).ToArray();
+        var selectedColumns = SelectionSlots(columnLabels, grid.FrozenColumns, range.Left, range.Right).ToArray();
+        foreach (var (top, rowCount) in selectedRows)
+        foreach (var (left, columnCount) in selectedColumns)
+            context.DrawRectangle(null, ink, new Rect(gutter + left * columnWidth + .5, grid.RowTopAtSlot(top) + .5,
+                columnCount * columnWidth - 1, Math.Max(0, grid.RowsHeight(top, rowCount) - 1)));
+        context.Pop();
+        var divider = new Pen(PaneDivider, 1.5);
+        if (grid.FrozenRows > 0)
+        {
+            double y = heading + grid.FrozenRowsHeight;
+            context.DrawLine(divider, new Point(0, y), new Point(ActualWidth, y));
+        }
+        if (grid.FrozenColumns > 0)
+        {
+            double x = gutter + grid.FrozenColumns * columnWidth;
+            context.DrawLine(divider, new Point(x, 0), new Point(x, ActualHeight));
+        }
+        context.Pop();
+
+        bool IsMerged(CellAddress address)
+        {
+            foreach (var (merge, _) in merges)
+                if (merge.Range.Contains(address)) return true;
+            return false;
+        }
+
+        static Rect InsetLeft(Rect value, double inset) => value.IsEmpty || inset == 0 ? value :
+            new Rect(value.X + inset, value.Y, Math.Max(0, value.Width - inset), value.Height);
+
+        double DrawConditionalMarks(WorksheetCellAppearance appearance, Rect bounds)
+        {
+            double padding = Math.Min(3 * zoom, bounds.Width / 4);
+            double field = bounds.Width - 2 * padding;
+            if (appearance.DataBar is { } bar && field > 0)
+            {
+                double left = bounds.Left + padding, height = bounds.Height * .63;
+                double top = bounds.Top + (bounds.Height - height) / 2;
+                if (bar.End > bar.Start)
+                    context.DrawRectangle(ColorBrush(bar.Color), null,
+                        new Rect(left + field * bar.Start, top, field * (bar.End - bar.Start), height));
+                if (bar.Axis is { } axis)
+                {
+                    double x = left + field * axis;
+                    context.DrawLine(new Pen(DocumentSecondary, .75), new Point(x, top), new Point(x, top + height));
+                }
+            }
+            if (appearance.Icon is not { } icon) return 0;
+            double width = Math.Min(bounds.Width, 22 * zoom);
+            DrawText(context, icon.Glyph, new Rect(bounds.Left, bounds.Top, width, bounds.Height),
+                12 * zoom, ColorBrush(icon.Color), TextAlignment.Center, bold: true);
+            return width - padding;
+        }
+
+        void DrawSparkline(CellAddress address, Rect rect)
+        {
+            if (grid.ShowFormulas || rect.Width < 6 || rect.Height < 6 || calc.CalculateSparkline(sheet.Id, address) is not { NumericCount: > 0 } plot) return;
+            double padding = Math.Min(4 * zoom, Math.Min(rect.Width, rect.Height) / 4);
+            double width = rect.Width - 2 * padding, height = rect.Height - 2 * padding;
+            double left = rect.Left + padding, top = rect.Top + padding;
+            if (plot.AxisY is { } axis)
+                context.DrawLine(new Pen(ColorBrush(plot.Group.Colors.Axis), Math.Max(.6, .65 * zoom)), At(0, axis), At(1, axis));
+            var pen = new Pen(ColorBrush(plot.Group.Colors.Series), Math.Min(padding, Math.Max(.6, plot.Group.LineWeight * zoom)));
+            foreach (var segment in plot.Segments)
+                context.DrawLine(pen, At(segment.X1, segment.Y1), At(segment.X2, segment.Y2));
+            foreach (var bar in plot.Bars)
+                context.DrawRectangle(ColorBrush(bar.Color), null, new Rect(left + bar.X * width, top + bar.Top * height,
+                    bar.Width * width, bar.Height * height));
+            double radius = Math.Min(2 * zoom, padding);
+            foreach (var marker in plot.Markers)
+                context.DrawEllipse(ColorBrush(marker.Color), null, At(marker.X, marker.Y), radius, radius);
+
+            Point At(double x, double y) => new(left + x * width, top + y * height);
+        }
+
+        void DrawValue(CellAddress address, CellStyle? style, Rect rect)
+        {
+            if (grid.VisibleFormula(address) is { } formula)
+            {
+                string source = formula.Length > 200 ? formula[..200] : formula;
+                DrawText(context, source.ReplaceLineEndings(" "), rect, 12.8 * zoom, Ink, TextAlignment.Left,
+                    style?.Bold ?? false, style?.Italic ?? false);
+                return;
+            }
+            var reading = calc.Inspect(sheet.Id, address);
+            var value = reading.DisplayValue;
+            var text = value.Display(style, culture: null, calc.DateSystem).ReplaceLineEndings(" ");
+            if (text.Length > 200) text = text[..200];
+            var foreground = reading.ImportedStaleValue.HasValue ? DocumentSecondary : value.Kind == FormulaValueKind.Error
+                ? ColorBrush("#984A50") : style?.Color is { } color ? ColorBrush(color) : Ink;
+            if (reading.ImportedStaleValue.HasValue)
+                context.DrawRectangle(StaleCacheIndicator, null, new Rect(rect.Left + 3, rect.Top + 3, 3, 3));
+            var alignment = style?.HorizontalAlignment switch
+            {
+                CellHorizontalAlignment.Left => TextAlignment.Left,
+                CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => TextAlignment.Center,
+                CellHorizontalAlignment.Right => TextAlignment.Right, _ => value.Kind == FormulaValueKind.Number ? TextAlignment.Right : TextAlignment.Left
+            };
+            DrawText(context, text, rect, 12.8 * zoom, foreground, alignment, style?.Bold ?? false, style?.Italic ?? false);
+        }
+    }
+
+    private static IEnumerable<(int Start, int Count)> SelectionSlots(int[] addresses, int frozen, int first, int last)
+    {
+        int start = -1;
+        for (int slot = 0; slot <= addresses.Length; slot++)
+        {
+            bool selected = slot < addresses.Length && addresses[slot] >= first && addresses[slot] <= last;
+            if (start >= 0 && (!selected || slot == frozen))
+            {
+                yield return (start, slot - start);
+                start = -1;
+            }
+            if (selected && start < 0) start = slot;
+        }
+    }
+
+    private Brush ColorBrush(string color)
+    {
+        if (_colors.TryGetValue(color, out var brush))
+            return brush;
+        brush = UiState.Brush(color);
+        if (_colors.Count < 512)
+            _colors[color] = brush;
+        return brush;
+    }
+
+    private void DrawText(DrawingContext context, string value, Rect rect, double size, Brush brush, TextAlignment alignment,
+        bool bold = false, bool italic = false)
+    {
+        if (value.Length == 0 || rect.Width <= 12)
+            return;
+        var key = new TextKey(value, rect.Width - 12, size, brush, CultureInfo.CurrentCulture, bold, italic);
+        if (!_textLayouts.TryGetValue(key, out var text))
+        {
+            text = new FormattedText(value, key.Culture, FlowDirection.LeftToRight,
+                new Typeface(new FontFamily("Segoe UI"), italic ? FontStyles.Italic : FontStyles.Normal,
+                    bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal), size, brush, 1)
+            {
+                MaxTextWidth = key.Width, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis
+            };
+            if (_textLayouts.Count == TextCacheCapacity) _textLayouts.Remove(_textOrder.Dequeue());
+            _textLayouts.Add(key, text);
+            _textOrder.Enqueue(key);
+        }
+        double remaining = Math.Max(0, key.Width - text.Width);
+        double offset = alignment == TextAlignment.Center ? remaining / 2 : alignment == TextAlignment.Right ? remaining : 0;
+        context.DrawText(text, new Point(rect.Left + 6 + offset, rect.Top + Math.Max(1, (rect.Height - size * 1.2) / 2)));
+    }
+
+    private readonly record struct TextKey(string Value, double Width, double Size, Brush Brush, CultureInfo Culture, bool Bold, bool Italic);
+}

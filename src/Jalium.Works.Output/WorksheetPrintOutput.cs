@@ -1,0 +1,262 @@
+using System.Globalization;
+using Jalium.Works.Engine;
+using SkiaSharp;
+
+namespace Jalium.Works.Output;
+
+public static partial class DocumentOutput
+{
+    private sealed partial class PageRenderer
+    {
+        private const float PrintRowHeight = 19.25f, PrintCellWidth = 91.5f, PrintRowHeadingWidth = 34;
+
+        private void RenderConfiguredWorksheet(PageTarget target, Worksheet sheet, WorkbookCalculation calculator,
+            WorksheetRowVisibility visibility, WorksheetPrintSettings settings)
+        {
+            var area = settings.PrintArea ?? PrintableExtent(sheet, visibility, calculator);
+            var (pageWidth, pageHeight) = settings.PaperPoints();
+            var margins = settings.Margins;
+            double usableWidth = pageWidth - (margins.Left + margins.Right) * 72;
+            double usableHeight = pageHeight - (margins.Top + margins.Bottom) * 72;
+            float headingWidth = settings.PrintHeadings ? PrintRowHeadingWidth : 0;
+            float headingHeight = settings.PrintHeadings ? PrintRowHeight : 0;
+            var rows = new PrintAxis(visibility.CountBefore(area.Top), visibility.CountBefore(area.Bottom + 1),
+                settings.RepeatRows is { } rowTitles ? visibility.CountBefore(rowTitles.First) : 0,
+                settings.RepeatRows is { } lastRowTitle ? visibility.CountBefore(lastRowTitle.Last + 1) : 0);
+            var columns = new PrintAxis(area.Left, area.Right + 1, settings.RepeatColumns?.First ?? 0,
+                (settings.RepeatColumns?.Last ?? -1) + 1);
+            double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
+            if (settings.FitToPages && settings.FitWidth > 0)
+                scale = Math.Min(scale, usableWidth / columns.FitSpan(settings.FitWidth, PrintCellWidth, headingWidth));
+            if (settings.FitToPages && settings.FitHeight > 0)
+                scale = Math.Min(scale, usableHeight / rows.FitSpan(settings.FitHeight, PrintRowHeight, headingHeight));
+            if (scale < .1 - 1e-9)
+                throw new InvalidDataException($"工作表「{sheet.Name}」需要低于 10% 的缩放。请增加目标页数或缩小打印区域。");
+
+            int columnCapacity = columns.Capacity(usableWidth, scale, PrintCellWidth, headingWidth);
+            int rowCapacity = rows.Capacity(usableHeight, scale, PrintRowHeight, headingHeight);
+            if (columnCapacity < 0 || rowCapacity < 0)
+                throw new InvalidDataException($"工作表「{sheet.Name}」的页边距、缩放或重复标题占满了打印区域。");
+            int horizontal = columns.Pages(columnCapacity), vertical = rows.Pages(rowCapacity);
+            long pageTotal = (long)horizontal * vertical;
+            if (_pageCount + pageTotal > PageLimit)
+                throw new InvalidDataException("当前一次输出最多支持 1,000 页。请缩小打印区域或缩放工作表。");
+
+            for (int page = 0; page < pageTotal; page++)
+            {
+                var canvas = Begin(target, pageWidth, pageHeight, SKColors.White);
+                if (canvas is null) continue;
+                bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
+                int rowPage = down ? page % vertical : page / horizontal;
+                int columnPage = down ? page / vertical : page % horizontal;
+                int[] pageRows = rows.Indices(rowPage, rowCapacity);
+                for (int index = 0; index < pageRows.Length; index++) pageRows[index] = visibility.RowAt(pageRows[index]);
+                int[] pageColumns = columns.Indices(columnPage, columnCapacity);
+                double gridWidth = (headingWidth + pageColumns.Length * PrintCellWidth) * scale;
+                double gridHeight = (headingHeight + pageRows.Length * PrintRowHeight) * scale;
+                double left = margins.Left * 72 + (settings.CenterHorizontally ? (usableWidth - gridWidth) / 2 : 0);
+                double top = margins.Top * 72 + (settings.CenterVertically ? (usableHeight - gridHeight) / 2 : 0);
+                canvas.Save();
+                canvas.Translate((float)left, (float)top);
+                canvas.Scale((float)scale);
+                DrawWorksheetPrintPage(canvas, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight);
+                canvas.Restore();
+                DrawWorksheetPageBands(canvas, sheet.Name, settings, page + 1, scale);
+                target.End();
+                if (target.LastPage == _pageCount) return;
+            }
+        }
+
+        private void DrawWorksheetPrintPage(SKCanvas canvas, Worksheet sheet, WorkbookCalculation calculator,
+            WorksheetPrintSettings settings, int[] rows, int[] columns, float headingWidth, float headingHeight,
+            float[]? rowStops = null, float[]? columnStops = null)
+        {
+            var line = settings.Monochrome ? new SKColor(184, 184, 184) : new SKColor(201, 212, 206);
+            var headers = settings.Monochrome || settings.Draft ? SKColors.White : new SKColor(232, 241, 234);
+            var ink = settings.Monochrome || settings.Draft ? SKColors.Black : new SKColor(24, 40, 33);
+            var across = new List<(CellAddress Address, CellStyle Style, SKRect Bounds)>();
+            if (settings.PrintHeadings)
+            {
+                DrawHeading("", SKRect.Create(0, 0, headingWidth, headingHeight));
+                for (int column = 0; column < columns.Length; column++)
+                    DrawHeading(CellAddress.ColumnLabel(columns[column]), SKRect.Create(headingWidth + ColumnAt(column),
+                        0, ColumnAt(column + 1) - ColumnAt(column), headingHeight));
+                for (int row = 0; row < rows.Length; row++)
+                    DrawHeading((rows[row] + 1).ToString(CultureInfo.InvariantCulture), SKRect.Create(0,
+                        headingHeight + RowAt(row), headingWidth, RowAt(row + 1) - RowAt(row)));
+            }
+            for (int row = 0; row < rows.Length; row++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int column = 0; column < columns.Length; column++)
+                {
+                    var address = new CellAddress(rows[row], columns[column]);
+                    var bounds = Bounds(row, column, 1, 1);
+                    if (sheet.MergeAt(address) is not null) continue;
+                    var appearance = calculator.GetCellAppearance(sheet.Id, address);
+                    var style = appearance.Style;
+                    DrawFill(style, bounds);
+                    if (settings.PrintGridLines) Stroke(canvas, bounds, line, .45f);
+                    if (!settings.Draft) DrawPrintedSparkline(canvas, calculator.CalculateSparkline(sheet.Id, address), bounds, settings.Monochrome);
+                    if (!sheet.Cells.ContainsKey(address) && !calculator.IsCalculatedDestination(sheet.Id, address)) continue;
+                    float inset = settings.Draft ? 0 : DrawWorksheetDecorations(canvas, bounds, appearance, settings.Monochrome);
+                    if (!appearance.ShowValue && !settings.Draft) continue;
+                    if (style?.HorizontalAlignment == CellHorizontalAlignment.CenterAcross &&
+                        sheet.CenteredAcrossRange(address) is { Count: > 1 } centered)
+                    {
+                        int end = column + 1;
+                        while (end < columns.Length && columns[end] == columns[end - 1] + 1 && columns[end] <= centered.Right) end++;
+                        var expanded = Bounds(row, column, 1, end - column);
+                        across.Add((address, style, new SKRect(expanded.Left + inset, expanded.Top, expanded.Right, expanded.Bottom)));
+                    }
+                    else DrawValue(address, style, new SKRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
+                }
+            }
+            foreach (var merge in sheet.Merges)
+            {
+                int anchorRow = Array.IndexOf(rows, merge.Anchor.Row), anchorColumn = Array.IndexOf(columns, merge.Anchor.Column);
+                var appearance = calculator.GetCellAppearance(sheet.Id, merge.Anchor);
+                var style = appearance.Style;
+                foreach (var row in VisibleRuns(rows, merge.Range.Top, merge.Range.Bottom))
+                foreach (var column in VisibleRuns(columns, merge.Range.Left, merge.Range.Right))
+                {
+                    var bounds = Bounds(row.Start, column.Start, row.Length, column.Length);
+                    DrawFill(style, bounds);
+                    if (settings.PrintGridLines) Stroke(canvas, bounds, line, .45f);
+                    if (anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
+                        anchorColumn >= column.Start && anchorColumn < column.Start + column.Length)
+                    {
+                        if (!settings.Draft)
+                            DrawPrintedSparkline(canvas, calculator.CalculateSparkline(sheet.Id, merge.Anchor), bounds, settings.Monochrome);
+                        if (sheet.Cells.ContainsKey(merge.Anchor))
+                        {
+                            float inset = settings.Draft ? 0 : DrawWorksheetDecorations(canvas, bounds, appearance, settings.Monochrome);
+                            if (appearance.ShowValue || settings.Draft)
+                                DrawValue(merge.Anchor, style, new SKRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
+                        }
+                    }
+                }
+            }
+            foreach (var (address, style, bounds) in across) DrawValue(address, style, bounds);
+
+            SKRect Bounds(int row, int column, int rowCount, int columnCount) => SKRect.Create(
+                headingWidth + ColumnAt(column), headingHeight + RowAt(row),
+                ColumnAt(column + columnCount) - ColumnAt(column), RowAt(row + rowCount) - RowAt(row));
+
+            float RowAt(int index) => rowStops?[index] ?? index * PrintRowHeight;
+            float ColumnAt(int index) => columnStops?[index] ?? index * PrintCellWidth;
+
+            void DrawHeading(string value, SKRect bounds)
+            {
+                Fill(canvas, bounds, headers);
+                Stroke(canvas, bounds, line, .45f);
+                DrawSingle(canvas, value, bounds.Left + 3, bounds.Top + 3, bounds.Width - 6,
+                    new TextPiece("", null, 9, ink), ParagraphAlignment.Center);
+            }
+
+            void DrawFill(CellStyle? style, SKRect bounds)
+            {
+                if (settings.Draft || style?.Fill is not { } fill) return;
+                var color = Color(fill, SKColors.White);
+                if (settings.Monochrome)
+                {
+                    byte gray = (byte)((299 * color.Red + 587 * color.Green + 114 * color.Blue) / 1000);
+                    color = new SKColor(gray, gray, gray, color.Alpha);
+                }
+                Fill(canvas, bounds, color);
+            }
+
+            void DrawValue(CellAddress address, CellStyle? style, SKRect bounds)
+            {
+                var value = calculator.Value(sheet.Id, address);
+                var alignment = style?.HorizontalAlignment switch
+                {
+                    CellHorizontalAlignment.Left => ParagraphAlignment.Left,
+                    CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => ParagraphAlignment.Center,
+                    CellHorizontalAlignment.Right => ParagraphAlignment.Right,
+                    _ => value.Kind == FormulaValueKind.Number ? ParagraphAlignment.Right : ParagraphAlignment.Left
+                };
+                var color = settings.Monochrome || settings.Draft ? ink : Color(style?.Color, ink);
+                DrawSingle(canvas, value.Display(style, culture, calculator.DateSystem), bounds.Left + 4, bounds.Top + 3,
+                    bounds.Width - 8, new TextPiece("", null, 9.5f, color, style?.Bold ?? false, style?.Italic ?? false), alignment);
+            }
+        }
+
+        private static IEnumerable<(int Start, int Length)> VisibleRuns(int[] indices, int first, int last)
+        {
+            int start = -1;
+            for (int index = 0; index <= indices.Length; index++)
+            {
+                if (index < indices.Length && indices[index] >= first && indices[index] <= last)
+                {
+                    if (start < 0) start = index;
+                }
+                else if (start >= 0)
+                {
+                    yield return (start, index - start);
+                    start = -1;
+                }
+            }
+        }
+
+        private static CellRange PrintableExtent(Worksheet sheet, WorksheetRowVisibility visibility, WorkbookCalculation calculator,
+            WorksheetColumnVisibility? columns = null)
+        {
+            int top = CellAddress.RowCount, left = CellAddress.ColumnCount, bottom = -1, right = -1;
+            foreach (var address in sheet.Cells.Keys.Concat(calculator.CalculatedDestinations(sheet.Id)).Concat(WorkbookSparklines.Destinations(sheet)))
+                if (visibility.IsVisible(address.Row) && columns?.IsVisible(address.Column) != false)
+                    Include(address.Row, address.Column, address.Row, address.Column);
+            foreach (var merge in sheet.Merges)
+            {
+                var range = merge.Range;
+                if (visibility.CountBefore(range.Top) < visibility.CountBefore(range.Bottom + 1) &&
+                    (columns is null || columns.CountBefore(range.Left) < columns.CountBefore(range.Right + 1)))
+                    Include(range.Top, range.Left, range.Bottom, range.Right);
+            }
+            return bottom < 0 ? default : new(new(top, left), new(bottom, right));
+
+            void Include(int minRow, int minColumn, int maxRow, int maxColumn)
+            {
+                top = Math.Min(top, minRow);
+                left = Math.Min(left, minColumn);
+                bottom = Math.Max(bottom, maxRow);
+                right = Math.Max(right, maxColumn);
+            }
+        }
+
+        /// <summary>Partitions visible indices, projecting repeating titles before each page's body.</summary>
+        private readonly record struct PrintAxis(int First, int End, int RepeatFirst, int RepeatEnd)
+        {
+            private int Repeated => RepeatEnd - RepeatFirst;
+            private int BodyBeforeTitles => Repeated == 0 ? End - First : Math.Clamp(RepeatFirst - First, 0, End - First);
+            private int Body => BodyBeforeTitles + (Repeated == 0 ? 0 : Math.Clamp(End - RepeatEnd, 0, End - First));
+
+            internal double FitSpan(int pages, float unit, float heading) =>
+                heading + Math.Max(1, Repeated + Divide(Body, pages)) * unit;
+
+            internal int Capacity(double measured, double scale, float unit, float heading)
+            {
+                int available = (int)Math.Floor((measured / scale - heading) / unit + 1e-7) - Repeated;
+                return available >= (Body > 0 ? 1 : 0) ? available : -1;
+            }
+
+            internal int Pages(int capacity) => Body == 0 ? 1 : Divide(Body, capacity);
+
+            internal int[] Indices(int page, int capacity)
+            {
+                int offset = page * capacity;
+                var indices = new int[Repeated + Math.Min(capacity, Body - offset)];
+                for (int index = 0; index < Repeated; index++) indices[index] = RepeatFirst + index;
+                for (int index = Repeated; index < indices.Length; index++)
+                {
+                    int bodyIndex = offset + index - Repeated;
+                    indices[index] = bodyIndex < BodyBeforeTitles ? First + bodyIndex :
+                        Math.Max(First, RepeatEnd) + bodyIndex - BodyBeforeTitles;
+                }
+                return indices;
+            }
+
+            private static int Divide(int value, int divisor) => (value + divisor - 1) / divisor;
+        }
+    }
+}

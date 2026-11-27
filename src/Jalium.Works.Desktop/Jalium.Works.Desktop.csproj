@@ -1,0 +1,31 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <AssemblyName>Jalium.Works</AssemblyName>
+    <EmbedJalxamlSources>true</EmbedJalxamlSources>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <ApplicationIcon>Assets/JaliumWorks.ico</ApplicationIcon>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksNativeAot)' == 'true'">
+    <PublishAot>true</PublishAot>
+    <UseJaliumNativeAot>true</UseJaliumNativeAot>
+    <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
+    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" />
+    <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all" />
+    <ProjectReference Include="../Jalium.Works.Word/Jalium.Works.Word.csproj" />
+    <ProjectReference Include="../Jalium.Works.Excel/Jalium.Works.Excel.csproj" />
+    <ProjectReference Include="../Jalium.Works.PowerPoint/Jalium.Works.PowerPoint.csproj" />
+    <ProjectReference Include="../Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
+    <ProjectReference Include="../Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
+    <ProjectReference Include="../Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
+    <Using Include="Jalium.Works.Sdk.UI" />
+    <Content Include="Assets/**/*" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

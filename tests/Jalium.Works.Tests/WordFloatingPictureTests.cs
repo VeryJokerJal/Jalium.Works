@@ -1,0 +1,256 @@
+using System.IO.Compression;
+using System.Xml.Linq;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+using Jalium.Works.Sdk;
+using Jalium.Works.Word;
+using SkiaSharp;
+using EngineFormat = Jalium.Works.Engine.DocumentFormat;
+
+namespace Jalium.Works.Tests;
+
+public sealed class WordFloatingPictureTests
+{
+    private static readonly PageSetup SmallPage = new(320, 300, 36, 36, 36, 36);
+    private static readonly SKColor PictureColor = new(183, 49, 82);
+    private static readonly XNamespace Drawing = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    private const string Words = "ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL INDIA JULIET KILO LIMA MIKE NOVEMBER OSCAR PAPA";
+
+    [Fact]
+    public async Task NativeAnchorsAndTheirAssetRoundTripInDocxAndWorks()
+    {
+        var asset = Asset();
+        var paragraph = TextParagraph.Create("Before after");
+        var picture = MakePicture(asset, new(TextPictureHorizontalReference.Character, TextPictureVerticalReference.Line,
+            X: -4.25, Y: 8.5, WrapSide: TextPictureWrapSide.Right, DistanceLeft: 5.25, DistanceTop: 2,
+            DistanceRight: 4, DistanceBottom: 3, Locked: true, AllowOverlap: false, LayoutInCell: false, ZOrder: 65_533));
+        var aligned = MakePicture(asset, new(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Margin,
+            HorizontalAlignment: TextPictureAlignment.Center, VerticalAlignment: TextPictureAlignment.End,
+            Wrap: TextPictureWrap.TopAndBottom));
+        var behind = MakePicture(asset, new(Wrap: TextPictureWrap.BehindText));
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new EditBatch([new SetParagraphPicture(paragraph.Id, picture, 7, asset),
+            new SetParagraphPicture(paragraph.Id, aligned, 12), new SetParagraphPicture(paragraph.Id, behind, 12)]));
+
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works })
+        {
+            using var stream = new MemoryStream();
+            await DocumentStore.WriteCopyAsync(session, stream, format);
+            if (format == EngineFormat.Docx)
+            {
+                stream.Position = 0;
+                using (var word = WordprocessingDocument.Open(new MemoryStream(stream.ToArray()), false))
+                {
+                    Assert.Empty(new OpenXmlValidator().Validate(word));
+                    Assert.Single(word.MainDocumentPart!.ImageParts);
+                }
+
+                stream.Position = 0;
+                using var archive = new ZipArchive(stream, ZipArchiveMode.Read, leaveOpen: true);
+                using var xml = archive.GetEntry("word/document.xml")!.Open();
+                var anchors = XDocument.Load(xml).Descendants(Drawing + "anchor").ToArray();
+                Assert.Equal(3, anchors.Length);
+                Assert.Equal("1", (string?)anchors[0].Attribute("locked"));
+                Assert.Equal("0", (string?)anchors[0].Attribute("allowOverlap"));
+                Assert.Equal("character", (string?)anchors[0].Element(Drawing + "positionH")!.Attribute("relativeFrom"));
+                Assert.Equal("-53975", anchors[0].Element(Drawing + "positionH")!.Element(Drawing + "posOffset")!.Value);
+                Assert.Equal("center", anchors[1].Element(Drawing + "positionH")!.Element(Drawing + "align")!.Value);
+                Assert.NotNull(anchors[1].Element(Drawing + "wrapTopAndBottom"));
+                Assert.Equal("1", (string?)anchors[2].Attribute("behindDoc"));
+            }
+
+            stream.Position = 0;
+            await using var restored = await WordSdk.OpenAsync(stream, new WorksOpenOptions("anchors" + DocumentStore.Extension(format)));
+            Assert.Empty(restored.Compatibility);
+            var document = WordSdk.GetDocument(restored);
+            Assert.Equal(asset.Bytes.ToArray(), Assert.Single(document.Assets).Value.Bytes.ToArray());
+            var actual = Assert.Single(document.Paragraphs);
+            Assert.Equal(paragraph.Id, actual.Id);
+            Assert.Equal(picture, actual.Runs[1].Picture);
+            Assert.Equal(new[] { aligned, behind }, actual.Runs[3..].Select(run => Assert.IsType<TextPicture>(run.Picture)));
+        }
+    }
+
+    [Theory]
+    [InlineData(TextPictureWrap.Square)]
+    [InlineData(TextPictureWrap.TopAndBottom)]
+    public async Task FixedPageTextAndImageReflowWhenTheAnchorParagraphMoves(TextPictureWrap mode)
+    {
+        var asset = Asset();
+        var first = TextParagraph.Create("Introduction");
+        var anchored = TextParagraph.Create(Words);
+        var picture = MakePicture(asset, new(Wrap: mode, DistanceRight: 9, DistanceBottom: 8, Locked: true));
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [first, anchored], SmallPage));
+        session.Execute(new SetParagraphPicture(anchored.Id, picture, 0, asset));
+        var preceding = session.Snapshot;
+        var document = Assert.IsType<TextDocument>(preceding.Document);
+        session.Execute(new ReplaceParagraphs([document.Paragraphs[1], document.Paragraphs[0]]));
+        var moved = session.Snapshot;
+        Assert.Equal(picture, Assert.IsType<TextDocument>(moved.Document).Paragraphs[0].Runs[0].Picture);
+
+        var originalPdf = await DocumentOutput.RenderPdfAsync(preceding, "Before reorder");
+        var movedPdf = await DocumentOutput.RenderPdfAsync(moved, "After reorder");
+        using var original = UglyToad.PdfPig.PdfDocument.Open(originalPdf.Bytes);
+        using var rendered = UglyToad.PdfPig.PdfDocument.Open(movedPdf.Bytes);
+        var page = rendered.GetPage(1);
+        var beforeBounds = Assert.Single(original.GetPage(1).GetImages()).BoundingBox;
+        var afterBounds = Assert.Single(page.GetImages()).BoundingBox;
+        Assert.True(afterBounds.Top > beforeBounds.Top + 10);
+        Assert.InRange(afterBounds.Left, 35.5, 36.5);
+        Assert.InRange(afterBounds.Top, 263.5, 264.5);
+        var word = Assert.Single(page.GetWords(), candidate => candidate.Text == "ALPHA");
+        if (mode == TextPictureWrap.Square)
+        {
+            Assert.True(word.BoundingBox.Left >= afterBounds.Right + 8);
+            Assert.True(word.BoundingBox.Top > afterBounds.Bottom);
+        }
+        else
+        {
+            Assert.InRange(word.BoundingBox.Left, 34, 38);
+            Assert.True(word.BoundingBox.Top <= afterBounds.Bottom - 7);
+        }
+
+        using var image = await Render(moved);
+        Assert.Equal(PictureColor, image.GetPixel(42, 43));
+        Assert.Equal(SKColors.White, image.GetPixel(24, 43));
+        Assert.True(session.Undo());
+        Assert.Equal(document.Paragraphs, Assert.IsType<TextDocument>(session.Snapshot.Document).Paragraphs);
+    }
+
+    [Fact]
+    public async Task ForegroundAndBackgroundPlacementShareTheSameCoordinatesWithDifferentLayering()
+    {
+        var asset = Asset();
+        var paragraph = TextParagraph.Create("OVERLAY TEXT");
+        var background = MakePicture(asset, new(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Page,
+            X: 36, Y: 36, Wrap: TextPictureWrap.BehindText));
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new SetParagraphPicture(paragraph.Id, background, 0, asset));
+        using var behind = await Render(session.Snapshot);
+        session.Execute(new SetParagraphPicture(paragraph.Id, background with
+        {
+            Anchor = background.Anchor! with { Wrap = TextPictureWrap.InFrontOfText }
+        }));
+        using var front = await Render(session.Snapshot);
+        Assert.Equal(PictureColor, behind.GetPixel(40, 64));
+        Assert.Equal(PictureColor, front.GetPixel(40, 64));
+        Assert.True(CountNonPicturePixels(behind) > 50);
+        Assert.Equal(0, CountNonPicturePixels(front));
+
+        var before = session.Snapshot;
+        Assert.Throws<InvalidDataException>(() => session.Execute(new SetParagraphPicture(paragraph.Id, background with
+        {
+            Anchor = background.Anchor! with { X = double.NaN }
+        })));
+        Assert.Same(before, session.Snapshot);
+
+        static int CountNonPicturePixels(SKBitmap bitmap)
+        {
+            int count = 0;
+            for (int y = 37; y < 55; y++)
+            for (int x = 37; x < 112; x++)
+                if (bitmap.GetPixel(x, y) != PictureColor) count++;
+            return count;
+        }
+    }
+
+    [Theory]
+    [InlineData(TextPictureWrapSide.Both, true)]
+    [InlineData(TextPictureWrapSide.Largest, false)]
+    public async Task CenteredPictureCanWrapTwoFragmentsOfTheSameBaseline(TextPictureWrapSide side, bool expectRight)
+    {
+        var asset = Asset();
+        var paragraph = TextParagraph.Create(Words);
+        var anchor = new TextPictureAnchor(HorizontalAlignment: TextPictureAlignment.Center, WrapSide: side,
+            DistanceLeft: 5, DistanceRight: 5);
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new SetParagraphPicture(paragraph.Id, MakePicture(asset, anchor), 0, asset));
+        var pdf = await DocumentOutput.RenderPdfAsync(session.Snapshot, "Split wrapping");
+        using var file = UglyToad.PdfPig.PdfDocument.Open(pdf.Bytes);
+        var page = file.GetPage(1);
+        var bounds = Assert.Single(page.GetImages()).BoundingBox;
+        var first = Assert.Single(page.GetWords(), word => word.Text == "ALPHA");
+        Assert.True(first.BoundingBox.Right <= bounds.Left - 4);
+        Assert.Equal(expectRight, page.GetWords().Any(word => word.BoundingBox.Left > bounds.Right + 4 &&
+            Math.Abs(word.BoundingBox.Bottom - first.BoundingBox.Bottom) < 1));
+    }
+
+    [Fact]
+    public async Task MovingTheOwningParagraphAcrossASectionMovesItsPictureToTheNewPage()
+    {
+        var asset = Asset();
+        var first = TextParagraph.Create("Section boundary");
+        var second = TextParagraph.Create("Anchoring paragraph");
+        var document = new TextDocument(Guid.NewGuid(), [first, second], SmallPage)
+        {
+            SectionBreaks = [new TextSectionBreak(first.Id)]
+        };
+        var session = DocumentSession.FromDocument(document);
+        var picture = MakePicture(asset, new(Wrap: TextPictureWrap.Square, Locked: true));
+        session.Execute(new SetParagraphPicture(second.Id, picture, 0, asset));
+        var initial = await DocumentOutput.RenderPdfAsync(session.Snapshot, "Before moving between sections");
+        using (var pdf = UglyToad.PdfPig.PdfDocument.Open(initial.Bytes))
+        {
+            Assert.Equal(2, pdf.NumberOfPages);
+            Assert.Empty(pdf.GetPage(1).GetImages());
+            Assert.Single(pdf.GetPage(2).GetImages());
+        }
+
+        var paragraphs = Assert.IsType<TextDocument>(session.Snapshot.Document).Paragraphs;
+        session.Execute(new ReplaceParagraphs([paragraphs[1], paragraphs[0]]));
+        var moved = await DocumentOutput.RenderPdfAsync(session.Snapshot, "After moving between sections");
+        using var result = UglyToad.PdfPig.PdfDocument.Open(moved.Bytes);
+        Assert.Single(result.GetPage(1).GetImages());
+        Assert.Empty(result.GetPage(2).GetImages());
+    }
+
+    [Fact]
+    public async Task UnsupportedNativeCoordinatesKeepTheImageAndReportTheApproximation()
+    {
+        var asset = Asset();
+        var paragraph = TextParagraph.Create(Words);
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new SetParagraphPicture(paragraph.Id, MakePicture(asset, new()), 0, asset));
+        using var stream = new MemoryStream();
+        await DocumentStore.WriteCopyAsync(session, stream, EngineFormat.Docx);
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = archive.GetEntry("word/document.xml")!;
+            XDocument xml;
+            using (var input = entry.Open()) xml = XDocument.Load(input);
+            xml.Descendants(Drawing + "positionH").Single().SetAttributeValue("relativeFrom", "leftMargin");
+            entry.Delete();
+            using var output = archive.CreateEntry("word/document.xml").Open();
+            xml.Save(output);
+        }
+        stream.Position = 0;
+        var opened = await DocumentStore.OpenAsync(stream, "external.docx");
+        Assert.Contains(opened.Notices, notice => notice.Code == "DOC-PICTURE-ANCHOR");
+        var restored = Assert.IsType<TextDocument>(opened.Snapshot.Document);
+        Assert.Null(Assert.IsType<TextPicture>(restored.Paragraphs[0].Runs[0].Picture).Anchor);
+        Assert.Single(restored.Assets);
+    }
+
+    private static TextPicture MakePicture(RasterAsset asset, TextPictureAnchor anchor) =>
+        new(Guid.NewGuid(), asset.Id, 82, 58, AlternateText: "Floating review image") { Anchor = anchor };
+
+    private static RasterAsset Asset()
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(24, 16));
+        surface.Canvas.Clear(PictureColor);
+        using var image = surface.Snapshot();
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        return RasterAsset.Read(png.ToArray());
+    }
+
+    private static async Task<SKBitmap> Render(DocumentSnapshot snapshot)
+    {
+        using var output = new MemoryStream();
+        var receipt = await DocumentOutput.RenderPagePngAsync(snapshot, output, new(Dpi: 72));
+        Assert.Equal(320, receipt.PixelWidth);
+        Assert.Equal(300, receipt.PixelHeight);
+        return SKBitmap.Decode(output.ToArray());
+    }
+}

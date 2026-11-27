@@ -1,0 +1,767 @@
+using System.Collections.Immutable;
+using System.Text.Json.Serialization;
+
+namespace Jalium.Works.Engine;
+
+public sealed record DocumentSnapshot(long Revision, OfficeDocument Document);
+
+public sealed record EditCommand(
+    Guid CommandId, Guid DocumentId, long BaseRevision, string Actor,
+    DocumentEdit Edit, string Origin = "SDK", string? UndoGroup = null)
+{
+    public static EditCommand Create(DocumentSnapshot snapshot, DocumentEdit edit, string origin = "SDK", string? undoGroup = null)
+        => new(Guid.NewGuid(), snapshot.Document.Id, snapshot.Revision, "local", edit, origin, undoGroup);
+}
+
+public sealed record EditResult(long Revision, bool Changed, ImmutableArray<Guid> Targets);
+
+public sealed class EditConflictException(string message) : InvalidOperationException(message);
+
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
+[JsonDerivedType(typeof(EditBatch), "batch")]
+[JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
+[JsonDerivedType(typeof(SetTextList), "setTextList")]
+[JsonDerivedType(typeof(SetParagraphNavigation), "setParagraphNavigation")]
+[JsonDerivedType(typeof(AddTextComment), "addTextComment")]
+[JsonDerivedType(typeof(ReplyToTextComment), "replyToTextComment")]
+[JsonDerivedType(typeof(SetTextCommentResolved), "setTextCommentResolved")]
+[JsonDerivedType(typeof(ReanchorTextComment), "reanchorTextComment")]
+[JsonDerivedType(typeof(SetTextFigure), "setTextFigure")]
+[JsonDerivedType(typeof(RemoveTextFigure), "removeTextFigure")]
+[JsonDerivedType(typeof(GroupTextFigures), "groupTextFigures")]
+[JsonDerivedType(typeof(UngroupTextFigure), "ungroupTextFigure")]
+[JsonDerivedType(typeof(AlignTextFigures), "alignTextFigures")]
+[JsonDerivedType(typeof(SetTextChart), "setTextChart")]
+[JsonDerivedType(typeof(SetTextProofingSettings), "setTextProofingSettings")]
+[JsonDerivedType(typeof(SetParagraphProofing), "setParagraphProofing")]
+[JsonDerivedType(typeof(ApplyTextProofingSuggestion), "applyTextProofingSuggestion")]
+[JsonDerivedType(typeof(SetTextNote), "setTextNote")]
+[JsonDerivedType(typeof(DeleteTextNote), "deleteTextNote")]
+[JsonDerivedType(typeof(SetTextNoteSettings), "setTextNoteSettings")]
+[JsonDerivedType(typeof(SetTextRevisionTracking), "setTextRevisionTracking")]
+[JsonDerivedType(typeof(ReviseText), "reviseText")]
+[JsonDerivedType(typeof(MoveTextWithRevision), "moveTextWithRevision")]
+[JsonDerivedType(typeof(ReviewTextRevisions), "reviewTextRevisions")]
+[JsonDerivedType(typeof(SetParagraphPicture), "setParagraphPicture")]
+[JsonDerivedType(typeof(DeleteParagraphPicture), "deleteParagraphPicture")]
+[JsonDerivedType(typeof(SetPageSetup), "setPageSetup")]
+[JsonDerivedType(typeof(SetPageHeaderFooter), "setPageHeaderFooter")]
+[JsonDerivedType(typeof(SetTextSectionBreak), "setTextSectionBreak")]
+[JsonDerivedType(typeof(SetTextSectionColumns), "setTextSectionColumns")]
+[JsonDerivedType(typeof(SetTextSectionTypography), "setTextSectionTypography")]
+[JsonDerivedType(typeof(SetTextParagraphGrid), "setTextParagraphGrid")]
+[JsonDerivedType(typeof(SetParagraphEquation), "setParagraphEquation")]
+[JsonDerivedType(typeof(DeleteParagraphEquation), "deleteParagraphEquation")]
+[JsonDerivedType(typeof(InsertDisplayEquation), "insertDisplayEquation")]
+[JsonDerivedType(typeof(SetParagraphContentControl), "setParagraphContentControl")]
+[JsonDerivedType(typeof(SetTextEditingProtection), "setTextEditingProtection")]
+[JsonDerivedType(typeof(SetTextEditableRanges), "setTextEditableRanges")]
+[JsonDerivedType(typeof(FillTextContentControl), "fillTextContentControl")]
+[JsonDerivedType(typeof(DeleteParagraphContentControl), "deleteParagraphContentControl")]
+[JsonDerivedType(typeof(SetTextCustomXmlItem), "setTextCustomXmlItem")]
+[JsonDerivedType(typeof(RemoveTextSectionBreak), "removeTextSectionBreak")]
+[JsonDerivedType(typeof(SetFirstPageNumber), "setFirstPageNumber")]
+[JsonDerivedType(typeof(SetTextPageDecorations), "setTextPageDecorations")]
+[JsonDerivedType(typeof(SetTextPageBackground), "setTextPageBackground")]
+[JsonDerivedType(typeof(SetCells), "setCells")]
+[JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
+[JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
+[JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
+[JsonDerivedType(typeof(AddWorksheet), "addWorksheet")]
+[JsonDerivedType(typeof(RenameWorksheet), "renameWorksheet")]
+[JsonDerivedType(typeof(DeleteWorksheet), "deleteWorksheet")]
+[JsonDerivedType(typeof(FillRange), "fillRange")]
+[JsonDerivedType(typeof(SortRows), "sortRows")]
+[JsonDerivedType(typeof(SetFrozenPane), "setFrozenPane")]
+[JsonDerivedType(typeof(SetWorkbookName), "setWorkbookName")]
+[JsonDerivedType(typeof(DeleteWorkbookName), "deleteWorkbookName")]
+[JsonDerivedType(typeof(InsertWorksheetAxis), "insertWorksheetAxis")]
+[JsonDerivedType(typeof(DeleteWorksheetAxis), "deleteWorksheetAxis")]
+[JsonDerivedType(typeof(SetWorksheetValidation), "setWorksheetValidation")]
+[JsonDerivedType(typeof(DeleteWorksheetValidation), "deleteWorksheetValidation")]
+[JsonDerivedType(typeof(SetWorkbookDateSystem), "setWorkbookDateSystem")]
+[JsonDerivedType(typeof(SetWorkbookProtection), "setWorkbookProtection")]
+[JsonDerivedType(typeof(SetWorksheetProtection), "setWorksheetProtection")]
+[JsonDerivedType(typeof(SetWorksheetEditableRanges), "setWorksheetEditableRanges")]
+[JsonDerivedType(typeof(SetWorksheetMerge), "setWorksheetMerge")]
+[JsonDerivedType(typeof(DeleteWorksheetMerge), "deleteWorksheetMerge")]
+[JsonDerivedType(typeof(SetWorksheetConditionalFormats), "setWorksheetConditionalFormats")]
+[JsonDerivedType(typeof(SetWorksheetFilter), "setWorksheetFilter")]
+[JsonDerivedType(typeof(SetWorksheetOutline), "setWorksheetOutline")]
+[JsonDerivedType(typeof(InsertWorksheetSubtotals), "insertWorksheetSubtotals")]
+[JsonDerivedType(typeof(SetWorksheetPrintSettings), "setWorksheetPrintSettings")]
+[JsonDerivedType(typeof(SetWorksheetChart), "setWorksheetChart")]
+[JsonDerivedType(typeof(SetWorksheetDrawing), "setWorksheetDrawing")]
+[JsonDerivedType(typeof(SetWorksheetSparklineGroup), "setWorksheetSparklineGroup")]
+[JsonDerivedType(typeof(DeleteWorksheetSparklines), "deleteWorksheetSparklines")]
+[JsonDerivedType(typeof(SetWorksheetNote), "setWorksheetNote")]
+[JsonDerivedType(typeof(SetWorksheetRowHeight), "setWorksheetRowHeight")]
+[JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
+[JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
+[JsonDerivedType(typeof(RefreshWorksheetPivot), "refreshWorksheetPivot")]
+[JsonDerivedType(typeof(DeleteWorksheetPivot), "deleteWorksheetPivot")]
+[JsonDerivedType(typeof(ConvertWorkbookTableToRange), "convertWorkbookTableToRange")]
+[JsonDerivedType(typeof(SetSlides), "setSlides")]
+[JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
+[JsonDerivedType(typeof(SetSlideTable), "setSlideTable")]
+[JsonDerivedType(typeof(SetSlideChart), "setSlideChart")]
+[JsonDerivedType(typeof(SetSlideRehearsal), "setSlideRehearsal")]
+[JsonDerivedType(typeof(CleanPresentation), "cleanPresentation")]
+[JsonDerivedType(typeof(AddSlideComment), "addSlideComment")]
+[JsonDerivedType(typeof(ReplyToSlideComment), "replyToSlideComment")]
+[JsonDerivedType(typeof(SetSlideCommentResolved), "setSlideCommentResolved")]
+[JsonDerivedType(typeof(DeleteSlideComment), "deleteSlideComment")]
+[JsonDerivedType(typeof(SetSlideAnimations), "setSlideAnimations")]
+public abstract record DocumentEdit
+{
+    internal abstract OfficeDocument Apply(OfficeDocument document);
+    public abstract ImmutableArray<Guid> Targets { get; }
+
+    internal OfficeDocument ApplyChecked(OfficeDocument document)
+    {
+        if (document is WorkbookDocument workbook) WorksheetProtectionPolicy.CheckCommand(workbook, this);
+        if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
+        var result = Apply(document);
+        if (document is TextDocument previous && result is TextDocument current && this is not (EditBatch or ApplyTextProofingSuggestion))
+        {
+            if (current.Figures == previous.Figures && TextFigures.Reanchor(previous, current.Paragraphs) is { } figures && figures != current.Figures)
+                current = current with { Figures = figures };
+            return TextEditingProtectionPolicy.AfterEdit(previous, current, this);
+        }
+        return document is WorkbookDocument before && result is WorkbookDocument after &&
+            this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
+                DeleteWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange
+            ? WorkbookCharts.PreserveLostSources(before, after) : result;
+    }
+}
+
+public sealed record EditBatch(ImmutableArray<DocumentEdit> Edits) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => Edits.SelectMany(edit => edit.Targets).Distinct().ToImmutableArray();
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        foreach (var edit in Edits)
+            document = edit.ApplyChecked(document);
+        return document;
+    }
+}
+
+public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs, ImmutableArray<TextTable> Tables = default,
+    bool UseSuppliedPictures = false, bool UseSuppliedFields = false, bool UseSuppliedNavigation = false,
+    string? RevisionAuthor = null, DateTimeOffset? RevisionTime = null) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => Paragraphs.Select(paragraph => paragraph.Id).ToImmutableArray();
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not TextDocument text)
+            throw new InvalidOperationException("当前文档不支持段落编辑。");
+        var paragraphs = TextNavigation.Preserve(text.Paragraphs, Paragraphs, UseSuppliedPictures, UseSuppliedFields, UseSuppliedNavigation);
+        var tables = Tables.IsDefault ? Reanchor(text, paragraphs) : Tables;
+        DocumentValidation.TextBody(paragraphs, tables, text.Assets);
+        TextContentControls.CheckLocks(text, paragraphs, tables);
+        TextNumbering.Validate(text with { Paragraphs = paragraphs, Tables = tables });
+        if (text.Paragraphs.SequenceEqual(paragraphs) && text.Tables.SequenceEqual(tables)) return text;
+        var updated = TextNotes.Remap(text, TextComments.Remap(text, TextPictures.Prune(TextSections.AfterBodyEdit(text, paragraphs) with { Tables = tables })));
+        return TextRevisions.AfterProjection(text, updated, RevisionAuthor, RevisionTime);
+
+        static ImmutableArray<TextTable> Reanchor(TextDocument document, ImmutableArray<TextParagraph> paragraphs)
+        {
+            if (document.Tables.IsEmpty || paragraphs.IsDefaultOrEmpty)
+                return document.Tables;
+            var ids = paragraphs.Select(p => p.Id).ToHashSet();
+            return document.Tables.Select(table => table.AfterParagraphId is { } anchor && !ids.Contains(anchor)
+                ? table with { AfterParagraphId = paragraphs[0].Id } : table).ToImmutableArray();
+        }
+    }
+}
+
+public sealed record SetPageSetup(PageSetup Page) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not TextDocument text)
+            throw new InvalidOperationException("当前文档不支持此页面设置。");
+        DocumentValidation.Page(Page);
+        if (text.Page == Page) return text;
+        var updated = text with { Page = Page };
+        TextSections.Validate(updated);
+        return updated;
+    }
+}
+
+public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cell?> Values) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        var cells = sheet.Cells.ToBuilder();
+        var changes = sheet.Protection is null ? null : ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+        foreach (var (address, cell) in Values)
+        {
+            DocumentValidation.Cell(address, cell);
+            var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, cell);
+            if (changes is not null) changes[address] = replacement;
+            if (replacement is null)
+                cells.Remove(address);
+            else
+                cells[address] = replacement;
+        }
+        if (cells.Count > DocumentValidation.MaximumCells)
+            throw new InvalidDataException("工作表超出单元格预算。");
+        var effective = changes?.ToImmutable() ?? Values;
+        WorkbookLegacyArrays.CheckEdits(sheet, effective);
+        WorkbookPivots.CheckEdits(sheet, effective);
+        WorkbookCalculation.CheckSpillEdits(workbook, SheetId, effective);
+        var updated = cells.ToImmutable();
+        if (ReferenceEquals(updated, sheet.Cells)) return workbook;
+        var candidate = workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Cells = updated }) };
+        WorksheetMerges.CheckEdits(sheet, effective);
+        candidate = WorkbookTables.OnCellChanges(workbook, candidate, index, effective, out var generated);
+        WorksheetProtectionPolicy.CheckGeneratedChanges(sheet, candidate.Sheets[index], generated);
+        WorksheetValidationRules.CheckEdits(candidate, sheet, generated is null ? effective : effective.SetItems(generated));
+        if (generated is null) WorkbookCellEdits.Record(workbook, candidate, SheetId, effective);
+        return candidate;
+    }
+}
+
+public sealed record AddWorksheet(Worksheet Sheet) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [Sheet.Id];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        var updated = workbook with { Sheets = workbook.Sheets.Add(Sheet) };
+        DocumentValidation.Sheets(updated.Sheets);
+        return updated;
+    }
+}
+
+public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<RasterAsset> AddAssets = default,
+    ImmutableArray<SlideMediaAsset> AddMediaAssets = default, ImmutableArray<SlideVisualAsset> AddVisualAssets = default) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => Slides.Select(slide => slide.Id).ToImmutableArray();
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not PresentationDocument presentation)
+            throw new InvalidOperationException("当前文档不是演示文稿。");
+        if (!AddAssets.IsDefaultOrEmpty)
+            foreach (var asset in AddAssets)
+                asset.Validate();
+        var assets = AddAssets.IsDefaultOrEmpty ? presentation.Assets
+            : presentation.Assets.SetItems(AddAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
+        var mediaAssets = AddMediaAssets.IsDefaultOrEmpty ? presentation.MediaAssets
+            : presentation.MediaAssets.SetItems(AddMediaAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
+        var visualAssets = AddVisualAssets.IsDefaultOrEmpty ? presentation.VisualAssets
+            : presentation.VisualAssets.SetItems(AddVisualAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
+        var slides = SlideAnimations.RemoveDeletedTargets(SlideAction.RemoveDeletedTargets(Slides, presentation.Slides), presentation.Slides);
+        slides = SlideRehearsal.Reconcile(slides, presentation.Slides);
+        DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
+        var references = slides.SelectMany(slide => slide.Objects).Select(shape => shape.AssetId).OfType<Guid>().ToHashSet();
+        assets = assets.RemoveRange(assets.Keys.Where(id => !references.Contains(id)));
+        var mediaReferences = slides.SelectMany(slide => slide.Objects).Select(shape => shape.Media?.EmbeddedAssetId).OfType<Guid>().ToHashSet();
+        mediaAssets = mediaAssets.RemoveRange(mediaAssets.Keys.Where(id => !mediaReferences.Contains(id)));
+        var visualReferences = slides.SelectMany(slide => slide.Objects).Select(shape => shape.Visual?.AssetId).OfType<Guid>().ToHashSet();
+        visualAssets = visualAssets.RemoveRange(visualAssets.Keys.Where(id => !visualReferences.Contains(id)));
+        DocumentValidation.AssetBudget(assets);
+        if (!ReferenceEquals(mediaAssets, presentation.MediaAssets)) SlideMediaAsset.ValidateAssets(mediaAssets);
+        if (!ReferenceEquals(visualAssets, presentation.VisualAssets)) SlideVisualAsset.ValidateAssets(visualAssets);
+        return presentation.Slides.SequenceEqual(slides) && ReferenceEquals(assets, presentation.Assets) &&
+            ReferenceEquals(mediaAssets, presentation.MediaAssets) && ReferenceEquals(visualAssets, presentation.VisualAssets)
+            ? presentation : presentation with { Slides = slides, Assets = assets, MediaAssets = mediaAssets, VisualAssets = visualAssets };
+    }
+}
+
+public sealed class DocumentSession
+{
+    private const int HistoryLimit = 100;
+    private const int IdempotencyLimit = 4096;
+    private readonly object _gate = new();
+    private readonly List<HistoryEntry> _undo = [];
+    private readonly List<HistoryEntry> _redo = [];
+    private readonly Dictionary<Guid, (EditCommand Command, EditResult Result)> _processed = [];
+    private readonly Queue<Guid> _processedOrder = [];
+    private DocumentSnapshot _snapshot;
+    private OfficeDocument? _savedDocument;
+    private string? _path;
+    private SourceFile? _source;
+    private string? _displayName;
+    private string? _lastUndoGroup;
+
+    internal SemaphoreSlim SaveGate { get; } = new(1, 1);
+    public bool IsReadOnly { get; }
+    public bool IsRecovered { get; }
+    public ImmutableArray<CompatibilityNotice> Notices { get; }
+
+    public event EventHandler<DocumentSnapshot>? Changed;
+
+    internal DocumentSession(OfficeDocument document, string? path = null, SourceFile? source = null,
+        ImmutableArray<CompatibilityNotice> notices = default, bool readOnly = false, long revision = 0,
+        bool recovered = false, string? displayName = null)
+    {
+        DocumentValidation.Validate(document);
+        _snapshot = new DocumentSnapshot(revision, document);
+        _savedDocument = (path is null && source is null) || recovered ? null : document;
+        _path = path;
+        _source = source;
+        _displayName = displayName;
+        IsReadOnly = readOnly;
+        IsRecovered = recovered;
+        Notices = notices.IsDefault ? [] : notices;
+    }
+
+    public static DocumentSession Create(DocumentKind kind) => new(DocumentFactory.Create(kind));
+    public static DocumentSession FromDocument(OfficeDocument document) => new(document);
+
+    public DocumentSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
+    public bool IsDirty { get { lock (_gate) return !ReferenceEquals(_savedDocument, _snapshot.Document); } }
+    public string? Path { get { lock (_gate) return _path; } }
+    public DocumentFormat? SourceFormat { get { lock (_gate) return _source?.Format; } }
+    public string? DisplayName { get { lock (_gate) return _displayName; } }
+    public bool CanUndo { get { lock (_gate) return _undo.Count != 0 && !IsReadOnly; } }
+    public bool CanRedo { get { lock (_gate) return _redo.Count != 0 && !IsReadOnly; } }
+
+    public EditResult Execute(EditCommand command)
+    {
+        DocumentSnapshot updated;
+        EditResult result;
+        lock (_gate)
+        {
+            EnsureWritable();
+            if (command.DocumentId != _snapshot.Document.Id || string.IsNullOrWhiteSpace(command.Actor) || command.CommandId == Guid.Empty)
+                throw new ArgumentException("编辑命令缺少文档、操作者或命令标识。", nameof(command));
+            if (_processed.TryGetValue(command.CommandId, out var previous))
+            {
+                if (previous.Command != command)
+                    throw new EditConflictException("同一命令标识不可用于不同操作。");
+                return previous.Result;
+            }
+            if (command.BaseRevision != _snapshot.Revision)
+                throw new EditConflictException("文档版本已变化，请基于当前版本重试。");
+
+            TextProofing.ValidateRevision(_snapshot, command.Edit);
+            var before = _snapshot.Document;
+            var after = command.Edit.ApplyChecked(before);
+            bool changed = !ReferenceEquals(before, after);
+            var targets = changed ? command.Edit.Targets : [];
+            if (changed)
+            {
+                string? group = command.UndoGroup is { Length: > 0 } name ? command.Actor + "\0" + name : null;
+                if (WorksheetProtectionPolicy.Changed(before, after, command.Edit) ||
+                    TextEditingProtectionPolicy.Changed(before, after, command.Edit))
+                {
+                    _undo.Clear();
+                    group = null;
+                }
+                else if (group is not null && group == _lastUndoGroup && _undo.Count != 0 && _redo.Count == 0)
+                    _undo[^1] = _undo[^1] with { After = after };
+                else
+                {
+                    _undo.Add(new HistoryEntry(before, after));
+                    if (_undo.Count > HistoryLimit)
+                        _undo.RemoveAt(0);
+                }
+                _lastUndoGroup = group;
+                _redo.Clear();
+                _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, after);
+            }
+            updated = _snapshot;
+            result = new EditResult(updated.Revision, changed, targets);
+            _processed[command.CommandId] = (command, result);
+            _processedOrder.Enqueue(command.CommandId);
+            if (_processedOrder.Count > IdempotencyLimit)
+                _processed.Remove(_processedOrder.Dequeue());
+        }
+        if (result.Changed)
+            Changed?.Invoke(this, updated);
+        return result;
+    }
+
+    public EditResult Execute(DocumentEdit edit, string origin = "SDK", string? undoGroup = null)
+        => Execute(EditCommand.Create(Snapshot, edit, origin, undoGroup));
+
+    public EditResult RemoveSpreadsheetProtection(Guid? worksheetId, ReadOnlySpan<char> password,
+        CancellationToken cancellationToken = default, long? baseRevision = null)
+    {
+        EnsureWritable();
+        var snapshot = Snapshot;
+        if (baseRevision.HasValue && baseRevision.Value != snapshot.Revision)
+            throw new EditConflictException("文档版本已变化，请重新读取保护设置。");
+        if (snapshot.Document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        var key = worksheetId is { } id
+            ? workbook.Sheets[DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == id)].Protection?.Key
+            : workbook.Protection?.Key;
+        cancellationToken.ThrowIfCancellationRequested();
+        if (key is not null && !key.Verify(password, cancellationToken))
+            throw new SpreadsheetProtectionException(key.CanVerify ? "保护密码不正确。" : "此文件的保护校验格式当前无法验证。", worksheetId);
+        cancellationToken.ThrowIfCancellationRequested();
+        return Execute(EditCommand.Create(snapshot, new VerifiedProtectionRemoval(worksheetId)));
+    }
+
+    public bool Undo() => Traverse(_undo, _redo, forward: false);
+    public bool Redo() => Traverse(_redo, _undo, forward: true);
+
+    private bool Traverse(List<HistoryEntry> from, List<HistoryEntry> to, bool forward)
+    {
+        DocumentSnapshot updated;
+        lock (_gate)
+        {
+            EnsureWritable();
+            if (from.Count == 0)
+                return false;
+            var entry = from[^1];
+            from.RemoveAt(from.Count - 1);
+            to.Add(entry);
+            _lastUndoGroup = null;
+            updated = _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, forward ? entry.After : entry.Before);
+        }
+        Changed?.Invoke(this, updated);
+        return true;
+    }
+
+    private void EnsureWritable()
+    {
+        if (IsReadOnly)
+            throw new InvalidOperationException("当前文档以只读方式打开。");
+    }
+
+    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source) Capture()
+    {
+        lock (_gate)
+            return (_snapshot, _path, _source);
+    }
+
+    internal void MarkSaved(DocumentSnapshot snapshot, string path, SourceFile source)
+    {
+        lock (_gate)
+        {
+            _path = path;
+            _source = source;
+            _displayName = null;
+            _savedDocument = snapshot.Document;
+            _lastUndoGroup = null;
+        }
+    }
+
+    private sealed record HistoryEntry(OfficeDocument Before, OfficeDocument After);
+}
+
+internal static class DocumentValidation
+{
+    internal const int MaximumCells = 750_000;
+    internal const int MaximumParagraphCharacters = 4_000_000;
+
+    internal static void Validate(OfficeDocument document)
+    {
+        if (document.Id == Guid.Empty)
+            throw new InvalidDataException("文档标识无效。");
+
+        switch (document)
+        {
+            case TextDocument text:
+                if (text.PunctuationCompression is { } compression && !Enum.IsDefined(compression))
+                    throw new InvalidDataException("文档的标点压缩设置无效。");
+                Assets(text.Assets);
+                TextBody(text.Paragraphs, text.Tables, text.Assets);
+                TextContentControls.ValidateItems(text.CustomXmlItems);
+                if (text.NativeGlossaryXml is not null) TextContentControls.ReadNative(text.NativeGlossaryXml, "glossaryDocument");
+                TextNumbering.Validate(text);
+                TextComments.Validate(text);
+                TextFigures.Validate(text);
+                TextProofing.Validate(text.Proofing);
+                TextNotes.Validate(text);
+                TextRevisions.Validate(text);
+                TextEditingProtectionPolicy.Validate(text);
+                Page(text.Page);
+                HeaderFooter(text.HeaderFooter);
+                TextSections.Validate(text);
+                TextPageDecorationValidation.CheckColor(text.PageBackgroundColor);
+                break;
+            case WorkbookDocument workbook:
+                if (!Enum.IsDefined(workbook.DateSystem))
+                    throw new InvalidDataException("工作簿的日期系统无效。");
+                Sheets(workbook.Sheets);
+                WorksheetProtectionPolicy.Validate(workbook.Protection);
+                WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
+                break;
+            case PresentationDocument presentation:
+                presentation.ViewSettings?.Validate();
+                if (!Dimension(presentation.Width) || !Dimension(presentation.Height))
+                    throw new InvalidDataException("幻灯片尺寸无效。");
+                Assets(presentation.Assets);
+                SlideMediaAsset.ValidateAssets(presentation.MediaAssets);
+                SlideVisualAsset.ValidateAssets(presentation.VisualAssets);
+                Slides(presentation.Slides, presentation.Assets, presentation.MediaAssets, presentation.VisualAssets);
+                SlideComments.Validate(presentation.CommentThreads);
+                break;
+            case PdfDocument pdf when pdf.Bytes.IsDefaultOrEmpty:
+                throw new InvalidDataException("PDF 未包含数据。");
+        }
+    }
+
+    internal static void TextBody(ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables,
+        ImmutableDictionary<Guid, RasterAsset> assets)
+    {
+        if (paragraphs.IsDefaultOrEmpty || paragraphs.Length > 100_000 || tables.IsDefault || tables.Length > 2_000)
+            throw new InvalidDataException("文档的段落数量超出支持范围。");
+        var ids = new HashSet<Guid>();
+        var bookmarkNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var anchorIds = paragraphs.Select(paragraph => paragraph.Id).ToHashSet();
+        long length = 0;
+        int paragraphCount = 0;
+        int pictureCount = 0;
+        int equationCount = 0;
+        int controlCount = 0;
+        ValidateParagraphs(paragraphs, allowFloatingPictures: true);
+        foreach (var table in tables)
+        {
+            if (table is null || !Unique(table.Id) || table.AfterParagraphId is { } anchor && !anchorIds.Contains(anchor)
+                || table.ColumnWidths.IsDefaultOrEmpty || table.ColumnWidths.Length > 63 || table.Rows.IsDefaultOrEmpty
+                || table.Rows.Length > 12_000 || table.ColumnWidths.Any(width => !double.IsFinite(width) || width is < 1 or > 14_400))
+                throw new InvalidDataException("表格的标识、尺寸或结构无效。");
+            foreach (var row in table.Rows)
+            {
+                if (row is null || !Unique(row.Id) || row.Cells.IsDefaultOrEmpty || row.Cells.Length > table.ColumnWidths.Length)
+                    throw new InvalidDataException("表格行结构无效。");
+                int column = 0;
+                foreach (var cell in row.Cells)
+                {
+                    if (cell is null || !Unique(cell.Id) || cell.ColumnSpan < 1 || cell.ColumnSpan > table.ColumnWidths.Length)
+                        throw new InvalidDataException("表格单元格结构无效。");
+                    column += cell.ColumnSpan;
+                    ValidateParagraphs(cell.Paragraphs, allowFloatingPictures: false);
+                }
+                if (column != table.ColumnWidths.Length)
+                    throw new InvalidDataException("表格行的列数不一致。");
+            }
+        }
+
+        bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);
+
+        void ValidateParagraphs(ImmutableArray<TextParagraph> content, bool allowFloatingPictures)
+        {
+            if (content.IsDefaultOrEmpty || (paragraphCount += content.Length) > 100_000)
+                throw new InvalidDataException("文档超出段落数量预算。");
+            foreach (var paragraph in content)
+            {
+                if (paragraph is null || !Unique(paragraph.Id) || paragraph.Runs.IsDefault
+                    || !Enum.IsDefined(paragraph.Role) || !Enum.IsDefined(paragraph.Alignment) || paragraph.OutlineLevel is < 0 or > 9)
+                    throw new InvalidDataException("段落数据无效。");
+                foreach (var run in paragraph.Runs)
+                {
+                    if (run?.Text is null || run.Format is null || run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
+                        throw new InvalidDataException("字符格式无效。");
+                    if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !assets.ContainsKey(picture.AssetId)
+                        || !Dimension(picture.Width) || !Dimension(picture.Height) || !double.IsFinite(picture.Rotation)
+                        || picture.AlternateText is null || picture.AlternateText.Length > 4096 || picture.Crop is { IsValid: false }
+                        || picture.Anchor is { } anchor && (!allowFloatingPictures || !anchor.IsValid)
+                        || ++pictureCount > TextPictures.MaximumPictures))
+                        throw new InvalidDataException("正文图片的标识、尺寸、裁剪、锚点或资源无效。");
+                    if (run.Equation is { } equation)
+                    {
+                        if (run.Picture is not null || run.Text is not "\uFFFC" || !Unique(equation.Id) || ++equationCount > TextEquations.Maximum)
+                            throw new InvalidDataException("正文公式的标识、插入位置或数量无效。");
+                        TextEquations.Validate(equation.Expression);
+                    }
+                    if (run.ContentControl is { } control)
+                    {
+                        if (run.Picture is not null || run.Equation is not null || run.Text is not "\uFFFC" || !Unique(control.Id) ||
+                            ++controlCount > TextContentControls.Maximum)
+                            throw new InvalidDataException("内容控件的标识、插入位置或数量无效。");
+                        if (control.Block && (!allowFloatingPictures || paragraph.Runs.Length != 1))
+                            throw new InvalidDataException("块级内容控件需要独立段落。");
+                        TextContentControls.Validate(control);
+                        if (control.Picture is { } image && (!Unique(image.Id) || !assets.ContainsKey(image.AssetId) || !Dimension(image.Width) ||
+                            !Dimension(image.Height) || !double.IsFinite(image.Rotation) || image.Anchor is not null ||
+                            image.AlternateText is null || image.AlternateText.Length > 4096 || image.Crop is { IsValid: false } ||
+                            ++pictureCount > TextPictures.MaximumPictures))
+                            throw new InvalidDataException("图片控件的资源、标识或尺寸无效。");
+                    }
+                    length += run.Text.Length;
+                    if (length > MaximumParagraphCharacters)
+                        throw new InvalidDataException("文档超出文字容量。");
+                }
+                TextProofing.Validate(paragraph.Proofing);
+                TextNavigation.Validate(paragraph, ids, bookmarkNames);
+                TextFields.Validate(paragraph, ids);
+            }
+        }
+    }
+
+    internal static void Page(PageSetup page)
+    {
+        if (page is null || !Dimension(page.Width) || !Dimension(page.Height)
+            || !Margin(page.Left) || !Margin(page.Right) || !Margin(page.Top) || !Margin(page.Bottom)
+            || page.Left + page.Right >= page.Width - 36 || page.Top + page.Bottom >= page.Height - 36)
+            throw new InvalidDataException("页幅或页边距无效。");
+
+        static bool Margin(double value) => double.IsFinite(value) && value >= 0;
+    }
+
+    internal static void HeaderFooter(PageHeaderFooter? content)
+    {
+        if (content is null) return;
+        if (!double.IsFinite(content.HeaderDistance) || !double.IsFinite(content.FooterDistance) ||
+            content.HeaderDistance is < 0 or > 14_400 || content.FooterDistance is < 0 or > 14_400 ||
+            content.Bands().Any(band => band.Template is null || band.Template.Length > RunningPageText.MaximumLength ||
+                band.Alignment is not (ParagraphAlignment.Left or ParagraphAlignment.Center or ParagraphAlignment.Right)))
+            throw new InvalidDataException("页眉、页脚文本或距页边的位置超出支持范围。");
+    }
+
+    internal static void Sheets(ImmutableArray<Worksheet> sheets)
+    {
+        if (sheets.IsDefaultOrEmpty || sheets.Length > 255)
+            throw new InvalidDataException("工作表数量超出支持范围。");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var ids = new HashSet<Guid>();
+        foreach (var sheet in sheets)
+        {
+            if (sheet is null || sheet.Id == Guid.Empty || !ids.Add(sheet.Id)
+                || string.IsNullOrWhiteSpace(sheet.Name) || sheet.Name.Length > 31 || !names.Add(sheet.Name)
+                || sheet.Name.IndexOfAny([':', '\\', '/', '?', '*', '[', ']']) >= 0 || sheet.Name.StartsWith('\'') || sheet.Name.EndsWith('\''))
+                throw new InvalidDataException("工作表名称或标识无效。");
+            if (sheet.Cells is null || sheet.Cells.Count > MaximumCells)
+                throw new InvalidDataException("工作表超出单元格预算。");
+            if (!sheet.FrozenPane.IsValid)
+                throw new InvalidDataException("工作表冻结位置超出范围。");
+            WorksheetValidationRules.Validate(sheet.Validations);
+            WorksheetMerges.Validate(sheet.Merges);
+            WorksheetConditionalFormats.Validate(sheet.ConditionalFormats);
+            WorksheetProtectionPolicy.Validate(sheet.Protection);
+            WorksheetProtectionPolicy.ValidateRanges(sheet.EditableRanges);
+            WorksheetFilters.Validate(sheet.AutoFilter, sheet.ManuallyHiddenRows);
+            WorksheetOutline.Validate(sheet.Outline, sheet.ManuallyHiddenColumns);
+            WorksheetPrintSettings.Validate(sheet.PrintSettings);
+            WorksheetGridLayout.Validate(sheet);
+            foreach (var (address, cell) in sheet.Cells)
+                Cell(address, cell ?? throw new InvalidDataException("单元格为空。"));
+        }
+        WorkbookTables.Validate(sheets);
+        WorkbookLegacyArrays.Validate(sheets);
+        WorkbookPivots.Validate(sheets);
+        WorkbookCharts.Validate(sheets);
+        WorksheetDrawings.Validate(sheets);
+        WorkbookSparklines.Validate(sheets);
+        WorksheetNotes.Validate(sheets);
+    }
+
+    internal static void Cell(CellAddress address, Cell? cell)
+    {
+        if (!address.IsValid || (cell != null && (cell.Input is null || cell.Input.Length > 32_767
+            || !Enum.IsDefined(cell.ValueKind) || cell.Style is { } style &&
+            (!Enum.IsDefined(style.NumberFormat) || !Enum.IsDefined(style.HorizontalAlignment))
+            || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
+            throw new InvalidDataException("单元格地址、内容长度或类型无效。");
+    }
+
+    internal static void Slides(ImmutableArray<Slide> slides, ImmutableDictionary<Guid, RasterAsset> assets,
+        ImmutableDictionary<Guid, SlideMediaAsset> mediaAssets, ImmutableDictionary<Guid, SlideVisualAsset> visualAssets)
+    {
+        if (slides.IsDefaultOrEmpty || slides.Length > 2_000)
+            throw new InvalidDataException("幻灯片数量超出支持范围。");
+        var ids = new HashSet<Guid>();
+        var slideIds = slides.Where(slide => slide is not null).Select(slide => slide.Id).ToHashSet();
+        long tableCells = 0;
+        long chartCells = 0;
+        int equations = 0;
+        foreach (var slide in slides)
+        {
+            if (slide is null || slide.Id == Guid.Empty || !ids.Add(slide.Id) || slide.Objects.IsDefault || slide.Objects.Length > 5_000
+                || slide.Notes is null || slide.Notes.Length > 100_000)
+                throw new InvalidDataException("幻灯片结构无效。");
+            slide.Transition?.Validate();
+            SlideAnimations.Validate(slide.Animations, slide.Objects);
+            if (slide.Rehearsal is { } rehearsal && rehearsal.AdvanceDelay(slide.Animations) != slide.Transition?.AdvanceAfterMilliseconds)
+                throw new InvalidDataException("排练计时与当前的推进时间不一致。");
+            foreach (var item in slide.Objects)
+            {
+                if (item?.ClickAction is { } action && (!action.IsValid || action.TargetSlideId is { } target && !slideIds.Contains(target)))
+                    throw new InvalidDataException("放映动作或目标幻灯片无效。");
+                if (item?.Bounds is not { } bounds || item.Id == Guid.Empty || !ids.Add(item.Id) || item.Text is null
+                    || item.Text.Length > 65_535 || !double.IsFinite(item.PointSize) || item.PointSize is < 1 or > 400
+                    || !Enum.IsDefined(item.Kind) || !Enum.IsDefined(item.Alignment)
+                    || !double.IsFinite(bounds.X) || !double.IsFinite(bounds.Y) || !Dimension(bounds.Width)
+                    || !Dimension(bounds.Height) || !double.IsFinite(item.Rotation) || item.AlternateText is null
+                    || item.AlternateText.Length > 4096 || item.MorphKey is { } morphKey && !SlideMorphKeys.IsValid(morphKey) ||
+                    (item.Kind == SlideObjectKind.Table) != (item.Table is not null) ||
+                    (item.Kind == SlideObjectKind.Chart) != (item.Chart is not null) ||
+                    (item.Kind == SlideObjectKind.Media) != (item.Media is not null) ||
+                    (item.Kind == SlideObjectKind.Image && item.AssetId is null && item.Visual is null) ||
+                    (item.Visual is not null && item.Kind != SlideObjectKind.Image) ||
+                    (item.AssetId is { } assetId && (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Media) || !assets.ContainsKey(assetId))) ||
+                    (item.Crop is { } crop && (item.AssetId is null && item.Visual is null || !crop.IsValid)))
+                    throw new InvalidDataException("幻灯片对象的几何或文字数据无效。");
+                item.TextBox?.Validate();
+                if (item.RichText is { } richText)
+                {
+                    richText.Validate();
+                    if ((equations += richText.EquationCount) > TextEquations.Maximum)
+                        throw new InvalidDataException("演示文件超出可编辑公式数量。");
+                    if (item.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) || item.Text != richText.PlainText)
+                        throw new InvalidDataException("幻灯片富文本与对象的文字内容不一致。");
+                }
+                item.Media?.Validate(mediaAssets);
+                item.Visual?.Validate(visualAssets);
+                if (item.Chart is { } chart)
+                {
+                    chart.Validate();
+                    chartCells += (long)chart.Categories.Length * (chart.Series.Length + 1);
+                    if (chartCells > SlideChart.MaximumDocumentCells)
+                        throw new InvalidDataException("演示文稿超出图表数据预算。");
+                }
+                if (item.Table is { } table)
+                {
+                    table.Validate();
+                    tableCells += (long)table.RowCount * table.ColumnCount;
+                    if (tableCells > SlideTable.MaximumDocumentCells)
+                        throw new InvalidDataException("演示文稿超出表格单元格预算。");
+                }
+            }
+        }
+    }
+
+    private static bool Dimension(double value) => double.IsFinite(value) && value is > 0 and <= 14_400;
+
+    internal static void AssetBudget(ImmutableDictionary<Guid, RasterAsset> assets)
+    {
+        if (assets is null || assets.Count > 2000 ||
+            assets.Values.Sum(asset => asset is null || asset.Bytes.IsDefault ? 0L : asset.Bytes.Length) > RasterAsset.MaximumTotalBytes)
+            throw new InvalidDataException("文档超出图片资源总预算。");
+    }
+
+    private static void Assets(ImmutableDictionary<Guid, RasterAsset> assets)
+    {
+        AssetBudget(assets);
+        foreach (var (id, asset) in assets)
+        {
+            if (asset is null || asset.Id != id)
+                throw new InvalidDataException("图片资产标识无效。");
+            asset.Validate();
+        }
+    }
+
+    internal static int IndexOf<T>(ImmutableArray<T> items, Predicate<T> predicate)
+    {
+        int index = FindIndex(items, predicate);
+        return index >= 0 ? index : throw new EditConflictException("编辑目标已不存在。");
+    }
+
+    internal static int FindIndex<T>(ImmutableArray<T> items, Predicate<T> predicate)
+    {
+        for (int i = 0; i < items.Length; i++)
+            if (predicate(items[i]))
+                return i;
+        return -1;
+    }
+}

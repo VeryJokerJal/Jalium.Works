@@ -1,0 +1,542 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+
+namespace Jalium.Works.Sdk;
+
+public sealed class WorksSession : IAsyncDisposable
+{
+    private const int HistoryWindow = 64;
+    private const int IdempotencyWindow = 4096;
+    private readonly object _gate = new();
+    private readonly object _calculationGate = new();
+    private DocumentSession? _session;
+    private readonly ImmutableArray<CompatibilityNotice> _compatibility;
+    private readonly DocumentOutput.PresentationPageCache? _presentationPages;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly TaskCompletionSource _closed = NewSignal();
+    private readonly SortedDictionary<long, DocumentSnapshot> _snapshots = [];
+    private readonly SortedDictionary<long, WorksChange> _changes = [];
+    private readonly Dictionary<Guid, (string Digest, EditResult Result)> _commands = [];
+    private readonly Queue<Guid> _commandOrder = [];
+    private TaskCompletionSource _changed = NewSignal();
+    private bool _closing;
+    private bool _cancelIssued;
+    private int _operations;
+    private string _origin = "Host";
+    private ImmutableArray<Guid> _targets = [];
+    private WorkbookCalculation? _calculation;
+    private long _calculationRevision = -1;
+
+    internal WorksSession(DocumentSession session)
+    {
+        _session = session;
+        var initial = session.Snapshot;
+        DocumentId = initial.Document.Id;
+        Kind = initial.Document.Kind;
+        if (Kind == DocumentKind.Presentation) _presentationPages = new();
+        _compatibility = session.Notices;
+        _snapshots[initial.Revision] = initial;
+        _session.Changed += Committed;
+    }
+
+    public Guid DocumentId { get; }
+    public DocumentKind Kind { get; }
+    internal (long Recorded, long Reused, int Retained, long EstimatedBytes) GetPresentationRenderStatistics()
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            var statistics = (_presentationPages ?? throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "render-statistics",
+                "当前会话不是演示文稿。", "使用演示文稿会话。")).Statistics;
+            return (statistics.RecordedPages, statistics.ReusedPages, statistics.RetainedPages, statistics.EstimatedRetainedBytes);
+        }
+    }
+    public DocumentFormat? SourceFormat
+    {
+        get { lock (_gate) { EnsureOpen(); return Engine.SourceFormat; } }
+    }
+    public ImmutableArray<CompatibilityNotice> Compatibility => _compatibility;
+    private DocumentSession Engine => _session ?? throw WorksSdk.Error("SESSION_CLOSED", "session", "文档会话已关闭。", "打开新的会话。");
+    public bool IsDirty
+    {
+        get { lock (_gate) { EnsureOpen(); return Engine.IsDirty; } }
+    }
+    public WorksSessionState State
+    {
+        get
+        {
+            lock (_gate)
+                return _closed.Task.IsCompleted ? WorksSessionState.Closed : _closing ? WorksSessionState.Closing :
+                    Engine.IsReadOnly ? WorksSessionState.ReadOnly : WorksSessionState.Ready;
+        }
+    }
+
+    internal DocumentSession GetEditorSession()
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            return Engine;
+        }
+    }
+
+    internal Task<EditResult> RemoveSpreadsheetProtectionAsync(Guid? worksheetId, string password, CancellationToken cancellationToken)
+        => Start(token => Task.Run(() => Engine.RemoveSpreadsheetProtection(worksheetId, password.AsSpan(), token), token),
+            cancellationToken, "spreadsheet-protection");
+
+    public ImmutableArray<WorksCapability> GetCapabilities()
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            return
+            [
+                new(WorksOperation.Read, WorksSupport.Limited, "文档、工作簿、演示或 PDF 的受支持格式子集"),
+                new(WorksOperation.Render, WorksSupport.Limited, "固定页面 PDF 布局与逻辑视口"),
+                new(WorksOperation.Edit, Engine.IsReadOnly ? WorksSupport.ViewOnly : WorksSupport.Limited, "类型化文档编辑事务"),
+                new(WorksOperation.Calculate, Kind == DocumentKind.Workbook ? WorksSupport.Limited : WorksSupport.Unsupported, "工作簿公式子集"),
+                new(WorksOperation.Execute, WorksSupport.Unsupported, "宏、外部查询和脚本"),
+                new(WorksOperation.Export, WorksSupport.Limited, "兼容报告与固定修订 PDF 导出"),
+                new(WorksOperation.RoundTrip, Compatibility.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss)
+                    ? WorksSupport.Preserved : WorksSupport.Limited, "源包未变时可逐字节复制")
+            ];
+        }
+    }
+
+    public DocumentSnapshot GetSnapshot(long? revision = null)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            if (revision is null)
+                return Engine.Snapshot;
+            if (_snapshots.TryGetValue(revision.Value, out var snapshot))
+                return snapshot;
+            var latest = Engine.Snapshot;
+            if (latest.Revision == revision)
+                return latest;
+            throw WorksSdk.Error("REVISION_NOT_AVAILABLE", "snapshot", "请求的修订不在可用快照窗口内。", "读取最新快照。");
+        }
+    }
+
+    public EditResult ApplyCommands(ApplyRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        lock (_gate)
+        {
+            EnsureOpen();
+            if (Engine.IsReadOnly)
+                throw WorksSdk.Error("PERMISSION_DENIED", "commands", "会话为只读。", "使用允许编辑的文档。");
+            if (request.DocumentId != DocumentId || request.IdempotencyKey == Guid.Empty || request.Edits.IsDefaultOrEmpty
+                || request.Edits.Length > 1024 || string.IsNullOrWhiteSpace(request.ActorId) || request.ActorId.Length > 128
+                || string.IsNullOrWhiteSpace(request.Origin) || request.Origin.Length > 64)
+                throw WorksSdk.Error("INVALID_ARGUMENT", "commands", "命令缺少有效标识、操作者或编辑数据。", "核对命令契约。");
+            string digest;
+            try { digest = Digest(request); }
+            catch (Exception error) when (error is not (WorksSdkException or OutOfMemoryException)) { throw WorksSdk.Fault(error, "commands"); }
+            if (_commands.TryGetValue(request.IdempotencyKey, out var applied))
+            {
+                if (applied.Digest != digest)
+                    throw WorksSdk.Error("IDEMPOTENCY_CONFLICT", "commands", "幂等键已用于另一组命令。", "为新的操作生成独立键。");
+                return applied.Result;
+            }
+
+            try
+            {
+                var batch = new EditBatch(request.Edits);
+                _origin = request.Origin;
+                _targets = batch.Targets;
+                var result = Engine.Execute(new EditCommand(request.IdempotencyKey, DocumentId, request.BaseRevision,
+                    request.ActorId, batch, request.Origin));
+                _commands[request.IdempotencyKey] = (digest, result);
+                _commandOrder.Enqueue(request.IdempotencyKey);
+                if (_commandOrder.Count > IdempotencyWindow)
+                    _commands.Remove(_commandOrder.Dequeue());
+                return result;
+            }
+            catch (Exception error) when (error is not (WorksSdkException or OutOfMemoryException))
+            {
+                throw WorksSdk.Fault(error, "commands");
+            }
+            finally { _origin = "Host"; _targets = []; }
+        }
+    }
+
+    public bool Undo() => TraverseHistory("Undo", session => session.Undo());
+    public bool Redo() => TraverseHistory("Redo", session => session.Redo());
+
+    private bool TraverseHistory(string operation, Func<DocumentSession, bool> apply)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            if (Engine.IsReadOnly)
+                throw WorksSdk.Error("PERMISSION_DENIED", "commands", "会话为只读。", "使用允许编辑的文档。");
+            _origin = operation;
+            try { return apply(Engine); }
+            finally { _origin = "Host"; }
+        }
+    }
+
+    public Task<CalculationResult> CalculateAsync(Guid sheetId, CellRange range, long? revision = null,
+        CancellationToken cancellationToken = default)
+    {
+        var snapshot = GetSnapshot(revision);
+        return Start(token => Task.Run(() =>
+        {
+            if (snapshot.Document is not WorkbookDocument workbook)
+                throw WorksSdk.Error("FEATURE_UNSUPPORTED", "calculate", "当前文档不包含工作表。", "打开工作簿后计算。");
+            if (!range.Start.IsValid || !range.End.IsValid)
+                throw WorksSdk.Error("INVALID_ARGUMENT", "calculate", "范围包含无效地址。", "选择工作表边界内的单元格。");
+            if (range.Count > 20_000)
+                throw WorksSdk.Error("RESOURCE_LIMIT", "calculate", "一次查询支持至多 20,000 个结果。", "拆分查询范围。");
+            var sheet = workbook.Sheets.FirstOrDefault(item => item.Id == sheetId)
+                ?? throw WorksSdk.Error("OBJECT_NOT_FOUND", "calculate", "指定的工作表不存在。", "从文档快照读取工作表标识。");
+            var calculation = CalculationFor(workbook, snapshot.Revision);
+            var cells = ImmutableArray.CreateBuilder<CalculatedCell>((int)range.Count);
+            var errors = ImmutableArray.CreateBuilder<WorksDiagnostic>();
+            for (int row = range.Top; row <= range.Bottom; row++)
+            {
+                token.ThrowIfCancellationRequested();
+                for (int column = range.Left; column <= range.Right; column++)
+                {
+                    var address = new CellAddress(row, column);
+                    var cell = sheet.Cells.GetValueOrDefault(address);
+                    var reading = calculation.Inspect(sheet.Id, address);
+                    var value = reading.Value;
+                    var appearance = calculation.GetCellAppearance(sheet.Id, address);
+                    var style = appearance.Style;
+                    cells.Add(new CalculatedCell(address, cell?.Input, value, value.Display(style, CultureInfo.InvariantCulture, workbook.DateSystem))
+                        { ImportedStaleValue = reading.ImportedStaleValue, DisplayStyle = style, DataBar = appearance.DataBar, Icon = appearance.Icon });
+                    if (reading.ImportedStaleValue.HasValue && errors.Count < 100)
+                        errors.Add(WorksSdk.Diagnostic("FORMULA_STALE_CACHE", $"{sheet.Name}!{address}", "公式缺少当前引擎的可验证结果。",
+                            "ImportedStaleValue 保存源文件的旧值。请用支持此公式的计算引擎重算。", severity: WorksSeverity.Warning));
+                    else if (value.Kind == FormulaValueKind.Error && errors.Count < 100)
+                        errors.Add(WorksSdk.Diagnostic("CALCULATION_FAILED", $"{sheet.Name}!{address}", value.Text ?? "公式计算失败。",
+                            "检查公式、引用及当前函数覆盖范围。"));
+                }
+            }
+            return new CalculationResult(snapshot.Revision, sheet.Id, range, cells.MoveToImmutable(), errors.ToImmutable());
+        }, token), cancellationToken, "calculate");
+    }
+
+    private WorkbookCalculation CalculationFor(WorkbookDocument workbook, long revision)
+    {
+        lock (_calculationGate)
+        {
+            if (revision < _calculationRevision) return new WorkbookCalculation(workbook);
+            _calculation = _calculation?.WithDocument(workbook) ?? new WorkbookCalculation(workbook);
+            _calculationRevision = revision;
+            return _calculation;
+        }
+    }
+
+    internal Task<WorksheetSearchResult> FindWorksheetCellsAsync(Guid sheetId, string query, CellAddress after, long? revision,
+        IProgress<WorksheetSearchProgress>? progress, CancellationToken cancellationToken)
+    {
+        var snapshot = GetSnapshot(revision);
+        if (snapshot.Document is not WorkbookDocument)
+            throw WorksSdk.Error("DOCUMENT_KIND_MISMATCH", "find-cells", "当前文档不包含工作表。", "打开工作簿后查找。");
+        return Start(token => Task.Run(() => WorksheetSearch.FindNext(snapshot, sheetId, query, after, progress, token), token),
+            cancellationToken, "find-cells");
+    }
+
+    public Task<LayoutSnapshot> LayoutAsync(long? revision = null, LayoutOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => Start(token =>
+        {
+            var snapshot = GetSnapshot(revision);
+            return WorksLayout.BuildAsync(snapshot, options ?? new LayoutOptions(), _presentationPages, token, WorksheetSource(snapshot));
+        }, cancellationToken, "layout");
+
+    /// <summary>Renders a fixed-layout page from the specified session revision to a caller-owned PNG stream.</summary>
+    public Task<PngPageReceipt> RenderPagePngAsync(Stream output, PngPageOptions options, long? revision = null,
+        CancellationToken cancellationToken = default)
+        => Start(token =>
+        {
+            var snapshot = GetSnapshot(revision);
+            var renderOptions = options is { WorksheetSource: null } && WorksheetSource(snapshot) is { } source
+                ? options with { WorksheetSource = source } : options;
+            return DocumentOutput.RenderPagePngAsync(snapshot, output, renderOptions!, _presentationPages, token);
+        }, cancellationToken, "render-png");
+
+    public SavePreview PreviewSave(DocumentFormat format)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            try { return DocumentStore.PreviewSave(Engine, format); }
+            catch (Exception error) when (error is not OutOfMemoryException) { throw WorksSdk.Fault(error, "save"); }
+        }
+    }
+
+    /// <summary>Checks the exact destination, including whether a legacy JWORK source needs a new path.</summary>
+    public SavePreview PreviewSave(string path)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            try { return DocumentStore.PreviewSave(Engine, path); }
+            catch (Exception error) when (error is not OutOfMemoryException) { throw WorksSdk.Fault(error, "save"); }
+        }
+    }
+
+    public Task<WriteReceipt> SaveAsync(string path, SaveOptions? options = null, CancellationToken cancellationToken = default)
+        => Start(token => DocumentStore.SaveFileAsync(Engine, path, options, token), cancellationToken, "save");
+
+    public Task<WriteReceipt> SaveCopyAsync(Stream output, DocumentFormat format, bool allowLoss = false,
+        CancellationToken cancellationToken = default)
+        => Start(token => DocumentStore.WriteCopyAsync(Engine, output, format, allowLoss, token), cancellationToken, "save");
+
+    public Task<PdfArtifact> ExportAsync(Stream output, string title, long? revision = null, bool allowLoss = false,
+        CancellationToken cancellationToken = default)
+        => ExportCoreAsync(output, title, revision, allowLoss, null, cancellationToken);
+
+    /// <summary>Exports a fixed-page PDF and records its font decisions and text geometry.</summary>
+    public Task<PdfArtifact> ExportWithEnvironmentAsync(Stream output, string title, FixedPageSettings? settings = null,
+        long? revision = null, bool allowLoss = false, CancellationToken cancellationToken = default)
+        => ExportCoreAsync(output, title, revision, allowLoss, settings ?? FixedPageSettings.Capture(), cancellationToken);
+
+    private Task<PdfArtifact> ExportCoreAsync(Stream output, string title, long? revision, bool allowLoss,
+        FixedPageSettings? settings, CancellationToken cancellationToken)
+        => Start(async token =>
+        {
+            ArgumentNullException.ThrowIfNull(output);
+            if (!output.CanWrite)
+                throw new ArgumentException("输出流需要可写。", nameof(output));
+            if (!allowLoss && Compatibility.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
+                throw new CompatibilityException(new SavePreview(DocumentFormat.Pdf, Compatibility));
+            var snapshot = GetSnapshot(revision);
+            var source = WorksheetSource(snapshot);
+            if (settings is { WorksheetSource: null } && source is not null) settings = settings with { WorksheetSource = source };
+            var artifact = settings is null
+                ? await DocumentOutput.RenderPdfAsync(snapshot, title, null, _presentationPages, token, source).ConfigureAwait(false)
+                : await DocumentOutput.RenderPdfWithEnvironmentAsync(snapshot, title, settings, _presentationPages, token).ConfigureAwait(false);
+            await output.WriteAsync(artifact.Bytes, token).ConfigureAwait(false);
+            return artifact;
+        }, cancellationToken, "export");
+
+    private WorksheetPrintSource? WorksheetSource(DocumentSnapshot snapshot)
+    {
+        if (snapshot.Document is not WorkbookDocument workbook || !workbook.Sheets.Any(sheet => sheet.PrintSettings?.PageBands is not null))
+            return null;
+        string? name = Engine.Path ?? Engine.DisplayName;
+        return string.IsNullOrEmpty(name) ? null : new WorksheetPrintSource(WorksheetPrintSource.FromPath(name).FileName);
+    }
+
+    public ImmutableArray<WorksDiagnostic> Validate(long? revision = null)
+    {
+        var snapshot = GetSnapshot(revision);
+        var result = ImmutableArray.CreateBuilder<WorksDiagnostic>();
+        foreach (var notice in Compatibility)
+            result.Add(WorksSdk.Diagnostic(notice.Code, notice.Location, notice.Message, "处理前检查兼容性报告。",
+                severity: notice.Impact == CompatibilityImpact.Information ? WorksSeverity.Information : WorksSeverity.Warning));
+        if (snapshot.Document is PresentationDocument presentation)
+            foreach (var shape in presentation.Slides.SelectMany(slide => slide.Objects))
+                if (shape.Kind == SlideObjectKind.Image && string.IsNullOrWhiteSpace(shape.AlternateText))
+                    result.Add(WorksSdk.Diagnostic("ALT_TEXT_MISSING", shape.Id.ToString(), "图片缺少替代文字。",
+                        "添加描述图片用途的替代文字。", severity: WorksSeverity.Warning));
+        return result.ToImmutable();
+    }
+
+    public async IAsyncEnumerable<WorksChange> SubscribeChanges(long afterRevision,
+        [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        using var lease = Enter(cancellationToken, track: false);
+        var token = lease.Token;
+        while (true)
+        {
+            WorksChange[] changes;
+            Task pending;
+            lock (_gate)
+            {
+                token.ThrowIfCancellationRequested();
+                var latest = Engine.Snapshot.Revision;
+                var earliest = _snapshots.Keys.First();
+                if (afterRevision < earliest || afterRevision > latest)
+                    throw WorksSdk.Error("CHANGE_WINDOW_MISSED", "changes", "游标不在可续订窗口中。", "从最新快照重新开始订阅。");
+                changes = _changes.Where(pair => pair.Key > afterRevision).Select(pair => pair.Value).ToArray();
+                pending = _changed.Task;
+            }
+            if (changes.Length == 0)
+                await pending.WaitAsync(token).ConfigureAwait(false);
+            else
+                foreach (var change in changes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    afterRevision = change.Revision;
+                    yield return change;
+                }
+        }
+    }
+
+    internal async Task<T> Start<T>(Func<CancellationToken, Task<T>> operation, CancellationToken token, string location)
+    {
+        using var lease = Enter(token);
+        return await WorksSdk.Guard(() => operation(lease.Token), location).ConfigureAwait(false);
+    }
+
+    private Operation Enter(CancellationToken token, bool track = true)
+    {
+        lock (_gate)
+        {
+            EnsureOpen();
+            token.ThrowIfCancellationRequested();
+            var linked = CancellationTokenSource.CreateLinkedTokenSource(token, _lifetime.Token);
+            if (track) _operations++;
+            return new Operation(this, linked, track);
+        }
+    }
+
+    private void Committed(object? sender, DocumentSnapshot snapshot)
+    {
+        lock (_gate)
+        {
+            if (_closing)
+                return;
+            _snapshots[snapshot.Revision] = snapshot;
+            _changes[snapshot.Revision] = new WorksChange(snapshot.Revision, _targets, _origin, DateTimeOffset.UtcNow);
+            while (_snapshots.Count > HistoryWindow + 1)
+            {
+                long first = _snapshots.Keys.First();
+                _snapshots.Remove(first);
+                _changes.Remove(first + 1);
+            }
+            var ready = _changed;
+            _changed = NewSignal();
+            ready.TrySetResult();
+        }
+    }
+
+    private void EnsureOpen()
+    {
+        if (_closing)
+            throw WorksSdk.Error("SESSION_CLOSED", "session", "文档会话已关闭。", "打开新的会话。");
+    }
+
+    public ValueTask DisposeAsync()
+    {
+        lock (_gate)
+        {
+            if (_closing)
+                return new ValueTask(_closed.Task);
+            _closing = true;
+            Engine.Changed -= Committed;
+            _snapshots.Clear();
+            _changes.Clear();
+            _commands.Clear();
+            _commandOrder.Clear();
+        }
+        _lifetime.Cancel();
+        lock (_gate)
+        {
+            _cancelIssued = true;
+            if (_operations == 0) FinishClose();
+        }
+        return new ValueTask(_closed.Task);
+    }
+
+    private void FinishClose()
+    {
+        _session = null;
+        _calculation = null;
+        _lifetime.Dispose();
+        if (_presentationPages is { } pages) _ = ReleasePagesAsync(pages);
+        else _closed.TrySetResult();
+    }
+
+    private async Task ReleasePagesAsync(DocumentOutput.PresentationPageCache pages)
+    {
+        try
+        {
+            await pages.DisposeAsync().ConfigureAwait(false);
+            _closed.TrySetResult();
+        }
+        catch (Exception error)
+        {
+            _closed.TrySetException(error);
+        }
+    }
+
+    private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    private sealed class Operation(WorksSession owner, CancellationTokenSource cancellation, bool track) : IDisposable
+    {
+        public CancellationToken Token => cancellation.Token;
+        public void Dispose()
+        {
+            cancellation.Dispose();
+            if (!track) return;
+            lock (owner._gate)
+                if (--owner._operations == 0 && owner._cancelIssued)
+                    owner.FinishClose();
+        }
+    }
+
+    internal static string Digest(ApplyRequest request)
+    {
+        using var stream = new MemoryStream();
+        using var writer = new Utf8JsonWriter(stream);
+        writer.WriteStartArray();
+        writer.WriteStringValue(request.DocumentId);
+        writer.WriteNumberValue(request.BaseRevision);
+        writer.WriteStringValue(request.ActorId);
+        writer.WriteStringValue(request.Origin);
+        int remaining = 4096;
+        foreach (var edit in request.Edits)
+        {
+            if (edit is null)
+                throw WorksSdk.Error("INVALID_ARGUMENT", "commands", "编辑批次包含空操作。", "提供非空编辑命令。");
+            WriteEdit(writer, edit, 0, ref remaining);
+        }
+        writer.WriteEndArray();
+        writer.Flush();
+        return Convert.ToHexString(SHA256.HashData(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
+    }
+
+    private static void WriteEdit(Utf8JsonWriter writer, DocumentEdit edit, int depth, ref int remaining)
+    {
+        if (edit is null || depth > 16 || --remaining < 0)
+            throw WorksSdk.Error("RESOURCE_LIMIT", "commands", "命令批次的嵌套或操作数量超出预算。", "拆分编辑批次。");
+        writer.WriteStartArray();
+        writer.WriteStringValue(edit.GetType().Name);
+        if (edit is EditBatch batch)
+            foreach (var child in batch.Edits) WriteEdit(writer, child, depth + 1, ref remaining);
+        else
+            Canonical(writer, JsonSerializer.SerializeToElement(edit, CommandDigestJson.Default.GetTypeInfo(edit.GetType())
+                ?? throw WorksSdk.Error("INVALID_ARGUMENT", "commands", "无法识别编辑命令。", "使用此版本 SDK 提供的编辑命令。")));
+        writer.WriteEndArray();
+    }
+
+    private static void Canonical(Utf8JsonWriter writer, JsonElement json)
+    {
+        switch (json.ValueKind)
+        {
+            case JsonValueKind.Object:
+                writer.WriteStartObject();
+                foreach (var member in json.EnumerateObject().OrderBy(property => property.Name, StringComparer.Ordinal))
+                {
+                    writer.WritePropertyName(member.Name);
+                    Canonical(writer, member.Value);
+                }
+                writer.WriteEndObject();
+                break;
+            case JsonValueKind.Array:
+                writer.WriteStartArray();
+                foreach (var item in json.EnumerateArray()) Canonical(writer, item);
+                writer.WriteEndArray();
+                break;
+            default: json.WriteTo(writer); break;
+        }
+    }
+}
+
+[JsonSourceGenerationOptions(DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingDefault, GenerationMode = JsonSourceGenerationMode.Metadata)]
+[JsonSerializable(typeof(DocumentEdit))]
+internal sealed partial class CommandDigestJson : JsonSerializerContext;

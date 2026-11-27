@@ -1,0 +1,73 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:works="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:widgets="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <Style TargetType="{x:Type works:EditorFrame}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:EditorFrame}">
+        <Grid Background="{DynamicResource Works.Paper}">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="54" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="36" />
+          </Grid.RowDefinitions>
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,0,14,0">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE72B;" Command="{Binding HomeCommand}" ToolTip="返回工作区"
+                                  automation:AutomationProperties.Name="返回工作区" />
+                <Border Width="32" Height="32" Background="{Binding Tint}" CornerRadius="7" Margin="8,0,9,0">
+                  <TextBlock Style="{StaticResource Works.Glyph}" Text="{Binding Icon}" Foreground="{Binding Accent}" />
+                </Border>
+                <StackPanel VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" FontWeight="SemiBold" Text="{Binding Title}" MaxWidth="340" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="11" Text="{Binding FileStatus}" Margin="0,2,0,0" />
+                </StackPanel>
+              </StackPanel>
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal" Visibility="{Binding EditingVisibility}">
+                  <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7A7;" Command="{Binding UndoCommand}" ToolTip="撤销（Ctrl+Z）" automation:AutomationProperties.Name="撤销" />
+                  <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7A6;" Command="{Binding RedoCommand}" ToolTip="重做（Ctrl+Y）" automation:AutomationProperties.Name="重做" />
+                  <Border Width="1" Height="22" Background="{DynamicResource Works.Line}" Margin="6,0" />
+                </StackPanel>
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding FindCommand}" ToolTip="查找（Ctrl+F）" automation:AutomationProperties.Name="查找" />
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE749;" Command="{Binding PreviewCommand}" ToolTip="打印预览（Ctrl+P）" automation:AutomationProperties.Name="打印预览" />
+                <widgets:WorkButton Height="33" Content="导出 PDF" Command="{Binding ExportCommand}" Visibility="{Binding ExportVisibility}" />
+                <widgets:WorkButton Height="33" Content="合规验证" Command="{Binding ValidatePdfCommand}" Visibility="{Binding PdfValidationVisibility}" />
+                <widgets:WorkButton Height="33" Content="另存为" Command="{Binding SaveAsCommand}" Visibility="{Binding EditingVisibility}" />
+                <widgets:WorkButton Style="{StaticResource Works.Primary}" Height="33" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}"
+                                  Padding="15,0" Margin="5,0,0,0" ToolTip="保存（Ctrl+S）" />
+              </StackPanel>
+            </Grid>
+          </Border>
+          <Border Grid.Row="1" Visibility="{Binding NoticeVisibility}" Background="{DynamicResource Works.WarnTint}"
+                  BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="18,3">
+            <DockPanel LastChildFill="True">
+              <widgets:WorkButton DockPanel.Dock="Right" Command="{Binding NoticesCommand}" Content="查看报告" Height="29" />
+              <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Warn}" Text="{Binding NoticeHeading}" VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+          <ContentPresenter Grid.Row="2" Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+          <Border Grid.Row="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,0,12,0">
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE738;" Width="29" Height="29"
+                                  Command="{Binding ZoomOutCommand}" automation:AutomationProperties.Name="缩小" ToolTip="缩小" />
+                <widgets:WorkButton Content="{Binding ZoomLabel}" Command="{Binding ZoomResetCommand}" Height="28" Padding="9,0"
+                                  automation:AutomationProperties.Name="重置缩放" ToolTip="重置缩放" />
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE710;" Width="29" Height="29"
+                                  Command="{Binding ZoomInCommand}" automation:AutomationProperties.Name="放大" ToolTip="放大" />
+              </StackPanel>
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Background="{Binding Accent}" Width="6" Height="6" CornerRadius="3" Margin="0,0,8,0" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding KindLabel}" VerticalAlignment="Center" />
+                <Border Width="1" Height="13" Background="{DynamicResource Works.Line}" Margin="12,0" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageStatus}" VerticalAlignment="Center" />
+              </StackPanel>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

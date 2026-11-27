@@ -1,0 +1,81 @@
+using System.Diagnostics;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Server;
+
+internal sealed record ServiceAuditOperation(RemoteServiceOperation Value);
+
+internal sealed class ServiceAuditScope(ServicePrincipal principal, RemoteServiceOperation operation, Guid? resource, long? revision)
+{
+    private static readonly object ItemKey = new();
+    private readonly long _start = Stopwatch.GetTimestamp();
+    private Guid? _resource = resource;
+    private long? _revision = revision;
+    private Guid? _relatedSubject;
+    private RemoteDocumentRole? _grantedRole;
+    private Guid TraceId { get; } = Guid.NewGuid();
+    internal string Trace => TraceId.ToString("N");
+
+    internal static ServiceAuditScope? ForRequest(HttpContext context, ServicePrincipal principal)
+    {
+        if (context.GetEndpoint()?.Metadata.GetMetadata<ServiceAuditOperation>() is not { } metadata)
+            return null;
+        Guid? resource = Guid.TryParse(context.Request.RouteValues["id"]?.ToString(), out var id) && id != Guid.Empty ? id : null;
+        long? revision = long.TryParse(context.Request.RouteValues["revision"]?.ToString(), out long value) && value >= 0 ? value : null;
+        return new(principal, metadata.Value, resource, revision);
+    }
+
+    internal async Task StartAsync(HttpContext context, ServiceAuditJournal journal)
+    {
+        context.Response.Headers["X-Works-Trace-Id"] = Trace;
+        await journal.AppendAsync(principal.TenantId, Entry(RemoteAuditStage.Accepted, null, null, null), context.RequestAborted);
+        context.Items[ItemKey] = this;
+    }
+
+    internal Task CompleteAsync(ServiceAuditJournal journal, int status, string? diagnostic, bool disconnected)
+    {
+        var stage = disconnected ? RemoteAuditStage.Disconnected : RemoteAuditStage.Responded;
+        long duration = (long)Stopwatch.GetElapsedTime(_start).TotalMilliseconds;
+        return journal.AppendAsync(principal.TenantId, Entry(stage, disconnected ? null : status, SafeCode(diagnostic), duration), CancellationToken.None);
+    }
+
+    internal static void SetResource(HttpContext context, Guid id, long? revision = null,
+        Guid? relatedSubject = null, RemoteDocumentRole? grantedRole = null)
+    {
+        if (context.Items[ItemKey] is ServiceAuditScope scope)
+        {
+            scope._resource = id == Guid.Empty ? null : id;
+            scope._revision = revision is >= 0 ? revision : null;
+            scope._relatedSubject = relatedSubject == Guid.Empty ? null : relatedSubject;
+            scope._grantedRole = grantedRole;
+        }
+    }
+
+    internal static Guid? GetTraceId(HttpContext context) => (context.Items[ItemKey] as ServiceAuditScope)?.TraceId;
+
+    private AuditEntry Entry(RemoteAuditStage stage, int? status, string? diagnostic, long? duration)
+        => new(0, Guid.NewGuid(), TraceId, principal.SubjectId, _resource, _revision, operation, stage, DateTimeOffset.UtcNow,
+            status, diagnostic, duration, _relatedSubject, _grantedRole, "");
+
+    internal static string? SafeCode(string? code) => code switch
+    {
+        null => null,
+        "ARTIFACT_MISSING" or "ARTIFACT_NOT_READY" or "AUDIT_CURSOR_EXPIRED" or "AUDIT_INTEGRITY_FAILED" or
+            "AUDIT_UNAVAILABLE" or "CELL_VALIDATION_FAILED" or "DOCUMENTS_BUSY" or "DOCUMENT_CORRUPT" or
+            "DOCUMENT_NOT_FOUND" or "EXPORT_LOSS_BLOCKED" or "FEATURE_UNSUPPORTED" or "FIXED_ARRAY_EDIT_CONFLICT" or
+            "FORMAT_UNSUPPORTED" or "IDEMPOTENCY_CONFLICT" or "INGRESS_BUSY" or "INTERNAL_ERROR" or "INVALID_ARGUMENT" or
+            "JOB_NOT_FOUND" or "MERGED_CELL_CONFLICT" or "PERMISSION_DENIED" or "PIVOT_EDIT_CONFLICT" or
+            "QUEUE_FULL" or "REPLAY_INPUT_CHANGED" or "REPLAY_INPUT_MISSING" or "REPLAY_NOT_AVAILABLE" or
+            "RENDER_ENVIRONMENT_MISMATCH" or "RESOURCE_LIMIT" or "REVISION_CONFLICT" or "SEARCH_LOCATION_NOT_FOUND" or
+            "SOURCE_NOT_FOUND" or "SPILL_DESTINATION_READ_ONLY" or "STORAGE_QUOTA" or "TASK_TIMEOUT" or "VERSION_NOT_FOUND" or
+            "WORKER_FAILED" or "WORKER_INPUT_FAILED" or "WORKER_REPORT_INVALID" or "WORKSHEET_PROTECTED" => code,
+        _ => "UNCLASSIFIED"
+    };
+
+}
+
+internal static class ServiceAuditEndpoints
+{
+    internal static RouteHandlerBuilder WithAudit(this RouteHandlerBuilder route, RemoteServiceOperation operation)
+        => route.WithMetadata(new ServiceAuditOperation(operation));
+}

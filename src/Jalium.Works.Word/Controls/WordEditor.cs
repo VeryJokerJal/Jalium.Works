@@ -1,0 +1,926 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Documents;
+using Jalium.UI.Input;
+using Jalium.UI.Media;
+using Jalium.UI.Styling;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Word;
+
+public partial class WordEditor : DocumentPane
+{
+    private const double DipsPerPoint = 96.0 / 72.0;
+    private static readonly DependencyProperty RunSnapToGridProperty = DependencyProperty.RegisterAttached(
+        "RunSnapToGrid", typeof(bool?), typeof(WordEditor), new PropertyMetadata(null));
+    private readonly ConditionalWeakTable<Paragraph, ParagraphInfo> _paragraphMap = new();
+    private readonly TextTools _tools;
+    private RichTextBox? _editor;
+    private WordPageView? _pageView;
+    private Border? _paper;
+    private WordTables? _tables;
+    private TextBox? _searchBox;
+    private TextDocument? _displayed;
+    private bool _projecting;
+    private bool _applyingEdit;
+    private Guid _typingGroup;
+    private long _lastTypingTime;
+
+    static WordEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WordEditor), new FrameworkPropertyMetadata(typeof(WordEditor)));
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TextTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(HeaderFooterTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NavigationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NavigationRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FigureTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FigureRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(EquationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ContentControlTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailMergeTools))]
+    public WordEditor() : base(DocumentKind.Text)
+    {
+        _tools = new TextTools(this);
+        TemplateState = _tools;
+    }
+
+    public static readonly DependencyProperty PaperWidthProperty = DependencyProperty.Register(nameof(PaperWidth), typeof(double),
+        typeof(WordEditor), new PropertyMetadata(794d));
+    public static readonly DependencyProperty PaperHeightProperty = DependencyProperty.Register(nameof(PaperHeight), typeof(double),
+        typeof(WordEditor), new PropertyMetadata(1123d));
+    public static readonly DependencyProperty PaperPaddingProperty = DependencyProperty.Register(nameof(PaperPadding), typeof(Thickness),
+        typeof(WordEditor), new PropertyMetadata(new Thickness(75.6)));
+    public static readonly DependencyProperty PageViewVisibilityProperty = DependencyProperty.Register(nameof(PageViewVisibility), typeof(Visibility),
+        typeof(WordEditor), new PropertyMetadata(Visibility.Collapsed));
+    public double PaperWidth { get => (double)GetValue(PaperWidthProperty)!; private set => SetValue(PaperWidthProperty, value); }
+    public double PaperHeight { get => (double)GetValue(PaperHeightProperty)!; private set => SetValue(PaperHeightProperty, value); }
+    public Thickness PaperPadding { get => (Thickness)GetValue(PaperPaddingProperty)!; private set => SetValue(PaperPaddingProperty, value); }
+    public Visibility PageViewVisibility { get => (Visibility)GetValue(PageViewVisibilityProperty)!; private set => SetValue(PageViewVisibilityProperty, value); }
+    private bool IsPageViewOpen => PageViewVisibility == Visibility.Visible;
+
+    public override void OnApplyTemplate()
+    {
+        var previousPageView = _pageView;
+        if (previousPageView is not null)
+        {
+            previousPageView.Dismissed -= DismissPageView;
+            previousPageView.PagePointPressed -= FigurePagePoint;
+        }
+        if (_editor is not null)
+        {
+            if (_editor is WordTextCanvas previousCanvas) previousCanvas.SetPictureAssets(null);
+            _editor.TextChanged -= Edited;
+            _editor.PreviewKeyDown -= HandleFormatShortcut;
+            _editor.PreviewTextInput -= GuardListInput;
+            _editor.PreviewMouseDoubleClick -= OpenPictureMarker;
+        }
+        base.OnApplyTemplate();
+        BindOutline();
+        BindComments();
+        BindProofing();
+        BindChartData();
+        BindRevisions();
+        BindDecorations();
+        BindNotes();
+        BindReferences();
+        _editor = GetTemplateChild("PART_Text") as RichTextBox;
+        _pageView = GetTemplateChild("PART_PageView") as WordPageView;
+        _paper = GetTemplateChild("PART_Paper") as Border;
+        _searchBox = GetTemplateChild("PART_SearchText") as TextBox;
+        _tables = GetTemplateChild("PART_Tables") as WordTables;
+        _displayed = null;
+        if (!ReferenceEquals(previousPageView, _pageView))
+        {
+            previousPageView?.Dispose();
+            _showingMergePreview = false;
+        }
+        if (_pageView is not null)
+        {
+            _pageView.Dismissed += DismissPageView;
+            _pageView.PagePointPressed += FigurePagePoint;
+        }
+        else SetPageViewOpen(false);
+        if (_editor is not null)
+        {
+            _editor.TextChanged += Edited;
+            _editor.PreviewKeyDown += HandleFormatShortcut;
+            _editor.PreviewTextInput += GuardListInput;
+            _editor.PreviewMouseDoubleClick += OpenPictureMarker;
+            SetPictureClipboardMenu(_editor);
+            _editor.IsUndoEnabled = false;
+        }
+        OnZoomChanged();
+        if (Session is { } session) Refresh(session.Snapshot);
+        _tools.Refresh();
+    }
+
+    protected override void SessionChanged()
+    {
+        CloseComments();
+        CloseProofing();
+        CloseRevisions();
+        CloseDecorations();
+        CloseNotes();
+        CloseReferences();
+        CancelFieldCommand();
+        CloseOutline();
+        _tools.Protection.Close();
+        _tools.MailMerge.ChangeSession();
+        _tools.Figures.Reset();
+        ResetChapters();
+        ClosePageView(restoreFocus: false);
+        if (Session is null && _editor is WordTextCanvas canvas) canvas.SetPictureAssets(null);
+        _tools.Refresh();
+    }
+
+    protected override void Refresh(DocumentSnapshot snapshot)
+    {
+        if (snapshot.Document is not TextDocument document)
+            return;
+        RefreshChapterState(document);
+        UpdateOutline(snapshot);
+        RefreshComments(document);
+        RefreshProofing(snapshot);
+        RefreshRevisions(document);
+        RefreshDecorations(document);
+        RefreshNotes(document);
+        RefreshReferences(document);
+        if (IsPageViewOpen && !_showingMergePreview) _pageView?.SetSnapshot(snapshot);
+        PaperWidth = document.Page.Width * DipsPerPoint;
+        PaperHeight = document.Page.Height * DipsPerPoint;
+        PaperPadding = new Thickness(document.Page.Left * DipsPerPoint, document.Page.Top * DipsPerPoint,
+            document.Page.Right * DipsPerPoint, document.Page.Bottom * DipsPerPoint);
+        _tools.SetPage(document.Page);
+        _tools.Sections.Refresh(document);
+        _tools.Equations.Refresh(document);
+        _tools.ContentControls.Refresh(document);
+        _tools.Protection.Refresh(document);
+        _tools.MailMerge.Refresh(document);
+        _tools.PageBands.Refresh(document);
+        _tools.Navigation.Refresh(document);
+        _tools.Pictures.Refresh(document);
+        _tools.Figures.Refresh(snapshot);
+        _tables?.Update(this, document);
+        if (_displayed is null && document.Tables.Length != 0 && !_tools.PageBands.IsOpen && ReferencesVisibility != Visibility.Visible)
+            _tools.TablesVisible = true;
+        var tableParagraphs = document.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs);
+        int characters = document.Paragraphs.Concat(tableParagraphs).Sum(paragraph => paragraph.Runs.Sum(run => run.Text.Length));
+        SetStatus($"{document.Paragraphs.Length:N0} 段  ·  {characters:N0} 字符" + (!document.Tables.IsEmpty ? $"  ·  {document.Tables.Length} 个表格" : "") +
+            (!document.SectionBreaks.IsEmpty ? $"  ·  {document.SectionBreaks.Length + 1} 节" : ""));
+        if (_editor is null)
+            return;
+        _editor.IsReadOnly = Session?.IsReadOnly != false || document.EditingProtection is { IsActive: true } protection &&
+            (protection.Mode is TextEditingMode.FillForms or TextEditingMode.Comments or TextEditingMode.Unsupported ||
+                protection.Mode == TextEditingMode.ReadOnly && !document.EditableRanges.Any(range => range.GrantsEveryone));
+        var canvas = _editor as WordTextCanvas;
+        canvas?.SetPictureAssets(document.Assets);
+        if (_displayed?.Paragraphs != document.Paragraphs)
+        {
+            canvas?.SetEquationPresence(document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Equation is not null)));
+            canvas?.SetControlPresence(document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.ContentControl is not null)));
+        }
+        if (_displayed is { } current && current.Paragraphs == document.Paragraphs && current.Tables == document.Tables &&
+            current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles || _applyingEdit)
+        {
+            _displayed = document;
+            return;
+        }
+        _typingGroup = Guid.Empty;
+        var offset = _editor.CaretPosition?.DocumentOffset ?? 0;
+        var caret = CaptureTextPosition(_editor.CaretPosition);
+        var selectionStart = CaptureTextPosition(_editor.Selection.Start);
+        var selectionEnd = CaptureTextPosition(_editor.Selection.End);
+        bool wasSelected = !_editor.Selection.IsEmpty;
+        _projecting = true;
+        try
+        {
+            var flow = new FlowDocument
+            {
+                FontFamily = new FontFamily("Segoe UI"), Foreground = UiState.Brush("#1B2921"), FontSize = 11.5 * DipsPerPoint, PagePadding = new Thickness(0)
+            };
+            var markers = TextNumbering.Resolve(document);
+            var projected = new Dictionary<Guid, Paragraph>();
+            foreach (var model in document.Paragraphs)
+            {
+                if (_chapterOwners.ContainsKey(model.Id)) continue;
+                var para = new Paragraph { TextAlignment = ToAlignment(model.Alignment) };
+                var marker = markers.GetValueOrDefault(model.Id);
+                ApplyRole(para, model.Role, marker);
+                _paragraphMap.Add(para, new ParagraphInfo(model.Id, model.Role, model.Numbering, marker));
+                PresentParagraph(para, model);
+                if (marker is { Text.Length: > 0 })
+                    ProjectListMarker(para, marker);
+                flow.Blocks.Add(para);
+                projected.Add(model.Id, para);
+            }
+            _editor.Document = flow;
+            canvas?.InvalidatePictures();
+            var fallback = flow.ContentStart.GetPositionAtOffset(offset) ?? flow.ContentEnd;
+            if (offset == 0 && projected.GetValueOrDefault(document.Paragraphs[0].Id) is { } initial &&
+                ListPrefixLength(initial) > 0)
+                fallback = GetBodyPosition(initial, 0) ?? fallback;
+            var currentPosition = RestoreTextPosition(caret, projected) ?? fallback;
+            _editor.CaretPosition = currentPosition;
+            if (wasSelected && RestoreTextPosition(selectionStart, projected) is { } first && RestoreTextPosition(selectionEnd, projected) is { } last)
+                _editor.Selection.Select(first, last);
+            else
+                _editor.Selection.Select(currentPosition, currentPosition);
+            _displayed = document;
+        }
+        finally { _projecting = false; }
+    }
+
+    protected override void OnZoomChanged()
+    {
+        if (_paper is not null)
+            _paper.LayoutTransform = Zoom == 1 ? null : new ScaleTransform(Zoom, Zoom);
+        _pageView?.SetZoom(Zoom);
+    }
+
+    public override void Activate()
+    {
+        if (IsPageViewOpen) _pageView?.Focus();
+        else if (!_tools.SearchVisible)
+            _editor?.Focus();
+    }
+
+    public override void Find()
+    {
+        ClosePageView(restoreFocus: false);
+        _tools.SearchVisible = true;
+        _searchBox?.Focus();
+        _searchBox?.SelectAll();
+    }
+
+    public override void CommitPendingInput()
+    {
+        _tables?.Commit();
+        _tools.PageBands.Commit();
+        _tools.Pictures.Commit();
+    }
+
+    private void OpenPageView()
+    {
+        if (_pageView is not { } pageView || Session is not { } session || IsPageViewOpen) return;
+        _tables?.Commit();
+        if (!_tools.PageBands.Commit() || !_tools.Pictures.Commit()) return;
+        CloseProofing();
+        SetPageViewOpen(true);
+        pageView.SetSnapshot(session.Snapshot);
+        pageView.Focus();
+        _tools.Refresh();
+    }
+
+    private void DismissPageView(object? sender, EventArgs args) => ClosePageView();
+
+    private void ClosePageView(bool restoreFocus = true)
+    {
+        if (!IsPageViewOpen) return;
+        SetPageViewOpen(false);
+        _showingMergePreview = false;
+        _pageView?.SetSnapshot(null);
+        _tools.Refresh();
+        if (restoreFocus)
+        {
+            if (_tools.SearchVisible) _searchBox?.Focus();
+            else Activate();
+        }
+    }
+
+    private void SetPageViewOpen(bool open)
+    {
+        if (IsPageViewOpen == open) return;
+        PageViewVisibility = UiState.Visible(open);
+        if (Session?.Snapshot.Document is TextDocument document)
+        {
+            RefreshComments(document);
+            RefreshRevisions(document);
+            RefreshDecorations(document);
+            RefreshNotes(document);
+            RefreshReferences(document);
+        }
+        _tools.RefreshMode();
+        UpdateChapterAvailability();
+    }
+
+    private void InsertTable()
+    {
+        CommitPendingInput();
+        if (!CanEdit || Session?.Snapshot.Document is not TextDocument doc)
+            return;
+        var p = _editor?.Selection.Start.Paragraph;
+        Guid? anchor = p is not null && _paragraphMap.TryGetValue(p, out var identity) ? identity.Id : doc.Paragraphs[^1].Id;
+        if (anchor is { } id && !doc.Paragraphs.Any(para => para.Id == id))
+            anchor = doc.Paragraphs[^1].Id;
+        double width = (doc.Page.Width - doc.Page.Left - doc.Page.Right) / 3;
+        var table = new TextTable(Guid.NewGuid(), anchor, [width, width, width],
+            [TextTableRow.Create(3) with { Header = true }, TextTableRow.Create(3), TextTableRow.Create(3)]);
+        if (Execute(new ReplaceParagraphs(doc.Paragraphs, doc.Tables.Add(table))))
+        {
+            _tools.TablesVisible = true;
+            _tables?.Select(table.Id);
+        }
+    }
+
+    internal bool ChangeTables(ImmutableArray<TextTable> tables)
+        => Session?.Snapshot.Document is TextDocument doc && Execute(new ReplaceParagraphs(doc.Paragraphs, tables,
+            RevisionAuthor: CurrentRevisionAuthor, RevisionTime: DateTimeOffset.UtcNow));
+
+    private void HandleFormatShortcut(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && CanEdit)
+        {
+            InsertColumnBreakAtCaret();
+            e.Handled = true;
+            return;
+        }
+        RememberRevisionDelete(e);
+        if (HandleEquationClipboard(e))
+        {
+            e.Handled = true;
+            return;
+        }
+        if (HandlePictureClipboard(e))
+            return;
+        if (HandleNumberingShortcut(e))
+            return;
+        KeepMarkerOnParagraphSplit(e);
+        if ((Keyboard.Modifiers & ModifierKeys.Control) == 0 || (Keyboard.Modifiers & ModifierKeys.Shift) != 0)
+            return;
+        switch (e.Key)
+        {
+            case Key.B: Format("Bold"); break;
+            case Key.I: Format("Italic"); break;
+            case Key.U: Format("Underline"); break;
+            default: return;
+        }
+        e.Handled = true;
+    }
+
+    private void Edited(object sender, TextChangedEventArgs e)
+    {
+        if (_projecting || _applyingEdit || !CanEdit)
+            return;
+        long now = Environment.TickCount64;
+        if (_typingGroup == Guid.Empty || now - _lastTypingTime > 850)
+            _typingGroup = Guid.NewGuid();
+        _lastTypingTime = now;
+        var hint = _revisionInput;
+        _revisionInput = null;
+        Transfer(_typingGroup.ToString("N"), hint);
+    }
+
+    private bool CanEdit => Session is { IsReadOnly: false } && _editor is not null && !IsPageViewOpen;
+
+    private void Transfer(string? group = null, RevisionInput? hint = null)
+    {
+        if (!CanEdit || _editor is null || Session?.Snapshot.Document is not TextDocument original)
+            return;
+        var oldChapterOwners = _chapterOwners;
+        var paragraphs = ImmutableArray.CreateBuilder<TextParagraph>();
+        var continuation = _pendingListSplit;
+        _pendingListSplit = null;
+        Dictionary<Guid, TextParagraph>? originalById = null;
+        bool refreshMarkers = false;
+        foreach (var paragraph in _editor.Document.Blocks.OfType<Paragraph>())
+        {
+            if (!_paragraphMap.TryGetValue(paragraph, out var model))
+            {
+                var next = continuation is { } split && paragraphs.Count > 0 && paragraphs[^1].Id == split.After ? split.Next : null;
+                model = new ParagraphInfo(Guid.NewGuid(), ParagraphRole.Body, next);
+                _paragraphMap.Add(paragraph, model);
+            }
+            var runs = ReadInlines(paragraph.Inlines).ToImmutableArray();
+            if (runs.IsEmpty)
+                runs = [new TextRun("")];
+            var sameSlot = paragraphs.Count < original.Paragraphs.Length ? original.Paragraphs[paragraphs.Count] : null;
+            var previous = sameSlot?.Id == model.Id ? sameSlot : (originalById ??= original.Paragraphs.ToDictionary(item => item.Id)).GetValueOrDefault(model.Id);
+            var alignment = FromAlignment(paragraph.TextAlignment);
+            paragraphs.Add(previous is not null && previous.Role == model.Role && previous.Alignment == alignment && previous.Numbering == model.Numbering
+                && previous.Runs.SequenceEqual(runs) ? previous :
+                new TextParagraph(model.Id, runs, model.Role, alignment)
+                {
+                    Numbering = model.Numbering, Typography = previous?.Typography,
+                    Proofing = previous?.Proofing,
+                    SuppressLineNumbering = previous?.SuppressLineNumbering == true,
+                    OutlineLevel = previous?.Role == model.Role ? previous.OutlineLevel : null
+                });
+            refreshMarkers |= (model.Marker is { Text.Length: > 0 }) != (ListPrefixLength(paragraph) != 0) ||
+                model.Marker is not null && previous is not null && model.Role != previous.Role;
+            refreshMarkers |= LeafInlines(paragraph.Inlines).OfType<Run>().Any(run => ProjectedEquation(run) is not null || ProjectedContentControl(run) is not null
+                ? run.Text.Length != 1 || run.Text[0] != TextEquation.Anchor : ProjectedPicture(run) is { } picture
+                ? run.Text.Length != 1 || run.Text[0] != PictureReplacement ||
+                    _editor is WordTextCanvas canvas && canvas.HasPictureAsset(picture.AssetId) && run.Foreground is not SolidColorBrush { Color.A: 0 }
+                : !IsLiteralPictureCharacter(run) && run.Text.Contains(PictureReplacement));
+        }
+        if (paragraphs.Count == 0)
+            return;
+        _applyingEdit = true;
+        try
+        {
+            var visible = paragraphs.ToImmutable();
+            var projected = WordChapterFolds.Restore(original.Paragraphs, visible, oldChapterOwners);
+            bool sequenceChanged = !original.Lists.IsEmpty &&
+                !original.Paragraphs.Select(item => item.Id).SequenceEqual(projected.Select(item => item.Id));
+            var now = DateTimeOffset.UtcNow;
+            DocumentEdit edit = ExactRevisionInput(original, projected, hint, now) ?? new ReplaceParagraphs(projected, UseSuppliedPictures: true,
+                RevisionAuthor: CurrentRevisionAuthor, RevisionTime: now);
+            var changed = Execute(edit, group);
+            bool foldChanged = (oldChapterOwners.Count != 0 || _chapterOwners.Count != 0) &&
+                (UnfoldForVisibleParagraphs(visible.Select(paragraph => paragraph.Id)) ||
+                    oldChapterOwners.Count != _chapterOwners.Count || oldChapterOwners.Keys.Any(id => !_chapterOwners.ContainsKey(id)));
+            if (foldChanged || (changed ? sequenceChanged || refreshMarkers
+                : refreshMarkers || Session.Snapshot.Document is TextDocument current && !current.Paragraphs.SequenceEqual(projected)))
+            {
+                _displayed = null;
+                if (foldChanged) _outlineSnapshot = null;
+                _applyingEdit = false;
+                Refresh(Session.Snapshot);
+            }
+        }
+        finally { _applyingEdit = false; }
+    }
+
+    private static IEnumerable<TextRun> ReadInlines(IEnumerable<Inline> inlines)
+    {
+        HashSet<Guid>? pictures = null;
+        HashSet<Guid>? equations = null;
+        HashSet<Guid>? controls = null;
+        return Read(inlines);
+
+        IEnumerable<TextRun> Read(IEnumerable<Inline> input)
+        {
+            foreach (var inline in input)
+            {
+                if (inline is Span span)
+                {
+                    foreach (var nested in Read(span.Inlines))
+                        yield return nested;
+                }
+                else if (inline is LineBreak line)
+                    yield return new TextRun(line.GetValue(ColumnBreakMarkerProperty) is true ? TextColumnLayout.Break.ToString() : "\n");
+                else if (inline is Run run)
+                {
+                    string content = run.Text;
+                    if (MarkerText(run) is { } prefix)
+                    {
+                        int index = content.IndexOf(prefix, StringComparison.Ordinal);
+                        if (index < 0)
+                            continue;
+                        content = content.Remove(index, prefix.Length);
+                    }
+
+                    if (ProjectedContentControl(run) is { } control)
+                    {
+                        int marker = content.IndexOf(TextContentControl.Anchor);
+                        if (marker >= 0 && (controls ??= []).Add(control.Id))
+                        {
+                            if (StripPictureCharacters(content[..marker]) is { Length: > 0 } before) yield return new TextRun(before);
+                            yield return TextRun.FromContentControl(control);
+                            if (StripPictureCharacters(content[(marker + 1)..]) is { Length: > 0 } after) yield return new TextRun(after);
+                        }
+                        else if (StripPictureCharacters(content) is { Length: > 0 } plain) yield return new TextRun(plain);
+                        continue;
+                    }
+                    if (ProjectedEquation(run) is { } equation)
+                    {
+                        int marker = content.IndexOf(TextEquation.Anchor);
+                        if (marker >= 0 && (equations ??= []).Add(equation.Id))
+                        {
+                            if (StripPictureCharacters(content[..marker]) is { Length: > 0 } before) yield return new TextRun(before);
+                            yield return TextRun.FromEquation(equation);
+                            if (StripPictureCharacters(content[(marker + 1)..]) is { Length: > 0 } after) yield return new TextRun(after);
+                        }
+                        else if (StripPictureCharacters(content) is { Length: > 0 } plain) yield return new TextRun(plain);
+                        continue;
+                    }
+                    var picture = ProjectedPicture(run);
+                    if (picture is not null)
+                    {
+                        int replacement = content.IndexOf(PictureReplacement);
+                        if (replacement >= 0 && (pictures ??= []).Add(picture.Id))
+                        {
+                            string before = StripPictureCharacters(content[..replacement]);
+                            string after = StripPictureCharacters(content[(replacement + 1)..]);
+                            if (before.Length != 0) yield return new TextRun(before);
+                            yield return TextRun.FromPicture(picture);
+                            if (after.Length != 0) yield return new TextRun(after);
+                        }
+                        else if (StripPictureCharacters(content) is { Length: > 0 } text)
+                            yield return new TextRun(text);
+                        continue;
+                    }
+
+                    var localSize = run.ReadLocalValue(TextElement.FontSizeProperty);
+                    var font = run.ReadLocalValue(TextElement.FontFamilyProperty) as FontFamily;
+                    var color = run.ReadLocalValue(TextElement.ForegroundProperty) as SolidColorBrush;
+                    yield return new TextRun(IsLiteralPictureCharacter(run) ? content : StripPictureCharacters(content), new TextFormat(font?.Source,
+                        localSize is double size ? size / DipsPerPoint : null,
+                        color is null ? null : $"#{color.Color.R:X2}{color.Color.G:X2}{color.Color.B:X2}",
+                        run.ReadLocalValue(TextElement.FontWeightProperty) is FontWeight weight && weight == FontWeights.Bold,
+                        Equals(run.ReadLocalValue(TextElement.FontStyleProperty), FontStyles.Italic),
+                        run.ReadLocalValue(TextElement.TextDecorationsProperty) is TextDecorationCollection decoration && decoration.Count > 0)
+                    {
+                        SnapToGrid = run.GetValue(RunSnapToGridProperty) as bool?
+                    });
+                }
+            }
+        }
+    }
+
+    private void InsertColumnBreakAtCaret()
+    {
+        CommitPendingInput();
+        if (Session?.Snapshot.Document is not TextDocument document || ReadNavigationRange(document) is not { Length: 0 } range)
+        {
+            Report?.Invoke("请将光标放在正文中插入分栏符。");
+            return;
+        }
+        if (Execute(WordSdk.CreateColumnBreakEdit(range.ParagraphId, range.Start, CurrentRevisionAuthor)))
+            NavigateTo(range.ParagraphId, range.Start + 1, 0);
+    }
+
+    private static Run PresentRun(TextRun model)
+    {
+        var run = new Run(model.Text);
+        if (model.Format.Font is { } font) run.FontFamily = new FontFamily(font);
+        if (model.Format.PointSize is { } size) run.FontSize = size * DipsPerPoint;
+        if (model.Format.Color is { } color) run.Foreground = UiState.Brush(color);
+        if (model.Format.Bold) run.FontWeight = FontWeights.Bold;
+        if (model.Format.Italic) run.FontStyle = FontStyles.Italic;
+        if (model.Format.Underline) run.TextDecorations = TextDecorations.Underline;
+        if (model.Format.SnapToGrid is { } snap) run.SetValue(RunSnapToGridProperty, snap);
+        return run;
+    }
+
+    private static void ApplyRole(Paragraph paragraph, ParagraphRole role, TextListMarker? marker = null)
+    {
+        (double size, bool bold, double top, double bottom) = role switch
+        {
+            ParagraphRole.Title => (29, true, 0, 17),
+            ParagraphRole.Heading => (18, true, 9, 8),
+            ParagraphRole.Subheading => (14, true, 6, 6),
+            ParagraphRole.Caption => (10, false, 3, 8),
+            _ => (11.5, false, 0, 8)
+        };
+        paragraph.FontSize = size * DipsPerPoint;
+        paragraph.FontWeight = bold ? FontWeights.Bold : FontWeights.Normal;
+        if (role == ParagraphRole.Caption) paragraph.Foreground = UiState.Brush("#4A5E56");
+        else paragraph.ClearValue(TextElement.ForegroundProperty);
+        double indent = marker is null ? 0 : Math.Max(0, marker.TextIndent - marker.HangingIndent) * DipsPerPoint;
+        paragraph.Margin = new Thickness(indent, top, 0, bottom);
+        if (marker is not null)
+        {
+            double hanging = Math.Min(marker.TextIndent, marker.HangingIndent) * DipsPerPoint;
+            Css.SetStyle(paragraph, FormattableString.Invariant($"text-indent: {hanging}px hanging; word-break: break-all; white-space: pre-wrap"));
+        }
+    }
+
+    private void Format(string setting)
+    {
+        if (!CanEdit || _editor is null)
+            return;
+        _typingGroup = Guid.Empty;
+        var selection = _editor.Selection;
+        var para = selection.Start.Paragraph;
+        _projecting = true;
+        try
+        {
+            if (Enum.TryParse<ParagraphRole>(setting, out var role) && para is not null)
+            {
+                var info = _paragraphMap.GetValue(para, _ => new ParagraphInfo(Guid.NewGuid(), ParagraphRole.Body));
+                if (info.Role != role && info.Numbering is { ParagraphStyleId: not null } numbering)
+                    info.Numbering = numbering with { ParagraphStyleId = null };
+                info.Role = role;
+                ApplyRole(para, role, info.Marker);
+            }
+            else if (Enum.TryParse<ParagraphAlignment>(setting, out var alignment) && para is not null)
+                para.TextAlignment = ToAlignment(alignment);
+            else
+            {
+                TextRange current = selection.IsEmpty && para is not null ? new TextRange(para.ContentStart, para.ContentEnd) : selection;
+                switch (setting)
+                {
+                    case "Bold":
+                        current.ApplyPropertyValue(TextElement.FontWeightProperty,
+                            Equals(current.GetPropertyValue(TextElement.FontWeightProperty), FontWeights.Bold) ? FontWeights.Normal : FontWeights.Bold);
+                        break;
+                    case "Italic":
+                        current.ApplyPropertyValue(TextElement.FontStyleProperty,
+                            Equals(current.GetPropertyValue(TextElement.FontStyleProperty), FontStyles.Italic) ? FontStyles.Normal : FontStyles.Italic);
+                        break;
+                    case "Underline":
+                        current.ApplyPropertyValue(TextElement.TextDecorationsProperty,
+                            current.GetPropertyValue(TextElement.TextDecorationsProperty) is TextDecorationCollection c && c.Count != 0 ? null : TextDecorations.Underline);
+                        break;
+                    case "Ink": current.ApplyPropertyValue(TextElement.ForegroundProperty, UiState.Brush("#226349")); break;
+                }
+            }
+        }
+        finally { _projecting = false; }
+        Transfer();
+        if (_editor is WordTextCanvas canvas) canvas.InvalidatePictures();
+        _editor.Focus();
+    }
+
+    private void Paper(string change)
+    {
+        if (Session?.Snapshot.Document is not TextDocument text)
+            return;
+        var page = text.Page;
+        if (change == "Rotate")
+            page = page with { Width = page.Height, Height = page.Width };
+        else
+        {
+            bool horizontal = page.Width > page.Height;
+            double width = change == "Letter" ? 612 : 595.28;
+            double height = change == "Letter" ? 792 : 841.89;
+            page = page with { Width = horizontal ? height : width, Height = horizontal ? width : height };
+        }
+        Execute(new SetPageSetup(page));
+    }
+
+    private void FindText(bool replace)
+    {
+        if (_editor is null || string.IsNullOrEmpty(_tools.Query))
+            return;
+        RevealAllChapters();
+        var query = _tools.Query;
+        var doc = _editor.Document;
+        var offset = _editor.Selection.End.DocumentOffset;
+        var hit = doc.Blocks.OfType<Paragraph>().SelectMany(para => Search(para, query)).ToList();
+        if (hit.Count == 0)
+        {
+            _tools.SearchStatus = "没有匹配项";
+            return;
+        }
+        var selected = _editor.Selection;
+        if (replace && CanEdit && string.Equals(selected.Text, query, StringComparison.OrdinalIgnoreCase))
+        {
+            _projecting = true;
+            try { selected.Text = _tools.Replacement; }
+            finally { _projecting = false; }
+            _typingGroup = Guid.Empty;
+            Transfer();
+            _tools.SearchStatus = "已替换 1 处";
+            return;
+        }
+        var next = hit.FirstOrDefault(pair => pair.Start.DocumentOffset >= offset);
+        if (next.Start is null)
+            next = hit[0];
+        _editor.Selection.Select(next.Start, next.End);
+        _editor.CaretPosition = next.End;
+        _editor.InvalidateVisual();
+        _tools.SearchStatus = $"{hit.Count} 处匹配";
+    }
+
+    private void ReplaceAll()
+    {
+        var query = _tools.Query;
+        if (_editor is null || !CanEdit || query.Length == 0)
+            return;
+        RevealAllChapters();
+        int count = 0;
+        _projecting = true;
+        try
+        {
+            foreach (var paragraph in _editor.Document.Blocks.OfType<Paragraph>().ToArray())
+            {
+                foreach (var (start, end) in Search(paragraph, query).Reverse())
+                {
+                    new TextRange(start, end).Text = _tools.Replacement;
+                    count++;
+                }
+            }
+        }
+        finally { _projecting = false; }
+        _typingGroup = Guid.Empty;
+        Transfer();
+        _tools.SearchStatus = $"已替换 {count} 处";
+    }
+
+    private static IEnumerable<(TextPointer Start, TextPointer End)> Search(Paragraph paragraph, string query)
+    {
+        var runs = ReadInlines(paragraph.Inlines).ToImmutableArray();
+        var content = string.Concat(runs.Select(run => run.Text));
+        for (int start = 0; (start = content.IndexOf(query, start, StringComparison.OrdinalIgnoreCase)) >= 0; start += query.Length)
+        {
+            int first = RichTextOffset(runs, start, afterPicture: true), last = RichTextOffset(runs, start + query.Length, afterPicture: false);
+            if (last - first == query.Length && GetBodyPosition(paragraph, first) is { } a && GetBodyPosition(paragraph, last) is { } b)
+                yield return (a, b);
+        }
+    }
+
+    private static TextAlignment ToAlignment(ParagraphAlignment alignment) => alignment switch
+    {
+        ParagraphAlignment.Center => TextAlignment.Center, ParagraphAlignment.Right => TextAlignment.Right,
+        ParagraphAlignment.Justify => TextAlignment.Justify, _ => TextAlignment.Left
+    };
+    private static ParagraphAlignment FromAlignment(TextAlignment alignment) => alignment switch
+    {
+        TextAlignment.Center => ParagraphAlignment.Center, TextAlignment.Right => ParagraphAlignment.Right,
+        TextAlignment.Justify => ParagraphAlignment.Justify, _ => ParagraphAlignment.Left
+    };
+
+    private sealed class ParagraphInfo(Guid id, ParagraphRole role, TextListAssignment? numbering = null, TextListMarker? marker = null)
+    {
+        internal Guid Id { get; } = id;
+        internal ParagraphRole Role { get; set; } = role;
+        internal TextListAssignment? Numbering { get; set; } = numbering;
+        internal TextListMarker? Marker { get; } = marker;
+    }
+
+    public override void Dispose()
+    {
+        UnbindComments();
+        UnbindProofing();
+        UnbindChartData();
+        UnbindRevisions();
+        UnbindDecorations();
+        UnbindNotes();
+        _noteLocation.Dispose();
+        _revisionLocation.Dispose();
+        _commentLocation.Dispose();
+        _fieldRequest.Dispose();
+        UnbindReferences();
+        _referenceLocation.Dispose();
+        DisposeOutline();
+        _tools.Equations.Dispose();
+        _tools.MailMerge.Dispose();
+        _tools.Figures.Dispose();
+        if (_pageView is not null)
+        {
+            _pageView.Dismissed -= DismissPageView;
+            _pageView.PagePointPressed -= FigurePagePoint;
+            _pageView.Dispose();
+            _pageView = null;
+        }
+        if (_editor is WordTextCanvas canvas) canvas.SetPictureAssets(null);
+        base.Dispose();
+    }
+
+    private sealed class TextTools : Bindable
+    {
+        private readonly WordEditor _owner;
+        private bool _visible, _listToolsVisible;
+        private string _query = "", _replacement = "", _status = "", _paper = "A4 · 纵向";
+
+        internal TextTools(WordEditor owner)
+        {
+            _owner = owner;
+            Pictures = new PictureTools(owner);
+            Figures = new FigureTools(owner);
+            Navigation = new NavigationTools(owner);
+            Sections = new SectionTools(owner);
+            Equations = new EquationTools(owner);
+            ContentControls = new ContentControlTools(owner);
+            Protection = new ProtectionTools(owner);
+            MailMerge = new MailMergeTools(owner);
+            PageBands = new HeaderFooterTools(owner, () =>
+            {
+                if (!Pictures.Close()) return false;
+                TablesVisible = false;
+                Navigation.Close();
+                Sections.Close();
+                Equations.Close();
+                ContentControls.Close();
+                Protection.Close();
+                MailMerge.Close();
+                owner.CloseReferences();
+                return true;
+            });
+            FormatCommand = new(value => { if (value is string setting) owner.Format(setting); }, _ => owner.CanEdit);
+            ListCommand = new(value => { if (value is string setting) owner.ChangeList(setting); }, _ => owner.CanEdit);
+            ToggleListToolsCommand = new(() => ListToolsVisible = !ListToolsVisible);
+            OpenPageViewCommand = new(owner.OpenPageView, () => owner._pageView is not null && owner.Session is not null && !owner.IsPageViewOpen);
+            ToggleOutlineCommand = new(owner.ToggleOutline, () => owner._outline is not null && owner.Session is not null);
+            ToggleCommentsCommand = new(owner.ToggleComments, () => owner._comments is not null && owner.Session is not null);
+            ToggleProofingCommand = new(owner.ToggleProofing, () => owner._proofing is not null && owner.Session is not null);
+            ToggleRevisionsCommand = new(owner.ToggleRevisions, () => owner._revisions is not null && owner.Session is not null);
+            ToggleDecorationsCommand = new(owner.ToggleDecorations, () => owner._decorations is not null && owner.Session is not null);
+            ToggleNotesCommand = new(owner.ToggleNotes, () => owner._notes is not null && owner.Session is not null);
+            ToggleReferencesCommand = new(owner.ToggleReferences, () => owner._references is not null && owner.Session is not null);
+            UpdateFieldsCommand = new(() => _ = owner.RunFieldCommandAsync(false), () => owner.CanEdit && !owner._workingFields);
+            InsertContentsCommand = new(() => _ = owner.RunFieldCommandAsync(true), () => owner.CanEdit && !owner._workingFields);
+            PaperCommand = new(value => { if (value is string setting) owner.Paper(setting); }, _ => owner.CanEdit);
+            InsertTableCommand = new(owner.InsertTable, () => owner.CanEdit);
+            ToggleTablesCommand = new(() =>
+            {
+                if (!PageBands.IsOpen || PageBands.Close()) TablesVisible = !TablesVisible;
+            });
+            NextCommand = new(() => owner.FindText(false));
+            ReplaceCommand = new(() => owner.FindText(true), () => owner.CanEdit);
+            ReplaceAllCommand = new(owner.ReplaceAll, () => owner.CanEdit);
+            DismissCommand = new(() => { SearchVisible = false; owner.Activate(); });
+        }
+
+        public WorksCommand FormatCommand { get; }
+        public WorksCommand ListCommand { get; }
+        public WorksCommand ToggleListToolsCommand { get; }
+        public WorksCommand OpenPageViewCommand { get; }
+        public WorksCommand ToggleOutlineCommand { get; }
+        public WorksCommand ToggleCommentsCommand { get; }
+        public WorksCommand ToggleProofingCommand { get; }
+        public WorksCommand ToggleRevisionsCommand { get; }
+        public WorksCommand ToggleDecorationsCommand { get; }
+        public WorksCommand ToggleNotesCommand { get; }
+        public WorksCommand ToggleReferencesCommand { get; }
+        public WorksCommand UpdateFieldsCommand { get; }
+        public WorksCommand InsertContentsCommand { get; }
+        internal void RefreshMode()
+        {
+            Notify(nameof(EditingVisibility));
+            Notify(nameof(SearchVisibility));
+            Notify(nameof(ListToolsVisibility));
+        }
+        public Visibility EditingVisibility => UiState.Visible(!_owner.IsPageViewOpen);
+        public bool ListToolsVisible
+        {
+            get => _listToolsVisible;
+            private set { if (Set(ref _listToolsVisible, value)) Notify(nameof(ListToolsVisibility)); }
+        }
+        public Visibility ListToolsVisibility => UiState.Visible(ListToolsVisible && !_owner.IsPageViewOpen);
+        public HeaderFooterTools PageBands { get; }
+        public NavigationTools Navigation { get; }
+        public PictureTools Pictures { get; }
+        public FigureTools Figures { get; }
+        public SectionTools Sections { get; }
+        public EquationTools Equations { get; }
+        public ContentControlTools ContentControls { get; }
+        public ProtectionTools Protection { get; }
+        public MailMergeTools MailMerge { get; }
+        public WorksCommand PaperCommand { get; }
+        public WorksCommand InsertTableCommand { get; }
+        public WorksCommand ToggleTablesCommand { get; }
+        public WorksCommand NextCommand { get; }
+        public WorksCommand ReplaceCommand { get; }
+        public WorksCommand ReplaceAllCommand { get; }
+        public WorksCommand DismissCommand { get; }
+        public bool SearchVisible
+        {
+            get => _visible;
+            set { if (Set(ref _visible, value)) Notify(nameof(SearchVisibility)); }
+        }
+        public Visibility SearchVisibility => UiState.Visible(_visible && !_owner.IsPageViewOpen);
+        private bool _tablesVisible;
+        public bool TablesVisible
+        {
+            get => _tablesVisible;
+            set
+            {
+                if (value && !Pictures.Close()) return;
+                if (!Set(ref _tablesVisible, value)) return;
+                if (value)
+                {
+                    Navigation.Close();
+                    Sections.Close();
+                    Protection.Close();
+                    MailMerge.Close();
+                    _owner.CloseReferences();
+                }
+                Notify(nameof(TableVisibility));
+            }
+        }
+        public Visibility TableVisibility => UiState.Visible(TablesVisible);
+        public string Query { get => _query; set { if (Set(ref _query, value)) SearchStatus = ""; } }
+        public string Replacement { get => _replacement; set => Set(ref _replacement, value); }
+        public string SearchStatus { get => _status; set => Set(ref _status, value); }
+        public string PaperLabel { get => _paper; private set => Set(ref _paper, value); }
+        internal void SetPage(PageSetup page)
+        {
+            string size = Math.Abs(Math.Min(page.Width, page.Height) - 595.28) < 1 ? "A4" :
+                Math.Abs(Math.Min(page.Width, page.Height) - 612) < 1 ? "Letter" : "自定义";
+            PaperLabel = $"{size} · {(page.Width > page.Height ? "横向" : "纵向")}";
+        }
+        internal void Refresh()
+        {
+            FormatCommand.Requery(); ListCommand.Requery(); PaperCommand.Requery(); InsertTableCommand.Requery(); ReplaceCommand.Requery(); ReplaceAllCommand.Requery();
+            OpenPageViewCommand.Requery();
+            ToggleOutlineCommand.Requery();
+            ToggleCommentsCommand.Requery();
+            ToggleProofingCommand.Requery();
+            ToggleRevisionsCommand.Requery();
+            ToggleDecorationsCommand.Requery();
+            ToggleNotesCommand.Requery();
+            ToggleReferencesCommand.Requery();
+            if (_owner.Session?.Snapshot.Document is TextDocument document) _owner.RefreshReferences(document);
+            UpdateFieldsCommand.Requery();
+            InsertContentsCommand.Requery();
+            PageBands.RefreshCommands();
+            Navigation.UpdateCommands();
+            Pictures.Requery();
+            Figures.Requery();
+            Sections.Requery();
+            Equations.Requery();
+            ContentControls.Requery();
+            Protection.Requery();
+            MailMerge.Requery();
+        }
+    }
+}

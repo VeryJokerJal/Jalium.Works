@@ -1,0 +1,95 @@
+using System.Collections.Immutable;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Output;
+
+public static partial class DocumentOutput
+{
+    private sealed partial class PageRenderer
+    {
+        private readonly record struct WordColumnFragment(ImmutableArray<TextPiece> Pieces, bool BreakAfter);
+
+        // Text, note references and images consume separate cursor positions, even when they share a document offset.
+        private sealed class WordColumnCursor
+        {
+            private readonly List<Segment> _segments = [];
+            private int _segment, _position;
+
+            internal WordColumnCursor(IEnumerable<TextPiece> pieces)
+            {
+                int offset = 0;
+                foreach (var piece in pieces)
+                {
+                    bool marker = piece.NoteId.HasValue || piece.Picture is not null && piece.ContentControl is null;
+                    int length = marker ? 1 : piece.Text.Length;
+                    if (length == 0) continue;
+                    _segments.Add(new(piece, offset, offset + length, marker));
+                    offset += length;
+                }
+            }
+
+            internal IEnumerable<TextPiece> Remaining()
+            {
+                for (int index = _segment; index < _segments.Count; index++)
+                {
+                    var segment = _segments[index];
+                    if (segment.Marker) yield return segment.Piece with { SourceStart = segment.End };
+                    else
+                    {
+                        int start = Math.Max(_position, segment.Start);
+                        yield return segment.Piece with { Text = segment.Piece.Text[(start - segment.Start)..], SourceStart = start };
+                    }
+                }
+            }
+
+            internal int SourceOffset(int position)
+            {
+                if (position < 0 || _segments.Count == 0) return -1;
+                int index = _segment;
+                while (index < _segments.Count - 1 && _segments[index].End < position) index++;
+                var segment = _segments[index];
+                return segment.Piece.SourceStart + (segment.Marker ? 0 : position - segment.Start);
+            }
+
+            internal void Advance(int position)
+            {
+                if (position <= _position) return;
+                _position = position;
+                while (_segment < _segments.Count && _segments[_segment].End <= position) _segment++;
+            }
+
+            private readonly record struct Segment(TextPiece Piece, int Start, int End, bool Marker);
+        }
+
+        private static IEnumerable<WordColumnFragment> WordColumnFragments(IEnumerable<TextPiece> pieces)
+        {
+            var current = ImmutableArray.CreateBuilder<TextPiece>();
+            foreach (var piece in pieces)
+            {
+                if (piece.NoteId is not null || !piece.Text.Contains(TextColumnLayout.Break))
+                {
+                    current.Add(piece);
+                    continue;
+                }
+
+                int start = 0;
+                for (int offset = piece.Text.IndexOf(TextColumnLayout.Break); offset >= 0;
+                    offset = piece.Text.IndexOf(TextColumnLayout.Break, start))
+                {
+                    if (offset > start) current.Add(Slice(start, offset));
+                    yield return new(current.ToImmutable(), BreakAfter: true);
+                    current.Clear();
+                    start = offset + 1;
+                }
+                if (start < piece.Text.Length) current.Add(Slice(start, piece.Text.Length));
+
+                TextPiece Slice(int start, int end) => piece with
+                {
+                    Text = piece.Text[start..end],
+                    SourceStart = piece.SourceStart < 0 ? -1 : piece.SourceStart + start
+                };
+            }
+            yield return new(current.ToImmutable(), BreakAfter: false);
+        }
+    }
+}

@@ -1,0 +1,21 @@
+<Project>
+  <PropertyGroup>
+    <TargetFramework />
+    <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+    <EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <IsAotCompatible>true</IsAotCompatible>
+    <IsPackable>true</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <EmbedJalxamlSources>true</EmbedJalxamlSources>
+    <EnableCssCodeGeneration>false</EnableCssCodeGeneration>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" />
+    <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all"
+                      Condition="'$(WorksGenerateXamlMetadata)' != 'false'" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Remove="Controls/**/*.cs" />
+  </ItemGroup>
+</Project>

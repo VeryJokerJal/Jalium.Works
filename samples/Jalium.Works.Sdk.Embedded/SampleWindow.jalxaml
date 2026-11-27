@@ -1,0 +1,27 @@
+<Window xmlns="http://schemas.jalium.ui/2024" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:excel="clr-namespace:Jalium.Works.Excel;assembly=Jalium.Works.Excel"
+        xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+        x:Class="Jalium.Works.Sdk.Embedded.SampleWindow"
+        Title="Works SDK · 嵌入式工作簿" Width="1000" Height="640" MinWidth="640" MinHeight="450"
+        WindowStyle="None" TitleBarStyle="Native" IsShowTitleBar="False" ResizeMode="CanResize"
+        WindowStartupLocation="CenterScreen" FontFamily="Segoe UI">
+  <DockPanel LastChildFill="True" Background="{DynamicResource Works.Surface}">
+    <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+            BorderThickness="0,0,0,1" Padding="16,9">
+      <DockPanel LastChildFill="True">
+        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="查找" Click="Find" Height="32" />
+          <sdk:WorkButton Content="撤销" Click="Undo" Height="32" Margin="5,0,5,0" />
+          <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE921;" Click="MinimizeWindow"
+                          AccessibleName="最小化窗口" ToolTip="最小化" Height="32" />
+          <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Click="CloseWindow"
+                          AccessibleName="关闭窗口" ToolTip="关闭" Height="32" />
+        </StackPanel>
+        <Border Background="Transparent" MouseLeftButtonDown="MoveWindow" Margin="0,0,10,0">
+          <TextBlock Style="{StaticResource Works.SectionTitle}" Text="嵌入式工作簿" FontSize="17" VerticalAlignment="Center" />
+        </Border>
+      </DockPanel>
+    </Border>
+    <excel:ExcelEditor x:Name="Editor" />
+  </DockPanel>
+</Window>

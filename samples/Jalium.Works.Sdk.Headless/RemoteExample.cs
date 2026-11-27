@@ -1,0 +1,251 @@
+using System.Collections.Immutable;
+using System.Net.Http.Headers;
+using System.Text;
+using System.Text.Json;
+using Jalium.Works.Engine;
+using Jalium.Works.Excel;
+using Jalium.Works.Sdk;
+
+internal static class RemoteExample
+{
+    internal static async Task<int> RunAsync(string address, string? profile, CancellationToken token)
+    {
+        if (!Uri.TryCreate(address, UriKind.Absolute, out var endpoint))
+        {
+            Console.Error.WriteLine("Provide a valid Works service URL.");
+            return 2;
+        }
+        using var http = new HttpClient { BaseAddress = endpoint };
+        WorksServiceCredentials? credentials = null;
+        if (profile is null)
+        {
+            if (Environment.GetEnvironmentVariable("JALIUM_WORKS_SAMPLE_TOKEN") is not { Length: > 0 } credential)
+            {
+                Console.Error.WriteLine("Set JALIUM_WORKS_SAMPLE_TOKEN for transient access, or select a stored --credential-profile on Windows.");
+                return 2;
+            }
+            http.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", credential);
+        }
+        else
+        {
+            credentials = WorksServiceCredentials.OpenWindows(endpoint, profile);
+        }
+        var client = credentials is null ? new WorksDocumentClient(http) : new WorksDocumentClient(http, credentials);
+        using var source = new MemoryStream(Encoding.UTF8.GetBytes("Jalium Works SDK version example"));
+        var document = await client.ImportAsync(source, "sdk-note.txt", Guid.NewGuid(), token);
+        var result = await client.ApplyCommandsAsync(document.Id, new RemoteApplyRequest(document.CurrentVersion.Revision,
+            Guid.NewGuid(), [new SetPageSetup(new PageSetup(612, 792))]), token);
+
+        using var artifact = new MemoryStream();
+        await client.DownloadAsync(document.Id, artifact, result.Revision, token);
+        artifact.Position = 0;
+        await using var opened = await WorksSdk.OpenAsync(artifact, new WorksOpenOptions(result.Name, ReadOnly: true), token);
+        if (opened.GetSnapshot().Document is not TextDocument { Page.Width: 612 })
+            throw new InvalidDataException("The committed version did not contain the expected page size.");
+
+        var restored = await client.RestoreAsync(document.Id, new RemoteRestoreRequest(result.Revision,
+            document.CurrentVersion.Revision, Guid.NewGuid()), token);
+        var history = await client.ListVersionsAsync(document.Id, token: token);
+        if (history.Versions.Length != 3 || restored.RestoredFrom != 0 || restored.Sha256 != document.CurrentVersion.Sha256)
+            throw new InvalidDataException("The restored version did not preserve the original document.");
+
+        var matched = await client.SearchAsync(new("SDK version", DocumentKind.Text, RemoteSearchField.Content, document.Id), token);
+        var hit = matched.Hits.Single();
+        var navigation = await client.ResolveSearchHitAsync(hit, token);
+        if (hit.DocumentId != document.Id || hit.Revision != restored.Revision || navigation.Revision != restored.Revision ||
+            navigation.Location != hit.Location || navigation.Location.Kind != RemoteSearchLocationKind.Paragraph)
+            throw new InvalidDataException("The active search result did not resolve at the restored revision.");
+        await VerifyServiceAuditAsync(client, document, restored, token);
+
+        var jobs = credentials is null ? new WorksJobClient(http) : new WorksJobClient(http, credentials);
+        source.Position = 0;
+        using var conversion = CancellationTokenSource.CreateLinkedTokenSource(token);
+        conversion.CancelAfter(TimeSpan.FromSeconds(20));
+        var job = await jobs.SubmitAsync(source, "sdk-note.txt", DocumentFormat.Pdf, Guid.NewGuid(), cancellationToken: conversion.Token);
+        job = await WaitForConversionAsync(jobs, job, conversion.Token);
+        if (job.State != WorksJobState.Succeeded || job.PageCount != 1 ||
+            job.RenderEnvironment is not { FontManifestComplete: true } environment || environment.Fonts.IsDefaultOrEmpty)
+            throw new InvalidDataException("The conversion did not produce the expected PDF.");
+        using var pdf = new MemoryStream();
+        await jobs.DownloadAsync(job.Id, pdf, token);
+        pdf.Position = 0;
+        await using var openedPdf = await WorksSdk.OpenAsync(pdf, new WorksOpenOptions("sdk-note.pdf"), token);
+        if (openedPdf.Kind != DocumentKind.Pdf)
+            throw new InvalidDataException("The downloaded artifact was not a PDF.");
+
+        var replayKey = Guid.NewGuid();
+        var replay = await jobs.ReplayAsync(job.Id, replayKey, conversion.Token);
+        if ((await jobs.ReplayAsync(job.Id, replayKey, conversion.Token)).Id != replay.Id)
+            throw new InvalidDataException("Repeating a replay request did not return the same job.");
+        replay = await WaitForConversionAsync(jobs, replay, conversion.Token);
+        if (replay.State != WorksJobState.Succeeded || replay.ReplayedFromJobId != job.Id ||
+            replay.RenderEnvironment is not { } repeated || !environment.Matches(repeated))
+            throw new InvalidDataException("The replayed export did not match the original font and page geometry.");
+
+        Console.WriteLine($"Committed revision {result.Revision} and restored revision {restored.Revision}.");
+        Console.WriteLine("Resolved a permission-filtered search anchor on the restored revision.");
+        Console.WriteLine($"Downloaded conversion job {job.Id:D} with {job.PageCount} page(s).");
+        Console.WriteLine("Replayed a fixed-page export with the same font manifest and text geometry.");
+        using var sourcePdf = new MemoryStream(PdfTextRecoveryExample.CreateSource().Bytes.ToArray());
+        var recovered = await jobs.SubmitAsync(sourcePdf, "handover.pdf", DocumentFormat.Docx, Guid.NewGuid(),
+            allowLoss: true, cancellationToken: conversion.Token);
+        recovered = await WaitForConversionAsync(jobs, recovered, conversion.Token);
+        if (recovered.State != WorksJobState.SucceededWithWarnings || recovered.PdfTextRecovery is not { SourcePageCount: 2 } report
+            || report.Pages is not [_, { ParagraphCount: 0 }] || !report.Notices.Any(notice => notice.Code == "PDF_RECOVERY_NO_TEXT"))
+            throw new InvalidDataException("The conversion did not return a text-recovery report.");
+        using var wordFile = new MemoryStream();
+        await jobs.DownloadAsync(recovered.Id, wordFile, token);
+        wordFile.Position = 0;
+        await using var word = await WorksSdk.OpenAsync(wordFile, new WorksOpenOptions("Handover.docx"), token);
+        if (word.GetSnapshot().Document is not TextDocument { Paragraphs: [{ Text: "Project handover" }, ..] })
+            throw new InvalidDataException("The downloaded Word file did not contain the recovered heading.");
+        Console.WriteLine("Downloaded a recovered DOCX and its page-level PDF conversion report.");
+        await SlideTableExample.RunRemoteAsync(client, token);
+        await TextPictureExample.RunRemoteAsync(client, token);
+        await StructuredEditingExample.RunRemoteAsync(client, token);
+        await SpreadsheetProtectionExample.VerifyRemoteAsync(client, token);
+        await VerifyPivotCommandsAsync(client, token);
+        await VerifyProtectedEditingAsync(client, token);
+        await VerifyFixedArrayCommandsAsync(client, token);
+        return 0;
+    }
+
+    private static async Task VerifyServiceAuditAsync(WorksDocumentClient client, RemoteDocument document,
+        RemoteDocumentVersion restored, CancellationToken token)
+    {
+        Guid trace;
+        try
+        {
+            await client.RestoreAsync(document.Id, new(document.CurrentVersion.Revision, 0, Guid.NewGuid()), token);
+            throw new InvalidDataException("The service accepted a stale restore.");
+        }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == "REVISION_CONFLICT")
+        {
+            trace = Guid.Parse(error.Diagnostic.TraceId);
+        }
+
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var page = await client.ListAuditAsync(document.Id, token: deadline.Token);
+        while (!page.Events.Any(entry => entry.TraceId == trace && entry.Stage == RemoteAuditStage.Responded))
+        {
+            await Task.Delay(100, deadline.Token);
+            page = await client.ListAuditAsync(document.Id, token: deadline.Token);
+        }
+        if (page.Integrity != "HMAC-SHA256" || page.Events.Any(entry => entry.DocumentId != document.Id) ||
+            !page.Events.Any(entry => entry is { Operation: RemoteServiceOperation.RestoreDocument, HttpStatus: 200 } &&
+                entry.Revision == restored.Revision) ||
+            !page.Events.Any(entry => entry is { Operation: RemoteServiceOperation.RestoreDocument, HttpStatus: 409,
+                DiagnosticCode: "REVISION_CONFLICT" } && entry.TraceId == trace))
+            throw new InvalidDataException("The owner audit did not retain the restore and conflict at their expected revisions.");
+
+        var preview = await client.GetServiceDiagnosticsAsync(token);
+        if (preview.SchemaVersion != 1 || preview.Integrity != page.Integrity ||
+            !preview.Events.Any(entry => entry.TraceId == trace && entry.DiagnosticCode == "REVISION_CONFLICT"))
+            throw new InvalidDataException("The diagnostic preview did not include the audit trace.");
+        using var exported = new MemoryStream();
+        await client.DownloadServiceDiagnosticsAsync(exported, token);
+        exported.Position = 0;
+        using var bundle = await JsonDocument.ParseAsync(exported, cancellationToken: token);
+        var projection = bundle.RootElement;
+        var raw = projection.GetRawText();
+        if (!projection.GetProperty("events").EnumerateArray().Any(entry =>
+                entry.GetProperty("traceId").GetGuid() == trace && entry.GetProperty("diagnosticCode").GetString() == "REVISION_CONFLICT") ||
+            raw.Contains(document.Id.ToString("D"), StringComparison.OrdinalIgnoreCase) ||
+            raw.Contains(document.Name, StringComparison.Ordinal) ||
+            raw.Contains("Jalium Works SDK version example", StringComparison.Ordinal))
+            throw new InvalidDataException("The diagnostic export omitted the trace or included document data.");
+        Console.WriteLine("Verified owner audit and redacted diagnostics through the typed remote SDK.");
+    }
+
+    private static async Task VerifyProtectedEditingAsync(WorksDocumentClient client, CancellationToken token)
+    {
+        using var input = new MemoryStream(Encoding.UTF8.GetBytes("Protected inventory form"));
+        var imported = await client.ImportAsync(input, "Protection.txt", Guid.NewGuid(), token);
+        var protectedRevision = await client.ApplyCommandsAsync(imported.Id, new RemoteApplyRequest(imported.CurrentVersion.Revision,
+            Guid.NewGuid(), [new SetTextEditingProtection(new(TextEditingMode.Comments))]), token);
+        try
+        {
+            await client.ApplyCommandsAsync(imported.Id, new RemoteApplyRequest(protectedRevision.Revision,
+                Guid.NewGuid(), [new SetPageSetup(new PageSetup(612, 792))]), token);
+            throw new InvalidDataException("The service accepted an edit outside comment-only protection.");
+        }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == "PERMISSION_DENIED") { }
+        using var copy = new MemoryStream();
+        await client.DownloadAsync(imported.Id, copy, protectedRevision.Revision, token);
+        copy.Position = 0;
+        await using var reopened = await WorksSdk.OpenAsync(copy, new WorksOpenOptions(protectedRevision.Name), token);
+        if (reopened.GetSnapshot().Document is not TextDocument { EditingProtection.Mode: TextEditingMode.Comments })
+            throw new InvalidDataException("The service did not retain Word's serialized protection mode.");
+        Console.WriteLine("Rejected a Word edit outside the committed comment-only protection mode.");
+    }
+
+    private static async Task VerifyFixedArrayCommandsAsync(WorksDocumentClient client, CancellationToken token)
+    {
+        var sheet = Worksheet.Create("Fixed results");
+        await using var book = WorksSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]));
+        using var input = new MemoryStream();
+        await book.SaveCopyAsync(input, DocumentFormat.Works, cancellationToken: token);
+        input.Position = 0;
+        var imported = await client.ImportAsync(input, "Fixed.jwork", Guid.NewGuid(), token);
+        var arrayId = Guid.NewGuid();
+        var range = new CellRange(new(0, 0), new(1, 1));
+        var committed = await client.ApplyCommandsAsync(imported.Id, new RemoteApplyRequest(imported.CurrentVersion.Revision,
+            Guid.NewGuid(), [new SetWorksheetArrayFormula(sheet.Id, arrayId, range, "={2,4;6,8}")]), token);
+        try
+        {
+            await client.ApplyCommandsAsync(imported.Id, new RemoteApplyRequest(committed.Revision, Guid.NewGuid(),
+                [new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(new(1, 1), new("99")))]), token);
+            throw new InvalidDataException("The service accepted a partial edit to a fixed array.");
+        }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == "FIXED_ARRAY_EDIT_CONFLICT") { }
+        using var copy = new MemoryStream();
+        await client.DownloadAsync(imported.Id, copy, committed.Revision, token);
+        copy.Position = 0;
+        await using var reopened = await ExcelSdk.OpenAsync(copy, new WorksOpenOptions(committed.Name), token);
+        if (ExcelSdk.GetArrayFormulas(reopened, sheet.Id).Single().Id != arrayId ||
+            new WorkbookCalculation(ExcelSdk.GetDocument(reopened)).Value(sheet.Id, new(1, 1)).Number != 8)
+            throw new InvalidDataException("The service did not retain the typed fixed array and result cells.");
+        Console.WriteLine("Committed a fixed Excel array and rejected a partial write through the revision API.");
+    }
+
+    private static async Task VerifyPivotCommandsAsync(WorksDocumentClient client, CancellationToken token)
+    {
+        var source = Worksheet.Create("Orders") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty
+                .Add(new(0, 0), new("Route")).Add(new(0, 1), new("Quantity"))
+                .Add(new(1, 0), new("North")).Add(new(1, 1), new("4"))
+                .Add(new(2, 0), new("North")).Add(new(2, 1), new("6"))
+        };
+        var report = Worksheet.Create("Summary");
+        var definition = new WorkbookPivotDefinition(Guid.NewGuid(), "RouteSummary",
+            new(source.Id, new(new(0, 0), new(2, 1))), new(0, 0), [0], [], [new(1, WorkbookPivotAggregate.Sum)]);
+        await using var book = WorksSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [source, report]));
+        using var input = new MemoryStream();
+        await book.SaveCopyAsync(input, DocumentFormat.Works, cancellationToken: token);
+        input.Position = 0;
+        var imported = await client.ImportAsync(input, "Route.jwork", Guid.NewGuid(), token);
+        var committed = await client.ApplyCommandsAsync(imported.Id, new RemoteApplyRequest(
+            imported.CurrentVersion.Revision, Guid.NewGuid(), [new SetWorksheetPivot(report.Id, definition)]), token);
+        using var copy = new MemoryStream();
+        await client.DownloadAsync(imported.Id, copy, committed.Revision, token);
+        copy.Position = 0;
+        await using var reopened = await ExcelSdk.OpenAsync(copy, new WorksOpenOptions(committed.Name), token);
+        var restored = ExcelSdk.GetPivotTables(reopened, report.Id).Single();
+        if (restored.Definition.Id != definition.Id ||
+            ExcelSdk.PreviewPivot(reopened, report.Id, restored.Definition).ValueAt(new(1, 1)).Number != 10)
+            throw new InvalidDataException("The service did not retain the authored pivot table and cache.");
+        Console.WriteLine("Committed an Excel PivotTable and its cache through the revision API.");
+    }
+
+    private static async Task<WorksJob> WaitForConversionAsync(WorksJobClient client, WorksJob job, CancellationToken token)
+    {
+        while (job.State is WorksJobState.Queued or WorksJobState.Running)
+        {
+            await Task.Delay(200, token);
+            job = await client.GetAsync(job.Id, token);
+        }
+        return job;
+    }
+}

@@ -1,0 +1,315 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.PowerPoint;
+
+/// <summary>A replaceable editor template for selection, reference lines and alignment commands.</summary>
+public sealed class SlideLayoutPane : Control
+{
+    private static readonly DependencyPropertyKey TemplateStateKey = DependencyProperty.RegisterReadOnly(
+        nameof(TemplateState), typeof(object), typeof(SlideLayoutPane), new PropertyMetadata(null));
+    public static readonly DependencyProperty TemplateStateProperty = TemplateStateKey.DependencyProperty;
+    public object? TemplateState => GetValue(TemplateStateProperty);
+    private FrameworkElement? _surface;
+
+    static SlideLayoutPane() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideLayoutPane),
+        new FrameworkPropertyMetadata(typeof(SlideLayoutPane)));
+
+    public override void OnApplyTemplate()
+    {
+        _surface?.ClearValue(DataContextProperty);
+        base.OnApplyTemplate();
+        _surface = GetTemplateChild("PART_LayoutSurface") as FrameworkElement;
+        if (_surface is not null) _surface.DataContext = TemplateState;
+    }
+
+    internal void SetTemplateState(object? state)
+    {
+        SetValue(TemplateStateKey, state);
+        if (_surface is not null) _surface.DataContext = state;
+    }
+}
+
+public partial class PowerPointEditor
+{
+    private SlideLayoutPane? _layoutPane;
+
+    private void ToggleLayoutPane()
+    {
+        if (_layoutPane is null || !TryCommitInput()) return;
+        if (_tools.Layout.IsOpen) { _tools.Layout.Close(); return; }
+        if (_tools.Transitions.IsOpen) _tools.Transitions.Toggle();
+        _tools.Review.Close(); _tools.Comments.Close(); _tools.Animations.Close(); _tools.Charts.Close();
+        _tools.ReadingOrder.Close(); _tools.Media.Close(); _tools.RichText.Close();
+        _tools.Layout.Open();
+    }
+
+    private sealed class LayoutTools : Bindable
+    {
+        private const int PageSize = 26;
+        private readonly PowerPointEditor _owner;
+        private SlideViewSettings? _view;
+        private Guid? _slideId, _guideId;
+        private int _page, _guideAxis, _target;
+        private bool _guidesTab;
+        private string _gridWidth = "4", _gridHeight = "4", _guideLocation = "", _status = "";
+        private ObjectEntry[] _objects = [];
+        private GuideEntry[] _guides = [];
+
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ObjectEntry))]
+        [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(GuideEntry))]
+        internal LayoutTools(PowerPointEditor owner)
+        {
+            _owner = owner;
+            Dismiss = new(owner.ToggleLayoutPane);
+            ObjectsTab = new(() => SetTab(false));
+            GuidesTab = new(() => SetTab(true));
+            Previous = new(() => { _page--; Refresh(); }, () => _page > 0);
+            Next = new(() => { _page++; Refresh(); }, () => (_page + 1) * PageSize < Count);
+            SelectAll = new(ChooseAll, () => Count > 0);
+            Deselect = new(() => owner.Picked(null, new SlidePick(null)), () => !owner._selection.IsEmpty);
+            Arrange = new(value => { if (Operation(value, out var kind)) ApplyArrangement(kind); }, value =>
+                CanEdit && Operation(value, out var operation) && owner._selection.Count >=
+                (SlideObjectLayout.IsDistribution(operation) ? 3 : Target == 1 ? 1 : 2));
+            ToggleSetting = new(ChangeOption, _ => CanEdit);
+            SaveGrid = new(UpdateGrid, () => CanEdit);
+            SaveGuide = new(UpdateGuide, () => CanEdit && (_guideId is not null || View.Guides.Length < SlideViewSettings.MaximumGuides));
+            AddCenter = new(AddCenterGuides, () => CanEdit && View.Guides.Length < SlideViewSettings.MaximumGuides);
+            NewGuide = new(ResetGuide, () => _guideId is not null);
+        }
+
+        public string[] Targets { get; } = ["所选对象", "幻灯片"];
+        public string[] GuideAxes { get; } = ["竖直参考线", "水平参考线"];
+        public bool IsOpen { get; private set; }
+        public bool IsObjectsTab => !_guidesTab;
+        public bool IsGuidesTab => _guidesTab;
+        public bool CanEdit => _owner.CanEdit;
+        public bool IsReadOnly => !CanEdit;
+        public Visibility Visibility => UiState.Visible(IsOpen);
+        public Visibility ObjectsVisibility => UiState.Visible(IsObjectsTab);
+        public Visibility GuidesVisibility => UiState.Visible(IsGuidesTab);
+        public Visibility PagesVisibility => UiState.Visible(Count > PageSize);
+        public Visibility EmptyVisibility => UiState.Visible(Count == 0);
+        public string Summary => $"已选 {_owner._selection.Count} 项 · 共 {Count} 项";
+        public string PageLabel => $"{_page + 1} / {Math.Max(1, (Count + PageSize - 1) / PageSize)}";
+        public int Target { get => _target; set { if (Set(ref _target, value)) Arrange.Requery(); } }
+        public bool Grid => View.ShowGrid;
+        public bool Rulers => View.ShowRulers;
+        public bool Guides => View.ShowGuides;
+        public bool GridSnap => View.SnapToGrid;
+        public bool GuideSnap => View.SnapToGuides;
+        public bool ObjectSnap => View.SnapToObjects;
+        public string GridWidth { get => _gridWidth; set => Set(ref _gridWidth, value); }
+        public string GridHeight { get => _gridHeight; set => Set(ref _gridHeight, value); }
+        public int GuideAxis { get => _guideAxis; set => Set(ref _guideAxis, value); }
+        public string GuideLocation { get => _guideLocation; set => Set(ref _guideLocation, value); }
+        public string GuideAction => _guideId is null ? "添加参考线" : "更新参考线";
+        public string Status { get => _status; private set => Set(ref _status, value); }
+        public ObjectEntry[] Objects { get => _objects; private set => Set(ref _objects, value); }
+        public GuideEntry[] GuideRows { get => _guides; private set => Set(ref _guides, value); }
+        public WorksCommand Dismiss { get; }
+        public WorksCommand ObjectsTab { get; }
+        public WorksCommand GuidesTab { get; }
+        public WorksCommand Previous { get; }
+        public WorksCommand Next { get; }
+        public WorksCommand SelectAll { get; }
+        public WorksCommand Deselect { get; }
+        public WorksCommand Arrange { get; }
+        public WorksCommand ToggleSetting { get; }
+        public WorksCommand SaveGrid { get; }
+        public WorksCommand SaveGuide { get; }
+        public WorksCommand AddCenter { get; }
+        public WorksCommand NewGuide { get; }
+
+        private int Count => _owner.CurrentSlide?.Objects.Length ?? 0;
+        private SlideViewSettings View => _owner._document?.ViewSettings ?? SlideViewSettings.Default;
+
+        internal void Open()
+        {
+            IsOpen = true;
+            Notify(nameof(Visibility));
+            _owner._tools.NotifyInspectorMode();
+            Refresh();
+        }
+
+        internal void Close()
+        {
+            if (!IsOpen) return;
+            IsOpen = false;
+            Status = "";
+            _slideId = null;
+            _view = null;
+            ResetGuide();
+            Notify(nameof(Visibility));
+            _owner._tools.NotifyInspectorMode();
+        }
+
+        internal void Refresh()
+        {
+            if (!IsOpen || _owner.CurrentSlide is not { } slide) return;
+            if (_slideId != slide.Id) { _slideId = slide.Id; _page = 0; }
+            _page = Math.Clamp(_page, 0, Math.Max(0, (Count - 1) / PageSize));
+            var next = slide.Objects.Reverse().Skip(_page * PageSize).Take(PageSize).ToArray();
+            if (!Objects.Select(row => row.Id).SequenceEqual(next.Select(item => item.Id)))
+                Objects = next.Select(item => new ObjectEntry(_owner, item)).ToArray();
+            for (int i = 0; i < Objects.Length; i++) Objects[i].Update(next[i], _owner._selection.Contains(next[i].Id));
+            if (_view != View)
+            {
+                if (_view is null || _view.GridWidth != View.GridWidth) GridWidth = Number(View.GridWidth);
+                if (_view is null || _view.GridHeight != View.GridHeight) GridHeight = Number(View.GridHeight);
+                _view = View;
+                if (_guideId is { } id && !View.Guides.Any(guide => guide.Id == id)) ResetGuide();
+                GuideRows = View.Guides.Select(guide => new GuideEntry(this, guide)).ToArray();
+                foreach (string property in new[] { nameof(Grid), nameof(Rulers), nameof(Guides), nameof(GridSnap), nameof(GuideSnap), nameof(ObjectSnap) }) Notify(property);
+            }
+            foreach (string property in new[] { nameof(Summary), nameof(PageLabel), nameof(PagesVisibility), nameof(EmptyVisibility), nameof(CanEdit), nameof(IsReadOnly) }) Notify(property);
+            foreach (var action in new[] { Previous, Next, SelectAll, Deselect, Arrange, ToggleSetting, SaveGrid, SaveGuide, AddCenter, NewGuide }) action.Requery();
+        }
+
+        private void SetTab(bool guides)
+        {
+            if (_guidesTab == guides) return;
+            _guidesTab = guides;
+            Status = "";
+            Notify(nameof(IsObjectsTab)); Notify(nameof(IsGuidesTab)); Notify(nameof(ObjectsVisibility)); Notify(nameof(GuidesVisibility));
+        }
+
+        private void ChooseAll()
+        {
+            if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide) return;
+            _owner._selection = slide.Objects.Select(item => item.Id).ToImmutableHashSet();
+            _owner._picked = slide.Objects.LastOrDefault()?.Id;
+            _owner._tableSelection = _owner._tableFocus = _owner._tableAnchor = null;
+            _owner.UpdateStage(refreshThumbnails: false);
+        }
+
+        private void ApplyArrangement(SlideArrangeKind kind)
+        {
+            if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide || _owner._document is not { } deck) return;
+            try
+            {
+                var arranged = SlideObjectLayout.Arrange(slide, _owner._selection, kind,
+                    Target == 1 ? SlideAlignmentTarget.Slide : SlideAlignmentTarget.Selection, deck.Width, deck.Height);
+                if (_owner.ChangeSlide(arranged)) Status = SlideObjectLayout.IsDistribution(kind) ? "已等距分布。" : "已对齐对象。";
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidDataException) { Status = error.Message; }
+        }
+
+        private void ChangeOption(object? option)
+        {
+            var current = View;
+            var settings = option switch
+            {
+                "grid" => current with { ShowGrid = !current.ShowGrid }, "rulers" => current with { ShowRulers = !current.ShowRulers },
+                "guides" => current with { ShowGuides = !current.ShowGuides }, "grid-snap" => current with { SnapToGrid = !current.SnapToGrid },
+                "guide-snap" => current with { SnapToGuides = !current.SnapToGuides }, "object-snap" => current with { SnapToObjects = !current.SnapToObjects },
+                _ => current
+            };
+            Save(settings, "已更新布局设置。");
+        }
+
+        private void UpdateGrid()
+        {
+            if (!InspectorNumber(GridWidth, out double width) || !InspectorNumber(GridHeight, out double height) ||
+                !SlideViewSettings.ValidInterval(width) || !SlideViewSettings.ValidInterval(height))
+            { Status = "横向和纵向网格间距需要填写 1–1,440 磅。"; return; }
+            Save(View with { GridWidth = width, GridHeight = height }, "已保存网格间距。");
+        }
+
+        private void UpdateGuide()
+        {
+            if (GuideAxis is < 0 or > 1 || !InspectorNumber(GuideLocation, out double position) || position is < -14_400 or > 14_400)
+            { Status = "请输入参考线位置，范围为 −14,400 至 14,400 磅。"; return; }
+            var view = View;
+            var guide = new SlideGuide(_guideId ?? Guid.NewGuid(), (SlideGuideOrientation)GuideAxis,
+                SlideViewSettings.NativeCoordinate(position) / 8d);
+            var index = view.Guides.FirstOrDefault(item => item.Id == _guideId);
+            var guides = index is null ? view.Guides.Add(guide) : view.Guides.Replace(index, guide);
+            if (Save(view with { Guides = guides, ShowGuides = true }, "已保存参考线。")) ResetGuide();
+        }
+
+        private void AddCenterGuides()
+        {
+            if (_owner._document is not { } deck) return;
+            var view = View;
+            var guides = view.Guides.ToBuilder();
+            Add(SlideGuideOrientation.Vertical, deck.Width / 2);
+            Add(SlideGuideOrientation.Horizontal, deck.Height / 2);
+            Save(view with { Guides = guides.ToImmutable(), ShowGuides = true }, "已显示中心参考线。");
+
+            void Add(SlideGuideOrientation axis, double position)
+            {
+                int coordinate = SlideViewSettings.NativeCoordinate(position);
+                if (guides.Count < SlideViewSettings.MaximumGuides && !guides.Any(guide => guide.Orientation == axis &&
+                    SlideViewSettings.NativeCoordinate(guide.Position) == coordinate)) guides.Add(new(Guid.NewGuid(), axis, coordinate / 8d));
+            }
+        }
+
+        private bool Save(SlideViewSettings settings, string success)
+        {
+            try { settings.Validate(); }
+            catch (InvalidDataException error) { Status = error.Message; return false; }
+            if (_owner.Execute(new SetPresentationView(settings))) { Status = success; return true; }
+            return false;
+        }
+
+        private void LoadGuide(SlideGuide guide)
+        {
+            _guideId = guide.Id;
+            GuideAxis = (int)guide.Orientation;
+            GuideLocation = Number(guide.Position);
+            Notify(nameof(GuideAction)); SaveGuide.Requery(); NewGuide.Requery();
+        }
+
+        private void ResetGuide()
+        {
+            _guideId = null;
+            GuideLocation = "";
+            Notify(nameof(GuideAction)); SaveGuide.Requery(); NewGuide.Requery();
+        }
+
+        private static bool Operation(object? value, out SlideArrangeKind kind) => Enum.TryParse(value as string, out kind) && Enum.IsDefined(kind);
+        private static string Number(double value) => value.ToString("0.###", CultureInfo.CurrentCulture);
+
+        public sealed class GuideEntry
+        {
+            internal GuideEntry(LayoutTools owner, SlideGuide guide)
+            {
+                Label = $"{(guide.Orientation == SlideGuideOrientation.Vertical ? "竖直" : "水平")} · {Number(guide.Position)} pt";
+                Edit = new(() => owner.LoadGuide(guide));
+                Remove = new(() => owner.Save(owner.View with { Guides = owner.View.Guides.Remove(guide) }, "已移除参考线。"), () => owner.CanEdit);
+            }
+            public string Label { get; }
+            public WorksCommand Edit { get; }
+            public WorksCommand Remove { get; }
+        }
+
+        public sealed class ObjectEntry : Bindable
+        {
+            private string _label = "";
+            private bool _isSelected;
+            internal ObjectEntry(PowerPointEditor owner, SlideObject item)
+            {
+                Id = item.Id;
+                Activate = new(() => owner.Picked(null, new SlidePick(Id)));
+                Toggle = new(() => owner.Picked(null, new SlidePick(Id, Mode: SlidePickMode.Toggle)));
+            }
+            public Guid Id { get; }
+            public string Label { get => _label; private set => Set(ref _label, value); }
+            public bool IsSelected { get => _isSelected; private set { if (Set(ref _isSelected, value)) Notify(nameof(ToggleLabel)); } }
+            public string ToggleLabel => IsSelected ? "移出选区" : "加入选区";
+            public WorksCommand Activate { get; }
+            public WorksCommand Toggle { get; }
+
+            internal void Update(SlideObject item, bool selected)
+            {
+                Label = SlideReadingOrder.GetName(item).ReplaceLineEndings(" ");
+                IsSelected = selected;
+            }
+        }
+    }
+}

@@ -1,0 +1,215 @@
+using System.Collections.Immutable;
+
+namespace Jalium.Works.Engine;
+
+public sealed record WorkbookProtection(SpreadsheetProtectionKey? Key = null, bool LockStructure = true, bool LockWindows = false);
+public sealed record WorksheetProtection(SpreadsheetProtectionKey? Key = null, bool AllowFormatting = false,
+    bool AllowSort = false, bool AllowFilter = false)
+{
+    public ImmutableDictionary<string, bool> OtherRestrictions { get; init; } = ImmutableDictionary<string, bool>.Empty;
+}
+public sealed record WorksheetEditableRange(string Name, ImmutableArray<CellRange> Areas, SpreadsheetProtectionKey? Key = null,
+    string? SecurityDescriptor = null);
+
+public sealed class SpreadsheetProtectionException(string message, Guid? sheetId = null, CellAddress? address = null)
+    : InvalidOperationException(message)
+{
+    public Guid? SheetId { get; } = sheetId;
+    public CellAddress? Address { get; } = address;
+}
+
+public sealed record SetWorkbookProtection(WorkbookProtection? Protection) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        if (workbook.Protection == Protection) return workbook;
+        WorksheetProtectionPolicy.RequireNoPassword(workbook.Protection?.Key);
+        WorksheetProtectionPolicy.Validate(Protection);
+        return workbook with { Protection = Protection };
+    }
+}
+
+public sealed record SetWorksheetProtection(Guid SheetId, WorksheetProtection? Protection) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        if (sheet.Protection == Protection) return workbook;
+        WorksheetProtectionPolicy.RequireNoPassword(sheet.Protection?.Key, SheetId);
+        WorksheetProtectionPolicy.Validate(Protection);
+        return workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Protection = Protection }) };
+    }
+}
+
+public sealed record SetWorksheetEditableRanges(Guid SheetId, ImmutableArray<WorksheetEditableRange> Ranges) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        WorksheetProtectionPolicy.ValidateRanges(Ranges);
+        return sheet.EditableRanges.SequenceEqual(Ranges) ? workbook :
+            workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { EditableRanges = Ranges }) };
+    }
+}
+
+internal sealed record VerifiedProtectionRemoval(Guid? WorksheetId) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => WorksheetId is { } id ? [id] : [];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        var workbook = (WorkbookDocument)document;
+        if (WorksheetId is not { } sheetId)
+            return workbook.Protection is null ? workbook : workbook with { Protection = null };
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == sheetId);
+        var sheet = workbook.Sheets[index];
+        return sheet.Protection is null ? workbook :
+            workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Protection = null }) };
+    }
+}
+
+public static class WorksheetProtectionPolicy
+{
+    internal static readonly string[] AdditionalAttributes =
+    [
+        "objects", "scenarios", "formatColumns", "formatRows", "insertColumns", "insertRows", "insertHyperlinks",
+        "deleteColumns", "deleteRows", "selectLockedCells", "selectUnlockedCells", "pivotTables"
+    ];
+    public static bool CanWriteCell(Worksheet sheet, CellAddress address) =>
+        sheet.Protection is null || sheet.Cells.GetValueOrDefault(address)?.Style?.Locked == false ||
+        sheet.EditableRanges.Any(range => range.Key is null && range.SecurityDescriptor is null &&
+            range.Areas.Any(area => area.Contains(address)));
+
+    public static bool CanShowFormula(Worksheet sheet, CellAddress address) =>
+        sheet.Protection is null || sheet.Cells.GetValueOrDefault(address)?.Style?.HiddenFormula != true;
+
+    internal static bool Changed(OfficeDocument previous, OfficeDocument current, DocumentEdit edit)
+    {
+        if (previous is not WorkbookDocument before || current is not WorkbookDocument after || !ChangesProtection(edit)) return false;
+        if (before.Protection != after.Protection) return true;
+        for (int index = 0; index < after.Sheets.Length; index++)
+        {
+            var sheet = after.Sheets[index];
+            var prior = index < before.Sheets.Length && before.Sheets[index].Id == sheet.Id ? before.Sheets[index] :
+                before.Sheets.FirstOrDefault(item => item.Id == sheet.Id);
+            if (prior is not null && prior.Protection != sheet.Protection) return true;
+        }
+        return false;
+
+        static bool ChangesProtection(DocumentEdit command) => command is SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval ||
+            command is EditBatch batch && batch.Edits.Any(ChangesProtection);
+    }
+
+    internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command)
+    {
+        if (workbook.Protection is { LockStructure: true } && command is AddWorksheet or RenameWorksheet or DeleteWorksheet)
+            throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
+        if (command is EditBatch or SetCells or FillRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
+            SetFrozenPane or SetWorksheetPrintSettings or AddWorksheet or RenameWorksheet or DeleteWorksheet)
+            return;
+
+        var targets = command.Targets;
+        foreach (var sheet in workbook.Sheets)
+        {
+            if (sheet.Protection is not { } protection || !targets.Contains(sheet.Id)) continue;
+            if (command is SortRows sort && protection.AllowSort)
+            {
+                if (!sort.Range.Start.IsValid || !sort.Range.End.IsValid || sort.Range.Count > 20_000)
+                    throw new InvalidDataException("排序区域超出保护检查预算。");
+                int first = sort.Range.Top + (sort.FirstRowIsHeader ? 1 : 0);
+                for (int row = first; row <= sort.Range.Bottom; row++)
+                    for (int column = sort.Range.Left; column <= sort.Range.Right; column++)
+                        if (!CanWriteCell(sheet, new(row, column)))
+                            throw Locked(sheet, new(row, column));
+                continue;
+            }
+            if (command is SetWorksheetFilter { Filter: { } filter } && protection.AllowFilter && sheet.AutoFilter?.Range == filter.Range)
+                continue;
+            if (command is SetWorksheetRowHeight && protection.AllowFormatting) continue;
+            throw new SpreadsheetProtectionException("工作表已保护，当前操作需要先取消保护。", sheet.Id);
+        }
+    }
+
+    internal static Cell? CheckCellChange(Worksheet sheet, CellAddress address, Cell? replacement)
+    {
+        if (sheet.Protection is not { } protection) return replacement;
+        var previous = sheet.Cells.GetValueOrDefault(address);
+        bool content = Cell.ContentChanged(previous, replacement) ||
+            previous?.ImportedCache != replacement?.ImportedCache || previous?.ImportedCacheKind != replacement?.ImportedCacheKind;
+        if (content && !CanWriteCell(sheet, address)) throw Locked(sheet, address);
+        var style = replacement?.Style ?? previous?.Style;
+        if (style is not null)
+            style = style with { Locked = previous?.Style?.Locked, HiddenFormula = previous?.Style?.HiddenFormula == true };
+        if (style == new CellStyle()) style = null;
+        var priorStyle = previous?.Style == new CellStyle() ? null : previous?.Style;
+        if (style != priorStyle && !protection.AllowFormatting)
+            throw new SpreadsheetProtectionException($"工作表保护禁止更改 {address} 的格式。", sheet.Id, address);
+        return replacement is null ? style is null ? null : new Cell("", Style: style) : replacement with { Style = style };
+    }
+
+    internal static void CheckGeneratedChanges(Worksheet original, Worksheet candidate, IReadOnlyDictionary<CellAddress, Cell?>? generated)
+    {
+        if (original.Protection is null) return;
+        if (!original.Tables.SequenceEqual(candidate.Tables))
+            throw new SpreadsheetProtectionException("工作表保护禁止自动扩展表格。", original.Id);
+        if (generated is null) return;
+        foreach (var (address, cell) in generated)
+            if (CheckCellChange(original, address, cell) != cell)
+                throw new SpreadsheetProtectionException($"自动写入不能替换 {address} 的保护格式。", original.Id, address);
+    }
+
+    private static SpreadsheetProtectionException Locked(Worksheet sheet, CellAddress address) =>
+        new($"{address} 已锁定，不能修改内容。", sheet.Id, address);
+
+    internal static void RequireNoPassword(SpreadsheetProtectionKey? key, Guid? sheetId = null)
+    {
+        if (key is not null) throw new SpreadsheetProtectionException("需要验证密码才能取消或修改保护。", sheetId);
+    }
+
+    internal static void Validate(WorkbookProtection? protection)
+    {
+        if (protection is not null) Validate(protection.Key);
+    }
+
+    internal static void Validate(WorksheetProtection? protection)
+    {
+        if (protection is null) return;
+        Validate(protection.Key);
+        if (protection.OtherRestrictions is null ||
+            protection.OtherRestrictions.Keys.Any(key => !AdditionalAttributes.Contains(key, StringComparer.Ordinal)))
+            throw new InvalidDataException("工作表保护选项无效。");
+    }
+
+    internal static void Validate(SpreadsheetProtectionKey? key)
+    {
+        if (key is not null && !key.IsValid()) throw new InvalidDataException("电子表格保护校验信息无效。");
+    }
+
+    internal static void ValidateRanges(ImmutableArray<WorksheetEditableRange> ranges)
+    {
+        if (ranges.IsDefault || ranges.Length > 256) throw new InvalidDataException("工作表可编辑区域超出预算。");
+        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var range in ranges)
+        {
+            if (range?.Name is not { Length: > 0 and <= 255 } || range.Name.Any(char.IsControl) || !names.Add(range.Name) ||
+                range.Areas.IsDefaultOrEmpty || range.Areas.Length > 64 ||
+                range.Areas.Any(area => !area.Start.IsValid || !area.End.IsValid) ||
+                range.SecurityDescriptor is { Length: > 16_384 })
+                throw new InvalidDataException("工作表可编辑区域无效。");
+            Validate(range.Key);
+            if (range.Key?.Algorithm is not null)
+                throw new InvalidDataException("经典 XLSX 可编辑区域使用兼容校验，现代区域安全约束仅随原文件保留。");
+        }
+    }
+}

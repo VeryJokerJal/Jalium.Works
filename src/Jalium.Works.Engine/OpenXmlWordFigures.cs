@@ -1,0 +1,286 @@
+using System.Collections.Immutable;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static readonly XNamespace WordShape = "http://schemas.microsoft.com/office/word/2010/wordprocessingShape";
+    private static readonly XNamespace WordGroup = "http://schemas.microsoft.com/office/word/2010/wordprocessingGroup";
+
+    private static XElement? FigureChoice(XElement element)
+    {
+        if (element.Name != MarkupCompatibility + "AlternateContent") return null;
+        foreach (var choice in element.Elements(MarkupCompatibility + "Choice"))
+        {
+            var draws = choice.Descendants().Where(item => item.Name.LocalName == "drawing").Take(2).ToArray();
+            if (draws.Length == 1 && FigureContent(draws[0]) is not null &&
+                choice.Elements().Count() == 1 && (choice.Elements().First() == draws[0] ||
+                    choice.Elements().First() is { } run && run.Name.LocalName == "r" && run.Elements().All(item => item == draws[0] || item.Name.LocalName == "rPr")))
+                return draws[0];
+        }
+        return null;
+    }
+
+    private static XElement? FigureContent(XElement drawing) => Child(Child(drawing.Elements().FirstOrDefault(), "graphic"), "graphicData")?
+        .Elements().FirstOrDefault(item => item.Name == WordShape + "wsp" || item.Name == WordGroup + "wgp" || item.Name == ChartXml + "chart");
+
+    private static string FigureKey(Guid paragraph, int index) => $"figure:{paragraph:N}:{index}";
+
+    private sealed class WordFigureReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        private readonly Dictionary<Guid, int> _sizes = [];
+        private readonly HashSet<Guid> _ids = [];
+        private readonly ImmutableArray<TextFigure>.Builder _figures = ImmutableArray.CreateBuilder<TextFigure>();
+        private readonly XElement? _themeColors = package.Related(part, "theme") is { } themePath
+            ? package.TryXml(themePath)?.Descendants(A + "clrScheme").FirstOrDefault() : null;
+        private int _nodeCount, _chartCells;
+
+        internal ImmutableArray<TextFigure> Figures => _figures.ToImmutable();
+
+        internal bool Read(XElement drawing, Guid paragraph)
+        {
+            if (FigureContent(drawing) is not { } contents) return false;
+            bool isChart = contents.Name == ChartXml + "chart";
+            var frame = Child(drawing, "anchor") ?? (isChart ? Child(drawing, "inline") : null);
+            bool approximate = false;
+            var placement = frame is null ? null : frame.Name.LocalName == "inline"
+                ? new TextPictureAnchor(TextPictureHorizontalReference.Margin, TextPictureVerticalReference.Paragraph,
+                    Wrap: TextPictureWrap.TopAndBottom, AllowOverlap: false)
+                : ReadWordPictureAnchor(frame, out approximate);
+            if (frame is null || placement is null ||
+                placement.Horizontal == TextPictureHorizontalReference.Character || placement.Vertical == TextPictureVerticalReference.Line ||
+                placement.Vertical == TextPictureVerticalReference.Paragraph && placement.VerticalAlignment is TextPictureAlignment.Center or TextPictureAlignment.End)
+            {
+                figuresLoss("行内形状或字符、行相对定位的图形随源文件保留。");
+                return true;
+            }
+            try
+            {
+                if (approximate) figuresLoss("部分图形环绕或锚点细节以近似方式显示。");
+                int index = _sizes.GetValueOrDefault(paragraph);
+                string key = FigureKey(paragraph, index);
+                int available = TextFigures.MaximumNodes - _nodeCount;
+                var root = isChart ? ReadChart(contents, frame, key) :
+                    ReadNode(contents, key, depth: 0, ref available, Child(frame, "docPr"), Child(frame, "extent"));
+                var newIds = new HashSet<Guid>();
+                int count = 0;
+                TextFigures.ValidateNode(root, newIds, 0, ref count);
+                if (newIds.Any(_ids.Contains)) throw new InvalidDataException("重复的原生图形标识。");
+                int chartCells = root.Chart is { } chart ? chart.Categories.Length * chart.Series.Length : 0;
+                if (_nodeCount + count > TextFigures.MaximumNodes || _chartCells + chartCells > SlideChart.MaximumDocumentCells)
+                    throw new InvalidDataException("图表或图形超出可编辑容量。");
+                _ids.UnionWith(newIds);
+                _nodeCount += count;
+                _chartCells += chartCells;
+                _figures.Add(new(paragraph, placement, root));
+                _sizes[paragraph] = index + 1;
+            }
+            catch (InvalidDataException error) { figuresLoss(error.Message); }
+            return true;
+        }
+
+        private TextFigureNode ReadChart(XElement contents, XElement frame, string key)
+        {
+            if (ReadEmbeddedOfficeChart(package, part, contents, key, "DOC", notices, out bool unavailable) is not { } chart)
+                throw new InvalidDataException("该图表缺少可读取的数据或使用暂未支持的图表类型，原始对象随源文件保留。");
+            if (frame.Name.LocalName == "inline")
+                notices.Add(Loss("DOC-CHART-INLINE", part, "行内图表以段落中的上下环绕对象显示。"));
+            if (unavailable)
+                notices.Add(Loss("DOC-CHART-SOURCE", part, "图表的原始数据链接或嵌入工作簿无法读取。当前使用内置缓存，可保存为独立的可编辑副本。"));
+            var extent = Child(frame, "extent");
+            return new TextFigureNode(package.Identity(key), TextFigureKind.Chart,
+                new(0, 0, Point(extent, "cx"), Point(extent, "cy")), Attr(Child(frame, "docPr"), "name") ?? chart.Title)
+            { Chart = chart, ChartSourceUnavailable = unavailable };
+        }
+
+        private TextFigureNode ReadNode(XElement source, string key, int depth, ref int available,
+            XElement? rootLabel = null, XElement? outerSize = null)
+        {
+            package.CheckCancellation();
+            if (depth > TextFigures.MaximumDepth || --available < 0) throw new InvalidDataException("图形组合超出容量。");
+            bool group = source.Name == WordGroup + "wgp" || source.Name == WordGroup + "grpSp";
+            var properties = Child(source, group ? "grpSpPr" : "spPr") ?? throw new InvalidDataException("图形缺少几何属性。");
+            var transform = Child(properties, "xfrm");
+            var offset = Child(transform, "off");
+            var extent = Child(transform, "ext") ?? outerSize;
+            var frame = new LogicalBounds(depth == 0 ? 0 : Point(offset, "x", 0), depth == 0 ? 0 : Point(offset, "y", 0),
+                Point(extent, "cx"), Point(extent, "cy"));
+            double rotation = Number(Attr(transform, "rot"), 0) / 60_000d;
+            bool flipX = FigureFlag(transform, "flipH"), flipY = FigureFlag(transform, "flipV");
+            string name = Attr(rootLabel ?? Child(source, "cNvPr"), "name") ?? "";
+            var id = package.Identity(key);
+            if (group)
+            {
+                var children = ImmutableArray.CreateBuilder<TextFigureNode>();
+                if (properties.Elements().Any(item => item.Name != A + "xfrm")) figuresLoss("部分组合效果以基础几何显示。");
+                foreach (var child in source.Elements().Where(item => item.Name.LocalName is not ("cNvPr" or "cNvGrpSpPr" or "grpSpPr")))
+                {
+                    if (child.Name != WordShape + "wsp" && child.Name != WordGroup + "grpSp")
+                        throw new InvalidDataException("组合内的嵌入图片、图表或其他未知图形随源文件保留。");
+                    children.Add(ReadNode(child, key + ":" + children.Count, depth + 1, ref available));
+                }
+                var childOffset = Child(transform, "chOff");
+                var childExtent = Child(transform, "chExt");
+                return new(id, TextFigureKind.Group, frame, name, rotation, flipX, flipY)
+                {
+                    ChildSpace = new(Point(childOffset, "x", 0), Point(childOffset, "y", 0),
+                        Point(childExtent, "cx", frame.Width), Point(childExtent, "cy", frame.Height)),
+                    Children = children.ToImmutable()
+                };
+            }
+
+            if (Child(source, "linkedTxbx") is not null || Child(properties, "custGeom") is not null)
+                throw new InvalidDataException("自定义路径或链接文本框随源文件保留。");
+            var drawingText = Child(Child(source, "txbx"), "txbxContent");
+            var body = Child(source, "bodyPr");
+            string? warp = Attr(Child(body, "prstTxWarp"), "prst");
+            if (warp is not (null or "textNoShape")) figuresLoss("艺术字变形使用直排文字显示。");
+            string? preset = Attr(Child(properties, "prstGeom"), "prst");
+            var kind = preset switch
+            {
+                "line" or "straightConnector1" => TextFigureKind.Connector,
+                "ellipse" => TextFigureKind.Ellipse,
+                "rect" or null when FigureFlag(body, "fromWordArt") || warp is not null => TextFigureKind.WordArt,
+                "rect" or null when FigureFlag(Child(source, "cNvSpPr"), "txBox") => TextFigureKind.TextBox,
+                "rect" or null => TextFigureKind.Rectangle,
+                _ => throw new InvalidDataException("此预设形状随源文件保留。")
+            };
+            if (Child(source, "cNvCnPr")?.Elements().Any(item => item.Name.LocalName is "stCxn" or "endCxn") == true)
+                figuresLoss("原生连接关系随源文件保留，连接线以当前端点呈现。");
+            var line = Child(properties, "ln");
+            var style = Child(source, "style");
+            string? fill = kind == TextFigureKind.Connector ? null : ReadPaint(properties, Child(style, "fillRef"));
+            string? stroke = ReadPaint(line, Child(style, "lnRef"));
+            if (kind == TextFigureKind.Connector && stroke is null) stroke = "#1D2C25";
+            if (properties.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom" or "solidFill" or "noFill" or "ln")) ||
+                line?.Elements().Any(item => item.Name.LocalName is not ("solidFill" or "noFill")) == true)
+                figuresLoss("渐变、虚线、箭头和其他形状效果以基础几何显示。");
+            var (text, color, size, alignment) = ReadFigureText(drawingText);
+            if (body?.Attributes().Any(attr => !attr.IsNamespaceDeclaration && attr.Name.LocalName is not ("fromWordArt" or "wrap")) == true)
+                figuresLoss("文本框的高级内边距和文字方向随源文件保留。");
+            return new(id, kind, frame, name, rotation, flipX, flipY, fill, stroke,
+                Point(line, "w", 1), text, color, size, alignment);
+        }
+
+        private (string Text, string Color, double Size, ParagraphAlignment Alignment) ReadFigureText(XElement? item)
+        {
+            var lines = Items(item, "p").ToArray();
+            var runs = lines.SelectMany(line => Items(line, "r")).ToArray();
+            var first = Child(runs.FirstOrDefault(), "rPr");
+            string color = HexColor(Attr(Child(first, "color"), "val")) ?? "#1D2C25";
+            double size = Number(Attr(Child(first, "sz"), "val"), 32) / 2;
+            string? alignment = Align(lines.FirstOrDefault());
+            if (item?.Elements().Any(child => child.Name.LocalName != "p") == true ||
+                lines.Any(line => Align(line) != alignment || line.Elements().Any(child => child.Name.LocalName is not ("pPr" or "r"))) ||
+                runs.Any(run => !XNode.DeepEquals(Child(run, "rPr"), first) || run.Elements().Any(child => child.Name.LocalName is not ("rPr" or "t" or "br" or "cr" or "tab"))) ||
+                first?.Elements().Any(child => child.Name.LocalName is not ("color" or "sz")) == true)
+                figuresLoss("图形内的富文本样式使用统一格式显示。");
+            return (string.Join('\n', lines.Select(line => string.Concat(Items(line, "r").SelectMany(run => run.Elements()
+                .Select(child => child.Name.LocalName switch { "t" => child.Value, "br" or "cr" => "\n", "tab" => "\t", _ => "" }))))), color, size,
+                alignment switch { "right" => ParagraphAlignment.Right, "center" => ParagraphAlignment.Center, "both" => ParagraphAlignment.Justify, _ => ParagraphAlignment.Left });
+
+            static string? Align(XElement? paragraph) => Attr(Child(Child(paragraph, "pPr"), "jc"), "val");
+        }
+
+        private string? ReadPaint(XElement? properties, XElement? fallback)
+        {
+            if (Child(properties, "noFill") is not null) return null;
+            var solid = Child(properties, "solidFill") ?? fallback;
+            var rgb = Child(solid, "srgbClr");
+            var scheme = Child(solid, "schemeClr");
+            if (rgb?.HasElements == true || scheme?.HasElements == true) figuresLoss("部分主题颜色变换以基础颜色显示。");
+            if (rgb is not null) return HexColor(Attr(rgb, "val"));
+            return Attr(scheme, "val") is { } key ?
+                HexColor(Attr(Child(Child(_themeColors, key), "srgbClr"), "val") ?? Attr(Child(Child(_themeColors, key), "sysClr"), "lastClr")) ??
+                (key is "lt1" or "bg1" ? "#FFFFFF" : key is "dk1" or "tx1" ? "#000000" : "#4472C4") : null;
+        }
+
+        private void figuresLoss(string message) => notices.Add(Loss("DOC-FIGURE", part, message));
+    }
+
+    private sealed class WordFigureWriter(PackageWriter package, List<(string Id, string Type, string Target)> relationships)
+    {
+        private readonly Dictionary<Guid, int> _sizes = [];
+        private int _docId = 500_000, _childId = 510_000;
+
+        internal XElement Write(TextFigure figure)
+        {
+            var model = figure.Root;
+            int index = _sizes.GetValueOrDefault(figure.AnchorParagraphId);
+            _sizes[figure.AnchorParagraphId] = index + 1;
+            string key = FigureKey(figure.AnchorParagraphId, index);
+            int drawingId = ++_docId;
+            XNamespace native = model.Kind switch { TextFigureKind.Group => WordGroup, TextFigureKind.Chart => ChartXml, _ => WordShape };
+            var extent = new XElement(WordDrawing + "extent", Dimensions(model.Frame));
+            var data = new XElement(A + "graphicData", new XAttribute("uri", native.NamespaceName),
+                model.Chart is { } chart ? WriteChart(key, drawingId, model.Id, chart) : WriteNode(model, key));
+            var anchor = WriteWordPictureAnchor(figure.Anchor, extent, [
+                DrawingProperties(WordDrawing + "docPr", drawingId, model.Name),
+                new XElement(A + "graphic", data)]);
+            return new XElement(W + "r", new XElement(W + "drawing", anchor));
+        }
+
+        private XElement WriteChart(string key, int drawingId, Guid id, SlideChart chart)
+        {
+            package.Identity(key, id);
+            string filename = WriteEmbeddedOfficeChart(package, "word", $"chart{drawingId}", id, chart);
+            string link = $"rIdWordChart{drawingId}";
+            relationships.Add((link, "chart", "charts/" + filename));
+            return new XElement(ChartXml + "chart", new XAttribute(R + "id", link));
+        }
+
+        private XElement WriteNode(TextFigureNode node, string key, bool nested = false)
+        {
+            package.Identity(key, node.Id);
+            var transform = new XElement(A + "xfrm",
+                node.Rotation % 360 != 0 ? new XAttribute("rot", (int)Math.Round(node.Rotation % 360 * 60_000)) : null,
+                node.FlipX ? new XAttribute("flipH", 1) : null, node.FlipY ? new XAttribute("flipV", 1) : null,
+                new XElement(A + "off", Coordinates(node.Frame)), new XElement(A + "ext", Dimensions(node.Frame)));
+            if (node.Kind == TextFigureKind.Group)
+            {
+                var space = node.ChildSpace!;
+                transform.Add(new XElement(A + "chOff", Coordinates(space)), new XElement(A + "chExt", Dimensions(space)));
+                return new XElement(WordGroup + (nested ? "grpSp" : "wgp"),
+                    nested ? DrawingProperties(WordGroup + "cNvPr", ++_childId, node.Name) : null,
+                    new XElement(WordGroup + "cNvGrpSpPr"), new XElement(WordGroup + "grpSpPr", transform),
+                    node.Children.Select((child, index) => WriteNode(child, key + ":" + index, nested: true)));
+            }
+
+            string preset = node.Kind switch { TextFigureKind.Ellipse => "ellipse", TextFigureKind.Connector => "line", _ => "rect" };
+            bool textbox = node.Kind is TextFigureKind.TextBox or TextFigureKind.WordArt;
+            return new XElement(WordShape + "wsp",
+                nested ? DrawingProperties(WordShape + "cNvPr", ++_childId, node.Name) : null,
+                node.Kind == TextFigureKind.Connector ? new XElement(WordShape + "cNvCnPr") :
+                    new XElement(WordShape + "cNvSpPr", textbox ? new XAttribute("txBox", 1) : null),
+                new XElement(WordShape + "spPr", transform, new XElement(A + "prstGeom", new XAttribute("prst", preset), new XElement(A + "avLst")),
+                    Paint(node.Fill), new XElement(A + "ln", new XAttribute("w", Emu(node.StrokeWidth)), Paint(node.Stroke))),
+                node.Text.Length == 0 && !textbox ? null : new XElement(WordShape + "txbx", new XElement(W + "txbxContent", WriteFigureText(node))),
+                new XElement(WordShape + "bodyPr", node.Kind == TextFigureKind.WordArt ? new XAttribute("fromWordArt", 1) : null,
+                    node.Kind == TextFigureKind.WordArt ? new XElement(A + "prstTxWarp", new XAttribute("prst", "textNoShape"), new XElement(A + "avLst")) : null));
+        }
+
+        private static IEnumerable<XElement> WriteFigureText(TextFigureNode node)
+        {
+            string alignment = node.TextAlignment switch
+            {
+                ParagraphAlignment.Center => "center", ParagraphAlignment.Right => "right", ParagraphAlignment.Justify => "both", _ => "left"
+            };
+            foreach (string line in node.Text.ReplaceLineEndings("\n").Split('\n'))
+                yield return new XElement(W + "p", new XElement(W + "pPr", new XElement(W + "jc", new XAttribute(W + "val", alignment))),
+                    WriteRun(new TextRun(line, new TextFormat(PointSize: node.TextSize, Color: node.TextColor))));
+        }
+
+        private static XElement Paint(string? color) => color is null ? new XElement(A + "noFill") :
+            new XElement(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", ColorValue(color))));
+
+        private static XElement DrawingProperties(XName tag, int id, string name) => new(tag, new XAttribute("id", id), new XAttribute("name", name));
+        private static XAttribute[] Coordinates(LogicalBounds frame) => [new("x", Emu(frame.X)), new("y", Emu(frame.Y))];
+        private static XAttribute[] Dimensions(LogicalBounds frame) => [new("cx", Emu(frame.Width)), new("cy", Emu(frame.Height))];
+    }
+
+    private static double Point(XElement? element, string attribute, double fallback = double.NaN) =>
+        Number(Attr(element, attribute), fallback * EmuPerPoint) / EmuPerPoint;
+
+    private static bool FigureFlag(XElement? element, string attribute) => Attr(element, attribute) is "1" or "true" or "on";
+}

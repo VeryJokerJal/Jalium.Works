@@ -1,0 +1,273 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed"
+                    xmlns:works="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk">
+
+  <SolidColorBrush x:Key="Works.Paper" Color="#F8F9F5" />
+  <SolidColorBrush x:Key="Works.Surface" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="Works.Rail" Color="#EEF2EC" />
+  <SolidColorBrush x:Key="Works.Stage" Color="#E8EDE7" />
+  <SolidColorBrush x:Key="Works.Ink" Color="#172922" />
+  <SolidColorBrush x:Key="Works.Secondary" Color="#50635A" />
+  <SolidColorBrush x:Key="Works.Muted" Color="#5C6E64" />
+  <SolidColorBrush x:Key="Works.Line" Color="#DDE5DC" />
+  <SolidColorBrush x:Key="Works.Hover" Color="#EAF1EB" />
+  <SolidColorBrush x:Key="Works.Selection" Color="#DDEBE0" />
+  <SolidColorBrush x:Key="Works.Accent" Color="#226349" />
+  <SolidColorBrush x:Key="Works.AccentHover" Color="#184D39" />
+  <SolidColorBrush x:Key="Works.AccentBright" Color="#BBD2A8" />
+  <SolidColorBrush x:Key="Works.OnAccent" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="Works.Focus" Color="#226349" />
+  <SolidColorBrush x:Key="Works.FocusOnAccent" Color="#BBD2A8" />
+  <SolidColorBrush x:Key="Works.DarkInk" Color="#0E2822" />
+  <SolidColorBrush x:Key="Works.DarkText" Color="#DBE9E0" />
+  <SolidColorBrush x:Key="Works.Warn" Color="#8B5127" />
+  <SolidColorBrush x:Key="Works.WarnTint" Color="#FFF1DD" />
+  <SolidColorBrush x:Key="Works.Blue" Color="#315F9D" />
+  <SolidColorBrush x:Key="Works.BlueTint" Color="#EBF1FB" />
+  <SolidColorBrush x:Key="Works.Green" Color="#226349" />
+  <SolidColorBrush x:Key="Works.GreenTint" Color="#E8F3EA" />
+  <SolidColorBrush x:Key="Works.Orange" Color="#9D522E" />
+  <SolidColorBrush x:Key="Works.OrangeTint" Color="#FAEEE4" />
+  <SolidColorBrush x:Key="Works.Red" Color="#984A50" />
+  <SolidColorBrush x:Key="Works.RedTint" Color="#F8EBEC" />
+  <SolidColorBrush x:Key="Works.DocumentPaper" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="Works.DocumentInk" Color="#172922" />
+  <SolidColorBrush x:Key="Works.DocumentSecondary" Color="#50635A" />
+  <SolidColorBrush x:Key="Works.DocumentGridLine" Color="#DDE5DC" />
+  <SolidColorBrush x:Key="Works.DocumentFocus" Color="#226349" />
+  <SolidColorBrush x:Key="Works.DocumentSelection" Color="#30A1C1AA" />
+
+  <Style x:Key="Works.BodyText" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="Segoe UI" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+  </Style>
+  <Style x:Key="Works.SecondaryText" TargetType="TextBlock" BasedOn="{StaticResource Works.BodyText}">
+    <Setter Property="Foreground" Value="{DynamicResource Works.Secondary}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style x:Key="Works.SectionTitle" TargetType="TextBlock" BasedOn="{StaticResource Works.BodyText}">
+    <Setter Property="FontSize" Value="20" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style x:Key="Works.GroupLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+  </Style>
+  <Style x:Key="Works.ToolbarGroup" TargetType="StackPanel">
+    <Setter Property="Orientation" Value="Horizontal" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="Margin" Value="0,0,11,0" />
+  </Style>
+  <Style x:Key="Works.Glyph" TargetType="TextBlock">
+    <Setter Property="FontFamily" Value="Segoe MDL2 Assets" />
+    <Setter Property="FontSize" Value="15" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="HorizontalAlignment" Value="Center" />
+  </Style>
+
+  <Style x:Key="Works.ButtonBase" TargetType="{x:Type works:WorkButton}">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="BorderBrush" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="FontFamily" Value="Segoe UI" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="Medium" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="12,0" />
+    <Setter Property="Height" Value="36" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Center" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkButton}">
+        <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}"
+                            VerticalAlignment="{TemplateBinding VerticalContentAlignment}" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Plate" Property="Opacity" Value="0.48" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}" />
+
+  <Style x:Key="Works.Primary" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource Works.Accent}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.OnAccent}" />
+    <Setter Property="Padding" Value="14,0" />
+    <Setter Property="Height" Value="37" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkButton}">
+        <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderThickness="1" BorderBrush="Transparent"
+                CornerRadius="{TemplateBinding CornerRadius}" Padding="{TemplateBinding Padding}">
+          <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.AccentHover}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.FocusOnAccent}" /></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Plate" Property="Opacity" Value="0.50" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Works.Outline" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+  </Style>
+
+  <Style x:Key="Works.Nav" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Foreground" Value="{DynamicResource Works.Secondary}" />
+    <Setter Property="Height" Value="39" />
+    <Setter Property="Margin" Value="0,1,0,1" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkButton}">
+        <Border x:Name="Row" Background="{TemplateBinding Background}" BorderBrush="Transparent"
+                BorderThickness="1" CornerRadius="7" Padding="11,0">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="22" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <TextBlock Style="{StaticResource Works.Glyph}" Text="{TemplateBinding Icon}" Foreground="{TemplateBinding Accent}" />
+            <ContentPresenter Grid.Column="1" Margin="9,0,0,0" Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+          </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True"><Setter TargetName="Row" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Row" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Works.IconButton" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Width" Value="33" />
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="Accent" Value="{DynamicResource Works.Secondary}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkButton}">
+        <Border x:Name="Plate" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="1" CornerRadius="{TemplateBinding CornerRadius}">
+          <TextBlock Style="{StaticResource Works.Glyph}" Text="{TemplateBinding Icon}" Foreground="{TemplateBinding Accent}" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="Plate" Property="Opacity" Value="0.48" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style x:Key="Works.Caption" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.IconButton}">
+    <Setter Property="Width" Value="43" />
+    <Setter Property="Height" Value="39" />
+    <Setter Property="CornerRadius" Value="0" />
+    <Setter Property="IsTabStop" Value="False" />
+  </Style>
+
+  <Style x:Key="Works.Tile" TargetType="{x:Type works:WorkButton}" BasedOn="{StaticResource Works.ButtonBase}">
+    <Setter Property="Height" Value="78" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorkButton}">
+        <Border x:Name="Tile" CornerRadius="{TemplateBinding CornerRadius}" Padding="13,9"
+                Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="1">
+          <Grid>
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="40" />
+              <ColumnDefinition Width="*" />
+              <ColumnDefinition Width="16" />
+            </Grid.ColumnDefinitions>
+            <Border Background="{TemplateBinding Tint}" CornerRadius="8" Width="38" Height="38" VerticalAlignment="Center">
+              <TextBlock Style="{StaticResource Works.Glyph}" Text="{TemplateBinding Icon}" Foreground="{TemplateBinding Accent}" FontSize="18" />
+            </Border>
+            <StackPanel Grid.Column="1" Margin="10,0,2,0" VerticalAlignment="Center">
+              <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Left" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,4,0,0" Text="{TemplateBinding Detail}" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+            <TextBlock Grid.Column="2" Style="{StaticResource Works.Glyph}" Text="&#xE76C;" FontSize="9" Foreground="{DynamicResource Works.Muted}" />
+          </Grid>
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+            <Setter TargetName="Tile" Property="Background" Value="{DynamicResource Works.Paper}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Tile" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Works.Field" TargetType="TextBox">
+    <Setter Property="FontFamily" Value="Segoe UI" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="CaretBrush" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="SelectionBrush" Value="{DynamicResource Works.Selection}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="7" />
+    <Setter Property="Padding" Value="9,4" />
+    <Setter Property="VerticalContentAlignment" Value="Center" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="TextBox">
+        <Border x:Name="Frame" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="{TemplateBinding CornerRadius}">
+          <Grid x:Name="PART_ContentHost" Margin="{TemplateBinding Padding}" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{DynamicResource Works.Focus}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+
+  <Style TargetType="{x:Type works:CellGrid}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:CellGrid}">
+        <Grid Background="{DynamicResource Works.Surface}">
+          <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="13" /></Grid.RowDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="13" /></Grid.ColumnDefinitions>
+          <Grid ClipToBounds="True" Background="{DynamicResource Works.Surface}">
+            <works:CellSurface x:Name="PART_GridSurface" Paper="{DynamicResource Works.DocumentPaper}" Header="{DynamicResource Works.Rail}"
+                                Line="{DynamicResource Works.DocumentGridLine}" HeaderLine="{DynamicResource Works.Line}"
+                                Ink="{DynamicResource Works.DocumentInk}" Muted="{DynamicResource Works.Secondary}"
+                                DocumentSecondary="{DynamicResource Works.DocumentSecondary}" DocumentSelection="{DynamicResource Works.DocumentSelection}"
+                                SelectionFill="{DynamicResource Works.Selection}" SelectionLine="{DynamicResource Works.DocumentFocus}"
+                                PaneDivider="{DynamicResource Works.Secondary}" />
+            <Canvas>
+              <TextBox x:Name="PART_InlineEditor" Style="{StaticResource Works.Field}" Visibility="Collapsed" CornerRadius="1"
+                       BorderThickness="2" BorderBrush="{DynamicResource Works.Accent}" Padding="4,0" automation:AutomationProperties.Name="编辑单元格" />
+            </Canvas>
+          </Grid>
+          <ScrollBar Grid.Column="1" x:Name="PART_Vertical" Orientation="Vertical" Background="{DynamicResource Works.Paper}"
+                     automation:AutomationProperties.Name="滚动行" IsTabStop="False" />
+          <ScrollBar Grid.Row="1" x:Name="PART_Horizontal" Orientation="Horizontal" Background="{DynamicResource Works.Paper}"
+                     automation:AutomationProperties.Name="滚动列" IsTabStop="False" />
+          <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Works.Rail}" />
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

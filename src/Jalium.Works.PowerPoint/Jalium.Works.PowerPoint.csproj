@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <Import Project="../Works.JaliumSdk.props" />
+  <PropertyGroup>
+    <Description>Presentation sessions, PPTX workflows and a themeable Jalium PowerPointEditor.</Description>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <InternalsVisibleTo Include="Jalium.Works.Tests" />
+    <Using Include="Jalium.Works.Sdk.UI" Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'" />
+  </ItemGroup>
+</Project>

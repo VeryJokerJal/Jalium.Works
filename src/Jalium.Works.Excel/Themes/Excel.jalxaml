@@ -1,0 +1,2115 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:works="clr-namespace:Jalium.Works.Excel;assembly=Jalium.Works.Excel"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+  <SolidColorBrush x:Key="Works.NoteAccent" Color="#965142" />
+  <SolidColorBrush x:Key="Works.NoteWash" Color="#F6EEE9" />
+  <DataTemplate x:Key="Works.WorksheetOutlineGroup">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Margin="{Binding Indent}">
+      <DockPanel LastChildFill="True" Margin="0,2">
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="27" Height="33" Padding="2,0"
+                        Icon="&#xE711;" Command="{Binding Remove}" CommandParameter="{Binding}"
+                        AccessibleName="{Binding RemoveName}" ToolTip="{Binding RemoveName}" />
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Width="47" Height="29" Padding="3,0"
+                        VerticalAlignment="Center" Margin="3,0" Content="{Binding ToggleCaption}"
+                        Command="{Binding Toggle}" CommandParameter="{Binding}" AccessibleName="{Binding ToggleName}" />
+        <sdk:WorkButton Height="43" HorizontalContentAlignment="Stretch" Padding="6,0"
+                        Command="{Binding Jump}" CommandParameter="{Binding}" AccessibleName="{Binding JumpName}">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Range}" TextTrimming="CharacterEllipsis" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Level}" Margin="0,2,0,0" />
+          </StackPanel>
+        </sdk:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.FormulaAuditLocation">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <DockPanel LastChildFill="True" Margin="0,1">
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="24" Height="32"
+                        VerticalAlignment="Center" Icon="&#xE711;" Command="{Binding Remove}" CommandParameter="{Binding}"
+                        AccessibleName="移除此监视位置" Visibility="{Binding RemoveVisibility}" />
+        <sdk:WorkButton Height="45" Padding="5,0" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
+                        Command="{Binding Navigate}" CommandParameter="{Binding}" AccessibleName="{Binding AutomationLabel}">
+          <DockPanel LastChildFill="True">
+            <Border DockPanel.Dock="Right" Margin="6,0,2,0" Padding="7,3" CornerRadius="4" VerticalAlignment="Center"
+                    Background="{DynamicResource Works.Selection}">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Badge}" FontWeight="SemiBold"
+                         Foreground="{DynamicResource Works.Accent}" />
+            </Border>
+            <StackPanel VerticalAlignment="Center">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Address}" FontWeight="SemiBold"
+                         TextTrimming="CharacterEllipsis" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,3,0,0"
+                         TextTrimming="CharacterEllipsis" ToolTip="{Binding Detail}" />
+            </StackPanel>
+          </DockPanel>
+        </sdk:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.WorksheetNoteLocation">
+    <sdk:WorkButton Command="{Binding Command}" CommandParameter="{Binding}" AccessibleName="{Binding Label}"
+                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch" Height="33" Padding="7,0" Margin="0,0,0,3">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" MinWidth="45" Padding="5,2" Margin="0,0,9,0"
+                Background="{DynamicResource Works.NoteWash}" CornerRadius="4">
+          <TextBlock Text="{Binding Address}" Foreground="{DynamicResource Works.NoteAccent}" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        </Border>
+        <TextBlock Text="{Binding Author}" Style="{StaticResource Works.BodyText}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.SheetTab">
+    <sdk:WorkButton Content="{Binding Name}" IsCurrent="{Binding IsCurrent}" Command="{Binding SelectCommand}"
+                      CornerRadius="6,6,0,0" Height="32" Margin="0,4,3,0" Padding="13,0" />
+  </DataTemplate>
+  <DataTemplate x:Key="Works.CleanupSample">
+    <Border Padding="0,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <Grid>
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="58" /><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" />
+        </Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Address}" />
+        <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="{Binding Before}"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Before}" />
+        <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="→" TextAlignment="Center" />
+        <TextBlock Grid.Column="3" Style="{StaticResource Works.BodyText}" Text="{Binding After}"
+                   TextTrimming="CharacterEllipsis" ToolTip="{Binding After}" />
+        <TextBlock Grid.Row="1" Grid.Column="1" Grid.ColumnSpan="3" Style="{StaticResource Works.SecondaryText}"
+                   Text="{Binding Note}" TextWrapping="Wrap" />
+      </Grid>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.SortKey">
+    <Grid Margin="0,3,0,3">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" /><ColumnDefinition Width="46" /><ColumnDefinition Width="68" /><ColumnDefinition Width="28" />
+      </Grid.ColumnDefinitions>
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+      <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="31" MaxLength="3" PlaceholderText="A"
+               automation:AutomationProperties.Name="排序列字母" Text="{Binding Column, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+      <sdk:WorkButton Grid.Column="2" Content="{Binding Direction}" Height="31" Margin="5,0,4,0" Command="{Binding DirectionCommand}"
+                        IsCurrent="{Binding Descending}" ToolTip="切换升序或降序" />
+      <sdk:WorkButton Grid.Column="3" Style="{StaticResource Works.IconButton}" Width="27" Height="31" Command="{Binding RemoveCommand}"
+                        Icon="&#xE711;" AccessibleName="移除此排序键" />
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.DefinedName">
+    <Grid Margin="2,5,2,5">
+      <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="100" /></Grid.ColumnDefinitions>
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+      <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="{Binding Scope}" TextTrimming="CharacterEllipsis"
+                 TextAlignment="Right" Margin="8,0,0,0" />
+      <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding Formula}"
+                 TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.ConditionalRule">
+    <DockPanel>
+      <Border Width="5" Height="30" DockPanel.Dock="Left" Background="{Binding Swatch}" CornerRadius="2" Margin="0,0,9,0" />
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Caption}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Scope}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+      </StackPanel>
+    </DockPanel>
+  </DataTemplate>
+  <Style x:Key="Works.DefinedNameItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="Plate" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                CornerRadius="6" Padding="8,5" Margin="0,0,0,3">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style x:Key="Works.ValidationSelect" TargetType="{x:Type ComboBox}">
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="FontFamily" Value="Segoe UI" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="CornerRadius" Value="7" />
+  </Style>
+  <Style x:Key="Works.ValidationOption" TargetType="{x:Type ComboBoxItem}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ComboBoxItem}">
+        <Border x:Name="Plate" Background="Transparent" BorderBrush="Transparent" BorderThickness="1"
+                CornerRadius="6" Padding="8,6" Margin="0,0,0,2">
+          <ContentPresenter Content="{TemplateBinding Content}" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Hover}" /></Trigger>
+          <Trigger Property="IsSelected" Value="True"><Setter TargetName="Plate" Property="Background" Value="{DynamicResource Works.Selection}" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Plate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:WorksheetChartView}">
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksheetChartView}">
+        <Grid>
+          <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                  BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="9" />
+          <works:WorksheetChartSurface Projection="{TemplateBinding Projection}" Ink="{DynamicResource Works.Ink}"
+                                        Muted="{DynamicResource Works.Muted}" Rule="{DynamicResource Works.Line}"
+                                        LayoutScale="{TemplateBinding LayoutScale}" SeriesOne="{DynamicResource Works.Accent}" />
+          <Border x:Name="SelectionFrame" BorderBrush="{DynamicResource Works.Accent}" BorderThickness="2"
+                  CornerRadius="9" Visibility="Collapsed" />
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="SelectionFrame" Property="Visibility" Value="Visible" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:WorksheetDrawingView}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksheetDrawingView}">
+        <works:WorksheetDrawingSurface Drawing="{TemplateBinding Drawing}" Images="{TemplateBinding Images}"
+            LayoutScale="{TemplateBinding LayoutScale}" IsSelected="{TemplateBinding IsSelected}" Accent="{DynamicResource Works.Accent}" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style TargetType="{x:Type works:ExcelEditor}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:ExcelEditor}">
+        <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Surface}">
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" /><RowDefinition Height="43" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="38" />
+          </Grid.RowDefinitions>
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,4">
+            <WrapPanel ItemHeight="34">
+              <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="格式" VerticalAlignment="Center" Margin="3,0,10,0" />
+                <sdk:WorkButton Content="B" FontWeight="Bold" Height="30" Width="32" Padding="0" Command="{Binding FormatCommand}" CommandParameter="Bold"
+                                automation:AutomationProperties.Name="粗体" ToolTip="粗体" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7E6;" Command="{Binding FormatCommand}" CommandParameter="Fill"
+                                automation:AutomationProperties.Name="淡绿填充" ToolTip="淡绿填充" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="数字格式" Command="{Binding ToggleFormatTools}" IsCurrent="{Binding FormatToolsOpen}" />
+              </StackPanel>
+              <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <sdk:WorkButton Height="30" Padding="8,0" Content="向下填充" Command="{Binding FillCommand}" CommandParameter="Down" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="向右填充" Command="{Binding FillCommand}" CommandParameter="Right" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="排序" IsCurrent="{Binding SortOpen}" Command="{Binding ToggleSortCommand}" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="筛选" IsCurrent="{Binding Filters.IsActive}" Command="{Binding Filters.Toggle}"
+                                AccessibleName="筛选工作表" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="数据整理" IsCurrent="{Binding Cleanup.IsOpen}" Command="{Binding Cleanup.Toggle}" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="图表" Icon="&#xE9D9;" IsCurrent="{Binding Charts.IsOpen}"
+                                Command="{Binding Charts.Toggle}" AccessibleName="工作表图表" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="绘图" IsCurrent="{Binding Drawings.IsOpen}"
+                                Command="{Binding Drawings.Toggle}" AccessibleName="工作表绘图" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="备注" Icon="&#xE90A;" IsCurrent="{Binding Notes.IsOpen}"
+                                Command="{Binding Notes.Toggle}" AccessibleName="单元格备注" />
+              </StackPanel>
+              <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <sdk:WorkButton Height="30" Padding="8,0" Content="冻结" IsCurrent="{Binding FreezeOpen}" Command="{Binding ToggleFreezeCommand}" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="行列" IsCurrent="{Binding StructureOpen}" Command="{Binding ToggleStructureCommand}"
+                                AccessibleName="编辑工作表行列" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="合并" IsCurrent="{Binding MergeToolsOpen}" Command="{Binding ToggleMergeTools}"
+                                AccessibleName="合并单元格设置" />
+              </StackPanel>
+              <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <sdk:WorkButton Height="30" Padding="8,0" Content="名称" IsCurrent="{Binding Names.IsOpen}" Command="{Binding Names.Toggle}"
+                                AccessibleName="管理命名公式和区域" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="公式审计" IsCurrent="{Binding Audit.IsOpen}"
+                                Command="{Binding Audit.Toggle}" AccessibleName="公式审计" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="固定数组" IsCurrent="{Binding ArrayFormulas.IsOpen}"
+                                Command="{Binding ArrayFormulas.Toggle}" AccessibleName="传统数组公式" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="迷你图" IsCurrent="{Binding Sparklines.IsOpen}"
+                                Command="{Binding Sparklines.Toggle}" AccessibleName="工作表迷你图" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="单变量求解" IsCurrent="{Binding GoalSeek.IsOpen}"
+                                Command="{Binding GoalSeek.Toggle}" AccessibleName="单变量求解" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="大纲" IsCurrent="{Binding Outline.IsOpen}"
+                                Command="{Binding Outline.Toggle}" AccessibleName="工作表大纲" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="验证" IsCurrent="{Binding Validation.IsOpen}" Command="{Binding Validation.Toggle}"
+                                AccessibleName="配置单元格数据验证" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="条件格式" IsCurrent="{Binding Conditions.IsOpen}" Command="{Binding Conditions.Toggle}" />
+              </StackPanel>
+              <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <sdk:WorkButton Height="30" Padding="8,0" Content="表格" IsCurrent="{Binding Tables.IsOpen}" Command="{Binding Tables.Toggle}"
+                                AccessibleName="结构化表格" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="透视表" IsCurrent="{Binding Pivots.IsOpen}" Command="{Binding Pivots.Toggle}"
+                                AccessibleName="数据透视表" />
+                <sdk:WorkButton Height="30" Padding="8,0" Icon="&#xE8A5;" Content="页面设置" IsCurrent="{Binding Print.IsOpen}"
+                                Command="{Binding Print.Toggle}" AccessibleName="工作表页面设置" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="保护" IsCurrent="{Binding Protection.IsOpen}" Command="{Binding Protection.Toggle}" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="管理工作表" IsCurrent="{Binding ManagerOpen}" Command="{Binding ManageSheetCommand}" />
+              </StackPanel>
+            </WrapPanel>
+          </Border>
+          <Border Grid.Row="1" Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+              <TextBox x:Name="PART_Address" DockPanel.Dock="Left" Style="{StaticResource Works.Field}" Width="92"
+                       Text="{Binding Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="单元格地址" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="26" Height="31"
+                              Icon="&#xE76C;" Command="{Binding GoToAddressCommand}" AccessibleName="定位到地址" ToolTip="定位到地址（Enter）" />
+              <TextBlock DockPanel.Dock="Left" Text="ƒx" FontFamily="Georgia" FontSize="17" FontStyle="Italic"
+                         Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" Margin="8,0,10,1" />
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="34" Height="31" Icon="&#xE73E;" Margin="7,0,0,0"
+                                Command="{Binding EditCommand}" ToolTip="提交公式（Enter）" automation:AutomationProperties.Name="提交单元格" />
+              <sdk:WorkButton DockPanel.Dock="Right" Content="选择值" Height="31" Margin="7,0,0,0"
+                                AccessibleName="选择数据验证列表值" IsCurrent="{Binding Validation.IsChooserOpen}"
+                                Command="{Binding Validation.ToggleChooser}" Visibility="{Binding Validation.ChooseVisibility}" />
+              <ComboBox DockPanel.Dock="Right" Width="109" Height="31" Margin="7,0,0,0"
+                        Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding FormulaLocaleIndex, Mode=TwoWay}"
+                        ToolTip="切换公式输入与显示语言" automation:AutomationProperties.Name="公式语言">
+                <ComboBoxItem Content="English (US)" Style="{StaticResource Works.ValidationOption}" />
+                <ComboBoxItem Content="简体中文" Style="{StaticResource Works.ValidationOption}" />
+                <ComboBoxItem Content="Deutsch" Style="{StaticResource Works.ValidationOption}" />
+              </ComboBox>
+              <TextBox x:Name="PART_Formula" Style="{StaticResource Works.Field}" Text="{Binding Formula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       PlaceholderText="输入值或以 = 开始的公式" FontSize="13" automation:AutomationProperties.Name="单元格内容与公式" />
+            </DockPanel>
+          </Border>
+          <StackPanel Grid.Row="2">
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding MergeToolsVisibility}">
+              <DockPanel LastChildFill="False">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
+                                  Command="{Binding ToggleMergeTools}" AccessibleName="关闭合并单元格设置" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectionRange}" FontWeight="SemiBold"
+                             MaxWidth="128" TextTrimming="CharacterEllipsis" Margin="2,0,12,0" VerticalAlignment="Center" />
+                  <sdk:WorkButton Height="32" Content="合并所选" Command="{Binding EditMergeCommand}" CommandParameter="Merge" />
+                  <sdk:WorkButton Height="32" Content="合并并居中" Command="{Binding EditMergeCommand}" CommandParameter="Center" />
+                  <sdk:WorkButton Height="32" Content="取消合并" Command="{Binding EditMergeCommand}" CommandParameter="Unmerge" />
+                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="6,0" />
+                  <sdk:WorkButton Height="32" Content="跨列居中" Command="{Binding EditMergeCommand}" CommandParameter="Across" />
+                  <sdk:WorkButton Height="32" Content="取消跨列居中" Command="{Binding EditMergeCommand}" CommandParameter="ResetAcross" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding FormatToolsVisibility}">
+              <DockPanel LastChildFill="False">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
+                                  Command="{Binding ToggleFormatTools}" AccessibleName="关闭数字格式" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="常规" Command="{Binding FormatCommand}" CommandParameter="General" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="小数" Command="{Binding FormatCommand}" CommandParameter="Decimal" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="百分比" Command="{Binding FormatCommand}" CommandParameter="Percent" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="货币" Command="{Binding FormatCommand}" CommandParameter="Currency" />
+                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="5,0" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="日期" AccessibleName="日历日期格式"
+                                    Command="{Binding FormatCommand}" CommandParameter="Date" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="时间" AccessibleName="时钟时间格式"
+                                    Command="{Binding FormatCommand}" CommandParameter="Time" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="日期和时间" Command="{Binding FormatCommand}" CommandParameter="DateTime" />
+                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="9,0" />
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作簿日期系统" VerticalAlignment="Center" Margin="0,0,7,0" />
+                  <sdk:WorkButton Height="32" Padding="9,0" Content="1900" AccessibleName="使用 1900 日期系统"
+                                    IsCurrent="{Binding Calendar1900}" Command="{Binding SetCalendar}" CommandParameter="Excel1900"
+                                    ToolTip="保留原序列号，用 1900 日期系统显示" />
+                  <sdk:WorkButton Height="32" Padding="9,0" Content="1904" AccessibleName="使用 1904 日期系统"
+                                    IsCurrent="{Binding Calendar1904}" Command="{Binding SetCalendar}" CommandParameter="Excel1904"
+                                    ToolTip="保留原序列号，用 1904 日期系统显示" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Margin="13,5,13,3" Padding="9,5" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="6" Visibility="{Binding Validation.PromptVisibility}">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.InputPrompt}"
+                         automation:AutomationProperties.Name="{Binding Validation.InputPrompt}"
+                         TextWrapping="Wrap" MaxHeight="58" TextTrimming="CharacterEllipsis" />
+            </Border>
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding StructureVisibility}">
+              <DockPanel LastChildFill="False">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
+                                  Command="{Binding ToggleStructureCommand}" AccessibleName="关闭行列编辑" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选区" Margin="1,0,8,0" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectionRange}" FontWeight="SemiBold"
+                             MaxWidth="128" TextTrimming="CharacterEllipsis" Margin="0,0,13,0" VerticalAlignment="Center" />
+                  <sdk:WorkButton Height="32" Content="插入行" Command="{Binding StructureCommand}" CommandParameter="InsertRows" AccessibleName="插入选中行" />
+                  <sdk:WorkButton Height="32" Content="插入列" Command="{Binding StructureCommand}" CommandParameter="InsertColumns" AccessibleName="插入选中列" />
+                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="6,0" />
+                  <sdk:WorkButton Height="32" Content="删除行" Command="{Binding StructureCommand}" CommandParameter="DeleteRows" AccessibleName="删除选中行" />
+                  <sdk:WorkButton Height="32" Content="删除列" Command="{Binding StructureCommand}" CommandParameter="DeleteColumns" AccessibleName="删除选中列" />
+                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="7,0" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="行高（磅）" Margin="0,0,6,0" VerticalAlignment="Center" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="32" Width="70" MaxLength="8" PlaceholderText="默认"
+                           Text="{Binding RowHeightText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="当前行高度" />
+                  <sdk:WorkButton Height="32" Content="设定行高" Margin="6,0,0,0" Command="{Binding ApplyRowHeightCommand}" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding FreezeVisibility}">
+              <DockPanel LastChildFill="False">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
+                                  Command="{Binding ToggleFreezeCommand}" AccessibleName="关闭冻结设置" />
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
+                  <sdk:WorkButton Height="32" Content="首行" Command="{Binding FreezeCommand}" CommandParameter="Row" AccessibleName="冻结首行" />
+                  <sdk:WorkButton Height="32" Content="首列" Command="{Binding FreezeCommand}" CommandParameter="Column" AccessibleName="冻结首列" />
+                  <sdk:WorkButton Height="32" Content="冻结所选上方和左侧" Command="{Binding FreezeCommand}" CommandParameter="Selection" />
+                  <sdk:WorkButton Height="32" Content="解除冻结" Command="{Binding FreezeCommand}" CommandParameter="Clear" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding FreezeStatus}" Margin="10,0,4,0" VerticalAlignment="Center" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding ManagerVisibility}">
+              <StackPanel Orientation="Horizontal">
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作表名称" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <TextBox Width="190" Height="32" Style="{StaticResource Works.Field}" Text="{Binding SheetName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         MaxLength="31" automation:AutomationProperties.Name="工作表名称" />
+                <sdk:WorkButton Height="32" Content="应用名称" Command="{Binding RenameSheetCommand}" />
+                <sdk:WorkButton Height="32" Content="删除当前工作表" Command="{Binding RemoveSheetCommand}" />
+              </StackPanel>
+            </Border>
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding SearchVisibility}">
+              <StackPanel Orientation="Horizontal">
+              <TextBox x:Name="PART_SheetSearch" Style="{StaticResource Works.Field}" Width="220" Height="32" Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       PlaceholderText="查找值或公式" automation:AutomationProperties.Name="查找工作表" />
+              <sdk:WorkButton Height="32" Content="查找下一个" Command="{Binding FindCommand}" />
+              <sdk:WorkButton Height="32" Style="{StaticResource Works.Outline}" Content="停止" Command="{Binding StopSearchCommand}"
+                              Visibility="{Binding StopSearchVisibility}" automation:AutomationProperties.Name="停止查找" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SearchStatus}" VerticalAlignment="Center" Margin="8,0" />
+              <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding DismissCommand}" automation:AutomationProperties.Name="关闭查找" />
+              </StackPanel>
+            </Border>
+          </StackPanel>
+          <DockPanel Grid.Row="3" LastChildFill="True">
+            <Border DockPanel.Dock="Right" Width="316" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Protection.Visibility}">
+              <DockPanel Margin="14,13,14,13">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                    Command="{Binding Protection.Toggle}" AccessibleName="关闭编辑保护" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="编辑保护" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.ActiveSheetName}" />
+                </StackPanel>
+                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.Status}"
+                           Margin="0,8,0,0" TextWrapping="Wrap" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="密码（可选）" Margin="0,0,0,4" />
+                    <PasswordBox x:Name="PART_ProtectionPassword" Height="35" MaxLength="255" Padding="8,0"
+                                 Background="{DynamicResource Works.Surface}" Foreground="{DynamicResource Works.Ink}"
+                                 BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Margin="0,0,0,9"
+                                 automation:AutomationProperties.Name="电子表格保护密码" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="34" HorizontalAlignment="Stretch"
+                                    Content="{Binding Protection.WorkbookAction}" Command="{Binding Protection.ChangeProtection}" CommandParameter="Workbook" />
+                    <Border Margin="0,11,0,10" Padding="10" CornerRadius="7"
+                            Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作表保护" Margin="0,0,0,6" />
+                        <StackPanel Visibility="{Binding Protection.PermissionsVisibility}" Margin="0,0,0,8">
+                          <CheckBox Content="允许更改单元格格式" IsChecked="{Binding Protection.AllowFormatting, Mode=TwoWay}" Margin="0,0,0,5" />
+                          <CheckBox Content="允许排序未锁定的单元格" IsChecked="{Binding Protection.AllowSort, Mode=TwoWay}" Margin="0,0,0,5" />
+                          <CheckBox Content="允许更改已有筛选" IsChecked="{Binding Protection.AllowFilter, Mode=TwoWay}" />
+                        </StackPanel>
+                        <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="35" HorizontalAlignment="Stretch"
+                                        HorizontalContentAlignment="Center" Content="{Binding Protection.WorksheetAction}"
+                                        Command="{Binding Protection.ChangeProtection}" CommandParameter="Worksheet" />
+                      </StackPanel>
+                    </Border>
+                    <DockPanel Margin="0,0,0,5">
+                      <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.Selection}" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选区编辑权限" />
+                    </DockPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                      <sdk:WorkButton Content="锁定选区" Height="31" Command="{Binding Protection.CellLock}" CommandParameter="Lock" />
+                      <sdk:WorkButton Content="解锁选区" Height="31" Margin="5,0,0,0" Command="{Binding Protection.CellLock}" CommandParameter="Unlock" />
+                    </StackPanel>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" HorizontalAlignment="Left"
+                                    Content="加入可编辑区域" Command="{Binding Protection.AddEditableRange}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Protection.EditableAreas}"
+                               Visibility="{Binding Protection.EditableAreaVisibility}" Margin="0,8,0,0" TextWrapping="Wrap" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="331" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Conditions.Visibility}">
+              <Grid Margin="14,13,14,13">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <StackPanel Margin="0,0,0,7">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                      Command="{Binding Conditions.Toggle}" AccessibleName="关闭条件格式" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="条件格式" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <DockPanel Margin="0,5,0,0">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE70D;"
+                                      Command="{Binding Conditions.LowerPriority}" AccessibleName="降低规则优先级" ToolTip="降低规则优先级" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE70E;"
+                                      Command="{Binding Conditions.RaisePriority}" AccessibleName="提高规则优先级" ToolTip="提高规则优先级" />
+                    <sdk:WorkButton Content="从选区新建规则" Height="32" Padding="8,0" Icon="&#xE710;" Command="{Binding Conditions.New}" HorizontalAlignment="Left" />
+                  </DockPanel>
+                </StackPanel>
+                <Grid Grid.Row="1">
+                  <ListBox ItemsSource="{Binding Conditions.Rows}" SelectedItem="{Binding Conditions.Selected, Mode=TwoWay}"
+                           ItemTemplate="{StaticResource Works.ConditionalRule}" ItemContainerStyle="{StaticResource Works.DefinedNameItem}"
+                           BorderThickness="0" Background="Transparent" automation:AutomationProperties.Name="条件格式优先级列表">
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                  </ListBox>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding Conditions.EmptyVisibility}" Margin="5,5,0,0"
+                             Text="此工作表暂无条件格式。" IsHitTestVisible="False" VerticalAlignment="Top" />
+                </Grid>
+                <Border Grid.Row="2" Margin="0,7,0,0" Padding="0,9,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}"
+                        Visibility="{Binding Conditions.FormVisibility}">
+                  <DockPanel>
+                    <DockPanel DockPanel.Dock="Top" Margin="0,0,0,7">
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="应用区域" Margin="0,0,7,0" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Conditions.Scope}" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                    <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
+                      <CheckBox Content="命中后停止应用下一条规则" IsEnabled="{Binding Conditions.CanWrite}"
+                                IsChecked="{Binding Conditions.StopIfTrue, Mode=TwoWay}" Margin="0,0,0,4" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Conditions.Status}" Margin="0,0,0,4" TextWrapping="Wrap" />
+                      <DockPanel>
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="移除" Margin="6,0,0,0" Height="35" Command="{Binding Conditions.Delete}"
+                                          AccessibleName="移除条件格式规则" />
+                        <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存条件规则" Height="35" Command="{Binding Conditions.Save}"
+                                          HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                      </DockPanel>
+                    </StackPanel>
+                    <ScrollViewer MaxHeight="269" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                      <StackPanel IsEnabled="{Binding Conditions.CanWrite}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="条件" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.KindIndex, Mode=TwoWay}" Height="36" Margin="0,0,0,7"
+                                  automation:AutomationProperties.Name="条件格式的规则类型">
+                          <ComboBoxItem Content="单元格数值" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="文本" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="重复值" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="唯一值" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="排名靠前" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="排名靠后" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="高于平均值" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="低于平均值" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="公式为真" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="色阶" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="数据条" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="图标集" Style="{StaticResource Works.ValidationOption}" />
+                        </ComboBox>
+                        <StackPanel Visibility="{Binding Conditions.NumberVisibility}">
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.ComparisonIndex, Mode=TwoWay}"
+                                    Height="36" Margin="0,0,0,7" automation:AutomationProperties.Name="条件格式的比较方式">
+                            <ComboBoxItem Content="介于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="不介于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="等于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="不等于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="大于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="大于或等于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="小于" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="小于或等于" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <DockPanel Margin="0,0,0,7">
+                            <TextBox DockPanel.Dock="Right" Width="128" Margin="6,0,0,0" Height="34" Style="{StaticResource Works.Field}" MaxLength="40"
+                                     Visibility="{Binding Conditions.SecondVisibility}" PlaceholderText="上限"
+                                     Text="{Binding Conditions.Second, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="条件格式第二比较值" />
+                            <TextBox Height="34" Style="{StaticResource Works.Field}" MaxLength="40" PlaceholderText="比较值"
+                                     Text="{Binding Conditions.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="条件格式第一比较值" />
+                          </DockPanel>
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Conditions.TextVisibility}" Margin="0,0,0,7">
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.TextModeIndex, Mode=TwoWay}"
+                                    Height="36" Margin="0,0,0,7" Visibility="{Binding Conditions.TextModeVisibility}"
+                                    automation:AutomationProperties.Name="条件格式的文本匹配方式">
+                            <ComboBoxItem Content="包含" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="不包含" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="开头是" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="结尾是" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Conditions.TextLabel}" Margin="0,0,0,4" />
+                          <TextBox Height="34" Style="{StaticResource Works.Field}" MaxLength="8193" PlaceholderText="{Binding Conditions.TextHint}"
+                                   Text="{Binding Conditions.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="条件格式文本或公式" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Visibility="{Binding Conditions.RankVisibility}" Margin="0,0,0,7">
+                          <TextBox Height="34" Width="78" Margin="0,0,9,0" MaxLength="4" Style="{StaticResource Works.Field}"
+                                   Text="{Binding Conditions.Rank, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="条件格式排名数量" />
+                          <CheckBox Content="按百分比排名" IsChecked="{Binding Conditions.Percent, Mode=TwoWay}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <CheckBox Content="包含恰好等于平均值的项" IsChecked="{Binding Conditions.Inclusive, Mode=TwoWay}"
+                                  Visibility="{Binding Conditions.AverageVisibility}" Margin="0,0,0,7" />
+                        <Grid Visibility="{Binding Conditions.BoundsVisibility}" Margin="0,0,0,8">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="7" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <TextBox Height="34" MaxLength="40" Style="{StaticResource Works.Field}" PlaceholderText="固定下限（可选）"
+                                   Text="{Binding Conditions.LowLimit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="条件图形固定下限" />
+                          <TextBox Grid.Column="2" Height="34" MaxLength="40" Style="{StaticResource Works.Field}" PlaceholderText="固定上限（可选）"
+                                   Text="{Binding Conditions.HighLimit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="条件图形固定上限" />
+                        </Grid>
+                        <StackPanel Visibility="{Binding Conditions.IconsVisibility}">
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.IconSetIndex, Mode=TwoWay}"
+                                    Height="36" Margin="0,0,0,6" automation:AutomationProperties.Name="条件格式图标样式">
+                            <ComboBoxItem Content="方向箭头" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="信号灯" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="状态标记" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <CheckBox Content="反转图标顺序" IsChecked="{Binding Conditions.ReverseIcons, Mode=TwoWay}" Margin="0,0,0,6" />
+                        </StackPanel>
+                        <CheckBox Visibility="{Binding Conditions.GraphicValueVisibility}" Content="同时显示单元格值"
+                                  IsChecked="{Binding Conditions.ShowVisualValue, Mode=TwoWay}" Margin="0,0,0,7" />
+                        <StackPanel Visibility="{Binding Conditions.PaletteVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="标记样式" Margin="0,0,0,4" />
+                        <StackPanel Orientation="Horizontal">
+                          <sdk:WorkButton Content="松绿" Height="29" Padding="8,0" Background="{DynamicResource Works.GreenTint}" Foreground="{DynamicResource Works.Green}"
+                                            Command="{Binding Conditions.ChoosePalette}" CommandParameter="Sage" />
+                          <sdk:WorkButton Content="雾蓝" Height="29" Padding="8,0" Margin="4,0,0,0" Background="{DynamicResource Works.BlueTint}" Foreground="{DynamicResource Works.Blue}"
+                                            Command="{Binding Conditions.ChoosePalette}" CommandParameter="Blue" />
+                          <sdk:WorkButton Content="琥珀" Height="29" Padding="8,0" Margin="4,0,0,0" Background="{DynamicResource Works.WarnTint}" Foreground="{DynamicResource Works.Warn}"
+                                            Command="{Binding Conditions.ChoosePalette}" CommandParameter="Amber" />
+                          <sdk:WorkButton Content="莓红" Height="29" Padding="8,0" Margin="4,0,0,0" Background="{DynamicResource Works.RedTint}" Foreground="{DynamicResource Works.Red}"
+                                            Command="{Binding Conditions.ChoosePalette}" CommandParameter="Rose" />
+                        </StackPanel>
+                        <Border Background="{Binding Conditions.PreviewFill}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                CornerRadius="6" Padding="8,5" Margin="0,6,0,6">
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="格式预览" Foreground="{Binding Conditions.PreviewInk}" />
+                        </Border>
+                        </StackPanel>
+                      </StackPanel>
+                    </ScrollViewer>
+                  </DockPanel>
+                </Border>
+              </Grid>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="317" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Validation.ChooserVisibility}">
+              <DockPanel Margin="14,13,14,13">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,8">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                      Command="{Binding Validation.ToggleChooser}" AccessibleName="关闭列表值选择" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="可选值" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.ActiveCell}" Margin="0,0,0,2" />
+                </StackPanel>
+                <sdk:WorkButton DockPanel.Dock="Bottom" Style="{StaticResource Works.Primary}" Content="应用选择"
+                                  Command="{Binding Validation.ApplyChoice}" Height="35" Margin="0,9,0,0"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                <ListBox ItemsSource="{Binding Validation.Available}" SelectedItem="{Binding Validation.SelectedChoice, Mode=TwoWay}"
+                         ItemContainerStyle="{StaticResource Works.DefinedNameItem}" BorderThickness="0" Background="Transparent"
+                         automation:AutomationProperties.Name="可用的列表值">
+                  <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                </ListBox>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="317" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Validation.Visibility}">
+              <DockPanel Margin="14,13,14,13">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                      Command="{Binding Validation.Toggle}" AccessibleName="关闭数据验证" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据验证" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="6" Padding="9,7" Margin="0,7,0,10">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="应用区域" Margin="0,0,9,0" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Validation.Range}" FontWeight="SemiBold"
+                                 TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                  </Border>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.Status}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="清除" Command="{Binding Validation.Delete}" Height="35" Margin="6,0,0,0"
+                                      Visibility="{Binding Validation.RemoveVisibility}" AccessibleName="清除数据验证规则" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存规则" Command="{Binding Validation.Save}" Height="35"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel IsEnabled="{Binding Validation.CanWrite}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="允许的内容" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                              SelectedIndex="{Binding Validation.KindIndex, Mode=TwoWay}" Height="36" Margin="0,0,0,9"
+                              automation:AutomationProperties.Name="验证类型">
+                      <ComboBoxItem Content="整数" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="小数" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="文本长度" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="值列表" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="日期" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="时间" Style="{StaticResource Works.ValidationOption}" />
+                    </ComboBox>
+                    <StackPanel Visibility="{Binding Validation.NumbersVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="比较方式" Margin="0,0,0,4" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                SelectedIndex="{Binding Validation.ComparisonIndex, Mode=TwoWay}" Height="36" Margin="0,0,0,8"
+                                automation:AutomationProperties.Name="验证比较方式">
+                        <ComboBoxItem Content="介于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="不介于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="等于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="不等于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="大于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="大于或等于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="小于" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="小于或等于" Style="{StaticResource Works.ValidationOption}" />
+                      </ComboBox>
+                      <DockPanel Margin="0,0,0,10">
+                        <StackPanel DockPanel.Dock="Right" Width="129" Margin="7,0,0,0" Visibility="{Binding Validation.SecondVisibility}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="上限" Margin="0,0,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="48"
+                                   Text="{Binding Validation.Second, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   PlaceholderText="{Binding Validation.ComparisonHint}"
+                                   automation:AutomationProperties.Name="验证第二比较值" />
+                        </StackPanel>
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Validation.FirstLabel}" Margin="0,0,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="48"
+                                   Text="{Binding Validation.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   PlaceholderText="{Binding Validation.ComparisonHint}"
+                                   automation:AutomationProperties.Name="验证第一比较值" />
+                        </StackPanel>
+                      </DockPanel>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Validation.ListVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="可选值" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="84" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="510"
+                               PlaceholderText="每行输入一个值" Padding="9,6" VerticalContentAlignment="Top"
+                               Text="{Binding Validation.ChoiceText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="数据验证可选列表" />
+                      <CheckBox Content="显示选择值按钮" IsChecked="{Binding Validation.ShowDropDown, Mode=TwoWay}" Margin="0,5,0,2" />
+                    </StackPanel>
+                    <CheckBox Content="允许空白" IsChecked="{Binding Validation.AllowBlank, Mode=TwoWay}" Margin="0,0,0,9" />
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,10" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选中时的提示" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,9"
+                             Text="{Binding Validation.Prompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="可选"
+                             automation:AutomationProperties.Name="数据验证输入提示" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="无效时的消息" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="225"
+                             Text="{Binding Validation.Error, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="可选"
+                             automation:AutomationProperties.Name="数据验证错误消息" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="320" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Names.Visibility}">
+              <Grid Margin="14,13,14,13">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <StackPanel>
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                      Command="{Binding Names.Toggle}" AccessibleName="关闭名称管理" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="名称管理" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <StackPanel Orientation="Horizontal" Margin="0,6,0,8">
+                    <sdk:WorkButton Icon="&#xE710;" Content="从选区新建" Command="{Binding Names.New}" Height="33" Margin="0,0,6,0" />
+                    <sdk:WorkButton Icon="&#xE710;" Content="新建函数" Command="{Binding Names.NewFunction}" Height="33" />
+                  </StackPanel>
+                </StackPanel>
+                <Grid Grid.Row="1">
+                  <ListBox ItemsSource="{Binding Names.Rows}" ItemTemplate="{StaticResource Works.DefinedName}" ItemContainerStyle="{StaticResource Works.DefinedNameItem}"
+                           SelectedItem="{Binding Names.Selected, Mode=TwoWay}" BorderThickness="0" Background="Transparent"
+                           automation:AutomationProperties.Name="已定义的名称">
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                  </ListBox>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding Names.EmptyVisibility}"
+                             Text="此工作簿暂无可见名称。" Margin="4,5" IsHitTestVisible="False" VerticalAlignment="Top" />
+                </Grid>
+                <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                        Padding="0,10,0,0" Margin="0,8,0,0" Visibility="{Binding Names.FormVisibility}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="名称" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Text="{Binding Names.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             IsReadOnly="{Binding Names.NameReadOnly}" MaxLength="255" Height="33" Margin="0,0,0,8"
+                             automation:AutomationProperties.Name="命名公式名称" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="引用或公式" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Text="{Binding Names.Formula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             IsReadOnly="{Binding Names.FormulaReadOnly}" MaxLength="8193" Height="35" Margin="0,0,0,8"
+                             automation:AutomationProperties.Name="命名公式定义" />
+                    <CheckBox Content="仅当前工作表" IsChecked="{Binding Names.Local, Mode=TwoWay}" IsEnabled="{Binding Names.CanChooseScope}"
+                              Visibility="{Binding Names.ScopeVisibility}" Margin="0,0,0,8" />
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="删除" Command="{Binding Names.Delete}" Height="34" Margin="6,0,0,0" />
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存名称" Command="{Binding Names.Save}" Height="34"
+                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
+                <TextBlock Grid.Row="3" Style="{StaticResource Works.SecondaryText}" Text="{Binding Names.Status}" TextWrapping="Wrap" Margin="0,6,0,0" />
+              </Grid>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="306" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Filters.Visibility}">
+              <DockPanel Margin="14,13,14,13" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                    Command="{Binding Filters.Toggle}" AccessibleName="关闭筛选面板" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表筛选" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Border CornerRadius="6" Padding="9,7" Margin="0,6,0,0" Background="{DynamicResource Works.Paper}"
+                          BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.Summary}" TextTrimming="CharacterEllipsis" />
+                  </Border>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.Status}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                  <DockPanel LastChildFill="True" Margin="0,0,0,4">
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="35" Padding="8,0" Margin="6,0,0,0" Content="清除全部"
+                                    Command="{Binding Filters.Clear}" AccessibleName="清除工作表筛选" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="35" Content="应用筛选" Command="{Binding Filters.Apply}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel IsEnabled="{Binding Filters.CanWrite}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选区域" Margin="0,0,0,4" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,11">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="34" Padding="7,0"
+                                      Command="{Binding Filters.UseSelection}" Content="用选区" Margin="6,0,0,0" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="34" PlaceholderText="A1:D20" MaxLength="30"
+                               Text="{Binding Filters.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选范围" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="条件列" Margin="0,0,0,4" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,11">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="34" Padding="7,0" Command="{Binding Filters.RemoveColumn}"
+                                      Content="清除此列" AccessibleName="清除当前列的筛选条件" Margin="6,0,0,0" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="3" PlaceholderText="B"
+                               Text="{Binding Filters.Column, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选列" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选方式" Margin="0,0,0,4" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                              SelectedIndex="{Binding Filters.Mode, Mode=TwoWay}" Height="36" Margin="0,0,0,10"
+                              automation:AutomationProperties.Name="筛选方式">
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="匹配指定值" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="比较条件" />
+                    </ComboBox>
+                    <StackPanel Visibility="{Binding Filters.ValuesVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配值" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="82" Padding="8,7" MaxLength="32767"
+                               AcceptsReturn="True" TextWrapping="Wrap" VerticalContentAlignment="Top" PlaceholderText="每行一个值"
+                               Text="{Binding Filters.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="筛选匹配值" />
+                      <CheckBox Content="包含空白单元格" IsChecked="{Binding Filters.IncludeBlank, Mode=TwoWay}" Margin="0,7,0,0" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Filters.ComparisonVisibility}">
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                SelectedIndex="{Binding Filters.FirstOperator, Mode=TwoWay}" Height="34" Margin="0,0,0,5"
+                                automation:AutomationProperties.Name="首个筛选比较方式">
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="等于" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="不等于" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于或等于" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于或等于" />
+                      </ComboBox>
+                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="32767" PlaceholderText="数值或文字"
+                               Text="{Binding Filters.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="首个筛选比较值" />
+                      <CheckBox Content="增加第二个条件" Margin="0,8,0,5" IsChecked="{Binding Filters.SecondEnabled, Mode=TwoWay}" />
+                      <StackPanel Visibility="{Binding Filters.SecondVisibility}">
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Filters.SecondOperator, Mode=TwoWay}" Height="34" Margin="0,0,0,5"
+                                  automation:AutomationProperties.Name="第二个筛选比较方式">
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="等于" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="不等于" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="小于或等于" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于" />
+                          <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="大于或等于" />
+                        </ComboBox>
+                        <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="32767" PlaceholderText="数值或文字"
+                                 Text="{Binding Filters.Second, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="第二个筛选比较值" />
+                        <CheckBox Content="同时满足两个条件" Margin="0,6,0,0" IsChecked="{Binding Filters.MatchAll, Mode=TwoWay}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="334" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Print.Visibility}">
+              <DockPanel Margin="15,13,15,13" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                    Command="{Binding Print.Toggle}" AccessibleName="关闭页面设置" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="页面设置" FontSize="18" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Border CornerRadius="6" Padding="10,7" Margin="0,7,0,0" Background="{DynamicResource Works.Selection}">
+                    <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Accent}"
+                               FontWeight="SemiBold" Text="{Binding Print.Summary}" TextTrimming="CharacterEllipsis" />
+                  </Border>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Print.Status}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="36" Margin="8,0,0,0"
+                                    Padding="10,0" Content="恢复默认" Command="{Binding Print.Reset}" AccessibleName="恢复默认页面设置" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="应用页面设置" Command="{Binding Print.Apply}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel IsEnabled="{Binding Print.CanWrite}" Margin="0,0,4,0">
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="10" Margin="0,0,0,8">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="纸张与边距" Margin="0,0,0,8" />
+                        <Grid Margin="0,0,0,8">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                          <StackPanel Margin="0,0,5,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="尺寸" Margin="0,0,0,3" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" SelectedIndex="{Binding Print.Paper, Mode=TwoWay}"
+                                      automation:AutomationProperties.Name="打印纸张尺寸">
+                              <ComboBoxItem Content="A4" Style="{StaticResource Works.ValidationOption}" />
+                              <ComboBoxItem Content="A3" Style="{StaticResource Works.ValidationOption}" />
+                              <ComboBoxItem Content="A5" Style="{StaticResource Works.ValidationOption}" />
+                              <ComboBoxItem Content="Letter" Style="{StaticResource Works.ValidationOption}" />
+                              <ComboBoxItem Content="Legal" Style="{StaticResource Works.ValidationOption}" />
+                            </ComboBox>
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="方向" Margin="0,0,0,3" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" SelectedIndex="{Binding Print.Orientation, Mode=TwoWay}"
+                                      automation:AutomationProperties.Name="打印纸张方向">
+                              <ComboBoxItem Content="纵向" Style="{StaticResource Works.ValidationOption}" />
+                              <ComboBoxItem Content="横向" Style="{StaticResource Works.ValidationOption}" />
+                            </ComboBox>
+                          </StackPanel>
+                        </Grid>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="页边距（毫米）" Margin="0,0,0,4" />
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                          <StackPanel Grid.Column="0" Margin="0,0,3,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="上" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="12" Text="{Binding Print.Top, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="上页边距" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Margin="3,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="下" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="12" Text="{Binding Print.Bottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="下页边距" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Margin="3,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="12" Text="{Binding Print.Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="左页边距" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="3" Margin="3,0,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="右" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="12" Text="{Binding Print.Right, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="右页边距" />
+                          </StackPanel>
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="10" Margin="0,0,0,8">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="内容与标题" Margin="0,0,0,8" />
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="打印区域" Margin="0,0,0,3" />
+                        <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Margin="5,0,0,0"
+                                          Padding="7,0" Content="用选区" Command="{Binding Print.UseSelection}" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="32" PlaceholderText="自动 · 使用区" MaxLength="30"
+                                   Text="{Binding Print.Area, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="打印区域" />
+                        </DockPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                          <StackPanel Margin="0,0,5,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="每页重复行" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" PlaceholderText="1:3" MaxLength="24"
+                                     Text="{Binding Print.RepeatRows, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="每页重复行" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="每页重复列" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" PlaceholderText="A:B" MaxLength="16"
+                                     Text="{Binding Print.RepeatColumns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="每页重复列" />
+                          </StackPanel>
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="10" Margin="0,0,0,8">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="缩放与分页" Margin="0,0,0,8" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,0,0,7" SelectedIndex="{Binding Print.ScaleMode, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="打印缩放方式">
+                          <ComboBoxItem Content="按比例缩放" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="适合指定页数" Style="{StaticResource Works.ValidationOption}" />
+                        </ComboBox>
+                        <DockPanel Visibility="{Binding Print.PercentVisibility}" Margin="0,0,0,8">
+                          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="%" VerticalAlignment="Center" Margin="6,0,1,0" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="3" Text="{Binding Print.Scale, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="打印缩放百分比" />
+                        </DockPanel>
+                        <StackPanel Visibility="{Binding Print.FitVisibility}" Margin="0,0,0,8">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,5,0">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="宽（页）" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="3" Text="{Binding Print.FitWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="适合页宽" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="高（页）" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="3" Text="{Binding Print.FitHeight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="适合页高" />
+                            </StackPanel>
+                          </Grid>
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="0 表示该方向自动分页" Margin="0,3,0,0" />
+                        </StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分页顺序" Margin="0,0,0,3" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" SelectedIndex="{Binding Print.Order, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="打印分页顺序">
+                          <ComboBoxItem Content="先向下，再向右" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="先向右，再向下" Style="{StaticResource Works.ValidationOption}" />
+                        </ComboBox>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="10">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印选项" Margin="0,0,0,6" />
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                          <StackPanel>
+                            <CheckBox Content="网格线" IsChecked="{Binding Print.GridLines, Mode=TwoWay}" Margin="0,0,0,5" />
+                            <CheckBox Content="黑白打印" IsChecked="{Binding Print.Monochrome, Mode=TwoWay}" Margin="0,0,0,5" />
+                            <CheckBox Content="水平居中" IsChecked="{Binding Print.CenterHorizontal, Mode=TwoWay}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1">
+                            <CheckBox Content="行列标题" IsChecked="{Binding Print.Headings, Mode=TwoWay}" Margin="0,0,0,5" />
+                            <CheckBox Content="草稿品质" IsChecked="{Binding Print.Draft, Mode=TwoWay}" Margin="0,0,0,5" />
+                            <CheckBox Content="垂直居中" IsChecked="{Binding Print.CenterVertical, Mode=TwoWay}" />
+                          </StackPanel>
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="10" Margin="0,8,0,0">
+                      <StackPanel>
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Icon="&#xE8A5;" Content="页眉页脚"
+                                        Command="{Binding Print.Bands.Toggle}" HorizontalAlignment="Stretch" />
+                        <StackPanel Visibility="{Binding Print.Bands.Visibility}" Margin="0,9,0,0">
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,0,0,7"
+                                    SelectedIndex="{Binding Print.Bands.Variant, Mode=TwoWay}" automation:AutomationProperties.Name="页眉页脚类型">
+                            <ComboBoxItem Content="默认页眉" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="默认页脚" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="偶数页页眉" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="偶数页页脚" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="首页页眉" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="首页页脚" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <Grid Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel>
+                              <CheckBox Content="首页不同" IsChecked="{Binding Print.Bands.DifferentFirst, Mode=TwoWay}" Margin="0,0,0,4" />
+                              <CheckBox Content="对齐页边距" IsChecked="{Binding Print.Bands.AlignMargins, Mode=TwoWay}" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                              <CheckBox Content="奇偶页不同" IsChecked="{Binding Print.Bands.DifferentEven, Mode=TwoWay}" Margin="0,0,0,4" />
+                              <CheckBox Content="随工作表缩放" IsChecked="{Binding Print.Bands.Scale, Mode=TwoWay}" />
+                            </StackPanel>
+                          </Grid>
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="&amp;P 页码 · &amp;N 总页数 · &amp;A 工作表 · &amp;F 文件 · &amp;D 日期 · &amp;T 时间"
+                                     TextWrapping="Wrap" Margin="0,0,0,8" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="左侧内容" Margin="0,0,0,3" />
+                          <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="32" Icon="&#xE711;"
+                                            Visibility="{Binding Print.Bands.LeftImageVisibility}" Command="{Binding Print.Bands.Remove}" CommandParameter="0"
+                                            AccessibleName="移除左侧图片" />
+                            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Padding="6,0" Margin="4,0,0,0"
+                                            Content="{Binding Print.Bands.LeftImageLabel}" Command="{Binding Print.Bands.Attach}" CommandParameter="0" AccessibleName="左侧插图" />
+                            <TextBox Style="{StaticResource Works.Field}" MinHeight="32" MaxHeight="70" MaxLength="255" AcceptsReturn="True" TextWrapping="Wrap"
+                                     Text="{Binding Print.Bands.Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="页眉页脚左侧内容" />
+                          </DockPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="中间内容" Margin="0,0,0,3" />
+                          <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="32" Icon="&#xE711;"
+                                            Visibility="{Binding Print.Bands.CenterImageVisibility}" Command="{Binding Print.Bands.Remove}" CommandParameter="1"
+                                            AccessibleName="移除中间图片" />
+                            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Padding="6,0" Margin="4,0,0,0"
+                                            Content="{Binding Print.Bands.CenterImageLabel}" Command="{Binding Print.Bands.Attach}" CommandParameter="1" AccessibleName="中间插图" />
+                            <TextBox Style="{StaticResource Works.Field}" MinHeight="32" MaxHeight="70" MaxLength="255" AcceptsReturn="True" TextWrapping="Wrap"
+                                     Text="{Binding Print.Bands.Center, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="页眉页脚中间内容" />
+                          </DockPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="右侧内容" Margin="0,0,0,3" />
+                          <DockPanel LastChildFill="True" Margin="0,0,0,6">
+                            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="32" Icon="&#xE711;"
+                                            Visibility="{Binding Print.Bands.RightImageVisibility}" Command="{Binding Print.Bands.Remove}" CommandParameter="2"
+                                            AccessibleName="移除右侧图片" />
+                            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Padding="6,0" Margin="4,0,0,0"
+                                            Content="{Binding Print.Bands.RightImageLabel}" Command="{Binding Print.Bands.Attach}" CommandParameter="2" AccessibleName="右侧插图" />
+                            <TextBox Style="{StaticResource Works.Field}" MinHeight="32" MaxHeight="70" MaxLength="255" AcceptsReturn="True" TextWrapping="Wrap"
+                                     Text="{Binding Print.Bands.Right, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="页眉页脚右侧内容" />
+                          </DockPanel>
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Print.Bands.Status}" TextTrimming="CharacterEllipsis" />
+                          <Grid Margin="0,7,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,3,0">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="页眉 mm" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="12"
+                                       Text="{Binding Print.HeaderMargin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="页眉距上边缘" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="3,0">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="页脚 mm" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="12"
+                                       Text="{Binding Print.FooterMargin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="页脚距下边缘" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2" Margin="3,0,0,0">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="起始页码" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="6" PlaceholderText="自动"
+                                       Text="{Binding Print.FirstPage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="起始页码" />
+                            </StackPanel>
+                          </Grid>
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="278" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding SortVisibility}">
+              <DockPanel Margin="14,13,14,13" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                      Command="{Binding ToggleSortCommand}" AccessibleName="关闭排序设置" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="排序" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="6" Padding="9,7" Margin="0,7,0,9">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="选区" Margin="0,0,9,0" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectionRange}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                  </Border>
+                  <CheckBox Content="首行是标题" IsChecked="{Binding FirstRowIsHeader, Mode=TwoWay}" Margin="0,0,0,8" />
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SortStatus}" TextWrapping="Wrap" Margin="0,0,0,7" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用排序" Command="{Binding ApplySortCommand}"
+                                    Height="36" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <ItemsControl ItemsSource="{Binding SortKeys}" ItemTemplate="{StaticResource Works.SortKey}" />
+                    <sdk:WorkButton Content="添加排序键" Icon="&#xE710;" Command="{Binding AddSortKeyCommand}" Height="32" Margin="0,6,0,0"
+                                      HorizontalAlignment="Left" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="356" Visibility="{Binding Sparklines.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="15,13,15,13" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Sparklines.Toggle}" AccessibleName="关闭迷你图" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="迷你图" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Sparklines.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="删除整组" Height="35" Margin="0,0,6,0"
+                                    Command="{Binding Sparklines.DeleteGroup}" Visibility="{Binding Sparklines.Existing}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用迷你图" Height="35"
+                                    Command="{Binding Sparklines.Apply}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="9,5" Margin="0,0,0,10">
+                      <DockPanel LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="新建组" Height="29" Command="{Binding Sparklines.New}"
+                                        Visibility="{Binding Sparklines.Existing}" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Sparklines.Caption}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      </DockPanel>
+                    </Border>
+                    <StackPanel IsEnabled="{Binding Sparklines.CanEditRanges}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源工作表与数据区域" Margin="0,0,0,4" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                ItemsSource="{Binding Sparklines.SourceSheets}" SelectedIndex="{Binding Sparklines.SourceSheet, Mode=TwoWay}"
+                                Height="31" Margin="0,0,0,4" automation:AutomationProperties.Name="迷你图源工作表" />
+                      <DockPanel LastChildFill="True" Margin="0,0,0,8">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Height="32" Margin="5,0,0,0" Command="{Binding Sparklines.UseSource}"
+                                        AccessibleName="用选区设置迷你图数据" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="40" PlaceholderText="A1:D2"
+                                 Text="{Binding Sparklines.Source, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="迷你图数据区域" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="目标区域" Margin="0,0,0,4" />
+                      <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Height="32" Margin="5,0,0,0" Command="{Binding Sparklines.UseDestination}"
+                                        AccessibleName="用选区设置迷你图目标" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="40" PlaceholderText="E1:E2"
+                                 Text="{Binding Sparklines.Destination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="迷你图目标区域" />
+                      </DockPanel>
+                    </StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Sparklines.RangeHint}" TextWrapping="Wrap" Margin="0,0,0,9" />
+                    <Grid Margin="0,0,0,9" IsEnabled="{Binding Sparklines.CanWrite}">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="类型" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Sparklines.Kind, Mode=TwoWay}" Height="31" automation:AutomationProperties.Name="迷你图类型">
+                          <ComboBoxItem Content="折线" /><ComboBoxItem Content="柱形" /><ComboBoxItem Content="盈亏" />
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="空值" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Sparklines.Blanks, Mode=TwoWay}" Height="31" automation:AutomationProperties.Name="迷你图空值处理">
+                          <ComboBoxItem Content="留空" /><ComboBoxItem Content="视为零" /><ComboBoxItem Content="连线" />
+                        </ComboBox>
+                      </StackPanel>
+                    </Grid>
+                    <Grid Margin="0,0,0,8" Visibility="{Binding Sparklines.ScaleVisibility}" IsEnabled="{Binding Sparklines.CanWrite}">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="纵轴下限" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Sparklines.MinimumMode, Mode=TwoWay}" Height="31" automation:AutomationProperties.Name="迷你图纵轴下限">
+                          <ComboBoxItem Content="每格独立" /><ComboBoxItem Content="整组统一" /><ComboBoxItem Content="自定义" />
+                        </ComboBox>
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="32" Margin="0,4,0,0" Visibility="{Binding Sparklines.CustomMin}"
+                                 Text="{Binding Sparklines.Minimum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="迷你图自定义下限" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="纵轴上限" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Sparklines.MaximumMode, Mode=TwoWay}" Height="31" automation:AutomationProperties.Name="迷你图纵轴上限">
+                          <ComboBoxItem Content="每格独立" /><ComboBoxItem Content="整组统一" /><ComboBoxItem Content="自定义" />
+                        </ComboBox>
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="32" Margin="0,4,0,0" Visibility="{Binding Sparklines.CustomMax}"
+                                 Text="{Binding Sparklines.Maximum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="迷你图自定义上限" />
+                      </StackPanel>
+                    </Grid>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,8,0,5">
+                      <StackPanel IsEnabled="{Binding Sparklines.CanWrite}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="特殊点与显示" Margin="0,0,0,3" />
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <StackPanel>
+                            <CheckBox Content="最高点" IsChecked="{Binding Sparklines.High, Mode=TwoWay}" />
+                            <CheckBox Content="起点" IsChecked="{Binding Sparklines.First, Mode=TwoWay}" />
+                            <CheckBox Content="突出负值" IsChecked="{Binding Sparklines.Negative, Mode=TwoWay}" />
+                            <CheckBox Content="显示零轴" IsChecked="{Binding Sparklines.Axis, Mode=TwoWay}" />
+                            <CheckBox Content="全部标记" IsChecked="{Binding Sparklines.Markers, Mode=TwoWay}" Visibility="{Binding Sparklines.MarkerVisibility}" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2">
+                            <CheckBox Content="最低点" IsChecked="{Binding Sparklines.Low, Mode=TwoWay}" />
+                            <CheckBox Content="终点" IsChecked="{Binding Sparklines.Last, Mode=TwoWay}" />
+                            <CheckBox Content="包含隐藏数据" IsChecked="{Binding Sparklines.Hidden, Mode=TwoWay}" />
+                            <CheckBox Content="从右向左" IsChecked="{Binding Sparklines.RightToLeft, Mode=TwoWay}" />
+                          </StackPanel>
+                        </Grid>
+                      </StackPanel>
+                    </Border>
+                    <DockPanel LastChildFill="True" Visibility="{Binding Sparklines.Existing}" Margin="0,4,0,0">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="仅删除此格" Height="30" Command="{Binding Sparklines.DeleteMember}" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Sparklines.MemberCaption}"
+                                 VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="328" Visibility="{Binding ArrayFormulas.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="15,13,15,13" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding ArrayFormulas.Toggle}" AccessibleName="关闭固定数组公式" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="固定数组公式" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,9,0,0" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Left" Content="删除整个数组" Height="35" Margin="0,0,6,0"
+                                  Command="{Binding ArrayFormulas.Delete}" Visibility="{Binding ArrayFormulas.ExistingVisibility}" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用到完整区域" Height="35"
+                                  Command="{Binding ArrayFormulas.Apply}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="8,5" Margin="0,0,0,11" Visibility="{Binding ArrayFormulas.ExistingVisibility}">
+                      <DockPanel LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="选中完整区域" Height="29" Command="{Binding ArrayFormulas.SelectWhole}" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ArrayFormulas.ArrayCaption}" VerticalAlignment="Center" />
+                      </DockPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="输出区域" Margin="0,0,0,5" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Height="35" Margin="5,0,0,0"
+                                      Command="{Binding ArrayFormulas.UseSelection}" AccessibleName="使用选区作为固定数组区域" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="28" PlaceholderText="D1:D4"
+                               Text="{Binding ArrayFormulas.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="固定数组输出区域" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="公式" Margin="0,0,0,5" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="61" MaxLength="8193" TextWrapping="Wrap" AcceptsReturn="False"
+                             Text="{Binding ArrayFormulas.Formula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             PlaceholderText="=A1:A3*2" automation:AutomationProperties.Name="固定数组公式内容" />
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,15,0,0" Padding="0,11,0,0">
+                      <StackPanel>
+                        <CheckBox Content="旧版隐式交集" IsChecked="{Binding ArrayFormulas.LegacyMode, Mode=TwoWay}"
+                                  IsEnabled="{Binding ArrayFormulas.CanSetLegacyMode}" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="普通公式在需要单值时取当前行或列的交点。"
+                                   TextWrapping="Wrap" Margin="0,5,0,0" />
+                      </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ArrayFormulas.Status}" TextWrapping="Wrap" Margin="0,11,0,0" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="332" Visibility="{Binding GoalSeek.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="15,13,15,13" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding GoalSeek.Toggle}" AccessibleName="关闭单变量求解" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="单变量求解" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <DockPanel DockPanel.Dock="Bottom" Margin="0,10,0,0" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Left" Content="取消试算" Command="{Binding GoalSeek.Cancel}" Height="35" Margin="0,0,6,0" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用结果" Command="{Binding GoalSeek.Accept}" Height="35"
+                                  HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="目标公式格" Margin="0,0,0,5" />
+                    <DockPanel Margin="0,0,0,10" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="用选中格" Command="{Binding GoalSeek.UseTarget}" Height="35" Margin="5,0,0,0"
+                                      AccessibleName="将选中格设为目标公式格" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="14" PlaceholderText="B4"
+                               Text="{Binding GoalSeek.Target, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="求解目标公式格" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="目标值" Margin="0,0,0,5" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="35" Margin="0,0,0,10" MaxLength="64" PlaceholderText="100 或 5%"
+                             Text="{Binding GoalSeek.Desired, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="求解目标值" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="可变格" Margin="0,0,0,5" />
+                    <DockPanel Margin="0,0,0,12" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="用选中格" Command="{Binding GoalSeek.UseInput}" Height="35" Margin="5,0,0,0"
+                                      AccessibleName="将选中格设为可变格" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="14" PlaceholderText="B3"
+                               Text="{Binding GoalSeek.Input, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="求解可变格" />
+                    </DockPanel>
+                    <sdk:WorkButton Content="开始试算" Command="{Binding GoalSeek.Run}" Height="35" HorizontalAlignment="Left" />
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="8" Padding="12,11" Margin="0,12,0,0" Visibility="{Binding GoalSeek.ResultVisibility}">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" FontWeight="SemiBold" Text="{Binding GoalSeek.ResultTitle}" Margin="0,0,0,8" />
+                        <Grid>
+                          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="当前" Margin="0,0,0,4" />
+                          <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="试算" Margin="0,0,0,4" />
+                          <TextBlock Grid.Row="1" Style="{StaticResource Works.BodyText}" Text="可变值" Margin="0,0,0,5" />
+                          <TextBlock Grid.Row="1" Grid.Column="1" Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding GoalSeek.StartingInput}" Margin="0,0,3,5" />
+                          <TextBlock Grid.Row="1" Grid.Column="2" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding GoalSeek.CandidateInput}" />
+                          <TextBlock Grid.Row="2" Style="{StaticResource Works.BodyText}" Text="公式结果" />
+                          <TextBlock Grid.Row="2" Grid.Column="1" Style="{StaticResource Works.BodyText}" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding GoalSeek.StartingResult}" Margin="0,0,3,0" />
+                          <TextBlock Grid.Row="2" Grid.Column="2" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
+                                     Text="{Binding GoalSeek.CandidateResult}" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding GoalSeek.Error}" Margin="0,8,0,0" />
+                      </StackPanel>
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding GoalSeek.Status}" TextWrapping="Wrap" Margin="0,9,0,0" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="348" Visibility="{Binding Outline.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,13,16,13" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                    Command="{Binding Outline.Toggle}" AccessibleName="关闭工作表大纲" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表大纲" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Outline.Selection}" Margin="0,4,0,10" />
+                  <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Padding="3">
+                    <UniformGrid Columns="2">
+                      <sdk:WorkButton Content="按行分组" Height="29" HorizontalContentAlignment="Center"
+                                      IsCurrent="{Binding Outline.ByRow}" Command="{Binding Outline.RowsMode}" />
+                      <sdk:WorkButton Content="按列分组" Height="29" HorizontalContentAlignment="Center"
+                                      IsCurrent="{Binding Outline.ByColumn}" Command="{Binding Outline.ColumnsMode}" />
+                    </UniformGrid>
+                  </Border>
+                  <UniformGrid Columns="2" Margin="0,8,0,4">
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="分组选区" Height="32"
+                                    Command="{Binding Outline.Group}" Margin="0,0,3,0" />
+                    <sdk:WorkButton Content="展开全部" Height="32" Command="{Binding Outline.ExpandAll}" Margin="3,0,0,0" />
+                  </UniformGrid>
+                  <CheckBox Content="{Binding Outline.SummaryLabel}" IsChecked="{Binding Outline.SummaryAfter, Mode=TwoWay}"
+                            IsEnabled="{Binding Outline.CanChangeOutline}" Margin="1,7,0,8" />
+                </StackPanel>
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Outline.Status}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="1,0,0,5" />
+                    <UniformGrid Columns="2">
+                      <sdk:WorkButton Content="复制可见单元格" Height="32" Padding="5,0" Margin="0,0,3,0"
+                                      Command="{Binding Outline.CopyVisible}" />
+                      <sdk:WorkButton Content="分类汇总" Height="32" Padding="5,0" Margin="3,0,0,0"
+                                      Command="{Binding Outline.PrepareSubtotals}" />
+                    </UniformGrid>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8"
+                            Padding="10" Margin="0,8,0,0" Visibility="{Binding Outline.SubtotalsVisibility}">
+                      <StackPanel>
+                        <UniformGrid Columns="2">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="分组列" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="3" PlaceholderText="A"
+                                     Text="{Binding Outline.GroupColumn, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="分类汇总分组列" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="汇总列" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="64" PlaceholderText="B, C"
+                                     Text="{Binding Outline.TotalColumns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="分类汇总计算列" />
+                          </StackPanel>
+                        </UniformGrid>
+                        <ComboBox Height="32" Margin="0,8,0,0" SelectedIndex="{Binding Outline.Function, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="分类汇总函数">
+                          <ComboBoxItem Content="求和" /><ComboBoxItem Content="平均值" /><ComboBoxItem Content="数字计数" />
+                          <ComboBoxItem Content="非空计数" /><ComboBoxItem Content="最大值" /><ComboBoxItem Content="最小值" />
+                        </ComboBox>
+                        <CheckBox Content="首行为表头" IsChecked="{Binding Outline.HasHeader, Mode=TwoWay}" Margin="1,8,0,8" />
+                        <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="插入小计行" Height="33" Command="{Binding Outline.Subtotal}" />
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </Border>
+                <DockPanel Margin="0,1,0,9" LastChildFill="True">
+                  <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.GroupLabel}" Text="{Binding Outline.Summary}" Margin="1,4,0,4" />
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <sdk:WorkItemsControl ItemsSource="{Binding Outline.Groups}" ItemTemplate="{StaticResource Works.WorksheetOutlineGroup}"
+                                          automation:AutomationProperties.Name="工作表大纲分组" />
+                  </ScrollViewer>
+                </DockPanel>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="346" Visibility="{Binding Audit.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,14,16,12" LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="31"
+                                    Icon="&#xE711;" Command="{Binding Audit.Toggle}" AccessibleName="关闭公式审计" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="公式审计" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <UniformGrid Columns="2" Margin="0,9,0,10">
+                    <sdk:WorkButton Height="32" Margin="0,0,3,0" Content="追踪选区" Command="{Binding Audit.InspectSelection}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <sdk:WorkButton Height="32" Margin="3,0,0,0" Content="显示公式" Command="{Binding Audit.ToggleFormulaDisplay}"
+                                    IsCurrent="{Binding Audit.FormulasShown}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </UniformGrid>
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="8" Padding="11,9" Margin="0,0,0,11" Visibility="{Binding Audit.FormulaVisibility}">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Audit.Caption}"
+                                 TextTrimming="CharacterEllipsis" automation:AutomationProperties.Name="审计位置" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Audit.Formula}" FontFamily="Consolas, Segoe UI"
+                                 Margin="0,5,0,0" TextTrimming="CharacterEllipsis" ToolTip="{Binding Audit.Formula}" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Audit.Result}" FontWeight="SemiBold"
+                                 Foreground="{DynamicResource Works.Accent}" Margin="0,5,0,0" TextTrimming="CharacterEllipsis"
+                                 automation:AutomationProperties.Name="计算结果" />
+                    </StackPanel>
+                  </Border>
+                  <Border Background="{DynamicResource Works.Paper}" CornerRadius="7" Padding="3" Margin="0,0,0,8">
+                    <UniformGrid Columns="4">
+                      <sdk:WorkButton Height="29" Padding="0" Margin="1,0" Content="来源" IsCurrent="{Binding Audit.InputSelected}"
+                                      Command="{Binding Audit.Inputs}" AccessibleName="引用来源" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="29" Padding="0" Margin="1,0" Content="从属" IsCurrent="{Binding Audit.OutputSelected}"
+                                      Command="{Binding Audit.Outputs}" AccessibleName="从属公式" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="29" Padding="0" Margin="1,0" Content="求值" IsCurrent="{Binding Audit.EvaluationSelected}"
+                                      Command="{Binding Audit.Evaluation}" AccessibleName="求值步骤" HorizontalContentAlignment="Center" />
+                      <sdk:WorkButton Height="29" Padding="0" Margin="1,0" Content="监视" IsCurrent="{Binding Audit.WatchSelected}"
+                                      Command="{Binding Audit.Watches}" AccessibleName="监视窗口" HorizontalContentAlignment="Center" />
+                    </UniformGrid>
+                  </Border>
+                  <sdk:WorkButton Height="33" Icon="&#xE710;" Content="添加当前单元格" Command="{Binding Audit.AddWatch}"
+                                  Visibility="{Binding Audit.WatchActionVisibility}" Margin="0,0,0,6" />
+                </StackPanel>
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="1,9,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Audit.Status}" TextWrapping="Wrap"
+                             automation:AutomationProperties.Name="审计状态" />
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <Border Visibility="{Binding Audit.IssueVisibility}" Background="{DynamicResource Works.WarnTint}" CornerRadius="7"
+                            Padding="8,5" Margin="0,0,0,7">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="错误与循环" Foreground="{DynamicResource Works.Warn}"
+                                   Margin="2,2,0,2" />
+                        <sdk:WorkItemsControl ItemsSource="{Binding Audit.Issues}" ItemTemplate="{StaticResource Works.FormulaAuditLocation}"
+                                              automation:AutomationProperties.Name="错误与循环位置" />
+                      </StackPanel>
+                    </Border>
+                    <sdk:WorkItemsControl ItemsSource="{Binding Audit.Rows}" ItemTemplate="{StaticResource Works.FormulaAuditLocation}"
+                                          automation:AutomationProperties.Name="公式审计结果" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="322" Visibility="{Binding Drawings.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,14,16,12">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Drawings.Toggle}" AccessibleName="关闭工作表绘图" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表绘图" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Drawings.Status}" TextWrapping="Wrap"
+                             Margin="0,0,0,5" automation:AutomationProperties.Name="绘图状态" />
+                  <DockPanel Visibility="{Binding Drawings.EditingVisibility}">
+                    <sdk:WorkButton DockPanel.Dock="Left" Height="36" Content="删除" Margin="0,0,7,0"
+                                    Command="{Binding Drawings.Delete}" AccessibleName="删除绘图" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="应用绘图设置" Command="{Binding Drawings.Save}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <WrapPanel Margin="0,0,0,9">
+                      <sdk:WorkButton Height="32" Content="图片" Command="{Binding Drawings.AddPicture}" AccessibleName="插入工作表图片" />
+                      <sdk:WorkButton Height="32" Content="文本框" Command="{Binding Drawings.AddShape}" CommandParameter="TextBox" AccessibleName="插入工作表文本框" />
+                      <sdk:WorkButton Height="32" Content="矩形" Command="{Binding Drawings.AddShape}" CommandParameter="Rectangle" />
+                      <sdk:WorkButton Height="32" Content="椭圆" Command="{Binding Drawings.AddShape}" CommandParameter="Ellipse" />
+                      <sdk:WorkButton Height="32" Content="连接线" Command="{Binding Drawings.AddShape}" CommandParameter="Line" />
+                    </WrapPanel>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="35" Margin="0,0,0,10" PlaceholderText="选择绘图对象"
+                              ItemsSource="{Binding Drawings.Items}" DisplayMemberPath="Label" SelectedIndex="{Binding Drawings.Selected, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="选择绘图对象" />
+                    <StackPanel Visibility="{Binding Drawings.EditingVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="对象" Margin="0,0,0,5" />
+                      <TextBox Style="{StaticResource Works.Field}" Margin="0,0,0,6" Text="{Binding Drawings.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="绘图名称" />
+                      <TextBox Style="{StaticResource Works.Field}" MinHeight="68" MaxHeight="140" AcceptsReturn="True" TextWrapping="Wrap"
+                               Margin="0,0,0,7" Visibility="{Binding Drawings.TextVisibility}"
+                               Text="{Binding Drawings.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="绘图文字" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="链接" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Margin="0,0,0,8" PlaceholderText="https://"
+                               Text="{Binding Drawings.Link, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="绘图链接" />
+                      <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="位置与角度" Margin="0,0,0,6" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" Margin="0,0,0,6"
+                                    SelectedIndex="{Binding Drawings.AnchorMode, Mode=TwoWay}" automation:AutomationProperties.Name="绘图锚定方式">
+                            <ComboBoxItem Content="随单元格移动和缩放" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="随单元格移动" Style="{StaticResource Works.ValidationOption}" />
+                            <ComboBoxItem Content="固定在工作表上" Style="{StaticResource Works.ValidationOption}" />
+                          </ComboBox>
+                          <DockPanel Margin="0,0,0,6" Visibility="{Binding Drawings.CellAnchorVisibility}">
+                            <sdk:WorkButton DockPanel.Dock="Right" Height="32" Content="使用选区" Margin="6,0,0,0" Command="{Binding Drawings.UseSelection}" />
+                            <TextBox Style="{StaticResource Works.Field}" Text="{Binding Drawings.AnchorCell, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="绘图锚点单元格" />
+                          </DockPanel>
+                          <DockPanel Margin="0,0,0,7">
+                            <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="旋转（°）" VerticalAlignment="Center" Margin="0,0,10,0" />
+                            <TextBox Style="{StaticResource Works.Field}" Text="{Binding Drawings.Rotation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="绘图旋转角度" />
+                          </DockPanel>
+                          <WrapPanel Margin="0,0,0,6">
+                            <sdk:WorkButton Height="31" Content="置于顶层" Command="{Binding Drawings.MoveFront}" />
+                            <sdk:WorkButton Height="31" Content="置于底层" Command="{Binding Drawings.MoveBack}" />
+                          </WrapPanel>
+                          <CheckBox Content="随工作表打印" IsChecked="{Binding Drawings.Print, Mode=TwoWay}" Margin="0,2,0,7" />
+                        </StackPanel>
+                      </Border>
+                      <StackPanel Visibility="{Binding Drawings.PictureVisibility}" Margin="0,7,0,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图片裁剪" Margin="0,0,0,4" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左、上、右、下，单位为百分比" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Text="{Binding Drawings.Crop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="0; 0; 0; 0" automation:AutomationProperties.Name="图片裁剪百分比" />
+                        <sdk:WorkButton Height="32" Content="替换图片" Margin="0,7,0,0" Command="{Binding Drawings.ReplacePicture}" />
+                      </StackPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="330" Visibility="{Binding Charts.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,14,16,12">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Charts.Toggle}" AccessibleName="关闭工作表图表" />
+                  <sdk:WorkButton DockPanel.Dock="Right" Height="31" Padding="7,0" Margin="6,0,3,0"
+                                  Content="{Binding Charts.FormattingToggleLabel}" Command="{Binding Charts.ToggleFormatting}"
+                                  IsCurrent="{Binding Charts.FormattingOpen}" AccessibleName="切换图表格式与分析" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表图表" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="删除图表" Command="{Binding Charts.Delete}" Height="36"
+                                    Margin="0,0,7,0" Visibility="{Binding Charts.EditVisibility}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="{Binding Charts.Action}"
+                                    Command="{Binding Charts.Apply}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                              ItemsSource="{Binding Charts.Items}" SelectedIndex="{Binding Charts.ChartIndex, Mode=TwoWay}"
+                              Height="35" Margin="0,0,0,10" automation:AutomationProperties.Name="选择图表" />
+                    <Border Visibility="{Binding Charts.EditVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9,6" Margin="0,0,0,10">
+                      <DockPanel>
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Margin="6,0,0,0" Command="{Binding Charts.GoTo}"
+                                        AccessibleName="定位图表" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Summary}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center" />
+                      </DockPanel>
+                    </Border>
+                    <StackPanel IsEnabled="{Binding Charts.CanWrite}" Visibility="{Binding Charts.DataVisibility}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表标题" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,9"
+                               Text="{Binding Charts.Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="图表标题" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表类型" Margin="0,0,0,4" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                SelectedIndex="{Binding Charts.Kind, Mode=TwoWay}" Height="34" Margin="0,0,0,10"
+                                automation:AutomationProperties.Name="图表类型">
+                        <ComboBoxItem Content="柱形图" /><ComboBoxItem Content="条形图" /><ComboBoxItem Content="折线图" />
+                        <ComboBoxItem Content="面积图" /><ComboBoxItem Content="饼图" /><ComboBoxItem Content="环形图" />
+                        <ComboBoxItem Content="散点图" />
+                      </ComboBox>
+                      <StackPanel Visibility="{Binding Charts.NewVisibility}">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据区域" Margin="0,0,0,4" />
+                        <DockPanel Margin="0,0,0,9">
+                          <sdk:WorkButton DockPanel.Dock="Right" Height="33" Width="84" Margin="6,0,0,0" Content="使用选区"
+                                          Command="{Binding Charts.UseSelection}" AccessibleName="将选区用作图表数据" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="29" PlaceholderText="A1:B6"
+                                   Text="{Binding Charts.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表数据区域" />
+                        </DockPanel>
+                        <CheckBox Content="首行作为系列名称" IsChecked="{Binding Charts.Header, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <CheckBox Content="首列作为类别或横坐标" IsChecked="{Binding Charts.Categories, Mode=TwoWay}" />
+                      </StackPanel>
+                      <StackPanel Visibility="{Binding Charts.EditVisibility}">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表锚定方式" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Charts.AnchorKind, Mode=TwoWay}" Height="34" Margin="0,0,0,7"
+                                  automation:AutomationProperties.Name="图表锚定方式">
+                          <ComboBoxItem Content="绝对位置" /><ComboBoxItem Content="单单元格" /><ComboBoxItem Content="双单元格" />
+                        </ComboBox>
+                        <StackPanel Visibility="{Binding Charts.RelativeVisibility}" Margin="0,0,0,8">
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="13" PlaceholderText="起始单元格"
+                                   Text="{Binding Charts.Anchor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表锚点" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="13" Margin="0,6,0,0"
+                                   PlaceholderText="结束单元格" Visibility="{Binding Charts.TwoCellVisibility}"
+                                   Text="{Binding Charts.EndAnchor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表结束单元格" />
+                        </StackPanel>
+                        <Grid Visibility="{Binding Charts.AbsoluteVisibility}" Margin="0,0,0,8">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="15" Margin="0,0,4,0" PlaceholderText="横向（磅）"
+                                   Text="{Binding Charts.PositionX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表横向位置" />
+                          <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="33" MaxLength="15" Margin="4,0,0,0" PlaceholderText="纵向（磅）"
+                                   Text="{Binding Charts.PositionY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表纵向位置" />
+                        </Grid>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据系列" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  ItemsSource="{Binding Charts.SeriesNames}" SelectedIndex="{Binding Charts.SeriesIndex, Mode=TwoWay}"
+                                  Height="34" Margin="0,0,0,6" automation:AutomationProperties.Name="选择图表系列" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="系列名称"
+                                 Text="{Binding Charts.SeriesName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="系列名称" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,6" PlaceholderText="数值引用"
+                                 Text="{Binding Charts.Values, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="图表数值引用" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="8193" Margin="0,0,0,10" PlaceholderText="类别或横坐标引用"
+                                 Text="{Binding Charts.CategoryValues, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="图表类别引用" />
+                        <CheckBox Content="显示图例" IsChecked="{Binding Charts.Legend, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <CheckBox Content="包括隐藏行" IsChecked="{Binding Charts.Hidden, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <CheckBox Content="按日期间距排列类别" IsChecked="{Binding Charts.Dates, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <CheckBox Content="空单元格绘为零" IsChecked="{Binding Charts.Zeros, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <CheckBox Content="随工作表打印" IsChecked="{Binding Charts.Print, Mode=TwoWay}" />
+                      </StackPanel>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Charts.FormattingVisibility}" IsEnabled="{Binding Charts.CanWrite}">
+                      <StackPanel Visibility="{Binding Charts.AxesVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="坐标轴" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Charts.AxisIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,6"
+                                  automation:AutomationProperties.Name="选择图表坐标轴">
+                          <ComboBoxItem Content="数值轴" /><ComboBoxItem Content="类别或横坐标轴" />
+                        </ComboBox>
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6" PlaceholderText="轴标题"
+                                 Text="{Binding Charts.AxisTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="图表坐标轴标题" />
+                        <StackPanel Visibility="{Binding Charts.NumericAxisVisibility}">
+                          <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <TextBox Style="{StaticResource Works.Field}" Margin="0,0,4,0" PlaceholderText="最小值（自动）"
+                                     Text="{Binding Charts.AxisMinimum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表最小刻度" />
+                            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Margin="4,0,0,0" PlaceholderText="最大值（自动）"
+                                     Text="{Binding Charts.AxisMaximum, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表最大刻度" />
+                          </Grid>
+                          <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <TextBox Style="{StaticResource Works.Field}" Margin="0,0,4,0" PlaceholderText="主要单位"
+                                     Text="{Binding Charts.MajorUnit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表主要刻度单位" />
+                            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Margin="4,0,0,0" PlaceholderText="次要单位"
+                                     Text="{Binding Charts.MinorUnit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表次要刻度单位" />
+                          </Grid>
+                          <TextBox Style="{StaticResource Works.Field}" Margin="0,0,0,5" PlaceholderText="对数底数（留空为线性）"
+                                   Visibility="{Binding Charts.LogVisibility}" Text="{Binding Charts.LogBase, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表对数底数" />
+                        </StackPanel>
+                        <WrapPanel Margin="0,1,0,6">
+                          <CheckBox Content="主要网格线" IsChecked="{Binding Charts.MajorGrid, Mode=TwoWay}" Margin="0,0,14,5" />
+                          <CheckBox Content="次要网格线" IsChecked="{Binding Charts.MinorGrid, Mode=TwoWay}" Margin="0,0,0,5" Visibility="{Binding Charts.NumericAxisVisibility}" />
+                          <CheckBox Content="显示刻度标签" IsChecked="{Binding Charts.ShowTicks, Mode=TwoWay}" Margin="0,0,14,5" />
+                          <CheckBox Content="反转顺序" IsChecked="{Binding Charts.ReverseAxis, Mode=TwoWay}" Margin="0,0,0,5" />
+                        </WrapPanel>
+                        <CheckBox Content="轴标签使用源数字格式" IsChecked="{Binding Charts.LinkAxis, Mode=TwoWay}" Margin="0,0,0,5" />
+                        <TextBox Style="{StaticResource Works.Field}" Margin="0,0,0,7" MaxLength="255" PlaceholderText="例如 0.00 或 0.0%"
+                                 Visibility="{Binding Charts.AxisCodeVisibility}" Text="{Binding Charts.AxisFormat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="轴标签数字格式" />
+                      </StackPanel>
+                      <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,4,0,8">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据标签与图例" Margin="0,0,0,6" />
+                          <WrapPanel>
+                            <CheckBox Content="数值" IsChecked="{Binding Charts.LabelValues, Mode=TwoWay}" Margin="0,0,14,5" />
+                            <CheckBox Content="类别" IsChecked="{Binding Charts.LabelCategories, Mode=TwoWay}" Margin="0,0,14,5" />
+                            <CheckBox Content="比例" IsChecked="{Binding Charts.LabelPercent, Mode=TwoWay}"
+                                      Visibility="{Binding Charts.PercentLabelVisibility}" Margin="0,0,0,5" />
+                          </WrapPanel>
+                          <CheckBox Content="数据标签使用源数字格式" IsChecked="{Binding Charts.LinkLabels, Mode=TwoWay}" Margin="0,0,0,5" />
+                          <TextBox Style="{StaticResource Works.Field}" Margin="0,0,0,7" MaxLength="255" PlaceholderText="例如 #,##0.00"
+                                   Visibility="{Binding Charts.LabelCodeVisibility}" Text="{Binding Charts.LabelFormat, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="数据标签数字格式" />
+                          <DockPanel>
+                            <CheckBox DockPanel.Dock="Left" Content="显示图例" IsChecked="{Binding Charts.Legend, Mode=TwoWay}" VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                      SelectedIndex="{Binding Charts.LegendPosition, Mode=TwoWay}" Height="33" automation:AutomationProperties.Name="图表图例位置">
+                              <ComboBoxItem Content="底部" /><ComboBoxItem Content="顶部" /><ComboBoxItem Content="左侧" /><ComboBoxItem Content="右侧" />
+                            </ComboBox>
+                          </DockPanel>
+                        </StackPanel>
+                      </Border>
+                      <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,4,0,8"
+                              Visibility="{Binding Charts.SeriesAnalysisVisibility}">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="系列样式与分析" Margin="0,0,0,6" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    ItemsSource="{Binding Charts.SeriesNames}" SelectedIndex="{Binding Charts.SeriesIndex, Mode=TwoWay}"
+                                    Height="33" Margin="0,0,0,6" automation:AutomationProperties.Name="选择分析系列" />
+                          <TextBox Style="{StaticResource Works.Field}" MaxLength="7" Margin="0,0,0,6" PlaceholderText="系列颜色 · #246C51"
+                                   Text="{Binding Charts.SeriesColor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图表系列颜色" />
+                          <CheckBox Content="线性趋势线" IsChecked="{Binding Charts.Trend, Mode=TwoWay}" Margin="0,0,0,6"
+                                    Visibility="{Binding Charts.TrendVisibility}" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    SelectedIndex="{Binding Charts.ErrorKind, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
+                                    automation:AutomationProperties.Name="图表误差线类型">
+                            <ComboBoxItem Content="无误差线" /><ComboBoxItem Content="固定误差" />
+                            <ComboBoxItem Content="百分比误差" /><ComboBoxItem Content="标准差倍数" />
+                          </ComboBox>
+                          <StackPanel Visibility="{Binding Charts.ErrorSettingsVisibility}">
+                            <TextBox Style="{StaticResource Works.Field}" Margin="0,0,0,5" PlaceholderText="误差量"
+                                     Text="{Binding Charts.ErrorAmount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表误差量" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                      SelectedIndex="{Binding Charts.ErrorDirection, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
+                                      automation:AutomationProperties.Name="图表误差方向">
+                              <ComboBoxItem Content="双向" /><ComboBoxItem Content="正向" /><ComboBoxItem Content="负向" />
+                            </ComboBox>
+                            <CheckBox Content="显示端帽" IsChecked="{Binding Charts.ErrorCaps, Mode=TwoWay}" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="可访问描述" Margin="0,4,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" MinHeight="62" MaxLength="2048" AcceptsReturn="True" TextWrapping="Wrap"
+                               Text="{Binding Charts.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               PlaceholderText="写下图表表达的内容" automation:AutomationProperties.Name="图表可访问描述" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="344" Visibility="{Binding Cleanup.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16,14,16,12">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Cleanup.Toggle}" AccessibleName="关闭数据整理" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据整理" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Cleanup.Status}" TextWrapping="Wrap" Margin="0,0,0,7" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用整理" Command="{Binding Cleanup.Apply}"
+                                    Height="36" Width="122" Margin="7,0,0,0" Visibility="{Binding Cleanup.ApplyVisibility}" />
+                    <sdk:WorkButton Content="预览结果" Command="{Binding Cleanup.Preview}" Height="36"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                              SelectedIndex="{Binding Cleanup.Mode, Mode=TwoWay}" Height="35" Margin="0,0,0,11"
+                              automation:AutomationProperties.Name="数据整理方式">
+                      <ComboBoxItem Content="工作表文本分列" /><ComboBoxItem Content="导入分隔文本" />
+                      <ComboBoxItem Content="删除重复项" /><ComboBoxItem Content="查找重复项" />
+                    </ComboBox>
+                    <StackPanel Visibility="{Binding Cleanup.RangeVisibility}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="源区域" Margin="0,0,0,5" />
+                      <DockPanel Margin="0,0,0,9">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Height="33" Width="85" Margin="6,0,0,0"
+                                        Command="{Binding Cleanup.UseSelection}" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="29"
+                                 automation:AutomationProperties.Name="源区域"
+                                 Text="{Binding Cleanup.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      </DockPanel>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Cleanup.FileVisibility}">
+                      <DockPanel Margin="0,0,0,9">
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="选择文件" Height="33" Width="85" Margin="6,0,0,0"
+                                        Command="{Binding Cleanup.Browse}" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Cleanup.FileName}" VerticalAlignment="Center"
+                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding Cleanup.FileName}" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="文件编码" Margin="0,0,0,5" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                SelectedIndex="{Binding Cleanup.Encoding, Mode=TwoWay}" Height="34" Margin="0,0,0,9"
+                                automation:AutomationProperties.Name="文件编码">
+                        <ComboBoxItem Content="UTF-8" /><ComboBoxItem Content="UTF-16 LE" /><ComboBoxItem Content="UTF-16 BE" />
+                        <ComboBoxItem Content="GB18030" /><ComboBoxItem Content="Windows-1252" />
+                      </ComboBox>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Cleanup.SplitVisibility}">
+                      <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,7,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="目标起点" Margin="0,0,0,5" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="13" PlaceholderText="B1"
+                                   automation:AutomationProperties.Name="目标起点"
+                                   Text="{Binding Cleanup.Destination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="分隔符" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    SelectedIndex="{Binding Cleanup.Delimiter, Mode=TwoWay}" Height="34"
+                                    automation:AutomationProperties.Name="分隔符">
+                            <ComboBoxItem Content="逗号 (,)" /><ComboBoxItem Content="制表符" /><ComboBoxItem Content="分号 (;)" />
+                            <ComboBoxItem Content="竖线 (|)" /><ComboBoxItem Content="自定义" />
+                          </ComboBox>
+                        </StackPanel>
+                      </Grid>
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="1" Margin="0,0,0,8" PlaceholderText="输入一个分隔字符"
+                               Visibility="{Binding Cleanup.CustomVisibility}" automation:AutomationProperties.Name="自定义分隔符"
+                               Text="{Binding Cleanup.Separator, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <CheckBox Content="推断数值、日期和布尔值" IsChecked="{Binding Cleanup.Infer, Mode=TwoWay}" Margin="0,0,0,5" />
+                      <CheckBox Content="允许覆盖目标已有值" IsChecked="{Binding Cleanup.Overwrite, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Cleanup.DuplicateVisibility}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="比较列" Margin="0,0,0,5" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" PlaceholderText="全部列，或输入 A,C" MaxLength="160"
+                               automation:AutomationProperties.Name="重复比较列"
+                               Text="{Binding Cleanup.Keys, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
+                      <CheckBox Content="首行为标题" IsChecked="{Binding Cleanup.Header, Mode=TwoWay}" Margin="0,9,0,5" />
+                      <CheckBox Content="区分大小写" IsChecked="{Binding Cleanup.MatchCase, Mode=TwoWay}" />
+                    </StackPanel>
+                    <Border Visibility="{Binding Cleanup.PreviewVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10,8" Margin="0,12,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Cleanup.Summary}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                        <TextBlock Visibility="{Binding Cleanup.DuplicateRowsVisibility}" Style="{StaticResource Works.SecondaryText}"
+                                   Text="{Binding Cleanup.DuplicateRows}" TextWrapping="Wrap" Margin="0,4,0,0" />
+                        <StackPanel Visibility="{Binding Cleanup.SampleVisibility}" Margin="0,8,0,0">
+                          <Grid>
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="58" /><ColumnDefinition Width="*" /><ColumnDefinition Width="18" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="单元格" />
+                            <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="原值" />
+                            <TextBlock Grid.Column="3" Style="{StaticResource Works.SecondaryText}" Text="整理后" />
+                          </Grid>
+                          <ItemsControl ItemsSource="{Binding Cleanup.Sample}" ItemTemplate="{StaticResource Works.CleanupSample}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="348" Visibility="{Binding Pivots.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="15,13,15,12" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Pivots.Toggle}" AccessibleName="关闭数据透视表" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据透视表" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="6" Margin="0,0,0,7" Padding="6,5" Visibility="{Binding Pivots.PreviewVisibility}">
+                    <ListBox ItemsSource="{Binding Pivots.PreviewRows}" MaxHeight="118" BorderThickness="0"
+                             automation:AutomationProperties.Name="透视表预览结果" />
+                  </Border>
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="6" Padding="5" Margin="0,0,0,7" Visibility="{Binding Pivots.DetailVisibility}">
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Bottom" Content="定位源行" Command="{Binding Pivots.Locate}" Height="31"
+                                      HorizontalAlignment="Left" Margin="0,4,0,0" />
+                      <ListBox ItemsSource="{Binding Pivots.DetailRows}" SelectedIndex="{Binding Pivots.DetailIndex, Mode=TwoWay}"
+                               ItemContainerStyle="{StaticResource Works.DefinedNameItem}" MaxHeight="103" BorderThickness="0"
+                               automation:AutomationProperties.Name="透视表明细记录" />
+                    </DockPanel>
+                  </Border>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pivots.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Left" Height="34" Margin="0,0,6,0" Content="预览布局" Command="{Binding Pivots.Preview}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Content="应用透视表" Command="{Binding Pivots.Apply}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" Margin="0,0,0,5" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.SourceSheets}"
+                              SelectedIndex="{Binding Pivots.SourceIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
+                              automation:AutomationProperties.Name="透视表源工作表" />
+                    <DockPanel Margin="0,0,0,9" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="33" Margin="5,0,0,0" Content="读取字段" Command="{Binding Pivots.Load}" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" Text="{Binding Pivots.SourceRange, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               PlaceholderText="A1:D20" automation:AutomationProperties.Name="透视表源区域" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="字段布局" Margin="0,0,0,5" />
+                    <Grid Margin="0,0,0,5">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.Fields}"
+                                SelectedIndex="{Binding Pivots.FieldIndex, Mode=TwoWay}" Height="33" Margin="0,0,5,0"
+                                automation:AutomationProperties.Name="透视表源字段" />
+                      <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Pivots.AreaIndex, Mode=TwoWay}"
+                                Height="33" automation:AutomationProperties.Name="透视表字段区域">
+                        <ComboBoxItem Content="行" /><ComboBoxItem Content="列" /><ComboBoxItem Content="值" /><ComboBoxItem Content="筛选" />
+                      </ComboBox>
+                    </Grid>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.AggregateVisibility}"
+                              SelectedIndex="{Binding Pivots.AggregateIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
+                              automation:AutomationProperties.Name="透视表汇总方式">
+                      <ComboBoxItem Content="求和" /><ComboBoxItem Content="计数" /><ComboBoxItem Content="平均值" />
+                    </ComboBox>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.FilterVisibility}"
+                              ItemsSource="{Binding Pivots.Members}" SelectedIndex="{Binding Pivots.ItemIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
+                              automation:AutomationProperties.Name="透视表筛选成员" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
+                      <sdk:WorkButton Content="放入区域" Command="{Binding Pivots.Assign}" Height="31" />
+                      <sdk:WorkButton Content="上移" Command="{Binding Pivots.MoveUp}" Height="31" Margin="4,0,0,0" />
+                      <sdk:WorkButton Content="下移" Command="{Binding Pivots.MoveDown}" Height="31" />
+                      <sdk:WorkButton Content="移除" Command="{Binding Pivots.Remove}" Height="31" />
+                    </StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="6" Padding="2" Margin="0,0,0,8">
+                      <ListBox ItemsSource="{Binding Pivots.Layout}" SelectedIndex="{Binding Pivots.LayoutIndex, Mode=TwoWay}"
+                               ItemContainerStyle="{StaticResource Works.DefinedNameItem}" MinHeight="53" MaxHeight="123" BorderThickness="0"
+                               automation:AutomationProperties.Name="透视表字段布局" />
+                    </Border>
+                    <Grid Margin="0,0,0,6">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,5,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="名称" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255"
+                                 Text="{Binding Pivots.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="透视表名称" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="输出起点" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="12"
+                                 Text="{Binding Pivots.Destination, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="透视表输出起点" />
+                      </StackPanel>
+                    </Grid>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,7">
+                      <CheckBox Content="行总计" IsChecked="{Binding Pivots.RowTotals, Mode=TwoWay}" Margin="0,0,12,0" />
+                      <CheckBox Content="列总计" IsChecked="{Binding Pivots.ColumnTotals, Mode=TwoWay}" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Pivots.ExistingVisibility}" Orientation="Horizontal">
+                      <sdk:WorkButton Content="刷新数据" Command="{Binding Pivots.Refresh}" Height="32" />
+                      <sdk:WorkButton Content="查看明细" Command="{Binding Pivots.Drill}" Height="32" Margin="5,0,0,0" />
+                      <sdk:WorkButton Content="删除透视表" Command="{Binding Pivots.Delete}" Height="32" Margin="5,0,0,0" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="326" Visibility="{Binding Tables.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="15,14,15,12">
+                <StackPanel DockPanel.Dock="Top">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                    Command="{Binding Tables.Toggle}" AccessibleName="关闭结构化表格设置" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Tables.Heading}" FontSize="17" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                          CornerRadius="6" Padding="9,7" Margin="0,8,0,9">
+                    <DockPanel>
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="表格区域" Margin="0,0,9,0" VerticalAlignment="Center" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Tables.Range}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                    </DockPanel>
+                  </Border>
+                </StackPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Tables.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="转换为区域" Command="{Binding Tables.Convert}" Height="35" Margin="6,0,0,0"
+                                    Visibility="{Binding Tables.TableVisibility}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding Tables.ApplyLabel}" Command="{Binding Tables.Apply}" Height="35"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel IsEnabled="{Binding Tables.CanEdit}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="表格名称" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="255" Margin="0,0,0,9"
+                             Text="{Binding Tables.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="表格名称" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="表格样式" Margin="0,0,0,4" />
+                    <ComboBox Height="35" Margin="0,0,0,8" SelectedIndex="{Binding Tables.StyleIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="表格样式">
+                      <ComboBoxItem Content="海蓝" />
+                      <ComboBoxItem Content="森绿" />
+                      <ComboBoxItem Content="陶土" />
+                      <ComboBoxItem Content="墨蓝" />
+                    </ComboBox>
+                    <CheckBox Content="交替行底色" IsChecked="{Binding Tables.BandedRows, Mode=TwoWay}" Margin="0,1,0,5" />
+                    <CheckBox Content="显示汇总行" IsChecked="{Binding Tables.ShowTotals, Mode=TwoWay}" Margin="0,1,0,8" />
+                    <StackPanel Visibility="{Binding Tables.TableVisibility}">
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,2,0,10" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Tables.ColumnLabel}" FontWeight="SemiBold" Margin="0,0,0,8" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="列标题" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="255" Margin="0,0,0,9"
+                               Text="{Binding Tables.ColumnTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="表格列标题" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="计算列公式" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="8193" Margin="0,0,0,9" PlaceholderText="输入以等号开头的公式"
+                               Text="{Binding Tables.CalculatedFormula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="表格计算列公式" />
+                      <StackPanel Visibility="{Binding Tables.TotalsVisibility}">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="该列汇总方式" Margin="0,0,0,4" />
+                        <ComboBox Height="35" SelectedIndex="{Binding Tables.TotalsIndex, Mode=TwoWay}" automation:AutomationProperties.Name="列汇总方式">
+                          <ComboBoxItem Content="无" />
+                          <ComboBoxItem Content="求和" />
+                          <ComboBoxItem Content="平均值" />
+                          <ComboBoxItem Content="计数" />
+                          <ComboBoxItem Content="最小值" />
+                          <ComboBoxItem Content="最大值" />
+                        </ComboBox>
+                      </StackPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="302" Visibility="{Binding Notes.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="15,14,14,13" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,13" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="32" Height="32"
+                                  Command="{Binding Notes.Toggle}" AccessibleName="关闭单元格备注" ToolTip="关闭" />
+                  <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="单元格备注" VerticalAlignment="Center" />
+                    <Border Background="{DynamicResource Works.NoteWash}" CornerRadius="5" Padding="7,3" Margin="9,0,1,0">
+                      <TextBlock Text="{Binding Notes.Address}" Foreground="{DynamicResource Works.NoteAccent}"
+                                 FontSize="12" FontWeight="SemiBold" automation:AutomationProperties.Name="备注所属单元格" />
+                    </Border>
+                  </StackPanel>
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,11,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Notes.Status}" TextWrapping="Wrap" Margin="0,0,0,7" />
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="33" Padding="7,0" Content="删除" Command="{Binding Notes.Remove}" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="33" Padding="6,0" Margin="3,0" Content="放弃草稿" Command="{Binding Notes.Revert}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="33" Content="保存备注"
+                                    Command="{Binding Notes.Save}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="作者" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="255" Margin="0,0,0,10"
+                             Text="{Binding Notes.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Notes.IsReadOnly}"
+                             automation:AutomationProperties.Name="备注作者" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="正文" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="100" MaxLength="32767" AcceptsReturn="True"
+                             TextWrapping="Wrap" VerticalContentAlignment="Top" Padding="8,7" Margin="0,0,0,8"
+                             Text="{Binding Notes.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Notes.IsReadOnly}"
+                             automation:AutomationProperties.Name="备注正文" />
+                    <CheckBox Content="在兼容应用中保持显示" IsChecked="{Binding Notes.Pinned, Mode=TwoWay}"
+                              IsEnabled="{Binding Notes.CanWrite}" Margin="1,0,0,3" />
+                    <StackPanel Margin="0,12,0,0" Visibility="{Binding Notes.LocationsVisibility}">
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,9" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Notes.LocationsCaption}" Margin="0,0,0,6" />
+                      <ItemsControl ItemsSource="{Binding Notes.Locations}" ItemTemplate="{StaticResource Works.WorksheetNoteLocation}" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Grid ClipToBounds="True">
+              <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" />
+              <Canvas x:Name="PART_ChartOverlay" IsHitTestVisible="False" />
+              <works:WorksheetNoteMarkers x:Name="PART_NoteMarkers" Fill="{DynamicResource Works.NoteAccent}" IsHitTestVisible="False" />
+            </Grid>
+          </DockPanel>
+          <Border Grid.Row="4" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
+            <DockPanel LastChildFill="True" Margin="8,0,7,0">
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Command="{Binding AddSheetCommand}" Width="32" Height="30"
+                                Margin="0,2,5,0" Icon="&#xE710;" automation:AutomationProperties.Name="新建工作表" ToolTip="新建工作表" />
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <ItemsControl ItemsSource="{Binding Sheets}" ItemTemplate="{StaticResource Works.SheetTab}">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                </ItemsControl>
+              </ScrollViewer>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+</ResourceDictionary>

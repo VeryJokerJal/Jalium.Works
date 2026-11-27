@@ -1,0 +1,230 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+  <DataTemplate x:Key="Mail.RecipientRow">
+    <sdk:WorkButton Command="{Binding Choose}" AccessibleName="{Binding AccessibleName}" HorizontalContentAlignment="Stretch"
+                    Height="40" Margin="0,0,0,2" Padding="7,2">
+      <StackPanel VerticalAlignment="Center">
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Address}" TextTrimming="CharacterEllipsis" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Mail.FolderRow">
+    <sdk:WorkButton Command="{Binding Open}" IsCurrent="{Binding IsCurrent}" Height="39" Margin="0,0,0,3"
+                    HorizontalContentAlignment="Stretch" Padding="8,0" automation:AutomationProperties.Name="{Binding Label}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <TextBlock Style="{StaticResource Works.BodyText}" FontFamily="Segoe Fluent Icons" Text="{Binding Icon}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="1" Style="{StaticResource Works.BodyText}" Text="{Binding Label}" VerticalAlignment="Center" />
+        <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding Count}" VerticalAlignment="Center" />
+      </Grid>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Mail.MessageRow">
+    <sdk:WorkButton Command="{Binding Open}" IsCurrent="{Binding IsCurrent}" Height="78" Margin="0,0,0,4" Padding="9,7"
+                    HorizontalContentAlignment="Stretch" automation:AutomationProperties.Name="{Binding Subject}">
+      <Grid>
+        <Grid.ColumnDefinitions><ColumnDefinition Width="13" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+        <Ellipse Width="6" Height="6" HorizontalAlignment="Left" VerticalAlignment="Center" Fill="{DynamicResource Works.Accent}" Visibility="{Binding UnreadVisibility}" />
+        <TextBlock Grid.Column="1" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Text="{Binding Sender}" />
+        <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding Date}" Margin="7,0,0,0" />
+        <TextBlock Grid.Column="1" Grid.Row="1" Grid.ColumnSpan="2" Style="{StaticResource Works.BodyText}" Text="{Binding Subject}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+        <TextBlock Grid.Column="1" Grid.Row="2" Grid.ColumnSpan="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding Snippet}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+      </Grid>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Mail.AttachmentRow">
+    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            CornerRadius="7" Padding="11,8" Margin="0,0,0,5">
+      <DockPanel LastChildFill="True">
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29" Content="保存" Command="{Binding Save}"
+                        automation:AutomationProperties.Name="{Binding Name}" />
+        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" FontFamily="Segoe Fluent Icons" FontSize="15"
+                   Text="&#xE723;" VerticalAlignment="Center" Margin="0,0,10,0" />
+        <StackPanel Margin="0,0,8,0">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style x:Key="Mail.ComposeField" TargetType="TextBox" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="MinHeight" Value="35" />
+    <Setter Property="MaxLength" Value="4096" />
+    <Setter Property="Margin" Value="0,0,0,6" />
+  </Style>
+
+  <Style TargetType="{x:Type mail:MailWorkspace}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:MailWorkspace}">
+        <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border Grid.Row="0" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="17,10"
+                  Background="{DynamicResource Works.Surface}">
+            <DockPanel LastChildFill="False">
+              <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="邮件" VerticalAlignment="Center" Margin="1,0,19,0" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="新建邮件" Icon="&#xE710;" Height="35"
+                              Command="{Binding NewDraftCommand}" Margin="0,0,7,0" automation:AutomationProperties.Name="新建邮件" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
+                              Command="{Binding ImportCommand}" automation:AutomationProperties.Name="导入 EML 邮件" />
+            </DockPanel>
+          </Border>
+
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="155" /><ColumnDefinition Width="290" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Grid.Column="0" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Padding="10,17,10,10">
+              <DockPanel LastChildFill="True">
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.GroupLabel}" Text="本地邮箱" Margin="9,0,0,10" />
+                <sdk:WorkItemsControl ItemsSource="{Binding Folders}" ItemTemplate="{StaticResource Mail.FolderRow}"
+                                      automation:AutomationProperties.Name="邮件文件夹" />
+              </DockPanel>
+            </Border>
+
+            <Border Grid.Column="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="13,15,13,10">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="21" Text="{Binding Heading}" Margin="1,0,0,9" />
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="34" /><ColumnDefinition Width="33" /></Grid.ColumnDefinitions>
+                    <TextBox x:Name="PART_MailSearch" Grid.Column="0" Style="{StaticResource Works.Field}" Height="34" MaxLength="256"
+                             PlaceholderText="搜索当前文件夹" Text="{Binding Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="搜索邮件" />
+                    <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding SearchCommand}"
+                                    Margin="3,0,0,0" automation:AutomationProperties.Name="执行邮件搜索" />
+                    <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding ClearSearchCommand}"
+                                    automation:AutomationProperties.Name="清除邮件搜索" />
+                  </Grid>
+                </StackPanel>
+                <Grid>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <sdk:WorkItemsControl Margin="7,0,7,8" ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Mail.MessageRow}"
+                                          automation:AutomationProperties.Name="邮件列表" />
+                  </ScrollViewer>
+                  <StackPanel Visibility="{Binding EmptyVisibility}" Margin="20,24,16,0">
+                    <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding EmptyTitle}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding EmptyDescription}" Margin="0,5,0,0" />
+                  </StackPanel>
+                </Grid>
+              </DockPanel>
+            </Border>
+
+            <Grid Grid.Column="2" Background="{DynamicResource Works.Paper}">
+              <StackPanel Visibility="{Binding WelcomeVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="22">
+                <Border Width="58" Height="58" CornerRadius="16" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center">
+                  <TextBlock FontFamily="Segoe Fluent Icons" FontSize="25" Text="&#xE715;" Foreground="{DynamicResource Works.Accent}"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="选择一封邮件" HorizontalAlignment="Center" Margin="0,14,0,0" />
+              </StackPanel>
+
+              <DockPanel Visibility="{Binding ReaderVisibility}" LastChildFill="True">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="15,8">
+                  <WrapPanel>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="导出原始 EML" Command="{Binding ExportCommand}" Margin="0,0,5,0" />
+                    <sdk:WorkButton Height="31" Content="{Binding ReadLabel}" Command="{Binding ReadCommand}" Margin="0,0,4,0" />
+                    <sdk:WorkButton Height="31" Content="{Binding FlagLabel}" IsCurrent="{Binding IsFlagged}" Command="{Binding FlagCommand}" Icon="&#xE7C1;" Margin="0,0,4,0" />
+                    <sdk:WorkButton Height="31" Content="归档" Command="{Binding ArchiveCommand}" automation:AutomationProperties.Name="归档当前邮件" />
+                    <sdk:WorkButton Height="31" Content="垃圾邮件" Command="{Binding JunkCommand}" />
+                    <sdk:WorkButton Height="31" Content="回收站" Command="{Binding TrashCommand}" />
+                    <sdk:WorkButton Height="31" Content="保存发件人" Icon="&#xE779;" Command="{Binding RememberSenderCommand}" />
+                    <sdk:WorkButton Height="31" Content="移到收件箱" Command="{Binding InboxCommand}" Visibility="{Binding RestoreVisibility}" />
+                  </WrapPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="23,20,23,21">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="25" Text="{Binding Subject}" TextWrapping="Wrap"
+                               automation:AutomationProperties.Name="邮件主题" Margin="0,0,0,16" />
+                    <Grid Margin="0,0,0,14">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="50" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Left" VerticalAlignment="Top">
+                        <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Accent}" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" Text="{Binding Avatar}" />
+                      </Border>
+                      <StackPanel Grid.Column="1">
+                        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextWrapping="Wrap" Text="{Binding Sender}" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Date}" Margin="0,3,0,0" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding Recipients, StringFormat='收件人 {0}'}" Margin="0,3,0,0" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Text="{Binding CcLine, StringFormat='抄送 {0}'}" Visibility="{Binding CcVisibility}" Margin="0,3,0,0" />
+                      </StackPanel>
+                    </Grid>
+                    <Border Visibility="{Binding NoteVisibility}" Background="{DynamicResource Works.Selection}" CornerRadius="6" Padding="10,7" Margin="0,0,0,12">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding BodyNote}" TextWrapping="Wrap" />
+                    </Border>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}" CornerRadius="8" Padding="16,14">
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" Text="{Binding Body}" TextWrapping="Wrap" LineHeight="23"
+                                 automation:AutomationProperties.Name="邮件正文" />
+                    </Border>
+                    <StackPanel Visibility="{Binding AttachmentVisibility}" Margin="0,13,0,0">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="附件" Margin="1,0,0,6" />
+                      <sdk:WorkItemsControl ItemsSource="{Binding Attachments}" ItemTemplate="{StaticResource Mail.AttachmentRow}" />
+                    </StackPanel>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+
+              <DockPanel Visibility="{Binding DraftVisibility}" LastChildFill="True">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="15,8">
+                  <WrapPanel>
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存草稿" Height="32" Command="{Binding SaveDraftCommand}"
+                                    Margin="0,0,5,0" automation:AutomationProperties.Name="保存本地草稿" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出草稿 EML" Height="32" Command="{Binding ExportDraftCommand}" Margin="0,0,5,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="选取联系人" Icon="&#xE779;" Height="32" Command="{Binding ToggleRecipientsCommand}" Margin="0,0,5,0" />
+                    <sdk:WorkButton Height="32" Content="关闭草稿" Command="{Binding CloseDraftCommand}" />
+                  </WrapPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="23,20,23,20">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="22" Text="本地草稿" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DraftStatus}" Margin="0,5,0,12" />
+                    <TextBox Style="{StaticResource Mail.ComposeField}" PlaceholderText="发件人" Text="{Binding DraftFrom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="草稿发件人" />
+                    <Border Visibility="{Binding RecipientVisibility}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,2,0,7">
+                      <StackPanel>
+                        <WrapPanel Margin="0,0,0,7">
+                          <sdk:WorkButton Content="收件人" Command="{Binding RecipientToCommand}" IsCurrent="{Binding RecipientToCurrent}" Height="29" Margin="0,0,5,0" />
+                          <sdk:WorkButton Content="抄送" Command="{Binding RecipientCcCommand}" IsCurrent="{Binding RecipientCcCurrent}" Height="29" Margin="0,0,5,0" />
+                          <sdk:WorkButton Content="密送" Command="{Binding RecipientBccCommand}" IsCurrent="{Binding RecipientBccCurrent}" Height="29" />
+                        </WrapPanel>
+                        <TextBox Style="{StaticResource Mail.ComposeField}" PlaceholderText="按姓名、邮箱或组织筛选" MaxLength="256"
+                                 Text="{Binding ContactQuery, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="查找草稿联系人" />
+                        <ScrollViewer MaxHeight="138" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                          <sdk:WorkItemsControl ItemsSource="{Binding RecipientRows}" ItemTemplate="{StaticResource Mail.RecipientRow}" />
+                        </ScrollViewer>
+                        <TextBlock Visibility="{Binding RecipientEmpty}" Style="{StaticResource Works.SecondaryText}" Text="没有带邮箱的联系人" Margin="3,4,0,3" />
+                      </StackPanel>
+                    </Border>
+                    <TextBox Style="{StaticResource Mail.ComposeField}" PlaceholderText="收件人" Text="{Binding DraftTo, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="草稿收件人" />
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <TextBox Grid.Column="0" Margin="0,0,4,6" Style="{StaticResource Mail.ComposeField}" PlaceholderText="抄送" Text="{Binding DraftCc, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="草稿抄送" />
+                      <TextBox Grid.Column="1" Margin="4,0,0,6" Style="{StaticResource Mail.ComposeField}" PlaceholderText="密送" Text="{Binding DraftBcc, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="草稿密送" />
+                    </Grid>
+                    <TextBox Style="{StaticResource Mail.ComposeField}" PlaceholderText="主题" Text="{Binding DraftSubject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="草稿主题" />
+                    <TextBox Style="{StaticResource Works.Field}" MinHeight="240" MaxLength="300000" Padding="12,10" FontSize="14" AcceptsReturn="True"
+                             TextWrapping="Wrap" VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" PlaceholderText="撰写正文"
+                             Text="{Binding DraftBody, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="草稿正文" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Grid>
+          </Grid>
+
+          <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Background="{DynamicResource Works.Surface}" Padding="14,5">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextTrimming="CharacterEllipsis" Height="16" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

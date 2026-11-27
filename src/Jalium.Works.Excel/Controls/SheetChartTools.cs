@@ -1,0 +1,441 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using Jalium.UI;
+using Jalium.UI.Automation;
+using Jalium.UI.Controls;
+using Jalium.UI.Media;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Excel;
+
+public partial class ExcelEditor
+{
+    private readonly Dictionary<Guid, (WorksheetChartView View, WorkbookCalculation Calculation)> _chartViews = [];
+    private Canvas? _chartOverlay;
+
+    private void ChartViewportChanged(object? sender, EventArgs e) => RefreshChartOverlay();
+
+    private void RefreshChartOverlay()
+    {
+        if (_chartOverlay is not { } overlay || _grid is not { } grid) return;
+        var viewport = grid.ContentViewport;
+        overlay.Clip = new RectangleGeometry(viewport.IsEmpty ? new Rect(0, 0, 0, 0) : viewport);
+        var visible = new HashSet<Guid>();
+        if (ActiveSheet is { } sheet && _calculation is { } calculation && grid.SheetLayout is { } layout && !viewport.IsEmpty)
+        {
+            foreach (var chart in sheet.Charts)
+            {
+                var bounds = grid.ProjectSheetBounds(layout.ChartBounds(chart.Anchor));
+                if (bounds.IsEmpty || bounds.Left >= viewport.Right || bounds.Right <= viewport.Left ||
+                    bounds.Top >= viewport.Bottom || bounds.Bottom <= viewport.Top) continue;
+                visible.Add(chart.Id);
+                if (!_chartViews.TryGetValue(chart.Id, out var entry))
+                {
+                    entry = (new WorksheetChartView(), calculation);
+                    overlay.Children.Add(entry.View);
+                }
+                if (entry.Calculation != calculation || entry.View.Projection?.Chart != chart)
+                {
+                    entry.View.Projection = calculation.CalculateChart(sheet.Id, chart);
+                    entry = (entry.View, calculation);
+                }
+                _chartViews[chart.Id] = entry;
+                AutomationProperties.SetName(entry.View, chart.Title.Length == 0 ? "工作表图表" : chart.Title);
+                AutomationProperties.SetHelpText(entry.View, chart.Formatting?.Description ?? "");
+                Canvas.SetLeft(entry.View, bounds.Left);
+                Canvas.SetTop(entry.View, bounds.Top);
+                entry.View.Width = bounds.Width;
+                entry.View.Height = bounds.Height;
+                entry.View.LayoutScale = grid.Zoom;
+                entry.View.IsSelected = _tools.Charts.IsOpen && _tools.Charts.SelectedId == chart.Id;
+                Panel.SetZIndex(entry.View, chart.DrawingOrder);
+            }
+            RefreshWorksheetDrawingViews(overlay, grid, layout, sheet, viewport);
+        }
+        else RemoveDrawingViews(overlay, []);
+        foreach (var id in _chartViews.Keys.Where(id => !visible.Contains(id)).ToArray())
+        {
+            overlay.Children.Remove(_chartViews[id].View);
+            _chartViews.Remove(id);
+        }
+    }
+
+    private sealed partial class ChartTools : Bindable
+    {
+        private readonly ExcelEditor _owner;
+        private WorksheetChart? _loaded;
+        private Guid? _id;
+        private ImmutableArray<WorksheetChartSeries> _draft = [];
+        private ImmutableArray<string> _items = ["新建图表"];
+        private ImmutableArray<string> _seriesNames = [];
+        private bool _open, _header = true, _categories = true, _legend, _hidden, _dates, _zeros, _print;
+        private int _kind, _series, _anchorKind;
+        private string _title = "", _range = "", _anchor = "", _end = "", _x = "", _y = "",
+            _label = "", _values = "", _labels = "", _status = "", _summary = "";
+        private string _originalEnd = "", _originalX = "", _originalY = "";
+
+        internal ChartTools(ExcelEditor owner)
+        {
+            _owner = owner;
+            Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
+            UseSelection = new(LoadRange, () => owner._grid is not null);
+            Apply = new(ApplyChart, () => CanWrite);
+            Delete = new(DeleteChart, () => CanWrite && _loaded is not null);
+            GoTo = new(GoToChart, () => _loaded is not null && owner._grid is not null);
+            ToggleFormatting = new(() => FormattingOpen = !FormattingOpen);
+        }
+
+        public WorksCommand Toggle { get; }
+        public WorksCommand UseSelection { get; }
+        public WorksCommand Apply { get; }
+        public WorksCommand Delete { get; }
+        public WorksCommand GoTo { get; }
+        public bool IsOpen
+        {
+            get => _open;
+            private set
+            {
+                if (!Set(ref _open, value)) return;
+                Notify(nameof(Visibility));
+                _owner.RefreshChartOverlay();
+            }
+        }
+        internal Guid? SelectedId => _id;
+        public Visibility Visibility => UiState.Visible(IsOpen);
+        public Visibility NewVisibility => UiState.Visible(_loaded is null);
+        public Visibility EditVisibility => UiState.Visible(_loaded is not null);
+        public bool CanWrite => _owner.CanEdit && _owner.ActiveSheet is { Protection: null };
+        public string Action => _loaded is null ? "插入图表" : "应用更改";
+        public string Title { get => _title; set => Set(ref _title, value); }
+        public string Range { get => _range; set => Set(ref _range, value); }
+        public string Anchor { get => _anchor; set => Set(ref _anchor, value); }
+        public string EndAnchor { get => _end; set => Set(ref _end, value); }
+        public string PositionX { get => _x; set => Set(ref _x, value); }
+        public string PositionY { get => _y; set => Set(ref _y, value); }
+        public bool Print { get => _print; set => Set(ref _print, value); }
+        public int AnchorKind
+        {
+            get => _anchorKind;
+            set
+            {
+                if (value < 0 || value > 2 || !Set(ref _anchorKind, value)) return;
+                Notify(nameof(AbsoluteVisibility));
+                Notify(nameof(RelativeVisibility));
+                Notify(nameof(TwoCellVisibility));
+            }
+        }
+        public Visibility AbsoluteVisibility => UiState.Visible(AnchorKind == (int)WorksheetChartAnchorKind.Absolute);
+        public Visibility RelativeVisibility => UiState.Visible(AnchorKind != (int)WorksheetChartAnchorKind.Absolute);
+        public Visibility TwoCellVisibility => UiState.Visible(AnchorKind == (int)WorksheetChartAnchorKind.TwoCell);
+        public string SeriesName { get => _label; set => Set(ref _label, value); }
+        public string Values { get => _values; set => Set(ref _values, value); }
+        public string CategoryValues { get => _labels; set => Set(ref _labels, value); }
+        public string Status { get => _status; private set => Set(ref _status, value); }
+        public string Summary { get => _summary; private set => Set(ref _summary, value); }
+        public bool Header { get => _header; set => Set(ref _header, value); }
+        public bool Categories { get => _categories; set => Set(ref _categories, value); }
+        public bool Legend { get => _legend; set => Set(ref _legend, value); }
+        public bool Hidden { get => _hidden; set => Set(ref _hidden, value); }
+        public bool Dates { get => _dates; set { if (Set(ref _dates, value)) RefreshFormattingVisibility(); } }
+        public bool Zeros { get => _zeros; set => Set(ref _zeros, value); }
+        public int Kind { get => _kind; set { if (value is >= 0 and <= 6 && Set(ref _kind, value)) RefreshFormattingVisibility(); } }
+        public ImmutableArray<string> Items => _items;
+        public ImmutableArray<string> SeriesNames => _seriesNames;
+        public int ChartIndex
+        {
+            get => _owner.ActiveSheet is { } sheet && _id is { } id
+                ? Array.FindIndex(sheet.Charts.ToArray(), chart => chart.Id == id) + 1 : 0;
+            set
+            {
+                if (_owner.ActiveSheet is not { } sheet || value < 0 || value > sheet.Charts.Length) return;
+                Guid? id = value == 0 ? null : sheet.Charts[value - 1].Id;
+                if (id != _id) Select(id);
+            }
+        }
+        public int SeriesIndex
+        {
+            get => _series;
+            set
+            {
+                if (value < 0 || value >= _draft.Length || value == _series) return;
+                try { SaveSeries(); }
+                catch (ArgumentException error) { Status = error.Message; Notify(nameof(SeriesIndex)); return; }
+                Set(ref _series, value);
+                LoadSeries();
+            }
+        }
+
+        internal void Close() => IsOpen = false;
+
+        internal void ResetSheet()
+        {
+            _id = null;
+            _loaded = null;
+            Close();
+            Refresh();
+        }
+
+        internal void Refresh()
+        {
+            var charts = _owner.ActiveSheet?.Charts ?? [];
+            var items = charts.Select((chart, index) => string.IsNullOrWhiteSpace(chart.Title) ? $"图表 {index + 1}" : chart.Title)
+                .Prepend("新建图表").ToImmutableArray();
+            if (!_items.SequenceEqual(items))
+            {
+                _items = items;
+                Notify(nameof(Items));
+                Notify(nameof(ChartIndex));
+            }
+            if (_id is { } id && charts.All(chart => chart.Id != id)) Select(charts.LastOrDefault()?.Id);
+            var active = charts.FirstOrDefault(chart => chart.Id == _id);
+            if (active != _loaded) Load(active);
+            ShowSummary(active);
+            UpdateCommands();
+        }
+
+        internal void UpdateCommands()
+        {
+            Toggle.Requery();
+            UseSelection.Requery();
+            Apply.Requery();
+            Delete.Requery();
+            GoTo.Requery();
+            Notify(nameof(CanWrite));
+        }
+
+        private void TogglePanel()
+        {
+            if (IsOpen) { Close(); return; }
+            var tools = _owner._tools;
+            tools.SortOpen = false;
+            tools.Names.Close();
+            tools.Validation.Close();
+            tools.Conditions.Close();
+            tools.Filters.Close();
+            tools.Tables.Close();
+            tools.Print.Close();
+            tools.Protection.Close();
+            tools.Cleanup.Close();
+            tools.Notes.Close();
+            tools.Audit.Close();
+            tools.Outline.Close();
+            tools.Sparklines.Close();
+            Select(_id ?? _owner.ActiveSheet?.Charts.LastOrDefault()?.Id);
+            Refresh();
+            IsOpen = true;
+        }
+
+        private void Select(Guid? chart)
+        {
+            _id = chart;
+            Notify(nameof(ChartIndex));
+            var selected = _owner.ActiveSheet?.Charts.FirstOrDefault(item => item.Id == chart);
+            Load(selected);
+            ShowSummary(selected);
+            UpdateCommands();
+            _owner.RefreshChartOverlay();
+        }
+
+        private void Load(WorksheetChart? chart)
+        {
+            _loaded = chart;
+            _draft = chart?.Series ?? [];
+            _series = 0;
+            _seriesNames = _draft.Select(series => series.Name).ToImmutableArray();
+            Notify(nameof(SeriesNames));
+            Notify(nameof(SeriesIndex));
+            Notify(nameof(NewVisibility));
+            Notify(nameof(EditVisibility));
+            Notify(nameof(Action));
+            Title = chart?.Title ?? "";
+            Kind = (int)(chart?.Kind ?? WorksheetChartKind.Column);
+            AnchorKind = (int)(chart?.Anchor.Kind ?? WorksheetChartAnchorKind.OneCell);
+            LoadPlacement(chart?.Anchor);
+            Legend = chart?.ShowLegend ?? true;
+            Hidden = chart?.IncludeHiddenRows ?? false;
+            Dates = chart?.DateAxis ?? false;
+            Zeros = chart?.Blanks == WorksheetChartBlankMode.Zero;
+            Print = chart?.PrintWithSheet ?? true;
+            Status = "";
+            LoadFormatting(chart?.Formatting);
+            if (chart is null) LoadRange();
+            else LoadSeries();
+        }
+
+        private void LoadPlacement(WorksheetChartAnchor? anchor)
+        {
+            if (anchor is null || _owner.ActiveSheet is not { } sheet)
+            {
+                Anchor = EndAnchor = PositionX = PositionY = "";
+                return;
+            }
+            var layout = new WorksheetGridLayout(sheet);
+            var bounds = layout.ChartBounds(anchor);
+            Anchor = (anchor.Absolute is null ? anchor.From.Cell : layout.CellAt(bounds.X, bounds.Y)).ToString();
+            EndAnchor = _originalEnd = (anchor.To?.Cell ?? layout.CellAt(bounds.X + bounds.Width, bounds.Y + bounds.Height)).ToString();
+            PositionX = _originalX = (bounds.X * WorksheetGridLayout.PointsPerPixel).ToString("0.###", CultureInfo.CurrentCulture);
+            PositionY = _originalY = (bounds.Y * WorksheetGridLayout.PointsPerPixel).ToString("0.###", CultureInfo.CurrentCulture);
+        }
+
+        private void ShowSummary(WorksheetChart? chart)
+        {
+            if (chart is null || _owner.ActiveSheet is not { } sheet || _owner._calculation is not { } calculation)
+            {
+                Summary = "";
+                return;
+            }
+            var projection = calculation.CalculateChart(sheet.Id, chart);
+            var names = projection.Series.Select(series => series.Name).ToImmutableArray();
+            if (!_seriesNames.SequenceEqual(names))
+            {
+                _seriesNames = names;
+                Notify(nameof(SeriesNames));
+                Notify(nameof(SeriesIndex));
+            }
+            int visible = projection.Series.Sum(series => series.Values.Points.Count(point =>
+                point.Value.Kind == FormulaValueKind.Number && (chart.IncludeHiddenRows || !point.Hidden)));
+            Summary = $"{projection.Series.Length} 个系列 · {visible} 个数值" +
+                (projection.HasWarnings
+                    ? projection.Series.Any(series => series.Values.UsesCache || series.Categories?.UsesCache == true)
+                        ? "\n部分数据源不可用，显示已保存的缓存。" : "\n部分数据源不可用，请检查系列引用。"
+                    : "");
+        }
+
+        private void LoadRange()
+        {
+            if (_owner._grid is { } grid) Range = grid.Selection.ToString();
+        }
+
+        private void LoadSeries()
+        {
+            if (_draft.IsEmpty) return;
+            var value = _draft[_series];
+            SeriesName = value.Name;
+            Values = value.Values.Formula ?? "";
+            CategoryValues = value.Categories?.Formula ?? "";
+            LoadSeriesFormatting(value.Formatting);
+        }
+
+        private void SaveSeries()
+        {
+            if (_draft.IsEmpty) return;
+            var series = _draft[_series];
+            string title = SeriesName.Trim();
+            var values = Source(series.Values, Values) ?? new WorksheetChartSource(null);
+            _draft = _draft.SetItem(_series, series with
+            {
+                Name = title, Values = values, Categories = Source(series.Categories, CategoryValues),
+                NameSource = title == series.Name ? series.NameSource : null,
+                Formatting = ReadSeriesFormatting()
+            });
+
+            static WorksheetChartSource? Source(WorksheetChartSource? prior, string proposed)
+            {
+                string input = proposed.Trim();
+                if (input.Length == 0) return prior is { Formula: null } ? prior : null;
+                if (input[0] != '=') input = "=" + input;
+                if (prior?.Formula == input) return prior;
+                return new WorksheetChartSource(input, prior?.Kind ?? WorksheetChartDataKind.Labels);
+            }
+        }
+
+        private void ApplyChart()
+        {
+            if (_owner.ActiveSheet is not { } sheet || _owner._workbook is not { } workbook || !CanWrite) return;
+            _owner.CommitPendingInput();
+            try
+            {
+                var kind = (WorksheetChartKind)Kind;
+                WorksheetChart chart;
+                if (_loaded is not { } prior)
+                {
+                    chart = WorksheetCharts.FromSelection(_owner._workbook ?? workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header, Categories);
+                }
+                else
+                {
+                    SaveSeries();
+                    bool dateAxis = Dates && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
+                    var categoryKind = kind == WorksheetChartKind.Scatter || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
+                    var series = _draft.Select(item => item with
+                    {
+                        Categories = item.Categories is { } source ? source with { Kind = categoryKind } : null
+                    }).ToImmutableArray();
+                    var anchor = AcceptedPlacement(sheet, prior.Anchor);
+                    chart = prior with
+                    {
+                        Title = Title.Trim(), Kind = kind, Series = series, ShowLegend = Legend, IncludeHiddenRows = Hidden,
+                        DateAxis = dateAxis, Blanks = Zeros ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
+                        Anchor = anchor, PrintWithSheet = Print
+                    };
+                }
+                chart = chart with { Formatting = ReadFormatting(chart) };
+                if (_owner.Execute(new SetWorksheetChart(sheet.Id, chart.Id, chart)))
+                {
+                    Select(chart.Id);
+                    Status = _loaded?.Id == chart.Id ? "图表已保存。" : "";
+                }
+            }
+            catch (Exception error) when (error is ArgumentException or InvalidOperationException or InvalidDataException)
+            {
+                Status = error.Message;
+            }
+        }
+
+        private WorksheetChartAnchor AcceptedPlacement(Worksheet sheet, WorksheetChartAnchor old)
+        {
+            var anchor = new WorksheetGridLayout(sheet).ConvertAnchor(old, (WorksheetChartAnchorKind)AnchorKind);
+            if (anchor.Absolute is { } absolute)
+            {
+                long x = PositionX == _originalX ? absolute.X : Emus(PositionX);
+                long y = PositionY == _originalY ? absolute.Y : Emus(PositionY);
+                return anchor with { Absolute = new(x, y) };
+            }
+            if (!CellAddress.TryParse(Anchor.Trim(), out var address)) throw new ArgumentException("请输入有效的图表起始单元格。");
+            var end = anchor.To;
+            if (end is { } marker)
+            {
+                var cell = marker.Cell;
+                if (EndAnchor != _originalEnd)
+                {
+                    if (!CellAddress.TryParse(EndAnchor.Trim(), out cell)) throw new ArgumentException("请输入有效的图表结束单元格。");
+                }
+                else if (anchor.From.Cell != address)
+                    cell = new(marker.Cell.Row + address.Row - anchor.From.Cell.Row, marker.Cell.Column + address.Column - anchor.From.Cell.Column);
+                end = marker with { Cell = cell };
+            }
+            return anchor with { From = anchor.From with { Cell = address }, To = end };
+
+            static long Emus(string text)
+            {
+                if (!double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out var value) ||
+                    !double.IsFinite(value) || value is < 0 or > 750_000_000)
+                    throw new ArgumentException("请输入有效的非负图表偏移（磅）。");
+                return (long)Math.Round(value * 12_700);
+            }
+        }
+
+        private CellRange ParsedRange()
+        {
+            var values = Range.Split(':', StringSplitOptions.TrimEntries);
+            if (values.Length is < 1 or > 2 || !CellAddress.TryParse(values[0], out var first) || !CellAddress.TryParse(values[^1], out var last))
+                throw new ArgumentException("请选择有效的数据区域，例如 A1:B6。");
+            return new CellRange(first, last);
+        }
+
+        private void DeleteChart()
+        {
+            if (_loaded is not { } chart || _owner.ActiveSheet is not { } sheet || !_owner.Execute(new SetWorksheetChart(sheet.Id, chart.Id, null)))
+                return;
+            Status = "图表已删除，可撤销。";
+        }
+
+        private void GoToChart()
+        {
+            if (_loaded is not { } chart || _owner._grid is not { } grid || _owner.ActiveSheet is not { } sheet) return;
+            var layout = new WorksheetGridLayout(sheet, _owner._calculation?.GetRowVisibility(sheet.Id));
+            var bounds = layout.ChartBounds(chart.Anchor);
+            var address = layout.CellAt(bounds.X, bounds.Y);
+            grid.Select(address, address, scroll: true);
+        }
+    }
+}

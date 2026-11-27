@@ -1,0 +1,175 @@
+using System.Collections.Immutable;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static readonly XNamespace WordDrawing = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
+    private static readonly XNamespace DrawingPicture = "http://schemas.openxmlformats.org/drawingml/2006/picture";
+    private static readonly XNamespace WordObjectVml = "urn:schemas-microsoft-com:vml";
+    private static readonly XNamespace WordObjectOffice = "urn:schemas-microsoft-com:office:office";
+
+    private static string WordPictureKey(Guid paragraph, int index) => $"paragraph:{paragraph}:picture:{index}";
+
+    private static bool IsWordObject(XElement item) => item.Name.LocalName == "object" ||
+        item.Name.LocalName == "pict" && item.Descendants(WordObjectOffice + "OLEObject").Any();
+
+    private sealed class WordPictureReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        private readonly Dictionary<string, RasterAsset> _parts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly ImmutableDictionary<Guid, RasterAsset>.Builder _assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
+        private long _bytes;
+        private int _count;
+
+        internal ImmutableDictionary<Guid, RasterAsset> Assets => _assets.ToImmutable();
+
+        internal TextPicture? Read(XElement drawing, Guid paragraphId, int index, bool allowFloating)
+        {
+            var floating = Child(drawing, "anchor");
+            var frame = Child(drawing, "inline") ?? floating;
+            var graphic = Child(Child(frame, "graphic"), "graphicData");
+            var picture = Child(graphic, "pic");
+            var imageProperties = Child(picture, "blipFill");
+            var blip = Child(imageProperties, "blip");
+            if (frame is null || picture is null || EmbedId(blip) is not { } id || package.Related(part, "image", id) is not { } imagePart)
+            {
+                notices.Add(Loss("DOC-PICTURE", part, "链接图片或未识别的绘图对象仅随原件保留。"));
+                return null;
+            }
+            if (_count >= TextPictures.MaximumPictures)
+            {
+                notices.Add(Loss("DOC-PICTURE-BUDGET", part, "图片对象超出文档预算，其余图片仍随原件保留。"));
+                return null;
+            }
+            if (LoadAsset(imagePart) is not { } asset) return null;
+
+            TextPictureAnchor? anchor = null;
+            if (floating is not null)
+            {
+                if (allowFloating)
+                {
+                    anchor = ReadWordPictureAnchor(floating, out bool approximate);
+                    if (approximate)
+                        notices.Add(Loss("DOC-PICTURE-ANCHOR", part, anchor is null ? "不支持的图片锚点在编辑副本中以嵌入型显示。"
+                            : "部分高级锚点效果以当前支持的矩形环绕及偏移近似呈现。"));
+                }
+                else notices.Add(Loss("DOC-PICTURE-ANCHOR", part, "表格单元格中的浮动图片在编辑副本中以嵌入型显示。"));
+            }
+
+            var options = Child(frame, "docPr");
+            var transform = Child(Child(picture, "spPr"), "xfrm");
+            var geometry = Attr(Child(Child(picture, "spPr"), "prstGeom"), "prst");
+            var extent = Child(frame, "extent") ?? Child(transform, "ext");
+            var clip = Child(imageProperties, "srcRect");
+            var crop = clip is null ? null : new ImageCrop(Number(Attr(clip, "l")) / 100_000, Number(Attr(clip, "t")) / 100_000,
+                Number(Attr(clip, "r")) / 100_000, Number(Attr(clip, "b")) / 100_000);
+            double width = Number(Attr(extent, "cx"), Emu(asset.PixelWidth * .75)) / EmuPerPoint;
+            double height = Number(Attr(extent, "cy"), Emu(asset.PixelHeight * .75)) / EmuPerPoint;
+            string alternative = Attr(options, "descr") ?? Attr(Child(Child(picture, "nvPicPr"), "cNvPr"), "descr") ?? Attr(options, "title") ?? "";
+            if (crop is { IsValid: false } || width is <= 0 or > 14_400 || height is <= 0 or > 14_400
+                || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true"
+                || geometry is not (null or "rect") || blip?.HasElements == true || Attr(blip, "link") is not null
+                || Child(imageProperties, "tile") is not null || Child(options, "hlinkClick") is not null)
+                notices.Add(Loss("DOC-PICTURE-STYLE", imagePart, "图片的特殊裁剪、翻转、链接或其他效果仍随原件保留。"));
+            _count++;
+            return new TextPicture(package.Identity(WordPictureKey(paragraphId, index)), asset.Id, Math.Clamp(width, .01, 14_400),
+                Math.Clamp(height, .01, 14_400), crop is { IsValid: true } && crop != new ImageCrop(0, 0, 0, 0) ? crop : null,
+                Number(Attr(transform, "rot")) / 60_000, alternative[..Math.Min(alternative.Length, 4096)]) { Anchor = anchor };
+        }
+
+        internal RasterAsset? LoadAsset(string imagePart)
+        {
+            if (_parts.TryGetValue(imagePart, out var asset)) return asset;
+            try { asset = package.ReadRaster(imagePart); }
+            catch (Exception error) when (error is InvalidDataException or NotSupportedException)
+            {
+                notices.Add(Loss("DOC-PICTURE-FORMAT", imagePart, error.Message));
+                return null;
+            }
+            if (!_assets.ContainsKey(asset.Id))
+            {
+                if (_assets.Count >= 2000 || _bytes + asset.Bytes.Length > RasterAsset.MaximumTotalBytes)
+                {
+                    notices.Add(Loss("DOC-PICTURE-BUDGET", imagePart, "图片资源超出文档预算，仍随原件保留。"));
+                    return null;
+                }
+                _assets.Add(asset.Id, asset);
+                _bytes += asset.Bytes.Length;
+            }
+            _parts.Add(imagePart, asset);
+            return asset;
+        }
+
+        internal TextPicture? ReadObjectPreview(XElement source, Guid paragraph, int index)
+        {
+            var ole = source.Descendants(WordObjectOffice + "OLEObject").FirstOrDefault();
+            bool linked = string.Equals(Attr(ole, "Type"), "Link", StringComparison.OrdinalIgnoreCase) ||
+                RelationshipId(ole) is { } relation && package.ExternalRelationship(part, relation, "oleObject") is not null;
+            var image = source.Descendants(WordObjectVml + "imagedata").FirstOrDefault();
+            var fallback = _count < TextPictures.MaximumPictures && RelationshipId(image) is { } id &&
+                package.Related(part, "image", id) is { } path ? LoadAsset(path) : null;
+            string message = linked
+                ? "链接对象的数据源未打开。原链接随源文件保留。"
+                : "嵌入对象本体随源文件保留。";
+            message += fallback is null ? "没有可以显示的本地预览。" : "当前显示文档已有的静态图片。";
+            notices.Add(Loss(linked ? "DOC-LINKED-OBJECT" : "DOC-EMBEDDED-OBJECT", part, message));
+            if (fallback is null) return null;
+
+            string style = Attr(image?.Parent, "style") ?? "";
+            double width = VmlDimension(style, "width", fallback.PixelWidth * .75);
+            double height = VmlDimension(style, "height", fallback.PixelHeight * .75);
+            _count++;
+            return new TextPicture(package.Identity(WordPictureKey(paragraph, index)), fallback.Id, Math.Clamp(width, .01, 14_400),
+                Math.Clamp(height, .01, 14_400), AlternateText: linked ? "链接对象的静态预览" : "嵌入对象的静态预览");
+        }
+    }
+
+    private sealed class WordPictureWriter(PackageWriter package, ImmutableDictionary<Guid, RasterAsset> assets)
+    {
+        private readonly Dictionary<Guid, (string Id, string Type, string Target)> _relations = [];
+        private int _index;
+
+        internal IEnumerable<(string Id, string Type, string Target)> Relationships => _relations.Values;
+        internal XAttribute[] Namespaces => _relations.Count == 0 ? [] :
+            [new(XNamespace.Xmlns + "wp", WordDrawing), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "pic", DrawingPicture)];
+
+        internal XElement Write(TextPicture picture, Guid paragraphId, int index, double? watermarkOpacity = null, int? globalId = null)
+        {
+            package.Identity(WordPictureKey(paragraphId, index), picture.Id);
+            if (!_relations.TryGetValue(picture.AssetId, out var relationship))
+            {
+                string name = package.Raster("word/media", assets[picture.AssetId]);
+                relationship = ($"rIdPicture{_relations.Count + 1}", "image", "media/" + name);
+                _relations.Add(picture.AssetId, relationship);
+            }
+            int docId = globalId ?? ++_index;
+            long width = Math.Max(1, Emu(picture.Width)), height = Math.Max(1, Emu(picture.Height));
+            string label = watermarkOpacity is null ? $"Picture {docId}" : "Jalium Watermark";
+            var image = new XElement(DrawingPicture + "pic",
+                new XElement(DrawingPicture + "nvPicPr",
+                    new XElement(DrawingPicture + "cNvPr", new XAttribute("id", 0), new XAttribute("name", label)),
+                    new XElement(DrawingPicture + "cNvPicPr")),
+                new XElement(DrawingPicture + "blipFill", new XElement(A + "blip", new XAttribute(R + "embed", relationship.Id),
+                    watermarkOpacity is { } opacity ? new XElement(A + "alphaModFix", new XAttribute("amt", (int)Math.Round(opacity * 100_000))) : null),
+                    picture.Crop is { } crop ? new XElement(A + "srcRect",
+                        Percent("l", crop.Left), Percent("t", crop.Top), Percent("r", crop.Right), Percent("b", crop.Bottom)) : null,
+                    new XElement(A + "stretch", new XElement(A + "fillRect"))),
+                new XElement(DrawingPicture + "spPr",
+                    new XElement(A + "xfrm", picture.Rotation % 360 != 0 ? new XAttribute("rot", (int)Math.Round(picture.Rotation % 360 * 60_000)) : null,
+                        XY("off", 0, 0), new XElement(A + "ext", new XAttribute("cx", width), new XAttribute("cy", height))),
+                    new XElement(A + "prstGeom", new XAttribute("prst", "rect"), new XElement(A + "avLst"))));
+            var extent = new XElement(WordDrawing + "extent", new XAttribute("cx", width), new XAttribute("cy", height));
+            var properties = new object[] {
+                new XElement(WordDrawing + "docPr", new XAttribute("id", docId), new XAttribute("name", label),
+                    picture.AlternateText.Length == 0 ? null : new XAttribute("descr", picture.AlternateText)),
+                new XElement(WordDrawing + "cNvGraphicFramePr", new XElement(A + "graphicFrameLocks", new XAttribute("noChangeAspect", 1))),
+                new XElement(A + "graphic", new XElement(A + "graphicData", new XAttribute("uri", DrawingPicture.NamespaceName), image)) };
+            var frame = picture.Anchor is { } anchor ? WriteWordPictureAnchor(anchor, extent, properties)
+                : new XElement(WordDrawing + "inline", extent, properties);
+            return new XElement(W + "r", new XElement(W + "drawing", frame));
+
+            static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));
+        }
+    }
+}

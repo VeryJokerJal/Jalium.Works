@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Output/Jalium.Works.Output.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Word/Jalium.Works.Word.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Excel/Jalium.Works.Excel.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.PowerPoint/Jalium.Works.PowerPoint.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Notes/Jalium.Works.Notes.csproj" />
+    <ProjectReference Include="../../src/Jalium.Works.Mail/Jalium.Works.Mail.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="18.5.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.5" PrivateAssets="all" />
+    <PackageReference Include="DocumentFormat.OpenXml" Version="3.5.1" PrivateAssets="all" />
+    <Using Include="Xunit" />
+  </ItemGroup>
+</Project>

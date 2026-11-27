@@ -1,0 +1,167 @@
+{
+  "schemaVersion": 1,
+  "corpusVersion": "1.0.0",
+  "expectationBaseline": "Jalium Works 0.15.2",
+  "requirementMatrix": {"idCount":450,"idSetSha256":"B14D7EAB73112B977740C45CD1976754811E2DE95B1B0FDE411F91CBACD64EDA"},
+  "sources": {
+    "office-fixture-generator": {
+      "classification": "synthetic",
+      "producer": "New-SyntheticFixtures.ps1 v1",
+      "origin": "Hand-authored part markup and deterministic OPC container. All text and numbers were created for the corpus.",
+      "formatReference": "https://ecma-international.org/publications-and-standards/standards/ecma-376/"
+    },
+    "pdf-fixture-generator": {
+      "classification": "synthetic",
+      "producer": "New-SyntheticFixtures.ps1 v1",
+      "origin": "Hand-authored ASCII PDF 1.4 objects and deterministic cross-reference table. No source document or personal data was used.",
+      "formatReference": "https://opensource.adobe.com/dc-acrobat-sdk-docs/standards/pdfstandards/pdf/PDF32000_2008.pdf"
+    },
+    "frozen-powerpoint-deck": {
+      "classification": "synthetic",
+      "producer": "Jalium Works brand review fixture, frozen for Microsoft PowerPoint 16.0.20625.20108 x64",
+      "origin": "Synthetic brand review deck already used by the independent Windows visual comparison profile. No client materials were used."
+    },
+    "transformed-powerpoint-deck": {
+      "classification": "synthetic",
+      "producer": "New-SyntheticFixtures.ps1 v1",
+      "origin": "Deterministic derivative of the frozen brand review fixture. The hidden case sets first-slide visibility. The malformed case omits its required slide part.",
+      "sourceAsset": "pptx-brand-review"
+    }
+  },
+  "referenceProfiles": [
+    {
+      "id": "powerpoint-16.0.20625.20108-win-x64-zh-CN",
+      "asset": "pptx-brand-review",
+      "path": "powerpoint-20625.zh-CN.json",
+      "sha256": "E7D5D95A8E939A8DA729BA61A82C273AC034D1DDA70CE65684B34652DB41D78A",
+      "referenceImage": "powerpoint-page-2.png",
+      "referenceSha256": "E8B652F70324055D298CF16258672F487B42E63F30CB59D0CDC5407C9FDE74FF"
+    }
+  ],
+  "assets": {
+    "docx-report": {"path":"fixtures/word-report.docx","source":"office-fixture-generator","sha256":"596D0A527F45A3A2E02BFB54C59C7F74D333B7640621618E2A06CA697FDA7ED7"},
+    "docx-odd-section": {"path":"fixtures/word-odd-section.docx","source":"office-fixture-generator","sha256":"87E95F85EAB6986B080C7CF81C3D0ABC137526A8F78EB07AB3F812BC301AF30E"},
+    "docx-missing-body": {"path":"fixtures/word-missing-body.docx","source":"office-fixture-generator","sha256":"AEC883030689C08C4AD361E3E1419B5A03726230F84C97831343FDD813CA7F9F"},
+    "xlsx-budget": {"path":"fixtures/workbook-budget.xlsx","source":"office-fixture-generator","sha256":"041E5F8A721B816EB51732479F48BC679326A63878C15363B05B6B4919673E91"},
+    "xlsx-last-address": {"path":"fixtures/workbook-last-address.xlsx","source":"office-fixture-generator","sha256":"F6271F535E901FDC29A75E506F659DFDCF133D89D3743CC3FF36F8A88D2DCFA2"},
+    "xlsx-duplicate-address": {"path":"fixtures/workbook-duplicate-address.xlsx","source":"office-fixture-generator","sha256":"D0DD3B925DDC110A415DA52FA7081D3234387186D4A8449FBA9CD3C4516A6C79"},
+    "pptx-brand-review": {"path":"brand-review.pptx","source":"frozen-powerpoint-deck","sha256":"FB6799B5B172E1D0FCE60140DBC2326760BE789424DEAD093E2659A2DD16A708"},
+    "pptx-hidden-first": {"path":"fixtures/deck-hidden-first.pptx","source":"transformed-powerpoint-deck","sha256":"873690E49F4B3258D4119038D393FA0F57EE89D36F302C94FE7DD3F8FA1CC22C"},
+    "pptx-missing-slide": {"path":"fixtures/deck-missing-slide.pptx","source":"transformed-powerpoint-deck","sha256":"3B7F2FABF69F7A67F04D1CFBA1584DA9984BB51CDD78F2C55EAAE68D77B3E9C1"},
+    "pdf-searchable": {"path":"fixtures/pdf-searchable.pdf","source":"pdf-fixture-generator","sha256":"F07313947B0B06C3A6493FB0BBC37170542FA4CC36418149550022A67FFE6429"},
+    "pdf-vector-only": {"path":"fixtures/pdf-vector-only.pdf","source":"pdf-fixture-generator","sha256":"05951A1A28208FADE45945A4548B5C3E8C5FCE163EB57BD78FA61AFAEA14B2A8"},
+    "pdf-truncated": {"path":"fixtures/pdf-truncated.pdf","source":"pdf-fixture-generator","sha256":"8E101B9712405DBE8BACFC8BBCB268211B4011F9198DB4916275B19141A1D9B4"}
+  },
+  "cases": [
+    {
+      "id": "word-normal", "format": "DOCX", "category": "normal", "asset": "docx-report", "inputName": "report.data",
+      "requirements": ["FMT-001", "FMT-002", "DOC-001"],
+      "scope": "Recognize a renamed source, retain its two body paragraphs, and copy the unchanged package byte for byte.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Text","revision":0,"isReadOnly":false,"content":{"paragraphs":2,"page":{"width":612,"height":792}},"notices":[]}},
+        {"operation":"copy-original","expected":{"revision":0,"format":"Docx","notices":[]}},
+        {"operation":"convert-pdf","expected":{"revision":0,"pageCount":1,"notices":[]}},
+        {"operation":"find-pdf","source":"output-pdf","query":"Quarterly orders were confirmed.","expected":[{"pageNumber":1,"count":1}]}
+      ]
+    },
+    {
+      "id": "word-boundary", "format": "DOCX", "category": "boundary", "asset": "docx-odd-section",
+      "requirements": ["FMT-002", "FMT-006", "FMT-008", "DOC-001", "DOC-008"],
+      "scope": "Keep the odd-start blank page and switch the target section to landscape in both fixed outputs.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Text","content":{"paragraphs":2},"notices":[]}},
+        {"operation":"convert-pdf","expected":{"pageCount":3,"notices":[]}},
+        {"operation":"find-pdf","source":"output-pdf","query":"First section marker","expected":[{"pageNumber":1,"count":1}]},
+        {"operation":"find-pdf","source":"output-pdf","query":"Odd section marker","expected":[{"pageNumber":3,"count":1}]},
+        {"operation":"render-png","page":3,"dpi":36,"expected":{"image":{"pageNumber":3,"dpi":36,"pixelWidth":396,"pixelHeight":306,"colorSpace":"sRGB"},"notices":[]}}
+      ]
+    },
+    {
+      "id": "word-malformed", "format": "DOCX", "category": "malformed", "asset": "docx-missing-body",
+      "requirements": ["FMT-002", "DOC-001"],
+      "scope": "Reject a Word main part with no body before writing a conversion target.",
+      "steps": [{"operation":"convert-pdf","exitCode":1,"expected":{"error":"InvalidDataException"}}]
+    },
+    {
+      "id": "excel-normal", "format": "XLSX", "category": "normal", "asset": "xlsx-budget",
+      "requirements": ["FMT-001", "FMT-002", "XLS-001", "XLS-031"],
+      "scope": "Load a one-sheet workbook, evaluate a two-cell sum and verify byte-identical original copy behavior.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Workbook","isReadOnly":false,"content":{"worksheets":[{"name":"Budget","cells":3}]},"notices":[]}},
+        {"operation":"cell","sheet":"Budget","address":"B2","expected":{"input":"=SUM(A1:A2)","value":{"kind":"Number","number":40},"display":"40"}},
+        {"operation":"copy-original","expected":{"revision":0,"format":"Xlsx","notices":[]}}
+      ]
+    },
+    {
+      "id": "excel-boundary", "format": "XLSX", "category": "boundary", "asset": "xlsx-last-address",
+      "requirements": ["FMT-002", "XLS-001", "XLS-031", "XLS-036"],
+      "scope": "Resolve the final worksheet address and evaluate a cross-sheet sparse whole-column aggregate.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Workbook","content":{"worksheets":[{"name":"Inputs","cells":3},{"name":"Summary","cells":2}]},"notices":[]}},
+        {"operation":"cell","sheet":"Inputs","address":"XFD1048576","expected":{"address":"XFD1048576","value":{"kind":"Number","number":79}}},
+        {"operation":"cell","sheet":"Summary","address":"B2","expected":{"input":"=SUM(Inputs!A:A)","value":{"kind":"Number","number":42}}},
+        {"operation":"cell","sheet":"Summary","address":"C2","expected":{"input":"=Inputs!XFD1048576","value":{"kind":"Number","number":79}}}
+      ]
+    },
+    {
+      "id": "excel-malformed", "format": "XLSX", "category": "malformed", "asset": "xlsx-duplicate-address",
+      "requirements": ["FMT-002", "XLS-001"],
+      "scope": "Reject a worksheet containing duplicate addresses before writing a conversion target.",
+      "steps": [{"operation":"convert-pdf","exitCode":1,"expected":{"error":"InvalidDataException"}}]
+    },
+    {
+      "id": "powerpoint-normal", "format": "PPTX", "category": "normal", "asset": "pptx-brand-review",
+      "requirements": ["FMT-001", "FMT-002", "FMT-008", "PPT-001"],
+      "scope": "Check deck dimensions, byte-identical original copy and the second visible page's PNG pixel dimensions at a fixed DPI.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Presentation","content":{"slides":3,"width":960,"height":540},"notices":[]}},
+        {"operation":"copy-original","expected":{"revision":0,"format":"Pptx","notices":[]}},
+        {"operation":"render-png","page":2,"dpi":36,"expected":{"image":{"revision":0,"pageNumber":2,"dpi":36,"pixelWidth":480,"pixelHeight":270,"colorSpace":"sRGB"},"notices":[]}}
+      ]
+    },
+    {
+      "id": "powerpoint-boundary", "format": "PPTX", "category": "boundary", "asset": "pptx-hidden-first",
+      "requirements": ["FMT-002", "FMT-006", "FMT-008", "PPT-001", "PPT-002"],
+      "scope": "Keep three imported slides, verify the ordered text of both visible PDF pages and the absence of the hidden slide, and reject PNG requests beyond the visible range.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Presentation","content":{"slides":3,"width":960,"height":540},"notices":[]}},
+        {"operation":"convert-pdf","expected":{"pageCount":2,"notices":[]}},
+        {"operation":"find-pdf","source":"output-pdf","query":"设计方向","expected":[{"pageNumber":1,"count":1}]},
+        {"operation":"find-pdf","source":"output-pdf","query":"评审事项","expected":[{"pageNumber":2,"count":1}]},
+        {"operation":"find-pdf","source":"output-pdf","query":"品牌方案评审","expected":[]},
+        {"operation":"render-png","page":3,"dpi":36,"exitCode":1,"expected":{"error":"ArgumentOutOfRangeException"}}
+      ]
+    },
+    {
+      "id": "powerpoint-malformed", "format": "PPTX", "category": "malformed", "asset": "pptx-missing-slide",
+      "requirements": ["FMT-002", "PPT-001"],
+      "scope": "Reject a presentation with a missing related slide part before writing a conversion target.",
+      "steps": [{"operation":"convert-pdf","exitCode":1,"expected":{"error":"InvalidDataException"}}]
+    },
+    {
+      "id": "pdf-normal", "format": "PDF", "category": "normal", "asset": "pdf-searchable", "inputName": "ledger.data",
+      "requirements": ["FMT-001", "PDF-001", "PDF-002"],
+      "scope": "Recognize a renamed read-only PDF, copy the original bytes and find the known text once on the first page.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Pdf","isReadOnly":true,"notices":[]}},
+        {"operation":"copy-original","expected":{"revision":0,"format":"Pdf","notices":[]}},
+        {"operation":"find-pdf","query":"Corpus shipping ledger","expected":[{"pageNumber":1,"count":1}]}
+      ]
+    },
+    {
+      "id": "pdf-boundary", "format": "PDF", "category": "boundary", "asset": "pdf-vector-only",
+      "requirements": ["PDF-001", "PDF-002"],
+      "scope": "Load a rotated vector-only PDF and return no text matches for its page without a text layer.",
+      "steps": [
+        {"operation":"inspect","expected":{"kind":"Pdf","isReadOnly":true,"notices":[]}},
+        {"operation":"find-pdf","query":"ledger","expected":[]}
+      ]
+    },
+    {
+      "id": "pdf-malformed", "format": "PDF", "category": "malformed", "asset": "pdf-truncated",
+      "requirements": ["PDF-001", "PDF-002"],
+      "scope": "Reject a truncated PDF on page access with a format error and no fabricated search results.",
+      "steps": [{"operation":"find-pdf","query":"ledger","exitCode":1,"expected":{"error":"PdfDocumentFormatException"}}]
+    }
+  ]
+}

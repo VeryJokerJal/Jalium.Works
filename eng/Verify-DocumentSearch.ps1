@@ -1,0 +1,168 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $ServerPath,
+    [Parameter(Mandatory)][string] $WorkerPath,
+    [Parameter(Mandatory)][string] $OutputDirectory
+)
+
+$ErrorActionPreference = 'Stop'
+$binary = (Resolve-Path -LiteralPath $ServerPath).Path
+$worker = (Resolve-Path -LiteralPath $WorkerPath).Path
+$run = (New-Item -ItemType Directory -Path (Join-Path $OutputDirectory ('document-search-' + [guid]::NewGuid().ToString('N').Substring(0, 8)))).FullName
+$paths = @{ JALIUM_WORKS_SERVICE_KEYS = (Join-Path $run 'keys.json'); JALIUM_WORKS_SERVICE_DATA = (Join-Path $run 'store');
+    JALIUM_WORKS_WORKER = $worker; Logging__LogLevel__Default = 'Warning' }
+$tenant = [guid]::NewGuid()
+$owner = [guid]::NewGuid()
+$reader = [guid]::NewGuid()
+function New-Key($tenantId, $subjectId) {
+    $token = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($token)))
+    @{ Headers = @{ Authorization = 'Bearer ' + $token }; Entry = @{ tenantId = $tenantId; subjectId = $subjectId; tokenSha256 = $digest } }
+}
+$ownerKey = New-Key $tenant $owner
+$readerKey = New-Key $tenant $reader
+$foreignKey = New-Key ([guid]::NewGuid()) ([guid]::NewGuid())
+@($ownerKey.Entry, $readerKey.Entry, $foreignKey.Entry) | ConvertTo-Json | Set-Content -LiteralPath $paths.JALIUM_WORKS_SERVICE_KEYS -Encoding utf8
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try { $listener.Start(); $origin = "http://127.0.0.1:$($listener.LocalEndpoint.Port)" }
+finally { $listener.Stop() }
+$launch = @{ FilePath = $binary; ArgumentList = @('--urls', $origin); Environment = $paths; PassThru = $true;
+    RedirectStandardOutput = (Join-Path $run 'server.out'); RedirectStandardError = (Join-Path $run 'server.err') }
+if ($IsWindows) { $launch.WindowStyle = 'Hidden' }
+if ($binary.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) {
+    $launch.FilePath = 'dotnet'
+    $launch.ArgumentList = ('"{0}" --urls {1}' -f $binary, $origin)
+}
+$process = Start-Process @launch
+
+function Post($uri, $headers, $body) {
+    Invoke-RestMethod -Uri $uri -Headers $headers -Method Post -ContentType 'application/json' -Body ($body | ConvertTo-Json -Depth 10 -Compress) -TimeoutSec 25
+}
+function Expect($arguments, [int] $status, [string] $code) {
+    $response = Invoke-WebRequest @arguments -SkipHttpErrorCheck -TimeoutSec 20
+    $actualCode = if ($response.Content) { ($response.Content | ConvertFrom-Json).code } else { '' }
+    if ([int]$response.StatusCode -ne $status -or ($code -and $actualCode -ne $code)) {
+        throw "Expected $status/$code, found $($response.StatusCode)/$actualCode."
+    }
+}
+function Import-Document([string] $name, [string] $text) {
+    $headers = $ownerKey.Headers.Clone()
+    $headers['X-Works-Filename'] = [uri]::EscapeDataString($name)
+    $headers['Idempotency-Key'] = [guid]::NewGuid().ToString('D')
+    Invoke-RestMethod -Uri "$origin/v1/documents" -Method Post -Headers $headers -ContentType 'application/octet-stream' `
+        -Body ([Text.Encoding]::UTF8.GetBytes($text)) -TimeoutSec 25
+}
+function Search($headers, [string] $query, $filter = @{}) {
+    $body = @{ text = $query }
+    foreach ($key in $filter.Keys) { $body[$key] = $filter[$key] }
+    Post "$origin/v1/documents/search" $headers $body
+}
+
+try {
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 100 -and !$process.HasExited; $attempt++) {
+        try { $ready = (Invoke-RestMethod -Uri "$origin/healthz" -TimeoutSec 2).status -eq 'ready' } catch { }
+        if ($ready) { break }
+        Start-Sleep -Milliseconds 80
+    }
+    if (!$ready) { throw 'The isolated service did not start.' }
+    Write-Output "Document search scratch $run"
+
+    $document = Import-Document 'Revision briefing.txt' "PrivacyBoundary report`r`nSynthetic second field"
+    $book = Import-Document 'Quarter ledger.csv' "Label,Count`r`nLedgerMarker,42`r`n"
+    $url = "$origin/v1/documents/$($document.id)"
+    $find = Search $ownerKey.Headers 'privacyboundary' @{ documentId = $document.id }
+    $original = @($find.hits)
+    if ($original.Count -ne 1 -or $original[0].revision -ne 0 -or $original[0].location.kind -ne 'Paragraph' -or
+        $original[0].location.start -ne 0 -or $original[0].snippet -notmatch 'PrivacyBoundary') { throw 'Initial body index or location was wrong.' }
+    $metadata = (Search $ownerKey.Headers 'briefing' @{ field = 'Metadata' }).hits
+    if (@($metadata).Count -ne 1 -or $metadata[0].location.kind -ne 'DocumentName') { throw 'Filename metadata filter failed.' }
+    $cell = (Search $ownerKey.Headers 'ledgermarker' @{ kind = 1; field = 'Content'; documentId = $book.id }).hits
+    if (@($cell).Count -ne 1 -or $cell[0].location.kind -ne 'WorksheetCell' -or $cell[0].location.row -ne 1 -or $cell[0].location.column -ne 0) {
+        throw 'Type filter or worksheet coordinates were wrong.'
+    }
+    foreach ($key in @($readerKey, $foreignKey)) {
+        $value = Search $key.Headers 'PrivacyBoundary' @{ documentId = $document.id }
+        if ($value.hits.Count -ne 0 -or $value.hasMore -or $value.incomplete) { throw 'An unshared revision leaked information.' }
+    }
+    Expect @{ Uri = "$origin/v1/documents/search"; Method = 'Post'; ContentType = 'application/json'; Body = '{"text":"PrivacyBoundary"}' } 401 'AUTH_REQUIRED'
+
+    $comment = @{ type = 'addTextComment'; threadId = [guid]::NewGuid(); paragraphId = $original[0].location.targetId;
+        start = 0; length = 15; message = @{ id = [guid]::NewGuid(); author = 'Synthetic Reviewer'; body = 'PermissionComment confidential to this document'; mentions = @() } }
+    $version = Post "$url/commands" $ownerKey.Headers @{ baseRevision = 0; idempotencyKey = [guid]::NewGuid(); edits = @($comment) }
+    if ($version.revision -ne 1) { throw 'The comment revision did not commit.' }
+    Expect @{ Uri = "$url/search/resolve"; Method = 'Post'; Headers = $ownerKey.Headers; ContentType = 'application/json';
+        Body = (@{ revision = 0; location = $original[0].location } | ConvertTo-Json -Depth 6) } 409 'REVISION_CONFLICT'
+    Post "$url/shares" $ownerKey.Headers @{ subjectId = $reader; role = 'Reader' } | Out-Null
+    $scoped = Search $readerKey.Headers 'PermissionComment' @{ field = 'Comment'; documentId = $document.id }
+    if (@($scoped.hits).Count -ne 1 -or $scoped.hits[0].location.kind -ne 'TextComment' -or $scoped.hits[0].location.containerId -ne $comment.threadId) {
+        throw 'Permission-projected comment index was missing or linked to the wrong thread.'
+    }
+    $anchor = @{ revision = $scoped.hits[0].revision; location = $scoped.hits[0].location }
+    if ((Post "$url/search/resolve" $readerKey.Headers $anchor).revision -ne 1) { throw 'Current authorized navigation failed.' }
+    Expect @{ Uri = "$url/shares/$reader"; Method = 'Delete'; Headers = $ownerKey.Headers } 204 ''
+    $revoked = Search $readerKey.Headers 'PermissionComment' @{ field = 'Comment'; documentId = $document.id }
+    if ($revoked.hits.Count -ne 0 -or $revoked.hasMore -or $revoked.incomplete) { throw 'Revocation did not suppress the warmed search index.' }
+    Expect @{ Uri = "$url/search/resolve"; Method = 'Post'; Headers = $readerKey.Headers; ContentType = 'application/json';
+        Body = ($anchor | ConvertTo-Json -Depth 6) } 404 'DOCUMENT_NOT_FOUND'
+    Expect @{ Uri = "$url/versions/1/artifact"; Headers = $readerKey.Headers } 404 'DOCUMENT_NOT_FOUND'
+
+    $expires = [DateTimeOffset]::UtcNow.AddSeconds(3)
+    Post "$url/shares" $ownerKey.Headers @{ subjectId = $reader; role = 'Reader'; expiresAt = $expires.ToString('O') } | Out-Null
+    if ((Search $readerKey.Headers 'PermissionComment' @{ documentId = $document.id }).hits.Count -ne 1) { throw 'The timed grant was not visible.' }
+    while ([DateTimeOffset]::UtcNow -le $expires) { Start-Sleep -Milliseconds 80 }
+    if ((Search $readerKey.Headers 'PermissionComment' @{ documentId = $document.id }).hits.Count -ne 0) { throw 'The expired grant leaked an indexed hit.' }
+
+    $restore = @{ baseRevision = 1; sourceRevision = 0; idempotencyKey = [guid]::NewGuid() }
+    $page = @{ type = 'setPageSetup'; page = @{ width = 600; height = 790; left = 50; top = 50; right = 50; bottom = 50 } }
+    $edit = @{ baseRevision = 1; idempotencyKey = [guid]::NewGuid(); edits = @($page) }
+    $client = [Net.Http.HttpClient]::new()
+    $restoreContent = [Net.Http.StringContent]::new(($restore | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8, 'application/json')
+    $editContent = [Net.Http.StringContent]::new(($edit | ConvertTo-Json -Depth 8), [Text.Encoding]::UTF8, 'application/json')
+    try {
+        $client.Timeout = [TimeSpan]::FromSeconds(25)
+        $client.DefaultRequestHeaders.Authorization = [Net.Http.Headers.AuthenticationHeaderValue]::Parse($ownerKey.Headers.Authorization)
+        $restoring = $client.PostAsync("$url/versions/restore", $restoreContent)
+        $editing = $client.PostAsync("$url/commands", $editContent)
+        $restoredResponse = $restoring.GetAwaiter().GetResult()
+        $editedResponse = $editing.GetAwaiter().GetResult()
+        try {
+            $restoreStatus = [int]$restoredResponse.StatusCode
+            $editStatus = [int]$editedResponse.StatusCode
+            if (((@($restoreStatus, $editStatus) | Sort-Object) -join ',') -ne '200,409') { throw 'Concurrent edit and restore did not produce one winner.' }
+            $loser = if ($restoreStatus -eq 409) { $restoredResponse } else { $editedResponse }
+            if (($loser.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json).code -ne 'REVISION_CONFLICT') {
+                throw 'The losing operation did not receive a revision conflict.'
+            }
+        } finally { $restoredResponse.Dispose(); $editedResponse.Dispose() }
+    } finally { $restoreContent.Dispose(); $editContent.Dispose(); $client.Dispose() }
+
+    $archive = Invoke-RestMethod -Uri $url -Headers $ownerKey.Headers -TimeoutSec 20
+    if ($archive.currentVersion.revision -ne 2) { throw 'The competing writes created an unexpected version.' }
+    if ($restoreStatus -eq 409) { $restore.baseRevision = 2; $restore.idempotencyKey = [guid]::NewGuid() }
+    $restored = Post "$url/versions/restore" $ownerKey.Headers $restore
+    $replay = Post "$url/versions/restore" $ownerKey.Headers $restore
+    if ($restored.restoredFrom -ne 0 -or $restored.sha256 -ne $document.currentVersion.sha256 -or $replay.revision -ne $restored.revision) {
+        throw 'Original checksum or idempotent restore replay failed.'
+    }
+    $download = Join-Path $run 'restored.txt'
+    Invoke-WebRequest -Uri "$url/versions/$($restored.revision)/artifact" -Headers $ownerKey.Headers -OutFile $download -TimeoutSec 20
+    if ((Get-FileHash -LiteralPath $download -Algorithm SHA256).Hash -ne $document.currentVersion.sha256) { throw 'Restored download bytes differ from the original.' }
+    $final = Search $ownerKey.Headers 'PrivacyBoundary' @{ documentId = $document.id }
+    if (@($final.hits).Count -ne 1 -or $final.hits[0].revision -ne $restored.revision -or
+        (Search $ownerKey.Headers 'PermissionComment' @{ field = 'Comment'; documentId = $document.id }).hits.Count -ne 0) {
+        throw 'Search did not use the restored current revision.'
+    }
+    $after = Post "$url/commands" $ownerKey.Headers @{ baseRevision = $restored.revision; idempotencyKey = [guid]::NewGuid(); edits = @($page) }
+    $lateReplay = Post "$url/versions/restore" $ownerKey.Headers $restore
+    $current = Invoke-RestMethod -Uri $url -Headers $ownerKey.Headers -TimeoutSec 20
+    if ($lateReplay.revision -ne $restored.revision -or $current.currentVersion.revision -ne $after.revision) {
+        throw 'Replaying a completed restore displaced a newer concurrent edit.'
+    }
+    [pscustomobject]@{ Revision = $restored.revision; RestoreStatus = $restoreStatus; EditStatus = $editStatus; RevokedResults = 0;
+        RestoredSha256 = $restored.sha256; Native = $IsWindows -and !($process.Modules.ModuleName -contains 'coreclr.dll') } |
+        ConvertTo-Json | Set-Content -LiteralPath (Join-Path $run 'result.json') -Encoding utf8
+    Write-Output 'Permission-projected search honored revocation and a concurrent restore preserved the winning revision.'
+} finally {
+    if (!$process.HasExited) { Stop-Process -Id $process.Id; $process.WaitForExit(5000) | Out-Null }
+}

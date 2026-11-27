@@ -1,0 +1,45 @@
+using System.Text;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+internal static class NativeDocumentMigrationExample
+{
+    internal static async Task VerifyAsync(CancellationToken token)
+    {
+        var workspace = Directory.CreateTempSubdirectory("works-jwork-schema-");
+        try
+        {
+            string source = Path.Combine(workspace.FullName, "legacy.jwork");
+            string result = Path.Combine(workspace.FullName, "upgraded.jwork");
+            const string fixture = "JALIUM-WORKS\n" + """
+                {
+                  "schemaVersion": 1,
+                  "document": {
+                    "$document": "text",
+                    "id": "ab9cdfd4-88d0-4231-8114-737a38098fa8",
+                    "paragraphs": [{
+                      "id": "ba53ab5e-0d6d-468f-bdcb-c236d26d4c26",
+                      "runs": [{"text": "Legacy text", "format": {}}]
+                    }],
+                    "page": {}
+                  }
+                }
+                """;
+            await File.WriteAllBytesAsync(source, Encoding.UTF8.GetBytes(fixture), token);
+            var original = await File.ReadAllBytesAsync(source, token);
+            var preview = await WorksSdk.PreviewNativeMigrationAsync(source, token);
+            var receipt = await WorksSdk.UpgradeNativeAsync(preview, result, token);
+            var current = await WorksSdk.PreviewNativeMigrationAsync(result, token);
+            await using var upgraded = await WorksSdk.OpenAsync(result, token);
+            if (!preview.RequiresUpgrade || preview.SourceSchemaVersion != 1 || current.RequiresUpgrade ||
+                current.SourceSchemaVersion != 2 || current.ModelSchemaVersion != 1 ||
+                receipt.TargetSha256 != current.SourceSha256 || upgraded.DocumentId != preview.DocumentId ||
+                upgraded.GetSnapshot().Document is not TextDocument document ||
+                document.Paragraphs.Single().Text != "Legacy text" ||
+                !(await File.ReadAllBytesAsync(source, token)).SequenceEqual(original))
+                throw new InvalidDataException("JWORK migration did not preserve the original and its editable text.");
+        }
+        finally { workspace.Delete(recursive: true); }
+        Console.WriteLine("Upgraded a legacy JWORK copy and preserved its original bytes and document identity.");
+    }
+}
