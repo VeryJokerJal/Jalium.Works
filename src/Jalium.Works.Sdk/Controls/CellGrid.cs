@@ -184,13 +184,7 @@ public class CellGrid : Control
         else _layout = new WorksheetGridLayout(sheet, _rows, _columns);
         _visibleRowCount = _rows.CountBefore(RowLimit);
         _visibleColumnCount = _columns.CountBefore(ColumnLimit);
-        _columnStops = null;
-        if (columnWidths is not null)
-        {
-            _columnStops = new double[_visibleColumnCount + 1];
-            for (int rank = 0; rank < _visibleColumnCount; rank++)
-                _columnStops[rank + 1] = _columnStops[rank] + columnWidths[ColumnForRank(rank)] / WorksheetGridLayout.PointsPerPixel;
-        }
+        UpdateColumnStops(columnWidths);
         _firstRow = _rows.CountBefore(firstPhysicalRow);
         _firstColumn = _columns.CountBefore(firstPhysicalColumn);
         _anchor = MergeAnchor(Clamp(NearestVisibleRow(_anchor.Row), NearestVisibleColumn(_anchor.Column)));
@@ -206,6 +200,23 @@ public class CellGrid : Control
         if (changedSheet || changedPanes || changedMerges || !_rows.HiddenRows.SequenceEqual(previousVisibility.HiddenRows) ||
             !_columns.Hidden.SequenceEqual(previousColumns.Hidden))
             _automation?.InvalidatePeer();
+    }
+
+    internal void SetColumnWidths(IReadOnlyList<double> widths)
+    {
+        UpdateColumnStops(widths);
+        RefreshViewport();
+        _automation?.InvalidatePeer();
+    }
+
+    private void UpdateColumnStops(IReadOnlyList<double>? widths)
+    {
+        _columnStops = null;
+        if (widths is null) return;
+        var stops = new double[_visibleColumnCount + 1];
+        for (int rank = 0; rank < _visibleColumnCount; rank++)
+            stops[rank + 1] = stops[rank] + widths[ColumnForRank(rank)] / WorksheetGridLayout.PointsPerPixel;
+        _columnStops = stops;
     }
 
     internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn));

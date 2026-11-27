@@ -1949,14 +1949,24 @@
                     <sdk:WorkButton Height="30" Content="删除列" Command="{Binding RemoveColumnCommand}" />
                   </WrapPanel>
                 </DockPanel>
-                <StackPanel Orientation="Horizontal" Margin="4,6,0,2">
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="列宽（磅）" VerticalAlignment="Center" Margin="0,0,8,0" />
-                  <TextBox Style="{StaticResource Works.Field}" Height="30" Width="76" MaxLength="12" IsReadOnly="{Binding ReadOnly}"
-                           Text="{Binding WidthPoints, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           automation:AutomationProperties.Name="当前列的宽度，单位为磅" />
-                  <sdk:WorkButton Height="30" Margin="5,0,0,0" Content="应用" Command="{Binding ApplyWidthCommand}"
-                                  AccessibleName="应用当前列的宽度" />
-                </StackPanel>
+                <DockPanel Margin="4,6,0,2">
+                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="5,0,0,0">
+                    <sdk:WorkButton Height="30" Content="固定" Command="{Binding FixedColumnsCommand}" IsCurrent="{Binding FixedColumns}"
+                                    AccessibleName="固定当前表格列宽" />
+                    <sdk:WorkButton Height="30" Content="按内容" Command="{Binding FitContentsCommand}" IsCurrent="{Binding FitContents}"
+                                    AccessibleName="根据单元格内容自动调整列宽" />
+                    <sdk:WorkButton Height="30" Content="铺满栏宽" Command="{Binding FitColumnCommand}" IsCurrent="{Binding FitColumn}"
+                                    AccessibleName="自动调整表格以铺满栏宽" />
+                  </StackPanel>
+                  <StackPanel Orientation="Horizontal">
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="列宽（磅）" VerticalAlignment="Center" Margin="0,0,7,0" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="30" Width="61" MaxLength="12" IsReadOnly="{Binding WidthReadOnly}"
+                             Text="{Binding WidthPoints, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="当前列的宽度，单位为磅" />
+                    <sdk:WorkButton Height="30" Margin="3,0,0,0" Content="应用" Command="{Binding ApplyWidthCommand}"
+                                    AccessibleName="应用当前列的宽度" />
+                  </StackPanel>
+                </DockPanel>
                 <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                         CornerRadius="7" Padding="9" Margin="0,6,0,3" Visibility="{Binding LayoutVisibility}">
                   <StackPanel>

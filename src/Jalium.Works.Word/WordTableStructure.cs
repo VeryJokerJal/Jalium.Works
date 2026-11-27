@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
@@ -30,7 +31,23 @@ public static partial class WordSdk
         EditTable(session, tableId, revision, (_, table) => WordTableStructure.ChangeAxis(table, index, rows: false, insert: false));
 
     public static EditResult SetTableColumnWidth(WorksSession session, Guid tableId, int column, double points, long? revision = null) =>
-        EditTable(session, tableId, revision, (_, table) => WordTableStructure.SetColumnWidth(table, column, points));
+        EditTable(session, tableId, revision, (document, table) => WordTableStructure.SetColumnWidth(table, column, points,
+            () => DocumentOutput.MeasureWordTableColumns(document, table)));
+
+    /// <summary>Changes fixed or automatic sizing. With automatic sizing, a percentage of 100 fills the available text column.</summary>
+    public static EditResult SetTableLayout(WorksSession session, Guid tableId, TextTableLayout layout,
+        TextTablePreferredWidth? preferredWidth = null, long? revision = null) =>
+        EditTable(session, tableId, revision, (document, table) => WordTableStructure.SetLayout(table, layout, preferredWidth,
+            () => DocumentOutput.MeasureWordTableColumns(document, table)));
+
+    /// <summary>Resolves the displayed column widths at the specified revision using the fixed-page layout.</summary>
+    public static Task<ImmutableArray<double>> GetTableColumnWidthsAsync(WorksSession session, Guid tableId,
+        double? availableWidth = null, long? revision = null, FixedPageSettings? settings = null, CancellationToken cancellationToken = default)
+    {
+        var document = GetDocument(session, revision);
+        var table = FindTable(document, tableId);
+        return Task.Run(() => DocumentOutput.MeasureWordTableColumns(document, table, availableWidth, settings, cancellationToken), cancellationToken);
+    }
 
     public static EditResult SetTableCellText(WorksSession session, Guid tableId, CellAddress address, string text, long? revision = null) =>
         EditTable(session, tableId, revision, (_, table) => WordTableStructure.EditText(table, address, text));
@@ -119,12 +136,37 @@ internal static class WordTableStructure
         return Rebuild(table, grid, structureRows, widths, placements);
     }
 
-    internal static TextTable SetColumnWidth(TextTable table, int column, double points)
+    internal static TextTable SetColumnWidth(TextTable table, int column, double points, Func<ImmutableArray<double>> currentWidths)
     {
         if (column < 0 || column >= table.ColumnWidths.Length)
             throw new ArgumentOutOfRangeException(nameof(column), "请选择表格内的一列。");
-        if (table.ColumnWidths[column] == CheckedWidth(points)) return table;
+        points = CheckedWidth(points);
+        table = SetLayout(table, TextTableLayout.Fixed, null, currentWidths);
+        if (table.ColumnWidths[column] == points) return table;
         return table with { ColumnWidths = table.ColumnWidths.SetItem(column, points) };
+    }
+
+    internal static bool UsesFittedColumns(TextTable table) => table.Layout == TextTableLayout.AutoFit ||
+        table.PreferredWidth is not null || table.Rows[0].Cells.Any(cell => cell.PreferredWidth is not null);
+
+    internal static TextTable SetLayout(TextTable table, TextTableLayout layout, TextTablePreferredWidth? preferredWidth,
+        Func<ImmutableArray<double>> currentWidths)
+    {
+        if (!Enum.IsDefined(layout)) throw new ArgumentOutOfRangeException(nameof(layout));
+        if (preferredWidth is { IsValid: false }) throw new ArgumentOutOfRangeException(nameof(preferredWidth));
+        var widths = layout == TextTableLayout.Fixed && preferredWidth is null && UsesFittedColumns(table)
+            ? currentWidths().Select(value => Math.Clamp(value, 1, 14_400)).ToImmutableArray() : table.ColumnWidths;
+        var rows = table.Rows.ToBuilder();
+        bool changedCells = false;
+        for (int index = 0; index < rows.Count; index++)
+        {
+            var row = rows[index];
+            if (!row.Cells.Any(cell => cell.PreferredWidth is not null)) continue;
+            rows[index] = row with { Cells = row.Cells.Select(cell => cell.PreferredWidth is null ? cell : cell with { PreferredWidth = null }).ToImmutableArray() };
+            changedCells = true;
+        }
+        return table.Layout == layout && table.PreferredWidth == preferredWidth && widths == table.ColumnWidths && !changedCells
+            ? table : table with { Layout = layout, PreferredWidth = preferredWidth, ColumnWidths = widths, Rows = changedCells ? rows.MoveToImmutable() : table.Rows };
     }
 
     internal static TextTable EditText(TextTable table, CellAddress address, string text)
@@ -190,12 +232,11 @@ internal static class WordTableStructure
         {
             var range = slot.Range;
             int span = range.Right - range.Left + 1;
-            cells[range.Top].Add(range.Left, slot.Cell with { ColumnSpan = span });
+            cells[range.Top].Add(range.Left, WithSpan(slot.Cell, span));
             if (range.Bottom == range.Top) continue;
             merges.Add(range);
             for (int row = range.Top + 1; row <= range.Bottom; row++)
-                cells[row].Add(range.Left,
-                    (continuations.GetValueOrDefault((rows[row].Id, slot.Cell.Id)) ?? TextTableCell.Create()) with { ColumnSpan = span });
+                cells[row].Add(range.Left, WithSpan(continuations.GetValueOrDefault((rows[row].Id, slot.Cell.Id)) ?? TextTableCell.Create(), span));
         }
         var rebuilt = rows.ToBuilder();
         for (int row = 0; row < rows.Length; row++)
@@ -210,5 +251,8 @@ internal static class WordTableStructure
             rebuilt[row] = rows[row] with { Cells = positioned.ToImmutable() };
         }
         return table with { Rows = rebuilt.MoveToImmutable(), ColumnWidths = widths, VerticalMerges = merges.ToImmutable() };
+
+        static TextTableCell WithSpan(TextTableCell cell, int span) => cell.ColumnSpan == span ? cell :
+            cell with { ColumnSpan = span, PreferredWidth = null };
     }
 }

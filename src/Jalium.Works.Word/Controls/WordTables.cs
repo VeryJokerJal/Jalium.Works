@@ -5,6 +5,7 @@ using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.Word;
 
@@ -14,6 +15,8 @@ public sealed class WordTables : Control
     private WordEditor? _editor;
     private TextDocument? _document;
     private CellGrid? _grid;
+    private CancellationTokenSource? _widthRequest;
+    private ImmutableArray<double> _fittedWidths;
     private Guid _selected;
 
     static WordTables() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WordTables), new FrameworkPropertyMetadata(typeof(WordTables)));
@@ -28,6 +31,7 @@ public sealed class WordTables : Control
 
     public override void OnApplyTemplate()
     {
+        _widthRequest?.Cancel();
         if (_grid is not null)
         {
             _grid.CellEdited -= CellEdited;
@@ -76,6 +80,7 @@ public sealed class WordTables : Control
     internal void Update(WordEditor editor, TextDocument document)
     {
         var old = Current;
+        var previousDocument = _document;
         _editor = editor;
         _document = document;
         if (Current is null)
@@ -91,6 +96,8 @@ public sealed class WordTables : Control
         }
         if (!ReferenceEquals(old, Current))
             RefreshGrid(reset: old?.Id != _selected);
+        else if (!ReferenceEquals(previousDocument, document) && Current is { } table && _grid is { } grid)
+            RequestColumnWidths(document, table, grid);
         UpdateToolbar();
     }
 
@@ -108,6 +115,9 @@ public sealed class WordTables : Control
     {
         if (_grid is null)
             return;
+        _widthRequest?.Cancel();
+        _widthRequest = null;
+        _fittedWidths = default;
         if (Current is not { } table)
         {
             _grid.SetSheet(null, null, true, 1, 1);
@@ -132,6 +142,46 @@ public sealed class WordTables : Control
             table.ColumnWidths.Length, table.ColumnWidths);
         if (reset)
             _grid.Restore(default);
+        RequestColumnWidths(_document!, table, _grid);
+    }
+
+    private void RequestColumnWidths(TextDocument document, TextTable table, CellGrid grid)
+    {
+        if (!WordTableStructure.UsesFittedColumns(table)) return;
+        _widthRequest?.Cancel();
+        var request = _widthRequest = new();
+        _ = RefreshColumnWidthsAsync(document, table, grid, request);
+    }
+
+    private async Task RefreshColumnWidthsAsync(TextDocument document, TextTable table, CellGrid grid, CancellationTokenSource request)
+    {
+        try
+        {
+            var widths = await Task.Run(() => DocumentOutput.MeasureWordTableColumns(document, table, cancellationToken: request.Token), request.Token);
+            if (!IsCurrent()) return;
+            _fittedWidths = widths;
+            grid.SetColumnWidths(widths);
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            if (!IsCurrent()) return;
+            _fittedWidths = table.ColumnWidths;
+            grid.SetColumnWidths(_fittedWidths);
+            _editor?.Report?.Invoke(error.Message);
+        }
+        finally
+        {
+            if (ReferenceEquals(_widthRequest, request))
+            {
+                _widthRequest = null;
+                _model.RefreshWidths();
+            }
+            request.Dispose();
+        }
+
+        bool IsCurrent() => ReferenceEquals(_widthRequest, request) && !request.IsCancellationRequested &&
+            ReferenceEquals(document, _document) && ReferenceEquals(table, Current) && ReferenceEquals(grid, _grid);
     }
 
     private void UpdateToolbar()
@@ -180,10 +230,23 @@ public sealed class WordTables : Control
 
     private void SetWidth()
     {
+        if (!CanSetFixedWidth || !TryWidth(_model.WidthPoints, out double points)) return;
         Commit();
-        if (_grid is { } grid && TryWidth(_model.WidthPoints, out double points))
-            Apply(table => WordTableStructure.SetColumnWidth(table, grid.Anchor.Column, points));
+        if (_grid is { } grid)
+            Apply(table => WordTableStructure.SetColumnWidth(table, grid.Anchor.Column, points, () => CurrentWidths(table)));
     }
+
+    private bool CanSetFixedWidth => CanEdit && Current is { } table &&
+        (!WordTableStructure.UsesFittedColumns(table) || _widthRequest is null && !_fittedWidths.IsDefaultOrEmpty);
+
+    private void SetLayout(TextTableLayout layout, TextTablePreferredWidth? preferredWidth = null)
+    {
+        Commit();
+        Apply(table => WordTableStructure.SetLayout(table, layout, preferredWidth, () => CurrentWidths(table)));
+    }
+
+    private ImmutableArray<double> CurrentWidths(TextTable table) => _widthRequest is null && !_fittedWidths.IsDefault
+        ? _fittedWidths : DocumentOutput.MeasureWordTableColumns(_document!, table);
 
     private void SetHeaderRows()
     {
@@ -273,7 +336,10 @@ public sealed class WordTables : Control
             AddColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: true), () => owner.CanEdit && owner.Current?.ColumnWidths.Length < 63);
             RemoveColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: false), () => owner.CanEdit && owner.Current?.ColumnWidths.Length > 1);
             RemoveTableCommand = new(owner.RemoveTable, () => owner.CanEdit && owner.Current is not null);
-            ApplyWidthCommand = new(owner.SetWidth, () => owner.CanEdit && owner.Current is not null && TryWidth(WidthPoints, out _));
+            ApplyWidthCommand = new(owner.SetWidth, () => owner.CanSetFixedWidth && TryWidth(WidthPoints, out _));
+            FixedColumnsCommand = new(() => owner.SetLayout(TextTableLayout.Fixed), () => owner.CanSetFixedWidth);
+            FitContentsCommand = new(() => owner.SetLayout(TextTableLayout.AutoFit), () => CanApply);
+            FitColumnCommand = new(() => owner.SetLayout(TextTableLayout.AutoFit, new(TextTableWidthUnit.Percent, 100)), () => CanApply);
             LayoutCommand = new(() => LayoutOpen = !LayoutOpen, () => owner.Current is not null);
             ApplyHeaderRowsCommand = new(owner.SetHeaderRows, () => CanApply && TryHeaderRows(out _));
             KeepRowsCommand = new(owner.ToggleRowPagination, () => CanApply);
@@ -292,6 +358,13 @@ public sealed class WordTables : Control
         public WorksCommand RemoveColumnCommand { get; }
         public WorksCommand RemoveTableCommand { get; }
         public WorksCommand ApplyWidthCommand { get; }
+        public WorksCommand FixedColumnsCommand { get; }
+        public WorksCommand FitContentsCommand { get; }
+        public WorksCommand FitColumnCommand { get; }
+        public bool FixedColumns => _owner.Current?.Layout == TextTableLayout.Fixed;
+        public bool FitContents => _owner.Current is { Layout: TextTableLayout.AutoFit, PreferredWidth: null or { Unit: TextTableWidthUnit.None } };
+        public bool FitColumn => _owner.Current is { Layout: TextTableLayout.AutoFit, PreferredWidth: { Unit: TextTableWidthUnit.Percent, Value: 100 } };
+        public bool WidthReadOnly => !_owner.CanSetFixedWidth;
         public WorksCommand LayoutCommand { get; }
         public WorksCommand ApplyHeaderRowsCommand { get; }
         public WorksCommand KeepRowsCommand { get; }
@@ -349,13 +422,20 @@ public sealed class WordTables : Control
         public Visibility EmptyVisibility => UiState.Visible(_owner.Current is null);
         internal void Refresh()
         {
-            WidthPoints = _owner.Current is { } table && _owner._grid is { } grid && grid.Anchor.Column < table.ColumnWidths.Length
-                ? table.ColumnWidths[grid.Anchor.Column].ToString("0.##", CultureInfo.CurrentCulture) : "";
+            RefreshWidths();
             Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility)); Notify(nameof(ReadOnly));
             CopyCommand.Requery(); MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
-            AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery(); ApplyWidthCommand.Requery();
+            AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery();
             LayoutCommand.Requery();
             if (LayoutOpen) RefreshLayout();
+        }
+
+        internal void RefreshWidths()
+        {
+            WidthPoints = _owner.Current is { } table && _owner._grid is { } grid && grid.Anchor.Column < table.ColumnWidths.Length
+                ? (_owner._fittedWidths.IsDefault ? table.ColumnWidths : _owner._fittedWidths)[grid.Anchor.Column].ToString("0.##", CultureInfo.CurrentCulture) : "";
+            Notify(nameof(FixedColumns)); Notify(nameof(FitContents)); Notify(nameof(FitColumn)); Notify(nameof(WidthReadOnly));
+            ApplyWidthCommand.Requery(); FixedColumnsCommand.Requery(); FitContentsCommand.Requery(); FitColumnCommand.Requery();
         }
 
         internal bool TryHeaderRows(out int count) => int.TryParse(HeaderRows, CultureInfo.CurrentCulture, out count) &&

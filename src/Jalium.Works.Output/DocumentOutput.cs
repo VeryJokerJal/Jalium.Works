@@ -341,15 +341,15 @@ public static partial class DocumentOutput
             int nextLineNumber = layouts[0].LineNumbering?.Start ?? 1;
             bool firstInSection = true;
             var noteEntries = TextNotes.Resolve(document);
-            var paragraphNotes = noteEntries.ToLookup(entry => entry.Note.ParagraphId);
+            var paragraphLayout = new WordParagraphContext(document, noteEntries.ToLookup(entry => entry.Note.ParagraphId));
+            var paragraphNotes = paragraphLayout.Notes;
             var pageNotes = noteEntries.Any(entry => entry.Note.Kind == TextNoteKind.Footnote)
                 ? new FootnotePages(this, document, noteEntries.ToDictionary(entry => entry.Note.Id)) : null;
             BeginTextPage();
             float position = top;
             var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
             var figures = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
-            var numbering = TextNumbering.Resolve(document);
-            var styles = new TextStyleResolver(document.Styles);
+            var styles = paragraphLayout.Styles;
             foreach (var table in tables[null])
                 if (!RenderTable(table))
                     return pageNumber;
@@ -454,48 +454,9 @@ public static partial class DocumentOutput
             }
 
             IEnumerable<ParagraphLine> LayoutParagraph(TextParagraph paragraph, float available, float size, bool bold, float pictureHeight,
-                Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true, bool gridEnabled = true)
-            {
-                var style = styles.ForParagraph(paragraph);
-                size = (float?)style.PointSize ?? size;
-                bold = style.Bold ?? bold;
-                var alignment = TextStyleResolver.Alignment(paragraph, style);
-                if (paragraph.Runs.Length == 1 && paragraph.Runs[0].Equation?.Display == true &&
-                    alignment == ParagraphAlignment.Left && !paragraph.ExplicitAlignment)
-                    alignment = ParagraphAlignment.Center;
-                TextLine? label = null;
-                bool separateMarker = false;
-                float indent = 0, markerX = 0;
-                if (numbering.TryGetValue(paragraph.Id, out var marker))
-                {
-                    indent = (float)marker.TextIndent;
-                    markerX = Math.Max(0, indent - (float)marker.HangingIndent);
-                    if (firstFragment && marker.Text.Length > 0)
-                    {
-                        label = Lines([new TextPiece(marker.Text, marker.Font, size, 0xff2d3e36, bold)],
-                            float.PositiveInfinity, size).First();
-                        separateMarker = marker.Suffix != TextListSuffix.None;
-                        markerX = Math.Max(0, markerX - (marker.Alignment switch
-                        {
-                            TextListAlignment.Center => label.Width / 2, TextListAlignment.Right => label.Width, _ => 0
-                        }));
-                        float gap = marker.Suffix == TextListSuffix.None ? 0 : size * .32f;
-                        indent = marker.Suffix == TextListSuffix.Tab
-                            ? Math.Max(indent, markerX + label.Width + gap) : markerX + label.Width + gap;
-                    }
-                    indent = Math.Clamp(indent, 0, Math.Max(0, available - 1));
-                }
-                foreach (var body in WordLines(pieces?.Where(piece => piece.Picture?.Model.Anchor is null) ??
-                    ParagraphPieces(paragraph, document.Assets, size, bold, style, notes: paragraphNotes[paragraph.Id]),
-                    Math.Max(1, available - indent), size, pictureHeight,
-                    lineWidth is null ? null : () => Math.Max(1, lineWidth() - indent), alignment: alignment,
-                    typography: paragraph.Typography, punctuationCompression: document.PunctuationCompression,
-                    characterGrid: gridEnabled ? layouts[sectionIndex].DocumentGrid : null))
-                {
-                    yield return new(body, alignment, indent, label, markerX, paragraph.Id, separateMarker);
-                    label = null;
-                }
-            }
+                Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true, bool gridEnabled = true) =>
+                LayoutWordParagraph(paragraphLayout, paragraph, available, size, bold, pictureHeight,
+                    gridEnabled ? layouts[sectionIndex].DocumentGrid : null, lineWidth, pieces, firstFragment);
 
             bool RenderWrappedParagraph(FloatingWordPage page, TextParagraph paragraph, float points, bool bold, float above,
                 WordColumnFragment fragment, bool firstFragment)
@@ -836,12 +797,12 @@ public static partial class DocumentOutput
             bool RenderTable(TextTable table)
             {
                 const float fitTolerance = .01f;
-                float tableWidth = (float)columns.Min(column => column.Width);
-                float scale = Math.Min(1, tableWidth / (float)table.ColumnWidths.Sum());
+                var grid = new TextTableGrid(table);
+                double tableWidth = columns.Min(column => column.Width);
+                var columnWidths = ResolveWordTableColumns(paragraphLayout, table, grid, tableWidth, bottom - top);
                 var edges = new float[table.ColumnWidths.Length + 1];
                 for (int column = 0; column < table.ColumnWidths.Length; column++)
-                    edges[column + 1] = edges[column] + Math.Max(1, (float)table.ColumnWidths[column] * scale);
-                var grid = new TextTableGrid(table);
+                    edges[column + 1] = edges[column] + (float)columnWidths[column];
                 int headerRows = table.RepeatingHeaderRowCount;
                 bool captureHeader = headerRows > 0 && headerRows < table.Rows.Length &&
                     !table.VerticalMerges.Any(range => range.Top < headerRows && range.Bottom >= headerRows);
@@ -1151,6 +1112,59 @@ public static partial class DocumentOutput
                     double factor = total == 0 ? 1 : Math.Min(1, Math.Max(0, available) / total);
                     return ((float)(before * factor), (float)(after * factor));
                 }
+            }
+        }
+
+        private sealed class WordParagraphContext(TextDocument document, ILookup<Guid, TextNoteEntry> notes)
+        {
+            internal TextDocument Document { get; } = document;
+            internal TextStyleResolver Styles { get; } = new(document.Styles);
+            internal ImmutableDictionary<Guid, TextListMarker> Numbering { get; } = TextNumbering.Resolve(document);
+            internal ILookup<Guid, TextNoteEntry> Notes { get; } = notes;
+        }
+
+        private IEnumerable<ParagraphLine> LayoutWordParagraph(WordParagraphContext context, TextParagraph paragraph,
+            float available, float size, bool bold, float pictureHeight, TextDocumentGrid? characterGrid = null,
+            Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true)
+        {
+            var style = context.Styles.ForParagraph(paragraph);
+            size = (float?)style.PointSize ?? size;
+            bold = style.Bold ?? bold;
+            var alignment = TextStyleResolver.Alignment(paragraph, style);
+            if (paragraph.Runs.Length == 1 && paragraph.Runs[0].Equation?.Display == true &&
+                alignment == ParagraphAlignment.Left && !paragraph.ExplicitAlignment)
+                alignment = ParagraphAlignment.Center;
+            TextLine? label = null;
+            bool separateMarker = false;
+            float indent = 0, markerX = 0;
+            if (context.Numbering.TryGetValue(paragraph.Id, out var marker))
+            {
+                indent = (float)marker.TextIndent;
+                markerX = Math.Max(0, indent - (float)marker.HangingIndent);
+                if (firstFragment && marker.Text.Length > 0)
+                {
+                    label = Lines([new TextPiece(marker.Text, marker.Font, size, 0xff2d3e36, bold)],
+                        float.PositiveInfinity, size).First();
+                    separateMarker = marker.Suffix != TextListSuffix.None;
+                    markerX = Math.Max(0, markerX - (marker.Alignment switch
+                    {
+                        TextListAlignment.Center => label.Width / 2, TextListAlignment.Right => label.Width, _ => 0
+                    }));
+                    float gap = marker.Suffix == TextListSuffix.None ? 0 : size * .32f;
+                    indent = marker.Suffix == TextListSuffix.Tab
+                        ? Math.Max(indent, markerX + label.Width + gap) : markerX + label.Width + gap;
+                }
+                indent = Math.Clamp(indent, 0, Math.Max(0, available - 1));
+            }
+            foreach (var body in WordLines(pieces?.Where(piece => piece.Picture?.Model.Anchor is null) ??
+                ParagraphPieces(paragraph, context.Document.Assets, size, bold, style, notes: context.Notes[paragraph.Id]),
+                Math.Max(1, available - indent), size, pictureHeight,
+                lineWidth is null ? null : () => Math.Max(1, lineWidth() - indent), alignment: alignment,
+                typography: paragraph.Typography, punctuationCompression: context.Document.PunctuationCompression,
+                characterGrid: characterGrid))
+            {
+                yield return new(body, alignment, indent, label, markerX, paragraph.Id, separateMarker);
+                label = null;
             }
         }
 

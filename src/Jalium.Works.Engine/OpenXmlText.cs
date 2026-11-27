@@ -232,13 +232,13 @@ internal static partial class OpenXmlFormat
             GridOmission(row, "gridBefore") + Items(row, "tc").Sum(CellSpan) + GridOmission(row, "gridAfter")));
         if (columns is < 1 or > 63)
             return null;
-        var widths = Enumerable.Range(0, columns).Select(i => i < widthProperties.Length
-            ? Math.Clamp(Number(Attr(widthProperties[i], "w"), 1800) / 20, 1, 14_400) : 90d).ToImmutableArray();
 
         var tableProperties = Child(node, "tblPr");
         bool unsupportedLayout = !package.UsesWorksIdentities &&
             tableProperties?.Elements().Any(item => item.Name.LocalName is not ("tblW" or "tblLayout" or "tblCellMar")) == true;
         var tableMargins = ReadWordTableMargins(Child(tableProperties, "tblCellMar"), ref unsupportedLayout);
+        var layout = ReadWordTableLayout(Child(tableProperties, "tblLayout"), ref unsupportedLayout);
+        var preferredWidth = ReadWordTableWidth(Child(tableProperties, "tblW"), ref unsupportedLayout);
         var rows = ImmutableArray.CreateBuilder<TextTableRow>(rowElements.Length);
         var vertical = new List<(CellRange Range, int CellIndex)>();
         var active = new Dictionary<int, int>();
@@ -278,6 +278,7 @@ internal static partial class OpenXmlFormat
                 var model = new TextTableCell(package.Identity(key), paragraphs, span, HexColor(Attr(Child(properties, "shd"), "fill")))
                 {
                     Margins = ReadWordTableMargins(Child(properties, "tcMar"), ref unsupportedLayout),
+                    PreferredWidth = ReadWordTableWidth(Child(properties, "tcW"), ref unsupportedLayout),
                     VerticalAlignment = ReadWordCellVerticalAlignment(Child(properties, "vAlign"), ref unsupportedLayout)
                 };
                 if (Child(properties, "vMerge") is { } merge)
@@ -325,12 +326,35 @@ internal static partial class OpenXmlFormat
         if (unsupportedLayout || ChildrenDeep(node, "hMerge").Any() || ChildrenDeep(node, "tbl").Any() ||
             ChildrenDeep(node, "gridBefore").Any() || ChildrenDeep(node, "gridAfter").Any())
             notices.Add(Loss("DOC-TABLE-LAYOUT", part, "源表格的部分行列版式、样式、旧式合并、嵌套或省略格会按当前支持的网格转换。"));
-        return new TextTable(package.Identity($"table:{index}"), anchor, widths, rows.MoveToImmutable())
+        var modelRows = rows.MoveToImmutable();
+        var widths = ReadWordTableGrid(columns, widthProperties, modelRows, preferredWidth);
+        if (layout == TextTableLayout.Fixed && package.UsesWorksIdentities)
+        {
+            if (IsGridWidth(preferredWidth, widths.Sum(), widths.Length)) preferredWidth = null;
+            var offsets = new double[widths.Length + 1];
+            for (int column = 0; column < widths.Length; column++) offsets[column + 1] = offsets[column] + widths[column];
+            modelRows = modelRows.Select(row =>
+            {
+                int column = 0;
+                var cells = row.Cells.Select(cell =>
+                {
+                    double span = offsets[column + cell.ColumnSpan] - offsets[column];
+                    column += cell.ColumnSpan;
+                    return IsGridWidth(cell.PreferredWidth, span, cell.ColumnSpan) ? cell with { PreferredWidth = null } : cell;
+                }).ToImmutableArray();
+                return row with { Cells = cells };
+            }).ToImmutableArray();
+        }
+        return new TextTable(package.Identity($"table:{index}"), anchor, widths, modelRows)
         {
             VerticalMerges = vertical.Select(item => item.Range).Where(range => range.Bottom > range.Top).ToImmutableArray(),
-            CellMargins = tableMargins
+            CellMargins = tableMargins,
+            PreferredWidth = preferredWidth,
+            Layout = layout
         };
 
+        static bool IsGridWidth(TextTablePreferredWidth? width, double gridWidth, int columnCount) =>
+            width is { Unit: TextTableWidthUnit.Points } && Math.Abs(width.Value - gridWidth) <= .025 * (columnCount + 1);
         static int CellSpan(XElement cell) => Math.Clamp(Integer(Attr(Child(Child(cell, "tcPr"), "gridSpan"), "val"), 1), 1, 63);
         static int GridOmission(XElement row, string name) => Math.Clamp(Integer(Attr(Child(Child(row, "trPr"), name), "val"), 0), 0, 63);
         TextTableCell Empty(string key) => new(package.Identity(key), [new(package.Identity($"{key}:p:0"), [new TextRun("")])]);
@@ -669,11 +693,12 @@ internal static partial class OpenXmlFormat
     {
         string key = $"table:{tableIndex}";
         package.Identity(key, table.Id);
+        bool isFixed = table.Layout == TextTableLayout.Fixed;
         var properties = new XElement(W + "tblPr",
-            new XElement(W + "tblW", new XAttribute(W + "w", Twips(table.ColumnWidths.Sum())), new XAttribute(W + "type", "dxa")),
+            WriteWordTableWidth("tblW", table.PreferredWidth, isFixed ? table.ColumnWidths.Sum() : null),
             new XElement(W + "tblBorders", new[] { "top", "left", "bottom", "right", "insideH", "insideV" }.Select(edge =>
                 new XElement(W + edge, new XAttribute(W + "val", "single"), new XAttribute(W + "sz", 4), new XAttribute(W + "color", "C7D6CB")))),
-            new XElement(W + "tblLayout", new XAttribute(W + "type", "fixed")),
+            new XElement(W + "tblLayout", new XAttribute(W + "type", isFixed ? "fixed" : "autofit")),
             WriteWordTableMargins("tblCellMar", table.CellMargins));
         var grid = new XElement(W + "tblGrid", table.ColumnWidths.Select(width => new XElement(W + "gridCol", new XAttribute(W + "w", Twips(width)))));
         var slots = new TextTableGrid(table);
@@ -694,7 +719,7 @@ internal static partial class OpenXmlFormat
                     double width = table.ColumnWidths.Skip(slot.Range.Left).Take(cell.ColumnSpan).Sum();
                     return new XElement(W + "tc",
                         new XElement(W + "tcPr",
-                            new XElement(W + "tcW", new XAttribute(W + "w", Twips(width)), new XAttribute(W + "type", "dxa")),
+                            WriteWordTableWidth("tcW", cell.PreferredWidth, isFixed ? width : null),
                             cell.ColumnSpan != 1 ? new XElement(W + "gridSpan", new XAttribute(W + "val", cell.ColumnSpan)) : null,
                             slot.Range.Top != slot.Range.Bottom
                                 ? new XElement(W + "vMerge", slot.IsOwner ? new XAttribute(W + "val", "restart") : null) : null,

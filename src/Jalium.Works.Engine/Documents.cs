@@ -141,6 +141,9 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
 public sealed record TextTableCell(Guid Id, ImmutableArray<TextParagraph> Paragraphs, int ColumnSpan = 1, string? Fill = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTablePreferredWidth? PreferredWidth { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextTableMargins? Margins { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -167,6 +170,12 @@ public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<d
     /// <summary>Rectangles spanning multiple rows. The upper-left cell owns the content.</summary>
     public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public TextTableLayout Layout { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTablePreferredWidth? PreferredWidth { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextTableMargins? CellMargins { get; init; }
 
@@ -175,6 +184,29 @@ public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<d
 }
 
 public enum TextTableVerticalAlignment { Top, Center, Bottom }
+
+public enum TextTableLayout { Fixed, AutoFit }
+
+public enum TextTableWidthUnit { Points, Percent, None }
+
+/// <summary>A table width is relative to the text column. A cell width is relative to its table.</summary>
+public sealed record TextTablePreferredWidth(TextTableWidthUnit Unit, double Value = 0)
+{
+    internal bool IsValid => Unit switch
+    {
+        TextTableWidthUnit.Points => Value is >= 0 and <= 907_200,
+        TextTableWidthUnit.Percent => Value is >= 0 and <= 655.34,
+        TextTableWidthUnit.None => Value == 0,
+        _ => false
+    };
+
+    internal double? InPoints(double referenceWidth) => Unit switch
+    {
+        TextTableWidthUnit.Points => Value,
+        TextTableWidthUnit.Percent => referenceWidth * Value / 100,
+        _ => null
+    };
+}
 
 /// <summary>Cell margins in points. An unspecified side inherits the next applicable default.</summary>
 public sealed record TextTableMargins(double? Left = null, double? Top = null, double? Right = null, double? Bottom = null)
