@@ -391,6 +391,12 @@ DOCX 使用 `gridSpan` 和 `vMerge` 保存矩形区域。JWORK 保留结构与�
 
 桌面表格窗格提供「固定」「按内容」「铺满栏宽」。DOCX 通过 `tblLayout`、`tblW` 和 `tcW` 保存布局模式和首选宽度。SDK 和 JWORK 保留原始网格列与可选的磅或百分比首选宽度。应用新的布局模式时，会按当前网格和内容重建宽度设置。 [表格首选宽度](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablewidth?view=openxml-3.0.1) · [单元格首选宽度](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellwidth?view=openxml-3.0.1) · [列宽回归用例](../tests/Jalium.Works.Tests/WordTableSizingTests.cs)
 
+`InsertNestedTable` 在指定单元格内创建表格，返回表格标识和编辑结果。`afterParagraphId` 可指定该单元格内的段落，留空时插在首段之前。`GetNestedTables` 按内容顺序返回选中单元格的直属子表格，合并区域内的地址定位到首格。`TextDocument.Tables` 包含所有层级。子表格的 `ParentCellId` 指向所属单元格，`AfterParagraphId` 在该单元格内解析。模型支持包括正文表格在内的 32 层。 [WordprocessingML 单元格](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecell?view=openxml-3.0.1) · [嵌套表格回归用例](../tests/Jalium.Works.Tests/WordNestedTableTests.cs)
+
+合并单元格时，子表格与原内容一起迁移到首格。删除包含子表格的单元格，或调用 `DeleteTable` 删除父表格，会删除相应的子表格，可一次撤销。桌面窗格的「插入子表格」在选中单元格末段后创建表格，选择已有子表格后可返回其所属单元格。DOCX 将表格写入原生 `w:tc` 内，JWORK 保存层级和标识。
+
+固定页面将子表格限制在父单元格的内容宽度内。`GetTableColumnWidthsAsync` 默认按此宽度计算。子表格行可跨页，图片、脚注和文字随内容续排。直接子表格的重复表头会保留视觉样式，搜索与带标签 PDF 使用原始表头。带标签导出对各层表格应用连续表头要求。复制到电子表格时，子表格文字和图片按顺序归入所属目标单元格，预览给出转换提示。
+
 `SetTableHeaderRows` 设置从第一行起要在续页重复的行数，`0` 关闭重复。`SetTableRowKeepTogether` 使用从零起算的闭区间设置行分页。`true` 尽量整行换页，超过一页的行从新页开始续排。`false` 可从当前页剩余空间开始续排。`null` 使用 Works 默认策略，能在新页放下的行尽量保持完整。合并区域跨越表头和表身时，重复表头只在原位绘制。续页空间紧张时优先排下表身。PDF 续页表头以轮廓绘制，文字搜索及结构标签使用原始表头。 [WordprocessingML 表头](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableheader?view=openxml-3.0.1) · [WordprocessingML 行分页](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.cantsplit?view=openxml-3.0.1)
 
 `SetTableDefaultCellMargins` 设置整张表的默认内边距，`SetTableCellMargins` 设置选区内的内边距，单位为磅。四边各自读取单元格设置、DOCX 行级默认值、表格默认值，最后使用 5 磅。`null` 继承，`0` 表示零边距。`SetTableCellVerticalAlignment` 支持靠上、居中和靠下。合并区域中的地址定位到首格。DOCX 和 JWORK 保存这些属性，固定页面预览、PDF 和 PNG 使用相同的分页设置。桌面表格窗格在「布局」中提供表头、行跨页、对齐和选区内边距。 [WordprocessingML 单元格边距](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1) · [分页和导出回归用例](../tests/Jalium.Works.Tests/WordTablePaginationTests.cs)

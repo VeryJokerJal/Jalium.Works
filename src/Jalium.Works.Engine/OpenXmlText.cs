@@ -6,6 +6,8 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
+    private static readonly Guid NestedTableGap = new("a1530255-975a-4869-adee-88bec06b6c3a");
+
     private static TextDocument ReadText(PackageReader package, string part, XElement main,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
@@ -28,6 +30,7 @@ internal static partial class OpenXmlFormat
         var styleIds = styles?.ParagraphStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
         var elements = body.Elements().ToArray();
+        int tableIndex = 0;
         foreach (var element in elements)
         {
             package.CheckCancellation();
@@ -54,9 +57,10 @@ internal static partial class OpenXmlFormat
                     foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
                         paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds: styleIds));
             }
-            else if (element.Name.LocalName == "tbl" && ParseTable(element, package, tables.Count,
-                         paragraphs.Count == 0 ? null : paragraphs[^1].Id, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds) is { } table)
-                tables.Add(table);
+            else if (element.Name.LocalName == "tbl" && ReadTable(element, package, $"table:{tableIndex}",
+                         paragraphs.Count == 0 ? null : paragraphs[^1].Id, null, 1, tables,
+                         part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds))
+                tableIndex++;
             else if (element.Name.LocalName != "sectPr")
             {
                 foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
@@ -218,21 +222,25 @@ internal static partial class OpenXmlFormat
         return layout;
     }
 
-    private static TextTable? ParseTable(XElement node, PackageReader package, int index, Guid? anchor, string part,
+    private static bool ReadTable(XElement node, PackageReader package, string tableKey, Guid? anchor, Guid? parentCell, int depth,
+        ImmutableArray<TextTable>.Builder tables, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures, WordNumberingReader numbering,
         WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls, HashSet<string>? styleIds)
     {
+        if (depth > TextTableHierarchy.MaximumDepth || tables.Count + depth > TextTableHierarchy.MaximumTables)
+            throw new InvalidDataException("表格数量或嵌套层数超出容量。");
         var rowElements = Items(node, "tr").ToArray();
         if (rowElements.Length == 0)
-            return null;
+            return false;
         if (rowElements.Length > 12_000)
             throw new InvalidDataException("表格行数超出容量。");
         var widthProperties = Items(Child(node, "tblGrid"), "gridCol").ToArray();
         int columns = Math.Max(widthProperties.Length, rowElements.Max(row =>
             GridOmission(row, "gridBefore") + Items(row, "tc").Sum(CellSpan) + GridOmission(row, "gridAfter")));
         if (columns is < 1 or > 63)
-            return null;
+            return false;
 
+        int insertAt = tables.Count;
         var tableProperties = Child(node, "tblPr");
         bool unsupportedLayout = !package.UsesWorksIdentities &&
             tableProperties?.Elements().Any(item => item.Name.LocalName is not ("tblW" or "tblLayout" or "tblCellMar")) == true;
@@ -247,7 +255,7 @@ internal static partial class OpenXmlFormat
         {
             package.CheckCancellation();
             int rowNumber = rows.Count;
-            string rowKey = $"table:{index}:row:{rowNumber}";
+            string rowKey = $"{tableKey}:row:{rowNumber}";
             var cells = ImmutableArray.CreateBuilder<TextTableCell>();
             var next = new Dictionary<int, int>();
             var rowProperties = Child(row, "trPr");
@@ -263,19 +271,29 @@ internal static partial class OpenXmlFormat
             foreach (var cell in Items(row, "tc"))
             {
                 string key = $"{rowKey}:cell:{sourceCell++}";
+                Guid cellId = package.Identity(key);
                 int column = occupied;
                 int span = CellSpan(cell);
                 occupied += span;
-                var paragraphs = ChildrenDeep(cell, "p").Select((element, n) =>
-                    ParseParagraph(element, package.Identity($"{key}:p:{n}"), part, notices, navigation, pictures, numbering, revisions, notes, controls,
-                        allowFloatingPictures: false, styleIds: styleIds)).ToImmutableArray();
-                if (paragraphs.IsEmpty)
-                    paragraphs = [new TextParagraph(package.Identity($"{key}:p:0"), [new TextRun("")])];
+                var text = ImmutableArray.CreateBuilder<TextParagraph>();
+                int childrenStart = tables.Count, childIndex = 0, nativeParagraph = 0;
+                foreach (var block in ReadWordCellBlocks(cell))
+                {
+                    if (block.Name.LocalName == "p") AddParagraph(block);
+                    else if (ReadTable(block, package, NestedWordTableKey(key, childIndex), text.Count == 0 ? null : text[^1].Id, cellId, depth + 1,
+                        tables, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds)) childIndex++;
+                    else
+                    {
+                        unsupportedLayout = true;
+                        foreach (var paragraph in ChildrenDeep(block, "p")) AddParagraph(paragraph);
+                    }
+                }
+                if (text.Count == 0) text.Add(new(package.Identity($"{key}:p:0"), [new TextRun("")]));
                 var properties = Child(cell, "tcPr");
                 if (!package.UsesWorksIdentities)
                     unsupportedLayout |= properties?.Elements().Any(item => item.Name.LocalName is not
                         ("tcW" or "gridSpan" or "vMerge" or "shd" or "tcMar" or "vAlign")) == true;
-                var model = new TextTableCell(package.Identity(key), paragraphs, span, HexColor(Attr(Child(properties, "shd"), "fill")))
+                var model = new TextTableCell(cellId, text.ToImmutable(), span, HexColor(Attr(Child(properties, "shd"), "fill")))
                 {
                     Margins = ReadWordTableMargins(Child(properties, "tcMar"), ref unsupportedLayout),
                     PreferredWidth = ReadWordTableWidth(Child(properties, "tcW"), ref unsupportedLayout),
@@ -296,13 +314,16 @@ internal static partial class OpenXmlFormat
                         var (range, cellIndex) = vertical[group];
                         vertical[group] = (range with { End = end }, cellIndex);
                         next.Add(column, group);
-                        if (TextTableGrid.HasContent(model) || cell.Descendants().Any(item => item.Name.LocalName is
+                        if (tables.Count > childrenStart || TextTableGrid.HasContent(model) || cell.Descendants().Any(item => item.Name.LocalName is
                             "footnoteReference" or "endnoteReference" or "commentRangeStart" or "commentRangeEnd" or "commentReference" or
                             "permStart" or "permEnd" or "ins" or "del"))
                         {
                             recoveredContent = true;
                             var first = rows[range.Top];
                             var owner = first.Cells[cellIndex];
+                            for (int child = childrenStart; child < tables.Count; child++)
+                                if (tables[child].ParentCellId == cellId)
+                                    tables[child] = tables[child] with { ParentCellId = owner.Id, AfterParagraphId = tables[child].AfterParagraphId ?? owner.Paragraphs[^1].Id };
                             rows[range.Top] = first with { Cells = first.Cells.SetItem(cellIndex,
                                 owner with { Paragraphs = owner.Paragraphs.AddRange(model.Paragraphs) }) };
                             model = model with { Paragraphs = [new(package.Identity($"{key}:continuation"), [new TextRun("")])] };
@@ -311,6 +332,15 @@ internal static partial class OpenXmlFormat
                     else orphanMerge = true;
                 }
                 cells.Add(model);
+
+                void AddParagraph(XElement paragraph)
+                {
+                    int index = nativeParagraph++;
+                    if (package.UsesWorksIdentities && !paragraph.HasAttributes && paragraph.IsEmpty &&
+                        package.Identity($"{key}:gap:{index}") == NestedTableGap) return;
+                    text.Add(ParseParagraph(paragraph, package.Identity($"{key}:p:{text.Count}"),
+                        part, notices, navigation, pictures, numbering, revisions, notes, controls, allowFloatingPictures: false, styleIds: styleIds));
+                }
             }
             for (; occupied < columns; occupied++)
                 cells.Add(Empty($"{rowKey}:cell:{sourceCell++}"));
@@ -323,9 +353,9 @@ internal static partial class OpenXmlFormat
         }
         if (orphanMerge) notices.Add(Loss("DOC-TABLE-VERTICAL-MERGE", part, "无法与上一行对齐的纵向合并已作为独立单元格保留。"));
         if (recoveredContent) notices.Add(Loss("DOC-TABLE-MERGED-CONTENT", part, "续接格中的正文已追加到所属合并单元格。"));
-        if (unsupportedLayout || ChildrenDeep(node, "hMerge").Any() || ChildrenDeep(node, "tbl").Any() ||
+        if (unsupportedLayout || ChildrenDeep(node, "hMerge").Any() ||
             ChildrenDeep(node, "gridBefore").Any() || ChildrenDeep(node, "gridAfter").Any())
-            notices.Add(Loss("DOC-TABLE-LAYOUT", part, "源表格的部分行列版式、样式、旧式合并、嵌套或省略格会按当前支持的网格转换。"));
+            notices.Add(Loss("DOC-TABLE-LAYOUT", part, "源表格的部分行列版式、样式、旧式合并或省略格会按当前支持的网格转换。"));
         var modelRows = rows.MoveToImmutable();
         var widths = ReadWordTableGrid(columns, widthProperties, modelRows, preferredWidth);
         if (layout == TextTableLayout.Fixed && package.UsesWorksIdentities)
@@ -345,13 +375,15 @@ internal static partial class OpenXmlFormat
                 return row with { Cells = cells };
             }).ToImmutableArray();
         }
-        return new TextTable(package.Identity($"table:{index}"), anchor, widths, modelRows)
+        tables.Insert(insertAt, new TextTable(package.Identity(tableKey), anchor, widths, modelRows)
         {
+            ParentCellId = parentCell,
             VerticalMerges = vertical.Select(item => item.Range).Where(range => range.Bottom > range.Top).ToImmutableArray(),
             CellMargins = tableMargins,
             PreferredWidth = preferredWidth,
             Layout = layout
-        };
+        });
+        return true;
 
         static bool IsGridWidth(TextTablePreferredWidth? width, double gridWidth, int columnCount) =>
             width is { Unit: TextTableWidthUnit.Points } && Math.Abs(width.Value - gridWidth) <= .025 * (columnCount + 1);
@@ -359,6 +391,20 @@ internal static partial class OpenXmlFormat
         static int GridOmission(XElement row, string name) => Math.Clamp(Integer(Attr(Child(Child(row, "trPr"), name), "val"), 0), 0, 63);
         TextTableCell Empty(string key) => new(package.Identity(key), [new(package.Identity($"{key}:p:0"), [new TextRun("")])]);
     }
+
+    private static IEnumerable<XElement> ReadWordCellBlocks(XElement cell)
+    {
+        var stack = new Stack<XElement>(cell.Elements().Reverse());
+        while (stack.TryPop(out var block))
+        {
+            if (block.Name.Namespace == cell.Name.Namespace && block.Name.LocalName is "p" or "tbl")
+                yield return block;
+            else if (block.Name.LocalName != "tcPr")
+                foreach (var child in block.Elements().Reverse()) stack.Push(child);
+        }
+    }
+
+    private static string NestedWordTableKey(string cellKey, int index) => $"nested:{StableIds.From(cellKey, $"table:{index}"):N}";
 
     private static TextParagraph ParseParagraph(XElement paragraph, Guid id, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures,
@@ -559,7 +605,7 @@ internal static partial class OpenXmlFormat
         var figureGroups = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
         var controls = new WordContentControlWriter(package, document, relationships, pictures);
         var numbering = new WordNumberingWriter(package, document);
-        var tableGroups = document.Tables.ToLookup(table => table.AfterParagraphId);
+        var tableGroups = new TextTableHierarchy(document.Tables);
         var layouts = TextSections.Resolve(document);
         if (numbering.HasLists) relationships.Add(("rIdNumbering", "numbering", "numbering.xml"));
         WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PunctuationCompression,
@@ -567,8 +613,8 @@ internal static partial class OpenXmlFormat
             notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings));
         int sectionIndex = 0;
         int tableIndex = 0;
-        foreach (var table in tableGroups[null])
-            content.Add(WriteTable(package, table, tableIndex++, navigation, pictures, numbering, controls));
+        foreach (var table in tableGroups.At(null, null))
+            content.Add(WriteTable(package, table, $"table:{tableIndex++}", tableGroups, navigation, pictures, numbering, controls));
         for (int index = 0; index < document.Paragraphs.Length; index++)
         {
             var paragraph = document.Paragraphs[index];
@@ -590,8 +636,8 @@ internal static partial class OpenXmlFormat
             }
             if (figureGroups.Contains(paragraph.Id)) element.Add(figureGroups[paragraph.Id].Select(figureWriter.Write));
             content.Add(element);
-            foreach (var table in tableGroups[paragraph.Id])
-                content.Add(WriteTable(package, table, tableIndex++, navigation, pictures, numbering, controls));
+            foreach (var table in tableGroups.At(null, paragraph.Id))
+                content.Add(WriteTable(package, table, $"table:{tableIndex++}", tableGroups, navigation, pictures, numbering, controls));
         }
         controls.WriteParts();
         package.Main(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
@@ -688,10 +734,10 @@ internal static partial class OpenXmlFormat
             ? new XElement(W + name, new XAttribute(W + "val", value ? "1" : "0")) : null;
     }
 
-    private static XElement WriteTable(PackageWriter package, TextTable table, int tableIndex, TextNavigationWriter navigation, WordPictureWriter pictures,
+    private static XElement WriteTable(PackageWriter package, TextTable table, string key, TextTableHierarchy tables,
+        TextNavigationWriter navigation, WordPictureWriter pictures,
         WordNumberingWriter numbering, WordContentControlWriter controls)
     {
-        string key = $"table:{tableIndex}";
         package.Identity(key, table.Id);
         bool isFixed = table.Layout == TextTableLayout.Fixed;
         var properties = new XElement(W + "tblPr",
@@ -727,14 +773,43 @@ internal static partial class OpenXmlFormat
                             WriteWordTableMargins("tcMar", cell.Margins),
                             cell.VerticalAlignment != TextTableVerticalAlignment.Top ? new XElement(W + "vAlign",
                                 new XAttribute(W + "val", cell.VerticalAlignment == TextTableVerticalAlignment.Center ? "center" : "bottom")) : null),
-                        cell.Paragraphs.Select((p, i) =>
-                        {
-                            package.Identity($"{cellKey}:p:{i}", p.Id);
-                            return WriteParagraph(p, navigation, pictures, numbering, controls);
-                        }));
+                        CellBlocks(cell, cellKey));
                 }));
         });
         return new XElement(W + "tbl", properties, grid, rows);
+
+        IEnumerable<XElement> CellBlocks(TextTableCell cell, string cellKey)
+        {
+            int childIndex = 0, nativeParagraph = 0;
+            foreach (var child in ChildrenAfter(null)) yield return child;
+            for (int index = 0; index < cell.Paragraphs.Length; index++)
+            {
+                var paragraph = cell.Paragraphs[index];
+                package.Identity($"{cellKey}:p:{index}", paragraph.Id);
+                nativeParagraph++;
+                yield return WriteParagraph(paragraph, navigation, pictures, numbering, controls);
+                bool lastWasTable = false;
+                foreach (var child in ChildrenAfter(paragraph.Id)) { yield return child; lastWasTable = true; }
+                if (lastWasTable && index == cell.Paragraphs.Length - 1) yield return Gap();
+            }
+
+            IEnumerable<XElement> ChildrenAfter(Guid? anchor)
+            {
+                bool first = true;
+                foreach (var child in tables.At(cell.Id, anchor))
+                {
+                    if (!first) yield return Gap();
+                    yield return WriteTable(package, child, NestedWordTableKey(cellKey, childIndex++), tables, navigation, pictures, numbering, controls);
+                    first = false;
+                }
+            }
+
+            XElement Gap()
+            {
+                package.Identity($"{cellKey}:gap:{nativeParagraph++}", NestedTableGap);
+                return new XElement(W + "p");
+            }
+        }
 
         static int Twips(double value) => (int)Math.Round(value * 20);
     }

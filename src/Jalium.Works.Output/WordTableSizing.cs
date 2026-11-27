@@ -12,9 +12,22 @@ public static partial class DocumentOutput
         if (availableWidth is { } width && (!double.IsFinite(width) || width <= 0 || width > 14_400))
             throw new ArgumentOutOfRangeException(nameof(availableWidth));
         cancellationToken.ThrowIfCancellationRequested();
+        var ancestry = new List<TextTableOwner>();
+        var hierarchy = new TextTableHierarchy(document.Tables);
+        if (availableWidth is null && table.ParentCellId.HasValue)
+        {
+            var child = table;
+            while (hierarchy.ParentOf(child) is { } owner)
+            {
+                ancestry.Add(owner);
+                child = owner.Table;
+            }
+            ancestry.Reverse();
+        }
         var layouts = document.GetSectionLayouts();
         int sectionIndex = 0;
-        if (table.AfterParagraphId is { } anchor)
+        var root = ancestry.Count > 0 ? ancestry[0].Table : table;
+        if (root.AfterParagraphId is { } anchor)
             foreach (var paragraph in document.Paragraphs)
             {
                 if (sectionIndex < document.SectionBreaks.Length && document.SectionBreaks[sectionIndex].AfterParagraphId == paragraph.Id)
@@ -29,46 +42,69 @@ public static partial class DocumentOutput
         {
             FontAssets = settings.FontAssets
         };
-        return renderer.MeasureWordTableColumns(document, table, limit, height);
+        return renderer.MeasureWordTableColumns(document, table, ancestry, limit, height);
     }
 
     private sealed partial class PageRenderer
     {
-        private Dictionary<(Guid Table, double Width, float Height), ImmutableArray<double>>? _measuredTableColumns;
+        private Dictionary<(Guid Table, double Width, float Height, bool Intrinsic), ImmutableArray<double>>? _measuredTableColumns;
 
-        internal ImmutableArray<double> MeasureWordTableColumns(TextDocument document, TextTable table, double available, float bodyHeight)
+        internal ImmutableArray<double> MeasureWordTableColumns(TextDocument document, TextTable table, IReadOnlyList<TextTableOwner> ancestry,
+            double available, float bodyHeight)
         {
-            if (table.Layout == TextTableLayout.Fixed) return ResolveFixedTableColumns(table, available);
+            if (ancestry.Count == 0 && table.Layout == TextTableLayout.Fixed) return ResolveFixedTableColumns(table, available);
             var context = new WordParagraphContext(document, TextNotes.Resolve(document).ToLookup(entry => entry.Note.ParagraphId));
-            var grid = new TextTableGrid(table);
             if (ManagedWordFonts.TryCreate(token, FontAssets, out _managedWordFonts, culture: culture))
             {
-                try { return ResolveWordTableColumns(context, table, grid, available, bodyHeight); }
-                catch (ManagedWordFontUnavailableException) { _managedWordFonts = null; }
+                try { return Measure(); }
+                catch (ManagedWordFontUnavailableException)
+                {
+                    _managedWordFonts = null;
+                    _measuredTableColumns?.Clear();
+                }
             }
             RegisterFontAssets();
-            return ResolveWordTableColumns(context, table, grid, available, bodyHeight);
+            return Measure();
+
+            ImmutableArray<double> Measure()
+            {
+                double width = available;
+                float height = bodyHeight;
+                foreach (var owner in ancestry)
+                {
+                    var parent = owner.Table;
+                    var cell = owner.Slot;
+                    var edges = WordTableEdges(context, parent, new(parent), width, height);
+                    float span = edges[cell.Range.Right + 1] - edges[cell.Range.Left];
+                    var margins = TextTableMargins.Resolve(cell.Cell.Margins, parent.Rows[cell.Row].CellMargins, parent.CellMargins);
+                    var (left, right) = FitTablePadding(margins.Left!.Value, margins.Right!.Value, span - 1);
+                    var (top, bottom) = FitTablePadding(margins.Top!.Value, margins.Bottom!.Value, height - 34);
+                    width = Math.Max(1, span - left - right);
+                    height = Math.Max(1, height - top - bottom);
+                }
+                return ResolveWordTableColumns(context, table, new(table), width, height);
+            }
         }
 
         private ImmutableArray<double> ResolveWordTableColumns(WordParagraphContext context, TextTable table, TextTableGrid grid,
-            double available, float bodyHeight)
+            double available, float bodyHeight, bool intrinsic = false)
         {
-            if (table.Layout == TextTableLayout.Fixed) return ResolveFixedTableColumns(table, available);
+            if (table.Layout == TextTableLayout.Fixed) return ResolveFixedTableColumns(table, available, intrinsic);
             var cache = _measuredTableColumns ??= [];
-            var key = (table.Id, available, bodyHeight);
+            var key = (table.Id, available, bodyHeight, intrinsic);
             if (!cache.TryGetValue(key, out var widths))
             {
-                widths = MeasureFittedTableColumns(context, table, grid, available, bodyHeight);
+                widths = MeasureFittedTableColumns(context, table, grid, available, bodyHeight, intrinsic);
                 cache.Add(key, widths);
             }
             return widths;
         }
 
         private ImmutableArray<double> MeasureFittedTableColumns(WordParagraphContext context, TextTable table, TextTableGrid grid,
-            double available, float bodyHeight)
+            double available, float bodyHeight, bool intrinsic)
         {
             int columns = table.ColumnWidths.Length;
-            double? requested = table.PreferredWidth?.InPoints(available);
+            double? requested = PreferredTableWidth(table, available, intrinsic);
             double preferredReference = Math.Min(available, requested ?? available);
             var constraints = new TableColumnDemand[columns, columns];
             foreach (var slot in grid.Owners())
@@ -88,6 +124,14 @@ public static partial class DocumentOutput
                         foreach (var piece in line.Body.Spans)
                             atomic = Math.Max(atomic, Math.Min(piece.Width, (piece.Font?.Size ?? 12) * 1.4));
                     }
+                foreach (var child in context.Tables.Children(slot.Cell.Id))
+                {
+                    var childWidths = ResolveWordTableColumns(context, child, new(child), Math.Max(1, available - padding), pictureHeight, intrinsic: true);
+                    double content = childWidths.Sum();
+                    narrow = Math.Max(narrow, content);
+                    natural = Math.Max(natural, content);
+                    atomic = Math.Max(atomic, Math.Min(content, childWidths.Length * 12));
+                }
                 int first = slot.Range.Left, last = slot.Range.Right;
                 double hint = slot.Cell.PreferredWidth?.InPoints(preferredReference) ?? 0;
                 var measured = new TableColumnDemand(AtMostAvailable(atomic + padding), AtMostAvailable(narrow + padding),
@@ -129,9 +173,12 @@ public static partial class DocumentOutput
             double AtMostAvailable(double points) => Math.Min(available, Math.Ceiling(points * 20 + 1) / 20);
         }
 
-        private static ImmutableArray<double> ResolveFixedTableColumns(TextTable table, double available)
+        private static double? PreferredTableWidth(TextTable table, double available, bool intrinsic) =>
+            intrinsic && table.PreferredWidth is { Unit: TextTableWidthUnit.Percent } ? null : table.PreferredWidth?.InPoints(available);
+
+        private static ImmutableArray<double> ResolveFixedTableColumns(TextTable table, double available, bool intrinsic = false)
         {
-            double? requested = table.PreferredWidth?.InPoints(available);
+            double? requested = PreferredTableWidth(table, available, intrinsic);
             var source = table.ColumnWidths;
             var first = table.Rows[0].Cells;
             double referenceWidth = Math.Min(available, requested ?? source.Sum());

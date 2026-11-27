@@ -10,6 +10,27 @@ public static partial class WordSdk
     public static TextTable GetTable(WorksSession session, Guid tableId, long? revision = null) =>
         FindTable(GetDocument(session, revision), tableId);
 
+    public static ImmutableArray<TextTable> GetNestedTables(WorksSession session, Guid tableId, CellAddress address, long? revision = null)
+    {
+        var document = GetDocument(session, revision);
+        var owner = new TextTableGrid(FindTable(document, tableId)).Resolve(address).Cell;
+        return [.. new TextTableHierarchy(document.Tables).TablesInCell(owner)];
+    }
+
+    /// <summary>Inserts a table inside the resolved cell. A null anchor places it before the cell's first paragraph.</summary>
+    public static (Guid TableId, EditResult Edit) InsertNestedTable(WorksSession session, Guid tableId, CellAddress address,
+        int rows, int columns, Guid? afterParagraphId = null, long? revision = null)
+    {
+        var id = Guid.NewGuid();
+        var edit = EditTables(session, revision, document => document.Tables.Add(WordTableStructure.CreateNestedTable(id,
+            document, FindTable(document, tableId), address, rows, columns, afterParagraphId)));
+        return (id, edit);
+    }
+
+    /// <summary>Deletes the table and its descendants in one edit.</summary>
+    public static EditResult DeleteTable(WorksSession session, Guid tableId, long? revision = null) =>
+        EditTables(session, revision, document => WordTableStructure.RemoveTable(document, FindTable(document, tableId)));
+
     /// <summary>Merges the rectangle and retains populated cells as paragraphs in row order.</summary>
     public static EditResult MergeTableCells(WorksSession session, Guid tableId, CellRange range, long? revision = null) =>
         EditTable(session, tableId, revision, (document, table) => WordTableStructure.Merge(document, table, range));
@@ -56,22 +77,100 @@ public static partial class WordSdk
         document.Tables.FirstOrDefault(table => table.Id == id) ??
         throw new ArgumentException("找不到指定的正文表格。", nameof(id));
 
-    private static EditResult EditTable(WorksSession session, Guid tableId, long? revision, Func<TextDocument, TextTable, TextTable> change)
+    private static EditResult EditTable(WorksSession session, Guid tableId, long? revision, Func<TextDocument, TextTable, TextTable> change) =>
+        EditTables(session, revision, document =>
+        {
+            var original = FindTable(document, tableId);
+            return WordTableStructure.ReplaceTable(document, original, change(document, original));
+        });
+
+    private static EditResult EditTables(WorksSession session, long? revision, Func<TextDocument, ImmutableArray<TextTable>> change)
     {
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
         if (snapshot.Document is not TextDocument document)
             throw new ArgumentException("表格编辑需要正文会话。", nameof(session));
-        var original = FindTable(document, tableId);
-        var replacement = change(document, original);
         return session.ApplyCommands(new(document.Id, snapshot.Revision, Guid.NewGuid(), "word.table",
-            [new ReplaceParagraphs(document.Paragraphs, document.Tables.Replace(original, replacement),
+            [new ReplaceParagraphs(document.Paragraphs, change(document),
                 RevisionAuthor: "Works SDK", RevisionTime: DateTimeOffset.UtcNow)]));
     }
 }
 
 internal static class WordTableStructure
 {
+    internal static TextTable CreateNestedTable(Guid id, TextDocument document, TextTable parent, CellAddress address,
+        int rows, int columns, Guid? afterParagraphId)
+    {
+        if (rows is < 1 or > 12_000) throw new ArgumentOutOfRangeException(nameof(rows));
+        if (columns is < 1 or > 63) throw new ArgumentOutOfRangeException(nameof(columns));
+        if ((long)rows * columns > 100_000 || document.Tables.Length >= TextTableHierarchy.MaximumTables ||
+            new TextTableHierarchy(document.Tables).Depth(parent) >= TextTableHierarchy.MaximumDepth)
+            throw new InvalidOperationException("嵌套表格超出文档的层级或对象容量。");
+        var owner = new TextTableGrid(parent).Resolve(address).Cell;
+        if (afterParagraphId is { } anchor && !owner.Paragraphs.Any(paragraph => paragraph.Id == anchor))
+            throw new ArgumentException("请指定所属单元格内的段落。", nameof(afterParagraphId));
+        return new(id, afterParagraphId, [.. Enumerable.Repeat(90d, columns)], [.. Enumerable.Range(0, rows).Select(_ => TextTableRow.Create(columns))])
+        {
+            ParentCellId = owner.Id,
+            Layout = TextTableLayout.AutoFit,
+            PreferredWidth = new(TextTableWidthUnit.Percent, 100)
+        };
+    }
+
+    internal static ImmutableArray<TextTable> RemoveTable(TextDocument document, TextTable table)
+    {
+        var hierarchy = new TextTableHierarchy(document.Tables);
+        var removed = hierarchy.Descendants(table).Select(child => child.Id).Append(table.Id).ToHashSet();
+        return document.Tables.RemoveAll(candidate => removed.Contains(candidate.Id));
+    }
+
+    internal static ImmutableArray<TextTable> ReplaceTable(TextDocument document, TextTable original, TextTable replacement)
+    {
+        if (ReferenceEquals(original, replacement)) return document.Tables;
+        var tables = document.Tables.Replace(original, replacement);
+        if (!tables.Any(table => table.ParentCellId.HasValue)) return tables;
+        var previous = original.Rows.SelectMany(row => row.Cells).ToDictionary(cell => cell.Id);
+        var direct = tables.Where(table => table.ParentCellId is { } parent && previous.ContainsKey(parent)).ToArray();
+        if (direct.Length == 0) return tables;
+
+        var current = replacement.Rows.SelectMany(row => row.Cells).ToDictionary(cell => cell.Id);
+        var paragraphOwners = current.Values.SelectMany(cell => cell.Paragraphs.Select(paragraph => (paragraph.Id, Cell: cell)))
+            .ToDictionary(entry => entry.Id, entry => entry.Cell);
+        var hierarchy = new TextTableHierarchy(document.Tables);
+        var removed = new HashSet<Guid>();
+        foreach (var child in direct)
+        {
+            var old = previous[child.ParentCellId!.Value];
+            var owner = current.GetValueOrDefault(old.Id) ?? old.Paragraphs.Select(paragraph => paragraphOwners.GetValueOrDefault(paragraph.Id))
+                .FirstOrDefault(candidate => candidate is not null);
+            if (owner is null)
+            {
+                removed.Add(child.Id);
+                removed.UnionWith(hierarchy.Descendants(child).Select(descendant => descendant.Id));
+                continue;
+            }
+
+            var paragraphs = owner.Paragraphs;
+            Guid? after = child.AfterParagraphId;
+            if (after is null || !paragraphs.Any(paragraph => paragraph.Id == after))
+            {
+                // Keep the child at the same point in the source cell's content when its cell is merged or edited.
+                int at = after is null ? -1 : DocumentValidation.FindIndex(old.Paragraphs, paragraph => paragraph.Id == after);
+                after = old.Paragraphs.Take(at + 1).Reverse().Select(paragraph => (Guid?)paragraph.Id)
+                    .FirstOrDefault(id => paragraphs.Any(paragraph => paragraph.Id == id));
+                if (after is null && owner.Id != old.Id)
+                {
+                    var first = old.Paragraphs.First(paragraph => paragraphOwners.ContainsKey(paragraph.Id));
+                    int position = DocumentValidation.FindIndex(paragraphs, paragraph => paragraph.Id == first.Id);
+                    if (position > 0) after = paragraphs[position - 1].Id;
+                }
+            }
+            if (owner.Id != old.Id || after != child.AfterParagraphId)
+                tables = tables.Replace(child, child with { ParentCellId = owner.Id, AfterParagraphId = after });
+        }
+        return removed.Count == 0 ? tables : tables.RemoveAll(table => removed.Contains(table.Id));
+    }
+
     internal static TextTable Merge(TextDocument document, TextTable table, CellRange selection)
     {
         if (selection.Top < 0 || selection.Left < 0 || selection.Bottom >= table.Rows.Length ||
@@ -90,10 +189,11 @@ internal static class WordTableStructure
             .Concat(document.EditableRanges.SelectMany(range => new[] { range.Start.ParagraphId, range.End.ParagraphId }))
             .ToHashSet();
         var owner = selected[0];
+        var hierarchy = new TextTableHierarchy(document.Tables);
         var top = owner.Cell with
         {
             Paragraphs = owner.Cell.Paragraphs.AddRange(selected.Skip(1).Select(slot => slot.Cell)
-                .Where(cell => TextTableGrid.HasContent(cell) || cell.Paragraphs.Any(paragraph => anchored.Contains(paragraph.Id)))
+                .Where(cell => TextTableGrid.HasContent(cell) || cell.Paragraphs.Any(paragraph => anchored.Contains(paragraph.Id)) || hierarchy.Children(cell.Id).Any())
                 .SelectMany(cell => cell.Paragraphs))
         };
         var normalized = new CellRange(new(selection.Top, selection.Left), new(selection.Bottom, selection.Right));
@@ -146,7 +246,7 @@ internal static class WordTableStructure
         return table with { ColumnWidths = table.ColumnWidths.SetItem(column, points) };
     }
 
-    internal static bool UsesFittedColumns(TextTable table) => table.Layout == TextTableLayout.AutoFit ||
+    internal static bool UsesFittedColumns(TextTable table) => table.ParentCellId is not null || table.Layout == TextTableLayout.AutoFit ||
         table.PreferredWidth is not null || table.Rows[0].Cells.Any(cell => cell.PreferredWidth is not null);
 
     internal static TextTable SetLayout(TextTable table, TextTableLayout layout, TextTablePreferredWidth? preferredWidth,

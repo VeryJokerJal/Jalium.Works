@@ -10,6 +10,7 @@ internal static partial class OpenXmlFormat
     private const string OfficeRelationship = "http://schemas.openxmlformats.org/officeDocument/2006/relationships/";
     private const string StrictRelationship = "http://purl.oclc.org/ooxml/officeDocument/relationships/";
     private const string IdentityRelationship = "https://works.jalium.app/relationships/identity";
+    private const string StrictWordNamespace = "http://purl.oclc.org/ooxml/wordprocessingml/main";
     private static readonly XNamespace Types = "http://schemas.openxmlformats.org/package/2006/content-types";
     private static readonly XNamespace Relations = "http://schemas.openxmlformats.org/package/2006/relationships";
     private static readonly XNamespace R = OfficeRelationship.TrimEnd('/');
@@ -24,7 +25,7 @@ internal static partial class OpenXmlFormat
         using var package = new PackageReader(bytes, token);
         var root = package.Related("", "officeDocument")
             ?? throw new InvalidDataException("Office 包缺少主文档关系。");
-        var main = package.Xml(root);
+        var main = package.Xml(root, mainDocument: true);
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         if (package.Parts.Any(part => part.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)))
             notices.Add(Loss("OOXML-SIGNATURE", "数字签名", "编辑后的副本会失去源文件签名。"));
@@ -32,7 +33,7 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("OOXML-MACRO", "宏项目", "当前版本不会执行宏。重新生成的文件无法保留 VBA 项目。"));
         var format = main.Name.LocalName switch
         {
-            "document" when main.Name.Namespace == W || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/wordprocessingml/main" => DocumentFormat.Docx,
+            "document" when main.Name.Namespace == W || main.Name.NamespaceName == StrictWordNamespace => DocumentFormat.Docx,
             "workbook" when main.Name.Namespace == S || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/spreadsheetml/main" => DocumentFormat.Xlsx,
             "presentation" when main.Name.Namespace == P || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/presentationml/main" => DocumentFormat.Pptx,
             _ => throw new NotSupportedException("主部件不属于受支持的 OOXML 文字、工作簿或演示格式。")
@@ -244,9 +245,10 @@ internal static partial class OpenXmlFormat
 
         internal void PreserveExternal(string from, string id) => _preservedExternal.Add((from, id));
 
-        internal XElement Xml(string name) => TryXml(name) ?? throw new InvalidDataException($"Office 包缺少部件 {name}。");
+        internal XElement Xml(string name, bool mainDocument = false) => TryXml(name, mainDocument) ??
+            throw new InvalidDataException($"Office 包缺少部件 {name}。");
 
-        internal XElement? TryXml(string name)
+        internal XElement? TryXml(string name, bool mainDocument = false)
         {
             _token.ThrowIfCancellationRequested();
             if (!_parts.TryGetValue(name, out var entry))
@@ -270,10 +272,13 @@ internal static partial class OpenXmlFormat
             payload.Position = 0;
             using (var check = XmlReader.Create(payload, settings))
             {
-                int nodes = 0;
+                int nodes = 0, maximumDepth = 96;
                 while (check.Read())
                 {
-                    if (check.Depth > 96 || ++nodes > 6_000_000)
+                    if (mainDocument && check.Depth == 0 && check.NodeType == XmlNodeType.Element && check.LocalName == "document" &&
+                        (check.NamespaceURI == W.NamespaceName || check.NamespaceURI == StrictWordNamespace))
+                        maximumDepth += 3 * (TextTableHierarchy.MaximumDepth - 1); // Each nested table adds w:tbl, w:tr and w:tc.
+                    if (check.Depth > maximumDepth || ++nodes > 6_000_000)
                         throw new InvalidDataException("Office XML 超出结构预算。");
                     if ((nodes & 2047) == 0)
                         _token.ThrowIfCancellationRequested();

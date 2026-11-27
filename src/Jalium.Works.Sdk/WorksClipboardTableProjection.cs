@@ -7,7 +7,7 @@ namespace Jalium.Works.Sdk;
 public static partial class WorksClipboard
 {
     internal static WorksTableClipboard ProjectTable(TextTable table, IReadOnlyDictionary<Guid, RasterAsset> sourceAssets,
-        TextStyleSheet? sourceStyles = null)
+        TextStyleSheet? sourceStyles = null, TextTableHierarchy? hierarchy = null)
     {
         if ((long)table.Rows.Length * table.ColumnWidths.Length > WorksClipboard.MaximumTableCells)
             throw new InvalidDataException("一次最多可复制 20,000 个表格单元格。");
@@ -15,7 +15,7 @@ public static partial class WorksClipboard
         var notices = ImmutableArray.CreateBuilder<WorksPasteNotice>();
         var assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
         var styles = new TextStyleResolver(sourceStyles);
-        bool mixed = false, typography = false, special = false, floating = false, colors = false;
+        bool mixed = false, typography = false, special = false, floating = false, colors = false, nested = false;
         var rows = ImmutableArray.CreateBuilder<WorksTableClipboardRow>(table.Rows.Length);
         foreach (var row in table.Rows)
         {
@@ -35,6 +35,7 @@ public static partial class WorksClipboard
         if (special) notices.Add(new("TABLE-TEXT-OBJECTS", "公式、内容控件、域和链接保留文字。书签、链接目标及自动编号会被省略。"));
         if (floating) notices.Add(new("TABLE-FLOATING-PICTURES", "浮动图片会保留图像、裁剪和旋转，位置会锚定到目标单元格。"));
         if (colors) notices.Add(new("TABLE-COLOR", "带透明度或非 RGB 的文字颜色和填充使用目标应用颜色。"));
+        if (nested) notices.Add(new("TABLE-NESTED", "嵌套表格的文字和图片按所属单元格的内容顺序合并到目标单元格。"));
         var result = new WorksTableClipboard(table.ColumnWidths, rows.MoveToImmutable(), assets.ToImmutable(), notices.ToImmutable())
         {
             VerticalMerges = table.VerticalMerges
@@ -48,10 +49,13 @@ public static partial class WorksClipboard
             var pictures = ImmutableArray.CreateBuilder<TextPicture>();
             CellStyle? chosen = null;
             string? fill = ReadColor(cell.Fill);
-            for (int paragraphIndex = 0; paragraphIndex < cell.Paragraphs.Length; paragraphIndex++)
+            bool containsTables = hierarchy?.Children(cell.Id).Any() == true;
+            nested |= containsTables;
+            bool first = true;
+            foreach (var paragraph in containsTables ? hierarchy!.CellParagraphs(cell) : cell.Paragraphs)
             {
-                var paragraph = cell.Paragraphs[paragraphIndex];
-                if (paragraphIndex > 0) text.Append('\n');
+                if (!first) text.Append('\n');
+                first = false;
                 var style = styles.ForParagraph(paragraph);
                 var alignment = TextStyleResolver.Alignment(paragraph, style);
                 var horizontal = alignment switch

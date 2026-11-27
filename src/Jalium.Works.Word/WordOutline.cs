@@ -75,19 +75,8 @@ public static partial class WordSdk
         return result.ToImmutable();
     }
 
-    private static IEnumerable<TextParagraph> ParagraphsInReadingOrder(TextDocument document)
-    {
-        var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
-        foreach (var paragraph in Cells(tables[null])) yield return paragraph;
-        foreach (var paragraph in document.Paragraphs)
-        {
-            yield return paragraph;
-            foreach (var cellParagraph in Cells(tables[paragraph.Id])) yield return cellParagraph;
-        }
-
-        static IEnumerable<TextParagraph> Cells(IEnumerable<TextTable> tables) =>
-            tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs);
-    }
+    private static IEnumerable<TextParagraph> ParagraphsInReadingOrder(TextDocument document) =>
+        new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs);
 
     private static async Task<(int PageCount, ImmutableArray<WordOutlineEntry> Entries)> LocateAsync(DocumentSnapshot snapshot,
         ImmutableArray<WordOutlineEntry> entries, CancellationToken token)
@@ -138,7 +127,8 @@ public static partial class WordSdk
             var copy = anchored with
             {
                 Paragraphs = rows.ToImmutable().AddRange(anchored.Paragraphs),
-                Tables = [.. anchored.Tables.Select(table => table.AfterParagraphId is null ? table with { AfterParagraphId = rows[^1].Id } : table)]
+                Tables = [.. anchored.Tables.Select(table => table.ParentCellId is null && table.AfterParagraphId is null
+                    ? table with { AfterParagraphId = rows[^1].Id } : table)]
             };
             var next = await LocateAsync(snapshot with { Document = copy }, entries, cancellationToken).ConfigureAwait(false);
             var actual = next.Entries.Select(entry => entry.PageLabel).ToArray();

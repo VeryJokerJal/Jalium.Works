@@ -170,19 +170,8 @@ public static class TextNumbering
     internal static bool ValidIndent(double? value) => value is null || double.IsFinite(value.Value) && value is >= 0 and <= 14_400;
     internal static bool ValidStart(int? value) => value is null || value is >= 0 and <= StartLimit;
 
-    private static IEnumerable<TextParagraph> InBodyOrder(TextDocument text)
-    {
-        var tables = text.Tables.ToLookup(table => table.AfterParagraphId);
-        foreach (var paragraph in TableParagraphs(null)) yield return paragraph;
-        foreach (var paragraph in text.Paragraphs)
-        {
-            yield return paragraph;
-            foreach (var cell in TableParagraphs(paragraph.Id)) yield return cell;
-        }
-
-        IEnumerable<TextParagraph> TableParagraphs(Guid? anchor) => tables[anchor].SelectMany(table => table.Rows)
-            .SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs);
-    }
+    private static IEnumerable<TextParagraph> InBodyOrder(TextDocument text) =>
+        new TextTableHierarchy(text.Tables).BodyParagraphs(text.Paragraphs);
 
     private static Dictionary<Guid, TextListLevel?[]> ResolveLists(TextDocument text)
     {

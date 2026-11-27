@@ -2025,6 +2025,26 @@
                     </Grid>
                   </StackPanel>
                 </Border>
+                <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="4,4,0,0">
+                  <StackPanel>
+                    <DockPanel>
+                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="5,0,0,0">
+                        <sdk:WorkButton Height="30" Content="返回上级" Command="{Binding ParentCommand}" Visibility="{Binding ParentVisibility}"
+                                        AccessibleName="返回包含当前子表格的单元格" />
+                        <sdk:WorkButton Height="30" Content="插入子表格" Command="{Binding InsertChildCommand}"
+                                        AccessibleName="在当前单元格内插入子表格" />
+                      </StackPanel>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding TablePath}" ToolTip="{Binding TablePath}"
+                                 TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,2,0,2"
+                                  Visibility="{Binding ChildrenVisibility}">
+                      <ItemsControl ItemsSource="{Binding ChildTabs}" ItemTemplate="{StaticResource Works.WordTableTab}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </StackPanel>
+                </Border>
               </StackPanel>
             </Border>
             <sdk:CellGrid Grid.Row="2" x:Name="PART_TableGrid" Visibility="{Binding GridVisibility}" Focusable="True"

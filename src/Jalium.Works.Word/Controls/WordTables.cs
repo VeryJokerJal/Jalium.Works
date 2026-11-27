@@ -14,6 +14,7 @@ public sealed class WordTables : Control
     private readonly TableModel _model;
     private WordEditor? _editor;
     private TextDocument? _document;
+    private TextTableHierarchy? _hierarchy;
     private CellGrid? _grid;
     private CancellationTokenSource? _widthRequest;
     private ImmutableArray<double> _fittedWidths;
@@ -80,17 +81,21 @@ public sealed class WordTables : Control
     internal void Update(WordEditor editor, TextDocument document)
     {
         var old = Current;
+        var previousParent = old is null ? null : _hierarchy?.ParentOf(old);
         var previousDocument = _document;
         _editor = editor;
         _document = document;
+        if (previousDocument is null || previousDocument.Tables != document.Tables) _hierarchy = new(document.Tables);
+        var roots = _hierarchy!.Roots.ToArray();
         if (Current is null)
-            _selected = document.Tables.IsEmpty ? Guid.Empty : document.Tables[0].Id;
-        if (!_model.Tabs.Select(tab => tab.Id).SequenceEqual(document.Tables.Select(table => table.Id)))
+            _selected = previousParent is { } parent && document.Tables.Any(table => table.Id == parent.Table.Id)
+                ? parent.Table.Id : roots.FirstOrDefault()?.Id ?? Guid.Empty;
+        if (!_model.Tabs.Select(tab => tab.Id).SequenceEqual(roots.Select(table => table.Id)))
         {
             _model.Tabs.Clear();
-            for (int i = 0; i < document.Tables.Length; i++)
+            for (int i = 0; i < roots.Length; i++)
             {
-                var id = document.Tables[i].Id;
+                var id = roots[i].Id;
                 _model.Tabs.Add(new TableTab(id, $"表格 {i + 1}", () => Select(id)));
             }
         }
@@ -139,7 +144,7 @@ public sealed class WordTables : Control
         }
         var sheet = new Worksheet(table.Id, "Table", cells.ToImmutable()) { Merges = merges.ToImmutable() };
         _grid.SetSheet(sheet, new WorkbookCalculation(new WorkbookDocument(table.Id, [sheet])), !CanEdit, table.Rows.Length,
-            table.ColumnWidths.Length, table.ColumnWidths);
+            table.ColumnWidths.Length, table.ColumnWidths, clipCellText: true);
         if (reset)
             _grid.Restore(default);
         RequestColumnWidths(_document!, table, _grid);
@@ -186,7 +191,9 @@ public sealed class WordTables : Control
 
     private void UpdateToolbar()
     {
-        foreach (var tab in _model.Tabs) tab.IsCurrent = tab.Id == _selected;
+        var root = Current;
+        while (root is not null && _hierarchy?.ParentOf(root) is { } parent) root = parent.Table;
+        foreach (var tab in _model.Tabs) tab.IsCurrent = tab.Id == root?.Id;
         _model.Refresh();
     }
 
@@ -284,7 +291,52 @@ public sealed class WordTables : Control
     {
         Commit();
         if (CanEdit && Current is { } table)
-            _editor!.ChangeTables(_document!.Tables.Remove(table));
+            _editor!.ChangeTables(WordTableStructure.RemoveTable(_document!, table));
+    }
+
+    private TextTableOwner? ContainingCell => Current is { } table ? _hierarchy?.ParentOf(table) : null;
+
+    private TextTableCell? SelectedCell => Current is { } table && _grid is { } grid &&
+        grid.Anchor.Row < table.Rows.Length && grid.Anchor.Column < table.ColumnWidths.Length
+        ? new TextTableGrid(table).Resolve(grid.Anchor).Cell : null;
+
+    private bool CanInsertChild => CanEdit && _grid is not null && Current is { } table && _document!.Tables.Length < TextTableHierarchy.MaximumTables &&
+        _hierarchy!.Depth(table) < TextTableHierarchy.MaximumDepth;
+
+    private void InsertChild()
+    {
+        Commit();
+        if (!CanInsertChild || Current is not { } table || SelectedCell is not { } cell) return;
+        try
+        {
+            var child = WordTableStructure.CreateNestedTable(Guid.NewGuid(), _document!, table, _grid!.Anchor, 2, 2, cell.Paragraphs[^1].Id);
+            if (_editor!.ChangeTables(_document!.Tables.Add(child))) Select(child.Id);
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { _editor?.Report?.Invoke(error.Message); }
+    }
+
+    private void SelectParent()
+    {
+        if (ContainingCell is not { } parent) return;
+        Select(parent.Table.Id);
+        var address = parent.Slot.Range.Start;
+        _grid?.Select(address, address, scroll: true);
+    }
+
+    private string TablePath()
+    {
+        if (_grid is not { } grid || Current is not { } table) return "";
+        if (ContainingCell is null) return $"单元格 {grid.Anchor}";
+        var path = new List<string>();
+        while (_hierarchy?.ParentOf(table) is { } parent)
+        {
+            int number = _hierarchy.TablesInCell(parent.Slot.Cell).TakeWhile(child => child.Id != table.Id).Count() + 1;
+            path.Add($"{parent.Slot.Range.Start} · 子表格 {number}");
+            table = parent.Table;
+        }
+        path.Add(_model.Tabs.FirstOrDefault(tab => tab.Id == table.Id)?.Name ?? "正文表格");
+        path.Reverse();
+        return string.Join(" › ", path);
     }
 
     private bool Apply(Func<TextTable, TextTable> change)
@@ -293,7 +345,7 @@ public sealed class WordTables : Control
         try
         {
             var replacement = change(table);
-            return !ReferenceEquals(table, replacement) && _editor!.ChangeTables(_document!.Tables.Replace(table, replacement));
+            return !ReferenceEquals(table, replacement) && _editor!.ChangeTables(WordTableStructure.ReplaceTable(_document!, table, replacement));
         }
         catch (Exception error) when (error is not OutOfMemoryException)
         {
@@ -336,6 +388,8 @@ public sealed class WordTables : Control
             AddColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: true), () => owner.CanEdit && owner.Current?.ColumnWidths.Length < 63);
             RemoveColumnCommand = new(() => owner.ChangeAxis(rows: false, insert: false), () => owner.CanEdit && owner.Current?.ColumnWidths.Length > 1);
             RemoveTableCommand = new(owner.RemoveTable, () => owner.CanEdit && owner.Current is not null);
+            InsertChildCommand = new(owner.InsertChild, () => owner.CanInsertChild);
+            ParentCommand = new(owner.SelectParent, () => owner.ContainingCell is not null);
             ApplyWidthCommand = new(owner.SetWidth, () => owner.CanSetFixedWidth && TryWidth(WidthPoints, out _));
             FixedColumnsCommand = new(() => owner.SetLayout(TextTableLayout.Fixed), () => owner.CanSetFixedWidth);
             FitContentsCommand = new(() => owner.SetLayout(TextTableLayout.AutoFit), () => CanApply);
@@ -349,6 +403,12 @@ public sealed class WordTables : Control
             ApplyMarginsCommand = new(owner.SetMargins, () => CanApply && TryMargins(out _));
         }
         public ObservableCollection<TableTab> Tabs { get; } = [];
+        public ObservableCollection<TableTab> ChildTabs { get; } = [];
+        public WorksCommand InsertChildCommand { get; }
+        public WorksCommand ParentCommand { get; }
+        public string TablePath => _owner.TablePath();
+        public Visibility ParentVisibility => UiState.Visible(_owner.ContainingCell is not null);
+        public Visibility ChildrenVisibility => UiState.Visible(ChildTabs.Count != 0);
         public WorksCommand CopyCommand { get; }
         public WorksCommand MergeCommand { get; }
         public WorksCommand SplitCommand { get; }
@@ -423,6 +483,18 @@ public sealed class WordTables : Control
         internal void Refresh()
         {
             RefreshWidths();
+            var children = _owner.SelectedCell is { } cell ? _owner._hierarchy!.TablesInCell(cell).Select(table => table.Id).ToArray() : [];
+            if (!ChildTabs.Select(tab => tab.Id).SequenceEqual(children))
+            {
+                ChildTabs.Clear();
+                for (int index = 0; index < children.Length; index++)
+                {
+                    var id = children[index];
+                    ChildTabs.Add(new(id, $"子表格 {index + 1}", () => _owner.Select(id)));
+                }
+            }
+            Notify(nameof(TablePath)); Notify(nameof(ParentVisibility)); Notify(nameof(ChildrenVisibility));
+            InsertChildCommand.Requery(); ParentCommand.Requery();
             Notify(nameof(Dimensions)); Notify(nameof(GridVisibility)); Notify(nameof(EmptyVisibility)); Notify(nameof(ReadOnly));
             CopyCommand.Requery(); MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
             AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery();

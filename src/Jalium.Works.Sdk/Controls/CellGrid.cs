@@ -4,6 +4,7 @@ using Jalium.UI.Automation.Peers;
 using Jalium.UI.Controls;
 using Jalium.UI.Controls.Primitives;
 using Jalium.UI.Input;
+using Jalium.UI.Interop;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
 
@@ -55,6 +56,7 @@ public class CellGrid : Control
     public CellRange Selection => _selection;
     internal Worksheet? Sheet => _sheet;
     internal WorkbookCalculation? Calculation => _calculation;
+    internal bool ClipCellText { get; private set; }
     internal Func<string, string>? FormulaPresenter { get; set; }
     internal Func<Point, bool>? DrawingPicker { get; set; }
 
@@ -164,7 +166,8 @@ public class CellGrid : Control
     }
 
     internal void SetSheet(Worksheet? sheet, WorkbookCalculation? calculation, bool readOnly,
-        int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount, IReadOnlyList<double>? columnWidths = null)
+        int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount,
+        IReadOnlyList<double>? columnWidths = null, bool clipCellText = false)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
         bool changedPanes = _sheet?.FrozenPane != sheet?.FrozenPane;
@@ -176,6 +179,7 @@ public class CellGrid : Control
         _sheet = sheet;
         _calculation = calculation;
         _readOnly = readOnly;
+        ClipCellText = clipCellText;
         RowLimit = Math.Clamp(rowLimit, 1, CellAddress.RowCount);
         ColumnLimit = Math.Clamp(columnLimit, 1, CellAddress.ColumnCount);
         _rows = sheet is not null && calculation is not null ? calculation.GetRowVisibility(sheet.Id) : WorksheetRowVisibility.All;
@@ -1019,7 +1023,8 @@ public sealed class CellSurface : FrameworkElement
                 CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => TextAlignment.Center,
                 CellHorizontalAlignment.Right => TextAlignment.Right, _ => value.Kind == FormulaValueKind.Number ? TextAlignment.Right : TextAlignment.Left
             };
-            DrawText(context, text, rect, 12.8 * zoom, foreground, alignment, style?.Bold ?? false, style?.Italic ?? false);
+            DrawText(context, text, rect, 12.8 * zoom, foreground, alignment, style?.Bold ?? false, style?.Italic ?? false,
+                clipToCell: grid.ClipCellText);
         }
     }
 
@@ -1049,16 +1054,17 @@ public sealed class CellSurface : FrameworkElement
     }
 
     private void DrawText(DrawingContext context, string value, Rect rect, double size, Brush brush, TextAlignment alignment,
-        bool bold = false, bool italic = false)
+        bool bold = false, bool italic = false, bool clipToCell = false)
     {
         if (value.Length == 0 || rect.Width <= 12)
             return;
-        var key = new TextKey(value, rect.Width - 12, size, brush, CultureInfo.CurrentCulture, bold, italic);
+        var key = new TextKey(value, rect.Width - 12, size, brush, CultureInfo.CurrentCulture, bold, italic, clipToCell);
         if (!_textLayouts.TryGetValue(key, out var text))
         {
-            text = new FormattedText(value, key.Culture, FlowDirection.LeftToRight,
-                new Typeface(new FontFamily("Segoe UI"), italic ? FontStyles.Italic : FontStyles.Normal,
-                    bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal), size, brush, 1)
+            var typeface = new Typeface(new FontFamily("Segoe UI"), italic ? FontStyles.Italic : FontStyles.Normal,
+                bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
+            text = clipToCell ? FitCellPreview(key, typeface) : new FormattedText(value, key.Culture, FlowDirection.LeftToRight,
+                typeface, size, brush, 1)
             {
                 MaxTextWidth = key.Width, MaxLineCount = 1, Trimming = TextTrimming.CharacterEllipsis
             };
@@ -1068,8 +1074,43 @@ public sealed class CellSurface : FrameworkElement
         }
         double remaining = Math.Max(0, key.Width - text.Width);
         double offset = alignment == TextAlignment.Center ? remaining / 2 : alignment == TextAlignment.Right ? remaining : 0;
-        context.DrawText(text, new Point(rect.Left + 6 + offset, rect.Top + Math.Max(1, (rect.Height - size * 1.2) / 2)));
+        var origin = new Point(rect.Left + 6 + offset, rect.Top + Math.Max(1, (rect.Height - size * 1.2) / 2));
+        if (clipToCell)
+            context.PushClip(new RectangleGeometry(new Rect(rect.Left + 5, rect.Top + 1, rect.Width - 10, Math.Max(0, rect.Height - 2))));
+        context.DrawText(text, origin);
+        if (clipToCell) context.Pop();
     }
 
-    private readonly record struct TextKey(string Value, double Width, double Size, Brush Brush, CultureInfo Culture, bool Bold, bool Italic);
+    private static FormattedText FitCellPreview(TextKey key, Typeface typeface)
+    {
+        var text = Measure(key.Value);
+        if (text.WidthIncludingTrailingWhitespace <= key.Width) return text;
+
+        var best = Measure("…");
+        if (best.Width > key.Width) return Measure(string.Empty);
+        var boundaries = StringInfo.ParseCombiningCharacters(key.Value);
+        int lower = 1, upper = boundaries.Length - 1;
+        while (lower <= upper)
+        {
+            int count = lower + (upper - lower) / 2;
+            var candidate = Measure(string.Concat(key.Value.AsSpan(0, boundaries[count]).TrimEnd(), "…"));
+            if (candidate.Width <= key.Width)
+            {
+                best = candidate;
+                lower = count + 1;
+            }
+            else upper = count - 1;
+        }
+        return best;
+
+        FormattedText Measure(string value)
+        {
+            var measured = new FormattedText(value, key.Culture, FlowDirection.LeftToRight, typeface, key.Size, key.Brush, 1);
+            TextMeasurement.MeasureText(measured);
+            return measured;
+        }
+    }
+
+    private readonly record struct TextKey(string Value, double Width, double Size, Brush Brush, CultureInfo Culture,
+        bool Bold, bool Italic, bool ClipToCell);
 }

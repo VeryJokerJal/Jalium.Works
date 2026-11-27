@@ -406,7 +406,7 @@ public static partial class DocumentStore
 
     private static string TextProjection(TextDocument text)
     {
-        var tables = text.Tables.ToLookup(table => table.AfterParagraphId);
+        var tables = new TextTableHierarchy(text.Tables);
         var numbering = TextNumbering.Resolve(text);
         var lines = new List<string>();
         AddRows(null);
@@ -419,9 +419,9 @@ public static partial class DocumentStore
 
         void AddRows(Guid? anchor)
         {
-            foreach (var table in tables[anchor])
+            foreach (var table in tables.At(null, anchor))
                 foreach (var row in table.Rows)
-                    lines.Add(string.Join('\t', row.Cells.Select(cell => string.Join(' ', cell.Paragraphs.Select(Project)))));
+                    lines.Add(string.Join('\t', row.Cells.Select(cell => string.Join(' ', tables.CellParagraphs(cell).Select(Project)))));
         }
 
         string Project(TextParagraph paragraph) => numbering.GetValueOrDefault(paragraph.Id)?.PlainText + string.Concat(

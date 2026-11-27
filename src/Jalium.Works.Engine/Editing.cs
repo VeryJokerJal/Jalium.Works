@@ -189,7 +189,7 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
             if (document.Tables.IsEmpty || paragraphs.IsDefaultOrEmpty)
                 return document.Tables;
             var ids = paragraphs.Select(p => p.Id).ToHashSet();
-            return document.Tables.Select(table => table.AfterParagraphId is { } anchor && !ids.Contains(anchor)
+            return document.Tables.Select(table => table.ParentCellId is null && table.AfterParagraphId is { } anchor && !ids.Contains(anchor)
                 ? table with { AfterParagraphId = paragraphs[0].Id } : table).ToImmutableArray();
         }
     }
@@ -534,7 +534,7 @@ internal static class DocumentValidation
     internal static void TextBody(ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables,
         ImmutableDictionary<Guid, RasterAsset> assets)
     {
-        if (paragraphs.IsDefaultOrEmpty || paragraphs.Length > 100_000 || tables.IsDefault || tables.Length > 2_000)
+        if (paragraphs.IsDefaultOrEmpty || paragraphs.Length > 100_000 || tables.IsDefault || tables.Length > TextTableHierarchy.MaximumTables)
             throw new InvalidDataException("文档的段落数量超出支持范围。");
         var ids = new HashSet<Guid>();
         var bookmarkNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -547,7 +547,7 @@ internal static class DocumentValidation
         ValidateParagraphs(paragraphs, allowFloatingPictures: true);
         foreach (var table in tables)
         {
-            if (table is null || !Unique(table.Id) || table.AfterParagraphId is { } anchor && !anchorIds.Contains(anchor)
+            if (table is null || !Unique(table.Id) || table.ParentCellId is null && table.AfterParagraphId is { } anchor && !anchorIds.Contains(anchor)
                 || table.ColumnWidths.IsDefaultOrEmpty || table.ColumnWidths.Length > 63 || table.Rows.IsDefaultOrEmpty
                 || table.Rows.Length > 12_000 || table.ColumnWidths.Any(width => !double.IsFinite(width) || width is < 1 or > 14_400)
                 || table.CellMargins is { IsValid: false } || table.PreferredWidth is { IsValid: false } || !Enum.IsDefined(table.Layout))
@@ -571,6 +571,7 @@ internal static class DocumentValidation
             }
             new TextTableGrid(table).Validate();
         }
+        if (tables.Any(table => table.ParentCellId.HasValue)) new TextTableHierarchy(tables).Validate();
 
         bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);
 

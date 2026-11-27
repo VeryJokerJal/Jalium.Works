@@ -167,6 +167,10 @@ public sealed record TextTableRow(Guid Id, ImmutableArray<TextTableCell> Cells, 
 
 public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<double> ColumnWidths, ImmutableArray<TextTableRow> Rows)
 {
+    /// <summary>The owning cell of a nested table. Its paragraph anchor is relative to that cell.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ParentCellId { get; init; }
+
     /// <summary>Rectangles spanning multiple rows. The upper-left cell owns the content.</summary>
     public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];
 

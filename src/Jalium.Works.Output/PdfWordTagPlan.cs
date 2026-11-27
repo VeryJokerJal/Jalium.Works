@@ -17,7 +17,7 @@ internal sealed class PdfWordTagPlan
         if (!document.Notes.IsEmpty)
             throw new NotSupportedException("当前带标签导出尚未处理脚注和尾注的语义；可改用 PDF 或 PDF/A-2b。");
         var plan = new PdfWordTagPlan();
-        var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
+        var tables = new TextTableHierarchy(document.Tables);
         var styles = document.ListStyles.ToDictionary(style => style.Id);
         var paragraphStyles = new TextStyleResolver(document.Styles);
         var lists = document.Lists.ToDictionary(list => list.Id);
@@ -25,7 +25,7 @@ internal sealed class PdfWordTagPlan
         Guid? openListId = null;
         PdfTagNode? openList = null;
         int lastHeading = 0;
-        foreach (var table in tables[null]) AddTable(table);
+        foreach (var table in tables.At(null, null)) AddTable(table, plan.Document);
         foreach (var paragraph in document.Paragraphs)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -58,7 +58,7 @@ internal sealed class PdfWordTagPlan
                 }
                 AddParagraph(paragraph, plan.Document, null, heading);
             }
-            foreach (var table in tables[paragraph.Id]) AddTable(table);
+            foreach (var table in tables.At(null, paragraph.Id)) AddTable(table, plan.Document);
         }
         return plan;
 
@@ -82,12 +82,12 @@ internal sealed class PdfWordTagPlan
             plan._paragraphs.Add(paragraph.Id, (body, label));
         }
 
-        void AddTable(TextTable table)
+        void AddTable(TextTable table, PdfTagNode parent)
         {
             openListId = null;
             if (table.Rows.IsEmpty || !table.Rows[0].Header || table.Rows.SkipWhile(row => row.Header).Any(row => row.Header))
                 throw new NotSupportedException("带标签表格须在起始位置标记一行或多行表头。");
-            var node = plan.Document.Add("/Table");
+            var node = parent.Add("/Table");
             var grid = new TextTableGrid(table);
             for (int row = 0; row < table.Rows.Length; row++)
             {
@@ -98,11 +98,13 @@ internal sealed class PdfWordTagPlan
                     if (!slot.IsOwner) continue;
                     var cellNode = rowNode.Add(table.Rows[row].Header ? "/TH" : "/TD", columnSpan: slot.Cell.ColumnSpan,
                         rowSpan: slot.Range.Bottom - row + 1);
+                    foreach (var child in tables.At(slot.Cell.Id, null)) AddTable(child, cellNode);
                     foreach (var paragraph in slot.Cell.Paragraphs)
                     {
                         if (paragraph.Numbering is not null || Heading(paragraph) is not null)
                             throw new NotSupportedException("当前带标签表格的单元格支持段落和带描述图片。");
                         AddParagraph(paragraph, cellNode, null, heading: null);
+                        foreach (var child in tables.At(slot.Cell.Id, paragraph.Id)) AddTable(child, cellNode);
                     }
                 }
             }

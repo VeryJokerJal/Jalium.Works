@@ -57,7 +57,8 @@ public static partial class WordSdk
         var inserted = document with
         {
             Paragraphs = [TextParagraph.Create(title, ParagraphRole.Title), toc, .. document.Paragraphs],
-            Tables = [.. document.Tables.Select(table => table.AfterParagraphId is null ? table with { AfterParagraphId = toc.Id } : table)]
+            Tables = [.. document.Tables.Select(table => table.ParentCellId is null && table.AfterParagraphId is null
+                ? table with { AfterParagraphId = toc.Id } : table)]
         };
         return source with { Document = inserted };
     }

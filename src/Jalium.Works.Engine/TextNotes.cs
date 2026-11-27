@@ -68,7 +68,7 @@ public static class TextNotes
         ArgumentNullException.ThrowIfNull(document);
         if (document.Notes.IsEmpty) return [];
         var byParagraph = document.Notes.ToLookup(note => note.ParagraphId);
-        var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
+        var tables = new TextTableHierarchy(document.Tables);
         var foot = document.NoteSettings?.FootnoteNumbering ?? new();
         var end = document.NoteSettings?.EndnoteNumbering ?? new();
         var result = ImmutableArray.CreateBuilder<TextNoteEntry>(document.Notes.Length);
@@ -89,8 +89,8 @@ public static class TextNotes
 
         void AddTables(Guid? after)
         {
-            foreach (var table in tables[after])
-                foreach (var paragraph in table.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs))
+            foreach (var table in tables.At(null, after))
+                foreach (var paragraph in tables.TableParagraphs(table))
                     AddParagraph(paragraph);
         }
 

@@ -242,13 +242,8 @@ internal static class TextEditingProtectionPolicy
 
     internal static Dictionary<Guid, (TextParagraph Paragraph, int Index)> ParagraphMap(TextDocument document)
     {
-        var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
-        var ordered = TableParagraphs(null).Concat(document.Paragraphs.SelectMany(paragraph =>
-            new[] { paragraph }.Concat(TableParagraphs(paragraph.Id))));
+        var ordered = new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs);
         return ordered.Select((paragraph, index) => (paragraph, index)).ToDictionary(item => item.paragraph.Id);
-
-        IEnumerable<TextParagraph> TableParagraphs(Guid? parent) =>
-            tables[parent].SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs);
     }
 
     private static void CheckProjection(TextDocument before, TextDocument after, TextEditingProtection protection)

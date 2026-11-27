@@ -77,7 +77,8 @@ public static partial class WordSdk
         var ordered = paragraphs.RemoveRange(chapter.FirstParagraphIndex, chapter.ParagraphCount)
             .InsertRange(target > chapter.FirstParagraphIndex ? target - chapter.ParagraphCount : target, moving);
         var positions = ordered.Select((paragraph, index) => (paragraph.Id, index)).ToDictionary(entry => entry.Id, entry => entry.index);
-        var tables = document.Tables.OrderBy(table => table.AfterParagraphId is { } anchor ? positions[anchor] : -1).ToImmutableArray();
+        var tables = document.Tables.OrderBy(table => table.ParentCellId is not null ? int.MaxValue :
+            table.AfterParagraphId is { } anchor ? positions[anchor] : -1).ToImmutableArray();
         return new(source with { Document = TextSections.AfterBodyEdit(document with { Tables = tables }, ordered) }, headingId);
     }
 

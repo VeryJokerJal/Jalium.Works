@@ -79,7 +79,7 @@ public static partial class WordSdk
     internal static ImmutableArray<WordCaptionObject> CaptionObjects(TextDocument document)
     {
         int figures = 0, tables = 0;
-        var tableGroups = document.Tables.ToLookup(table => table.AfterParagraphId);
+        var tableGroups = document.Tables.Where(table => table.ParentCellId is null).ToLookup(table => table.AfterParagraphId);
         var result = ImmutableArray.CreateBuilder<WordCaptionObject>();
         AddTables(null);
         foreach (var paragraph in document.Paragraphs)
