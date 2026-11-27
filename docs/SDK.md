@@ -389,6 +389,14 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 `WorksClipboard.EncodeTable` / `DecodeTable` 与 `EncodeChart` / `DecodeChart` 提供自包含的版本化数据。无窗口宿主可直接在会话间传递对象，也可使用 `TableText`、`TableHtml` 和 `ChartText` 提供通用剪贴板表示。Windows 编辑器通过 Jalium 剪贴板和可换肤的确认控件使用同一预览与提交逻辑。 [DOCX、XLSX 与 PPTX 回归用例](../tests/Jalium.Works.Tests/CrossApplicationClipboardTests.cs)
 
+### 图片复制和拖入
+
+`WorksClipboard.ReadImage`、`OpenImageAsync` 和 `ReadBgra32` 分别读取 PNG/JPEG 字节、图片文件和带行步长的 BGRA 像素。BGRA 中的直通透明度会写入 PNG。`EncodeImage` 和 `DecodeImage` 可传递原始资源、替代文字、裁剪和旋转。Windows 向外部应用同时提供标准位图和原图数据。
+
+三个产品包的 `PasteImages` 都可原子插入一批图片并一次撤销。Word 使用正文段落中的 UTF-16 位置。Excel 使用可见单元格锚点。PowerPoint 支持指定单张图片的页面坐标，多张图片在页面上排列。可传入目标修订，避免读取文件期间覆盖其他编辑。
+
+Windows 默认模板在 `PART_Text`、`PART_SheetGrid` 和 `PART_Stage` 开启图片拖放。使用自定义模板时，可在对应部件设置 `AllowDrop`。拖入文档文件由工作区打开，图片文件由命中的编辑器插入。如果外部剪贴板同时提供文本和普通位图预览，键盘粘贴采用文本表示。 [图片和原生格式回归用例](../tests/Jalium.Works.Tests/ClipboardImageTests.cs)
+
 ## 演示 SVG 与三维模型
 
 `SlideVisualAsset.ReadSvg` 和 `ReadGlb` 创建携带原始字节的资源。使用 `PowerPointSdk.InsertVisual` 插入资源和可选封面，`GetVisualDisplay` 查询渲染状态。原生 PPTX 和 JWORK 保留受支持的资源。SVG 的受支持图元直接以矢量渲染，复杂 SVG 和三维模型使用可用的静态封面。三维交互和材质编辑待实现。[SVG 与三维回退示例](../samples/Jalium.Works.Sdk.Headless/SlideVectorExample.cs)

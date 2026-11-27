@@ -26,7 +26,7 @@ public sealed record WorksTableClipboard(ImmutableArray<double> ColumnWidths, Im
 public sealed record WorksChartClipboard(SlideChart Chart, double Width, double Height, string AlternateText,
     ImmutableArray<WorksPasteNotice> Notices);
 
-public static class WorksClipboard
+public static partial class WorksClipboard
 {
     public const string TableFormat = "Jalium Works Table 1";
     public const string ChartFormat = "Jalium Works Chart 1";
@@ -228,4 +228,5 @@ public static class WorksClipboard
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(WorksTableClipboard))]
 [JsonSerializable(typeof(WorksChartClipboard))]
+[JsonSerializable(typeof(WorksClipboardImage))]
 internal sealed partial class WorksClipboardJson : JsonSerializerContext;

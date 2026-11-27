@@ -80,6 +80,8 @@ public partial class WordEditor : DocumentPane
             _editor.PreviewKeyDown -= HandleFormatShortcut;
             _editor.PreviewTextInput -= GuardListInput;
             _editor.PreviewMouseDoubleClick -= OpenPictureMarker;
+            _editor.DragOver -= PictureDragOver;
+            _editor.Drop -= PictureDrop;
         }
         base.OnApplyTemplate();
         BindOutline();
@@ -115,6 +117,8 @@ public partial class WordEditor : DocumentPane
             _editor.PreviewKeyDown += HandleFormatShortcut;
             _editor.PreviewTextInput += GuardListInput;
             _editor.PreviewMouseDoubleClick += OpenPictureMarker;
+            _editor.DragOver += PictureDragOver;
+            _editor.Drop += PictureDrop;
             SetPictureClipboardMenu(_editor);
             _editor.IsUndoEnabled = false;
         }

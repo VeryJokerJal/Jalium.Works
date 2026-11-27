@@ -100,6 +100,7 @@ public partial class ExcelEditor
             AddShape = new(value => { if (value is string kind && Enum.TryParse<WorksheetDrawingKind>(kind, out var parsed)) Insert(parsed); }, _ => Writable);
             AddPicture = new(() => _ = PickPictureAsync(replace: false), () => Writable);
             ReplacePicture = new(() => _ = PickPictureAsync(replace: true), () => Writable && _loaded?.Kind == WorksheetDrawingKind.Picture);
+            CopyPicture = new(CopyCurrentPicture, () => _loaded?.Picture is not null);
             Save = new(Apply, () => Writable && _loaded is not null);
             Delete = new(() => { if (_loaded is { } item) Write(item.Id, null); }, () => Writable && _loaded is not null);
             MoveFront = new(() => ChangeLayer(front: true), () => Writable && _loaded is not null);
@@ -111,6 +112,7 @@ public partial class ExcelEditor
         public WorksCommand AddShape { get; }
         public WorksCommand AddPicture { get; }
         public WorksCommand ReplacePicture { get; }
+        public WorksCommand CopyPicture { get; }
         public WorksCommand Save { get; }
         public WorksCommand Delete { get; }
         public WorksCommand MoveFront { get; }
@@ -209,8 +211,19 @@ public partial class ExcelEditor
 
         private void Requery()
         {
-            foreach (var command in new[] { Toggle, AddShape, AddPicture, ReplacePicture, Save, Delete, MoveFront, MoveBack, UseSelection })
+            foreach (var command in new[] { Toggle, AddShape, AddPicture, ReplacePicture, CopyPicture, Save, Delete, MoveFront, MoveBack, UseSelection })
                 command.Requery();
+        }
+
+        private void CopyCurrentPicture()
+        {
+            if (_loaded is not { Picture: { } picture } item) return;
+            try
+            {
+                WorksClipboardHost.CopyImage(new(picture, item.AlternateText ?? "", item.Crop, item.Rotation % 360));
+                Status = "已复制工作表图片。";
+            }
+            catch (Exception error) when (error is not OutOfMemoryException) { Status = error.Message; }
         }
 
         private void Insert(WorksheetDrawingKind kind, RasterAsset? image = null)

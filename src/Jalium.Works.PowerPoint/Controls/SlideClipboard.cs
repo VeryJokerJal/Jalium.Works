@@ -1,3 +1,4 @@
+using Jalium.UI;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
@@ -6,16 +7,15 @@ public partial class PowerPointEditor
 {
     private bool _reviewingClipboard;
 
-    private async void PasteChartRequested(object? sender, EventArgs e) => await PasteChartAsync(quiet: true);
-
-    private async Task PasteChartAsync(bool quiet = false)
+    private async Task PasteChartAsync(IDataObject? data = null)
     {
-        if (_reviewingClipboard || Session is not { IsReadOnly: false } session || CurrentSlide is not { } slide) return;
+        if (_reviewingClipboard || _pastingImages || Session is not { IsReadOnly: false } session || CurrentSlide is not { } slide) return;
         try
         {
-            if (WorksClipboardHost.ReadChart() is not { } source)
+            data ??= Clipboard.GetDataObject();
+            if (data is null || WorksClipboardHost.ReadChart(data) is not { } source)
             {
-                if (!quiet) SetStatus("请先从工作表复制图表。");
+                SetStatus("请先从工作表复制图表。");
                 return;
             }
             if (!TryCommitInput()) return;

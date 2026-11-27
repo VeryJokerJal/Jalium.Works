@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
@@ -31,6 +32,9 @@ public partial class WorksWindow : Window
             _model.Dispose();
         };
         PreviewKeyDown += RouteShortcut;
+        AllowDrop = true;
+        DragOver += FileDragOver;
+        Drop += FileDrop;
     }
 
     private async void InitializeWorkspace(object? sender, EventArgs e)
@@ -88,6 +92,7 @@ public partial class WorksWindow : Window
             return;
         switch (e.Key)
         {
+            case Key.V when modifiers == ModifierKeys.Control && TryOpenClipboardFiles(): break;
             case Key.S: _model.SaveActive(shift); break;
             case Key.O: _model.OpenCommand.Execute(null); break;
             case Key.N: _model.NewTextCommand.Execute(null); break;
@@ -108,4 +113,62 @@ public partial class WorksWindow : Window
         }
         e.Handled = true;
     }
+
+    private bool TryOpenClipboardFiles()
+    {
+        try
+        {
+            if (Clipboard.GetDataObject() is not { } data) return false;
+            var paths = WorksClipboardHost.FilePaths(data);
+            if (!paths.Any(IsWorkspaceFile)) return false;
+            _ = _model.Run(() => OpenTransferredFilesAsync(paths));
+        }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            _model.Inform(error.Message);
+        }
+        return true;
+    }
+
+    private void FileDragOver(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop, autoConvert: false)) return;
+        bool accepted = (e.AllowedEffects & DragDropEffects.Copy) != 0 && WorksClipboardHost.FilePaths(e.Data).Any(IsWorkspaceFile);
+        e.Effects = accepted ? DragDropEffects.Copy : DragDropEffects.None;
+        if (!accepted) return;
+        e.Handled = true;
+        e.SetDropDescription(DropImageType.Copy, "用 Jalium Works 打开文件", null);
+    }
+
+    private async void FileDrop(object sender, DragEventArgs e)
+    {
+        if ((e.AllowedEffects & DragDropEffects.Copy) == 0 || !e.Data.GetDataPresent(DataFormats.FileDrop, autoConvert: false)) return;
+        var paths = WorksClipboardHost.FilePaths(e.Data);
+        if (!paths.Any(IsWorkspaceFile)) return;
+        e.Handled = true;
+        e.Effects = DragDropEffects.Copy;
+        await _model.Run(() => OpenTransferredFilesAsync(paths));
+    }
+
+    private async Task OpenTransferredFilesAsync(ImmutableArray<string> paths)
+    {
+        const int maximumFiles = 12;
+        var candidates = paths.Where(IsWorkspaceFile).Distinct(StringComparer.OrdinalIgnoreCase).Take(maximumFiles).ToArray();
+        int skipped = paths.Length - candidates.Length;
+        var failures = new List<string>();
+        foreach (var path in candidates)
+        {
+            try { await _model.OpenPathAsync(path); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException or InvalidOperationException or ArgumentException)
+            { failures.Add($"{Path.GetFileName(path)} · {error.Message}"); }
+        }
+        if (failures.Count != 0)
+            _model.Inform($"有 {failures.Count} 个文件无法打开。{failures[0]}" + (skipped > 0 ? $"另有 {skipped} 个条目未打开。" : ""));
+        else if (skipped > 0)
+            _model.Inform($"已打开 {candidates.Length} 个文件，跳过 {skipped} 个条目。一次最多打开 12 个受支持的文件。");
+    }
+
+    private static bool IsWorkspaceFile(string path) => !string.IsNullOrWhiteSpace(path) && System.IO.Path.IsPathFullyQualified(path) &&
+        System.IO.Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".xlsx" or ".pptx" or ".pdf" or ".jwork" or
+            ".txt" or ".csv" or ".tsv" or ".docm" or ".xlsm" or ".pptm" or ".jnotes" or ".eml" or ".ics" or ".vcf";
 }

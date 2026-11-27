@@ -79,6 +79,8 @@ public partial class ExcelEditor : DocumentPane
             _grid.CopyRequested -= Copy;
             _grid.CutRequested -= Cut;
             _grid.PasteRequested -= Paste;
+            _grid.DragOver -= PictureDragOver;
+            _grid.Drop -= PictureDrop;
             _grid.ClearRequested -= Clear;
         }
         if (_formulaBox is not null)
@@ -112,6 +114,8 @@ public partial class ExcelEditor : DocumentPane
             _grid.CopyRequested += Copy;
             _grid.CutRequested += Cut;
             _grid.PasteRequested += Paste;
+            _grid.DragOver += PictureDragOver;
+            _grid.Drop += PictureDrop;
             _grid.ClearRequested += Clear;
         }
         if (_formulaBox is not null)
@@ -658,14 +662,19 @@ public partial class ExcelEditor : DocumentPane
 
     private async Task PasteAsync()
     {
-        if (_reviewingClipboard || !CanEdit || _grid is not { } grid || Session is not { } session) return;
+        if (_reviewingClipboard || _pastingImages || !CanEdit || _grid is not { } grid || Session is not { } session) return;
         try
         {
             CommitPendingInput();
-            if (ActiveSheet is not { } sheet) return;
-            if (WorksClipboardHost.ReadTable() is not { } table)
+            if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
+            if (WorksClipboardHost.ReadTable(data) is not { } table)
             {
-                if (Clipboard.GetText() is { Length: > 0 } text) PasteText(grid, sheet, text);
+                if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } input)
+                {
+                    if (sheet.Protection is not null) throw new InvalidOperationException("受保护的工作表不能插入图片。");
+                    await PasteImagesAsync(input, grid.Anchor);
+                }
+                else if (data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } text) PasteText(grid, sheet, text);
                 return;
             }
 

@@ -4,7 +4,7 @@ using Jalium.UI.Input;
 
 namespace Jalium.Works.Sdk.UI;
 
-internal static class WorksClipboardHost
+internal static partial class WorksClipboardHost
 {
     internal static void CopyTable(WorksTableClipboard table)
     {
@@ -23,16 +23,16 @@ internal static class WorksClipboardHost
         Clipboard.SetDataObject(data, copy: true);
     }
 
-    internal static WorksTableClipboard? ReadTable() =>
-        Read(WorksClipboard.TableFormat) is { } bytes ? WorksClipboard.DecodeTable(bytes.AsSpan().TrimEnd((byte)0)) : null;
+    internal static WorksTableClipboard? ReadTable(IDataObject data) =>
+        Read(data, WorksClipboard.TableFormat) is { } bytes ? WorksClipboard.DecodeTable(bytes.AsSpan().TrimEnd((byte)0)) : null;
 
-    internal static WorksChartClipboard? ReadChart() =>
-        Read(WorksClipboard.ChartFormat) is { } bytes ? WorksClipboard.DecodeChart(bytes.AsSpan().TrimEnd((byte)0)) : null;
+    internal static WorksChartClipboard? ReadChart(IDataObject data) =>
+        Read(data, WorksClipboard.ChartFormat) is { } bytes ? WorksClipboard.DecodeChart(bytes.AsSpan().TrimEnd((byte)0)) : null;
 
-    private static byte[]? Read(string format)
+    private static byte[]? Read(IDataObject data, string format)
     {
-        if (!Clipboard.ContainsData(format)) return null;
-        return Clipboard.GetData(format) as byte[] ?? throw new InvalidDataException("无法读取剪贴板中的 Works 对象。");
+        if (!data.GetDataPresent(format, autoConvert: false)) return null;
+        return data.GetData(format, autoConvert: false) as byte[] ?? throw new InvalidDataException("无法读取剪贴板中的 Works 对象。");
     }
 
     internal static async Task<WorksPasteFormatting?> ConfirmAsync(string title, string summary, IEnumerable<WorksPasteNotice> notices)

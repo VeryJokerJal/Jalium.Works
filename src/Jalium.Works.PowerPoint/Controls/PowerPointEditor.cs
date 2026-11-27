@@ -65,7 +65,10 @@ public partial class PowerPointEditor : DocumentPane
             _stage.MoveCompleted -= MoveObject;
             _stage.RemoveRequested -= DeleteObject;
             _stage.ClearCellRequested -= ClearTableCell;
-            _stage.PasteChartRequested -= PasteChartRequested;
+            _stage.PasteRequested -= PasteRequested;
+            _stage.CopyPictureRequested -= CopyPictureRequested;
+            _stage.DragOver -= PictureDragOver;
+            _stage.Drop -= PictureDrop;
         }
         base.OnApplyTemplate();
         _reviewPane = GetTemplateChild("PART_SlideReview") as SlideReviewPane;
@@ -104,7 +107,10 @@ public partial class PowerPointEditor : DocumentPane
             _stage.MoveCompleted += MoveObject;
             _stage.RemoveRequested += DeleteObject;
             _stage.ClearCellRequested += ClearTableCell;
-            _stage.PasteChartRequested += PasteChartRequested;
+            _stage.PasteRequested += PasteRequested;
+            _stage.CopyPictureRequested += CopyPictureRequested;
+            _stage.DragOver += PictureDragOver;
+            _stage.Drop += PictureDrop;
         }
         UpdateStage(refreshThumbnails: true);
     }
@@ -670,6 +676,7 @@ public partial class PowerPointEditor : DocumentPane
             }, () => owner.Session is not null);
             ToggleChartsCommand = new(owner.ToggleChartPane, () => owner.SelectedObject?.Chart is not null);
             PasteChartCommand = new(() => _ = owner.PasteChartAsync(), () => owner.CanEdit && owner.CurrentSlide is not null);
+            CopyPictureCommand = new(owner.CopyPicture, () => owner.RasterPicture is not null);
             ToggleReadingOrderCommand = new(owner.ToggleReadingOrder, () => owner._accessibilityPane is not null && owner.CurrentSlide is not null);
             DeleteObjectCommand = new(() => owner.DeleteObject(null, EventArgs.Empty), () => owner.CanEdit && owner.SelectedObject is not null);
             PlayCommand = new(() => owner.Present(split: false));
@@ -717,6 +724,7 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand ToggleAnimationsCommand { get; }
         public WorksCommand ToggleChartsCommand { get; }
         public WorksCommand PasteChartCommand { get; }
+        public WorksCommand CopyPictureCommand { get; }
         public WorksCommand ToggleReadingOrderCommand { get; }
         public WorksCommand DeleteObjectCommand { get; }
         public WorksCommand PlayCommand { get; }
@@ -735,6 +743,7 @@ public partial class PowerPointEditor : DocumentPane
         public Visibility SelectedRichTextVisibility => UiState.Visible(PowerPointSdk.CanEditRichText(_owner.SelectedObject));
         public Visibility SelectedEquationVisibility => UiState.Visible(_owner.SelectedObject?.RichText?.EquationCount > 0);
         public Visibility SelectedVisualVisibility => UiState.Visible(_owner.SelectedObject?.Visual is not null);
+        public Visibility SelectedPictureVisibility => UiState.Visible(_owner.RasterPicture is not null);
         public string SelectedVisualTitle => _owner.SelectedObject?.Visual?.Kind == SlideVisualKind.Model3D ? "三维模型" : "SVG 矢量图";
         public string SelectedVisualStatus => _owner._document is { } deck && _owner.SelectedObject is { Visual: not null } item
             ? PowerPointSdk.VisualDisplay(deck, item) switch
@@ -778,6 +787,7 @@ public partial class PowerPointEditor : DocumentPane
             Notify(nameof(CropVisibility)); Notify(nameof(ObjectTextLabel));
             Notify(nameof(ObjectTextVisibility));
             Notify(nameof(SelectedChartVisibility));
+            Notify(nameof(SelectedPictureVisibility));
             Notify(nameof(SelectedMediaVisibility));
             Notify(nameof(SelectedRichTextVisibility));
             Notify(nameof(SelectedEquationVisibility));
@@ -805,6 +815,7 @@ public partial class PowerPointEditor : DocumentPane
             RehearseCommand.Requery();
             ToggleChartsCommand.Requery();
             PasteChartCommand.Requery();
+            CopyPictureCommand.Requery();
             ToggleReadingOrderCommand.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,

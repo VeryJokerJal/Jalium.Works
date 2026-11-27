@@ -129,6 +129,8 @@ public partial class WordEditor
 
     private bool HandlePictureClipboard(KeyEventArgs e)
     {
+        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && TryPasteClipboardImage())
+            return e.Handled = true;
         return _editor is { } editor && e.Key is Key.C or Key.X && Keyboard.Modifiers == ModifierKeys.Control &&
             (e.Key != Key.X || CanEdit) && CopyWithoutPictures(editor, e.Key == Key.X) && (e.Handled = true);
     }
@@ -141,6 +143,7 @@ public partial class WordEditor
         {
             int start = selection.Start.DocumentOffset, end = selection.End.DocumentOffset;
             var replacementCharacters = new List<bool>();
+            TextPicture? pictureOnly = null;
             foreach (var paragraph in editor.Document.Blocks.OfType<Paragraph>())
             {
                 if (paragraph.ContentEnd.DocumentOffset <= start) continue;
@@ -150,7 +153,12 @@ public partial class WordEditor
                     if (!run.Text.Contains(PictureReplacement)) continue;
                     int offset = run.ContentStart.DocumentOffset;
                     for (int index = Math.Max(0, start - offset); index < Math.Min(run.Text.Length, end - offset); index++)
-                        if (run.Text[index] == PictureReplacement) replacementCharacters.Add(ProjectedPicture(run) is not null);
+                    {
+                        if (run.Text[index] != PictureReplacement) continue;
+                        var picture = ProjectedPicture(run);
+                        replacementCharacters.Add(picture is not null);
+                        if (picture is not null && text.Length == 1) pictureOnly = picture;
+                    }
                 }
             }
             if (!replacementCharacters.Contains(true)) return false;
@@ -160,13 +168,22 @@ public partial class WordEditor
                 return true;
             }
 
+            if (pictureOnly is not null)
+            {
+                CopyPicture(pictureOnly);
+                return true;
+            }
             var content = new System.Text.StringBuilder(text.Length);
             int replacement = 0;
             foreach (char character in text)
                 if (character != PictureReplacement || replacement < replacementCharacters.Count && !replacementCharacters[replacement++])
                     content.Append(character);
             // Picture-only selection never replaces clipboard contents with marker text.
-            if (content.Length > 0) Clipboard.SetText(content.ToString());
+            if (content.Length > 0)
+            {
+                Clipboard.SetText(content.ToString());
+                SetStatus("已复制选区文字。图片可从图片属性单独复制。");
+            }
             return true;
         }
         return false;
@@ -178,7 +195,8 @@ public partial class WordEditor
         if (ContextMenuService.GetContextMenu(editor) is not null) return;
         var copy = new WorksCommand(() => { if (!CopyWithoutPictures(editor, cut: false)) editor.Copy(); }, () => !editor.Selection.IsEmpty);
         var cut = new WorksCommand(() => { if (!CopyWithoutPictures(editor, cut: true)) editor.Cut(); }, () => CanEdit && !editor.Selection.IsEmpty);
-        var paste = new WorksCommand(editor.Paste, () => CanEdit && Clipboard.ContainsText());
+        var paste = new WorksCommand(() => { if (!TryPasteClipboardImage()) editor.Paste(); },
+            () => CanEdit && (Clipboard.ContainsText() || WorksClipboardHost.HasImageClipboard()));
         var select = new WorksCommand(editor.SelectAll);
         var menu = new ContextMenu();
         menu.Items.Add(new MenuItem { Header = "剪切", InputGestureText = "Ctrl+X", Command = cut });

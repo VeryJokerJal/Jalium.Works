@@ -1735,7 +1735,10 @@
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左、上、右、下，单位为百分比" Margin="0,0,0,4" />
                         <TextBox Style="{StaticResource Works.Field}" Text="{Binding Drawings.Crop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  PlaceholderText="0; 0; 0; 0" automation:AutomationProperties.Name="图片裁剪百分比" />
-                        <sdk:WorkButton Height="32" Content="替换图片" Margin="0,7,0,0" Command="{Binding Drawings.ReplacePicture}" />
+                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
+                          <sdk:WorkButton Height="32" Content="替换图片" Command="{Binding Drawings.ReplacePicture}" />
+                          <sdk:WorkButton Height="32" Content="复制图片" Margin="6,0,0,0" Command="{Binding Drawings.CopyPicture}" />
+                        </StackPanel>
                       </StackPanel>
                     </StackPanel>
                   </StackPanel>
@@ -2274,7 +2277,7 @@
               </DockPanel>
             </Border>
             <Grid ClipToBounds="True">
-              <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" />
+              <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True" />
               <Canvas x:Name="PART_ChartOverlay" IsHitTestVisible="False" />
               <works:WorksheetNoteMarkers x:Name="PART_NoteMarkers" Fill="{DynamicResource Works.NoteAccent}" IsHitTestVisible="False" />
             </Grid>

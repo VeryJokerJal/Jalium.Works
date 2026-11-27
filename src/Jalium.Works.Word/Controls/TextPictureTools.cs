@@ -102,6 +102,8 @@ public partial class WordEditor
             Previous = new(() => Step(-1), () => _index > 0);
             Next = new(() => Step(1), () => _index + 1 < _entries.Length);
             Locate = new(() => { if (Current is { } entry) owner.LocatePicture(entry.ParagraphId, entry.Picture.Id); }, () => Current is not null);
+            Copy = new(() => { if (Current is { } entry && Commit()) owner.CopyPicture(Current?.Picture ?? entry.Picture); },
+                () => Current is not null);
             Apply = new(() => Commit(), () => owner.CanEdit && Current is not null && _changed);
             ResetCrop = new(() =>
             {
@@ -121,6 +123,7 @@ public partial class WordEditor
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand Locate { get; }
+        public WorksCommand Copy { get; }
         public WorksCommand Apply { get; }
         public WorksCommand ResetCrop { get; }
         public WorksCommand Delete { get; }
@@ -270,7 +273,7 @@ public partial class WordEditor
         {
             Notify(nameof(IsReadOnly)); Notify(nameof(IsEditable)); Notify(nameof(Position));
             Notify(nameof(EditHorizontalOffset)); Notify(nameof(EditVerticalOffset));
-            Insert.Requery(); Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery();
+            Insert.Requery(); Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery(); Copy.Requery();
             Apply.Requery(); ResetCrop.Requery(); Delete.Requery();
         }
 

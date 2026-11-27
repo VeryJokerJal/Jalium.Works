@@ -503,7 +503,8 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <works:SlideStage Grid.Column="1" x:Name="PART_Stage" Focusable="True" IsTabStop="True" automation:AutomationProperties.Name="幻灯片画布" />
+            <works:SlideStage Grid.Column="1" x:Name="PART_Stage" Focusable="True" IsTabStop="True" AllowDrop="True"
+                              automation:AutomationProperties.Name="幻灯片画布" />
             <Border Grid.Column="2" Width="{Binding InspectorWidth}" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <Grid>
@@ -522,6 +523,8 @@
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="编辑图表" Command="{Binding ToggleChartsCommand}"
                                   Visibility="{Binding SelectedChartVisibility}" Height="32" Margin="0,0,0,10"
                                   automation:AutomationProperties.Name="打开所选图表编辑" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制图片" Command="{Binding CopyPictureCommand}"
+                                  Visibility="{Binding SelectedPictureVisibility}" Height="32" Margin="0,0,0,10" />
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="媒体设置" Command="{Binding ToggleMediaCommand}"
                                   Visibility="{Binding SelectedMediaVisibility}" Height="32" Margin="0,0,0,10"
                                   automation:AutomationProperties.Name="打开所选媒体设置" />

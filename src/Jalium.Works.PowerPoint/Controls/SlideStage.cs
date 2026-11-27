@@ -40,7 +40,18 @@ public partial class SlideStage : Control
     internal event EventHandler<ShapeMove>? MoveCompleted;
     internal event EventHandler? RemoveRequested;
     internal event EventHandler? ClearCellRequested;
-    internal event EventHandler? PasteChartRequested;
+    internal event EventHandler? PasteRequested;
+    internal event EventHandler? CopyPictureRequested;
+
+    internal (double X, double Y)? ImageDropPosition(DragEventArgs e)
+    {
+        if (_artwork is not { } artwork) return null;
+        var point = WorksClipboardHost.DropPoint(e, artwork);
+        var frame = artwork.Frame();
+        if (!frame.Bounds.Contains(point)) return null;
+        var local = frame.DocumentPoint(point);
+        return (local.X, local.Y);
+    }
 
     internal double Zoom
     {
@@ -204,9 +215,17 @@ public partial class SlideStage : Control
             StopMorphPreview();
             if (e.Key == Key.Escape) { e.Handled = true; return; }
         }
-        if (!_readOnly && e.Key == Key.V && e.KeyboardModifiers == ModifierKeys.Control && PasteChartRequested is { } paste)
+        if (!_readOnly && e.Key == Key.V && e.KeyboardModifiers == ModifierKeys.Control && PasteRequested is { } paste)
         {
             paste(this, EventArgs.Empty);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key == Key.C && e.KeyboardModifiers == ModifierKeys.Control && _selected is { } selectedPicture &&
+            _slide?.Objects.Any(item => item.Id == selectedPicture && item is { Kind: SlideObjectKind.Image, Visual: null, AssetId: not null }) == true &&
+            CopyPictureRequested is { } copy)
+        {
+            copy(this, EventArgs.Empty);
             e.Handled = true;
             return;
         }

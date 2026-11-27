@@ -1056,7 +1056,8 @@
                   </Border>
                   <DockPanel Margin="0,14,0,0" LastChildFill="False">
                     <sdk:WorkButton DockPanel.Dock="Right" Content="删除图片" Height="32" Command="{Binding Pictures.Delete}" />
-                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用图片" Height="32" Command="{Binding Pictures.Apply}" />
+                    <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="应用图片" Height="32" Command="{Binding Pictures.Apply}" />
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="复制图片" Height="32" Margin="6,0,0,0" Command="{Binding Pictures.Copy}" />
                   </DockPanel>
                 </StackPanel>
               </ScrollViewer>
@@ -1729,7 +1730,7 @@
                 <Border x:Name="PART_Paper" Margin="0,0,0,2" Background="White" BorderBrush="#CFD9D1" BorderThickness="1"
                         Width="{TemplateBinding PaperWidth}" MinHeight="{TemplateBinding PaperHeight}" Padding="{TemplateBinding PaperPadding}"
                         HorizontalAlignment="Center" VerticalAlignment="Top">
-                  <works:WordTextCanvas x:Name="PART_Text" automation:AutomationProperties.Name="文字正文" Background="White" Foreground="#1B2921" BorderThickness="0" Padding="0"
+                  <works:WordTextCanvas x:Name="PART_Text" AllowDrop="True" automation:AutomationProperties.Name="文字正文" Background="White" Foreground="#1B2921" BorderThickness="0" Padding="0"
                                FontFamily="Segoe UI" FontSize="15.33" SelectionBrush="#BFDCC8" CaretBrush="#172922"
                                HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />
                 </Border>
