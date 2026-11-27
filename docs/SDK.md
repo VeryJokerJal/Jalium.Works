@@ -9,11 +9,11 @@
 | `Jalium.Works.PowerPoint` | `PowerPointSdk` | `PowerPointEditor` | `Themes/PowerPoint.jalxaml` |
 | `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` | `Themes/Pdf.jalxaml` |
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` | `Themes/Notes.jalxaml` |
-| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml` |
+| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` | `Themes/Mail.jalxaml`、`Themes/Calendar.jalxaml`、`Themes/Contacts.jalxaml`、`Themes/Tasks.jalxaml` |
 
 各产品包都提供 `net10.0` 和 `net10.0-windows10.0.19041.0` 目标。Windows 目标内嵌该产品的 Jalium 控件和默认模板。宿主按需添加单个产品包，NuGet 解析所选目标用到的依赖。`Jalium.Works.Sdk`、`Jalium.Works.Engine` 和 `Jalium.Works.Output` 分别提供会话和通用宿主基础设施、办公文档模型及输出。Word 表格和 Excel 共用网格基元。跨格式工具可直接使用 `WorksSdk`。
 
-SDK 包版本为 `0.37.0`，文档接口契约号为 `WorksSdk.ProtocolVersion == 1`。桌面控件使用 Jalium.UI `26.11.1`。Word、Excel、PowerPoint 和 PDF 的会话入口检查对应的文档类型，类型不匹配时返回 `DOCUMENT_KIND_MISMATCH`。
+SDK 包版本为 `0.38.0`，文档接口契约号为 `WorksSdk.ProtocolVersion == 1`。桌面控件使用 Jalium.UI `26.11.1`。Word、Excel、PowerPoint 和 PDF 的会话入口检查对应的文档类型，类型不匹配时返回 `DOCUMENT_KIND_MISMATCH`。
 
 ## Native AOT 宿主
 
@@ -32,6 +32,14 @@ SDK 包版本为 `0.37.0`，文档接口契约号为 `WorksSdk.ProtocolVersion =
 `GetEventAsync` 同时读取指定实例和其系列修订。`DeleteLocalEventAsync` 支持单次、本次及以后、整个系列三种范围，并拒绝旧修订。`RefreshReminderInboxAsync` 在保存领取记录的同一次事务中写入待查看提醒，`DismissReminderAsync` 清除提醒并保留去重记录。`CalendarReminderCenter` 使用同一主题，宿主将它放到窗口覆盖层并为 `OpenCommand` 提供日历定位动作。日历从模式 v1 加载旧数据，首次实际写入时升级为 v2。
 
 `ContactsSdk.OpenAsync` 接受本地绝对目录。`AddressBookSession` 用 `SnapshotAsync` 输出不可变快照，各写入操作接受预期通讯录修订。`ContactsSdk.Search` 按个人、组织和分组筛选，`FindDuplicates` 按相同邮箱列出候选。`MergeAsync` 返回持久的合并凭据，`UndoMergeAsync` 将两位联系人恢复，主记录有后续改动时拒绝撤销。`ReplaceDirectoryAsync` 供宿主更新只读组织快照，`SetDirectoryNoteAsync` 按稳定目录记录标识保存个人备注。`ImportVCardAsync` 接受 UTF-8 vCard 3.0 和 4.0，`ExportVCardAsync` 写 vCard 4.0 的个人联系人和分组。Windows 宿主可加载 `ContactsSdk.CreateTheme()`，并以共享 Mail 目录设置 `ContactsWorkspace.StoragePath`。[无窗口通讯录样例](../samples/Jalium.Works.Sdk.Headless/ContactsExample.cs)
+
+`TasksSdk.OpenAsync` 在邮箱目录加载本地待办。`TaskWorkspaceSession.EnsureMailTaskAsync` 以已导入邮件的标识建立一对一关联。`FindByMailAsync` 查询同一记录，原始 EML 与待办状态分别持久保存。`SetCompletedAsync` 要求待办修订和实例标识，在同一次写入中保存完成历史、重置下一次的子任务状态并按原时区推进截止时间。`SetMyDayAsync` 记录查看者选定的日期。宿主通过 `RefreshRemindersAsync` 获取待确认提醒，使用 `DismissReminderAsync` 持久清除提示。[无窗口待办样例](../samples/Jalium.Works.Sdk.Headless/TasksWorkspaceExample.cs)
+
+Windows 宿主使用 `TasksSdk.CreateTheme()` 加载待办工作区和提醒模板。`TasksWorkspace.OpenMailCommand` 接收原邮件标识，`MailWorkspace.OpenTaskCommand` 接收待办 ID。将 `TaskReminderCenter` 放在窗口覆盖层并绑定同一存储目录即可显示提示，其 `OpenTaskCommand` 接收 `TaskOccurrenceKey`。直接定位可调用 `TasksWorkspace.OpenTaskAsync` 或 `MailWorkspace.OpenMessageAsync`。
+
+## 外部工作簿链接
+
+`ExcelSdk.InspectExternalLinksAsync` 枚举链接、缓存状态和引用位置。以 XLSX 导入的数据可离线计算并显示缓存的可信范围。宿主可调用 `ChangeExternalLinkTarget` 迁移地址，或使用 `RefreshExternalLinkAsync` 显式提供解析回调。回调返回由 `CaptureExternalLinkSnapshot` 生成的快照及来源版本。宿主负责授予读取范围，计算引擎按快照计算。`BreakExternalLink` 按一次事务将受支持的依赖替换为当前值，并支持撤销。[外部链接样例](../samples/Jalium.Works.Sdk.Headless/ExcelExternalLinkExample.cs)
 
 ## 文档图形
 
@@ -88,6 +96,8 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 `ExcelSdk.FindNextAsync` 在指定修订的工作表中搜索，从指定单元格之后查找并在末尾回绕。结果含修订、地址和匹配数。可传入 `IProgress<WorksheetSearchProgress>` 接收按填充单元格计数的进度，并用 `CancellationToken` 取消。
 
 `SetWorksheetPrintSettings` 设置工作表的 `WorksheetPrintSettings`，可指定纸型、方向、边距、比例、适合页数、打印顺序、区域和重复标题。`PrintArea` 接收连续区域，`WorksheetPrintSpan` 的起点和终点从零开始且都包含在范围内。PDF、PNG 和桌面预览使用这些设置分页。
+
+Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉页脚、图表和工作表对象。可搜索文字记录实际字体和位置。
 
 `SetWorksheetMerge` 和 `DeleteWorksheetMerge` 设置或移除由 `WorksheetMerge` 标识的合并区域。新合并不会丢弃现有内容，发生冲突时返回 `MERGED_CELL_CONFLICT` 并保留原修订。插删行列会同步更新区域。跨列居中可为连续单元格分别设置 `CellStyle.HorizontalAlignment` 为 `CenterAcross`，可用 `Worksheet.CenteredAcrossRange` 查询绘制区间。
 
@@ -166,9 +176,15 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `PdfSdk.SearchTextAsync` 返回命中数量、逐处位置及无文字层页码。每个命中的矩形按旋转和裁剪后页面从左上角归一化，跨行的匹配由多块矩形表示。重复词密集时报告完整命中数并限制逐处定位数量。授权阅读加密文档时可使用 `PdfReadAccess.SearchTextAsync`。[搜索示例](../samples/Jalium.Works.Sdk.Headless/PdfSearchExample.cs)
 
+符合条件的 AES-128 或 AES-256 单修订 PDF 可用 `PdfSdk.AuthorizeAsync` 通过托管代码验证用户或所有者口令。AES-256 托管读取和副本写入支持符合 SASLprep 范围的 Unicode 口令。`PdfReadAccess` 在每次读取、搜索和恢复时检查文字提取权限。加密副本的所有者口令在规范化和 UTF-8 截断后须非空，且须区别于用户口令。超出托管范围的输入会使用兼容路径。
+
+未加密 PDF 的托管路径支持符合条件的 WinAnsi 和水平 TrueType 复合字体。读取使用 PDF 指定的编码或 ToUnicode 还原字符，按字宽、文字间距和旋转后的基线放置字形。遇到复用页面内容的 Form XObject 时，会读取对应字体资源，并应用对象矩阵与矩形裁剪来计算搜索命中矩形。符合条件的带标签 PDF 可读取标记内容和关联实际字形的替代文字。
+
 ## PDF 归档与合规验证
 
 `PdfSdk.ExportArchiveAsync` 将一个 Word、Excel 或 PowerPoint 修订导出为 PDF/A-2b。生成的 PDF 通过本地 veraPDF 检查后才写入目标位置。验证未通过时，结果的 `Path` 为空，`Validation` 包含失败规则。原件带潜在内容损失的兼容告知时，可在核对后传入 `allowLoss: true`。
+
+符合托管固定页面配置的 Word、Excel 和 PowerPoint 文档可使用自有写入器生成归档候选。归档保留支持的字体、透明度及可搜索文字，写入 PDF/A 标识和嵌入式 sRGB 配置。验证结果包含最终候选文件的 SHA-256。
 
 `PdfSdk.ExportTaggedAsync` 从 Word 修订导出带标签的 PDF，调用方须提供正文语言，例如 `zh-CN`。支持标题、跨页段落、单级列表、有表头的表格和带替代文字的独立图片。输出保留绘制位置和可搜索文字，验证通过才写入。有嵌套列表、链接、域、脚注、公式或内容控件的文档会提示当前限制。[带标签 PDF 示例](../samples/Jalium.Works.Sdk.Headless/PdfTaggedExample.cs)
 
@@ -187,6 +203,10 @@ Jalium.Works.Cli export-tagged-pdf Letter.docx Letter.tagged.pdf --language en-U
 ## 从 PDF 恢复可编辑文字
 
 `PdfSdk.RecoverTextAsync` 读取指定修订和页码范围，返回可编辑的 `TextDocument`、页级范围和兼容告知。一次最多处理 160 页。加密文件可在显式授权后调用 `PdfReadAccess.RecoverTextAsync`，并遵守文字提取权限。返回的 Word 文档可交给 `WordSdk.FromDocument` 保存为 DOCX。缺少文字层的页会报出页码，所选范围全部缺少文字时仅返回报告。源 PDF 中的图形、表格结构、批注和表单仍保存在原件内。[恢复示例](../samples/Jalium.Works.Sdk.Headless/PdfTextRecoveryExample.cs)
+
+符合条件的嵌入式 CFF 字体可用托管路径复制、查找和恢复文字。水平 TrueType 和 CFF 复合字体支持嵌入式编码 CMap。读取器按编码 CMap 的 1 至 4 字节范围确定字符边界，按映射后的 CID 查询字宽和字形，并用 ToUnicode 读取文字。编码 CMap 可通过 `UseCMap` 引用嵌入式基础映射或 `Identity-H`，ToUnicode 可引用嵌入式基础映射。使用真实嵌入字体的拉丁文和中日韩样例已核对查找坐标，并通过 DOCX 保存和重开验证。 [PDF 32000-1 §9.7.6、§9.10.3](https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/PDF32000_2008.pdf)
+
+符合条件的未加密单栏 PDF 可用托管解析器恢复多行正文、标题和混合字形样式。恢复会合并同一段落内的自动换行，并记录来源页到可编辑段落的映射。多栏、字形重叠和段落边界有歧义的文档使用兼容阅读器。
 
 `WorksJobClient` 提交 PDF 到 DOCX 的转换时需要允许格式损失。成功作业的 `PdfTextRecovery` 返回结构恢复报告，包括无文字页、使用内容流顺序的页和被省略的图形对象数。[服务转换](Service.md)
 
@@ -209,6 +229,10 @@ var png = await document.RenderPagePngAsync(output,
 输出为 sRGB RGBA，写入 DPI 元数据并返回修订号、区域和像素尺寸。分辨率支持 36 到 600 DPI，背景可使用文档颜色、白色或透明。大图按页面固定像素坐标分块，单边上限为 32,768 像素，总量上限为 1.6 亿像素。工作簿默认采用本地当前时间。用 `CalculationTime` 固定时间及偏移可复现含日期、时间公式的输出。同一版本、字体和渲染环境下，重复请求应得到相同像素。流写入被取消或遇到 I/O 错误时，调用方应舍弃未完成的内容。
 
 无窗口 PNG 接口当前覆盖文字、工作簿和演示。CLI 的文件输出使用原子替换。覆盖已有目标须显式添加 `--overwrite`。
+
+工作表使用与 PDF 相同的分页和绘制顺序，按图块输出 PNG，支持透明背景和像素对齐的裁剪。Windows 上，普通 Word 与工作表的小字号在与坐标轴对齐时可使用系统 DirectWrite 的灰度字形。
+
+Linux 上，符合条件的 Word、Excel 和 PowerPoint 页面可在 9 至 24 个设备像素的受支持直立字形上使用托管 TrueType 字形提示。其他字号、旋转及适用的复合字形使用字体轮廓绘制。按设备像素对齐的裁剪与整页图共用像素网格。 [TrueType 字形轮廓](https://learn.microsoft.com/en-us/typography/opentype/spec/glyf)
 
 ```powershell
 Jalium.Works.Cli render-png brief.docx detail.png --page 1 --dpi 144 --crop "48,48,320,210" --background transparent
@@ -339,6 +363,12 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 
 同一个演示会话会在 PDF、PNG 和固定页面布局之间复用未变更的幻灯片绘制内容。变更对象、图片资源或幻灯片尺寸会重录对应场景。重排、隐藏、背景或备注的变化会使用当前快照应用到输出。可调用 `PowerPointSdk.GetPageRenderStatistics(session)` 读取会话的绘制计数和缓存大小。
 
+矩形、椭圆、线条、受支持的 SVG 和常规 RGB 图片可由 .NET 绘制路径生成标准 PDF 和 PNG。PNG 导出按整页像素网格分块。裁剪边界落在像素边缘时，裁剪图与相同 DPI 的整页图逐像素一致。
+
+Windows 上，符合条件的文本框也可用托管路径导出 PDF 和 PNG，包含普通和富文本、换行、项目符号、下划线和旋转，并与形状、JPEG 及带透明通道的 PNG 共用绘制顺序。PDF 内嵌许可允许的静态 TrueType 字体，并保留文字搜索所需的字符映射。
+
+Linux 上，系统字体目录和受控静态字体目录可用于托管 PowerPoint PDF 和 PNG。已验证文字、形状及图片的混排。Excel 和 PowerPoint 的托管固定页面可复用 Word 的复杂文字整形，已验证带附标的阿拉伯文可搜索 PDF 和分块 PNG。SDK 会在同一文档修订的 PDF 与 PNG 输出之间复用已验证的幻灯片绘制数据。
+
 PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接收无备注的放映画面，演讲者窗口显示备注、下一页、缩略图、计时和显示器选择。两窗共享可见页的播放进度。
 
 图形、图片和表格可通过 `SlideObject.ClickAction` 保存原生 PPTX 点击动作。使用 `SlideActionKind.Slide` 和幻灯片 ID 建立稳定的内部链接，或使用播放顺序、上次访问页及结束放映动作。放映时，用户可主动打开 HTTP、HTTPS 和 mailto 外部链接。顺序翻页跳过隐藏页，直接链接仍可访问指定隐藏页。
@@ -393,19 +423,45 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 ## 固定页面环境和字体
 
-包含阿拉伯文、希伯来文和天城文的 Word 固定页面使用 ICU 双向算法和 HarfBuzz 字形塑形。PDF 和 PNG 共用字形位置，PDF 保留原字簇文本供查找和读取。Windows 使用系统 ICU，Linux 部署依赖见 [Native AOT](Aot.md)。
+Word 使用受支持的静态 TrueType 字体时，`ExportWithEnvironmentAsync` 和 `RenderPagePngAsync` 共用自有 Unicode 双向排序和 OpenType 整形。阿拉伯文保留跨样式连写，阿拉伯文和希伯来文的附标位置由字体表计算。`DocumentOutput.ReadPdfTextAsync` 按原文顺序读取字簇，`DocumentOutput.SearchPdfTextAsync` 返回命中页及选区。Windows 和 Linux 均验证了该流程的 Native AOT 运行。部分南亚和东南亚文字可通过 Windows DirectWrite 兼容路径整形。 [Linux Native AOT 部署](Aot.md)
+
+符合条件的天城文段落按正字法音节换行，连字、半形和重排后的元音符号保留原输入的文本与选区。Windows 使用静态 Nirmala UI，Linux 可通过进程启动时的 `FONTCONFIG_FILE` 使用符合条件的静态 Noto Sans Devanagari 字体。PDF 和 PNG 共用印地文的字形位置和分页。
+
+泰文、老挝文和孟加拉文也可使用托管 PDF 与分块 PNG。泰文和老挝文按字体表叠放声调和元音符号，孟加拉文保留连字、复合元音和连写控制字符。PDF 复制保留原字符，搜索使用实际字形的选区。Windows 验证了 Tahoma、Leelawadee UI 和 Nirmala UI 的常规与粗体，Linux 验证了受控字体目录中的相应静态 Noto Sans 字体。 [泰文 OpenType 规格](https://learn.microsoft.com/en-us/typography/script-development/thai) · [孟加拉文 OpenType 规格](https://learn.microsoft.com/en-us/typography/script-development/bengali)
+
+古木基文、古吉拉特文和泰米尔文也使用托管音节整形。测试对照辅音连写、前置或拆分元音、附标、字距及原文搜索选区，使用 Windows 的 Nirmala UI 和 Ubuntu 的静态 Noto Sans 字体。
 
 调用 `session.ExportWithEnvironmentAsync(stream, title)` 导出生成的 PDF 并获取 `PdfArtifact.Environment`。报告记录布局版本、渲染器、区域、时区、计算时间、字体来源及指纹，并提供基于逐页尺寸和文字基线的布局 SHA-256。要固定计算条件，可传入 `FixedPageSettings`。时区必须和时间戳携带的 UTC 偏移一致。
 
+符合条件的托管 PowerPoint PDF 直接生成 `works-fixed-page-3` 版式摘要，包括旋转文字的原始字形位置。`LayoutOptions.IncludeTextGeometry` 设为 `false` 时，符合条件的 PDF、Excel 和 PowerPoint 文档可通过托管路径读取页面尺寸，沿用页面旋转、裁剪及单位处理规则。启用文字几何时，托管路径也可为符合条件的 Excel 单元格、图表标签和 PowerPoint 水平文字生成单词与坐标。
+
 `FixedPageFontUse.Issues` 区分字体族缺失、样式替换、字形回退和缺字。复现验收可通过 `FixedPageEnvironment.Matches` 比较两个完整环境。超出报告预算时 `FontManifestComplete` 为假。报告保留实际使用的字体信息。
 
+Windows 上，使用受支持的静态 TrueType 字体的 Word 文档可由 .NET 解析本机字体目录，由系统 DirectWrite 核对字体文件和字体集合中的索引。首选字体缺少常用东亚字形时，同一布局器可使用系统选出的本机字体，报告记录 `GlyphFallback` 和实际字体指纹。托管布局同时用于 PDF 和分块 PNG，支持首页、奇偶页及分节页眉页脚。
+
+当完整字体程序超出输出预算且嵌入许可允许时，PDF 仅嵌入使用到的 TrueType 字形及其组合部件。微软雅黑等字体集合可以用同一托管路径输出常规和粗体。字形编号、文字映射和固定布局中的字形位置均保留。
+
+对于兼容的普通 Word PDF，`LayoutAsync` 在默认启用文本几何时也能读取单词、页内矩形和稳定节点 ID。复杂裁剪、书写方向或字形配置继续由完整阅读器处理。
+
 宿主可通过 `FixedPageSettings.FontAssets` 提供已获嵌入许可的 OpenType 字体资源。同名注册字体会参与对应样式匹配，受限嵌入和禁止子集化等字体标记会导致请求失败。已对静态 TrueType 字体验证 PDF 内嵌和可检索文字。字体字节只用于当前导出，报告保存其指纹。多页 Word 可在页面视图中查看与固定版式导出相同的分页。
+
+Linux 上，普通 Word 文本使用符合条件的已注册静态 TrueType 字体时，可用托管代码计算字宽和分页，并仅嵌入使用到的字形。导出报告记录字体来源、集合索引和内容指纹。
+
+Linux 托管排版可从系统及 XDG 用户字体目录匹配已安装的静态 TrueType 和 OpenType CFF 字体。进程启动时也可通过 `FONTCONFIG_FILE` 指定包含绝对字体目录的无替换规则配置。在默认系统配置下，字体缺少东亚字形时可按文字和语言匹配已安装的 Noto CJK 字体。PDF 生成 CFF 字形子集并保留 Unicode 映射，PNG 从同一字形轮廓绘制。默认字体、缺失家族与实际替代样式记录在导出报告中。 [OpenType CFF 规格](https://learn.microsoft.com/en-us/typography/opentype/spec/cff)
+
+托管 Word PDF 和 PNG 按文档编号规则绘制符合条件的编号和项目符号，保留列表缩进和标记对齐。PDF 中的标记可复制，列表的空格或制表符后缀以空格分隔标记与正文。
 
 ## 整理 PDF 页面
 
 用 `PdfSdk.GetDocument` 取得 `PdfDocument`，再调用 `PdfSdk.ComposePagesAsync`。每个 `PdfPagePlacement` 包含从零开始的来源索引、从一开始的源页码、可选的顺时针四分之一圈数和裁剪边距。结果是独立 `PdfDocument`，可通过 `PdfSdk.FromDocument` 取得保存会话。页面完整重排保留受支持的直接目标和命名目的地引用。提取和合并涉及书签、链接、批注或表单时，以 `EXPORT_LOSS_BLOCKED` 报告差异，确认后可用 `allowLoss: true` 另存。
 
-调用 `PdfSdk.ReadNavigationAsync(session, revision, cancellationToken)` 可在无界面应用中读取多级书签和命名目的地。目标页码从 1 开始。`Left` 和 `Top` 使用裁剪及旋转后可见页左上角为原点，按页宽和页高使用 0 到 1 的比例。外部动作会保留书签标题，页内跳转目标为空。
+托管整理器支持符合条件的 PDF 交叉引用表、交叉引用流、混合交叉引用、对象流、线性化 PDF、带前导数据的文件及无签名的增量版本。整本重排可保留书签、命名目的地、链接、表单、标签、图层、印前分色组及原始流数据。裁剪边距按原页面坐标解释，完整重排保留页面单位。提取和多来源合并可保留有效的 PDF 2.0 版本、兼容扩展声明及页面级 XMP、视口和色彩输出配置。PDF 1.7 合并中的冲突扩展声明通过 `PDF-EXTENSIONS` 请求确认。提取时移除未签名文件的独立验证资料通过 `PDF-VALIDATION-DATA` 请求确认，移除印前分色关联通过 `PDF-STRUCTURE` 请求确认。接受表单损失后，符合条件的动态 XFA 文档提取其静态 PDF 页面。所选页没有静态内容时，输出对应空白页。整理器会报告超出支持范围的结构，并拒绝重写带签名或认证权限的文件。
+
+使用 `/Extends` 关联对象流的 PDF 在符合条件时支持托管页数读取、文字提取、搜索和按原字节复制。页面提取、合并和重排移除对象流集合关联前会通过 `PDF-OBJECT-STREAM-COLLECTIONS` 请求确认。
+
+采用单修订版本和经典交叉引用表的符合条件的 LibreOffice 混合 PDF，可在完整重写中保留嵌入的 OpenDocument 源文件和附件关联。原始 `DocChecksum` 有效时会重新计算，原始校验失效时会保持该状态。提取或合并会先提示确认移除可编辑源文件。
+
+调用 `PdfSdk.ReadNavigationAsync(session, revision, cancellationToken)` 可在无界面应用中读取多级书签和命名目的地。托管路径支持 PDFDocEncoding、带 BOM 的 UTF-16BE 和符合条件的 PDF 2.0 UTF-8 字符串。目标页码从 1 开始。`Left` 和 `Top` 使用裁剪及旋转后页面左上角为原点，按页宽和页高使用 0 到 1 的比例。外部动作会保留书签标题，页内跳转目标为空。
 
 ## PDF 批注
 
@@ -429,7 +485,7 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 Windows 目标的 `PdfSdk.GetOcrLanguages()` 返回系统已安装的语言包。`PdfSdk.RecognizePageAsync` 处理一页原始扫描图，可选择语言和识别用的四分之一圈旋转。需要口令的文档先用 `AuthorizeAsync` 获取授权，再调用 `PdfReadAccess.RecognizePageAsync`。读取原图文字遵循 PDF 的文本提取权限。
 
-结果包含词块、文字行、原 PDF 的 SHA-256 及在可见页上的归一化坐标。可通过 `CorrectLine` 创建带校正的结果，`FindLines` 用校正后的有效文字查找。`PdfSdk.CreateOcrSearchableCopyAsync` 把选定页面的校正文字写入独立 PDF。每页保留原始内容流，并将文字留在对应原图区域。已有可提取文字层、带签名、加密及识别结果与当前版本不符的输入会收到诊断。
+结果包含词块、文字行、原 PDF 的 SHA-256 及在可见页上的归一化坐标。可通过 `CorrectLine` 创建带校正的结果，`FindLines` 用校正后的有效文字查找。`PdfSdk.CreateOcrSearchableCopyAsync` 把选定页面的校正文字写入独立 PDF。每页保留原始内容流，并将文字留在对应原图区域。对符合条件的未加密扫描 PDF，托管路径可写入并重新读取本项目生成的文字层，通过 `PdfSdk.SearchTextAsync` 获得匹配位置。已有可提取文字层、带签名、加密及识别结果与当前版本不符的输入会收到诊断。
 
 宿主在 `PART_PdfOcr` 使用 `PdfOcrPane`，默认模板的 `PART_OcrSurface` 接收工具状态。无界面宿主也可传入来自其他识别器的结果，`SourceSha256` 使用确切输入 PDF 字节的十六进制 SHA-256。[搜索层示例](../samples/Jalium.Works.Sdk.Headless/PdfOcrLayerExample.cs)
 

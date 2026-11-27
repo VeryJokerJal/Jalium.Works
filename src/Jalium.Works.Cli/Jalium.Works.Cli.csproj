@@ -16,7 +16,4 @@
     <ProjectReference Include="../Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
     <ProjectReference Include="../Jalium.Works.Output/Jalium.Works.Output.csproj" />
   </ItemGroup>
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
-    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
-  </ItemGroup>
 </Project>

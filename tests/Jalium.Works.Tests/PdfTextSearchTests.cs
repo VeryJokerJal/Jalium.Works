@@ -93,8 +93,8 @@ public sealed class PdfTextSearchTests
             using var face = SKTypeface.FromFamilyName("sans-serif");
             using var font = new SKFont(face, 10);
             using var paint = new SKPaint { Color = SKColors.Black };
-            var page = output.BeginPage(880, 580);
             var text = string.Join(' ', Enumerable.Repeat("audit", 31));
+            var page = output.BeginPage(Math.Max(880, 60 + font.MeasureText(text)), 580);
             for (int row = 0; row < 20; row++) page.DrawText(text, 30, 30 + row * 22, SKTextAlign.Left, font, paint);
             output.EndPage();
             output.BeginPage(880, 580).DrawText("audit", 30, 30, SKTextAlign.Left, font, paint);

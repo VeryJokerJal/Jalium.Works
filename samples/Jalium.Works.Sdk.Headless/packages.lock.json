@@ -4,108 +4,94 @@
     "net10.0": {
       "Jalium.Works.Excel": {
         "type": "Direct",
-        "requested": "[0.37.0, 0.37.0]",
-        "resolved": "0.37.0",
-        "contentHash": "j+TslFV1WViIGNKx5n/IGYjUciuzlZE9M+rkHcKYMqmwnpJtqOeej0DkURqbuJ8OzedDfL06XgZ8doErup7q0Q==",
+        "requested": "[0.38.0, 0.38.0]",
+        "resolved": "0.38.0",
+        "contentHash": "OqEnxvFuYV0wsMoRAwrSy6WoWi1o1/UqbXbWCsPZ35m7FA54sm8nIgfcC5cC1zDai3LRRr5BlVdnChW7njSJPQ==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.37.0"
+          "Jalium.Works.Sdk": "0.38.0"
         }
       },
       "Jalium.Works.Mail": {
         "type": "Direct",
-        "requested": "[0.37.0, 0.37.0]",
-        "resolved": "0.37.0",
-        "contentHash": "xIuRdI9Om/ZSt0Jw08NQqzXwxSf+JyKYcqxXwWR+0hN8zyF8v1+/gkdig/N2hCgKWNRSobrIAzE8chvG07pJwg==",
+        "requested": "[0.38.0, 0.38.0]",
+        "resolved": "0.38.0",
+        "contentHash": "rPUw+BvblWgVxA9/6zTKbN7EP3Sjg6wr7+6s5541Cfq+jIWJc5mUh6d6+6tiuiP430AQxh4TANV/ia7jFCRKGg==",
         "dependencies": {
           "MimeKitLite": "[4.18.1]"
         }
       },
       "Jalium.Works.Notes": {
         "type": "Direct",
-        "requested": "[0.37.0, 0.37.0]",
-        "resolved": "0.37.0",
-        "contentHash": "3yCGcO5yFSdxO6jnkLyoER01FEVrNtcIGiEGGsuL3ITp3HpykbZdPpGstL54FdN2FT0Tth9wHpT98Om6r4vf5g==",
+        "requested": "[0.38.0, 0.38.0]",
+        "resolved": "0.38.0",
+        "contentHash": "MpIsgm2/hwqgC4OQimy0m29v5j7nv6GSSFHDPZCHtvl+CD1W358xXWBjccieRHgXpWN9XjYBZwwTRP5XkmvSPA==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.37.0"
+          "Jalium.Works.Sdk": "0.38.0"
         }
       },
       "Jalium.Works.Pdf": {
         "type": "Direct",
-        "requested": "[0.37.0, 0.37.0]",
-        "resolved": "0.37.0",
-        "contentHash": "ItYKNPKNQxsp7Cqr2nExhiG9YbpgrQKUmrh5D3P6kR9zqT3aXEWvkyC5oYUYPgeQx/L+UEj9y7Z1nM1wT9Gn/Q==",
+        "requested": "[0.38.0, 0.38.0]",
+        "resolved": "0.38.0",
+        "contentHash": "bjjszkkKZzf07r2wX0S1VUj+qtQS37Wgy3E0BonjWIcpd1RfXSSH0bgKYm8sQl5zefCT+2MqAEe0tfyoxflakA==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.37.0"
+          "Jalium.Works.Sdk": "0.38.0",
+          "PDFsharp": "[6.2.4]",
+          "PdfPig": "0.1.16",
+          "SkiaSharp": "[3.119.4]",
+          "SkiaSharp.NativeAssets.Linux": "[3.119.4]",
+          "System.Security.Cryptography.Pkcs": "10.0.15"
         }
       },
       "Jalium.Works.PowerPoint": {
         "type": "Direct",
-        "requested": "[0.37.0, 0.37.0]",
-        "resolved": "0.37.0",
-        "contentHash": "Yu04LEKPIJ8oinTz+FK6Wet1OgQUcJoWvBb40k0itJwn3UCFa4j1u7NSrpNaQ3TlEvDOLuaB/C8JsAl+empkBg==",
+        "requested": "[0.38.0, 0.38.0]",
+        "resolved": "0.38.0",
+        "contentHash": "Sdsm0KwhtIe4aRlXl9GEx5ygk0IXwhc6tedW8+DDp3m5UdcFXPiAcoP7JOfmVkUh6j+YW2nVaotj9pzyrQBYtg==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.37.0"
+          "Jalium.Works.Sdk": "0.38.0"
         }
       },
       "Jalium.Works.Word": {
         "type": "Direct",
-        "requested": "[0.37.0, 0.37.0]",
-        "resolved": "0.37.0",
-        "contentHash": "SOPaUnjo3PPne38jq/OdmQjZKwAFcCOIXl0Fgx3/5mznU3idtdanzNr2JvlAJlsBbJvwH54rSPlEJgcuBolHxA==",
+        "requested": "[0.38.0, 0.38.0]",
+        "resolved": "0.38.0",
+        "contentHash": "tfWtGN+hshR6VDp1fQyf6B0q4CXG3lPp/aCGMaScSf4hQGPzhkfFPyzTcs2xIaw5ldVyA19GOYtCPqpc/NId5A==",
         "dependencies": {
-          "Jalium.Works.Sdk": "0.37.0"
+          "Jalium.Works.Sdk": "0.38.0"
         }
       },
-      "HarfBuzzSharp": {
-        "type": "Transitive",
-        "resolved": "8.3.1.3",
-        "contentHash": "NGZ2+ZVNPM+NdHB/asW0/ykWngyHWwcqjrbN2nDeH1B/aptPGlCUl8wkQ2cSJxw5fdWgdmIPmNuTPWpLwNVXWg==",
+      "SkiaSharp": {
+        "type": "Direct",
+        "requested": "[3.119.4, 3.119.4]",
+        "resolved": "3.119.4",
+        "contentHash": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
         "dependencies": {
-          "HarfBuzzSharp.NativeAssets.Win32": "8.3.1.3",
-          "HarfBuzzSharp.NativeAssets.macOS": "8.3.1.3"
+          "SkiaSharp.NativeAssets.Win32": "3.119.4",
+          "SkiaSharp.NativeAssets.macOS": "3.119.4"
         }
-      },
-      "HarfBuzzSharp.NativeAssets.Linux": {
-        "type": "Transitive",
-        "resolved": "8.3.1.3",
-        "contentHash": "RI6A1LgmooU30+4QIyFt5rmBCzP0VzTR+587IJSGvYIsHHWlahFufihYxtraLfsIhW7I8dn6+xX+DZGygOPKWQ=="
-      },
-      "HarfBuzzSharp.NativeAssets.macOS": {
-        "type": "Transitive",
-        "resolved": "8.3.1.3",
-        "contentHash": "KPTq0xnslkI6nAo0jh3ptcQPJvZZr7MWYXa2jUe4SnHc9q+JlHElmNXp0sfFoiTgoCX7WOYpYsurypuH9Gehxw=="
-      },
-      "HarfBuzzSharp.NativeAssets.Win32": {
-        "type": "Transitive",
-        "resolved": "8.3.1.3",
-        "contentHash": "bx8CE8Js+XGX8PUxAHCBDEORt5aaBYtMN4Hr9QFs57Xithh6yjUyYqksizH6eRDhJkwsGI+SXWmPmMm8lZC9Pw=="
       },
       "Jalium.Works.Engine": {
         "type": "Transitive",
-        "resolved": "0.37.0",
-        "contentHash": "FhC0QqBoHd7CAAeHKnEwTazx5ND5NnuQ+QJFBGrGH3RJi6KO3cb3D9Ezhio93xoh7NB6O1YqYEeH0p4YWCr6Uw=="
+        "resolved": "0.38.0",
+        "contentHash": "KdbcA5pT8vKFPMWaGwRahsNHld7SyhzyANMVXB6+hlCTC0rHw/S6CGpfbc3ZDoJ/f8te2xkbuCUbcDnxxr9Txw=="
       },
       "Jalium.Works.Output": {
         "type": "Transitive",
-        "resolved": "0.37.0",
-        "contentHash": "GC/9sTT+/uQ8lLbYsNmDwkFdxRnZTYuu9LEE5jrEeBhzbu3hCXoSJgGkZAExXwD4q5cWk6q9pxL9cHlgYrBz0w==",
+        "resolved": "0.38.0",
+        "contentHash": "U93LdpnB2Gm7ZW4Jercpofqk9I8UPN7XYl+SCfDDeDkNnSUFMpjZ/2aGg1aFO1/QiKKe3vsKgYNMVbAWBVP5SA==",
         "dependencies": {
-          "HarfBuzzSharp": "[8.3.1.3]",
-          "HarfBuzzSharp.NativeAssets.Linux": "[8.3.1.3]",
-          "Jalium.Works.Engine": "0.37.0",
-          "PDFsharp": "[6.2.4]",
-          "PdfPig": "0.1.16",
-          "SkiaSharp": "3.119.4",
-          "System.Security.Cryptography.Pkcs": "10.0.15"
+          "Jalium.Works.Engine": "0.38.0"
         }
       },
       "Jalium.Works.Sdk": {
         "type": "Transitive",
-        "resolved": "0.37.0",
-        "contentHash": "Slf9ftUCOavnoBXCgGjWqiACC0b+yoNsj0zd7yYFFS4SoWx/IZgNFr54c9VR9OmG0Lqaw33/11DFMVWzo0eTOg==",
+        "resolved": "0.38.0",
+        "contentHash": "DW8MpDLgLiHctNQQ+47zP0v+ZrsOwllZqsELm6dtbCz5LjOKzItA1SxlxkJ+izasjUaVtY+ymSNxtVVFx1ZB9Q==",
         "dependencies": {
-          "Jalium.Works.Engine": "0.37.0",
-          "Jalium.Works.Output": "0.37.0"
+          "Jalium.Works.Engine": "0.38.0",
+          "Jalium.Works.Output": "0.38.0",
+          "PdfPig": "0.1.16"
         }
       },
       "Microsoft.Extensions.DependencyInjection.Abstractions": {
@@ -140,14 +126,10 @@
           "System.Security.Cryptography.Pkcs": "8.0.1"
         }
       },
-      "SkiaSharp": {
+      "SkiaSharp.NativeAssets.Linux": {
         "type": "Transitive",
         "resolved": "3.119.4",
-        "contentHash": "53NOSUZ1Us+91Sm0uCkIivh/k7jOowRErZT2sIWwPFN9mLUvdxnE6rS4sWo4255+Rd2MWUSF+j0NMZHD6Cke+Q==",
-        "dependencies": {
-          "SkiaSharp.NativeAssets.Win32": "3.119.4",
-          "SkiaSharp.NativeAssets.macOS": "3.119.4"
-        }
+        "contentHash": "UAyVzbqNfZsZbKbzj68zXLyUyF/SbTKmzTfOO6qDu++dtIUMMTzPBe8oOuzU/DiewpfKoUUlOSsJmqWc6blxBw=="
       },
       "SkiaSharp.NativeAssets.macOS": {
         "type": "Transitive",

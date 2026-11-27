@@ -639,7 +639,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             DrawRichText(context, item, box, rich, bounds, scale);
             return;
         }
-        if (box.Columns > 1)
+        if (box.Columns > 1 || box.Fit == SlideTextFit.ShrinkText)
         {
             DrawRichText(context, item, box, SlideRichText.FromPlainText(item.Text), bounds, scale);
             return;

@@ -17,17 +17,12 @@ public static partial class DocumentOutput
         if (snapshot.Document is not TextDocument document)
             throw new ArgumentException("仅文字文档支持段落导航。", nameof(snapshot));
         var locator = new WordAnchorLocator(anchors);
-        await FixedLayoutRenderGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await Task.Run(() =>
         {
-            return await Task.Run(() =>
-            {
-                using var renderer = new PageRenderer(snapshot, cancellationToken);
-                int pages = renderer.LocateWordAnchors(document, locator);
-                return new WordAnchorLayout(pages, locator.Complete());
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        finally { FixedLayoutRenderGate.Release(); }
+            using var renderer = new PageRenderer(snapshot, cancellationToken);
+            int pages = renderer.LocateWordAnchors(document, locator);
+            return new WordAnchorLayout(pages, locator.Complete());
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed class WordAnchorLocator(IEnumerable<WordLayoutAnchor> anchors)

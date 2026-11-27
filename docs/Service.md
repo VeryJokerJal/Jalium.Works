@@ -19,6 +19,24 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 `WorksDocumentClient.SearchAsync` 搜索当前有权读取的文档名称、正文和批注，可按产品类型、字段或文档筛选。结果包含当前修订和类型化 UTF-16 锚点。`ResolveSearchHitAsync` 重新验证文档权限和修订。服务在发出摘要和定位结果前分别校验权限，撤权和过期授权会阻止暖缓存继续提供文本。PDF 当前索引文件名，OCR 和跨进程索引待实施。
 
+## 停机备份与恢复
+
+先停止使用该数据目录的服务和工作进程。服务可执行文件提供 `backup` 和 `restore` 命令，使用同一份目录锁判断数据是否处于可备份状态。备份文件应写入数据目录之外的受控位置，恢复应使用尚不存在的新目录。
+
+```powershell
+./Jalium.Works.Server.exe backup --data D:/works/data --output D:/works/backups/checkpoint.zip --keys D:/works/principals.json
+./Jalium.Works.Server.exe restore --backup D:/works/backups/checkpoint.zip --data D:/works/restored
+```
+
+备份保存文档、历史版本、权限、转换状态和制品、引用资源及审计链。备份与恢复均校验可达资源和摘要。恢复在相邻临时目录完成校验，再将目录发布到目标路径。管理员可以先用恢复目录运行隔离验证，再切换 `JALIUM_WORKS_SERVICE_DATA`。
+
+备份采用未加密 ZIP，内含审计完整性密钥。`--keys` 可选，给定后会保存服务身份摘要清单，恢复位置为新目录下的 `configuration/principals.json`。使用恢复清单时将 `JALIUM_WORKS_SERVICE_KEYS` 指向该文件。真实令牌、TLS 证书、工作进程文件和外部环境配置由部署方管理。备份目录应保留管理员访问控制。
+
+```powershell
+./eng/Verify-ServiceBackup.ps1 -ServerPath artifacts/server-win-x64-aot/Jalium.Works.Server.exe `
+    -WorkerPath artifacts/cli-win-x64-aot/Jalium.Works.Cli.exe -OutputDirectory artifacts/backup-proof
+```
+
 ## v1 接口
 
 | 方式 | 路径 | 请求与结果 |
@@ -59,6 +77,18 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 文档上传上限为 96 MiB，类型化命令请求上限为 8 MiB。单租户最多创建 256 份文档，每份文档最多保留 128 个版本及 512 MiB 独立制品。按租户保存版本和内容摘要。同租户的访问者须具有显式角色，撤回后新请求需要重新授权。
 
+## 文件空间与数据导出
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| GET | `/v1/files` | 文件空间修订、当前主体可见的团队和文件夹、文档位置、收藏、最近打开时间及回收状态 |
+| POST | `/v1/files/changes` | 使用 `baseRevision` 和类型化 `change` 管理团队成员、文件夹、文件移动、收藏、最近打开及回收状态 |
+| POST | `/v1/documents/portability` | 指定 1–8 个文档 ID，下载含 `manifest.json` 的 ZIP，归档内容预算为 96 MiB |
+
+`WorksFileSpaceClient.GetAsync` 返回文件空间快照。写入时将其 `Revision` 传入 `RemoteFileSpaceRequest`，冲突后重新读取再决定是否重试。移动沿用文档 ID。团队成员资格控制文件夹可见范围，文档读取和编辑仍按文档级授权判断。团队文件夹内的名称使用统一的冲突检查。收藏及近期记录按主体保存。所有者可恢复回收站文件，重名时服务分配可用名称。
+
+`WorksDocumentClient.ExportPortabilityAsync` 将文档所有者可获取的原件、当前版本及可生成的标准格式写入宿主流。`ReadPortabilityManifestAsync` 读取各版本的路径、格式、摘要、现行授权、回收状态和省略原因。资源随各版本文件嵌入，历史中间版本可通过版本接口获取。现有文档格式存在保真差异时，归档清单记录省略原因，宿主可通过 `AllowLoss` 明确允许相应转换。
+
 ## 审计与诊断
 
 审计覆盖经过身份验证的文档导入、读取、搜索、编辑、版本恢复、下载、授权和撤权，以及转换作业的提交、取消、重放、执行和下载。事件包含主体标识、操作、时间、阶段、结果及追踪标识。服务取得文档或作业标识后会关联资源，文档操作在取得对应修订时记录修订号。文档权限变更还可记录授权对象和角色。
@@ -85,3 +115,5 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 此脚本在环回地址启动临时实例，验证转换、100 次重复提交、同基线并发写入、版本恢复、跨租户隔离、权限撤回、制品摘要和重启持久性。脚本在 `artifacts` 中保留本次验证的 PDF、JWORK、授权错误和日志，并扫描这些文件及归档条目，确认生成的测试令牌没有泄露。
 
 `eng/Verify-ServiceAudit.ps1` 接收 `-ServerPath`、`-WorkerPath` 和 `-OutputDirectory`。它使用隔离的合成文件与临时身份，验证审计权限及撤权、HTTP 和后台阶段的追踪关联、重启保留、篡改拒绝和敏感数据排除。无界面的 SDK 示例可通过 `--remote <地址>` 检查类型化审计、诊断预览和下载。
+
+`eng/Verify-ServiceFileSpace.ps1` 接收 `-ServerPath`、`-WorkerPath`、`-SdkSamplePath` 和 `-OutputDirectory`。它为环回服务和 SDK 样例提供临时测试身份，验证稳定文档 ID、授权隔离、修订冲突、回收和重名恢复，并在服务重启后复查记录。

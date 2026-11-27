@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -14,7 +13,7 @@ public static partial class DocumentOutput
         private const int MaximumPages = 32;
         private const long MaximumBytes = 48 * 1024 * 1024;
         private readonly object _sync = new();
-        private readonly Dictionary<(Guid Document, Guid Slide), LinkedListNode<Entry>> _entries = [];
+        private readonly Dictionary<(Guid Document, Guid Slide, bool Managed), LinkedListNode<Entry>> _entries = [];
         private readonly LinkedList<Entry> _recency = [];
         private long _recorded, _reused, _bytes;
         private bool _disposed;
@@ -24,50 +23,73 @@ public static partial class DocumentOutput
             get { lock (_sync) return new(_recorded, _reused, _entries.Count, _bytes); }
         }
 
-        // Recording, replay and release all run under the renderer gate. A PNG
-        // writer owns a lease while it is awaiting its caller's stream.
-        internal PictureLease Acquire(PresentationDocument deck, Slide slide, Func<RecordedPresentationPage> record)
+        internal RecordedPresentationPage Acquire(PresentationDocument deck, Slide slide, Func<RecordedPresentationPage> record)
         {
-            var key = (deck.Id, slide.Id);
+            var key = (deck.Id, slide.Id, false);
             lock (_sync)
             {
                 if (!_disposed && _entries.TryGetValue(key, out var existing) && existing.Value.Matches(deck, slide))
                 {
-                    _recency.Remove(existing);
-                    _recency.AddFirst(existing);
-                    _reused++;
-                    return existing.Value.Drawing.Acquire();
+                    Touch(existing);
+                    return existing.Value.Drawing!;
                 }
 
                 var recorded = record();
-                var drawing = new SharedPicture(recorded.Picture, recorded.Fonts, recorded.FontManifestComplete);
-                var lease = drawing.Acquire();
                 _recorded++;
-                if (_disposed) return lease;
-                try
-                {
-                    var assets = slide.Objects.Where(item => item.AssetId.HasValue)
-                        .Select(item => item.AssetId!.Value).Distinct().Select(id => (Id: id, Asset: deck.Assets[id])).ToArray();
-                    long bytes = (long)drawing.Value.ApproximateBytesUsed + assets.Sum(pair =>
-                        4L * pair.Asset.PixelWidth * pair.Asset.PixelHeight + pair.Asset.Bytes.Length);
-
-                    if (_entries.TryGetValue(key, out var replaced)) Remove(replaced);
-                    if (bytes > MaximumBytes) return lease;
-                    while (_recency.Last is { } last && (_entries.Count >= MaximumPages || _bytes + bytes > MaximumBytes))
-                        Remove(last);
-
-                    var entry = new Entry(key, deck.Width, deck.Height, slide.Objects, assets, drawing, bytes);
-                    _entries.Add(key, _recency.AddFirst(entry));
-                    drawing.Retain();
-                    _bytes += bytes;
-                    return lease;
-                }
-                catch
-                {
-                    lease.Dispose();
-                    throw;
-                }
+                if (!_disposed) Remember(deck, slide, key, recorded.Drawing.EstimatedBytes, recorded, null);
+                return recorded;
             }
+        }
+
+        internal GraphicsSlideScene? PeekGraphics(PresentationDocument deck, Slide slide)
+        {
+            lock (_sync)
+                return !_disposed && _entries.TryGetValue((deck.Id, slide.Id, true), out var entry) && entry.Value.Matches(deck, slide)
+                    ? entry.Value.Graphics : null;
+        }
+
+        internal void UseGraphics(PresentationDocument deck, Slide slide, GraphicsSlideScene scene, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var key = (deck.Id, slide.Id, true);
+            lock (_sync)
+            {
+                if (!_disposed && _entries.TryGetValue(key, out var existing) && existing.Value.Matches(deck, slide))
+                {
+                    Touch(existing);
+                    return;
+                }
+                _recorded++;
+                if (!_disposed) Remember(deck, slide, key, scene.EstimatedDrawingBytes, null, scene);
+            }
+        }
+
+        private void Touch(LinkedListNode<Entry> node)
+        {
+            _recency.Remove(node);
+            _recency.AddFirst(node);
+            _reused++;
+        }
+
+        private void Remember(PresentationDocument deck, Slide slide, (Guid, Guid, bool) key, long drawingBytes,
+            RecordedPresentationPage? drawing, GraphicsSlideScene? graphics)
+        {
+            var raster = slide.Objects.Where(item => item.AssetId.HasValue).Select(item => item.AssetId!.Value)
+                .Distinct().Select(id => (Id: id, Asset: deck.Assets[id])).ToArray();
+            var vector = slide.Objects.Where(item => item.Visual is not null).Select(item => item.Visual!.AssetId)
+                .Distinct().Select(id => (Id: id, Asset: deck.VisualAssets[id])).ToArray();
+            long bytes = drawingBytes + raster.Sum(pair => pair.Asset.Bytes.Length +
+                (drawing is null ? 0 : 4L * pair.Asset.PixelWidth * pair.Asset.PixelHeight)) +
+                vector.Sum(pair => (long)pair.Asset.Bytes.Length);
+
+            if (_entries.TryGetValue(key, out var replaced)) Remove(replaced);
+            if (bytes > MaximumBytes) return;
+            while (_recency.Last is { } last && (_entries.Count >= MaximumPages || _bytes + bytes > MaximumBytes))
+                Remove(last);
+
+            var entry = new Entry(key, deck.Width, deck.Height, slide.Objects, raster, vector, drawing, graphics, bytes);
+            _entries.Add(key, _recency.AddFirst(entry));
+            _bytes += bytes;
         }
 
         private void Remove(LinkedListNode<Entry> node)
@@ -76,65 +98,27 @@ public static partial class DocumentOutput
             _entries.Remove(entry.Key);
             _recency.Remove(node);
             _bytes -= entry.Bytes;
-            entry.Drawing.Release();
         }
 
-        public async ValueTask DisposeAsync()
+        public ValueTask DisposeAsync()
         {
-            await FixedLayoutRenderGate.WaitAsync().ConfigureAwait(false);
-            try
+            lock (_sync)
             {
-                lock (_sync)
-                {
-                    _disposed = true;
-                    while (_recency.Last is { } last) Remove(last);
-                }
+                _disposed = true;
+                while (_recency.Last is { } last) Remove(last);
             }
-            finally { FixedLayoutRenderGate.Release(); }
+            return ValueTask.CompletedTask;
         }
 
-        private sealed record Entry((Guid Document, Guid Slide) Key, double Width, double Height,
-            ImmutableArray<SlideObject> Objects, (Guid Id, RasterAsset Asset)[] Assets, SharedPicture Drawing, long Bytes)
+        private sealed record Entry((Guid Document, Guid Slide, bool Managed) Key, double Width, double Height,
+            ImmutableArray<SlideObject> Objects, (Guid Id, RasterAsset Asset)[] Assets, (Guid Id, SlideVisualAsset Asset)[] VisualAssets,
+            RecordedPresentationPage? Drawing, GraphicsSlideScene? Graphics, long Bytes)
         {
             internal bool Matches(PresentationDocument deck, Slide slide) => Width == deck.Width && Height == deck.Height && Objects == slide.Objects &&
-                Assets.All(pair => ReferenceEquals(pair.Asset, deck.Assets.GetValueOrDefault(pair.Id)));
+                Assets.All(pair => ReferenceEquals(pair.Asset, deck.Assets.GetValueOrDefault(pair.Id))) &&
+                VisualAssets.All(pair => ReferenceEquals(pair.Asset, deck.VisualAssets.GetValueOrDefault(pair.Id)));
         }
     }
 
-    internal sealed record RecordedPresentationPage(SKPicture Picture, ImmutableArray<FixedPageFontUse> Fonts, bool FontManifestComplete);
-
-    internal sealed class SharedPicture(SKPicture picture, ImmutableArray<FixedPageFontUse> fonts = default, bool fontManifestComplete = true)
-    {
-        private int _retainers;
-        internal SKPicture Value { get; } = picture;
-        internal ImmutableArray<FixedPageFontUse> Fonts { get; } = fonts;
-        internal bool FontManifestComplete { get; } = fontManifestComplete;
-
-        internal PictureLease Acquire()
-        {
-            Retain();
-            return new(this);
-        }
-
-        internal void Retain() => _retainers++;
-        internal void Release()
-        {
-            if (--_retainers == 0) Value.Dispose();
-        }
-    }
-
-    internal sealed class PictureLease(SharedPicture drawing) : IDisposable
-    {
-        private SharedPicture? _drawing = drawing;
-        internal SKPicture Picture => _drawing?.Value ?? throw new ObjectDisposedException(nameof(PictureLease));
-        internal ImmutableArray<FixedPageFontUse> Fonts => _drawing?.Fonts ?? throw new ObjectDisposedException(nameof(PictureLease));
-        internal bool FontManifestComplete => _drawing?.FontManifestComplete ?? throw new ObjectDisposedException(nameof(PictureLease));
-
-        public void Dispose()
-        {
-            var current = _drawing;
-            _drawing = null;
-            current?.Release();
-        }
-    }
+    internal sealed record RecordedPresentationPage(FixedPageRecording Drawing, ImmutableArray<FixedPageFontUse> Fonts, bool FontManifestComplete);
 }

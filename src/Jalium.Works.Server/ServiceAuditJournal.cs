@@ -16,7 +16,7 @@ internal sealed record AuditEntry(long Sequence, Guid EventId, Guid TraceId, Gui
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 internal sealed record AuditLedger(int Version, long NextSequence, string Anchor, ImmutableArray<AuditEntry> Entries, string Seal);
 
-internal sealed class ServiceAuditJournal(ServiceConfiguration configuration)
+internal sealed class ServiceAuditJournal
 {
     internal const string Integrity = "HMAC-SHA256";
     private const int SchemaVersion = 1;
@@ -24,8 +24,12 @@ internal sealed class ServiceAuditJournal(ServiceConfiguration configuration)
     private const int MaximumTenantEvents = 2048;
     private const int MaximumFileBytes = 2 * 1024 * 1024;
     private static readonly string EmptyDigest = new('0', 64);
-    private readonly string _folder = Path.Combine(configuration.Root, "audit");
+    private readonly string _folder;
     private readonly SemaphoreSlim _gate = new(1, 1);
+
+    public ServiceAuditJournal(ServiceConfiguration configuration) : this(configuration.Root) { }
+
+    internal ServiceAuditJournal(string root) => _folder = Path.Combine(root, "audit");
 
     internal Task AppendAsync(Guid tenant, AuditEntry entry, CancellationToken token) => Locked(async () =>
     {
@@ -182,7 +186,9 @@ internal sealed class ServiceAuditJournal(ServiceConfiguration configuration)
     private static bool Matches(string? actual, string expected) => IsHash(actual) &&
         CryptographicOperations.FixedTimeEquals(Convert.FromHexString(actual!), Convert.FromHexString(expected));
 
-    private static bool IsDocumentOperation(RemoteServiceOperation operation) => operation is >= RemoteServiceOperation.ImportDocument and <= RemoteServiceOperation.ReadDocumentAudit;
+    private static bool IsDocumentOperation(RemoteServiceOperation operation) => operation is
+        >= RemoteServiceOperation.ImportDocument and <= RemoteServiceOperation.ReadDocumentAudit or RemoteServiceOperation.ExportPortability or
+        RemoteServiceOperation.ChangeFileSpace;
 
     private static JobFailure InvalidLedger() =>
         ConversionQueue.Failure(503, "AUDIT_INTEGRITY_FAILED", "审计记录未通过完整性校验。", "请管理员检查审计存储。");

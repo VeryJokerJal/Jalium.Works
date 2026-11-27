@@ -2,6 +2,7 @@
   <Import Project="../Works.JaliumSdk.props" />
   <PropertyGroup>
     <Description>Revisioned local notebooks, spatial note pages, search and a themeable Jalium NotesWorkspace.</Description>
+    <JaliumAotCatalogExcludedTypes>Jalium.Works.Notes.NotesConflictException</JaliumAotCatalogExcludedTypes>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />

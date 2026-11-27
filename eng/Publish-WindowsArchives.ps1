@@ -86,8 +86,10 @@ try {
         try {
             $names = [Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
             Add-File $zip $names (Join-Path $root 'README.md') 'README.md'
+            Add-File $zip $names (Join-Path $root 'LICENSE') 'LICENSE'
+            Add-File $zip $names (Join-Path $root 'NOTICE') 'NOTICE'
             Add-File $zip $names $report 'docs/release-coverage.json'
-            foreach ($name in 'Aot.md','DeliveryProfile.md','requirements.csv','SDK.md','Service.md') {
+            foreach ($name in 'Aot.md','DeliveryProfile.md','requirements.csv','SDK.md','Service.md','ThirdParty.md') {
                 Add-File $zip $names (Join-Path $root "docs/$name") "docs/$name"
             }
             foreach ($file in Get-ChildItem -LiteralPath $NoticesDirectory -File) {
@@ -116,7 +118,7 @@ try {
                 Server {
                     Add-Native $zip $names server 'server/'
                     Add-Native $zip $names cli 'worker/'
-                    foreach ($name in 'Verify-Service.ps1','Verify-DocumentSearch.ps1','Verify-ServiceAudit.ps1') {
+                    foreach ($name in 'Verify-Service.ps1','Verify-DocumentSearch.ps1','Verify-ServiceAudit.ps1','Verify-ServiceBackup.ps1') {
                         Add-File $zip $names (Join-Path $PSScriptRoot $name) "eng/$name"
                     }
                 }

@@ -31,12 +31,13 @@ internal sealed partial class DocumentArchive
 
         return await Locked(async () =>
         {
+            var workspace = await ReadFileSpaceAsync(caller.TenantId, token);
             var visible = ImmutableArray.CreateBuilder<RemoteDocumentSearchHit>();
             bool hasMore = false, incomplete = false;
             foreach (var (candidate, matches, limited) in pending)
             {
                 var current = await ReadAsync(caller.TenantId, candidate.Id, token);
-                if (current is null || RoleFor(current, caller) is null) continue;
+                if (current is null || RoleFor(current, caller) is null || workspace.IsTrashed(current.Id)) continue;
                 if (Key(current) != Key(candidate)) { incomplete = true; continue; }
                 incomplete |= limited;
                 foreach (var match in matches)
@@ -81,6 +82,7 @@ internal sealed partial class DocumentArchive
     private Task<ImmutableArray<ArchiveDocument>> SearchCandidates(ServicePrincipal caller, RemoteDocumentSearchQuery query,
         CancellationToken token) => Locked(async () =>
     {
+        var workspace = await ReadFileSpaceAsync(caller.TenantId, token);
         IEnumerable<Guid> ids;
         if (query.DocumentId is { } selected) ids = [selected];
         else
@@ -94,6 +96,7 @@ internal sealed partial class DocumentArchive
         foreach (Guid id in ids)
         {
             token.ThrowIfCancellationRequested();
+            if (workspace.IsTrashed(id)) continue;
             var record = await ReadAsync(caller.TenantId, id, token);
             if (record is not null && RoleFor(record, caller) is not null && (query.Kind is null || record.Kind == query.Kind)) visible.Add(record);
         }

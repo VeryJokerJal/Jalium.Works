@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
-  "corpusVersion": "1.0.0",
-  "expectationBaseline": "Jalium Works 0.15.2",
+  "corpusVersion": "1.0.1",
+  "expectationBaseline": "Jalium Works 0.38.0",
   "requirementMatrix": {"idCount":450,"idSetSha256":"B14D7EAB73112B977740C45CD1976754811E2DE95B1B0FDE411F91CBACD64EDA"},
   "sources": {
     "office-fixture-generator": {
@@ -161,7 +161,7 @@
       "id": "pdf-malformed", "format": "PDF", "category": "malformed", "asset": "pdf-truncated",
       "requirements": ["PDF-001", "PDF-002"],
       "scope": "Reject a truncated PDF on page access with a format error and no fabricated search results.",
-      "steps": [{"operation":"find-pdf","query":"ledger","exitCode":1,"expected":{"error":"PdfDocumentFormatException"}}]
+      "steps": [{"operation":"find-pdf","query":"ledger","exitCode":1,"expected":{"error":"InvalidDataException"}}]
     }
   ]
 }

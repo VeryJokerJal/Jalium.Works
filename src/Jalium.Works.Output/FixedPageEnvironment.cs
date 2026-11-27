@@ -5,8 +5,6 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
-using SkiaSharp;
-using PdfFile = UglyToad.PdfPig.PdfDocument;
 
 namespace Jalium.Works.Output;
 
@@ -68,44 +66,100 @@ public static partial class DocumentOutput
         FixedPageFontCollector fontUsage, CancellationToken token)
     {
         // Change the layout version when a renderer change invalidates the replay contract.
-        const string layoutVersion = "works-fixed-page-3";
-        string rendererVersion = typeof(SKCanvas).Assembly.GetName().Version!.ToString();
+        string layoutVersion = "works-fixed-page-3";
+        string rendererVersion = artifact.RendererVersion ?? FixedPageDrawingVersion;
         var fonts = fontUsage.Snapshot();
         var fontManifest = JsonSerializer.SerializeToUtf8Bytes(fonts, FixedPageEnvironmentJson.Default.FontManifest);
-        using var pdf = PdfFile.Open(artifact.Bytes);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using var buffer = new MemoryStream(8192);
         using var data = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true);
-        data.Write(pdf.NumberOfPages);
-        for (int index = 1; index <= pdf.NumberOfPages; index++)
+        int pageCount = artifact.PageCount;
+        if (artifact.GraphicsPageSize is { } size)
         {
-            token.ThrowIfCancellationRequested();
-            var page = pdf.GetPage(index);
-            var letters = page.Letters;
-            data.Write(page.Width);
-            data.Write(page.Height);
-            data.Write(letters.Count);
-            for (int letterIndex = 0; letterIndex < letters.Count; letterIndex++)
+            data.Write(pageCount);
+            for (int index = 0; index < pageCount; index++)
             {
-                if ((letterIndex & 255) == 0)
-                {
-                    token.ThrowIfCancellationRequested();
-                    Append();
-                }
-                var letter = letters[letterIndex];
-                data.Write(letter.Value);
-                data.Write(letter.StartBaseLine.X);
-                data.Write(letter.StartBaseLine.Y);
-                data.Write(letter.EndBaseLine.X);
-                data.Write(letter.EndBaseLine.Y);
-                data.Write(letter.Width);
+                token.ThrowIfCancellationRequested();
+                data.Write(size.Width);
+                data.Write(size.Height);
+                data.Write(0);
             }
         }
+        else if (artifact.WordGeometry is { } word)
+        {
+            data.Write(pageCount);
+            foreach (var page in word)
+            {
+                token.ThrowIfCancellationRequested();
+                data.Write(page.Width);
+                data.Write(page.Height);
+                data.Write(page.Glyphs.Count);
+                for (int index = 0; index < page.Glyphs.Count; index++)
+                {
+                    if ((index & 255) == 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Append();
+                    }
+                    var glyph = page.Glyphs[index];
+                    data.Write(glyph.Value);
+                    data.Write(glyph.X);
+                    data.Write(glyph.Baseline);
+                    data.Write(glyph.X + glyph.Advance);
+                    data.Write(glyph.Baseline);
+                    data.Write(glyph.Advance);
+                }
+            }
+        }
+        else if (artifact.RendererVersion == ManagedWorksheetPdfVersion &&
+            (NativePdfStructure.TryReadLayoutPages(artifact.Bytes, pageCount, out var worksheet, token) && worksheet.Length == pageCount ||
+             NativePdfStructure.TryReadFixedPageReplayPages(artifact.Bytes, pageCount, out worksheet, token)))
+            WriteNativeLayout(worksheet, presentationReplay: false);
+        else if (artifact.RendererVersion == ManagedPresentationPdfVersion &&
+            NativePdfStructure.TryReadFixedPageReplayPages(artifact.Bytes, pageCount, out var presentation, token))
+            WriteNativeLayout(presentation, presentationReplay: true);
+        else if (NativePdfStructure.TryReadUnclippedTextPages(artifact.Bytes, pageCount, out var compatibility, token) &&
+            compatibility.Length == pageCount)
+        {
+            // Compatibility-rendered PDFs now hash the first-party reader's Unicode and advances.
+            layoutVersion = "works-fixed-page-4";
+            WriteNativeLayout(compatibility, presentationReplay: false);
+        }
+        else throw new InvalidDataException("无法读取生成 PDF 的版式与文字坐标。");
         Append();
         return new(layoutVersion, rendererVersion, RuntimeInformation.RuntimeIdentifier,
-            settings with { FontAssets = default }, pdf.NumberOfPages, Convert.ToHexString(hash.GetHashAndReset()),
+            settings with { FontAssets = default }, pageCount, Convert.ToHexString(hash.GetHashAndReset()),
             Convert.ToHexString(SHA256.HashData(fontManifest)), fontUsage.IsComplete, fonts);
 
+        void WriteNativeLayout(ImmutableArray<NativePdfTextSearchPage> pages, bool presentationReplay)
+        {
+            data.Write(pageCount);
+            foreach (var page in pages)
+            {
+                token.ThrowIfCancellationRequested();
+                var box = page.Frame.MediaBox;
+                data.Write(box.Right - box.Left);
+                data.Write(box.Top - box.Bottom);
+                var glyphs = page.Glyphs as IReadOnlyList<NativePdfTextGlyph> ?? page.Glyphs.ToArray();
+                data.Write(glyphs.Count);
+                for (int index = 0; index < glyphs.Count; index++)
+                {
+                    if ((index & 255) == 0)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        Append();
+                    }
+                    var glyph = glyphs[index];
+                    data.Write(glyph.Value);
+                    data.Write(glyph.Start.X);
+                    data.Write(glyph.Start.Y);
+                    data.Write(glyph.End.X);
+                    data.Write(glyph.End.Y);
+                    double dx = glyph.End.X - glyph.Start.X, dy = glyph.End.Y - glyph.Start.Y;
+                    data.Write(presentationReplay ? Math.Sqrt(dx * dx + dy * dy) : double.Hypot(dx, dy));
+                }
+            }
+        }
         void Append()
         {
             hash.AppendData(buffer.GetBuffer(), 0, (int)buffer.Length);

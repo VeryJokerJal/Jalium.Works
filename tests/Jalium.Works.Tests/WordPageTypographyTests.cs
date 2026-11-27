@@ -151,8 +151,9 @@ public sealed class WordPageTypographyTests
         await using var aligned = WordSdk.FromDocument(source with { DocumentGrid = new(TextDocumentGridMode.SnapCharacters, null, 8.5) });
         var normal = await DocumentOutput.RenderPdfAsync(regular.GetSnapshot(), "Ordinary characters");
         var grid = await DocumentOutput.RenderPdfAsync(aligned.GetSnapshot(), "Character grid");
-        using var before = PdfDocument.Open(normal.Bytes);
-        using var after = PdfDocument.Open(grid.Bytes);
+        var logicalText = new UglyToad.PdfPig.ParsingOptions { UseActualText = true };
+        using var before = PdfDocument.Open(normal.Bytes, logicalText);
+        using var after = PdfDocument.Open(grid.Bytes, logicalText);
         var letters = after.GetPage(1).Letters.ToDictionary(letter => letter.Value);
         var regularLetters = before.GetPage(1).Letters.ToDictionary(letter => letter.Value);
         Assert.InRange(letters["乙"].StartBaseLine.X - letters["甲"].StartBaseLine.X, 19.95, 20.05);

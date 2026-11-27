@@ -1,6 +1,6 @@
 # Native AOT
 
-Jalium Works 使用 .NET 10 Native AOT 发布 Windows x64 桌面端、CLI 和服务。桌面端链接 Jalium 的原生渲染组件。分发时请保留发布目录中的 SkiaSharp、HarfBuzz 本机库及图像等资源。复杂文字排版使用 Windows 系统 ICU。
+Jalium Works 使用 .NET 10 Native AOT 发布 Windows x64 桌面端、CLI 和服务。桌面端链接 Jalium 的原生渲染组件。固定版式输出使用 Works 自有库和 .NET。双向文字顺序和受支持的复杂整形由 Works 托管代码计算，Windows 也可使用系统 DirectWrite。
 
 ## 从解决方案发布
 
@@ -29,7 +29,7 @@ dotnet publish samples/Jalium.Works.Sdk.Embedded -c Release -p:WorksNativeAot=tr
 
 ## Linux x64 无窗口宿主
 
-使用 `global.json` 指定的 .NET 10 SDK、Clang 和 zlib 开发包进行构建。部署 Ubuntu 24.04 构建产物时需要相容的系统库。PDF 输出依赖 fontconfig 和覆盖正文语言的字体，复杂文字排版使用系统 ICU。自建 Linux SDK 宿主添加 `SkiaSharp.NativeAssets.Linux` 3.119.4，分发 `libSkiaSharp.so` 和 SDK 引入的 `libHarfBuzzSharp.so`。[.NET Native AOT 平台依赖](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
+使用 `global.json` 指定的 .NET 10 SDK、Clang 和 zlib 开发包进行构建。部署 Ubuntu 24.04 构建产物时需要相容的 .NET 系统库，以及覆盖文档文字的字体。CLI 与服务使用的固定版式渲染器直接读取字体文件。无窗口示例单独引用 SkiaSharp 生成测试素材。 [.NET Native AOT 平台依赖](https://learn.microsoft.com/en-us/dotnet/core/deploying/native-aot/)
 
 ```bash
 dotnet publish src/Jalium.Works.Cli -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/cli-linux-x64-aot
@@ -48,7 +48,7 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 
 无窗口示例重算工作簿，检查 1904 日期系统、合并区域、条件格式和无效单元格编辑，读回 JWORK 和 XLSX，导出 PDF，并重组页面后查找原文。单独的会话验证 DOCX 书签、链接、图片原始字节与图片 PDF 布局，以及演示表格的事务编辑、PPTX 往返、可搜索 PDF 与辅助功能节点。服务验证通过同一 SDK 客户端提交持久表格版本、正文图片和转换。桌面验收应打开四种示例并交互核查页签、查找和编辑器各自的操作面板。
 
-无窗口与远程示例还验证原生 DOCX 编号、Word 分节、Excel 页面设置、XLSX 结构化表格及会改变 `SUBTOTAL` 的工作表筛选。无窗口示例验证 Word 浮动锚点与 PDF 环绕、Excel 整列依赖和按修订查找，并同时提交 12 个 PDF 导出请求、检查每份文件的可搜索文字。Linux 打包前校验 CLI、服务和示例及其 SkiaSharp 库与验证时的摘要一致。Windows 发行附带逐项覆盖与兼容基准结果。[兼容基准](Compatibility.md)
+无窗口与远程示例还验证原生 DOCX 编号、Word 分节、Excel 页面设置、XLSX 结构化表格及会改变 `SUBTOTAL` 的工作表筛选。无窗口示例验证 Word 浮动锚点与 PDF 环绕、Excel 整列依赖和按修订查找，并同时提交 12 个 PDF 导出请求、检查每份文件的可搜索文字。Linux 打包前校验 CLI、服务、示例及其随附文件的摘要。Windows 发行附带逐项覆盖与兼容基准结果。 [兼容基准](Compatibility.md)
 
 无窗口示例还会重开带缓存的原生 DOCX 目录域、校对 GB18030 导入后的 XLSX 文字和前导零、核对指向隐藏页的 PPTX 动作，以及验证旋转后的原生 PDF 高亮坐标和回复关系。
 
@@ -79,3 +79,5 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 0.36.0 的 `--drawing-roundtrip-sample <目录>` 重开 DOCX 图形组和插行后重定位的 XLSX 文本框，检查命中坐标并生成固定页面输出。同一版本的 `--office-authoring-sample` 增加日历后续删除和提醒清除的持久性验收，远程示例解析恢复后修订的搜索命中。`eng/Publish-WindowsArchives.ps1` 按发布的原生可执行文件生成 Windows 归档。`eng/Publish-LinuxAot.sh` 在 Linux 构建、运行并打包无窗口产物。
 
 0.37.0 增加 `--contacts-workspace-sample <目录>`、`--word-chart-sample <目录>` 和 `--excel-chart-format-sample <目录>`。样例分别重开 vCard、带内嵌数据工作簿的 DOCX，以及保存轴和分析设置的 XLSX。远程样例验证所有者可以查询审计，调用者可以预览并下载脱敏诊断。`eng/Verify-ServiceAudit.ps1` 验证真实 HTTP 调用、后台追踪、持久性与审计完整性。
+
+0.38.0 增加 `--tasks-workspace-sample <目录>` 与 `--excel-external-link-sample <目录>`。样例分别验证邮件与待办共享完成状态、跨夏令时推进和重启后提醒去重，以及 XLSX 外链离线结果、显式刷新、版本保留和断开撤销。`eng/Verify-ServiceBackup.ps1` 用已发布的服务和工作进程执行停机备份与恢复，然后通过 HTTP 比对历史版本、共享权限、文件制品和审计记录。

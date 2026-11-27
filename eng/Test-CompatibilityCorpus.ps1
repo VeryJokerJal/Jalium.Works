@@ -31,12 +31,12 @@ $candidateFiles = @($cli)
 $managed = $cli.Extension -ieq '.dll'
 $launcher = if ($managed) { (Get-Command dotnet -CommandType Application).Source } else { $cli.FullName }
 $candidateFiles += @(Get-ChildItem -LiteralPath $cli.Directory.FullName -File | Where-Object {
-    $_.FullName -ne $cli.FullName -and $_.Name -in @('Jalium.Works.Engine.dll', 'Jalium.Works.Output.dll', 'SkiaSharp.dll',
-        'Jalium.Works.Cli.deps.json', 'Jalium.Works.Cli.runtimeconfig.json', 'libSkiaSharp.dll', 'libSkiaSharp.so', 'libSkiaSharp.dylib')
+    $_.FullName -ne $cli.FullName -and $_.Name -in @('Jalium.Works.Cli.dll', 'Jalium.Works.Engine.dll', 'Jalium.Works.Output.dll',
+        'Jalium.Works.Cli.deps.json', 'Jalium.Works.Cli.runtimeconfig.json')
 })
-$candidateHashes = foreach ($file in $candidateFiles) {
+$candidateHashes = @(foreach ($file in $candidateFiles) {
     [ordered]@{ name = $file.Name; sha256 = (Get-FileHash -LiteralPath $file.FullName).Hash }
-}
+})
 
 function Get-VerifiedFile([string] $relative, [string] $digest) {
     if ($relative -notmatch '^(?:[a-z0-9][a-z0-9.-]*/)*[a-z0-9][a-z0-9.-]*$' -or $digest -cnotmatch '^[0-9A-F]{64}$') {

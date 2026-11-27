@@ -20,6 +20,65 @@ public sealed class SlideVisualTests
     private const string Svg = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><g transform="translate(5, 5)" fill="#17627D"><rect x="0" y="0" width="70" height="35" rx="4"/><path d="M70 10 C75 1 90 16 91 30 A5 5 0 0 1 85 35Z" fill="#E04C36"/></g></svg>""";
 
     [Fact]
+    public async Task SvgWithoutPosterGeneratesTransparentPngWithFillRulesAndStrokes()
+    {
+        const string source = """
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 24">
+              <path fill="#17627D" fill-rule="evenodd" d="M2 2H28V22H2z m4 4h8v8H6z"/>
+              <path fill="#FF0000" fill-opacity=".5" d="M16 7 h6 v6 h-6z"/>
+              <path fill="none" stroke="#397541" stroke-width="2" stroke-linecap="round" d="M34 4 a3 3 0 0 1 0 6 q-4 0-4 4 t4 4"/>
+            </svg>
+            """;
+        var slide = DocumentFactory.CreateSlide();
+        await using var session = PowerPointSdk.FromDocument(new Deck(Guid.NewGuid(), [slide], 160, 96));
+        PowerPointSdk.InsertVisual(session, slide.Id, SlideVisualAsset.ReadSvg(Encoding.UTF8.GetBytes(source)));
+        var item = Assert.Single(PowerPointSdk.GetVisuals(session, slide.Id));
+        var asset = PowerPointSdk.GetDocument(session).Assets[item.AssetId!.Value];
+        using var png = SKBitmap.Decode(asset.Bytes.ToArray());
+        Assert.Equal(160, png.Width);
+        Assert.Equal(96, png.Height);
+        Assert.Equal(SKColors.Transparent.Alpha, png.GetPixel(36, 36).Alpha);
+        Assert.Equal(new SKColor(0x17, 0x62, 0x7D), png.GetPixel(16, 16));
+        Assert.Equal(new SKColor(0x8B, 0x31, 0x3E), png.GetPixel(76, 40));
+        Assert.Equal(new SKColor(0x39, 0x75, 0x41), png.GetPixel(136, 16));
+
+        using var saved = new MemoryStream();
+        await session.SaveCopyAsync(saved, Engine.DocumentFormat.Pptx);
+        ValidatePptx(saved, FileFormatVersions.Office2007);
+    }
+
+    [Fact]
+    public async Task SrgbImageSlideKeepsPngAlphaAndOriginalJpegBytes()
+    {
+        byte[] rgba = [255, 0, 0, 255, 0, 255, 0, 128, 0, 0, 255, 255, 255, 255, 0, 0];
+        var asset = RasterAsset.Read(PngPageWriter.EncodeRgba(2, 2, rgba));
+        using var bitmap = new SKBitmap(16, 12);
+        bitmap.Erase(new SKColor(50, 70, 90));
+        using var encoded = bitmap.Encode(SKEncodedImageFormat.Jpeg, 90);
+        var jpeg = RasterAsset.Read(encoded.AsSpan());
+        var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Image, new(15, 20, 100, 65),
+            Rotation: 5, AssetId: asset.Id, Crop: new(0, .1, .2, 0));
+        var photo = new SlideObject(Guid.NewGuid(), SlideObjectKind.Image, new(125, 20, 60, 80), AssetId: jpeg.Id);
+        var visible = new Slide(Guid.NewGuid(), "#EAFAF4", [shape, photo]);
+        var hidden = new Slide(Guid.NewGuid(), null, [], Hidden: true);
+        var deck = new Deck(Guid.NewGuid(), [visible, hidden], 200, 120) { Assets =
+            System.Collections.Immutable.ImmutableDictionary<Guid, RasterAsset>.Empty.Add(asset.Id, asset).Add(jpeg.Id, jpeg) };
+        var artifact = await DocumentOutput.RenderPdfWithEnvironmentAsync(new(3, deck), "Image slide");
+        Assert.Equal(GraphicsSlidePdf.RendererVersion, artifact.Environment!.RendererVersion);
+        Assert.Equal(3, artifact.Revision);
+        Assert.Equal(1, artifact.PageCount);
+        using var parsed = UglyToad.PdfPig.PdfDocument.Open(artifact.Bytes);
+        var images = parsed.GetPage(1).GetImages().ToArray();
+        Assert.Equal(2, images.Length);
+        var image = Assert.Single(images, image => image.WidthInSamples == 2);
+        Assert.Equal(2, image.HeightInSamples);
+        Assert.Contains("/SMask", Encoding.ASCII.GetString(artifact.Bytes));
+        var embedded = Assert.Single(images, image => image.WidthInSamples == 16);
+        Assert.Equal(12, embedded.HeightInSamples);
+        Assert.Equal(jpeg.Bytes.ToArray(), embedded.RawBytes.ToArray());
+    }
+
+    [Fact]
     public async Task SvgReopensAsNativeArtworkAndFixedOutputContainsPaths()
     {
         var slide = DocumentFactory.CreateSlide();
@@ -52,6 +111,9 @@ public sealed class SlideVisualTests
             var item = Assert.Single(PowerPointSdk.GetVisuals(reopened, slide.Id));
             Assert.Equal(SlideVisualDisplay.Vector, PowerPointSdk.GetVisualDisplay(reopened, slide.Id, item.Id));
             Assert.Equal(svg.Bytes.ToArray(), PowerPointSdk.GetDocument(reopened).VisualAssets[item.Visual!.AssetId].Bytes.ToArray());
+            var output = await DocumentOutput.RenderPdfWithEnvironmentAsync(reopened.GetSnapshot(), "Vector launch badge");
+            Assert.Equal(GraphicsSlidePdf.RendererVersion, output.Environment!.RendererVersion);
+            Assert.Equal(1, output.PageCount);
             var layout = await reopened.LayoutAsync();
             Assert.DoesNotContain("/Subtype /Image", Encoding.ASCII.GetString(layout.FixedPagePdf.AsSpan()));
             using var png = new MemoryStream();

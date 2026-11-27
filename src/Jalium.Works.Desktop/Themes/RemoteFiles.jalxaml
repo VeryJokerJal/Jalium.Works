@@ -1,0 +1,208 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+
+  <DataTemplate x:Key="RemoteFiles.Choice">
+    <sdk:WorkButton Command="{Binding Open}" Content="{Binding Title}" Icon="{Binding Icon}" IsCurrent="{Binding IsCurrent}"
+                    AccessibleName="{Binding AccessibleName}" Height="36" HorizontalContentAlignment="Left" Margin="0,0,0,4" Padding="9,3" />
+  </DataTemplate>
+
+  <DataTemplate x:Key="RemoteFiles.Row">
+    <sdk:WorkButton Command="{Binding Open}" IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding AccessibleName}"
+                    Height="57" Padding="9,4" Margin="0,0,0,3" HorizontalContentAlignment="Stretch">
+      <DockPanel>
+        <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Margin="0,0,11,0" VerticalAlignment="Center"
+                Background="{DynamicResource Works.Selection}">
+          <TextBlock Text="{Binding Icon}" FontFamily="Segoe Fluent Icons" FontSize="15" Foreground="{DynamicResource Works.Accent}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <Style x:Key="RemoteFiles.Field" TargetType="TextBox" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="MinHeight" Value="34" />
+    <Setter Property="Margin" Value="0,4,0,12" />
+  </Style>
+
+  <Style TargetType="{x:Type local:RemoteFilesWorkspace}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:RemoteFilesWorkspace}">
+        <Grid x:Name="PART_FileSpaceSurface" Background="{DynamicResource Works.Paper}">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="20,13">
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Content="取消当前操作" Height="34" Command="{Binding Cancel}" Visibility="{Binding BusyVisible}" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="上传文件" Height="34" Icon="&#xE898;" Command="{Binding Upload}"
+                                Visibility="{Binding TitleActions}" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="管理空间" Height="34" Command="{Binding Organize}"
+                                Visibility="{Binding TitleActions}" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE72C;" Height="34" Width="36" Command="{Binding Refresh}"
+                                Visibility="{Binding TitleActions}" AccessibleName="刷新文件空间" ToolTip="刷新文件空间" />
+                <sdk:WorkButton Content="断开" Height="34" Command="{Binding Disconnect}" Visibility="{Binding TitleActions}" AccessibleName="断开文件空间" />
+              </StackPanel>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="文件空间" FontSize="24" VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+
+          <Border Grid.Row="1" Visibility="{Binding LoginVisible}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="1" CornerRadius="14" Padding="25" Width="510" MaxWidth="510" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="连接 Works 服务" FontSize="23" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="使用服务地址和访问令牌连接。已保存的令牌可通过同名凭据配置再次使用。"
+                         TextWrapping="Wrap" Margin="0,6,0,17" />
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="服务地址" />
+              <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="480" Text="{Binding Endpoint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       automation:AutomationProperties.Name="文件空间服务地址" />
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="凭据配置" />
+              <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="80" Text="{Binding Profile, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       automation:AutomationProperties.Name="文件空间凭据配置" />
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="服务令牌" />
+              <PasswordBox x:Name="PART_FileSpaceToken" MaxLength="240" Height="35" Margin="0,4,0,9" automation:AutomationProperties.Name="文件空间服务令牌" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="首次连接成功后，令牌保存到 Windows 凭据管理器。" TextWrapping="Wrap" />
+              <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="连接文件空间" Height="35" Command="{Binding Connect}"
+                              HorizontalAlignment="Left" Margin="0,15,0,0" />
+            </StackPanel>
+          </Border>
+
+          <Grid Grid.Row="1" Visibility="{Binding BrowserVisible}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="176" /><ColumnDefinition Width="305" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="10,14,10,14">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="导航" Margin="8,0,0,7" />
+                  <sdk:WorkItemsControl ItemsSource="{Binding Lists}" ItemTemplate="{StaticResource RemoteFiles.Choice}" />
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+
+            <Border Grid.Column="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="13,14,13,9">
+                  <TextBox Style="{StaticResource RemoteFiles.Field}" Margin="0,0,0,12" MaxLength="160" PlaceholderText="筛选当前列表"
+                           Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="搜索空间文件" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE72B;" Height="28" Width="30"
+                                    Command="{Binding Parent}" Visibility="{Binding ParentVisible}" AccessibleName="返回上级文件夹" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Heading}" FontSize="17" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Count}" Margin="0,4,0,0" />
+                </StackPanel>
+                <Grid>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <sdk:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource RemoteFiles.Row}" Margin="7,0,7,8" />
+                  </ScrollViewer>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding EmptyList}" Text="此列表暂无项目" Margin="14,13" />
+                </Grid>
+              </DockPanel>
+            </Border>
+
+            <Grid Grid.Column="2">
+              <StackPanel Visibility="{Binding EmptySelection}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                <Border Width="48" Height="48" CornerRadius="13" HorizontalAlignment="Center" Margin="0,0,0,12" Background="{DynamicResource Works.Selection}">
+                  <TextBlock Text="&#xE8B7;" FontFamily="Segoe Fluent Icons" Foreground="{DynamicResource Works.Accent}" FontSize="21"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="选择一个文件" />
+              </StackPanel>
+
+              <ScrollViewer Visibility="{Binding OrganizerVisible}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="24,20,24,24" MaxWidth="690">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="团队与文件夹" FontSize="23" Margin="0,0,0,17" />
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="名称" />
+                  <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="120" Text="{Binding NewName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="空间或文件夹名称" />
+                  <WrapPanel Margin="0,0,0,16">
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建团队" Height="33" Command="{Binding CreateTeam}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="新建文件夹" Height="33" Command="{Binding CreateFolder}"
+                                    Visibility="{Binding FolderActionVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Content="重命名当前文件夹" Height="33" Command="{Binding RenameFolder}" Visibility="{Binding FolderSelected}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Content="删除空文件夹" Height="33" Command="{Binding DeleteFolder}" Visibility="{Binding FolderSelected}" />
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="当前账户 ID" />
+                  <TextBox Style="{StaticResource RemoteFiles.Field}" IsReadOnly="True" Text="{Binding SubjectId}" automation:AutomationProperties.Name="当前文件空间账户 ID" />
+                  <Border Visibility="{Binding MembersVisible}" Background="{DynamicResource Works.Surface}" CornerRadius="8" Padding="13"
+                          BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Margin="0,3,0,0">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="团队成员" FontSize="16" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding MemberIds}" TextWrapping="Wrap" Margin="0,6,0,8" />
+                      <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="36" PlaceholderText="成员 ID"
+                               Text="{Binding Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="团队成员 ID" />
+                      <WrapPanel>
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="添加成员" Height="32" Command="{Binding AddMember}" Margin="0,0,5,0" />
+                        <sdk:WorkButton Content="移除成员" Height="32" Command="{Binding RemoveMember}" />
+                      </WrapPanel>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </ScrollViewer>
+
+              <ScrollViewer Visibility="{Binding SelectionVisible}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="24,20,24,24" MaxWidth="690">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding SelectedTitle}" FontSize="23" TextWrapping="Wrap" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedMeta}" Margin="0,5,0,2" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedDate}" Margin="0,0,0,11" />
+                  <WrapPanel Margin="0,0,0,14">
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打开本地副本" Height="33" Command="{Binding OpenLocal}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="下载副本" Height="33" Command="{Binding Download}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Content="{Binding FavoriteLabel}" Height="33" Command="{Binding Favorite}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="恢复文件" Height="33" Command="{Binding Restore}" Visibility="{Binding RestoreVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Content="导出文档归档" Height="33" Command="{Binding Export}" Visibility="{Binding OwnerExport}" Margin="0,0,5,5" />
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文档 ID" />
+                  <TextBox Style="{StaticResource RemoteFiles.Field}" IsReadOnly="True" Text="{Binding SelectedId}" automation:AutomationProperties.Name="文件空间文档 ID" />
+                  <StackPanel Visibility="{Binding OwnerControls}">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件名" />
+                    <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="160" Text="{Binding FileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="文件空间文件名" />
+                    <WrapPanel Margin="0,0,0,13">
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="重命名文件" Height="32" Command="{Binding Rename}" Margin="0,0,5,5" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="选择移动位置" Height="32" Command="{Binding ChooseMove}" Margin="0,0,5,5" />
+                      <sdk:WorkButton Content="移到回收站" Height="32" Command="{Binding Trash}" Margin="0,0,5,5" />
+                    </WrapPanel>
+                    <Border Visibility="{Binding DestinationVisible}" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,15">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="目标位置" Margin="0,0,0,7" />
+                        <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                          <sdk:WorkItemsControl ItemsSource="{Binding Destinations}" ItemTemplate="{StaticResource RemoteFiles.Choice}" />
+                        </ScrollViewer>
+                        <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="移动文件" Height="32" Command="{Binding Move}" HorizontalAlignment="Left" Margin="0,6,0,0" />
+                      </StackPanel>
+                    </Border>
+                    <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="12">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="文档共享" FontSize="16" />
+                        <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="36" PlaceholderText="同一租户的主体 ID"
+                                 Text="{Binding Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="文档共享主体 ID" />
+                        <WrapPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="授予读取" Height="31" Command="{Binding ShareRead}" Margin="0,0,5,0" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="授予编辑" Height="31" Command="{Binding ShareEdit}" Margin="0,0,5,0" />
+                          <sdk:WorkButton Content="撤销共享" Height="31" Command="{Binding Revoke}" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </StackPanel>
+              </ScrollViewer>
+            </Grid>
+          </Grid>
+
+          <Border Grid.Row="2" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,5">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" MinHeight="16" TextWrapping="Wrap" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

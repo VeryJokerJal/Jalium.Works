@@ -37,8 +37,8 @@ internal sealed partial class DocumentArchive
         {
             string sha256 = await ConversionQueue.WriteInput(input, temporary, token);
             string signature = $"import:{name}:{sha256}";
-            if (await Locked(() => ReadAsync(caller.TenantId, id, token), token) is { } existing)
-                return ImportReplay(existing, caller, signature);
+            var priorImport = await Locked(() => FindImportAsync(caller.TenantId, id, token), token);
+            if (priorImport is not null) return ImportReplay(priorImport, caller, signature);
             await using var session = await OpenAsync(temporary, name, true, token);
             var format = session.SourceFormat ?? throw Invalid("无法识别上传文档的格式。");
             var version = new RemoteDocumentVersion(0, name, session.DocumentId, DateTimeOffset.UtcNow, caller.SubjectId,
@@ -48,7 +48,7 @@ internal sealed partial class DocumentArchive
 
             return await Locked(async () =>
             {
-                if (await ReadAsync(caller.TenantId, id, token) is { } prior)
+                if (await FindImportAsync(caller.TenantId, id, token) is { } prior)
                     return ImportReplay(prior, caller, signature);
                 string tenant = Tenant(caller.TenantId);
                 if (Directory.Exists(tenant) && Directory.EnumerateDirectories(tenant)
@@ -227,10 +227,17 @@ internal sealed partial class DocumentArchive
         CancellationToken token)
     {
         var record = await ReadAsync(caller.TenantId, id, token);
-        if (record is null || RoleFor(record, caller) is not { } role) throw Missing();
+        if (record is null || RoleFor(record, caller) is not { } role || await IsFileTrashedAsync(caller.TenantId, id, token)) throw Missing();
         if ((int)role < (int)required)
             throw Error(403, "PERMISSION_DENIED", "当前访问权限不足。", "使用具有相应权限的账户。");
         return (record, role);
+    }
+
+    private async Task<ArchiveDocument?> FindImportAsync(Guid tenant, Guid id, CancellationToken token)
+    {
+        var record = await ReadAsync(tenant, id, token);
+        if (record is not null && await IsFileTrashedAsync(tenant, id, token)) throw Missing();
+        return record;
     }
 
     private static RemoteDocumentRole? RoleFor(ArchiveDocument record, ServicePrincipal caller)

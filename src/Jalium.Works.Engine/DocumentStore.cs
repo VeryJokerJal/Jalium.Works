@@ -280,7 +280,7 @@ public static partial class DocumentStore
         if (document is TextDocument text && format == DocumentFormat.Text
             && (text.Page != new PageSetup() || !text.Tables.IsEmpty || !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
                 || !text.SectionBreaks.IsEmpty || text.FirstPageNumber is not null || !text.Notes.IsEmpty || !text.Figures.IsEmpty
-                || text.Paragraphs.Any(p => p.Role != ParagraphRole.Body || p.Alignment != ParagraphAlignment.Left ||
+                || text.Styles is not null || text.Paragraphs.Any(p => p.Role != ParagraphRole.Body || p.Alignment != ParagraphAlignment.Left ||
                     !p.Links.IsEmpty || !p.Bookmarks.IsEmpty || p.Runs.Any(run => run.Equation is not null || run.ContentControl is not null || run.Format != new TextFormat()))))
             notices.Add(new("EXPORT-TEXT", "正文", CompatibilityImpact.PotentialLoss, "纯文本会固定列表编号，把表格和公式转换为文本，并移除图片、样式和页面设置。"));
         if (document is TextDocument protectedText && format == DocumentFormat.Text &&
@@ -339,12 +339,12 @@ public static partial class DocumentStore
             nativeVersion = version;
             return (document, DocumentFormat.Works, NativeNotices(version), false);
         }
-        if (prefix.StartsWith("%PDF-"u8))
-            return (new PdfDocument(StableIds.From("pdf", Digest(bytes)), ImmutableArray.Create(bytes)), DocumentFormat.Pdf, [], false);
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
             return OpenXmlFormat.Read(bytes, token);
         if (prefix.StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 }))
             throw new NotSupportedException("此文件是旧式二进制 Office 文件或加密的 Office 容器。");
+        if (prefix.StartsWith("%PDF-"u8) || PdfFileHeader.HasOffsetHeader(prefix))
+            return (new PdfDocument(StableIds.From("pdf", Digest(bytes)), ImmutableArray.Create(bytes)), DocumentFormat.Pdf, [], false);
 
         var extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is not (".txt" or ".csv" or ".tsv"))

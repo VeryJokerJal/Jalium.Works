@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Text;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Pdf;
 
 namespace Jalium.Works.Tests;
@@ -10,7 +11,9 @@ public sealed class PdfNavigationTests
     [Fact]
     public async Task ReadsHierarchyNamedDestinationsAndRotatedVisibleCoordinates()
     {
-        await using var session = PdfSdk.FromDocument(NavigationDocument());
+        var document = NavigationDocument();
+        Assert.True(NativePdfStructure.TryReadNavigation(document.Bytes.AsMemory(), out _, default));
+        await using var session = PdfSdk.FromDocument(document);
         var navigation = await PdfSdk.ReadNavigationAsync(session, session.GetSnapshot().Revision);
 
         Assert.Collection(navigation.Outline,
@@ -40,6 +43,50 @@ public sealed class PdfNavigationTests
             appendix => Assert.Equal(new PdfNamedDestination("Section 3", new PdfPageDestination(3, Top: 0.2)), appendix));
     }
 
+    [Theory]
+    [InlineData("1.7", @"(\200 Caf\351 \240)", "• Café €")]
+    [InlineData("2.0", "<EFBBBFE7ABA0C3A9>", "章é")]
+    public async Task NativeBookmarksDecodeDocumentAndBomMarkedUnicodeStrings(string version, string encoded, string expected)
+    {
+        var document = NavigationDocument(version, encoded);
+        Assert.True(NativePdfStructure.TryReadNavigation(document.Bytes.AsMemory(), out var native, default));
+        Assert.Equal(expected, native.Outline[0].Title);
+        await using var session = PdfSdk.FromDocument(document);
+        Assert.Equal(expected, (await PdfSdk.ReadNavigationAsync(session)).Outline[0].Title);
+    }
+
+    [Fact]
+    public async Task OffsetHeaderWorksThroughTheNormalImportAndPageCompositionApis()
+    {
+        var seed = NavigationDocument();
+        byte[] bytes = [.. "Outer container preamble\r\n"u8, .. seed.Bytes.AsSpan()];
+        using var stream = new MemoryStream(bytes, writable: false);
+        await using var opened = await PdfSdk.OpenAsync(stream, new("renamed.data"));
+        var model = PdfSdk.GetDocument(opened);
+
+        Assert.Equal(bytes, model.Bytes.ToArray());
+        Assert.True(NativePdfStructure.TryReadNavigation(model.Bytes.AsMemory(), out var current, default));
+        Assert.Equal("目录", current.Outline[0].Title);
+        Assert.Equal(3, await PdfPageComposer.GetPageCountAsync(model));
+        var identity = await PdfSdk.ComposePagesAsync([model], [new(0, 1), new(0, 2), new(0, 3)], "Original");
+        Assert.Equal(bytes, identity.Document.Bytes.ToArray());
+
+        var edited = await PdfSdk.ComposePagesAsync([model], [new(0, 3), new(0, 2), new(0, 1)], "Order");
+        Assert.True(edited.Document.Bytes.AsSpan().StartsWith("%PDF-"u8));
+        Assert.True(NativePdfStructure.TryReadNavigation(edited.Document.Bytes.AsMemory(), out var reordered, default));
+        Assert.Equal(3, reordered.Outline[0].Destination?.PageNumber);
+    }
+
+    [Theory]
+    [InlineData("PDF format notes\n%PDF-1.7\nThe startxref token precedes %%EOF in the trailer.\n")]
+    [InlineData("PDF format notes\n%PDF-1.7\nA reference table follows.\nstartxref\n9\n%%EOF\n")]
+    public async Task PlainTextThatMentionsPdfTokensStaysPlainText(string text)
+    {
+        using var stream = new MemoryStream(Encoding.UTF8.GetBytes(text), writable: false);
+        var opened = await DocumentStore.OpenAsync(stream, "notes.txt");
+        Assert.IsType<TextDocument>(opened.Snapshot.Document);
+    }
+
     [Fact]
     public async Task FullReorderKeepsTheIdentityOfNamedAndBookmarkTargets()
     {
@@ -65,7 +112,7 @@ public sealed class PdfNavigationTests
             PdfSdk.ReadNavigationAsync(session, cancellationToken: cancellation.Token));
     }
 
-    private static PdfDocument NavigationDocument()
+    private static PdfDocument NavigationDocument(string version = "1.7", string title = "<FEFF76EE5F55>")
     {
         string[] objects =
         [
@@ -75,7 +122,7 @@ public sealed class PdfNavigationTests
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 250 500] /CropBox [20 40 220 440] /Rotate 90 /Resources << >> >>",
             "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 600 500] /Resources << >> >>",
             "<< /Type /Outlines /First 7 0 R /Last 10 0 R /Count 4 >>",
-            "<< /Title <FEFF76EE5F55> /Parent 6 0 R /Dest [3 0 R /Fit] /First 8 0 R /Last 8 0 R /Count 1 /Next 9 0 R >>",
+            $"<< /Title {title} /Parent 6 0 R /Dest [3 0 R /Fit] /First 8 0 R /Last 8 0 R /Count 1 /Next 9 0 R >>",
             "<< /Title (Detail) /Parent 7 0 R /A << /S /GoTo /D (Details) >> >>",
             "<< /Title (External) /Parent 6 0 R /Prev 7 0 R /Next 10 0 R /A << /S /URI /URI (https://example.invalid/) >> >>",
             "<< /Title (Legacy) /Parent 6 0 R /Prev 9 0 R /Dest /Old >>",
@@ -84,7 +131,7 @@ public sealed class PdfNavigationTests
         ];
         using var file = new MemoryStream();
         void Write(string value) => file.Write(Encoding.ASCII.GetBytes(value));
-        Write("%PDF-1.7\n");
+        Write($"%PDF-{version}\n");
         var offsets = new long[objects.Length];
         for (int index = 0; index < objects.Length; index++)
         {

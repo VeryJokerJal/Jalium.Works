@@ -33,7 +33,6 @@ internal sealed class ConversionQueue : BackgroundService
     private readonly ServiceConfiguration _configuration;
     private readonly ILogger<ConversionQueue> _logger;
     private readonly ServiceAuditJournal _audit;
-    private readonly FileStream _directoryLock;
     private readonly SemaphoreSlim _gate = new(1, 1);
     private readonly SemaphoreSlim _uploadSlots = new(8, 8);
     private readonly Dictionary<Guid, JobRecord> _jobs = [];
@@ -46,9 +45,6 @@ internal sealed class ConversionQueue : BackgroundService
         _configuration = configuration;
         _logger = logger;
         _audit = audit;
-        Directory.CreateDirectory(_configuration.Root);
-        _directoryLock = new FileStream(Path.Combine(_configuration.Root, ".queue.lock"), FileMode.OpenOrCreate,
-            FileAccess.ReadWrite, FileShare.None);
     }
 
     public override async Task StartAsync(CancellationToken cancellationToken)
@@ -495,12 +491,6 @@ internal sealed class ConversionQueue : BackgroundService
         try { File.Delete(path); }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-
-    public override void Dispose()
-    {
-        base.Dispose();
-        _directoryLock.Dispose();
     }
 
     private readonly record struct WorkerReceipt(string Digest, long Length, int? PageCount, bool Warning,

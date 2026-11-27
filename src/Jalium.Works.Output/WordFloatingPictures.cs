@@ -1,5 +1,4 @@
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -9,13 +8,26 @@ public static partial class DocumentOutput
     {
         private readonly record struct WordLineRegion(float Left, float Width);
         private readonly record struct WordAnchorSite(float X, float Top, float Height);
-        private sealed record WordFloatingObject(TextPictureAnchor Anchor, SKRect Bounds, InlinePicture? Picture = null, WordFigurePlacement? Figure = null);
+        private sealed record WordFloatingObject(TextPictureAnchor Anchor, WordObjectBounds Bounds,
+            InlinePicture? Picture = null, WordFigurePlacement? Figure = null);
+
+        private readonly record struct WordObjectBounds(float Left, float Top, float Right, float Bottom)
+        {
+            internal static WordObjectBounds FromSize(float left, float top, float width, float height) =>
+                new(left, top, left + width, top + height);
+
+            internal WordObjectBounds MoveDown(float distance) => new(Left, Top + distance, Right, Bottom + distance);
+        }
 
         private sealed class FloatingWordPage
         {
             internal List<WordFloatingObject> Objects { get; } = [];
             internal bool HasWrap { get; private set; }
             private readonly List<(float Start, float End)> _obstacles = [];
+
+            internal IOrderedEnumerable<WordFloatingObject> InPaintOrder(bool behind) =>
+                Objects.Where(item => (item.Anchor.Wrap == TextPictureWrap.BehindText) == behind)
+                    .OrderBy(item => item.Anchor.ZOrder);
 
             internal void Clear()
             {
@@ -35,7 +47,7 @@ public static partial class DocumentOutput
                         if ((!anchor.AllowOverlap || !existing.Anchor.AllowOverlap) && Overlaps(bounds, existing.Bounds))
                             clear = Math.Max(clear, existing.Bounds.Bottom);
                     if (clear <= bounds.Top) break;
-                    bounds.Offset(0, clear - bounds.Top);
+                    bounds = bounds.MoveDown(clear - bounds.Top);
                 }
                 var figure = item.Figure is { } placed ? placed with { Y = placed.Y + bounds.Top - item.Bounds.Top } : null;
                 Objects.Add(item with { Bounds = bounds, Figure = figure });
@@ -93,7 +105,7 @@ public static partial class DocumentOutput
                 return y;
             }
 
-            private static bool Overlaps(SKRect a, SKRect b) => a.Left < b.Right && b.Left < a.Right &&
+            private static bool Overlaps(WordObjectBounds a, WordObjectBounds b) => a.Left < b.Right && b.Left < a.Right &&
                 a.Top < b.Bottom && b.Top < a.Bottom;
         }
 
@@ -156,7 +168,7 @@ public static partial class DocumentOutput
                 var frame = picture.Layout(double.PositiveInfinity, double.PositiveInfinity);
                 float x = Coordinate(horizontal, frame.ImageWidth, anchor.X, anchor.HorizontalAlignment) + (float)((frame.ImageWidth - frame.Width) / 2);
                 float y = Coordinate(vertical, frame.ImageHeight, anchor.Y, anchor.VerticalAlignment) + (float)((frame.ImageHeight - frame.Height) / 2);
-                page.Add(new(anchor, SKRect.Create(x, y, (float)frame.Width, (float)frame.Height),
+                page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height),
                     new InlinePicture(picture, document.Assets[picture.AssetId], frame)));
             }
         }
@@ -169,10 +181,9 @@ public static partial class DocumentOutput
                 _ => offset
             }));
 
-        private void DrawFloatingWordObjects(SKCanvas canvas, FloatingWordPage page, bool behind)
+        private void DrawFloatingWordObjects(FixedPageCanvas canvas, FloatingWordPage page, bool behind)
         {
-            foreach (var item in page.Objects.Where(item => (item.Anchor.Wrap == TextPictureWrap.BehindText) == behind)
-                .OrderBy(item => item.Anchor.ZOrder))
+            foreach (var item in page.InPaintOrder(behind))
             {
                 token.ThrowIfCancellationRequested();
                 if (item.Picture is { } picture) DrawTextPicture(canvas, item.Bounds.Left, item.Bounds.Top, picture);
@@ -180,15 +191,15 @@ public static partial class DocumentOutput
             }
         }
 
-        private void DrawTextPicture(SKCanvas canvas, float x, float y, InlinePicture picture)
+        private void DrawTextPicture(FixedPageCanvas canvas, float x, float y, InlinePicture picture)
         {
             var frame = picture.Frame;
             float centerX = x + (float)frame.Width / 2, centerY = y + (float)frame.Height / 2;
             float width = (float)frame.ImageWidth, height = (float)frame.ImageHeight;
             canvas.Save();
             if (picture.Model.Rotation % 360 != 0)
-                canvas.RotateDegrees((float)(picture.Model.Rotation % 360), centerX, centerY);
-            DrawRaster(canvas, SKRect.Create(centerX - width / 2, centerY - height / 2, width, height), picture.Asset, picture.Model.Crop);
+                canvas.Rotate((float)(picture.Model.Rotation % 360), centerX, centerY);
+            DrawRaster(canvas, FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height), picture.Asset, picture.Model.Crop);
             canvas.Restore();
         }
     }

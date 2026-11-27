@@ -138,7 +138,8 @@ public static class WorksheetPageBandCodes
                 case 'F': text = fields.FileName; break;
                 case 'Z': text = fields.FilePath; break;
                 case 'D': text = fields.Time.ToString("d", fields.Culture); break;
-                case 'T': text = fields.Time.ToString("t", fields.Culture); break;
+                // Some globalization runtimes insert a narrow no-break space in the same short-time format.
+                case 'T': text = fields.Time.ToString("t", fields.Culture).Replace('\u202f', ' '); break;
                 case 'G': builder.Add(new("", format, Picture: true)); break;
                 case 'B': format = format with { Bold = !format.Bold }; break;
                 case 'I': format = format with { Italic = !format.Italic }; break;

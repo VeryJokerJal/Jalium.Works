@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -8,7 +7,7 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private void DrawWordPageDecorations(SKCanvas canvas, PageSetup page, TextPageDecorations decorations, PageHeaderFooter? bands,
+        private void DrawWordPageDecorations(FixedPageCanvas canvas, PageSetup page, TextPageDecorations decorations, PageHeaderFooter? bands,
             int pageNumber, bool firstInSection, ImmutableDictionary<Guid, RasterAsset> assets)
         {
             var variant = firstInSection && bands?.DifferentFirstPage == true ? TextPageVariant.First :
@@ -20,21 +19,21 @@ public static partial class DocumentOutput
                 DrawPageBorder(canvas, page, border);
         }
 
-        private void DrawWatermark(SKCanvas canvas, PageSetup page, TextPageWatermark watermark, ImmutableDictionary<Guid, RasterAsset> assets)
+        private void DrawWatermark(FixedPageCanvas canvas, PageSetup page, TextPageWatermark watermark, ImmutableDictionary<Guid, RasterAsset> assets)
         {
             float centerX = (float)(page.Width / 2), centerY = (float)(page.Height / 2);
             float width = (float)watermark.Width, height = (float)watermark.Height;
             byte alpha = (byte)Math.Round(watermark.Opacity * byte.MaxValue);
-            int save = canvas.Save();
-            canvas.RotateDegrees((float)watermark.Rotation, centerX, centerY);
+            canvas.Save();
+            canvas.Rotate((float)watermark.Rotation, centerX, centerY);
             if (watermark.AssetId is { } assetId)
             {
-                using var paint = new SKPaint { Color = SKColors.White.WithAlpha(alpha), IsAntialias = true };
-                DrawRaster(canvas, SKRect.Create(centerX - width / 2, centerY - height / 2, width, height), assets[assetId], null, paint);
+                DrawRaster(canvas, FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height),
+                    assets[assetId], null, opacity: alpha);
             }
             else if (watermark.Text is { } text)
             {
-                var color = Color(watermark.Color, SKColors.Gray).WithAlpha(alpha);
+                var color = (Color(watermark.Color, 0xff808080) & 0x00ffffffu) | (uint)alpha << 24;
                 var line = Lines([new TextPiece(text, watermark.Font, height, color)], float.PositiveInfinity, height).FirstOrDefault();
                 if (line is { Width: > 0 })
                 {
@@ -44,10 +43,10 @@ public static partial class DocumentOutput
                         line.Width + 1, ParagraphAlignment.Left);
                 }
             }
-            canvas.RestoreToCount(save);
+            canvas.Restore();
         }
 
-        private static void DrawPageBorder(SKCanvas canvas, PageSetup page, TextPageBorder border)
+        private static void DrawPageBorder(FixedPageCanvas canvas, PageSetup page, TextPageBorder border)
         {
             float distance = border.Distance, line = (float)border.Width;
             float left = border.OffsetFromText ? (float)page.Left - distance : distance;
@@ -55,21 +54,26 @@ public static partial class DocumentOutput
             float right = (float)(page.Width - (border.OffsetFromText ? page.Right - distance : distance));
             float bottom = (float)(page.Height - (border.OffsetFromText ? page.Bottom - distance : distance));
             if (right <= left || bottom <= top) return;
-            using var effect = border.Style switch
-            {
-                TextPageBorderStyle.Dashed => SKPathEffect.CreateDash([3 * line, 2 * line], 0),
-                TextPageBorderStyle.Dotted => SKPathEffect.CreateDash([line, 1.75f * line], 0), _ => null
-            };
-            using var paint = new SKPaint { Color = Color(border.Color, SKColors.Black), Style = SKPaintStyle.Stroke,
-                IsAntialias = true, StrokeWidth = border.Style == TextPageBorderStyle.Double ? line / 3 : line, PathEffect = effect };
+            var paint = new FixedPagePaint(Color(border.Color, FixedPageColor.Black),
+                border.Style == TextPageBorderStyle.Double ? line / 3 : line);
             if (border.Style == TextPageBorderStyle.Double)
             {
                 float offset = line / 3;
-                canvas.DrawRect(new SKRect(left - offset, top - offset, right + offset, bottom + offset), paint);
+                canvas.DrawRect(new FixedPageRect(left - offset, top - offset, right + offset, bottom + offset), paint);
                 if (right - left > offset * 2 && bottom - top > offset * 2)
-                    canvas.DrawRect(new SKRect(left + offset, top + offset, right - offset, bottom - offset), paint);
+                    canvas.DrawRect(new FixedPageRect(left + offset, top + offset, right - offset, bottom - offset), paint);
             }
-            else canvas.DrawRect(new SKRect(left, top, right, bottom), paint);
+            else
+            {
+                var bounds = new FixedPageRect(left, top, right, bottom);
+                var path = border.Style switch
+                {
+                    TextPageBorderStyle.Dashed => FixedPageShapes.DashedRectangle(bounds, 3 * line, 2 * line),
+                    TextPageBorderStyle.Dotted => FixedPageShapes.DashedRectangle(bounds, line, 1.75f * line),
+                    _ => FixedPageShapes.Rectangle(bounds)
+                };
+                canvas.DrawPath(path, paint);
+            }
         }
     }
 }

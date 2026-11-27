@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using Jalium.Works.Engine;
@@ -15,23 +16,67 @@ public static class WorksLayout
     {
         if (options.MaxPages is < 1 or > 500)
             throw WorksSdk.Error("INVALID_ARGUMENT", "layout", "布局页预算必须介于 1 和 500。", "设置有效的布局页预算。");
+        if (!options.IncludeTextGeometry && snapshot.Document is PdfDocument source)
+        {
+            var imported = await Task.Run(() =>
+            {
+                if (!NativePdfStructure.TryReadLayoutSizes(source.Bytes.AsMemory(), out var sizes, token)) return null;
+                return BuildPageSizes(snapshot, new(snapshot.Revision, sizes.Length, source.Bytes.ToArray()),
+                    options, sizes, token);
+            }, token).ConfigureAwait(false);
+            if (imported is not null) return imported;
+        }
         var artifact = await DocumentOutput.RenderPdfAsync(snapshot, "Jalium Works Layout", null, pages, token, worksheetSource).ConfigureAwait(false);
         return await Task.Run(() => Inspect(snapshot, artifact, options, token), token).ConfigureAwait(false);
     }
 
     private static LayoutSnapshot Inspect(DocumentSnapshot snapshot, PdfArtifact artifact, LayoutOptions options, CancellationToken token)
     {
+        if (artifact.GraphicsPageSize is { } graphicsSize)
+            return Build(snapshot, artifact, options, artifact.PageCount, _ => new(graphicsSize.Width, graphicsSize.Height), token);
+        if (!options.IncludeTextGeometry && artifact.WordGeometry is { } authoredWord)
+            return Build(snapshot, artifact, options, artifact.PageCount, index => new(authoredWord[index].Width, authoredWord[index].Height), token);
+        if (!options.IncludeTextGeometry && snapshot.Document is not PdfDocument &&
+            NativePdfStructure.TryReadLayoutSizes(artifact.Bytes, out var sizes, token))
+            return BuildPageSizes(snapshot, artifact, options, sizes, token);
+        if (options.IncludeTextGeometry && NativeWordLayoutWords.TryRead(artifact, options.MaxPages, out var native, token))
+            return Build(snapshot, artifact, options, native.Length, index => native[index], token);
+        return InspectFallback(snapshot, artifact, options, token);
+    }
+
+    private static LayoutSnapshot BuildPageSizes(DocumentSnapshot snapshot, PdfArtifact artifact, LayoutOptions options,
+        ImmutableArray<(double Width, double Height)> sizes, CancellationToken token) =>
+        Build(snapshot, artifact, options, sizes.Length, index => new(sizes[index].Width, sizes[index].Height), token);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static LayoutSnapshot InspectFallback(DocumentSnapshot snapshot, PdfArtifact artifact, LayoutOptions options, CancellationToken token)
+    {
         using var pdf = PdfFile.Open(artifact.Bytes, new UglyToad.PdfPig.ParsingOptions { UseActualText = true });
-        if (pdf.NumberOfPages > options.MaxPages)
+        return Build(snapshot, artifact, options, pdf.NumberOfPages, index =>
+        {
+            var page = pdf.GetPage(index + 1);
+            return new(page.Width, page.Height, options.IncludeTextGeometry ? page.GetWords().Select(word =>
+            {
+                var bounds = word.BoundingBox;
+                return new LayoutWord(word.Text, new(bounds.Left, page.Height - bounds.Top,
+                    bounds.Right - bounds.Left, bounds.Top - bounds.Bottom));
+            }) : null);
+        }, token);
+    }
+
+    private static LayoutSnapshot Build(DocumentSnapshot snapshot, PdfArtifact artifact, LayoutOptions options, int pageCount,
+        Func<int, LayoutPageGeometry> getPage, CancellationToken token)
+    {
+        if (pageCount > options.MaxPages)
             throw WorksSdk.Error("RESOURCE_LIMIT", "layout", "文档页数超出布局预算。", "增加页预算或拆分文档。");
-        var pages = ImmutableArray.CreateBuilder<LayoutPage>(pdf.NumberOfPages);
+        var pages = ImmutableArray.CreateBuilder<LayoutPage>(pageCount);
         var slides = (snapshot.Document as PresentationDocument)?.Slides.Where(slide => !slide.Hidden).ToArray();
         bool truncated = false;
         int geometryRemaining = 120_000;
-        for (int i = 0; i < pdf.NumberOfPages; i++)
+        for (int i = 0; i < pageCount; i++)
         {
             token.ThrowIfCancellationRequested();
-            var page = pdf.GetPage(i + 1);
+            var page = getPage(i);
             var paper = new LayoutRect(0, 0, page.Width, page.Height);
             var content = ImmutableArray.CreateBuilder<LayoutNode>();
             if (slides is not null && i < slides.Length)
@@ -69,10 +114,10 @@ public static class WorksLayout
                         }
                 }
             }
-            if (options.IncludeTextGeometry && geometryRemaining > 0)
+            if (page.Words is not null && geometryRemaining > 0)
             {
                 int index = 0;
-                foreach (var word in page.GetWords())
+                foreach (var word in page.Words)
                 {
                     if (geometryRemaining == 0)
                     {
@@ -80,8 +125,7 @@ public static class WorksLayout
                         break;
                     }
                     if ((index & 255) == 0) token.ThrowIfCancellationRequested();
-                    var bbox = word.BoundingBox;
-                    var rectangle = new LayoutRect(bbox.Left, page.Height - bbox.Top, bbox.Right - bbox.Left, bbox.Top - bbox.Bottom);
+                    var rectangle = word.Bounds;
                     if (!rectangle.IsValid || rectangle.Width <= 0 || rectangle.Height <= 0)
                         continue;
                     content.Add(new LayoutNode(Identity(snapshot, i + 1, index++), LayoutRole.Text, rectangle, word.Text, Layer: 0)
@@ -89,7 +133,7 @@ public static class WorksLayout
                     geometryRemaining--;
                 }
             }
-            else if (options.IncludeTextGeometry) truncated = true;
+            else if (page.Words is not null) truncated = true;
             pages.Add(new LayoutPage(i + 1, paper, content.ToImmutable()));
         }
         var diagnostic = truncated ? ImmutableArray.Create(WorksSdk.Diagnostic("LAYOUT_TEXT_TRUNCATED", "layout",

@@ -126,6 +126,10 @@
                                     Command="{Binding CalendarCommand}" IsCurrent="{Binding CalendarCurrent}" />
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="通讯录" Icon="&#xE779;" Accent="{DynamicResource Works.Blue}"
                                     Command="{Binding ContactsCommand}" IsCurrent="{Binding ContactsCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="待办" Icon="&#xE9D5;" Accent="{DynamicResource Works.Green}"
+                                    Command="{Binding TasksCommand}" IsCurrent="{Binding TasksCurrent}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Content="文件空间" Icon="&#xE753;" Accent="{DynamicResource Works.Blue}"
+                                    Command="{Binding RemoteFilesCommand}" IsCurrent="{Binding RemoteFilesCurrent}" />
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -150,6 +154,12 @@
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
                                       HorizontalContentAlignment="Center" Icon="&#xE779;" Accent="{DynamicResource Works.Blue}"
                                       Command="{Binding ContactsCommand}" IsCurrent="{Binding ContactsCurrent}" AccessibleName="通讯录" ToolTip="通讯录" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE9D5;" Accent="{DynamicResource Works.Green}"
+                                      Command="{Binding TasksCommand}" IsCurrent="{Binding TasksCurrent}" AccessibleName="待办" ToolTip="待办" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="43" Width="43" Margin="0,3,0,0" Padding="0"
+                                      HorizontalContentAlignment="Center" Icon="&#xE753;" Accent="{DynamicResource Works.Blue}"
+                                      Command="{Binding RemoteFilesCommand}" IsCurrent="{Binding RemoteFilesCurrent}" AccessibleName="文件空间" ToolTip="文件空间" />
                 </StackPanel>
               </DockPanel>
             </Border>
@@ -165,6 +175,7 @@
           </Border>
           <mail:CalendarReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}"
                                        OpenCommand="{Binding OpenCalendarReminderCommand}" />
+          <mail:TaskReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}" OpenTaskCommand="{Binding OpenTaskCommand}" />
         </Grid>
       </ControlTemplate>
     </Setter>

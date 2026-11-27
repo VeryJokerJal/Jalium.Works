@@ -268,6 +268,8 @@ internal static partial class OpenXmlFormat
 
         internal XElement? WriteParagraphStyle(TextParagraph paragraph)
         {
+            if (paragraph.StyleId is { } named)
+                return Property("pStyle", named);
             if (paragraph.Numbering?.ParagraphStyleId is not { Length: > 0 } style)
                 return paragraph.Role == ParagraphRole.Body ? null : Property("pStyle", RoleName(paragraph.Role));
             _paragraphStyles.TryAdd(style, paragraph.Role);
@@ -279,14 +281,17 @@ internal static partial class OpenXmlFormat
 
         internal static XElement? WriteIndent(TextListAssignment? value) => value is null ? null : Indent(value.TextIndent, value.HangingIndent);
 
-        internal IEnumerable<XElement> WriteAdditionalStyles()
+        internal IEnumerable<XElement> WriteAdditionalStyles(TextStyleSheet? sheet)
         {
-            var builtIns = Enum.GetValues<ParagraphRole>().Select(RoleName).ToHashSet(StringComparer.Ordinal);
+            var builtIns = (sheet is null ? Enum.GetValues<ParagraphRole>().Select(RoleName) : sheet.ParagraphStyles.Select(style => style.Id))
+                .ToHashSet(StringComparer.Ordinal);
             foreach (var (style, role) in _paragraphStyles)
             {
                 if (builtIns.Contains(style) || style == "Hyperlink") continue;
+                string? baseStyle = builtIns.Contains(RoleName(role)) ? RoleName(role) : sheet?.DefaultStyleId;
                 yield return new XElement(W + "style", new XAttribute(W + "type", "paragraph"), new XAttribute(W + "styleId", style),
-                    Property("name", style), Property("basedOn", RoleName(role)), Property("next", "Normal"));
+                    Property("name", style), baseStyle is not null ? Property("basedOn", baseStyle) : null,
+                    sheet?.DefaultStyleId is { } next ? Property("next", next) : sheet is null ? Property("next", "Normal") : null);
             }
         }
 

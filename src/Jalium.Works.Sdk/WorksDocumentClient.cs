@@ -5,7 +5,7 @@ using System.Text.Json.Serialization.Metadata;
 namespace Jalium.Works.Sdk;
 
 /// <summary>Client for versioned documents and ACLs in a Works v1 service. The caller owns the HttpClient.</summary>
-public sealed class WorksDocumentClient
+public sealed partial class WorksDocumentClient
 {
     private const string Root = "v1/documents";
     private readonly WorksServiceTransport _transport;

@@ -14,9 +14,15 @@ $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json -AsHash
 $fixture = Join-Path $profileFolder $profile.fixture
 $frozenImage = Join-Path $profileFolder $profile.referenceImage
 $cli = (Resolve-Path -LiteralPath $CliPath).Path
-$skia = Join-Path (Split-Path -Parent $cli) 'libSkiaSharp.dll'
 $cliDigest = (Get-FileHash -LiteralPath $cli).Hash
-$skiaDigest = (Get-FileHash -LiteralPath $skia).Hash
+$runtimePaths = @(Get-ChildItem -LiteralPath (Split-Path -Parent $cli) -File | Where-Object {
+    $_.Name -in @('Jalium.Works.Cli.dll', 'Jalium.Works.Engine.dll', 'Jalium.Works.Output.dll',
+        'Jalium.Works.Cli.deps.json', 'Jalium.Works.Cli.runtimeconfig.json')
+})
+$runtimeDigests = [ordered]@{}
+foreach ($runtimeFile in $runtimePaths) {
+    $runtimeDigests[$runtimeFile.Name] = (Get-FileHash -LiteralPath $runtimeFile.FullName).Hash
+}
 
 function Assert-Digest([string] $file, [string] $expected) {
     if ((Get-FileHash -LiteralPath $file).Hash -ne $expected) { throw "Baseline digest mismatch for $([IO.Path]::GetFileName($file))." }
@@ -124,7 +130,7 @@ $report = [ordered]@{
     Baseline = $profile.id
     BaselineSha256 = (Get-FileHash -LiteralPath $profilePath).Hash
     CliSha256 = $cliDigest
-    SkiaSha256 = $skiaDigest
+    CliRuntimeSha256 = $runtimeDigests
     FixtureSha256 = $profile.fixtureSha256
     ReferenceSha256 = $profile.referenceSha256
     CandidateSha256 = (Get-FileHash -LiteralPath $candidateImage).Hash
@@ -139,5 +145,7 @@ $reportPath = Join-Path $evidence 'report.json'
 $report | ConvertTo-Json -Depth 9 | Set-Content -LiteralPath $reportPath -Encoding utf8
 Write-Output $reportPath
 Assert-Digest $cli $cliDigest
-Assert-Digest $skia $skiaDigest
+foreach ($runtimeFile in $runtimePaths) {
+    Assert-Digest $runtimeFile.FullName $runtimeDigests[$runtimeFile.Name]
+}
 if (!$ReportOnly -and $passed -ne $measurements.Count) { throw "Visual baseline matched $passed of $($measurements.Count) regions." }

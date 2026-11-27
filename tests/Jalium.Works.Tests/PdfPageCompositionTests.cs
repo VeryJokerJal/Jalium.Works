@@ -75,6 +75,22 @@ public sealed class PdfPageCompositionTests
         Assert.True(model.Bytes.AsSpan().SequenceEqual(original.ToArray()));
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task ComposedPageRotationKeepsLogicalSpacesAndRealLineBreaks(int turns)
+    {
+        const string text = "Appendix 1972\nWide W remains on this line";
+        var source = await MakePage(text);
+        var composed = await WorksSdk.ComposePdfPagesAsync([source],
+            [new(0, 1, turns, new PdfCrop(15, 20, 15, 20))], "Rotated appendix");
+        Assert.Equal(text, (await DocumentOutput.ReadPdfTextAsync(composed.Document.Bytes, 1)).ReplaceLineEndings("\n"));
+        var hit = Assert.Single(await DocumentOutput.FindPdfAsync(composed.Document.Bytes, "Appendix 1972"));
+        Assert.Equal(1, hit.PageNumber);
+    }
+
     [Fact]
     public async Task InvalidPlansFailBeforeProducingAnArtifact()
     {

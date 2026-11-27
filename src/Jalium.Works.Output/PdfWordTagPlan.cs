@@ -19,6 +19,7 @@ internal sealed class PdfWordTagPlan
         var plan = new PdfWordTagPlan();
         var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
         var styles = document.ListStyles.ToDictionary(style => style.Id);
+        var paragraphStyles = new TextStyleResolver(document.Styles);
         var lists = document.Lists.ToDictionary(list => list.Id);
         var listMarkers = TextNumbering.Resolve(document);
         Guid? openListId = null;
@@ -104,9 +105,9 @@ internal sealed class PdfWordTagPlan
             }
         }
 
-        static string? Heading(TextParagraph paragraph)
+        string? Heading(TextParagraph paragraph)
         {
-            int level = paragraph.OutlineLevel ?? (paragraph.Role switch
+            int level = paragraph.OutlineLevel ?? paragraphStyles.ForParagraph(paragraph).OutlineLevel ?? (paragraph.Role switch
             {
                 ParagraphRole.Title or ParagraphRole.Heading => 1,
                 ParagraphRole.Subheading => 2,

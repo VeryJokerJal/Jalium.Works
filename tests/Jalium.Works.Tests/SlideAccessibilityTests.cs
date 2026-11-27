@@ -106,7 +106,9 @@ public sealed class SlideAccessibilityTests
         {
             Chart = new(WorksheetChartKind.Column, "Delivery", ["One", "Two"], [new("Total", [25, 80])])
         };
-        var decorative = new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle, new(81, 70, 220, 50), "Private-decorative", Fill: "#BFD7B3");
+        // Leave room for the marker at both Segoe UI and the wider Linux fallback metrics.
+        var decorative = new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle, new(81, 70, 220, 50), "Private-decorative",
+            PointSize: 18, Fill: "#BFD7B3");
         return new(Guid.NewGuid(), "#FFFFFF", [title, chart, decorative]);
     }
 }

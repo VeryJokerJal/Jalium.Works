@@ -1,5 +1,5 @@
+using System.Numerics;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -13,7 +13,7 @@ public static partial class DocumentOutput
             PrintGridLines = true, PrintHeadings = true
         };
 
-        private void RenderAnchoredWorksheet(PageTarget target, Worksheet sheet, WorkbookCalculation calculation,
+        private void RenderAnchoredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculation,
             WorksheetRowVisibility visibility, WorksheetColumnVisibility columnVisibility, WorksheetPrintSettings settings)
         {
             const double point = WorksheetGridLayout.PointsPerPixel;
@@ -54,8 +54,8 @@ public static partial class DocumentOutput
             int total = rowPages.Count * columnPages.Count;
             for (int page = 0; page < total; page++)
             {
-                var canvas = Begin(target, paperWidth, paperHeight, SKColors.White);
-                if (canvas is null) continue;
+                var drawing = BeginWorksheet(target, paperWidth, paperHeight);
+                if (drawing is null) continue;
                 bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
                 var rowSlice = rowPages[down ? page % rowPages.Count : page / columnPages.Count];
                 var colSlice = columnPages[down ? page / rowPages.Count : page % columnPages.Count];
@@ -65,10 +65,10 @@ public static partial class DocumentOutput
                 var colStops = columns.Stops(cols);
                 double left = margins.Left * 72 + (settings.CenterHorizontally ? (width - (headingWidth + colStops[^1]) * scale) / 2 : 0);
                 double top = margins.Top * 72 + (settings.CenterVertically ? (height - (headingHeight + rowStops[^1]) * scale) / 2 : 0);
-                canvas.Save();
-                canvas.Translate((float)left, (float)top);
-                canvas.Scale((float)scale);
-                DrawWorksheetPrintPage(canvas, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
+                drawing.Save();
+                drawing.Translate((float)left, (float)top);
+                drawing.Scale((float)scale);
+                DrawWorksheetPrintPage(drawing, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
                     cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, rowStops, colStops);
                 foreach (var y in rows.Runs(ranks, rowStops, headingHeight))
                 foreach (var x in columns.Runs(cols, colStops, headingWidth))
@@ -79,28 +79,28 @@ public static partial class DocumentOutput
                         var bounds = item.Bounds;
                         if (visual.X * point >= x.End || (visual.X + visual.Width) * point <= x.Begin ||
                             visual.Y * point >= y.End || (visual.Y + visual.Height) * point <= y.Begin) continue;
-                        canvas.Save();
-                        canvas.ClipRect(SKRect.Create(x.Destination, y.Destination, (float)(x.End - x.Begin), (float)(y.End - y.Begin)));
-                        canvas.Translate((float)(x.Destination + bounds.X * point - x.Begin), (float)(y.Destination + bounds.Y * point - y.Begin));
-                        canvas.Scale((float)point);
-                        if (item.Drawing is { } drawing)
-                            DrawWorksheetObject(canvas, drawing, bounds, settings.Monochrome);
+                        drawing.Save();
+                        drawing.ClipRect(FixedPageRect.Create(x.Destination, y.Destination, (float)(x.End - x.Begin), (float)(y.End - y.Begin)));
+                        drawing.Translate((float)(x.Destination + bounds.X * point - x.Begin), (float)(y.Destination + bounds.Y * point - y.Begin));
+                        drawing.Scale((float)point);
+                        if (item.Drawing is { } artwork)
+                            DrawWorksheetObject(drawing, artwork, bounds, settings.Monochrome);
                         else if (item.Chart is { } chart)
                         {
                             if (!projections.TryGetValue(chart.Id, out var projection))
                                 projections.Add(chart.Id, projection = calculation.CalculateChart(sheet.Id, chart));
                             var clip = new ChartRect(x.Begin / point - bounds.X, y.Begin / point - bounds.Y,
                                 (x.End - x.Begin) / point, (y.End - y.Begin) / point);
-                            Fill(canvas, SKRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), SKColors.White);
-                            Stroke(canvas, SKRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), new SKColor(216, 226, 219), .8f);
-                            WorksheetChartGeometry.Draw(new FixedChartDrawing(this, canvas, clip, settings.Monochrome), projection,
+                            drawing.Fill(FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), FixedPageColor.White);
+                            drawing.Stroke(FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), FixedPageColor.Rgb(216, 226, 219), .8f);
+                            WorksheetChartGeometry.Draw(new FixedChartDrawing(drawing, clip, settings.Monochrome), projection,
                                 bounds.Width, bounds.Height, culture);
                         }
-                        canvas.Restore();
+                        drawing.Restore();
                     }
                 }
-                canvas.Restore();
-                DrawWorksheetPageBands(canvas, sheet.Name, settings, page + 1, scale);
+                drawing.Restore();
+                DrawWorksheetPageBands(drawing, sheet.Name, settings, page + 1, scale);
                 target.End();
                 if (target.LastPage == _pageCount) return;
             }
@@ -216,53 +216,40 @@ public static partial class DocumentOutput
             }
         }
 
-        private sealed class FixedChartDrawing(PageRenderer renderer, SKCanvas canvas, ChartRect pageClip, bool monochrome)
+        private sealed class FixedChartDrawing(WorksheetPageDrawing drawing, ChartRect pageClip, bool monochrome)
             : IWorksheetChartDrawing
         {
-            public void PushClip(ChartRect bounds) { canvas.Save(); canvas.ClipRect(Rectangle(bounds)); }
-            public void PopClip() => canvas.Restore();
+            public void PushClip(ChartRect bounds) { drawing.Save(); drawing.ClipRect(Rectangle(bounds)); }
+            public void PopClip() => drawing.Restore();
 
             public void DrawLine(ChartPen pen, ChartPoint first, ChartPoint last)
             {
-                using var paint = Paint(pen.Brush, pen.Thickness);
-                canvas.DrawLine((float)first.X, (float)first.Y, (float)last.X, (float)last.Y, paint);
+                drawing.Line(new((float)first.X, (float)first.Y), new((float)last.X, (float)last.Y), Color(pen.Brush), (float)pen.Thickness);
             }
 
             public void DrawRectangle(ChartBrush brush, ChartPen? pen, ChartRect bounds)
             {
-                using var paint = Paint(brush);
-                canvas.DrawRect(Rectangle(bounds), paint);
-                if (pen is not { } edge) return;
-                using var stroke = Paint(edge.Brush, edge.Thickness);
-                canvas.DrawRect(Rectangle(bounds), stroke);
+                drawing.Fill(Rectangle(bounds), Color(brush));
+                if (pen is { } edge) drawing.Stroke(Rectangle(bounds), Color(edge.Brush), (float)edge.Thickness);
             }
 
             public void DrawRoundedRectangle(ChartBrush brush, ChartPen? pen, ChartRect bounds, double radiusX, double radiusY)
             {
-                using var paint = Paint(brush);
-                canvas.DrawRoundRect(Rectangle(bounds), (float)radiusX, (float)radiusY, paint);
-                if (pen is not { } edge) return;
-                using var stroke = Paint(edge.Brush, edge.Thickness);
-                canvas.DrawRoundRect(Rectangle(bounds), (float)radiusX, (float)radiusY, stroke);
+                var rect = Rectangle(bounds);
+                drawing.RoundRectangle(rect, (float)radiusX, (float)radiusY, Color(brush));
+                if (pen is { } edge) drawing.RoundRectangle(rect, (float)radiusX, (float)radiusY, Color(edge.Brush), (float)edge.Thickness);
             }
 
             public void DrawEllipse(ChartBrush brush, ChartPen? pen, ChartPoint center, double radiusX, double radiusY)
             {
-                using var paint = Paint(brush);
-                canvas.DrawOval((float)center.X, (float)center.Y, (float)radiusX, (float)radiusY, paint);
-                if (pen is not { } edge) return;
-                using var stroke = Paint(edge.Brush, edge.Thickness);
-                canvas.DrawOval((float)center.X, (float)center.Y, (float)radiusX, (float)radiusY, stroke);
+                var point = new Vector2((float)center.X, (float)center.Y);
+                drawing.Ellipse(point, (float)radiusX, (float)radiusY, Color(brush));
+                if (pen is { } edge) drawing.Ellipse(point, (float)radiusX, (float)radiusY, Color(edge.Brush), (float)edge.Thickness);
             }
 
             public void DrawPolygon(IList<ChartPoint> points, ChartBrush fill)
             {
-                using var path = new SKPath();
-                path.MoveTo((float)points[0].X, (float)points[0].Y);
-                for (int i = 1; i < points.Count; i++) path.LineTo((float)points[i].X, (float)points[i].Y);
-                path.Close();
-                using var paint = Paint(fill);
-                canvas.DrawPath(path, paint);
+                drawing.Polygon(points, Color(fill));
             }
 
             public void DrawText(string text, ChartRect bounds, double size, ChartBrush brush, bool bold, WorksheetChartTextAlignment alignment)
@@ -275,17 +262,11 @@ public static partial class DocumentOutput
                     WorksheetChartTextAlignment.Right => ParagraphAlignment.Right,
                     _ => ParagraphAlignment.Left
                 };
-                renderer.DrawSingle(canvas, text, (float)bounds.Left, (float)(bounds.Top + Math.Max(0, (bounds.Height - size * 1.2) / 2)),
+                drawing.DrawSingle(text, (float)bounds.Left, (float)(bounds.Top + Math.Max(0, (bounds.Height - size * 1.2) / 2)),
                     (float)bounds.Width, new TextPiece("", null, (float)size, Color(brush), bold), placement);
             }
 
-            private SKPaint Paint(ChartBrush brush, double? stroke = null) => new()
-            {
-                Color = Color(brush), IsAntialias = true, IsStroke = stroke.HasValue,
-                StrokeWidth = (float)(stroke ?? 0)
-            };
-
-            private SKColor Color(ChartBrush brush)
+            private uint Color(ChartBrush brush)
             {
                 var (red, green, blue) = brush.Paint switch
                 {
@@ -295,13 +276,12 @@ public static partial class DocumentOutput
                     WorksheetChartPaint.SeriesFour => (123, 92, 146), WorksheetChartPaint.SeriesFive => (75, 123, 130),
                     _ => (157, 116, 58)
                 };
-                if (brush.CustomColor is { } custom && SKColor.TryParse(custom, out var color))
-                    (red, green, blue) = (color.Red, color.Green, color.Blue);
-                if (monochrome) red = green = blue = (299 * red + 587 * green + 114 * blue) / 1000;
-                return new SKColor((byte)red, (byte)green, (byte)blue, brush.Alpha);
+                uint color = FixedPageColor.Parse(brush.CustomColor, FixedPageColor.Rgb((byte)red, (byte)green, (byte)blue));
+                color = color & 0x00ffffff | (uint)brush.Alpha << 24;
+                return monochrome ? FixedPageColor.Grayscale(color) : color;
             }
 
-            private static SKRect Rectangle(ChartRect rect) => SKRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
+            private static FixedPageRect Rectangle(ChartRect rect) => FixedPageRect.Create((float)rect.X, (float)rect.Y, (float)rect.Width, (float)rect.Height);
         }
     }
 }

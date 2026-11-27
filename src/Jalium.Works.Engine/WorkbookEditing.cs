@@ -94,7 +94,8 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
             throw new InvalidDataException("其他工作表的迷你图仍在使用此源工作表。请先删除或调整迷你图。");
         return workbook with {
             Sheets = WorkbookReferences.RewriteSheets(workbook.Sheets.RemoveAt(index), removed.Name, null),
-            DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, removed, null)
+            DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, removed, null),
+            DataConnections = workbook.DataConnections.RemoveAll(item => item.Definition.WorksheetId == SheetId)
         };
     }
 }

@@ -3,8 +3,16 @@ using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Jalium.Works.Server;
 
+if (args is ["backup" or "restore", ..])
+{
+    Environment.ExitCode = await ServiceBackupCommand.RunAsync(args);
+    return;
+}
+
 var builder = WebApplication.CreateSlimBuilder(args);
 var configuration = ServiceConfiguration.Load(builder.Configuration);
+Directory.CreateDirectory(configuration.Root);
+using var storageLease = ServiceStorageLease.Acquire(configuration.Root);
 builder.WebHost.UseKestrelHttpsConfiguration();
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = ConversionQueue.MaximumInputBytes);
 if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
@@ -119,6 +127,8 @@ app.Use(async (context, next) =>
 ServicePrincipal Principal(HttpContext context) => (ServicePrincipal)context.Items[subjectKey]!;
 
 DocumentRoutes.Map(app, Principal);
+FileSpaceRoutes.Map(app, Principal);
+ServicePortabilityRoutes.Map(app, Principal);
 ServiceAuditRoutes.Map(app, Principal);
 
 app.MapGet("/healthz", () => TypedResults.Ok(new HealthStatus("ready")));

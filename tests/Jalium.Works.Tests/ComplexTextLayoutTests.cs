@@ -98,6 +98,28 @@ public sealed class ComplexTextLayoutTests
     }
 
     [Fact]
+    public async Task MarkedArabicAndHebrewOnOneLineKeepDistinctLogicalCharactersAndVisualOrder()
+    {
+        const string arabic = "بِسْمِ";
+        const string hebrew = "\u05E9\u05B8\u05C1\u05DC\u05D5\u05B9\u05DD";
+        string logical = $"{arabic} {hebrew}";
+        using var face = FindFont(arabic + hebrew, "Arial", "DejaVu Sans", "Segoe UI");
+        var snapshot = Snapshot(380, new TextRun(logical, new TextFormat(face.FamilyName, Points)));
+        var artifact = await DocumentOutput.RenderPdfAsync(snapshot, "Marked right-to-left text");
+        var bytes = ImmutableArray.CreateRange(artifact.Bytes);
+        using var pdf = PdfFile.Open(artifact.Bytes, new ParsingOptions { UseActualText = true });
+        var letters = pdf.GetPage(1).Letters;
+
+        Assert.Equal(logical, string.Concat(letters.Select(letter => letter.Value)));
+        Assert.Equal(logical, (await DocumentOutput.ReadPdfTextAsync(bytes, 1)).Trim());
+        Assert.Single(await DocumentOutput.FindPdfAsync(bytes, arabic));
+        Assert.Single(await DocumentOutput.FindPdfAsync(bytes, hebrew));
+        var firstArabic = Assert.Single(letters, letter => letter.Value.Contains('\u0628'));
+        var firstHebrew = Assert.Single(letters, letter => letter.Value.Contains('\u05E9'));
+        Assert.True(firstHebrew.StartBaseLine.X < firstArabic.StartBaseLine.X);
+    }
+
+    [Fact]
     public async Task RtlParenthesesAreMirroredWithoutChangingTheirLogicalText()
     {
         using var face = FindFont("سلامب()", "Segoe UI", "DejaVu Sans", "Arial");

@@ -66,6 +66,14 @@ public sealed partial class MailWorkspace : Control, IDisposable
 
     public Task FlushAsync(CancellationToken cancellationToken = default) => _view.FlushAsync(cancellationToken);
 
+    public async Task<bool> OpenMessageAsync(string messageId, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        await ReadyAsync(linked.Token);
+        return await _view.RevealMessageAsync(messageId, linked.Token);
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -79,7 +87,11 @@ public sealed partial class MailWorkspace : Control, IDisposable
         _lifetime.Dispose();
     }
 
-    private void OnLoaded(object? sender, RoutedEventArgs e) => _ = RunAsync(() => ReadyAsync(_lifetime.Token));
+    private void OnLoaded(object? sender, RoutedEventArgs e) => _ = RunAsync(async () =>
+    {
+        await ReadyAsync(_lifetime.Token);
+        await _view.RefreshTaskLinkAsync(_lifetime.Token);
+    });
     private void OnUnloaded(object? sender, RoutedEventArgs e) { _view.StopTimer(); _ = RunAsync(() => FlushAsync(_lifetime.Token)); }
     private void SearchKey(object? sender, KeyEventArgs e)
     {

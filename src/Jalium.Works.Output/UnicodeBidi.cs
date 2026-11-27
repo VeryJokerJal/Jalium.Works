@@ -1,133 +1,172 @@
-using System.Runtime.InteropServices;
+using System.Text;
 
 namespace Jalium.Works.Output;
 
-/// <summary>Paragraph and line reordering backed by the platform’s ICU implementation of Unicode UAX #9.</summary>
-internal sealed class UnicodeBidi : IDisposable
+/// <summary>Resolves paragraph levels and reorders wrapped lines according to Unicode UAX #9.</summary>
+internal sealed partial class UnicodeBidi
 {
-    private static readonly Lazy<Api?> Platform = new(Api.Load);
-    private readonly Api _api;
-    private GCHandle _source;
-    private nint _paragraph;
-    private nint _line;
+    internal const byte AutomaticParagraphLevel = 2;
+    private const byte MaximumExplicitLevel = 125;
+    private readonly BidiUnit[] _units;
+    private readonly int _length;
 
     internal readonly record struct VisualRun(int Start, int Length, bool RightToLeft);
 
-    private UnicodeBidi(Api api, string text)
+    private enum BidiClass : byte
     {
-        _api = api;
-        _source = GCHandle.Alloc(text, GCHandleType.Pinned);
-        _paragraph = api.Open();
-        _line = api.Open();
-        if (_paragraph == 0 || _line == 0) return;
-        int error = 0;
-        const byte automaticLeftDefault = 0xFE;
-        api.SetParagraph(_paragraph, _source.AddrOfPinnedObject(), text.Length, automaticLeftDefault, 0, ref error);
-        if (error > 0) return;
-        var data = api.GetLevels(_paragraph, ref error);
-        if (error > 0 || data == 0) return;
-        Levels = new byte[text.Length];
-        Marshal.Copy(data, Levels, 0, Levels.Length);
+        L, R, AL, EN, ES, ET, AN, CS, NSM, BN, B, S, WS, ON, LRE, LRO, RLE, RLO, PDF, LRI, RLI, FSI, PDI
     }
 
-    internal static bool IsAvailable => Platform.Value is not null;
-    internal byte[]? Levels { get; }
-
-    internal static UnicodeBidi? Open(string text)
+    private struct BidiUnit(int scalar, int offset, BidiClass type)
     {
-        if (text.Length == 0 || Platform.Value is not { } api) return null;
-        var bidi = new UnicodeBidi(api, text);
-        if (bidi.Levels is not null) return bidi;
-        bidi.Dispose();
-        return null;
+        internal readonly int Scalar = scalar;
+        internal readonly int Offset = offset;
+        internal readonly BidiClass OriginalType = type;
+        internal BidiClass Type = type;
+        internal int MatchingPdi = -1;
+        internal byte Embedding, Resolved, ParagraphLevel;
+    }
+
+    private UnicodeBidi(string text, byte requestedLevel)
+    {
+        _length = text.Length;
+        _units = new BidiUnit[_length];
+        int count = 0, offset = 0;
+        foreach (Rune rune in text.EnumerateRunes())
+        {
+            _units[count++] = new(rune.Value, offset, ClassForScalar(rune.Value));
+            offset += rune.Utf16SequenceLength;
+        }
+        if (count != _units.Length) Array.Resize(ref _units, count);
+
+        Levels = new byte[_length];
+        byte[] paragraphLevels = new byte[count];
+        for (int first = 0; first < count;)
+        {
+            int end = ParagraphEnd(first, count);
+            var paragraph = _units.AsSpan(first, end - first);
+            MatchIsolates(paragraph);
+            byte level = requestedLevel == AutomaticParagraphLevel ? FirstStrongLevel(paragraph) : requestedLevel;
+            ResolveParagraph(paragraph, level);
+            var adjusted = paragraphLevels.AsSpan(first, paragraph.Length);
+            AssignLineLevels(paragraph, adjusted);
+            for (int index = first; index < end; index++)
+                Levels.AsSpan(_units[index].Offset, CodeUnitOffset(index + 1) - _units[index].Offset).Fill(paragraphLevels[index]);
+            first = end;
+        }
+    }
+
+    internal byte[] Levels { get; }
+
+    internal static UnicodeBidi? Open(string text, byte paragraphLevel = AutomaticParagraphLevel)
+    {
+        if (paragraphLevel > AutomaticParagraphLevel) throw new ArgumentOutOfRangeException(nameof(paragraphLevel));
+        return text.Length == 0 ? null : new(text, paragraphLevel);
     }
 
     internal VisualRun[] LineRuns(int start, int end)
     {
-        int error = 0;
-        _api.SetLine(_paragraph, start, end, _line, ref error);
-        int count = error <= 0 ? _api.CountRuns(_line, ref error) : 0;
-        if (error > 0 || count <= 0) return [new(start, end - start, false)];
-        var runs = new VisualRun[count];
-        for (int index = 0; index < count; index++)
+        ArgumentOutOfRangeException.ThrowIfNegative(start);
+        if (end < start || end > _length) throw new ArgumentOutOfRangeException(nameof(end));
+        if (start == end) return [];
+        int first = FindUnitContaining(start), limit = FindUnitContaining(end - 1) + 1;
+        byte[] levels = new byte[limit - first];
+        var runs = new List<(byte Level, VisualRun Run)>();
+        for (int from = first; from < limit;)
         {
-            int direction = _api.GetRun(_line, index, out int offset, out int length);
-            runs[index] = new(start + offset, length, direction == 1);
-        }
-        return runs;
-    }
-
-    public void Dispose()
-    {
-        if (_line != 0) _api.Close(_line);
-        if (_paragraph != 0) _api.Close(_paragraph);
-        _line = _paragraph = 0;
-        if (_source.IsAllocated) _source.Free();
-    }
-
-    private sealed class Api(nint library, string suffix)
-    {
-        internal readonly OpenBidi Open = Function<OpenBidi>(library, "ubidi_open" + suffix);
-        internal readonly CloseBidi Close = Function<CloseBidi>(library, "ubidi_close" + suffix);
-        internal readonly SetParagraphText SetParagraph = Function<SetParagraphText>(library, "ubidi_setPara" + suffix);
-        internal readonly ResolvedLevels GetLevels = Function<ResolvedLevels>(library, "ubidi_getLevels" + suffix);
-        internal readonly SetVisualLine SetLine = Function<SetVisualLine>(library, "ubidi_setLine" + suffix);
-        internal readonly CountVisualRuns CountRuns = Function<CountVisualRuns>(library, "ubidi_countRuns" + suffix);
-        internal readonly GetVisualRun GetRun = Function<GetVisualRun>(library, "ubidi_getVisualRun" + suffix);
-
-        private static T Function<T>(nint library, string name) where T : Delegate =>
-            Marshal.GetDelegateForFunctionPointer<T>(NativeLibrary.GetExport(library, name));
-
-        internal static Api? Load()
-        {
-            if (OperatingSystem.IsWindows())
-                return Try(Path.Combine(Environment.SystemDirectory, "icu.dll"), null) ??
-                    Try(Path.Combine(Environment.SystemDirectory, "icuuc.dll"), null);
-            if (OperatingSystem.IsMacOS()) return Try("/usr/lib/libicucore.A.dylib", null);
-            if (!OperatingSystem.IsLinux()) return null;
-            if (Try("libicuuc.so", null) is { } unversioned) return unversioned;
-            for (int version = 99; version >= 60; version--)
-                if (Try($"libicuuc.so.{version}", version) is { } installed) return installed;
-            return null;
-        }
-
-        private static Api? Try(string name, int? version)
-        {
-            if (!NativeLibrary.TryLoad(name, out nint library)) return null;
-            string? suffix = NativeLibrary.TryGetExport(library, "ubidi_open", out _) ? "" : null;
-            if (suffix is null && version is { } pinned && NativeLibrary.TryGetExport(library, $"ubidi_open_{pinned}", out _))
-                suffix = $"_{pinned}";
-            if (suffix is null && version is null)
+            int to = ParagraphEnd(from, limit);
+            var line = levels.AsSpan(0, to - from);
+            AssignLineLevels(_units.AsSpan(from, line.Length), line);
+            int firstRun = runs.Count, max = 0, lowestOdd = byte.MaxValue;
+            for (int runStart = 0; runStart < line.Length;)
             {
-                for (int candidate = 99; candidate >= 60; candidate--)
+                byte level = line[runStart];
+                int runEnd = runStart + 1;
+                while (runEnd < line.Length && line[runEnd] == level) runEnd++;
+                int source = Math.Max(_units[from + runStart].Offset, start);
+                int extentEnd = Math.Min(CodeUnitOffset(from + runEnd), end);
+                bool rtl = (level & 1) != 0;
+                runs.Add((level, new(source, extentEnd - source, rtl)));
+                max = Math.Max(max, level);
+                if (rtl) lowestOdd = Math.Min(lowestOdd, level);
+                runStart = runEnd;
+            }
+            ReorderRuns(runs, firstRun, max, lowestOdd);
+            from = to;
+        }
+        return runs.Select(run => run.Run).ToArray();
+    }
+
+    private int ParagraphEnd(int first, int limit)
+    {
+        int end = first;
+        while (end < limit)
+            if (_units[end++].OriginalType == BidiClass.B) break;
+        return end;
+    }
+
+    private int CodeUnitOffset(int index) => index < _units.Length ? _units[index].Offset : _length;
+
+    private int FindUnitContaining(int offset)
+    {
+        int low = 0, high = _units.Length;
+        while (low + 1 < high)
+        {
+            int mid = low + (high - low) / 2;
+            if (_units[mid].Offset <= offset) low = mid;
+            else high = mid;
+        }
+        return low;
+    }
+
+    // L1 applies at each wrap. Breaks use the original classes and the paragraph's base level.
+    private static void AssignLineLevels(ReadOnlySpan<BidiUnit> units, Span<byte> levels)
+    {
+        byte paragraphLevel = units[0].ParagraphLevel;
+        int whitespace = -1;
+        for (int index = 0; index < units.Length; index++)
+        {
+            levels[index] = units[index].Resolved;
+            BidiClass type = units[index].OriginalType;
+            if (type is BidiClass.B or BidiClass.S)
+            {
+                int from = whitespace >= 0 ? whitespace : index;
+                levels[from..(index + 1)].Fill(paragraphLevel);
+                whitespace = -1;
+            }
+            else if (type is BidiClass.WS or BidiClass.PDI || IsIsolate(type) || RemovedByX9(type))
+            {
+                if (whitespace < 0) whitespace = index;
+            }
+            else whitespace = -1;
+        }
+        if (whitespace >= 0) levels[whitespace..].Fill(paragraphLevel);
+    }
+
+    // L2 reverses sequences of equal or higher level. A run retains its UTF-16 extent.
+    private static void ReorderRuns(List<(byte Level, VisualRun Run)> runs, int first, int maximumLevel, int lowestOdd)
+    {
+        for (int level = maximumLevel; level >= lowestOdd; level--)
+        {
+            for (int index = first; index < runs.Count;)
+            {
+                if (runs[index].Level < level)
                 {
-                    if (!NativeLibrary.TryGetExport(library, $"ubidi_open_{candidate}", out _)) continue;
-                    suffix = $"_{candidate}";
-                    break;
+                    index++;
+                    continue;
                 }
+                int start = index++;
+                while (index < runs.Count && runs[index].Level >= level) index++;
+                runs.Reverse(start, index - start);
             }
-            if (suffix is not null)
-            {
-                try { return new Api(library, suffix); }
-                catch (EntryPointNotFoundException) { }
-            }
-            NativeLibrary.Free(library);
-            return null;
         }
     }
 
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate nint OpenBidi();
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void CloseBidi(nint text);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void SetParagraphText(nint paragraph, nint utf16, int length, byte direction, nint levels, ref int error);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate nint ResolvedLevels(nint paragraph, ref int error);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate void SetVisualLine(nint paragraph, int left, int right, nint line, ref int error);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int CountVisualRuns(nint line, ref int error);
-    [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
-    private delegate int GetVisualRun(nint line, int index, out int start, out int length);
+    private static bool IsIsolate(BidiClass type) =>
+        type is BidiClass.LRI or BidiClass.RLI or BidiClass.FSI;
+
+    private static bool RemovedByX9(BidiClass type) =>
+        type is BidiClass.LRE or BidiClass.RLE or BidiClass.LRO or BidiClass.RLO or BidiClass.PDF or BidiClass.BN;
+
+    private static BidiClass Direction(int level) => (level & 1) != 0 ? BidiClass.R : BidiClass.L;
 }

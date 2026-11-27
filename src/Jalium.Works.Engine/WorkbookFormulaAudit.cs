@@ -17,7 +17,10 @@ public sealed record WorksheetFormulaAudit(WorksheetFormulaCell Target, string? 
     bool FormulaHidden, ImmutableArray<WorksheetFormulaDependency> Precedents,
     ImmutableArray<WorksheetFormulaDependency> Dependents, ImmutableArray<WorksheetFormulaStep> Steps,
     ImmutableArray<WorksheetFormulaError> ErrorSources, ImmutableArray<WorksheetFormulaCell> Cycle,
-    bool ReferenceSearchLimited, bool EvaluationStepsLimited);
+    bool ReferenceSearchLimited, bool EvaluationStepsLimited)
+{
+    public ImmutableArray<WorkbookExternalLinkEvidence> ExternalSources { get; init; } = [];
+}
 
 public sealed partial class WorkbookCalculation
 {
@@ -38,7 +41,8 @@ public sealed partial class WorkbookCalculation
         bool hidden = cell?.IsFormula == true && !WorksheetProtectionPolicy.CanShowFormula(sheet, target.Address);
         var recorder = new FormulaAuditRecorder(cancellationToken, collectSteps: !hidden);
         var reader = CreateAuditReader(recorder);
-        var value = reader.Value(target.SheetId, target.Address);
+        var inspection = reader.Inspect(target.SheetId, target.Address);
+        var value = inspection.Value;
         FormulaAuditIndex index;
         lock (_formulaAuditGate)
         {
@@ -52,7 +56,8 @@ public sealed partial class WorkbookCalculation
         return new(target, cell?.IsFormula == true && !hidden ? cell.Input : null, value, hidden,
             precedents, dependents, hidden ? [] : [.. recorder.Steps],
             hidden ? [] : recorder.Sources(target, value),
-            hidden ? [] : recorder.Cycle, index.IsLimited || search.IsLimited, recorder.StepsLimited);
+            hidden ? [] : recorder.Cycle, index.IsLimited || search.IsLimited, recorder.StepsLimited)
+            { ExternalSources = inspection.ExternalSources };
     }
 
     private WorkbookCalculation(WorkbookDocument workbook, TimeProvider clock, DateTime sampledTime) : this(workbook)

@@ -1,9 +1,8 @@
 using System.Globalization;
-using System.Runtime.InteropServices;
+using System.Numerics;
+using System.Runtime.Versioning;
 using System.Text;
 using Jalium.Works.Engine;
-using SkiaSharp;
-using Hb = HarfBuzzSharp;
 
 namespace Jalium.Works.Output;
 
@@ -11,22 +10,17 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private static readonly Lazy<bool> CanShape = new(() =>
-        {
-            if (!UnicodeBidi.IsAvailable) return false;
-            try { using var buffer = new Hb.Buffer(); return true; }
-            catch (Exception error) when (error is DllNotFoundException or EntryPointNotFoundException or BadImageFormatException or TypeInitializationException)
-            {
-                return false;
-            }
-        });
+        private Dictionary<ManagedOpenTypeFace, WindowsFontIdentity.TextShaper.Face?>? _windowsManagedShapingFaces;
+        private WindowsFontIdentity.TextShaper? _windowsTextShaper;
+        private bool _checkedWindowsTextShaper;
 
-        private readonly Dictionary<SKTypeface, ShapingFont?> _shapingFonts = [];
+        private static bool UsesComplexLayout(IReadOnlyList<TextPiece> pieces) =>
+            pieces.Any(piece => NeedsComplexTextLayout(piece.Text));
 
-        private static bool UsesComplexLayout(IReadOnlyList<TextPiece> pieces) => pieces.Any(piece =>
-            piece.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x0590 and <= 0x109F or >= 0x1780 and <= 0x18AF or
+        private static bool NeedsComplexTextLayout(string text) =>
+            text.EnumerateRunes().Any(rune => rune.Value is >= 0x0590 and <= 0x109F or >= 0x1780 and <= 0x18AF or
                 >= 0x200E and <= 0x200F or >= 0x202A and <= 0x202E or >= 0x2066 and <= 0x2069 or
-                >= 0xFB1D and <= 0xFDFF or >= 0xFE70 and <= 0xFEFC or 0x061C)) && CanShape.Value;
+                >= 0xFB1D and <= 0xFDFF or >= 0xFE70 and <= 0xFEFC or 0x061C);
 
         private IEnumerable<TextLine> ComplexLines(IReadOnlyList<TextPiece> pieces, float width, float defaultPoints,
             float pictureHeight, Func<float>? lineWidth, bool measureFloating, bool chineseLayout = false,
@@ -34,7 +28,7 @@ public static partial class DocumentOutput
         {
             foreach (var paragraph in ComplexParagraphs(pieces))
             {
-                using var bidi = UnicodeBidi.Open(paragraph.Text);
+                var bidi = UnicodeBidi.Open(paragraph.Text);
                 var clusters = ShapeClusters(paragraph, bidi?.Levels);
                 if (clusters.Count == 0)
                 {
@@ -110,7 +104,7 @@ public static partial class DocumentOutput
                 }
                 if (piece.Picture is { } picture)
                 {
-                    inputs.Add(new(text.Length, 1, new GlyphPiece("", 0, null, SKColors.Transparent, false, picture,
+                    inputs.Add(new(text.Length, 1, new GlyphPiece("", 0, null, FixedPageColor.Transparent, false, picture,
                         SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart), 0));
                     text.Append('\uFFFC');
                     continue;
@@ -127,7 +121,7 @@ public static partial class DocumentOutput
                         continue;
                     }
                     if (element == "\t") element = "    ";
-                    var font = Font(piece, element);
+                    var font = Font(piece, element, shaping: true);
                     inputs.Add(new(text.Length, element.Length, new GlyphPiece(element, 0, font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid), ScriptGroup(element)));
                     text.Append(element);
@@ -144,7 +138,7 @@ public static partial class DocumentOutput
             {
                 if ((start & 4095) == 0) token.ThrowIfCancellationRequested();
                 var source = parts[start];
-                if (source.Span.NoteId.HasValue || source.Span.Font is not { } font || ShapeFont(font.Typeface) is not { } shaper)
+                if (source.Span.NoteId.HasValue || source.Span.Font is not { } font)
                 {
                     result.Add(new(source.Start, source.Length, source.Span with { Width = fontWidth(source.Span) }, null));
                     start++;
@@ -163,12 +157,18 @@ public static partial class DocumentOutput
                     finish++;
                 }
                 int endOffset = parts[finish - 1].Start + parts[finish - 1].Length;
-                using var buffer = new Hb.Buffer();
-                buffer.AddUtf16(paragraph.Text, source.Start, endOffset - source.Start);
-                buffer.Direction = (level & 1) != 0 ? Hb.Direction.RightToLeft : Hb.Direction.LeftToRight;
-                buffer.GuessSegmentProperties();
-                shaper.Font.Shape(buffer);
-                AppendGlyphClusters(paragraph.Text, parts, start, finish, endOffset, buffer, font.Size / shaper.UnitsPerEm, result);
+                bool rightToLeft = (level & 1) != 0;
+                if (!TryShapeRun(paragraph.Text, parts, start, finish, endOffset, script, rightToLeft, font, result))
+                {
+                    if (font.Managed?.PermitsSubstitution != true) throw new ManagedWordFontUnavailableException();
+                    if (script != 0 && script != 1 && script != 0x4E00)
+                        throw new NotSupportedException("所选字体或文字超出当前复杂文字整形支持范围。");
+                    for (int index = start; index < finish; index++)
+                    {
+                        var item = parts[index];
+                        result.Add(new(item.Start, item.Length, item.Span with { Width = fontWidth(item.Span) }, null));
+                    }
+                }
                 start = finish;
             }
             return result;
@@ -176,35 +176,191 @@ public static partial class DocumentOutput
             static float fontWidth(GlyphPiece span) => span.Font?.MeasureText(span.Text) ?? 0;
         }
 
-        private static void AppendGlyphClusters(string text, List<ComplexInput> parts, int firstPart, int endPart, int end, Hb.Buffer buffer, float scale,
-            List<ComplexCluster> result)
+        private bool TryShapeRun(string text, List<ComplexInput> parts, int first, int endPart, int end, int script,
+            bool rightToLeft, PageTextFont font, List<ComplexCluster> result)
         {
+            if (OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063) && font.Managed is { PermitsSubstitution: true } portable &&
+                PrefersWindowsShaping(script, rightToLeft, portable.Face))
+                return TryShapeWindows(text, parts, first, endPart, end, rightToLeft, font, result) ||
+                    TryShapeManaged(text, parts, first, endPart, end, script, rightToLeft, font, result);
+
+            return TryShapeManaged(text, parts, first, endPart, end, script, rightToLeft, font, result) ||
+                OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063) &&
+                TryShapeWindows(text, parts, first, endPart, end, rightToLeft, font, result);
+        }
+
+        private bool TryShapeManaged(string text, List<ComplexInput> parts, int firstPart, int endPart, int end,
+            int script, bool rightToLeft, PageTextFont font, List<ComplexCluster> result)
+        {
+            var shapingScript = script switch
+            {
+                0 => OpenTypeShapingScript.Common,
+                1 => OpenTypeShapingScript.Latin,
+                0x0590 => OpenTypeShapingScript.Hebrew,
+                0x0600 => OpenTypeShapingScript.Arabic,
+                0x0900 => OpenTypeShapingScript.Devanagari,
+                0x0980 => OpenTypeShapingScript.Bengali,
+                0x0A00 => OpenTypeShapingScript.Gurmukhi,
+                0x0A80 => OpenTypeShapingScript.Gujarati,
+                0x0B80 => OpenTypeShapingScript.Tamil,
+                0x0E00 => OpenTypeShapingScript.Thai,
+                0x0E80 => OpenTypeShapingScript.Lao,
+                _ => (OpenTypeShapingScript?)null
+            };
+            if (shapingScript is null) return false;
+            var face = font.Managed?.Face;
+            int start = parts[firstPart].Start;
+            if (face is null || !ManagedOpenTypeShaper.TryShape(face, text, start, end - start, shapingScript.Value, rightToLeft,
+                out var glyphs, token)) return false;
+            AppendGlyphClusters(text, parts, firstPart, endPart, end, glyphs, rightToLeft, font.Size / face.UnitsPerEm, result);
+            return true;
+        }
+
+        [SupportedOSPlatform("windows")]
+        private bool TryShapeWindows(string text, List<ComplexInput> parts, int firstPart, int endPart, int end,
+            bool rightToLeft, PageTextFont font, List<ComplexCluster> result)
+        {
+            // An isolated system run cannot resolve joining across a style boundary.
+            if (firstPart > 0 && NeedsNeighborContext(parts[firstPart - 1], parts[firstPart]) ||
+                endPart < parts.Count && NeedsNeighborContext(parts[endPart - 1], parts[endPart])) return false;
+            if (!_checkedWindowsTextShaper)
+            {
+                _checkedWindowsTextShaper = true;
+                WindowsFontIdentity.TextShaper.TryCreate(out _windowsTextShaper);
+            }
+            if (_windowsTextShaper is not { } shaper || font.Managed is not { } managed) return false;
+            var windowsFace = OpenWindowsShapingFace(shaper, managed.Face);
+            if (windowsFace is null) return false;
+
+            int start = parts[firstPart].Start, scriptAt = start;
+            for (int index = firstPart; index < endPart; index++)
+                if (parts[index].Script != 0)
+                {
+                    scriptAt = parts[index].Start;
+                    break;
+                }
+            if (!shaper.TryShape(windowsFace, text.AsSpan(start, end - start), scriptAt - start,
+                rightToLeft, font.Size, (culture ?? CultureInfo.CurrentCulture).Name, out var run) || !HasValidWindowsClusters(run)) return false;
+            for (int index = firstPart; index < endPart; index++)
+            {
+                // The visual line breaker may only split between the original text elements.
+                if (parts[index].Span.Text == "    ") continue; // A tab is expanded to separate spaces before shaping.
+                int offset = parts[index].Start - start;
+                for (int unit = 1; unit < parts[index].Length; unit++)
+                    if (run.Map[offset + unit] != run.Map[offset]) return false;
+            }
+
+            int resultStart = result.Count;
+            float cursor = rightToLeft ? run.Advances.Sum() : 0;
             var source = parts[firstPart];
-            var infos = buffer.GlyphInfos;
-            var positions = buffer.GlyphPositions;
-            if (infos.Length == 0) return;
-            bool reverse = buffer.Direction == Hb.Direction.RightToLeft;
+            for (int offset = 0; offset < run.Map.Length;)
+            {
+                int first = offset++;
+                while (offset < run.Map.Length && run.Map[offset] == run.Map[first]) offset++;
+                int glyphStart = run.Map[first], glyphEnd = offset < run.Map.Length ? run.Map[offset] : run.Glyphs.Length;
+                float width = 0;
+                for (int index = glyphStart; index < glyphEnd; index++) width += run.Advances[index];
+                float left = rightToLeft ? cursor - width : cursor;
+                var glyphs = new PositionedGlyph[glyphEnd - glyphStart];
+                for (int index = 0; index < glyphs.Length; index++)
+                {
+                    int glyph = rightToLeft ? glyphEnd - 1 - index : glyphStart + index;
+                    var origin = run.Origins[glyph];
+                    glyphs[index] = new(run.Glyphs[glyph], new(origin.X - left, origin.Y), run.Advances[glyph]);
+                }
+                cursor += rightToLeft ? -width : width;
+                result.Add(new(start + first, 0, source.Span with { Width = width }, glyphs));
+            }
+            CompleteGlyphClusters(text, parts, firstPart, endPart, end, result, resultStart);
+            return true;
+        }
+
+        [SupportedOSPlatform("windows")]
+        private WindowsFontIdentity.TextShaper.Face? OpenWindowsShapingFace(WindowsFontIdentity.TextShaper shaper, ManagedOpenTypeFace face)
+        {
+            var faces = _windowsManagedShapingFaces ??= [];
+            if (faces.TryGetValue(face, out var cached)) return cached;
+            shaper.TryOpenFont(face.SourceData.Span, face.CollectionIndex, out var opened);
+            faces.Add(face, opened);
+            return opened;
+        }
+
+        private static bool PrefersWindowsShaping(int script, bool rightToLeft, ManagedOpenTypeFace face)
+        {
+            if (script is 0 or 1 or 0x0590 or 0x0600 or 0x0900 or 0x0980 or 0x0C80 or 0x0D00)
+                return true;
+            if (rightToLeft || face.Weight != 400 || face.Width != 5 || face.Italic) return false;
+
+            // These faces have matching glyph placements and original text clusters for these scripts.
+            return script switch
+            {
+                0x0A00 or 0x0A80 or 0x0B00 or 0x0B80 or 0x0C00 or 0x0D80 => face.FamilyName == "Nirmala UI",
+                0x0E00 => face.FamilyName is "Leelawadee UI" or "Tahoma",
+                0x0E80 or 0x1780 => face.FamilyName == "Leelawadee UI",
+                0x1000 => face.FamilyName == "Myanmar Text",
+                _ => false
+            };
+        }
+
+        private static bool NeedsNeighborContext(ComplexInput left, ComplexInput right)
+        {
+            if (left.Script != 0 && right.Script != 0 && left.Script != right.Script ||
+                left.Span.Text.Length == 0 || right.Span.Text.Length == 0) return false;
+            return MayConnect(left.Span.Text.EnumerateRunes().Last()) && MayConnect(right.Span.Text.EnumerateRunes().First());
+
+            static bool MayConnect(Rune rune) => Rune.IsLetter(rune) || rune.Value is 0x200C or 0x200D ||
+                Rune.GetUnicodeCategory(rune) is UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark;
+        }
+
+        private static bool HasValidWindowsClusters(WindowsGlyphRun run)
+        {
+            if (run.Map.Length == 0 || run.Map[0] != 0) return false;
+            int current = 0;
+            foreach (ushort start in run.Map)
+            {
+                if (start < current || start >= run.Glyphs.Length) return false;
+                current = start;
+            }
+            for (int index = 0; index < run.Glyphs.Length; index++)
+                if (run.Glyphs[index] == 0 || !float.IsFinite(run.Advances[index]) || run.Advances[index] < 0 ||
+                    !float.IsFinite(run.Origins[index].X) || !float.IsFinite(run.Origins[index].Y)) return false;
+            return true;
+        }
+
+        private static void AppendGlyphClusters(string text, List<ComplexInput> parts, int firstPart, int endPart, int end,
+            ReadOnlySpan<OpenTypeShapedGlyph> positioned, bool reverse, float scale, List<ComplexCluster> result)
+        {
+            if (positioned.IsEmpty) return;
+            var source = parts[firstPart];
             int begin = result.Count;
-            for (int index = 0; index < infos.Length;)
+            for (int index = 0; index < positioned.Length;)
             {
                 int first = index++;
-                while (index < infos.Length && infos[index].Cluster == infos[first].Cluster) index++;
+                while (index < positioned.Length && positioned[index].Cluster == positioned[first].Cluster) index++;
                 float advance = 0;
                 var glyphs = new PositionedGlyph[index - first];
                 for (int offset = first; offset < index; offset++)
                 {
-                    var position = positions[offset];
-                    glyphs[offset - first] = new((ushort)infos[offset].Codepoint, new(advance + position.XOffset * scale, -position.YOffset * scale));
-                    advance += position.XAdvance * scale;
+                    var position = positioned[offset];
+                    float glyphAdvance = position.Advance * scale;
+                    glyphs[offset - first] = new(position.Id, new(advance + position.XOffset * scale, -position.YOffset * scale),
+                        glyphAdvance);
+                    advance += glyphAdvance;
                 }
-                result.Add(new((int)infos[first].Cluster, 0, source.Span with { Width = Math.Max(0, advance) }, glyphs));
+                result.Add(new(positioned[first].Cluster, 0, source.Span with { Width = Math.Max(0, advance) }, glyphs));
             }
             if (reverse) result.Reverse(begin, result.Count - begin);
+            CompleteGlyphClusters(text, parts, firstPart, endPart, end, result, begin);
+        }
+
+        private static void CompleteGlyphClusters(string text, List<ComplexInput> parts, int firstPart, int endPart, int end,
+            List<ComplexCluster> result, int begin)
+        {
             int logicalPart = firstPart;
             for (int index = begin; index < result.Count; index++)
             {
                 var item = result[index];
-                int start = index == begin ? source.Start : item.Start;
+                int start = index == begin ? parts[firstPart].Start : item.Start;
                 int next = index + 1 < result.Count ? result[index + 1].Start : end;
                 while (logicalPart + 1 < endPart && parts[logicalPart + 1].Start < next) logicalPart++;
                 result[index] = item with { Start = start, Length = next - start,
@@ -212,42 +368,9 @@ public static partial class DocumentOutput
             }
         }
 
-        private ShapingFont? ShapeFont(SKTypeface typeface)
-        {
-            if (_shapingFonts.TryGetValue(typeface, out var cached)) return cached;
-            using var stream = typeface.OpenStream(out int index);
-            ShapingFont? result = null;
-            if (stream is { HasLength: true, Length: > 0 and <= FingerprintByteLimit })
-            {
-                byte[] bytes = new byte[stream.Length];
-                if (stream.Read(bytes, bytes.Length) == bytes.Length)
-                {
-                    using var blob = CopyFontBlob(bytes);
-                    using var face = new Hb.Face(blob, (uint)index);
-                    if (face.UnitsPerEm > 0)
-                    {
-                        var font = new Hb.Font(face);
-                        font.SetFunctionsOpenType();
-                        font.SetScale((int)face.UnitsPerEm, (int)face.UnitsPerEm);
-                        result = new(font, face.UnitsPerEm);
-                    }
-                }
-            }
-            _shapingFonts.Add(typeface, result);
-            return result;
-        }
-
-        private static Hb.Blob CopyFontBlob(byte[] bytes)
-        {
-            // HarfBuzz retains the bytes after shaping is initialized. Give its blob an owned copy.
-            var pin = GCHandle.Alloc(bytes, GCHandleType.Pinned);
-            try { return new Hb.Blob(pin.AddrOfPinnedObject(), bytes.Length, Hb.MemoryMode.Duplicate); }
-            finally { pin.Free(); }
-        }
-
         private void DisposeShapingFonts()
         {
-            foreach (var font in _shapingFonts.Values) font?.Font.Dispose();
+            if (OperatingSystem.IsWindows()) _windowsTextShaper?.Dispose();
         }
 
         private static bool CanBreakAfter(ComplexCluster cluster, ComplexCluster next) =>
@@ -270,7 +393,7 @@ public static partial class DocumentOutput
                 previousPair = pair;
                 bool chinese = IsChineseLayoutCharacter(rune);
                 bool compressible = Contains(CompressiblePunctuation, rune);
-                SKRect ink = default;
+                PageTextInk ink = default;
                 if (compressible) span.Font!.MeasureText(span.Text, out ink);
                 var glyph = new WordGlyph(span, span.Picture is null && span.Equation is null ? ClassifyWordCharacter(rune, chinese, continuation) : WordCharacter.Picture,
                     chinese, compressible, ink);
@@ -291,7 +414,7 @@ public static partial class DocumentOutput
                 else paragraph.Append(cluster.Span.Text);
                 clusters.Add(cluster with { Start = offset, Length = paragraph.Length - offset });
             }
-            using var bidi = UnicodeBidi.Open(paragraph.ToString());
+            var bidi = UnicodeBidi.Open(paragraph.ToString());
             return BuildComplexLine(clusters, null, bidi, 0, clusters.Count, points, lines[^1].EndsParagraph, keepExistingSpacing: true)
                 with { SourceEnd = lines[^1].SourceEnd };
         }
@@ -361,72 +484,46 @@ public static partial class DocumentOutput
             }
         }
 
-        private void DrawComplexLine(SKCanvas canvas, ComplexLine line, float left, float baseline, float expansion)
+        private void DrawComplexLine(FixedPageCanvas canvas, ComplexLine line, float left, float baseline, float expansion)
         {
             var offsets = line.Offsets(expansion);
-            for (int start = 0; start < line.Clusters.Length;)
+            for (int index = 0; index < line.Clusters.Length; index++)
             {
-                var cluster = line.Clusters[start];
+                var cluster = line.Clusters[index];
                 var span = cluster.Span;
+                float x = left + offsets[index];
                 if (span.Picture is { } picture)
                 {
-                    DrawTextPicture(canvas, left + offsets[start], baseline - (float)picture.Frame.Height, picture);
-                    start++;
+                    DrawTextPicture(canvas, x, baseline - (float)picture.Frame.Height, picture);
                     continue;
                 }
                 if (span.Equation is { } equation)
                 {
-                    DrawEquation(canvas, equation, left + offsets[start], baseline);
-                    start++;
+                    DrawEquation(canvas, equation, x, baseline);
                     continue;
                 }
-                SetPaint(span.Color);
-                if (cluster.Glyphs is null)
+                if (cluster.Glyphs is { Length: > 0 } shaped && span.Font?.Managed is { } font)
                 {
-                    if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, left + offsets[start], baseline);
-                    else canvas.DrawText(span.Text, left + offsets[start], baseline, SKTextAlign.Left, span.Font!, _paint);
-                    Underline(start++);
-                    continue;
+                    var glyphs = NativeTextPdfSink.PlaceShaped(shaped, span.Text, x, baseline);
+                    canvas.DrawGlyphs(font, glyphs, span.Color, glyphs.Length > 1 || glyphs[0].Y != baseline ? span.Text : null, baseline);
                 }
-                int end = start, glyphCount = 0, bytes = 0;
-                while (end < line.Clusters.Length && line.Clusters[end] is { Glyphs: { } glyphs } same &&
-                    same.Span.Font == span.Font && same.Span.Color == span.Color)
+                else if (cluster.Glyphs is null)
                 {
-                    bytes += Encoding.UTF8.GetByteCount(same.Span.Text);
-                    glyphCount += glyphs.Length;
-                    end++;
+                    if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, x, baseline);
+                    else canvas.DrawText(span.Text, span.Font!, x, baseline, span.Color);
                 }
-                using var builder = new SKTextBlobBuilder();
-                var raw = builder.AllocateRawPositionedTextRun(span.Font!, glyphCount, bytes);
-                int glyphOffset = 0, textOffset = 0;
-                // Preserve logical cluster order for PDF ActualText while positioning glyphs in visual order.
-                for (int index = start; index < end; index++)
-                {
-                    var item = line.Clusters[index];
-                    foreach (var glyph in item.Glyphs!)
-                    {
-                        raw.Glyphs[glyphOffset] = glyph.Id;
-                        raw.Positions[glyphOffset] = new(offsets[index] + glyph.Position.X, glyph.Position.Y);
-                        raw.Clusters[glyphOffset++] = (uint)textOffset;
-                    }
-                    textOffset += Encoding.UTF8.GetBytes(item.Span.Text, raw.Text[textOffset..]);
-                }
-                using var blob = builder.Build();
-                canvas.DrawText(blob, left, baseline, _paint);
-                for (int index = start; index < end; index++) Underline(index);
-                start = end;
-            }
-
-            void Underline(int index)
-            {
-                if (line.Clusters[index].Span is not { Underline: true } span) return;
-                float x = left + offsets[index];
-                canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, _paint);
+                if (span.Underline)
+                    canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, new(span.Color));
             }
         }
 
         private static int ScriptGroup(string element)
         {
+            foreach (var item in element.EnumerateRunes())
+                if (item.Value is >= 0x0900 and <= 0x0AFF or >= 0x0B80 and <= 0x0BFF or >= 0x0E00 and <= 0x0EFF &&
+                    Rune.GetUnicodeCategory(item) is UnicodeCategory.OtherLetter or UnicodeCategory.DecimalDigitNumber or
+                        UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark)
+                    return item.Value & ~0x7F;
             Rune rune = element.EnumerateRunes().First();
             if (!Rune.IsLetter(rune)) return 0;
             return rune.Value switch
@@ -441,10 +538,9 @@ public static partial class DocumentOutput
             };
         }
 
-        private sealed record ShapingFont(Hb.Font Font, float UnitsPerEm);
         private sealed record ComplexParagraph(string Text, List<ComplexInput> Inputs, int HardBreakEnd);
         private readonly record struct ComplexInput(int Start, int Length, GlyphPiece Span, int Script);
-        private readonly record struct PositionedGlyph(ushort Id, SKPoint Position);
+        private readonly record struct PositionedGlyph(ushort Id, Vector2 Position, float Advance);
         private sealed record ComplexCluster(int Start, int Length, GlyphPiece Span, PositionedGlyph[]? Glyphs);
 
         private sealed record ComplexLine(ComplexCluster[] Clusters, int[] VisualOrder)

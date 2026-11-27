@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.Compression;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -20,7 +19,7 @@ public sealed record PngPageReceipt(long Revision, int PageNumber, double Dpi, i
     public string ColorSpace => "sRGB";
 }
 
-internal static class PngPageWriter
+internal static partial class PngPageWriter
 {
     private const int MaximumEdge = 32_768;
     private const long MaximumPixels = 160_000_000;
@@ -34,6 +33,14 @@ internal static class PngPageWriter
     private static readonly byte[] DataTag = "IDAT"u8.ToArray();
     private static readonly byte[] EndTag = "IEND"u8.ToArray();
     private static readonly uint[] CrcTable = CreateCrcTable();
+
+    internal static void ValidateOptions(PngPageOptions options)
+    {
+        if (options.PageNumber is < 1 or > 1_000)
+            throw new ArgumentOutOfRangeException(nameof(options), "页码必须在 1 到 1,000 之间。");
+        if (!double.IsFinite(options.Dpi) || options.Dpi is < 36 or > 600 || !Enum.IsDefined(options.Background))
+            throw new ArgumentException("PNG 分辨率必须在 36 到 600 DPI 之间，并选择受支持的背景。", nameof(options));
+    }
 
     internal static PngPageReceipt Prepare(long revision, PngPageOptions options, double pageWidth, double pageHeight)
     {
@@ -49,10 +56,40 @@ internal static class PngPageWriter
         return new PngPageReceipt(revision, options.PageNumber, options.Dpi, (int)width, (int)height, region, options.Background);
     }
 
-    private static double DevicePixels(double points, double dpi) => points * dpi / 72;
+    private static double DevicePixels(double points, double dpi)
+    {
+        double pixels = points * dpi / 72;
+        double nearest = Math.Round(pixels);
+        // A pixel-aligned region written in points can round a few ulps away from its exact pixel.
+        double tolerance = 4 * (Math.BitIncrement(pixels) - pixels);
+        return Math.Abs(pixels - nearest) <= tolerance ? nearest : pixels;
+    }
 
-    internal static async Task WriteAsync(Stream output, SKPicture picture, PngPageReceipt receipt, SKColor background,
-        SemaphoreSlim renderGate, CancellationToken token)
+    internal static byte[] EncodeRgba(int width, int height, ReadOnlySpan<byte> pixels)
+    {
+        int rowBytes = checked(width * 4);
+        if (width < 1 || height < 1 || pixels.Length != checked(rowBytes * height))
+            throw new ArgumentException("PNG 像素数据与图像尺寸不一致。", nameof(pixels));
+        using var output = new MemoryStream();
+        output.Write(Signature);
+        WriteChunkAsync(output, HeaderTag, Header(width, height), default).GetAwaiter().GetResult();
+        WriteChunkAsync(output, ColorTag, new byte[] { 0 }, default).GetAwaiter().GetResult();
+        using var chunks = new ImageDataStream(output, default);
+        using (var compressed = new ZLibStream(chunks, CompressionLevel.Fastest, leaveOpen: true))
+        {
+            byte[] row = new byte[rowBytes + 1];
+            for (int y = 0; y < height; y++)
+            {
+                pixels.Slice(y * rowBytes, rowBytes).CopyTo(row.AsSpan(1));
+                compressed.Write(row);
+            }
+        }
+        WriteChunkAsync(output, EndTag, ReadOnlyMemory<byte>.Empty, default).GetAwaiter().GetResult();
+        return output.ToArray();
+    }
+
+    private static async Task WriteTilesAsync(Stream output, PngPageReceipt receipt,
+        Action<PngTile, byte[]> draw, CancellationToken token)
     {
         int width = receipt.PixelWidth, height = receipt.PixelHeight;
         int rowBytes = checked(width * 4);
@@ -61,20 +98,9 @@ internal static class PngPageWriter
         int originX = (int)Math.Floor(left), originY = (int)Math.Floor(top);
         int endX = originX + width, endY = originY + height;
         float phaseX = (float)(left - originX), phaseY = (float)(top - originY);
-        using var sRgb = SKColorSpace.CreateSrgb();
-        using var bitmap = new SKBitmap(new SKImageInfo(TileWidth + Guard * 2, TileHeight + Guard * 2,
-            SKColorType.Rgba8888, SKAlphaType.Premul, sRgb));
-        if (bitmap.IsNull)
-            throw new InvalidOperationException("无法分配 PNG 渲染分块。");
-        using var canvas = new SKCanvas(bitmap);
         byte[] row = new byte[rowBytes + 1];
         byte[] band = new byte[rowBytes * Math.Min(height, TileHeight)];
 
-        var header = new byte[13];
-        BinaryPrimitives.WriteInt32BigEndian(header, width);
-        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
-        header[8] = 8;
-        header[9] = 6;
         var density = new byte[9];
         int pixelsPerMeter = (int)Math.Round(receipt.Dpi / 0.0254);
         BinaryPrimitives.WriteInt32BigEndian(density, pixelsPerMeter);
@@ -82,7 +108,7 @@ internal static class PngPageWriter
         density[8] = 1;
 
         await output.WriteAsync(Signature, token).ConfigureAwait(false);
-        await WriteChunkAsync(output, HeaderTag, header, token).ConfigureAwait(false);
+        await WriteChunkAsync(output, HeaderTag, Header(width, height), token).ConfigureAwait(false);
         await WriteChunkAsync(output, ColorTag, new byte[] { 0 }, token).ConfigureAwait(false);
         await WriteChunkAsync(output, DensityTag, density, token).ConfigureAwait(false);
         using var chunks = new ImageDataStream(output, token);
@@ -93,32 +119,17 @@ internal static class PngPageWriter
             {
                 int firstY = Math.Max(originY, tileY), lastY = Math.Min(endY, tileY + TileHeight);
                 int rows = lastY - firstY;
-                await renderGate.WaitAsync(token).ConfigureAwait(false);
-                try
+                for (int tileX = originX / TileWidth * TileWidth; tileX < endX; tileX += TileWidth)
                 {
-                    for (int tileX = originX / TileWidth * TileWidth; tileX < endX; tileX += TileWidth)
-                    {
-                        token.ThrowIfCancellationRequested();
-                        canvas.Clear(background);
-                        canvas.Save();
-                        canvas.Translate(Guard - tileX - phaseX, Guard - tileY - phaseY);
-                        canvas.Scale((float)scale);
-                        canvas.DrawPicture(picture);
-                        canvas.Restore();
-                        canvas.Flush();
-                        int firstX = Math.Max(originX, tileX), lastX = Math.Min(endX, tileX + TileWidth);
-                        int copyBytes = (lastX - firstX) * 4, bandOffset = (firstX - originX) * 4;
-                        int sourceX = firstX - tileX + Guard, sourceY = firstY - tileY + Guard;
-                        for (int y = 0; y < rows; y++)
-                            bitmap.GetPixelSpan(sourceX, sourceY + y)[..copyBytes].CopyTo(band.AsSpan(y * rowBytes + bandOffset, copyBytes));
-                    }
+                    token.ThrowIfCancellationRequested();
+                    int firstX = Math.Max(originX, tileX), lastX = Math.Min(endX, tileX + TileWidth);
+                    draw(new(tileX - Guard, tileY - Guard, (float)scale, phaseX, phaseY,
+                        firstX - tileX + Guard, firstY - tileY + Guard, (lastX - firstX) * 4, rows,
+                        (firstX - originX) * 4, rowBytes), band);
                 }
-                finally { renderGate.Release(); }
                 for (int y = 0; y < rows; y++)
                 {
                     band.AsSpan(y * rowBytes, rowBytes).CopyTo(row.AsSpan(1));
-                    if (background.Alpha != 255)
-                        Unpremultiply(row.AsSpan(1));
                     await compressed.WriteAsync(row, token).ConfigureAwait(false);
                 }
             }
@@ -126,16 +137,17 @@ internal static class PngPageWriter
         await WriteChunkAsync(output, EndTag, ReadOnlyMemory<byte>.Empty, token).ConfigureAwait(false);
     }
 
-    private static void Unpremultiply(Span<byte> pixels)
+    private readonly record struct PngTile(int OriginX, int OriginY, float Scale, float PhaseX, float PhaseY,
+        int SourceX, int SourceY, int RowBytes, int Rows, int BandOffset, int BandStride);
+
+    private static byte[] Header(int width, int height)
     {
-        for (int offset = 0; offset < pixels.Length; offset += 4)
-        {
-            int alpha = pixels[offset + 3];
-            if (alpha is 0 or 255)
-                continue;
-            for (int channel = 0; channel < 3; channel++)
-                pixels[offset + channel] = (byte)Math.Min(255, (pixels[offset + channel] * 255 + alpha / 2) / alpha);
-        }
+        var header = new byte[13];
+        BinaryPrimitives.WriteInt32BigEndian(header, width);
+        BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8;
+        header[9] = 6;
+        return header;
     }
 
     private static async ValueTask WriteChunkAsync(Stream output, ReadOnlyMemory<byte> tag, ReadOnlyMemory<byte> data,

@@ -77,7 +77,10 @@ public sealed class WordFigureTests
     public async Task PaintAndHitTestShareRotatedNestedGeometryAndPageClipping()
     {
         var paragraph = TextParagraph.Create("Group test");
-        var group = CreateGroup(paragraph.Id);
+        using var face = SKTypeface.FromFamilyName("Segoe UI");
+        using var font = new SKFont(face, 7);
+        double labelWidth = Math.Max(55, 16 + font.MeasureText("straight label"));
+        var group = CreateGroup(paragraph.Id, labelWidth);
         var edge = new TextFigure(paragraph.Id, Anchor(280, 166),
             new(Guid.NewGuid(), TextFigureKind.Rectangle, new(0, 0, 40, 30), Fill: "#E35038"));
         await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], TestPage) { Figures = [group, edge] });
@@ -98,6 +101,18 @@ public sealed class WordFigureTests
         Assert.Equal(SKColor.Parse("#E35038"), pixels.GetPixel(293, 174));
         var pdf = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "Figure layout");
         Assert.Contains("straight label", await DocumentOutput.ReadPdfTextAsync(ImmutableArray.Create(pdf.Bytes), 1));
+    }
+
+    [Fact]
+    public async Task VerticalFigureCaptionKeepsItsLogicalSpacesOnAnUnrotatedPage()
+    {
+        var paragraph = TextParagraph.Create("Figure A");
+        var caption = new TextFigure(paragraph.Id, Anchor(80, 95),
+            new(Guid.NewGuid(), TextFigureKind.WordArt, new(0, 0, 110, 28), "Vertical label",
+                Rotation: 90, Text: "Wide W 1972", TextSize: 12));
+        var document = new TextDocument(Guid.NewGuid(), [paragraph], TestPage) { Figures = [caption] };
+        var pdf = await DocumentOutput.RenderPdfAsync(new(0, document), "Vertical caption");
+        Assert.Contains("Wide W 1972", await DocumentOutput.ReadPdfTextAsync([.. pdf.Bytes], 1));
     }
 
     [Fact]
@@ -143,11 +158,11 @@ public sealed class WordFigureTests
     private static TextPictureAnchor Anchor(double x, double y) =>
         new(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Page, x, y, Wrap: TextPictureWrap.InFrontOfText);
 
-    private static TextFigure CreateGroup(Guid paragraph)
+    private static TextFigure CreateGroup(Guid paragraph, double labelWidth = 55)
     {
         var ellipse = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Ellipse, new(25, 24, 26, 21), "Leaf", Rotation: 14, Fill: "#39875C");
         var connector = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Connector, new(4, 2, 22, 0), "Line", FlipX: true, Stroke: "#661D1D", StrokeWidth: 1.5);
-        var wordArt = new TextFigureNode(Guid.NewGuid(), TextFigureKind.WordArt, new(5, 9, 55, 18), "Label", Text: "straight label", TextSize: 7);
+        var wordArt = new TextFigureNode(Guid.NewGuid(), TextFigureKind.WordArt, new(5, 9, labelWidth, 18), "Label", Text: "straight label", TextSize: 7);
         var nested = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Group, new(55, 24, 67, 35), "Subgroup", Rotation: -12)
         { ChildSpace = new(0, 0, 64, 35), Children = [connector, wordArt] };
         var root = new TextFigureNode(Guid.NewGuid(), TextFigureKind.Group, new(0, 0, 170, 93), "Geometry", Rotation: 18)

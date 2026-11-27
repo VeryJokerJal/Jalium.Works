@@ -188,6 +188,34 @@ public sealed class WorksheetDrawingTests
         Assert.Contains(colors, value => value == new SKColor(0xCE, 0x46, 0x80));
         Assert.Contains(colors, value => value == SKColors.Blue);
         Assert.DoesNotContain(colors, value => value == new SKColor(0x12, 0x4D, 0x29));
+
+        if (OperatingSystem.IsWindows())
+        {
+            var pdf = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "Drawings");
+            Assert.Equal(DocumentOutput.ManagedWorksheetPdfVersion, pdf.RendererVersion);
+            using var reopened = UglyToad.PdfPig.PdfDocument.Open(pdf.Bytes);
+            var page = reopened.GetPage(1);
+            Assert.Single(page.GetImages());
+            Assert.Contains(page.Letters, letter => letter.Value == "V" &&
+                Math.Abs(letter.StartBaseLine.X - letter.EndBaseLine.X) < .01 &&
+                Math.Abs(letter.StartBaseLine.Y - letter.EndBaseLine.Y) > 1);
+
+            var options = new PngPageOptions(Dpi: 288, Background: PngBackground.Transparent);
+            using var fullOutput = new MemoryStream();
+            using var croppedOutput = new MemoryStream();
+            await DocumentOutput.RenderPagePngAsync(session.GetSnapshot(), fullOutput, options);
+            var region = new LogicalBounds(27, 32, 373, 128);
+            var receipt = await DocumentOutput.RenderPagePngAsync(session.GetSnapshot(), croppedOutput, options with { Clip = region });
+            Assert.Equal((1492, 512), (receipt.PixelWidth, receipt.PixelHeight));
+            var full = RasterAssetDecoder.Decode(RasterAsset.Read(fullOutput.ToArray()));
+            var crop = RasterAssetDecoder.Decode(RasterAsset.Read(croppedOutput.ToArray()));
+            Assert.Equal(0, full.Pixels[3]);
+            Assert.Contains(Enumerable.Range(0, crop.Width * crop.Height), index =>
+                crop.Pixels[index * 4 + 2] == 255 && crop.Pixels[index * 4] == 0 && crop.Pixels[index * 4 + 3] == 255);
+            for (int row = 0; row < crop.Height; row++)
+                Assert.True(crop.Pixels.AsSpan(row * crop.Width * 4, crop.Width * 4).SequenceEqual(
+                    full.Pixels.AsSpan(((row + 128) * full.Width + 108) * 4, crop.Width * 4)));
+        }
     }
 
     private static RasterAsset Bitmap(SKColor color)

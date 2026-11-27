@@ -16,7 +16,7 @@ using Microsoft.Win32;
 
 namespace Jalium.Works.Desktop;
 
-internal enum WorkspacePage { Home, Files, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts }
+internal enum WorkspacePage { Home, Files, Templates, Settings, Editor, Notes, Mail, Calendar, Contacts, Tasks, RemoteFiles }
 
 internal sealed class WorkspaceModel : Bindable, IDisposable
 {
@@ -29,6 +29,8 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     private MailWorkspace? _mail;
     private CalendarWorkspace? _calendar;
     private ContactsWorkspace? _contacts;
+    private TasksWorkspace? _tasks;
+    private RemoteFilesWorkspace? _remoteFiles;
     private readonly HashSet<string> _opening = new(StringComparer.OrdinalIgnoreCase);
     private readonly DispatcherTimer _recoveryTimer = new() { Interval = TimeSpan.FromSeconds(12) };
     private readonly SemaphoreSlim _recoveryGate = new(1, 1);
@@ -64,6 +66,17 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         MailCommand = new(() => Navigate(WorkspacePage.Mail));
         CalendarCommand = new(() => Navigate(WorkspacePage.Calendar));
         ContactsCommand = new(() => Navigate(WorkspacePage.Contacts));
+        TasksCommand = new(() => Navigate(WorkspacePage.Tasks));
+        RemoteFilesCommand = new(() => Navigate(WorkspacePage.RemoteFiles));
+        OpenTaskCommand = new(parameter =>
+        {
+            if (parameter is Guid task) OpenTask(task);
+            else if (parameter is TaskOccurrenceKey occurrence) OpenTask(occurrence.TaskId);
+        });
+        OpenTaskMailCommand = new(parameter =>
+        {
+            if (parameter is string message) OpenTaskMail(message);
+        });
         OpenCalendarReminderCommand = new(parameter =>
         {
             if (parameter is CalendarOccurrenceKey key) OpenCalendarReminder(key);
@@ -117,6 +130,10 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     public WorksCommand MailCommand { get; }
     public WorksCommand CalendarCommand { get; }
     public WorksCommand ContactsCommand { get; }
+    public WorksCommand TasksCommand { get; }
+    public WorksCommand RemoteFilesCommand { get; }
+    public WorksCommand OpenTaskCommand { get; }
+    private WorksCommand OpenTaskMailCommand { get; }
     public WorksCommand OpenCalendarReminderCommand { get; }
     public string CalendarStoragePath => Path.Combine(_storage.Folder, "Mail");
     public WorksCommand FilterTextCommand { get; }
@@ -137,14 +154,28 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     public WorksCommand ToggleRecoveryCommand { get; }
     public WorksCommand StorageCommand { get; }
     private NotesWorkspace NotesPane => _notes ??= new NotesWorkspace { StoragePath = Path.Combine(_storage.Folder, "Notes", "notebooks.jnotes") };
-    private MailWorkspace MailPane => _mail ??= new MailWorkspace { StoragePath = Path.Combine(_storage.Folder, "Mail") };
+    private MailWorkspace MailPane => _mail ??= new MailWorkspace { StoragePath = CalendarStoragePath, OpenTaskCommand = OpenTaskCommand };
     private CalendarWorkspace CalendarPane => _calendar ??= new CalendarWorkspace { StoragePath = CalendarStoragePath };
     private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
+    private TasksWorkspace TasksPane => _tasks ??= new TasksWorkspace { StoragePath = CalendarStoragePath, OpenMailCommand = OpenTaskMailCommand };
+    private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Path.Combine(_storage.Folder, "ServiceCopies"), path => Run(() => OpenPathAsync(path)));
 
     private void OpenCalendarReminder(CalendarOccurrenceKey key) => _ = Run(async () =>
     {
         Navigate(WorkspacePage.Calendar);
         if (!await CalendarPane.OpenOccurrenceAsync(key, _lifetime.Token)) Inform("此提醒对应的日程已移除。");
+    });
+
+    private void OpenTask(Guid id) => _ = Run(async () =>
+    {
+        Navigate(WorkspacePage.Tasks);
+        if (!await TasksPane.OpenTaskAsync(id, _lifetime.Token)) Inform("此待办已移除。");
+    });
+
+    private void OpenTaskMail(string id) => _ = Run(async () =>
+    {
+        Navigate(WorkspacePage.Mail);
+        if (!await MailPane.OpenMessageAsync(id, _lifetime.Token)) Inform("待办关联的邮件已移除。");
     });
     public DocumentTab? ActiveTab => _page == WorkspacePage.Editor ? _active : null;
     public object CurrentContent => _page switch
@@ -156,6 +187,8 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Mail => MailPane,
         WorkspacePage.Calendar => CalendarPane,
         WorkspacePage.Contacts => ContactsPane,
+        WorkspacePage.Tasks => TasksPane,
+        WorkspacePage.RemoteFiles => RemoteFilesPane,
         _ => _library
     };
     public string CurrentWindowTitle => _page switch
@@ -164,9 +197,11 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Mail => "邮件",
         WorkspacePage.Calendar => "日历",
         WorkspacePage.Contacts => "通讯录",
+        WorkspacePage.Tasks => "待办",
+        WorkspacePage.RemoteFiles => "文件空间",
         _ => ActiveTab?.Title ?? "Jalium Works"
     };
-    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts;
+    internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles;
     public Visibility LibraryVisibility => Visible(_page != WorkspacePage.Editor && !InProductWorkspace);
     public Visibility ProductNavigationVisibility => Visible(InProductWorkspace);
     public Visibility TitleVisibility => Visible(_page == WorkspacePage.Editor || InProductWorkspace);
@@ -181,6 +216,8 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     public bool MailCurrent => _page == WorkspacePage.Mail;
     public bool CalendarCurrent => _page == WorkspacePage.Calendar;
     public bool ContactsCurrent => _page == WorkspacePage.Contacts;
+    public bool TasksCurrent => _page == WorkspacePage.Tasks;
+    public bool RemoteFilesCurrent => _page == WorkspacePage.RemoteFiles;
     public bool TextCurrent => FilterCurrent(DocumentKind.Text);
     public bool SheetCurrent => FilterCurrent(DocumentKind.Workbook);
     public bool DeckCurrent => FilterCurrent(DocumentKind.Presentation);
@@ -335,7 +372,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
             nameof(TabVisibility), nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
             nameof(FilesCurrent), nameof(TemplatesCurrent), nameof(SettingsCurrent), nameof(TextCurrent),
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
-            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(LibraryHeading)
+            nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
         _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
     }
@@ -892,6 +929,8 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         _mail?.Dispose();
         _calendar?.Dispose();
         _contacts?.Dispose();
+        _tasks?.Dispose();
+        _remoteFiles?.Dispose();
         foreach (var tab in Tabs)
             tab.Dispose();
         if (Folio is IDisposable bitmap)

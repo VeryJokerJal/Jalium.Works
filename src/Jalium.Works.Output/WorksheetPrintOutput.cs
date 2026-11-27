@@ -1,6 +1,5 @@
 using System.Globalization;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -10,7 +9,7 @@ public static partial class DocumentOutput
     {
         private const float PrintRowHeight = 19.25f, PrintCellWidth = 91.5f, PrintRowHeadingWidth = 34;
 
-        private void RenderConfiguredWorksheet(PageTarget target, Worksheet sheet, WorkbookCalculation calculator,
+        private void RenderConfiguredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetRowVisibility visibility, WorksheetPrintSettings settings)
         {
             var area = settings.PrintArea ?? PrintableExtent(sheet, visibility, calculator);
@@ -44,8 +43,8 @@ public static partial class DocumentOutput
 
             for (int page = 0; page < pageTotal; page++)
             {
-                var canvas = Begin(target, pageWidth, pageHeight, SKColors.White);
-                if (canvas is null) continue;
+                var drawing = BeginWorksheet(target, pageWidth, pageHeight);
+                if (drawing is null) continue;
                 bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
                 int rowPage = down ? page % vertical : page / horizontal;
                 int columnPage = down ? page / vertical : page % horizontal;
@@ -56,33 +55,34 @@ public static partial class DocumentOutput
                 double gridHeight = (headingHeight + pageRows.Length * PrintRowHeight) * scale;
                 double left = margins.Left * 72 + (settings.CenterHorizontally ? (usableWidth - gridWidth) / 2 : 0);
                 double top = margins.Top * 72 + (settings.CenterVertically ? (usableHeight - gridHeight) / 2 : 0);
-                canvas.Save();
-                canvas.Translate((float)left, (float)top);
-                canvas.Scale((float)scale);
-                DrawWorksheetPrintPage(canvas, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight);
-                canvas.Restore();
-                DrawWorksheetPageBands(canvas, sheet.Name, settings, page + 1, scale);
+                drawing.Save();
+                drawing.Translate((float)left, (float)top);
+                drawing.Scale((float)scale);
+                DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight);
+                drawing.Restore();
+                DrawWorksheetPageBands(drawing, sheet.Name, settings, page + 1, scale);
                 target.End();
                 if (target.LastPage == _pageCount) return;
             }
         }
 
-        private void DrawWorksheetPrintPage(SKCanvas canvas, Worksheet sheet, WorkbookCalculation calculator,
+        private void DrawWorksheetPrintPage(WorksheetPageDrawing drawing, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetPrintSettings settings, int[] rows, int[] columns, float headingWidth, float headingHeight,
             float[]? rowStops = null, float[]? columnStops = null)
         {
-            var line = settings.Monochrome ? new SKColor(184, 184, 184) : new SKColor(201, 212, 206);
-            var headers = settings.Monochrome || settings.Draft ? SKColors.White : new SKColor(232, 241, 234);
-            var ink = settings.Monochrome || settings.Draft ? SKColors.Black : new SKColor(24, 40, 33);
-            var across = new List<(CellAddress Address, CellStyle Style, SKRect Bounds)>();
+            var line = settings.Monochrome ? FixedPageColor.Rgb(184, 184, 184) : FixedPageColor.Rgb(201, 212, 206);
+            var headers = settings.Monochrome || settings.Draft ? FixedPageColor.White : FixedPageColor.Rgb(232, 241, 234);
+            var ink = settings.Monochrome || settings.Draft ? FixedPageColor.Black : FixedPageColor.Rgb(24, 40, 33);
+            var across = new List<(CellAddress Address, CellStyle Style, FixedPageRect Bounds)>();
+            var overflow = new WorksheetPrintOverflow(sheet, calculator, columns, column => headingWidth + ColumnAt(column + 1));
             if (settings.PrintHeadings)
             {
-                DrawHeading("", SKRect.Create(0, 0, headingWidth, headingHeight));
+                DrawHeading("", FixedPageRect.Create(0, 0, headingWidth, headingHeight));
                 for (int column = 0; column < columns.Length; column++)
-                    DrawHeading(CellAddress.ColumnLabel(columns[column]), SKRect.Create(headingWidth + ColumnAt(column),
+                    DrawHeading(CellAddress.ColumnLabel(columns[column]), FixedPageRect.Create(headingWidth + ColumnAt(column),
                         0, ColumnAt(column + 1) - ColumnAt(column), headingHeight));
                 for (int row = 0; row < rows.Length; row++)
-                    DrawHeading((rows[row] + 1).ToString(CultureInfo.InvariantCulture), SKRect.Create(0,
+                    DrawHeading((rows[row] + 1).ToString(CultureInfo.InvariantCulture), FixedPageRect.Create(0,
                         headingHeight + RowAt(row), headingWidth, RowAt(row + 1) - RowAt(row)));
             }
             for (int row = 0; row < rows.Length; row++)
@@ -96,10 +96,10 @@ public static partial class DocumentOutput
                     var appearance = calculator.GetCellAppearance(sheet.Id, address);
                     var style = appearance.Style;
                     DrawFill(style, bounds);
-                    if (settings.PrintGridLines) Stroke(canvas, bounds, line, .45f);
-                    if (!settings.Draft) DrawPrintedSparkline(canvas, calculator.CalculateSparkline(sheet.Id, address), bounds, settings.Monochrome);
+                    if (settings.PrintGridLines) drawing.Stroke(bounds, line, .45f);
+                    if (!settings.Draft) DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, address), bounds, settings.Monochrome);
                     if (!sheet.Cells.ContainsKey(address) && !calculator.IsCalculatedDestination(sheet.Id, address)) continue;
-                    float inset = settings.Draft ? 0 : DrawWorksheetDecorations(canvas, bounds, appearance, settings.Monochrome);
+                    float inset = settings.Draft ? 0 : DrawWorksheetDecorations(drawing, bounds, appearance, settings.Monochrome);
                     if (!appearance.ShowValue && !settings.Draft) continue;
                     if (style?.HorizontalAlignment == CellHorizontalAlignment.CenterAcross &&
                         sheet.CenteredAcrossRange(address) is { Count: > 1 } centered)
@@ -107,9 +107,9 @@ public static partial class DocumentOutput
                         int end = column + 1;
                         while (end < columns.Length && columns[end] == columns[end - 1] + 1 && columns[end] <= centered.Right) end++;
                         var expanded = Bounds(row, column, 1, end - column);
-                        across.Add((address, style, new SKRect(expanded.Left + inset, expanded.Top, expanded.Right, expanded.Bottom)));
+                        across.Add((address, style, new FixedPageRect(expanded.Left + inset, expanded.Top, expanded.Right, expanded.Bottom)));
                     }
-                    else DrawValue(address, style, new SKRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
+                    else DrawValue(address, style, new FixedPageRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom), column);
                 }
             }
             foreach (var merge in sheet.Merges)
@@ -122,63 +122,127 @@ public static partial class DocumentOutput
                 {
                     var bounds = Bounds(row.Start, column.Start, row.Length, column.Length);
                     DrawFill(style, bounds);
-                    if (settings.PrintGridLines) Stroke(canvas, bounds, line, .45f);
+                    if (settings.PrintGridLines) drawing.Stroke(bounds, line, .45f);
                     if (anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
                         anchorColumn >= column.Start && anchorColumn < column.Start + column.Length)
                     {
                         if (!settings.Draft)
-                            DrawPrintedSparkline(canvas, calculator.CalculateSparkline(sheet.Id, merge.Anchor), bounds, settings.Monochrome);
+                            DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, merge.Anchor), bounds, settings.Monochrome);
                         if (sheet.Cells.ContainsKey(merge.Anchor))
                         {
-                            float inset = settings.Draft ? 0 : DrawWorksheetDecorations(canvas, bounds, appearance, settings.Monochrome);
+                            float inset = settings.Draft ? 0 : DrawWorksheetDecorations(drawing, bounds, appearance, settings.Monochrome);
                             if (appearance.ShowValue || settings.Draft)
-                                DrawValue(merge.Anchor, style, new SKRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
+                                DrawValue(merge.Anchor, style, new FixedPageRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
                         }
                     }
                 }
             }
             foreach (var (address, style, bounds) in across) DrawValue(address, style, bounds);
+            DrawWorksheetOverflow(drawing, overflow);
 
-            SKRect Bounds(int row, int column, int rowCount, int columnCount) => SKRect.Create(
+            FixedPageRect Bounds(int row, int column, int rowCount, int columnCount) => FixedPageRect.Create(
                 headingWidth + ColumnAt(column), headingHeight + RowAt(row),
                 ColumnAt(column + columnCount) - ColumnAt(column), RowAt(row + rowCount) - RowAt(row));
 
             float RowAt(int index) => rowStops?[index] ?? index * PrintRowHeight;
             float ColumnAt(int index) => columnStops?[index] ?? index * PrintCellWidth;
 
-            void DrawHeading(string value, SKRect bounds)
+            void DrawHeading(string value, FixedPageRect bounds)
             {
-                Fill(canvas, bounds, headers);
-                Stroke(canvas, bounds, line, .45f);
-                DrawSingle(canvas, value, bounds.Left + 3, bounds.Top + 3, bounds.Width - 6,
+                drawing.Fill(bounds, headers);
+                drawing.Stroke(bounds, line, .45f);
+                drawing.DrawSingle(value, bounds.Left + 3, bounds.Top + 3, bounds.Width - 6,
                     new TextPiece("", null, 9, ink), ParagraphAlignment.Center);
             }
 
-            void DrawFill(CellStyle? style, SKRect bounds)
+            void DrawFill(CellStyle? style, FixedPageRect bounds)
             {
                 if (settings.Draft || style?.Fill is not { } fill) return;
-                var color = Color(fill, SKColors.White);
-                if (settings.Monochrome)
-                {
-                    byte gray = (byte)((299 * color.Red + 587 * color.Green + 114 * color.Blue) / 1000);
-                    color = new SKColor(gray, gray, gray, color.Alpha);
-                }
-                Fill(canvas, bounds, color);
+                var color = FixedPageColor.Parse(fill, FixedPageColor.White);
+                if (settings.Monochrome) color = FixedPageColor.Grayscale(color);
+                drawing.Fill(bounds, color);
             }
 
-            void DrawValue(CellAddress address, CellStyle? style, SKRect bounds)
+            void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1)
             {
-                var value = calculator.Value(sheet.Id, address);
-                var alignment = style?.HorizontalAlignment switch
+                var color = settings.Monochrome || settings.Draft ? ink : FixedPageColor.Parse(style?.Color, ink);
+                DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, color, overflow, column);
+            }
+        }
+
+        private void DrawWorksheetPrintValue(WorksheetPageDrawing drawing, WorkbookCalculation calculator, Guid sheetId,
+            CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column)
+        {
+            var value = calculator.Value(sheetId, address);
+            var alignment = style?.HorizontalAlignment switch
+            {
+                CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => ParagraphAlignment.Center,
+                CellHorizontalAlignment.Right => ParagraphAlignment.Right,
+                CellHorizontalAlignment.Left => ParagraphAlignment.Left,
+                _ => value.Kind == FormulaValueKind.Number ? ParagraphAlignment.Right : ParagraphAlignment.Left
+            };
+            string text = value.Display(style, culture, calculator.DateSystem);
+            var type = new TextPiece("", null, 9.5f, color, style?.Bold ?? false, style?.Italic ?? false);
+            float left = bounds.Left + 4, top = bounds.Top + 3, width = bounds.Width - 8;
+            if (value.Kind != FormulaValueKind.Text || alignment != ParagraphAlignment.Left ||
+                !overflow.CanExtend(column) || text.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            {
+                drawing.DrawSingle(text, left, top, width, type, alignment);
+                return;
+            }
+            drawing.ReserveText(text);
+            var line = Lines([type with { Text = text }], float.PositiveInfinity, type.Points).First();
+            var label = new WorksheetOverflowLabel(line, left, top, width, Math.Min(line.Height, bounds.Bottom - top));
+            if (line.Width > width && overflow.TryQueue(address, column, bounds.Right, label)) return;
+            DrawWorksheetPrintLine(drawing, label with { Height = line.Height });
+        }
+
+        private void DrawWorksheetOverflow(WorksheetPageDrawing drawing, WorksheetPrintOverflow overflow)
+        {
+            foreach (var label in overflow.Labels) DrawWorksheetPrintLine(drawing, label);
+        }
+
+        private static void DrawWorksheetPrintLine(WorksheetPageDrawing drawing, WorksheetOverflowLabel label)
+        {
+            if (label.Width <= 0 || label.Height <= 0) return;
+            drawing.DrawLine(label.Line, label.Left, label.Top, label.Width, ParagraphAlignment.Left,
+                FixedPageRect.Create(label.Left, label.Top, label.Width, label.Height));
+        }
+
+        private readonly record struct WorksheetOverflowLabel(TextLine Line, float Left, float Top, float Width, float Height);
+
+        private sealed class WorksheetPrintOverflow(Worksheet sheet, WorkbookCalculation calculator,
+            int[] columns, Func<int, float> columnRight)
+        {
+            private HashSet<CellAddress>? _sparklines;
+            internal List<WorksheetOverflowLabel> Labels { get; } = [];
+
+            internal bool CanExtend(int column) => column >= 0 && column + 1 < columns.Length &&
+                columns[column + 1] == columns[column] + 1;
+
+            internal bool TryQueue(CellAddress address, int column, float originalRight, WorksheetOverflowLabel label)
+            {
+                float right = originalRight;
+                float desired = label.Left + label.Line.Width + 4;
+                for (int next = column + 1; next < columns.Length && right < desired; next++)
                 {
-                    CellHorizontalAlignment.Left => ParagraphAlignment.Left,
-                    CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => ParagraphAlignment.Center,
-                    CellHorizontalAlignment.Right => ParagraphAlignment.Right,
-                    _ => value.Kind == FormulaValueKind.Number ? ParagraphAlignment.Right : ParagraphAlignment.Left
-                };
-                var color = settings.Monochrome || settings.Draft ? ink : Color(style?.Color, ink);
-                DrawSingle(canvas, value.Display(style, culture, calculator.DateSystem), bounds.Left + 4, bounds.Top + 3,
-                    bounds.Width - 8, new TextPiece("", null, 9.5f, color, style?.Bold ?? false, style?.Italic ?? false), alignment);
+                    if (columns[next] != columns[next - 1] + 1 || !Vacant(new(address.Row, columns[next]))) break;
+                    right = columnRight(next);
+                }
+                if (right == originalRight) return false;
+                Labels.Add(label with { Width = right - label.Left - 4 });
+                return true;
+            }
+
+            private bool Vacant(CellAddress address)
+            {
+                if (sheet.Cells.GetValueOrDefault(address) is { } cell &&
+                    (cell.Input.Length != 0 || cell.ValueKind != CellValueKind.Auto) ||
+                    sheet.MergeAt(address) is not null || sheet.PivotAt(address) is not null ||
+                    calculator.IsCalculatedDestination(sheet.Id, address) ||
+                    (_sparklines ??= WorkbookSparklines.Destinations(sheet).ToHashSet()).Contains(address)) return false;
+                var appearance = calculator.GetCellAppearance(sheet.Id, address);
+                return appearance.Style?.Fill is null && appearance.Icon is null && appearance.DataBar is null;
             }
         }
 

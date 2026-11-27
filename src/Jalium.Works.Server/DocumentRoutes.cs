@@ -108,7 +108,7 @@ internal static class DocumentRoutes
             entityTag: new EntityTagHeaderValue($"\"{file.Version.Sha256}\""), enableRangeProcessing: true);
     }
 
-    private static async Task<T> ReadJson<T>(HttpContext context, JsonTypeInfo<T> type, CancellationToken token,
+    internal static async Task<T> ReadJson<T>(HttpContext context, JsonTypeInfo<T> type, CancellationToken token,
         int maximumBytes = 8 * 1024 * 1024) where T : class
     {
         if (context.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } feature)

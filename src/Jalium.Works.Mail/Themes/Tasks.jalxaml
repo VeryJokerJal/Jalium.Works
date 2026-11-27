@@ -1,0 +1,277 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+
+  <Style x:Key="Tasks.Field" TargetType="TextBox" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="Margin" Value="0,4,0,12" />
+    <Setter Property="MinHeight" Value="34" />
+  </Style>
+
+  <DataTemplate x:Key="Tasks.Source">
+    <sdk:WorkButton Icon="{Binding Icon}" IsCurrent="{Binding IsCurrent}" Command="{Binding Open}"
+                    Content="{Binding Title}" AccessibleName="{Binding Title}" Height="36" Padding="9,3"
+                    HorizontalContentAlignment="Left" Margin="0,0,0,4" />
+  </DataTemplate>
+
+  <DataTemplate x:Key="Tasks.ListItem">
+    <sdk:WorkButton Command="{Binding Open}" IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding AccessibleName}" Height="58"
+                    Padding="10,3" Margin="0,0,0,3" HorizontalContentAlignment="Stretch">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="{DynamicResource Works.Selection}"
+                VerticalAlignment="Center" Margin="0,0,11,0">
+          <TextBlock Text="{Binding Icon}" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{DynamicResource Works.Accent}"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Text="{Binding Title}" Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Text="{Binding Detail}" Style="{StaticResource Works.SecondaryText}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Tasks.Subtask">
+    <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            CornerRadius="7" Margin="0,0,0,5" Padding="3">
+      <DockPanel LastChildFill="True">
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Height="28" Width="29"
+                        AccessibleName="{Binding RemoveName}" Command="{Binding Remove}" />
+        <sdk:WorkButton Icon="{Binding Icon}" Height="28" Command="{Binding Toggle}" IsEnabled="{Binding CanToggle}"
+                        IsCurrent="{Binding Checked}" AccessibleName="{Binding ToggleName}" HorizontalContentAlignment="Stretch" Padding="7,2">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+        </sdk:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <DataTemplate x:Key="Tasks.Reminder">
+    <Border CornerRadius="7" Margin="0,0,0,6" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+      <DockPanel LastChildFill="True">
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Height="29" Width="29"
+                        Margin="0,4,4,0" Command="{Binding Dismiss}" AccessibleName="{Binding DismissName}" ToolTip="清除提醒" />
+        <sdk:WorkButton Height="48" Padding="10,3" HorizontalContentAlignment="Stretch" Command="{Binding Open}" AccessibleName="{Binding OpenName}">
+          <StackPanel>
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,3,0,0" />
+          </StackPanel>
+        </sdk:WorkButton>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type mail:TaskReminderCenter}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:TaskReminderCenter}">
+        <Grid x:Name="PART_ReminderSurface">
+          <sdk:WorkButton Height="32" MinWidth="90" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,9,220,0"
+                          Command="{Binding Toggle}" IsCurrent="{Binding IsOpen}" AccessibleName="待办提醒" ToolTip="待办提醒" Padding="8,0">
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="待办提醒" VerticalAlignment="Center" />
+              <Border Background="{DynamicResource Works.Accent}" Visibility="{Binding HasCount}" CornerRadius="7" Margin="4,0,0,0" Padding="5,1">
+                <TextBlock Foreground="{DynamicResource Works.OnAccent}" FontSize="11" FontWeight="SemiBold" Text="{Binding Count}"
+                           automation:AutomationProperties.Name="待办提醒数量" />
+              </Border>
+            </StackPanel>
+          </sdk:WorkButton>
+          <Border Width="316" Margin="0,52,220,0" HorizontalAlignment="Right" VerticalAlignment="Top" Visibility="{Binding Panel}"
+                  CornerRadius="11" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}" Padding="13">
+            <DockPanel>
+              <DockPanel DockPanel.Dock="Top" Margin="1,0,0,8">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Height="28" Width="28"
+                                AccessibleName="关闭待办提醒" Command="{Binding Close}" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="待办提醒" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBlock DockPanel.Dock="Bottom" Visibility="{Binding HasStatus}" Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" />
+              <Grid>
+                <ScrollViewer MaxHeight="344" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Tasks.Reminder}" />
+                </ScrollViewer>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding Empty}" Text="没有待查看的待办提醒" Margin="1,8,0,14" />
+              </Grid>
+            </DockPanel>
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type mail:TasksWorkspace}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type mail:TasksWorkspace}">
+        <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Paper}">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border Padding="20,14" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="新建待办" Command="{Binding New}" Icon="&#xE710;" Height="34" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE72C;" Command="{Binding Refresh}" Height="34" Width="35"
+                                AccessibleName="刷新待办" ToolTip="刷新待办" />
+              </StackPanel>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="待办" FontSize="25" VerticalAlignment="Center" />
+            </DockPanel>
+          </Border>
+
+          <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="175" /><ColumnDefinition Width="285" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="10,15,10,12">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="智能列表" Margin="8,0,0,8" />
+                  <sdk:WorkItemsControl ItemsSource="{Binding ListsView}" ItemTemplate="{StaticResource Tasks.Source}" />
+                </StackPanel>
+              </ScrollViewer>
+            </Border>
+
+            <Border Grid.Column="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Top" Margin="13,14,13,10">
+                  <TextBox Style="{StaticResource Tasks.Field}" Margin="0,0,0,13" PlaceholderText="搜索待办" MaxLength="256"
+                           Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="搜索待办" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Heading}" FontSize="17" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Count}" Margin="0,4,0,0" />
+                </StackPanel>
+                <Border DockPanel.Dock="Bottom" Visibility="{Binding Pagination}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="11,5">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
+                                    Height="27" Width="31" AccessibleName="上一页待办" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}"
+                                    Height="27" Width="31" AccessibleName="下一页待办" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageLabel}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                  </DockPanel>
+                </Border>
+                <Grid>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <sdk:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Tasks.ListItem}" Margin="7,0,7,8" />
+                  </ScrollViewer>
+                  <TextBlock Visibility="{Binding EmptyList}" Style="{StaticResource Works.SecondaryText}" Text="此列表暂无项目" Margin="14,13" />
+                </Grid>
+              </DockPanel>
+            </Border>
+
+            <Grid Grid.Column="2">
+              <StackPanel Visibility="{Binding EmptyDetails}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
+                <Border Width="48" Height="48" CornerRadius="13" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center" Margin="0,0,0,12">
+                  <TextBlock Text="&#xE9D5;" FontFamily="Segoe Fluent Icons" Foreground="{DynamicResource Works.Accent}" FontSize="20"
+                             HorizontalAlignment="Center" VerticalAlignment="Center" />
+                </Border>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="选择或新建一项待办" />
+              </StackPanel>
+
+              <StackPanel Visibility="{Binding MailDetails}" HorizontalAlignment="Stretch" VerticalAlignment="Top" Margin="24,21" MaxWidth="680">
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="邮件旗标" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding MailTitle}" FontSize="24" TextWrapping="Wrap" Margin="0,7,0,3" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding MailDetail}" TextWrapping="Wrap" />
+                <WrapPanel Margin="0,13,0,0">
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="从邮件创建待办" Command="{Binding MakeTask}" Height="33" Margin="0,0,6,6" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="打开原邮件" Command="{Binding OpenMail}" Height="33" Margin="0,0,0,6" />
+                </WrapPanel>
+              </StackPanel>
+
+              <DockPanel Visibility="{Binding TaskDetails}" LastChildFill="True">
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="17,9">
+                  <WrapPanel>
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存待办" Command="{Binding Save}" Height="32" Margin="0,0,5,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="{Binding CompletionLabel}" Command="{Binding ToggleCompleted}"
+                                    Visibility="{Binding TaskActions}" Height="32" Margin="0,0,5,0" />
+                    <sdk:WorkButton Content="{Binding DayLabel}" Command="{Binding ToggleDay}" Visibility="{Binding TaskActions}" Height="32" Margin="0,0,5,0" />
+                    <sdk:WorkButton Content="打开原邮件" Command="{Binding OpenMail}" Visibility="{Binding Linked}" Height="32" Margin="0,0,5,0" />
+                    <sdk:WorkButton Content="还原编辑" Command="{Binding Restore}" Height="32" Margin="0,0,5,0" />
+                    <sdk:WorkButton Content="删除" AccessibleName="删除待办" Command="{Binding Delete}" Visibility="{Binding TaskActions}" Height="32" />
+                  </WrapPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="24,20,24,24" MaxWidth="720">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding EditorHeading}" FontSize="24" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding EditorMeta}" Margin="0,4,0,16" TextWrapping="Wrap" />
+
+                    <Border Visibility="{Binding DeleteConfirmation}" Padding="10" CornerRadius="7" Background="{DynamicResource Works.Surface}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Margin="0,0,0,12">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="删除这项待办及其完成记录？" />
+                        <StackPanel Orientation="Horizontal" Margin="0,5,0,0">
+                          <sdk:WorkButton Content="确认删除待办" Command="{Binding ConfirmDelete}" Height="28" Margin="0,0,4,0" />
+                          <sdk:WorkButton Content="取消" Command="{Binding CancelDelete}" Height="28" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="任务标题" />
+                    <TextBox Style="{StaticResource Tasks.Field}" MaxLength="512" Text="{Binding Title, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="待办标题" />
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,9,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="截止日期" />
+                        <TextBox Style="{StaticResource Tasks.Field}" MaxLength="10" PlaceholderText="YYYY-MM-DD" Text="{Binding Date, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="待办截止日期" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Margin="0,0,9,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="时间" />
+                        <TextBox Style="{StaticResource Tasks.Field}" MaxLength="5" PlaceholderText="17:00" Text="{Binding Time, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="待办截止时间" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="原时区" />
+                        <TextBox Style="{StaticResource Tasks.Field}" MaxLength="128" Text="{Binding Zone, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="待办时区" />
+                      </StackPanel>
+                    </Grid>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,9,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="重复频率" />
+                        <ComboBox x:Name="PART_TaskRepeat" SelectedIndex="{Binding RepeatIndex, Mode=TwoWay}" Margin="0,4,0,12" Height="34" automation:AutomationProperties.Name="待办重复频率">
+                          <ComboBoxItem Content="不重复" /><ComboBoxItem Content="每天" /><ComboBoxItem Content="每周" />
+                          <ComboBoxItem Content="每月" /><ComboBoxItem Content="每年" />
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Margin="0,0,9,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="重复间隔" />
+                        <TextBox Style="{StaticResource Tasks.Field}" MaxLength="3" Text="{Binding Interval, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="待办重复间隔" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="提前提醒分钟" />
+                        <TextBox Style="{StaticResource Tasks.Field}" MaxLength="5" PlaceholderText="可留空" Text="{Binding Reminder, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="待办提醒分钟" />
+                      </StackPanel>
+                    </Grid>
+
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="子任务" Margin="0,2,0,5" />
+                    <sdk:WorkItemsControl ItemsSource="{Binding Subtasks}" ItemTemplate="{StaticResource Tasks.Subtask}" />
+                    <DockPanel LastChildFill="True" Margin="0,4,0,13">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="添加子任务" Command="{Binding AddSubtask}" Height="34" Margin="7,0,0,0" />
+                      <TextBox Style="{StaticResource Tasks.Field}" Margin="0" MaxLength="300" PlaceholderText="子任务名称"
+                               Text="{Binding Subtask, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="子任务名称" />
+                    </DockPanel>
+
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="备注" />
+                    <TextBox Style="{StaticResource Tasks.Field}" MaxLength="16384" MinHeight="76" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalScrollBarVisibility="Auto" Text="{Binding Notes, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="待办备注" />
+                    <Border Visibility="{Binding HistoryVisibility}" Padding="11,9" CornerRadius="7" Background="{DynamicResource Works.Surface}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="最近完成记录" Margin="0,0,0,5" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding History}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Grid>
+          </Grid>
+
+          <Border Grid.Row="2" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,5">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" MinHeight="16" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

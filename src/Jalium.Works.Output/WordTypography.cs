@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Text;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -130,7 +129,7 @@ public static partial class DocumentOutput
                 {
                     token.ThrowIfCancellationRequested();
                     previousPair = 0;
-                    yield return new(new GlyphPiece("", 0, null, SKColors.Transparent, false, picture,
+                    yield return new(new GlyphPiece("", 0, null, FixedPageColor.Transparent, false, picture,
                         SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart), WordCharacter.Picture);
                     continue;
                 }
@@ -142,7 +141,7 @@ public static partial class DocumentOutput
                     if (element == "\n")
                     {
                         previousPair = 0;
-                        yield return new(new GlyphPiece("", 0, null, SKColors.Transparent, false, SourceEnd: sourceEnd), WordCharacter.LineBreak);
+                        yield return new(new GlyphPiece("", 0, null, FixedPageColor.Transparent, false, SourceEnd: sourceEnd), WordCharacter.LineBreak);
                         continue;
                     }
 
@@ -154,7 +153,7 @@ public static partial class DocumentOutput
                     previousContinuation = pairContinuation;
                     if (element == "\t") element = "    ";
                     var font = Font(piece, element);
-                    SKRect ink = default;
+                    PageTextInk ink = default;
                     bool compressible = Contains(CompressiblePunctuation, rune);
                     float width = compressible ? font.MeasureText(element, out ink) : font.MeasureText(element);
                     var glyph = ApplyCharacterGrid(new GlyphPiece(element, width, font, piece.Color, piece.Underline,
@@ -218,7 +217,6 @@ public static partial class DocumentOutput
             }
             if (compression == TextPunctuationCompression.None || !left.Compressible || !right.Compressible)
                 return 0;
-
             // The advance available for compression depends on the glyphs’ actual ink and side bearings in the chosen fonts.
             float em = Math.Min(left.Span.Font!.Size, right.Span.Font!.Size);
             float blank = left.Span.Width - left.Ink.Right + right.Ink.Left;
@@ -261,6 +259,6 @@ public static partial class DocumentOutput
         }
 
         private readonly record struct WordGlyph(GlyphPiece Span, WordCharacter Kind, bool IsChinese = false,
-            bool Compressible = false, SKRect Ink = default, float GapBefore = 0);
+            bool Compressible = false, PageTextInk Ink = default, float GapBefore = 0);
     }
 }

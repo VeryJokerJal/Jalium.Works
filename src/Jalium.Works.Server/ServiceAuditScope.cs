@@ -14,6 +14,7 @@ internal sealed class ServiceAuditScope(ServicePrincipal principal, RemoteServic
     private Guid? _relatedSubject;
     private RemoteDocumentRole? _grantedRole;
     private Guid TraceId { get; } = Guid.NewGuid();
+    private Guid TenantId => principal.TenantId;
     internal string Trace => TraceId.ToString("N");
 
     internal static ServiceAuditScope? ForRequest(HttpContext context, ServicePrincipal principal)
@@ -52,6 +53,20 @@ internal sealed class ServiceAuditScope(ServicePrincipal principal, RemoteServic
     }
 
     internal static Guid? GetTraceId(HttpContext context) => (context.Items[ItemKey] as ServiceAuditScope)?.TraceId;
+
+    internal static Task RecordPortabilityAsync(HttpContext context, ServiceAuditJournal journal,
+        RemotePortabilityDocument document, CancellationToken token)
+    {
+        if (context.Items[ItemKey] is not ServiceAuditScope scope)
+            throw new InvalidOperationException("缺少导出审计上下文。");
+        string? outcome = document.Omissions.IsEmpty ? null : "PORTABILITY_PARTIAL";
+        var entry = scope.Entry(RemoteAuditStage.PortabilityPrepared, null, outcome, null) with
+        {
+            ResourceId = document.DocumentId,
+            Revision = document.CurrentRevision
+        };
+        return journal.AppendAsync(scope.TenantId, entry, token);
+    }
 
     private AuditEntry Entry(RemoteAuditStage stage, int? status, string? diagnostic, long? duration)
         => new(0, Guid.NewGuid(), TraceId, principal.SubjectId, _resource, _revision, operation, stage, DateTimeOffset.UtcNow,

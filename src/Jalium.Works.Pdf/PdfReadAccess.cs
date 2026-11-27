@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Jalium.Works.Output;
@@ -50,50 +51,76 @@ public sealed class PdfReadAccess : IDisposable
             try
             {
                 token.ThrowIfCancellationRequested();
-                using var stream = new MemoryStream(ImmutableCollectionsMarshal.AsArray(bytes)!, writable: false);
-                bool asked = false;
-                string? supplied = secret is null ? null : new string(secret);
-                PdfDocument? file;
-                try
-                {
-                    file = PdfFileReader.Open(stream, supplied, PdfDocumentOpenMode.Import,
-                        args => { asked = true; args.Abort = true; });
-                }
-                catch (PdfReaderException) when (asked)
-                {
-                    throw secret is null ? PdfAccessException.RequiresPassword() : PdfAccessException.RejectedPassword();
-                }
-                catch (Exception error) when (error is NotSupportedException or CryptographicException)
-                {
-                    throw PdfAccessException.Unsupported();
-                }
-                using (file)
-                {
-                    token.ThrowIfCancellationRequested();
-                    if (asked || file is null)
-                        throw secret is null ? PdfAccessException.RequiresPassword() : PdfAccessException.RejectedPassword();
-                    bool encrypted = PdfInputSecurity.IsEncrypted(file);
-                    if (encrypted && secret is null)
-                        throw PdfAccessException.RequiresPassword();
-                    if (!encrypted)
-                        return new PdfReadAccess(bytes, [], new(PdfAccessRole.Unprotected, file.PageCount, true, true, true,
-                            true, true, true, true), revision);
-                    bool owner = CanOpenAsOwner(bytes, supplied!);
-                    var settings = file.SecuritySettings;
-                    var access = new PdfReadAccess(bytes, secret!, new(owner ? PdfAccessRole.Owner : PdfAccessRole.User, file.PageCount,
-                        owner || settings.PermitExtractContent, owner || settings.PermitPrint,
-                        owner || (settings.PermitPrint && settings.PermitFullQualityPrint),
-                        owner || settings.PermitAnnotations, owner || settings.PermitAnnotations || settings.PermitFormsFill,
-                        owner || settings.PermitModifyDocument, owner || settings.PermitAssembleDocument), revision);
-                    transferred = true;
-                    return access;
-                }
+                var access = OpenManaged(bytes, secret, token, revision) ?? OpenWithCompatibilityReader(bytes, secret, token, revision);
+                transferred = access.Info.IsEncrypted;
+                return access;
             }
             finally
             {
                 if (!transferred && secret is not null) Array.Clear(secret);
             }
         });
+    }
+
+    private static PdfReadAccess? OpenManaged(ImmutableArray<byte> bytes, char[]? password, CancellationToken token, long revision)
+    {
+        var input = bytes.AsMemory();
+        if (NativePdfStructure.TryReadPageCount(input, out int count, token)) return Unprotected(bytes, count, revision);
+        if (password is null)
+        {
+            if (NativePdfStructure.TryValidateProtectedInput(input, token)) throw PdfAccessException.RequiresPassword();
+            return null;
+        }
+        if (!NativePdfStructure.TryOpenProtectedReader(input, password, token, out var document, out var metadata)) return null;
+        try
+        {
+            var permissions = document.ProtectedPermissions;
+            return new(bytes, password, new(permissions.IsOwner ? PdfAccessRole.Owner : PdfAccessRole.User, metadata.Pages.Length,
+                permissions.MayExtract, permissions.MayPrint, permissions.MayPrintHighQuality, permissions.MayAnnotate,
+                permissions.MayFillForms, permissions.MayModify, permissions.MayAssemble), revision);
+        }
+        finally { document.ClearProtectedState(); }
+    }
+
+    private static PdfReadAccess Unprotected(ImmutableArray<byte> bytes, int count, long revision) =>
+        new(bytes, [], new(PdfAccessRole.Unprotected, count, true, true, true, true, true, true, true), revision);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static PdfReadAccess OpenWithCompatibilityReader(ImmutableArray<byte> bytes, char[]? password,
+        CancellationToken token, long revision)
+    {
+        using var stream = new MemoryStream(ImmutableCollectionsMarshal.AsArray(bytes)!, writable: false);
+        bool asked = false;
+        string? supplied = password is null ? null : new string(password);
+        PdfDocument? file;
+        try
+        {
+            file = PdfFileReader.Open(stream, supplied, PdfDocumentOpenMode.Import,
+                args => { asked = true; args.Abort = true; });
+        }
+        catch (PdfReaderException) when (asked)
+        {
+            throw password is null ? PdfAccessException.RequiresPassword() : PdfAccessException.RejectedPassword();
+        }
+        catch (Exception error) when (error is NotSupportedException or CryptographicException)
+        {
+            throw PdfAccessException.Unsupported();
+        }
+        using (file)
+        {
+            token.ThrowIfCancellationRequested();
+            if (asked || file is null)
+                throw password is null ? PdfAccessException.RequiresPassword() : PdfAccessException.RejectedPassword();
+            if (!PdfInputSecurity.IsEncrypted(file)) return Unprotected(bytes, file.PageCount, revision);
+            if (password is null) throw PdfAccessException.RequiresPassword();
+            bool owner = CanOpenAsOwner(bytes, supplied!);
+            var settings = file.SecuritySettings;
+            return new(bytes, password, new(owner ? PdfAccessRole.Owner : PdfAccessRole.User, file.PageCount,
+                owner || settings.PermitExtractContent, owner || settings.PermitPrint,
+                owner || (settings.PermitPrint && settings.PermitFullQualityPrint),
+                owner || settings.PermitAnnotations, owner || settings.PermitAnnotations || settings.PermitFormsFill,
+                owner || settings.PermitModifyDocument, owner || settings.PermitAssembleDocument), revision);
+        }
     }
 
     internal static bool CanOpenAsOwner(ImmutableArray<byte> bytes, string password)
@@ -115,18 +142,37 @@ public sealed class PdfReadAccess : IDisposable
     }
 
     public Task<string> ReadPageTextAsync(int pageNumber, CancellationToken cancellationToken = default)
-        => DocumentOutput.ReadPdfTextCoreAsync(_bytes, pageNumber, ReadPassword(forText: true), cancellationToken);
+        => WithTextPassword(password => DocumentOutput.ReadPdfTextCoreAsync(_bytes, pageNumber, cancellationToken, password));
 
     public Task<ImmutableArray<PdfSearchHit>> FindTextAsync(string query, CancellationToken cancellationToken = default)
-        => DocumentOutput.FindPdfCoreAsync(_bytes, query, ReadPassword(forText: true), cancellationToken);
+        => WithTextPassword(password => DocumentOutput.FindPdfCoreAsync(_bytes, query, cancellationToken, password));
 
     public Task<PdfTextSearchReport> SearchTextAsync(string query, CancellationToken cancellationToken = default)
-        => DocumentOutput.SearchPdfTextCoreAsync(_bytes, query, ReadPassword(forText: true), cancellationToken);
+        => WithTextPassword(password => DocumentOutput.SearchPdfTextCoreAsync(_bytes, query, cancellationToken, password));
 
     /// <summary>Recovers editable paragraphs using this revision's text extraction permission.</summary>
     public Task<PdfTextRecoveryResult> RecoverTextAsync(PdfTextRecoveryOptions? options = null, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
-        => DocumentOutput.RecoverPdfTextCoreAsync(_bytes, _revision, options, ReadPassword(forText: true), progress, cancellationToken);
+        => WithTextPassword(password => DocumentOutput.RecoverPdfTextCoreAsync(_bytes, _revision, options, progress,
+            cancellationToken, password));
+
+    private Task<T> WithTextPassword<T>(Func<ReadOnlyMemory<char>?, Task<T>> operation)
+    {
+        char[]? copy;
+        lock (_gate)
+        {
+            ObjectDisposedException.ThrowIf(_password is null, this);
+            if (!Info.MayExtract) throw PdfAccessException.DeniedExtraction();
+            copy = Info.IsEncrypted ? (char[])_password.Clone() : null;
+        }
+        return copy is null ? operation(null) : RunWithPassword(copy);
+
+        async Task<T> RunWithPassword(char[] password)
+        {
+            try { return await operation(password.AsMemory()).ConfigureAwait(false); }
+            finally { Array.Clear(password); }
+        }
+    }
 
 #if WINDOWS
     /// <summary>Recognizes a one-based page using the permissions granted by this authorization.</summary>

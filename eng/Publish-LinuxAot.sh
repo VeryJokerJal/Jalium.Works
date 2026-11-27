@@ -71,6 +71,12 @@ if [[ $(printf '%s\n' 0.37.0 "$version" | sort -V | head -n 1) == 0.37.0 ]]; the
     env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --excel-chart-format-sample "$proof/excel-charts" > "$proof/excel-charts.txt"
     grep -Fxq EXCEL_CHART_FORMAT_OK "$proof/excel-charts.txt"
 fi
+if [[ $(printf '%s\n' 0.38.0 "$version" | sort -V | head -n 1) == 0.38.0 ]]; then
+    env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --tasks-workspace-sample "$proof/tasks" > "$proof/tasks.txt"
+    grep -Fxq TASKS_WORKSPACE_OK "$proof/tasks.txt"
+    env -u DISPLAY -u WAYLAND_DISPLAY "$sample" --excel-external-link-sample "$proof/external-link" > "$proof/external-link.txt"
+    grep -Fxq EXCEL_EXTERNAL_LINK_OK "$proof/external-link.txt"
+fi
 if [[ -n "${JALIUM_WORKS_VERAPDF_JAR:-}" ]]; then
     "$sample" --pdf-tagged-sample "$proof/pdf-tagged" > "$proof/pdf-tagged.txt"
     grep -Fxq PDF_TAGGED_OK "$proof/pdf-tagged.txt"
@@ -101,6 +107,16 @@ if [[ $(printf '%s\n' 0.37.0 "$version" | sort -V | head -n 1) == 0.37.0 ]]; the
     grep -Fxq 'Verified owner audit and redacted diagnostics through the typed remote SDK.' "$proof/sdk-remote.txt"
 fi
 unset token
+if [[ $(printf '%s\n' 0.38.0 "$version" | sort -V | head -n 1) == 0.38.0 ]]; then
+    kill "$server_pid"
+    wait "$server_pid" || test "$?" = 143
+    trap - EXIT
+    "$server" backup --data "$proof/service-data" --output "$proof/service-checkpoint.zip" --keys "$proof/keys.json" > "$proof/service-backup.txt"
+    "$server" restore --backup "$proof/service-checkpoint.zip" --data "$proof/service-restored" > "$proof/service-restore.txt"
+    grep -Fq 'SERVICE_BACKUP_CREATED format=1' "$proof/service-backup.txt"
+    grep -Fq 'SERVICE_RESTORE_VERIFIED format=1' "$proof/service-restore.txt"
+    cmp "$proof/keys.json" "$proof/service-restored/configuration/principals.json"
+fi
 
 mkdir -p "$stage"/{headless,server,worker,ThirdParty,docs}
 for pair in "headless:$sample" "server:$server" "worker:$worker"; do
@@ -113,8 +129,8 @@ cp "$notices"/*.txt "$stage/ThirdParty/"
 cp "$workspace"/src/Jalium.Works.Cli/packages.linux.aot.lock.json "$stage/ThirdParty/Jalium.Works.Cli.packages.linux.aot.lock.json"
 cp "$workspace"/src/Jalium.Works.Server/packages.linux.aot.lock.json "$stage/ThirdParty/Jalium.Works.Server.packages.linux.aot.lock.json"
 cp "$workspace"/samples/Jalium.Works.Sdk.Headless/packages.linux.aot.lock.json "$stage/ThirdParty/Jalium.Works.Sdk.Headless.packages.linux.aot.lock.json"
-cp "$root"/docs/{Aot.md,DeliveryProfile.md,requirements.csv,SDK.md,Service.md} "$stage/docs/"
-cp "$root/README.md" "$stage/README.md"
+cp "$root"/docs/{Aot.md,DeliveryProfile.md,requirements.csv,SDK.md,Service.md,ThirdParty.md} "$stage/docs/"
+cp "$root"/{README.md,LICENSE,NOTICE} "$stage/"
 printf '%s\n' "$version" > "$stage/version.txt"
 (
     cd "$stage"

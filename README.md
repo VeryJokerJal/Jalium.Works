@@ -1,6 +1,6 @@
 # Jalium Works
 
-Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历和通讯录。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
+Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，也是可嵌入其他 .NET 10 应用的办公 SDK。桌面工作区汇集文字、表格、演示、PDF、笔记、邮件、日历、通讯录和待办。开发者可以单独嵌入一个编辑器，也可以直接用 SDK 在后台读取、编辑、计算和转换文档。
 
 [平台支持](#平台支持) · [功能](#办公工作区) · [从源码运行](#从源码运行) · [SDK 接入](#jalium-works-sdk) · [发布与验证](#发布与验证)
 
@@ -8,7 +8,7 @@ Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，�
 
 **Jalium.UI 26.11.1** 为 Windows、macOS、Linux 和 Android 提供原生应用宿主。Windows 使用 Win32 与 Direct3D 12，macOS 使用 AppKit 与 Metal，Linux 可运行于 X11 或 Wayland，Android 通过原生 Activity 接入，Linux 和 Android 都提供 Vulkan 与软件渲染路径。依赖属性、数据绑定、命令、资源字典和 JALXAML 模板可在采用对应平台宿主的项目中使用。上游也提供 iOS、iPadOS 和 tvOS 的开发宿主，以及 visionOS 的原生构建路径。各平台和运行时标识的验收范围见上游说明。 [Jalium.UI 平台状态](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/README.zh-CN.md#平台与项目状态) · [Linux 验证矩阵](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/docs/linux-parity-status.md)
 
-**Jalium Works 0.37.0** 的发布验证覆盖以下组件。
+**Jalium Works 0.38.0** 的发布验证覆盖以下组件。
 
 | Works 组件 | 已验证平台 | 用途 |
 | --- | --- | --- |
@@ -16,7 +16,7 @@ Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，�
 | SDK 图形控件 | Windows x64，`net10.0-windows10.0.19041.0` | 将产品控件和默认主题嵌入 Jalium 应用 |
 | 无窗口 SDK、CLI 和转换服务 | Windows x64、Linux x64，`net10.0` | 批处理、服务部署、文档生成和固定版式输出 |
 
-Linux x64 验证在 Ubuntu 24.04 WSL 完成。Works 的 Linux 桌面、macOS 和移动端仍需完成应用适配与发布验收。自建 Linux SDK 宿主进行固定版式输出时需要相应的 SkiaSharp 原生包、系统字体和 fontconfig。 [构建与部署要求](docs/Aot.md)
+Linux x64 验证在 Ubuntu 24.04 WSL 完成。Works 的 Linux 桌面、macOS 和移动端仍需完成应用适配与发布验收。Linux 无窗口宿主需要安装覆盖文档文字的字体，或在支持注册字体的导出接口中由宿主提供字体。 [构建与部署要求](docs/Aot.md)
 
 ## 办公工作区
 
@@ -31,8 +31,15 @@ Linux x64 验证在 Ubuntu 24.04 WSL 完成。Works 的 Linux 桌面、macOS 和
 | **笔记** · JNOTES | 使用层级笔记本组织页面，通过空间画布编排内容。支持带压力墨迹、套索、整笔擦除与对象检索。宿主可接入文字与数学识别。 |
 | **邮件** · EML | 导入和搜索本地邮件，查看安全文本预览，导出 EML 原件和附件。草稿自动保存，并可从通讯录选择收件人、抄送和密送地址。 |
 | **日历和通讯录** · ICS、vCard | 日历提供日、周、月和议程视图，支持时区、重复实例编辑和本地提醒。通讯录提供个人分组、组织目录快照、可撤销的重复项合并，以及 UTF-8 vCard 导入导出。 |
+| **待办** | 支持我的一天、排期、逾期、子任务、重复截止时间及本地提醒。可将邮件或旗标转为关联待办，邮件和任务页面共享完成状态。 |
 
 Word、Excel 和 PowerPoint 通过固定页面布局导出可搜索 PDF 和 PNG。原生 `JWORK` 包保存文档模型及兼容信息。原始文件未编辑时，Works 可以复制原文件字节。识别到格式差异时，Works 提供兼容性诊断，并引导用户将可能丢失格式的编辑结果另存为副本。 [格式能力与兼容性](docs/DeliveryProfile.md)
+
+Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制代码，将 Word、Excel 和 PowerPoint 导出为可搜索 PDF 和分块 PNG。渲染器读取受支持的静态 TrueType 与 OpenType CFF 字体。Linux 可从系统字体目录匹配字体，包含适用于中日韩文字的 Noto CJK。导出报告记录实际字体、样式及文件指纹。 [SDK 固定版式输出](docs/SDK.md)
+
+Word 的列表、表格、脚注、公式、页面装饰及图片环绕使用同一套固定版式布局。工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。 [渲染与第三方依赖](docs/ThirdParty.md)
+
+`Jalium.Works.Output` 运行时只依赖 .NET 和仓库内的 `Jalium.Works.Engine`。独立 CLI 使用相同的依赖边界。Output 自行解析 PDF 字符和字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。 [PDF 支持范围](docs/ThirdParty.md)
 
 ## 从源码运行
 
@@ -65,7 +72,7 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 | `Jalium.Works.PowerPoint` | `PowerPointSdk` | `PowerPointEditor` |
 | `Jalium.Works.Pdf` | `PdfSdk` | `PdfReader` |
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
-| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace` |
+| `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
 
 各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。
 
@@ -106,7 +113,7 @@ dotnet run --project samples/Jalium.Works.Sdk.Headless --no-restore -- artifacts
 
 ## 转换服务
 
-`Jalium.Works.Server` 提供独立 HTTP API。`WorksJobClient` 提交转换任务、查询进度并下载带摘要的制品。`WorksDocumentClient` 管理文档、提交带基线修订的编辑、查询历史版本和恢复旧版本。服务按租户及调用方校验权限，记录所有者可查询的文档审计，并支持调用方预览和下载自己的脱敏诊断。当前部署采用单节点持久队列和独立 CLI 工作进程。 [服务配置与 API](docs/Service.md)
+`Jalium.Works.Server` 提供独立 HTTP API。`WorksJobClient` 提交转换任务、查询进度并下载带摘要的制品。`WorksDocumentClient` 管理文档、提交带基线修订的编辑、查询历史版本和恢复旧版本。服务按租户及调用方校验权限，记录所有者可查询的文档审计，并支持调用方预览和下载自己的脱敏诊断。当前部署采用单节点持久队列和独立 CLI 工作进程。管理员可以停机创建备份，并恢复到新的数据目录。 [服务配置与 API](docs/Service.md)
 
 ## 发布与验证
 
@@ -117,7 +124,7 @@ dotnet test Jalium.Works.slnx -c Release --no-restore
 dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/desktop-win-x64-aot
 ```
 
-0.37.0 验证通过 634 项托管测试，并验证了 Windows x64 桌面、CLI、服务和独立 SDK 示例，以及 Linux x64 无窗口 SDK、CLI 与服务的 Native AOT 产物。实时协作、更多专业办公流程、历史格式深度兼容及其他平台的应用验收仍在推进。 [Native AOT 构建与验收](docs/Aot.md) · [兼容性语料](eng/compatibility/README.md) · [性能基准](docs/Performance.md) · [逐项覆盖状态](docs/requirements.csv)
+发布验证覆盖 Windows x64 桌面、CLI、服务和独立 SDK 示例，以及 Linux x64 无窗口 SDK、CLI 与服务的 Native AOT 产物。实时协作、更多专业办公流程、历史格式深度兼容及其他平台的应用验收仍在推进。 [Native AOT 构建与验收](docs/Aot.md) · [兼容性语料](eng/compatibility/README.md) · [性能基准](docs/Performance.md) · [逐项覆盖状态](docs/requirements.csv)
 
 ## 开源许可证
 

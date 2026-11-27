@@ -134,6 +134,7 @@
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="导出原始 EML" Command="{Binding ExportCommand}" Margin="0,0,5,0" />
                     <sdk:WorkButton Height="31" Content="{Binding ReadLabel}" Command="{Binding ReadCommand}" Margin="0,0,4,0" />
                     <sdk:WorkButton Height="31" Content="{Binding FlagLabel}" IsCurrent="{Binding IsFlagged}" Command="{Binding FlagCommand}" Icon="&#xE7C1;" Margin="0,0,4,0" />
+                    <sdk:WorkButton Height="31" Content="创建待办" Command="{Binding CreateTaskCommand}" Icon="&#xE9D5;" Visibility="{Binding CreateTaskVisibility}" Margin="0,0,4,0" />
                     <sdk:WorkButton Height="31" Content="归档" Command="{Binding ArchiveCommand}" automation:AutomationProperties.Name="归档当前邮件" />
                     <sdk:WorkButton Height="31" Content="垃圾邮件" Command="{Binding JunkCommand}" />
                     <sdk:WorkButton Height="31" Content="回收站" Command="{Binding TrashCommand}" />
@@ -145,6 +146,14 @@
                   <StackPanel Margin="23,20,23,21">
                     <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="25" Text="{Binding Subject}" TextWrapping="Wrap"
                                automation:AutomationProperties.Name="邮件主题" Margin="0,0,0,16" />
+                    <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Margin="0,0,0,13" Padding="10,7" Visibility="{Binding TaskLinkVisibility}">
+                      <WrapPanel VerticalAlignment="Center">
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding TaskLabel}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,2,11,2" />
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="29" Content="{Binding TaskAction}" Command="{Binding ToggleTaskCommand}" Margin="0,0,5,0" />
+                        <sdk:WorkButton Height="29" Content="查看关联待办" Command="{Binding ShowTaskCommand}" Visibility="{Binding TaskJumpVisibility}" />
+                      </WrapPanel>
+                    </Border>
                     <Grid Margin="0,0,0,14">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="50" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                       <Border Width="38" Height="38" CornerRadius="19" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Left" VerticalAlignment="Top">

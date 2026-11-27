@@ -79,8 +79,13 @@ public sealed class MailWorkspaceSession
     }
 
     /// <summary>Searches the current local mailbox. Folder and structured filters can be combined with text.</summary>
-    public async Task<ImmutableArray<MailConversationItem>> SearchAsync(MailSearchQuery? query = null,
-        CancellationToken cancellationToken = default)
+    public Task<ImmutableArray<MailConversationItem>> SearchAsync(MailSearchQuery? query = null, CancellationToken cancellationToken = default) =>
+        SearchAsync(query, flaggedOnly: false, cancellationToken);
+
+    public Task<ImmutableArray<MailConversationItem>> GetFlaggedAsync(CancellationToken cancellationToken = default) =>
+        SearchAsync(null, flaggedOnly: true, cancellationToken);
+
+    private async Task<ImmutableArray<MailConversationItem>> SearchAsync(MailSearchQuery? query, bool flaggedOnly, CancellationToken cancellationToken)
     {
         query ??= new();
         if (query.Folder is { } folder && !Enum.IsDefined(folder)) throw new ArgumentOutOfRangeException(nameof(query));
@@ -93,6 +98,7 @@ public sealed class MailWorkspaceSession
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (query.Folder is { } selected && selected != entry.Item.Folder) continue;
+            if (flaggedOnly && (!entry.Item.IsFlagged || entry.Item.Folder == MailFolder.Trash)) continue;
             var message = await ParseStoredAsync(entry, cancellationToken).ConfigureAwait(false);
             if (Matches(message, query)) result.Add(new(entry.Item, message));
         }

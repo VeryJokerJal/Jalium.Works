@@ -32,20 +32,29 @@ internal sealed class ServiceConfiguration
         if (!File.Exists(worker))
             throw new InvalidOperationException("找不到转换工作进程。请检查 JALIUM_WORKS_WORKER。");
         var root = Path.GetFullPath(Require("JALIUM_WORKS_SERVICE_DATA"));
+        var principals = ReadKeyEntries(authPath).ToDictionary(entry => entry.TokenSha256.ToUpperInvariant(),
+            entry => new ServicePrincipal(entry.TenantId, entry.SubjectId), StringComparer.Ordinal);
+        int concurrency = int.TryParse(values["JALIUM_WORKS_WORKERS"], out var budget) ? Math.Clamp(budget, 1, 4) : 2;
+        return new ServiceConfiguration(root, worker, concurrency, principals);
+    }
+
+    internal static KeyEntry[] ReadKeyEntries(string authPath)
+    {
+        if (new FileInfo(authPath).Length > 1024 * 1024)
+            throw new InvalidOperationException("服务密钥清单超过大小预算。");
         KeyEntry[]? entries;
         try { entries = JsonSerializer.Deserialize(File.ReadAllText(authPath), ServiceJson.Default.KeyEntryArray); }
         catch (JsonException) { throw new InvalidOperationException("服务密钥清单格式无效。请仅提供租户、调用方和令牌摘要。"); }
         if (entries is null || entries.Length is < 1 or > 500)
             throw new InvalidOperationException("服务密钥清单为空或超过数量预算。");
-        var principals = new Dictionary<string, ServicePrincipal>(StringComparer.Ordinal);
+        var digests = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var entry in entries)
         {
-            if (entry.TenantId == Guid.Empty || entry.SubjectId == Guid.Empty || entry.TokenSha256 is not { Length: 64 } hex
-                || !hex.All(Uri.IsHexDigit) || !principals.TryAdd(hex.ToUpperInvariant(), new ServicePrincipal(entry.TenantId, entry.SubjectId)))
+            if (entry is null || entry.TenantId == Guid.Empty || entry.SubjectId == Guid.Empty || entry.TokenSha256 is not { Length: 64 } hex
+                || !hex.All(Uri.IsHexDigit) || !digests.Add(hex))
                 throw new InvalidOperationException("服务密钥清单包含无效或重复的条目。");
         }
-        int concurrency = int.TryParse(values["JALIUM_WORKS_WORKERS"], out var budget) ? Math.Clamp(budget, 1, 4) : 2;
-        return new ServiceConfiguration(root, worker, concurrency, principals);
+        return entries;
     }
 
     internal ServicePrincipal? Authenticate(HttpRequest request)

@@ -99,6 +99,78 @@ public sealed class FixedPageFontTests
     }
 
     [Fact]
+    public async Task LinuxRegisteredStaticTrueTypeRetainsTheExistingGlyphGeometryAndSubsets()
+    {
+        if (!OperatingSystem.IsLinux() || Environment.GetEnvironmentVariable("FREETYPE_PROPERTIES") is not null) return;
+        using var face = InstalledOpenType();
+        var (bytes, index) = SourceBytes(face);
+        Assert.True(ManagedOpenTypeFace.TryOpen(bytes.AsMemory(), index, out var font));
+        if (!ManagedOpenTypeFace.GridFitMetrics.TryCreate(font, out _)) return;
+
+        string value = string.Join(' ', Enumerable.Repeat("Café quotations HiddenColumnProof T-Y.", 14));
+        var snapshot = Snapshot(new TextRun(value, new(face.FamilyName, 9.5)),
+            new TextRun(" Intricate punctuation at 10.5 points.", new(face.FamilyName, 10.5)));
+        var configured = Settings with { FontAssets = [new FixedPageFontAsset(bytes, index)] };
+        var native = await DocumentOutput.RenderPdfWithEnvironmentAsync(snapshot, "Managed registered asset", configured);
+        var installed = await DocumentOutput.RenderPdfAsync(snapshot, "Installed-file layout");
+        Assert.Equal(DocumentOutput.NativeWordManagedPdfVersion, native.RendererVersion);
+        Assert.Contains(installed.RendererVersion, new[] { DocumentOutput.NativeWordPdfVersion, DocumentOutput.NativeWordManagedPdfVersion });
+        var usage = Assert.Single(native.Environment!.Fonts);
+        Assert.Equal(FixedPageFontSource.RegisteredAsset, usage.Source);
+        Assert.Equal(Convert.ToHexString(SHA256.HashData(bytes.AsSpan())), usage.Fingerprint!.Sha256);
+        Assert.Equal(index, usage.Fingerprint.CollectionIndex);
+        Assert.Matches(@"/BaseFont /[A-Z]{6}\+", Encoding.ASCII.GetString(native.Bytes));
+
+        Assert.True(NativePdfStructure.TryReadLayoutPages(native.Bytes, 20, out var actual, default));
+        Assert.True(NativePdfStructure.TryReadLayoutPages(installed.Bytes, 20, out var expected, default));
+        Assert.Equal(installed.PageCount, native.PageCount);
+        Assert.True(native.PageCount > 1);
+        for (int page = 0; page < actual.Length; page++)
+        {
+            var ours = actual[page].Glyphs.ToArray();
+            var previous = expected[page].Glyphs.ToArray();
+            Assert.Equal(previous.Select(glyph => glyph.Value), ours.Select(glyph => glyph.Value));
+            for (int glyph = 0; glyph < ours.Length; glyph++)
+            {
+                Assert.InRange(ours[glyph].Start.X - previous[glyph].Start.X, -.05, .05);
+                Assert.InRange(ours[glyph].Start.Y - previous[glyph].Start.Y, -.05, .05);
+                Assert.InRange(ours[glyph].End.X - previous[glyph].End.X, -.05, .05);
+            }
+        }
+    }
+
+    [Fact]
+    public async Task LinuxSystemFontsKeepExplicitStylesAndReportTheDefaultFace()
+    {
+        if (!LinuxFontIdentity.TryCreate(out var identity) || !identity.UsesSystemDirectories ||
+            identity.Match("DejaVu Sans", isBold: true, italic: false) is not { } bold ||
+            identity.Match("DejaVu Sans Mono", isBold: false, italic: true) is not { } italic ||
+            identity.MatchPlatformDefault() is not { } platform || identity.Contains("Segoe UI")) return;
+        var snapshot = Snapshot(new TextRun("Bold sample. ", new("DejaVu Sans", 13, Bold: true)),
+            new TextRun("Italic sample. ", new("DejaVu Sans Mono", 13, Italic: true)),
+            new TextRun("Default sample. ", new(PointSize: 13)), new TextRun("Substituted sample.", new(MissingFamily, 13)));
+        var artifact = await DocumentOutput.RenderPdfWithEnvironmentAsync(snapshot, "Installed mixed styles", Settings);
+        Assert.Equal(DocumentOutput.NativeWordManagedPdfVersion, artifact.RendererVersion);
+        var environment = Assert.IsType<FixedPageEnvironment>(artifact.Environment);
+        Assert.True(environment.FontManifestComplete);
+        AssertFace("DejaVu Sans", bold, FixedPageFontSource.Installed, FixedPageFontIssue.None);
+        AssertFace("DejaVu Sans Mono", italic, FixedPageFontSource.Installed, FixedPageFontIssue.None);
+        AssertFace(null, platform, FixedPageFontSource.PlatformDefault, FixedPageFontIssue.None);
+        AssertFace(MissingFamily, platform, FixedPageFontSource.PlatformDefault, FixedPageFontIssue.RequestedFamilyMissing);
+        Assert.True(NativePdfStructure.TryReadPageText(artifact.Bytes, 1, out var text, default));
+        Assert.Equal("Bold sample. Italic sample. Default sample. Substituted sample.",
+            string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)));
+
+        void AssertFace(string? family, InstalledOpenTypeFont face, FixedPageFontSource source, FixedPageFontIssue issue)
+        {
+            var choice = Assert.Single(environment.Fonts, font => font.RequestedFamily == family);
+            Assert.Equal(source, choice.Source);
+            Assert.Equal(issue, choice.Issues);
+            Assert.Equal(Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(face.SourcePath))), choice.Fingerprint!.Sha256);
+        }
+    }
+
+    [Fact]
     public async Task FontWithoutSubsetPermissionCannotBeRegisteredForPdfExport()
     {
         using var face = InstalledOpenType();

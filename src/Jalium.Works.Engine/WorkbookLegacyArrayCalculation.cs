@@ -4,7 +4,7 @@ namespace Jalium.Works.Engine;
 
 public sealed partial class WorkbookCalculation
 {
-    private readonly Dictionary<(Guid Sheet, CellAddress Anchor), ArrayResult> _legacyArrayResults = [];
+    private readonly Dictionary<(Guid Sheet, CellAddress Anchor), (ArrayResult Array, uint ExternalLinks)> _legacyArrayResults = [];
     private readonly Dictionary<Guid, Dictionary<CellAddress, WorksheetArrayFormula>> _legacySlots = [];
 
     internal static bool ParsesArrayFormula(string formula) => ReadAuditExpression(formula) is not null;
@@ -45,7 +45,7 @@ public sealed partial class WorkbookCalculation
             _auditRecorder?.RecordCycle(sheet.Id, array.Anchor);
             return FormulaValue.Error("#CYCLE!");
         }
-        if (!_legacyArrayResults.TryGetValue(key, out var result))
+        if (!_legacyArrayResults.TryGetValue(key, out var cached))
         {
             var stored = sheet.Cells.GetValueOrDefault(array.Anchor);
             if (stored is not { IsFormula: true }) return FormulaValue.Error("#REF!");
@@ -53,23 +53,29 @@ public sealed partial class WorkbookCalculation
             _evaluatedFormulas++;
             var audit = _auditRecorder;
             audit?.Enter(sheet.Id, array.Anchor, WorksheetProtectionPolicy.CanShowFormula(sheet, array.Anchor));
+            uint externalBefore = _externalLinksSeen;
+            _externalLinksSeen = 0;
             try
             {
                 var expression = ReadAuditExpression(stored.Input);
-                result = expression is null ? ArrayResult.Failure("#PARSE!")
+                var result = expression is null ? ArrayResult.Failure("#PARSE!")
                     : expression.EvaluateArray(new Evaluation(this, sheet, array.Anchor, stored.Input, fixedArray: true));
+                cached = (result, _externalLinksSeen);
                 if (result.First is not { Kind: FormulaValueKind.Error, Text: "#LIMIT!" or "#CYCLE!" })
-                    _legacyArrayResults[key] = result;
+                    _legacyArrayResults[key] = cached;
             }
             finally
             {
+                _externalLinksSeen |= externalBefore;
                 audit?.Leave();
                 _evaluating.Remove(key);
             }
         }
+        var (arrayResult, externalLinks) = cached;
+        RememberExternal(externalLinks);
         int row = address.Row - array.Range.Top, column = address.Column - array.Range.Left;
-        var value = result.Values is null && result.First.Kind == FormulaValueKind.Error ? result.First
-            : row < result.Rows && column < result.Columns ? result.At(row, column) : FormulaValue.Error("#N/A");
+        var value = arrayResult.Values is null && arrayResult.First.Kind == FormulaValueKind.Error ? arrayResult.First
+            : row < arrayResult.Rows && column < arrayResult.Columns ? arrayResult.At(row, column) : FormulaValue.Error("#N/A");
         _auditRecorder?.RecordError(sheet.Id, address, value);
         return value;
     }

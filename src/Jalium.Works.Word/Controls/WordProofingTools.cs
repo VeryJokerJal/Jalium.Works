@@ -61,6 +61,7 @@ public partial class WordEditor
 
     private void CloseProofing()
     {
+        CloseStyleInspector();
         _proofingRequest.Cancel();
         _proofingSnapshot = null;
         ProofingVisibility = Visibility.Collapsed;

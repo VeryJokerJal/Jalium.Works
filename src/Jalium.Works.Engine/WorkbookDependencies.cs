@@ -110,6 +110,7 @@ public sealed partial class WorkbookCalculation
     private bool SameFormulaStructure(WorkbookDocument workbook)
         => workbook.Id == SourceWorkbook.Id && workbook.DateSystem == DateSystem &&
            workbook.DefinedNames.SequenceEqual(SourceWorkbook.DefinedNames) && workbook.Sheets.Length == _sheets.Count &&
+           workbook.ExternalLinks == SourceWorkbook.ExternalLinks &&
            workbook.Sheets.All(sheet => _sheets.TryGetValue(sheet.Id, out var old) && sheet.Name == old.Name &&
                sheet.Tables.SequenceEqual(old.Tables) && sheet.AutoFilter == old.AutoFilter &&
                sheet.ManuallyHiddenRows.SequenceEqual(old.ManuallyHiddenRows) && sheet.Outline == old.Outline &&
@@ -203,7 +204,7 @@ public sealed partial class WorkbookCalculation
         int cells = trace.Cells?.Count ?? 0, ranges = trace.Ranges?.Count ?? 0;
         if (_cache.Count >= DocumentValidation.MaximumCells || _pointCount + _rangeCount + cells + ranges > MaximumDependencyCount)
             return false;
-        var entry = new CachedFormula(value, trace.Cells?.ToArray() ?? [], trace.Ranges?.ToArray() ?? [], trace.Clock, trace.Filter);
+        var entry = new CachedFormula(value, trace.Cells?.ToArray() ?? [], trace.Ranges?.ToArray() ?? [], trace.Clock, trace.Filter, trace.ExternalLinks);
         _cache = _cache.Add(key, entry);
         foreach (var cell in entry.Cells) _cellDependents = AddToIndex(_cellDependents, cell, key);
         foreach (var (sheet, range) in entry.Ranges)
@@ -245,13 +246,14 @@ public sealed partial class WorkbookCalculation
         return dependents.IsEmpty ? index.Remove(key) : index.SetItem(key, dependents);
     }
 
-    private sealed record CachedFormula(FormulaValue Value, CellKey[] Cells, RangeKey[] Ranges, bool Clock, bool Filter);
+    private sealed record CachedFormula(FormulaValue Value, CellKey[] Cells, RangeKey[] Ranges, bool Clock, bool Filter, uint ExternalLinks);
 
     private sealed class FormulaTrace
     {
         public HashSet<CellKey>? Cells;
         public HashSet<RangeKey>? Ranges;
         public bool Clock, Filter;
+        public uint ExternalLinks;
         public bool Reusable = true;
 
         public void AddCell(CellKey key)

@@ -24,6 +24,8 @@ internal static partial class OpenXmlFormat
         string? glossary = controls.ReadGlossary();
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
         var numbering = new WordNumberingReader(package, part, notices);
+        var styles = ReadWordStyles(package, part, notices);
+        var styleIds = styles?.ParagraphStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
         var elements = body.Elements().ToArray();
         foreach (var element in elements)
@@ -32,7 +34,7 @@ internal static partial class OpenXmlFormat
             if (element.Name.LocalName == "p")
             {
                 var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
-                    numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures);
+                    numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures, styleIds: styleIds);
                 paragraphs.Add(paragraph);
                 if (Child(Child(element, "pPr"), "sectPr") is { } section)
                 {
@@ -50,15 +52,15 @@ internal static partial class OpenXmlFormat
                     paragraphs.Add(new TextParagraph(id, [TextRun.FromContentControl(control)]));
                 else
                     foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
-                        paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls));
+                        paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds: styleIds));
             }
             else if (element.Name.LocalName == "tbl" && ParseTable(element, package, tables.Count,
-                         paragraphs.Count == 0 ? null : paragraphs[^1].Id, part, notices, navigation, pictures, numbering, revisions, notes, controls) is { } table)
+                         paragraphs.Count == 0 ? null : paragraphs[^1].Id, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds) is { } table)
                 tables.Add(table);
             else if (element.Name.LocalName != "sectPr")
             {
                 foreach (var paragraph in ChildrenDeep(element, "p").Where(p => p.Name.Namespace == main.Name.Namespace))
-                    paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls));
+                    paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds: styleIds));
                 notices.Add(Loss("DOC-STRUCTURE", part, "表格、文档控件等复杂正文结构以文字投影显示。"));
             }
         }
@@ -106,14 +108,13 @@ internal static partial class OpenXmlFormat
         if (package.RelationshipTypes(part).Any(type => type is not ("styles" or "settings" or "webSettings" or "fontTable" or "theme" or "header" or "footer" or "hyperlink" or "image" or "numbering" or
                 "comments" or "commentsExtended" or "commentAnchors" or "footnotes" or "endnotes" or "customXml" or "glossaryDocument" or "chart")))
             notices.Add(Loss("DOC-RELATIONS", part, "部分未识别的关联对象需要在源文件中保留。"));
-        if (!package.UsesWorksIdentities && package.Related(part, "styles") is not null)
-            notices.Add(Loss("DOC-STYLESET", part, "外部样式集合以可识别的段落角色和直接格式呈现。"));
         if (paragraphs.Count == 0)
             paragraphs.Add(new TextParagraph(package.Identity("paragraph:0"), [new TextRun("")]));
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {
             Proofing = ReadWordDefaultProofing(package, part),
+            Styles = styles,
             Tables = tables.ToImmutable(),
             ListStyles = numbering.Styles,
             Lists = numbering.Lists,
@@ -219,7 +220,7 @@ internal static partial class OpenXmlFormat
 
     private static TextTable? ParseTable(XElement node, PackageReader package, int index, Guid? anchor, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures, WordNumberingReader numbering,
-        WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls)
+        WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls, HashSet<string>? styleIds)
     {
         var rowElements = Items(node, "tr").ToArray();
         if (rowElements.Length == 0)
@@ -250,7 +251,7 @@ internal static partial class OpenXmlFormat
                 occupied += span;
                 var paragraphs = ChildrenDeep(cell, "p").Select((element, n) =>
                     ParseParagraph(element, package.Identity($"{key}:p:{n}"), part, notices, navigation, pictures, numbering, revisions, notes, controls,
-                        allowFloatingPictures: false)).ToImmutableArray();
+                        allowFloatingPictures: false, styleIds: styleIds)).ToImmutableArray();
                 if (paragraphs.IsEmpty)
                     paragraphs = [new TextParagraph(package.Identity($"{key}:p:0"), [new TextRun("")])];
                 var color = HexColor(Attr(Child(Child(cell, "tcPr"), "shd"), "fill"));
@@ -272,30 +273,20 @@ internal static partial class OpenXmlFormat
     private static TextParagraph ParseParagraph(XElement paragraph, Guid id, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures,
         WordNumberingReader numbering, WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls,
-        bool sectionAtParagraph = false, bool allowFloatingPictures = true, WordFigureReader? figures = null)
+        bool sectionAtParagraph = false, bool allowFloatingPictures = true, WordFigureReader? figures = null, HashSet<string>? styleIds = null)
     {
         var properties = Child(paragraph, "pPr");
-        string roleText = (Attr(Child(properties, "pStyle"), "val") ?? "").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
+        string? nativeStyleId = Attr(Child(properties, "pStyle"), "val");
+        string? styleId = nativeStyleId is not null && styleIds?.Contains(nativeStyleId) == true ? nativeStyleId : null;
+        if (styleIds is not null && nativeStyleId is not null && styleId is null && !notices.Any(item => item.Code == "DOC-STYLE-REFERENCE"))
+            notices.Add(Loss("DOC-STYLE-REFERENCE", part, "部分段落引用了无法使用的样式。编辑副本使用当前文档的默认样式。"));
+        string roleText = (nativeStyleId ?? "").Replace(" ", "", StringComparison.Ordinal).ToUpperInvariant();
         int styledLevel = roleText.Length == 8 && roleText.StartsWith("HEADING", StringComparison.Ordinal) && roleText[7] is >= '1' and <= '9'
             ? roleText[7] - '0' : 0;
-        int explicitLevel = Integer(Attr(Child(properties, "outlineLvl"), "val"), -1);
-        int? outlineLevel = explicitLevel is >= 0 and < 9 ? explicitLevel + 1 : explicitLevel == 9 ? 0 : styledLevel >= 3 ? styledLevel :
-            roleText == "SUBTITLE" ? 0 : null;
-        var role = roleText switch
-        {
-            "TITLE" => ParagraphRole.Title,
-            "CAPTION" => ParagraphRole.Caption,
-            _ when styledLevel == 1 => ParagraphRole.Heading,
-            _ when styledLevel >= 2 || roleText == "SUBTITLE" => ParagraphRole.Subheading,
-            _ => ParagraphRole.Body
-        };
-        var alignment = Attr(Child(properties, "jc"), "val") switch
-        {
-            "center" => ParagraphAlignment.Center,
-            "right" or "end" => ParagraphAlignment.Right,
-            "both" or "distribute" => ParagraphAlignment.Justify,
-            _ => ParagraphAlignment.Left
-        };
+        int? outlineLevel = ReadWordOutline(Attr(Child(properties, "outlineLvl"), "val")) ??
+            (styleId is null && styledLevel >= 3 ? styledLevel : roleText == "SUBTITLE" ? 0 : null);
+        var role = TextStyleResolver.RoleFor(nativeStyleId);
+        var alignment = ReadWordAlignment(Attr(Child(properties, "jc"), "val"));
         var list = numbering.Read(properties);
         if (properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
             && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof"))
@@ -450,8 +441,10 @@ internal static partial class OpenXmlFormat
         {
             SnapToGrid = ParagraphFlag("snapToGrid")
         };
-        return positions.Apply(new TextParagraph(id, runs.ToImmutable(), role, alignment)
+        return positions.Apply(new TextParagraph(id, runs.ToImmutable(), role, alignment ?? ParagraphAlignment.Left)
         {
+            StyleId = styleId,
+            ExplicitAlignment = alignment == ParagraphAlignment.Left,
             Numbering = list,
             Typography = typography == new TextTypography() ? null : typography,
             SuppressLineNumbering = ParagraphFlag("suppressLineNumbers") == true,
@@ -521,7 +514,8 @@ internal static partial class OpenXmlFormat
                 new XElement(W + "body", content, WriteSection(sectionIndex))));
         relationships.AddRange(pictures.Relationships);
         package.Relationships(part, relationships, navigation.Relationships);
-        var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing);
+        if (document.Styles is not null) package.Identity(StyleSheetIdentityKey, StyleSheetMarker);
+        var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing, document.Styles);
         styles.Add(notes.Styles());
         package.Add("word/styles.xml", styles, "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
 
@@ -576,11 +570,8 @@ internal static partial class OpenXmlFormat
             ParagraphFlag("autoSpaceDN", paragraph.Typography?.SpaceDigits),
             ParagraphFlag("snapToGrid", paragraph.Typography?.SnapToGrid),
             WordNumberingWriter.WriteIndent(paragraph.Numbering));
-        if (paragraph.Alignment != ParagraphAlignment.Left)
-            properties.Add(new XElement(W + "jc", new XAttribute(W + "val", paragraph.Alignment switch
-            {
-                ParagraphAlignment.Center => "center", ParagraphAlignment.Right => "right", _ => "both"
-            })));
+        if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left)
+            properties.Add(WriteWordStyleAlignment(paragraph.Alignment));
         if (paragraph.OutlineLevel is { } level)
             properties.Add(new XElement(W + "outlineLvl", new XAttribute(W + "val", level == 0 ? 9 : level - 1)));
         if (paragraph.Proofing is { } proofing && (proofing.Language is not null || proofing.Disabled))
@@ -676,13 +667,19 @@ internal static partial class OpenXmlFormat
         return item;
     }
 
-    private static XElement WriteTextStyles(bool hasLinks, WordNumberingWriter numbering, TextProofingSettings? proofing)
+    private static XElement WriteTextStyles(bool hasLinks, WordNumberingWriter numbering, TextProofingSettings? proofing, TextStyleSheet? sheet)
     {
         var styles = new XElement(W + "styles", new XAttribute(XNamespace.Xmlns + "w", W));
+        var defaultRun = WriteStyleRunFormat(sheet?.Defaults) ?? new XElement(W + "rPr");
         if (proofing is { } options && (options.DefaultLanguage is not null || !options.Enabled))
-            styles.Add(new XElement(W + "docDefaults", new XElement(W + "rPrDefault",
-                new XElement(W + "rPr", WriteProofingProperties(options.DefaultLanguage, !options.Enabled)))));
-        foreach (var role in Enum.GetValues<ParagraphRole>())
+            defaultRun.Add(WriteProofingProperties(options.DefaultLanguage, !options.Enabled));
+        var defaultParagraph = WriteStyleParagraphFormat(sheet?.Defaults);
+        if (defaultRun.HasElements || defaultParagraph is not null)
+            styles.Add(new XElement(W + "docDefaults", defaultRun.HasElements ? new XElement(W + "rPrDefault", defaultRun) : null,
+                defaultParagraph is not null ? new XElement(W + "pPrDefault", defaultParagraph) : null));
+        if (sheet is not null)
+            styles.Add(WriteNamedParagraphStyles(sheet));
+        foreach (var role in sheet is null ? Enum.GetValues<ParagraphRole>() : [])
         {
             var name = RoleName(role);
             bool normal = role == ParagraphRole.Body;
@@ -715,7 +712,7 @@ internal static partial class OpenXmlFormat
                 new XElement(W + "name", new XAttribute(W + "val", "Hyperlink")),
                 new XElement(W + "rPr", new XElement(W + "color", new XAttribute(W + "val", "315F9D")),
                     new XElement(W + "u", new XAttribute(W + "val", "single")))));
-        styles.Add(numbering.WriteAdditionalStyles());
+        styles.Add(numbering.WriteAdditionalStyles(sheet));
         return styles;
     }
 }

@@ -1,10 +1,8 @@
 using System.Collections.Immutable;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json.Serialization;
 using Jalium.Works.Engine;
-using UglyToad.PdfPig.Content;
 
 namespace Jalium.Works.Output;
 
@@ -31,29 +29,45 @@ public static partial class DocumentOutput
     private const int MaximumSearchCharacters = 8_000_000;
 
     public static Task<PdfTextSearchReport> SearchPdfTextAsync(ImmutableArray<byte> bytes, string query,
-        CancellationToken cancellationToken = default) => SearchPdfTextCoreAsync(bytes, query, null, cancellationToken);
+        CancellationToken cancellationToken = default) => SearchPdfTextCoreAsync(bytes, query, cancellationToken);
 
     internal static Task<PdfTextSearchReport> SearchPdfTextCoreAsync(ImmutableArray<byte> bytes, string query,
-        string? authorizedPassword, CancellationToken token) => Task.Run(() =>
+        CancellationToken token, ReadOnlyMemory<char>? protectedPassword = null) => Task.Run(() =>
     {
         token.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(query)) return new PdfTextSearchReport(0, 0, [], false);
         if (query.Length > 512) throw new ArgumentException("查找文字最多可输入 512 个字符。", nameof(query));
-        string needle = string.Join(' ', Normalized(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         if (bytes.IsDefaultOrEmpty || bytes.Length > PdfPageComposer.MaximumBytes)
             throw new InvalidDataException("输入无效或超过 PDF 文件预算。");
-        using var document = OpenPdfForContent(ImmutableCollectionsMarshal.AsArray(bytes)!, authorizedPassword);
-        if (document.NumberOfPages > 500)
-            throw new NotSupportedException("整本查找目前支持最多 500 页。可以复制当前页的文本。");
+        if (protectedPassword is { } password)
+        {
+            if (NativePdfStructure.TryReadAuthorizedSearchPages(bytes.AsMemory(), password, 500, out var native, token) ||
+                NativePdfStructure.TryReadAuthorizedSearchPages(bytes.AsMemory(), password, 500, out native, token,
+                    NativePdfTextClipMode.Ignore))
+                return BuildSearchReport(native.Length, number => native[number - 1], query, token);
+            throw PdfAccessException.Unsupported();
+        }
+        if (NativePdfStructure.TryReadSearchPages(bytes.AsMemory(), 500, out var pages, token) ||
+            NativePdfStructure.TryReadUnclippedTextPages(bytes.AsMemory(), 500, out pages, token))
+            return BuildSearchReport(pages.Length, number => pages[number - 1], query, token);
+        RequireSearchPageBudget(ReadUnprotectedPdfPageCount(bytes.AsMemory(), token));
+        throw UnreadablePdfText();
+    }, token);
+
+    internal static PdfTextSearchReport BuildSearchReport(int pageCount, Func<int, NativePdfTextSearchPage> readPage,
+        string query, CancellationToken token)
+    {
+        RequireSearchPageBudget(pageCount);
+        string needle = string.Join(' ', Normalized(query).Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         var hits = ImmutableArray.CreateBuilder<PdfSearchHit>();
         var textlessPages = ImmutableArray.CreateBuilder<int>();
         int pagesWithText = 0, characters = 0, available = MaximumSearchOccurrences;
         bool limited = false;
-        for (int number = 1; number <= document.NumberOfPages; number++)
+        for (int number = 1; number <= pageCount; number++)
         {
             token.ThrowIfCancellationRequested();
-            var page = document.GetPage(number);
-            var index = PdfPageSearchIndex.Build(page, token);
+            var page = readPage(number);
+            var index = PdfPageSearchIndex.Build(page.Glyphs, number, token);
             if (index.Text.Length == 0)
             {
                 textlessPages.Add(number);
@@ -75,7 +89,7 @@ public static partial class DocumentOutput
                 // Keep one location for each matching page even when a common term consumes the detail budget.
                 if (available > 0 || count == 1)
                 {
-                    var bounds = index.Bounds(position, needle.Length, page);
+                    var bounds = index.Bounds(position, needle.Length, page.Frame);
                     occurrences.Add(new(count, index.Preview(position, needle.Length), bounds));
                     available = Math.Max(0, available - 1);
                 }
@@ -84,9 +98,15 @@ public static partial class DocumentOutput
             }
             if (count != 0) hits.Add(new(number, count, preview) { Occurrences = occurrences.ToImmutable() });
         }
-        return new PdfTextSearchReport(document.NumberOfPages, pagesWithText, hits.ToImmutable(), limited)
+        return new PdfTextSearchReport(pageCount, pagesWithText, hits.ToImmutable(), limited)
             { PagesWithoutText = textlessPages.ToImmutable() };
-    }, token);
+    }
+
+    private static void RequireSearchPageBudget(int pageCount)
+    {
+        if (pageCount > 500)
+            throw new NotSupportedException("整本查找目前支持最多 500 页。可以复制当前页的文本。");
+    }
 
     private static string Normalized(string value)
     {
@@ -96,15 +116,15 @@ public static partial class DocumentOutput
 
     private sealed record PdfPageSearchIndex(string Text, int[]? RawOffsets, List<SearchGlyph> Glyphs)
     {
-        internal static PdfPageSearchIndex Build(Page page, CancellationToken token)
+        internal static PdfPageSearchIndex Build(IEnumerable<NativePdfTextGlyph> letters, int pageNumber, CancellationToken token)
         {
             var raw = new StringBuilder();
-            var glyphs = new List<SearchGlyph>(Math.Min(page.Letters.Count, 16_384));
-            Letter? previous = null;
+            var glyphs = new List<SearchGlyph>(letters.TryGetNonEnumeratedCount(out int count) ? Math.Min(count, 16_384) : 0);
+            NativePdfTextGlyph? previous = null;
             bool whitespace = false;
             int line = 0;
             int visited = 0;
-            foreach (var letter in page.Letters)
+            foreach (var letter in letters)
             {
                 if ((++visited & 1023) == 0) token.ThrowIfCancellationRequested();
                 string value = letter.Value;
@@ -114,10 +134,10 @@ public static partial class DocumentOutput
                     continue;
                 }
                 if (value.Length > MaximumSearchPageCharacters - raw.Length - 1)
-                    throw new InvalidDataException($"第 {page.Number} 页的文字量超过查找预算。");
-                if (previous is not null)
+                    throw new InvalidDataException($"第 {pageNumber} 页的文字量超过查找预算。");
+                if (previous is { } previousLetter)
                 {
-                    var (nextLine, gap) = Separation(previous, letter);
+                    var (nextLine, gap) = Separation(previousLetter, letter);
                     if (nextLine) line++;
                     var prior = raw[^1];
                     if (prior != ' ' && (whitespace || (nextLine || gap) && !(EastAsianSearch(prior) && EastAsianSearch(value[0]))))
@@ -132,14 +152,14 @@ public static partial class DocumentOutput
                     }
                     else raw.Append(valueChar);
                 }
-                glyphs.Add(new(start, raw.Length, line, letter.BoundingBox));
+                glyphs.Add(new(start, raw.Length, line, letter.Ink));
                 previous = letter;
                 whitespace = false;
             }
             string displayed = raw.ToString().TrimEnd();
             string normalized = Normalized(displayed);
             if (normalized.Length > MaximumSearchPageCharacters)
-                throw new InvalidDataException($"第 {page.Number} 页的文字量超过查找预算。");
+                throw new InvalidDataException($"第 {pageNumber} 页的文字量超过查找预算。");
             if (normalized == displayed) return new(displayed, null, glyphs);
             // One glyph may represent a ligature and several adjacent glyphs may form one Unicode grapheme.
             var offsets = new List<int>(normalized.Length);
@@ -163,9 +183,11 @@ public static partial class DocumentOutput
             return (first > 0 ? "…" : "") + Text[first..last].Trim() + (last < Text.Length ? "…" : "");
         }
 
-        internal ImmutableArray<LogicalBounds> Bounds(int start, int length, Page page)
+        internal ImmutableArray<LogicalBounds> Bounds(int start, int length, NativePdfPageMetadata frame)
         {
-            if (RawOffsets is { Length: 0 } || !double.IsFinite(page.Width + page.Height) || page.Width <= 0 || page.Height <= 0)
+            var crop = frame.CropBox;
+            double width = crop.Right - crop.Left, height = crop.Top - crop.Bottom;
+            if (RawOffsets is { Length: 0 } || !double.IsFinite(width + height) || width <= 0 || height <= 0)
                 return [];
             if (RawOffsets is { } positions)
             {
@@ -188,17 +210,19 @@ public static partial class DocumentOutput
             for (int i = low; i < Glyphs.Count && Glyphs[i].Start < start + length; i++)
             {
                 var glyph = Glyphs[i];
-                var b = glyph.Rectangle;
-                double left = Math.Min(Math.Min(b.BottomLeft.X, b.TopLeft.X), Math.Min(b.BottomRight.X, b.TopRight.X));
-                double right = Math.Max(Math.Max(b.BottomLeft.X, b.TopLeft.X), Math.Max(b.BottomRight.X, b.TopRight.X));
-                double bottom = Math.Min(Math.Min(b.BottomLeft.Y, b.TopLeft.Y), Math.Min(b.BottomRight.Y, b.TopRight.Y));
-                double top = Math.Max(Math.Max(b.BottomLeft.Y, b.TopLeft.Y), Math.Max(b.BottomRight.Y, b.TopRight.Y));
-                if (!double.IsFinite(left + right + top + bottom)) continue;
-                left = Math.Clamp(left / page.Width, 0, 1);
-                right = Math.Clamp(right / page.Width, 0, 1);
-                top = Math.Clamp(1 - top / page.Height, 0, 1);
-                bottom = Math.Clamp(1 - bottom / page.Height, 0, 1);
+                if (glyph.Rectangle is not { } b || !double.IsFinite(b.Left + b.Right + b.Top + b.Bottom)) continue;
+                double left = Math.Clamp((b.Left - crop.Left) / width, 0, 1);
+                double right = Math.Clamp((b.Right - crop.Left) / width, 0, 1);
+                double top = Math.Clamp(1 - (b.Top - crop.Bottom) / height, 0, 1);
+                double bottom = Math.Clamp(1 - (b.Bottom - crop.Bottom) / height, 0, 1);
                 if (left >= right || top >= bottom) continue;
+                (left, top, right, bottom) = frame.Rotation switch
+                {
+                    90 => (1 - bottom, left, 1 - top, right),
+                    180 => (1 - right, 1 - bottom, 1 - left, 1 - top),
+                    270 => (top, 1 - right, bottom, 1 - left),
+                    _ => (left, top, right, bottom)
+                };
                 if (current is { } box && line == glyph.Line)
                     current = FromEdges(Math.Min(box.X, left), Math.Min(box.Y, top),
                         Math.Max(box.X + box.Width, right), Math.Max(box.Y + box.Height, bottom));
@@ -217,15 +241,15 @@ public static partial class DocumentOutput
             new(left, top, right - left, bottom - top);
     }
 
-    private readonly record struct SearchGlyph(int Start, int End, int Line, UglyToad.PdfPig.Core.PdfRectangle Rectangle);
+    private readonly record struct SearchGlyph(int Start, int End, int Line, NativePdfBox? Rectangle);
 
     private static bool EastAsianSearch(char value) => value is >= '\u2e80' and <= '\u9fff' or >= '\uac00' and <= '\ud7af';
 
-    private static (bool NewLine, bool WordSpace) Separation(Letter previous, Letter current)
+    private static (bool NewLine, bool WordSpace) Separation(NativePdfTextGlyph previous, NativePdfTextGlyph current)
     {
-        var lastStart = previous.StartBaseLine;
-        var lastEnd = previous.EndBaseLine;
-        var next = current.StartBaseLine;
+        var lastStart = previous.Start;
+        var lastEnd = previous.End;
+        var next = current.Start;
         double dx = lastEnd.X - lastStart.X, dy = lastEnd.Y - lastStart.Y;
         double length = Math.Sqrt(dx * dx + dy * dy);
         if (!double.IsFinite(length) || length <= .01) return (false, false);

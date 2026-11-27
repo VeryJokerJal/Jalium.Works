@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Xml.Linq;
 using DocumentFormat.OpenXml.Packaging;
@@ -17,6 +18,68 @@ public sealed class WordFloatingPictureTests
     private static readonly SKColor PictureColor = new(183, 49, 82);
     private static readonly XNamespace Drawing = "http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing";
     private const string Words = "ALPHA BRAVO CHARLIE DELTA ECHO FOXTROT GOLF HOTEL INDIA JULIET KILO LIMA MIKE NOVEMBER OSCAR PAPA";
+
+    [Theory]
+    [InlineData(TextPictureWrap.BehindText)]
+    [InlineData(TextPictureWrap.InFrontOfText)]
+    [InlineData(TextPictureWrap.Square)]
+    [InlineData(TextPictureWrap.TopAndBottom)]
+    public async Task ManagedAnchoredPictureKeepsWrapLayeringAndSearchableText(TextPictureWrap mode)
+    {
+        if (!OperatingSystem.IsWindows() && (!LinuxFontIdentity.TryCreate(out var fonts) ||
+            fonts.Match("DejaVu Sans", isBold: false, italic: false) is null)) return;
+        string font = OperatingSystem.IsWindows() ? "Arial" : "DejaVu Sans";
+        var upper = SolidImage([183, 49, 82, 255]);
+        var lower = SolidImage([64, 120, 75, 255]);
+        var anchor = new TextPictureAnchor(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Page,
+            X: 36, Y: 36, Wrap: mode, DistanceRight: 8, DistanceBottom: 8, ZOrder: 4);
+        var paragraph = new TextParagraph(Guid.NewGuid(),
+        [
+            TextRun.FromPicture(MakePicture(upper, anchor)),
+            TextRun.FromPicture(MakePicture(lower, anchor with { ZOrder = 2 })),
+            new("Hello. hold the line.", new(font, 10.5))
+        ]);
+        var document = new TextDocument(Guid.NewGuid(), [paragraph], SmallPage)
+        {
+            Assets = ImmutableDictionary<Guid, RasterAsset>.Empty.Add(upper.Id, upper).Add(lower.Id, lower)
+        };
+        var snapshot = DocumentSession.FromDocument(document).Snapshot;
+        var expected = await DocumentOutput.RenderPdfAsync(snapshot with { Document = document with { PageDecorations = new() } }, "Legacy");
+        var rendered = await DocumentOutput.RenderPdfAsync(snapshot, "Managed floating pictures");
+        Assert.Equal(DocumentOutput.NativeWordManagedPdfVersion, rendered.RendererVersion);
+        Assert.Equal(expected.PageCount, rendered.PageCount);
+        Assert.Single(await DocumentOutput.FindPdfAsync([.. rendered.Bytes], "Hello."));
+        using var before = UglyToad.PdfPig.PdfDocument.Open(expected.Bytes);
+        using var after = UglyToad.PdfPig.PdfDocument.Open(rendered.Bytes);
+        var legacy = before.GetPage(1);
+        var actual = after.GetPage(1);
+        Assert.Equal(2, actual.GetImages().Count());
+        var beforeGlyphs = legacy.Letters.Where(letter => !string.IsNullOrWhiteSpace(letter.Value)).ToArray();
+        var afterGlyphs = actual.Letters.Where(letter => !string.IsNullOrWhiteSpace(letter.Value)).ToArray();
+        Assert.Equal(beforeGlyphs.Select(letter => letter.Value), afterGlyphs.Select(letter => letter.Value));
+        for (int index = 0; index < beforeGlyphs.Length; index++)
+        {
+            Assert.InRange(afterGlyphs[index].StartBaseLine.X - beforeGlyphs[index].StartBaseLine.X, -.05, .05);
+            Assert.InRange(afterGlyphs[index].StartBaseLine.Y - beforeGlyphs[index].StartBaseLine.Y, -.05, .05);
+        }
+
+        var options = new PngPageOptions(Dpi: 144);
+        Assert.NotNull(DocumentOutput.PrepareManagedWordPng(snapshot, document, options, null, default));
+        using var stream = new MemoryStream();
+        await DocumentOutput.RenderPagePngAsync(snapshot, stream, options);
+        var image = RasterAssetDecoder.Decode(RasterAsset.Read(stream.ToArray()));
+        Assert.Equal(new byte[] { 183, 49, 82, 255 }, Pixel(42, 64));
+        int textInPicture = 0;
+        for (int y = 38; y < 54; y++)
+            for (int x = 38; x < 114; x++)
+                if (Pixel(x, y)[0] < 100) textInPicture++;
+        if (mode == TextPictureWrap.BehindText) Assert.InRange(textInPicture, 10, int.MaxValue);
+        else Assert.Equal(0, textInPicture);
+
+        byte[] Pixel(int x, int y) => image.Pixels.AsSpan(((y * 2) * image.Width + x * 2) * 4, 4).ToArray();
+        static RasterAsset SolidImage(byte[] color) =>
+            RasterAsset.Read(PngPageWriter.EncodeRgba(2, 2, [.. color, .. color, .. color, .. color]));
+    }
 
     [Fact]
     public async Task NativeAnchorsAndTheirAssetRoundTripInDocxAndWorks()

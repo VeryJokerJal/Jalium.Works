@@ -76,6 +76,7 @@ public partial class WordEditor : DocumentPane
         {
             if (_editor is WordTextCanvas previousCanvas) previousCanvas.SetPictureAssets(null);
             _editor.TextChanged -= Edited;
+            _editor.SelectionChanged -= StyleSelectionChanged;
             _editor.PreviewKeyDown -= HandleFormatShortcut;
             _editor.PreviewTextInput -= GuardListInput;
             _editor.PreviewMouseDoubleClick -= OpenPictureMarker;
@@ -89,6 +90,7 @@ public partial class WordEditor : DocumentPane
         BindDecorations();
         BindNotes();
         BindReferences();
+        BindStyleInspector();
         _editor = GetTemplateChild("PART_Text") as RichTextBox;
         _pageView = GetTemplateChild("PART_PageView") as WordPageView;
         _paper = GetTemplateChild("PART_Paper") as Border;
@@ -109,6 +111,7 @@ public partial class WordEditor : DocumentPane
         if (_editor is not null)
         {
             _editor.TextChanged += Edited;
+            _editor.SelectionChanged += StyleSelectionChanged;
             _editor.PreviewKeyDown += HandleFormatShortcut;
             _editor.PreviewTextInput += GuardListInput;
             _editor.PreviewMouseDoubleClick += OpenPictureMarker;
@@ -128,6 +131,7 @@ public partial class WordEditor : DocumentPane
         CloseDecorations();
         CloseNotes();
         CloseReferences();
+        CloseStyleInspector();
         CancelFieldCommand();
         CloseOutline();
         _tools.Protection.Close();
@@ -166,6 +170,7 @@ public partial class WordEditor : DocumentPane
         _tools.Navigation.Refresh(document);
         _tools.Pictures.Refresh(document);
         _tools.Figures.Refresh(snapshot);
+        RefreshStyleInspector(document);
         _tables?.Update(this, document);
         if (_displayed is null && document.Tables.Length != 0 && !_tools.PageBands.IsOpen && ReferencesVisibility != Visibility.Visible)
             _tools.TablesVisible = true;
@@ -186,7 +191,8 @@ public partial class WordEditor : DocumentPane
             canvas?.SetControlPresence(document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.ContentControl is not null)));
         }
         if (_displayed is { } current && current.Paragraphs == document.Paragraphs && current.Tables == document.Tables &&
-            current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles || _applyingEdit)
+            current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles &&
+            current.Styles == document.Styles || _applyingEdit)
         {
             _displayed = document;
             return;
@@ -205,14 +211,20 @@ public partial class WordEditor : DocumentPane
                 FontFamily = new FontFamily("Segoe UI"), Foreground = UiState.Brush("#1B2921"), FontSize = 11.5 * DipsPerPoint, PagePadding = new Thickness(0)
             };
             var markers = TextNumbering.Resolve(document);
+            var styles = new TextStyleResolver(document.Styles);
             var projected = new Dictionary<Guid, Paragraph>();
             foreach (var model in document.Paragraphs)
             {
                 if (_chapterOwners.ContainsKey(model.Id)) continue;
-                var para = new Paragraph { TextAlignment = ToAlignment(model.Alignment) };
+                var style = styles.ForParagraph(model);
+                var alignment = TextStyleResolver.Alignment(model, style);
+                var para = new Paragraph { TextAlignment = ToAlignment(alignment) };
                 var marker = markers.GetValueOrDefault(model.Id);
-                ApplyRole(para, model.Role, marker);
-                _paragraphMap.Add(para, new ParagraphInfo(model.Id, model.Role, model.Numbering, marker));
+                ApplyRole(para, model.Role, marker, style);
+                _paragraphMap.Add(para, new ParagraphInfo(model.Id, model.Role, model.Numbering, marker)
+                {
+                    ProjectedAlignment = alignment
+                });
                 PresentParagraph(para, model);
                 if (marker is { Text.Length: > 0 })
                     ProjectListMarker(para, marker);
@@ -401,13 +413,21 @@ public partial class WordEditor : DocumentPane
                 runs = [new TextRun("")];
             var sameSlot = paragraphs.Count < original.Paragraphs.Length ? original.Paragraphs[paragraphs.Count] : null;
             var previous = sameSlot?.Id == model.Id ? sameSlot : (originalById ??= original.Paragraphs.ToDictionary(item => item.Id)).GetValueOrDefault(model.Id);
-            var alignment = FromAlignment(paragraph.TextAlignment);
-            paragraphs.Add(previous is not null && previous.Role == model.Role && previous.Alignment == alignment && previous.Numbering == model.Numbering
+            var currentAlignment = FromAlignment(paragraph.TextAlignment);
+            bool alignmentEdited = model.AlignmentEdited || model.ProjectedAlignment != currentAlignment;
+            var alignment = !alignmentEdited && previous is not null ? previous.Alignment : currentAlignment;
+            bool explicitlyLeft = alignmentEdited ? alignment == ParagraphAlignment.Left && original.Styles is not null : previous?.ExplicitAlignment == true;
+            model.ProjectedAlignment = currentAlignment;
+            model.AlignmentEdited = false;
+            paragraphs.Add(previous is not null && previous.Role == model.Role && previous.Alignment == alignment &&
+                previous.ExplicitAlignment == explicitlyLeft && previous.Numbering == model.Numbering
                 && previous.Runs.SequenceEqual(runs) ? previous :
                 new TextParagraph(model.Id, runs, model.Role, alignment)
                 {
                     Numbering = model.Numbering, Typography = previous?.Typography,
                     Proofing = previous?.Proofing,
+                    StyleId = previous?.Role == model.Role ? previous.StyleId : null,
+                    ExplicitAlignment = explicitlyLeft,
                     SuppressLineNumbering = previous?.SuppressLineNumbering == true,
                     OutlineLevel = previous?.Role == model.Role ? previous.OutlineLevel : null
                 });
@@ -520,14 +540,20 @@ public partial class WordEditor : DocumentPane
                     var localSize = run.ReadLocalValue(TextElement.FontSizeProperty);
                     var font = run.ReadLocalValue(TextElement.FontFamilyProperty) as FontFamily;
                     var color = run.ReadLocalValue(TextElement.ForegroundProperty) as SolidColorBrush;
+                    var weight = run.ReadLocalValue(TextElement.FontWeightProperty);
+                    var slant = run.ReadLocalValue(TextElement.FontStyleProperty);
+                    var decorations = run.ReadLocalValue(TextElement.TextDecorationsProperty);
+                    bool bold = Equals(weight, FontWeights.Bold), italic = Equals(slant, FontStyles.Italic);
+                    bool underlined = decorations is TextDecorationCollection { Count: > 0 };
                     yield return new TextRun(IsLiteralPictureCharacter(run) ? content : StripPictureCharacters(content), new TextFormat(font?.Source,
                         localSize is double size ? size / DipsPerPoint : null,
                         color is null ? null : $"#{color.Color.R:X2}{color.Color.G:X2}{color.Color.B:X2}",
-                        run.ReadLocalValue(TextElement.FontWeightProperty) is FontWeight weight && weight == FontWeights.Bold,
-                        Equals(run.ReadLocalValue(TextElement.FontStyleProperty), FontStyles.Italic),
-                        run.ReadLocalValue(TextElement.TextDecorationsProperty) is TextDecorationCollection decoration && decoration.Count > 0)
+                        bold, italic, underlined)
                     {
-                        SnapToGrid = run.GetValue(RunSnapToGridProperty) as bool?
+                        SnapToGrid = run.GetValue(RunSnapToGridProperty) as bool?,
+                        ExplicitOverrides = (!bold && weight is FontWeight ? TextFormatOverride.Bold : TextFormatOverride.None) |
+                            (!italic && slant is FontStyle ? TextFormatOverride.Italic : TextFormatOverride.None) |
+                            (!underlined && !ReferenceEquals(decorations, DependencyProperty.UnsetValue) ? TextFormatOverride.Underline : TextFormatOverride.None)
                     });
                 }
             }
@@ -553,13 +579,16 @@ public partial class WordEditor : DocumentPane
         if (model.Format.PointSize is { } size) run.FontSize = size * DipsPerPoint;
         if (model.Format.Color is { } color) run.Foreground = UiState.Brush(color);
         if (model.Format.Bold) run.FontWeight = FontWeights.Bold;
+        else if (model.Format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold)) run.FontWeight = FontWeights.Normal;
         if (model.Format.Italic) run.FontStyle = FontStyles.Italic;
+        else if (model.Format.ExplicitOverrides.HasFlag(TextFormatOverride.Italic)) run.FontStyle = FontStyles.Normal;
         if (model.Format.Underline) run.TextDecorations = TextDecorations.Underline;
+        else if (model.Format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline)) run.TextDecorations = new TextDecorationCollection();
         if (model.Format.SnapToGrid is { } snap) run.SetValue(RunSnapToGridProperty, snap);
         return run;
     }
 
-    private static void ApplyRole(Paragraph paragraph, ParagraphRole role, TextListMarker? marker = null)
+    private static void ApplyRole(Paragraph paragraph, ParagraphRole role, TextListMarker? marker = null, TextStyleProperties? style = null)
     {
         (double size, bool bold, double top, double bottom) = role switch
         {
@@ -569,12 +598,19 @@ public partial class WordEditor : DocumentPane
             ParagraphRole.Caption => (10, false, 3, 8),
             _ => (11.5, false, 0, 8)
         };
-        paragraph.FontSize = size * DipsPerPoint;
-        paragraph.FontWeight = bold ? FontWeights.Bold : FontWeights.Normal;
-        if (role == ParagraphRole.Caption) paragraph.Foreground = UiState.Brush("#4A5E56");
+        paragraph.FontSize = (style?.PointSize ?? size) * DipsPerPoint;
+        paragraph.FontWeight = (style?.Bold ?? bold) ? FontWeights.Bold : FontWeights.Normal;
+        if (style?.Font is { } font) paragraph.FontFamily = new FontFamily(font);
+        else paragraph.ClearValue(TextElement.FontFamilyProperty);
+        if (style?.Italic == true) paragraph.FontStyle = FontStyles.Italic;
+        else paragraph.ClearValue(TextElement.FontStyleProperty);
+        if (style?.Underline == true) paragraph.TextDecorations = TextDecorations.Underline;
+        else paragraph.ClearValue(TextElement.TextDecorationsProperty);
+        if (style?.Color is { } color) paragraph.Foreground = UiState.Brush(color);
+        else if (role == ParagraphRole.Caption) paragraph.Foreground = UiState.Brush("#4A5E56");
         else paragraph.ClearValue(TextElement.ForegroundProperty);
         double indent = marker is null ? 0 : Math.Max(0, marker.TextIndent - marker.HangingIndent) * DipsPerPoint;
-        paragraph.Margin = new Thickness(indent, top, 0, bottom);
+        paragraph.Margin = new Thickness(indent, style?.SpaceBefore * DipsPerPoint ?? top, 0, style?.SpaceAfter * DipsPerPoint ?? bottom);
         if (marker is not null)
         {
             double hanging = Math.Min(marker.TextIndent, marker.HangingIndent) * DipsPerPoint;
@@ -589,6 +625,15 @@ public partial class WordEditor : DocumentPane
         _typingGroup = Guid.Empty;
         var selection = _editor.Selection;
         var para = selection.Start.Paragraph;
+        if (Enum.TryParse<ParagraphRole>(setting, out var selectedRole) &&
+            Session?.Snapshot.Document is TextDocument { Styles: { } sheet })
+        {
+            CommitPendingInput();
+            if (Session?.Snapshot.Document is TextDocument current && ReadNavigationRange(current) is { } range)
+                ApplyRoleStyle(sheet, range.ParagraphId, selectedRole);
+            _editor.Focus();
+            return;
+        }
         _projecting = true;
         try
         {
@@ -601,7 +646,10 @@ public partial class WordEditor : DocumentPane
                 ApplyRole(para, role, info.Marker);
             }
             else if (Enum.TryParse<ParagraphAlignment>(setting, out var alignment) && para is not null)
+            {
                 para.TextAlignment = ToAlignment(alignment);
+                if (_paragraphMap.TryGetValue(para, out var identity)) identity.AlignmentEdited = true;
+            }
             else
             {
                 TextRange current = selection.IsEmpty && para is not null ? new TextRange(para.ContentStart, para.ContentEnd) : selection;
@@ -617,7 +665,8 @@ public partial class WordEditor : DocumentPane
                         break;
                     case "Underline":
                         current.ApplyPropertyValue(TextElement.TextDecorationsProperty,
-                            current.GetPropertyValue(TextElement.TextDecorationsProperty) is TextDecorationCollection c && c.Count != 0 ? null : TextDecorations.Underline);
+                            current.GetPropertyValue(TextElement.TextDecorationsProperty) is TextDecorationCollection c && c.Count != 0
+                                ? new TextDecorationCollection() : TextDecorations.Underline);
                         break;
                     case "Ink": current.ApplyPropertyValue(TextElement.ForegroundProperty, UiState.Brush("#226349")); break;
                 }
@@ -734,6 +783,8 @@ public partial class WordEditor : DocumentPane
         internal ParagraphRole Role { get; set; } = role;
         internal TextListAssignment? Numbering { get; set; } = numbering;
         internal TextListMarker? Marker { get; } = marker;
+        internal ParagraphAlignment ProjectedAlignment { get; set; }
+        internal bool AlignmentEdited { get; set; }
     }
 
     public override void Dispose()
@@ -749,6 +800,7 @@ public partial class WordEditor : DocumentPane
         _commentLocation.Dispose();
         _fieldRequest.Dispose();
         UnbindReferences();
+        UnbindStyleInspector();
         _referenceLocation.Dispose();
         DisposeOutline();
         _tools.Equations.Dispose();
@@ -806,6 +858,7 @@ public partial class WordEditor : DocumentPane
             ToggleDecorationsCommand = new(owner.ToggleDecorations, () => owner._decorations is not null && owner.Session is not null);
             ToggleNotesCommand = new(owner.ToggleNotes, () => owner._notes is not null && owner.Session is not null);
             ToggleReferencesCommand = new(owner.ToggleReferences, () => owner._references is not null && owner.Session is not null);
+            ToggleStylesCommand = new(owner.ToggleStyleInspector, () => owner._styles is not null && owner.Session is not null);
             UpdateFieldsCommand = new(() => _ = owner.RunFieldCommandAsync(false), () => owner.CanEdit && !owner._workingFields);
             InsertContentsCommand = new(() => _ = owner.RunFieldCommandAsync(true), () => owner.CanEdit && !owner._workingFields);
             PaperCommand = new(value => { if (value is string setting) owner.Paper(setting); }, _ => owner.CanEdit);
@@ -831,6 +884,7 @@ public partial class WordEditor : DocumentPane
         public WorksCommand ToggleDecorationsCommand { get; }
         public WorksCommand ToggleNotesCommand { get; }
         public WorksCommand ToggleReferencesCommand { get; }
+        public WorksCommand ToggleStylesCommand { get; }
         public WorksCommand UpdateFieldsCommand { get; }
         public WorksCommand InsertContentsCommand { get; }
         internal void RefreshMode()
@@ -909,6 +963,7 @@ public partial class WordEditor : DocumentPane
             ToggleDecorationsCommand.Requery();
             ToggleNotesCommand.Requery();
             ToggleReferencesCommand.Requery();
+            ToggleStylesCommand.Requery();
             if (_owner.Session?.Snapshot.Document is TextDocument document) _owner.RefreshReferences(document);
             UpdateFieldsCommand.Requery();
             InsertContentsCommand.Requery();

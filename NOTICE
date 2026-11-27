@@ -3,3 +3,164 @@ Copyright 2026 Jalium Works contributors
 
 Jalium Works uses Jalium.UI from the Jalium Team under the MIT License.
 See docs/ThirdParty.md for dependency sources and licenses.
+
+Adobe Font Metrics (AFM) for PDF Core 14 Fonts
+
+   This file and the 14 PostScript(R) AFM files it accompanies may be used,
+   copied, and distributed for any purpose and without charge, with or without
+   modification, provided that all copyright notices are retained; that the
+   AFM files are not distributed without this file; that all modifications
+   to this file or any of the AFM files are prominently noted in the modified
+   file(s); and that this paragraph is not modified. Adobe Systems has no
+   responsibility or obligation to support the use of the AFM files.
+
+The proportional advances and glyph bounds in NativePdfStandardFontWidths.cs
+and NativePdfStandardFontBounds.cs are a modified representation of the Core 14
+AFM data for Helvetica, Helvetica-Bold, Helvetica-Oblique, Helvetica-BoldOblique,
+Times-Roman, Times-Bold, Times-Italic, Times-BoldItalic, Courier, Courier-Bold,
+Courier-Oblique and Courier-BoldOblique. Only metrics for the supported Latin
+encodings are included. No font outline or AFM program is distributed.
+Source: https://github.com/apache/pdfbox/tree/baf8db011b91ebd8f5c2053c94385d67b15e0381/pdfbox/src/main/resources/org/apache/pdfbox/resources/afm
+
+Helvetica AFMs:
+Copyright (c) 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated. All Rights Reserved.
+Helvetica is a trademark of Linotype-Hell AG and/or its subsidiaries.
+Times AFMs:
+Copyright (c) 1985, 1987, 1989, 1990, 1993, 1997 Adobe Systems Incorporated. All Rights Reserved.
+Times is a trademark of Linotype-Hell AG and/or its subsidiaries.
+Courier and Courier-Oblique AFMs:
+Copyright (c) 1989, 1990, 1991, 1992, 1993, 1997 Adobe Systems Incorporated. All Rights Reserved.
+Courier-Bold and Courier-BoldOblique AFMs:
+Copyright (c) 1989, 1990, 1991, 1993, 1997 Adobe Systems Incorporated. All Rights Reserved.
+
+AFM glyph names were matched to Unicode using the Adobe Glyph List:
+https://github.com/adobe-type-tools/agl-aglfn/blob/master/glyphlist.txt
+The Courier variants use their nominal 600-unit advance. The StandardEncoding
+character mapping follows ISO 32000-1:2008, Annex D.2.
+
+The character advances and ink bounds in NativePdfStandardSymbolFonts.cs are
+a modified representation of the Symbol and ZapfDingbats Core 14 AFMs.
+Symbol AFM copyright: 1985, 1987, 1989, 1990, 1997 Adobe Systems Incorporated.
+Zapf Dingbats AFM copyright: 1985, 1987, 1988, 1989, 1997 Adobe Systems Incorporated.
+All Rights Reserved. ITC Zapf Dingbats is a registered trademark of
+International Typeface Corporation.
+
+The Unicode mappings use the Adobe Glyph List and ITC Zapf Dingbats Glyph List
+at https://github.com/adobe-type-tools/agl-aglfn. Their license follows.
+
+Copyright 2002-2019 Adobe (http://www.adobe.com/).
+
+Redistribution and use in source and binary forms, with or
+without modification, are permitted provided that the
+following conditions are met:
+
+Redistributions of source code must retain the above
+copyright notice, this list of conditions and the following
+disclaimer.
+
+Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials
+provided with the distribution.
+
+Neither the name of Adobe nor the names of its contributors
+may be used to endorse or promote products derived from this
+software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND
+CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES,
+INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR
+CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT
+NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR
+OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+sRGB2014.icc
+Copyright International Color Consortium, 2015
+
+The original ICC profile is embedded unchanged. The ICC permits unrestricted
+copying, redistribution, embedding, manufacture, use, and sale of the original.
+Modified versions must remove the original identification and copyright
+information and must be distinguished from the original.
+Profile: https://registry.color.org/rgb-registry/srgbprofiles
+License terms: https://www.color.org/profileview/#licensing
+
+PDF password preparation ranges
+
+NativePdfSaslPrepData.cs contains merged numeric ranges from RFC 3454 tables
+A.1, B.1, C.1.2, C.2.1 through C.9, D.1 and D.2. They support the SASLprep
+profile defined by RFC 4013. Source: https://www.rfc-editor.org/rfc/rfc3454
+
+Copyright (C) The Internet Society (2002).  All Rights Reserved.
+
+This document and translations of it may be copied and furnished to
+others, and derivative works that comment on or otherwise explain it
+or assist in its implementation may be prepared, copied, published
+and distributed, in whole or in part, without restriction of any
+kind, provided that the above copyright notice and this paragraph are
+included on all such copies and derivative works.  However, this
+document itself may not be modified in any way, such as by removing
+the copyright notice or references to the Internet Society or other
+Internet organizations, except as needed for the purpose of
+developing Internet standards in which case the procedures for
+copyrights defined in the Internet Standards process must be
+followed, or as required to translate it into languages other than
+English.
+
+Unicode 18.0.0 bidirectional and shaping character data
+
+UnicodeBidiData.cs encodes Bidi_Class and paired-bracket properties as
+numeric lookup tables. ManagedOpenTypeShaper.Data.cs encodes Joining_Type,
+Default_Ignorable_Code_Point, and Bidi_Mirroring_Glyph. The tables were
+generated from the following Unicode Character Database files.
+https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBidiClass.txt
+https://www.unicode.org/Public/18.0.0/ucd/BidiBrackets.txt
+https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedJoiningType.txt
+https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt
+https://www.unicode.org/Public/18.0.0/ucd/BidiMirroring.txt
+
+UNICODE LICENSE V3
+
+COPYRIGHT AND PERMISSION NOTICE
+
+Copyright © 1991-2026 Unicode, Inc.
+
+NOTICE TO USER: Carefully read the following legal agreement. BY
+DOWNLOADING, INSTALLING, COPYING OR OTHERWISE USING DATA FILES, AND/OR
+SOFTWARE, YOU UNEQUIVOCALLY ACCEPT, AND AGREE TO BE BOUND BY, ALL OF THE
+TERMS AND CONDITIONS OF THIS AGREEMENT. IF YOU DO NOT AGREE, DO NOT
+DOWNLOAD, INSTALL, COPY, DISTRIBUTE OR USE THE DATA FILES OR SOFTWARE.
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of data files and any associated documentation (the "Data Files") or
+software and any associated documentation (the "Software") to deal in the
+Data Files or Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, and/or sell
+copies of the Data Files or Software, and to permit persons to whom the
+Data Files or Software are furnished to do so, provided that either (a)
+this copyright and permission notice appear with all copies of the Data
+Files or Software, or (b) this copyright and permission notice appear in
+associated Documentation.
+
+THE DATA FILES AND SOFTWARE ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT OF
+THIRD PARTY RIGHTS.
+
+IN NO EVENT SHALL THE COPYRIGHT HOLDER OR HOLDERS INCLUDED IN THIS NOTICE
+BE LIABLE FOR ANY CLAIM, OR ANY SPECIAL INDIRECT OR CONSEQUENTIAL DAMAGES,
+OR ANY DAMAGES WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS,
+WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION,
+ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THE DATA
+FILES OR SOFTWARE.
+
+Except as contained in this notice, the name of a copyright holder shall
+not be used in advertising or otherwise to promote the sale, use or other
+dealings in these Data Files or Software without prior written
+authorization of the copyright holder.

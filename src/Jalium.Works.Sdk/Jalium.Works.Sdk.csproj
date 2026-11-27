@@ -11,6 +11,7 @@
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
     <ProjectReference Include="../Jalium.Works.Output/Jalium.Works.Output.csproj" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <InternalsVisibleTo Include="Jalium.Works.Server" />
     <InternalsVisibleTo Include="Jalium.Works.Word" />
     <InternalsVisibleTo Include="Jalium.Works.Excel" />

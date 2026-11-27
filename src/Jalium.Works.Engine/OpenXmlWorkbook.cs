@@ -11,8 +11,9 @@ internal static partial class OpenXmlFormat
     private static WorkbookDocument ReadWorkbook(PackageReader package, string part, XElement main,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
-        if (main.Elements().Any(element => element.Name.LocalName is not ("sheets" or "definedNames" or "bookViews" or "fileVersion" or "workbookPr" or "workbookProtection" or "calcPr" or "pivotCaches") &&
-            (element.Name.LocalName != "extLst" || element.Elements().Any(extension => !IsLegacyFormulaExtension(extension)))))
+        if (main.Elements().Any(element => element.Name.LocalName is not ("sheets" or "definedNames" or "bookViews" or "fileVersion" or "workbookPr" or "workbookProtection" or "calcPr" or "pivotCaches" or "externalReferences") &&
+            (element.Name.LocalName != "extLst" || element.Elements().Any(extension =>
+                !IsLegacyFormulaExtension(extension) && !IsWorkbookDataConnectionExtension(extension)))))
             notices.Add(Loss("XLS-METADATA", part, "外部数据、保护或其他高级工作簿属性仅随原文件保留。"));
         var dateSystem = Attr(Child(main, "workbookPr"), "date1904") is "1" or "true"
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
@@ -28,7 +29,7 @@ internal static partial class OpenXmlFormat
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
         var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
-        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition"))
+        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink"))
             || dynamicMetadata.HasUnsupportedMetadata)
             notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型、图表工作表等部件需要在源文件中保留。"));
 
@@ -170,13 +171,15 @@ internal static partial class OpenXmlFormat
             throw new NotSupportedException("工作簿没有可读取的工作表。");
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
         var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
-        return SeparateFilteredRows(new WorkbookDocument(package.Identity("document"), withPivots)
+        var workbook = new WorkbookDocument(package.Identity("document"), withPivots)
         {
             DefinedNames = ReadDefinedNames(package, Child(main, "definedNames"), scopes, part, notices),
+            ExternalLinks = ReadExternalWorkbookLinks(package, part, main, notices),
             DateSystem = dateSystem,
             LegacyImplicitIntersection = ReadLegacyFormulaMode(main),
             Protection = ReadWorkbookProtection(Child(main, "workbookProtection"), part, notices)
-        }, explicitManualRows);
+        };
+        return SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) }, explicitManualRows);
     }
 
     private static ImmutableArray<WorkbookDefinedName> ReadDefinedNames(PackageReader package, XElement? source,
@@ -348,6 +351,7 @@ internal static partial class OpenXmlFormat
         var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats).Where(NeedsDifferentialFormat).Select(rule => rule.Format)
             .Distinct().Select((format, index) => (format, index)).ToDictionary(item => item.format, item => item.index);
         var relationship = new List<(string Id, string Type, string Target)>();
+        var externalReferences = WriteExternalWorkbookLinks(package, document, relationship);
         var cacheLinks = new List<XElement>();
         var sheetList = new XElement(S + "sheets");
         var calculation = new WorkbookCalculation(document);
@@ -382,7 +386,8 @@ internal static partial class OpenXmlFormat
                     row.Cells.Select(item =>
                 {
                     var (address, cell) = item;
-                    var value = legacyAnchors.ContainsKey(address) || legacyDestinations.Contains(address)
+                    var value = legacyAnchors.ContainsKey(address) || legacyDestinations.Contains(address) ||
+                        cell.IsFormula && !document.ExternalLinks.IsEmpty
                         ? calculation.Inspect(sheet.Id, address).DisplayValue : calculation.Value(sheet.Id, address);
                     var el = new XElement(S + "c", new XAttribute("r", address.ToString()));
                     if (cell.Style is { } style)
@@ -401,7 +406,8 @@ internal static partial class OpenXmlFormat
                         bool cache = value.Text is not ("#PARSE!" or "#NAME?" or "#LIMIT!" or "#CYCLE!");
                         if (cache)
                             el.SetAttributeValue("t", value.Kind switch { FormulaValueKind.Text => "str", FormulaValueKind.Boolean => "b", FormulaValueKind.Error => "e", _ => null });
-                        var formula = new XElement(S + "f", WorkbookReferences.FutureFunctions(cell.Input[1..], toOpenXml: true));
+                        var source = WorkbookCalculation.CanonicalExternalSlots(document, cell.Input);
+                        var formula = new XElement(S + "f", WorkbookReferences.FutureFunctions(source[1..], toOpenXml: true));
                         if (spills.TryGetValue(address, out var spill))
                         {
                             el.SetAttributeValue("cm", 1);
@@ -472,13 +478,15 @@ internal static partial class OpenXmlFormat
             package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
         }
         package.Main(part, SheetMime + "sheet.main+xml", new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
-            document.DateSystem == WorkbookDateSystem.Excel1904 ? new XElement(S + "workbookPr", new XAttribute("date1904", 1)) : null,
+            document.DateSystem == WorkbookDateSystem.Excel1904 || externalReferences is not null
+                ? new XElement(S + "workbookPr", document.DateSystem == WorkbookDateSystem.Excel1904 ? new XAttribute("date1904", 1) : null,
+                    externalReferences is null ? null : new XAttribute("updateLinks", "never")) : null,
             WriteWorkbookProtection(document.Protection),
             document.Sheets.Any(sheet => sheet.FrozenPane.IsActive) ? new XElement(S + "bookViews", new XElement(S + "workbookView")) : null, sheetList,
-            WriteDefinedNames(package, document),
+            externalReferences, WriteDefinedNames(package, document),
             new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
-            WriteLegacyFormulaMode(document.LegacyImplicitIntersection)));
+            WriteWorkbookExtensions(document)));
         package.Relationships(part, relationship.ToArray());
         package.Add("xl/styles.xml", WriteCellStyles(styles, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
     }
@@ -506,7 +514,7 @@ internal static partial class OpenXmlFormat
                 definition.WorksheetId is { } sheet ? new XAttribute("localSheetId", indices[sheet]) : null,
                 definition.Hidden ? new XAttribute("hidden", 1) : null,
                 definition.Comment is { } comment ? new XAttribute("comment", comment) : null,
-                WorkbookReferences.FutureFunctions(definition.Formula[1..], toOpenXml: true));
+                WorkbookReferences.FutureFunctions(WorkbookCalculation.CanonicalExternalSlots(document, definition.Formula)[1..], toOpenXml: true));
         }), document.Sheets.Select((sheet, index) => sheet.AutoFilter is { } filter
             ? new XElement(S + "definedName", new XAttribute("name", FilterDatabaseName), new XAttribute("localSheetId", index),
                 new XAttribute("hidden", 1), "'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!" +

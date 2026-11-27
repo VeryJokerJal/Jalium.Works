@@ -132,6 +132,7 @@ public sealed partial class WorkbookCalculation
 
         _planningSpills = true;
         _spillPlan = SpillPlan.Empty;
+        uint externalBefore = _externalLinksSeen;
         try
         {
             int passLimit = Math.Min(NestingBudget, candidates.Length + 3);
@@ -154,6 +155,7 @@ public sealed partial class WorkbookCalculation
                     }
 
                     _remaining = Math.Min(EvaluationBudget, remainingWork);
+                    _externalLinksSeen = 0;
                     int budget = _remaining;
                     _evaluating.Add(key);
                     ArrayResult array;
@@ -161,7 +163,7 @@ public sealed partial class WorkbookCalculation
                     finally { _evaluating.Remove(key); }
                     remainingWork -= Math.Max(1, budget - _remaining) + (array.Values?.Length ?? 0);
 
-                    var result = ApplySpill(next, sheet, item.Address, array);
+                    var result = ApplySpill(next, sheet, item.Address, array) with { ExternalLinks = _externalLinksSeen };
                     next.Anchors[key] = result;
                     if (!next.Equivalent(result, previous.Anchors.GetValueOrDefault(key))) changed.Add(key);
                 }
@@ -177,13 +179,14 @@ public sealed partial class WorkbookCalculation
                     if (next.Anchors[key].Spill is { IsBlocked: false, Range: { } range })
                         foreach (var address in SpillAddresses(range))
                             if (address != key.Address) next.Projections.Remove((key.Sheet, address));
-                    next.Anchors[key] = new(ArrayResult.Failure(remainingWork > 0 ? "#CYCLE!" : "#LIMIT!"));
+                    next.Anchors[key] = new(ArrayResult.Failure(remainingWork > 0 ? "#CYCLE!" : "#LIMIT!"),
+                        ExternalLinks: next.Anchors[key].ExternalLinks);
                 }
                 return next;
             }
             return _spillPlan;
         }
-        finally { _planningSpills = false; _legacyArrayResults.Clear(); }
+        finally { _planningSpills = false; _legacyArrayResults.Clear(); _externalLinksSeen = externalBefore; }
     }
 
     private static SpillOutcome ApplySpill(SpillPlan plan, Worksheet sheet, CellAddress anchor, ArrayResult array)
@@ -232,7 +235,7 @@ public sealed partial class WorkbookCalculation
     }
 
     private sealed record SpillCandidate(Guid WorksheetId, CellAddress Address, string Formula, Expression Expression);
-    private sealed record SpillOutcome(ArrayResult Array, WorksheetSpill? Spill = null);
+    private sealed record SpillOutcome(ArrayResult Array, WorksheetSpill? Spill = null, uint ExternalLinks = 0);
     private readonly record struct SpillProjection(CellKey Anchor, FormulaValue Value);
 
     private sealed class SpillPlan
@@ -242,7 +245,8 @@ public sealed partial class WorkbookCalculation
         internal Dictionary<CellKey, SpillProjection> Projections { get; } = [];
 
         internal bool Equivalent(SpillOutcome current, SpillOutcome? previous) =>
-            previous is not null && current.Spill == previous.Spill && current.Array.Scalar == previous.Array.Scalar &&
+            previous is not null && current.Spill == previous.Spill && current.ExternalLinks == previous.ExternalLinks &&
+            current.Array.Scalar == previous.Array.Scalar &&
             current.Array.Rows == previous.Array.Rows && current.Array.Columns == previous.Array.Columns &&
             current.Array.IsArray == previous.Array.IsArray &&
             (current.Array.Values is { } values ? previous.Array.Values is { } prior && values.AsSpan().SequenceEqual(prior)

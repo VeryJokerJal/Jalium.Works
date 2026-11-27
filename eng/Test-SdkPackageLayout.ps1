@@ -28,6 +28,8 @@ $remindersIncluded = $ReleaseVersion -ge [version]'0.36.0'
 if ($remindersIncluded) { $knownControls += 'CalendarReminderCenter' }
 $contactsIncluded = $ReleaseVersion -ge [version]'0.37.0'
 if ($contactsIncluded) { $knownControls += 'ContactsWorkspace' }
+$tasksIncluded = $ReleaseVersion -ge [version]'0.38.0'
+if ($tasksIncluded) { $knownControls += 'TasksWorkspace', 'TaskReminderCenter' }
 $packageNames = $packageKinds | ForEach-Object { "Jalium.Works.$_.$ReleaseVersion.nupkg" }
 $packages = @(Get-ChildItem -LiteralPath $PackageDirectory -Filter "*.$ReleaseVersion.nupkg" -File)
 if (Compare-Object $packageNames @($packages.Name)) {
@@ -215,6 +217,16 @@ foreach ($product in $packageKinds) {
                     throw "$id is missing its default ContactsWorkspace ControlTemplate."
                 }
             }
+            if ($product -eq 'Mail' -and $tasksIncluded) {
+                $expectedEditors += "$id.TasksWorkspace", "$id.TaskReminderCenter"
+                $expectedFactories += "$id.TasksSdk"
+                $taskAssembly = Get-AssemblyContents $zip.GetEntry("lib/$target/$id.dll") "$id.Themes.Tasks.jalxaml"
+                if (!$taskAssembly.ThemeText -or "$id.Tasks.uic" -notin $resources -or
+                    !(Test-EditorTemplate $taskAssembly.ThemeText $id 'TasksWorkspace') -or
+                    !(Test-EditorTemplate $taskAssembly.ThemeText $id 'TaskReminderCenter' 'PART_ReminderSurface')) {
+                    throw "$id is missing its default task workspace or reminder ControlTemplate."
+                }
+            }
             if (Compare-Object $expectedEditors $editorTypes -CaseSensitive) {
                 throw "$id does not own its expected public product controls."
             }
@@ -229,6 +241,7 @@ foreach ($product in $packageKinds) {
     if ($theme) {
         $themes = if ($product -eq 'Mail' -and $calendarIncluded) { "$theme.jalxaml, Calendar.jalxaml" } else { "$theme.jalxaml" }
         if ($product -eq 'Mail' -and $contactsIncluded) { $themes += ', Contacts.jalxaml' }
+        if ($product -eq 'Mail' -and $tasksIncluded) { $themes += ', Tasks.jalxaml' }
         [pscustomobject]@{ Package = $id; PortableTarget = $portable; WindowsTarget = $windows; Theme = $themes }
     }
 }

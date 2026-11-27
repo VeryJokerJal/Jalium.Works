@@ -27,7 +27,8 @@ public static partial class WordSdk
         CancellationToken cancellationToken = default) =>
         RunStructureEditAsync(session, source => ChangeChapterLevel(source, headingId, level), cancellationToken);
 
-    internal static int HeadingLevel(TextParagraph paragraph) => paragraph.OutlineLevel ?? (paragraph.Role switch
+    internal static int HeadingLevel(TextParagraph paragraph, TextStyleResolver styles) =>
+        paragraph.OutlineLevel ?? styles.ForParagraph(paragraph).OutlineLevel ?? (paragraph.Role switch
     {
         ParagraphRole.Heading => 1, ParagraphRole.Subheading => 2, _ => 0
     });
@@ -36,10 +37,11 @@ public static partial class WordSdk
     {
         var ranges = new List<WordChapter>();
         var open = new Stack<int>();
+        var styles = new TextStyleResolver(document.Styles);
         for (int index = 0; index < document.Paragraphs.Length; index++)
         {
             var paragraph = document.Paragraphs[index];
-            int level = HeadingLevel(paragraph);
+            int level = HeadingLevel(paragraph, styles);
             if (level is < 1 or > 9) continue;
             while (open.TryPeek(out int active) && ranges[active].Level >= level) Close(index);
             Guid? parent = open.TryPeek(out int current) ? ranges[current].HeadingId : null;
@@ -89,10 +91,11 @@ public static partial class WordSdk
         if (delta == 0) return new(source, headingId);
 
         var paragraphs = document.Paragraphs.ToBuilder();
+        var styles = new TextStyleResolver(document.Styles);
         for (int index = chapter.FirstParagraphIndex; index < chapter.End; index++)
         {
             var paragraph = paragraphs[index];
-            int previous = HeadingLevel(paragraph);
+            int previous = HeadingLevel(paragraph, styles);
             if (previous == 0) continue;
             int shifted = previous + delta;
             paragraphs[index] = paragraph with

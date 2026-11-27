@@ -42,9 +42,10 @@ public static partial class WordSdk
     {
         var result = ImmutableArray.CreateBuilder<WordOutlineEntry>();
         var headings = new Stack<WordOutlineEntry>();
+        var styles = new TextStyleResolver(document.Styles);
         foreach (var paragraph in ParagraphsInReadingOrder(document))
         {
-            int level = HeadingLevel(paragraph);
+            int level = HeadingLevel(paragraph, styles);
             if (level > 0)
             {
                 string title = paragraph.Text.ReplaceLineEndings(" ").Replace('\t', ' ').Trim();

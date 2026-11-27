@@ -102,7 +102,7 @@ public static partial class WordSdk
                     !ContainsPicture(item.Paragraph, item.Field)).ToArray();
             if (candidates.Length == 0) return new(current, changed.Count);
             var bookmarks = ReferenceTargets(current, paragraphs);
-            var sequences = ResolveSequences(paragraphs);
+            var sequences = ResolveSequences(paragraphs, current.Styles);
             var contents = new Dictionary<Guid, (ImmutableArray<WordOutlineEntry> Entries, string[]? Names)>();
             ImmutableArray<WordOutlineEntry> outline = default;
             var requested = new HashSet<WordLayoutAnchor>();

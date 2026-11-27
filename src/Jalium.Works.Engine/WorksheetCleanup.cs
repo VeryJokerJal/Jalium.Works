@@ -70,7 +70,16 @@ public static class WorksheetCleanup
         var (workbook, sheet) = Resolve(snapshot, sheetId);
         ValidateSplit(options);
         if (!destination.IsValid) throw new ArgumentOutOfRangeException(nameof(destination));
-        if (bytes.Length > MaximumSourceBytes) throw new InvalidDataException("文本文件超出 4 MiB 输入预算。");
+        string text = DecodeSource(bytes.Span, encoding);
+        var builder = new PlanBuilder(snapshot, workbook, sheet, destination);
+        foreach (var (row, column, value) in DelimitedText.Read(text, options.Delimiter))
+            builder.WriteField(new CellAddress(destination.Row + row, destination.Column + column), value, options.Inference, null);
+        return builder.Complete(options.Overwrite);
+    }
+
+    internal static string DecodeSource(ReadOnlySpan<byte> data, WorksheetTextEncoding encoding)
+    {
+        if (data.Length > MaximumSourceBytes) throw new InvalidDataException("文本文件超出 4 MiB 输入预算。");
         var decoder = encoding switch
         {
             WorksheetTextEncoding.Utf8 => new UTF8Encoding(true, true),
@@ -81,7 +90,6 @@ public static class WorksheetCleanup
             _ => throw new ArgumentOutOfRangeException(nameof(encoding))
         };
         var preamble = decoder.Preamble;
-        var data = bytes.Span;
         if (data.StartsWith(new byte[] { 0xff, 0xfe, 0, 0 }) || data.StartsWith(new byte[] { 0, 0, 0xfe, 0xff }))
             throw new InvalidDataException("请选择受支持的文本编码。文件使用 UTF-32。");
         if (!preamble.IsEmpty && data.StartsWith(preamble)) data = data[preamble.Length..];
@@ -90,10 +98,7 @@ public static class WorksheetCleanup
             throw new InvalidDataException("文件的字节顺序标记与所选编码不一致。");
         string text = decoder.GetString(data);
         if (text.Contains('\0')) throw new InvalidDataException("文本文件含空字符，请检查所选编码。");
-        var builder = new PlanBuilder(snapshot, workbook, sheet, destination);
-        foreach (var (row, column, value) in DelimitedText.Read(text, options.Delimiter))
-            builder.WriteField(new CellAddress(destination.Row + row, destination.Column + column), value, options.Inference, null);
-        return builder.Complete(options.Overwrite);
+        return text;
 
         static Encoding CodePage(int code) => CodePagesEncodingProvider.Instance.GetEncoding(code,
             EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback) ??

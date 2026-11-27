@@ -11,6 +11,7 @@
     <EnableCssCodeGeneration>false</EnableCssCodeGeneration>
   </PropertyGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+    <CompilerVisibleProperty Include="JaliumAotCatalogExcludedTypes" />
     <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" />
     <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all"
                       Condition="'$(WorksGenerateXamlMetadata)' != 'false'" />

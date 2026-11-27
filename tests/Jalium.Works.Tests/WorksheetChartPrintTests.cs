@@ -105,6 +105,7 @@ public sealed class WorksheetChartPrintTests
         var snapshot = new DocumentSnapshot(0, new WorkbookDocument(Guid.NewGuid(), [sheet]));
         var result = await DocumentOutput.RenderPdfAsync(snapshot, "Print chart");
         Assert.Equal(2, result.PageCount);
+        if (OperatingSystem.IsWindows()) Assert.Equal(DocumentOutput.ManagedWorksheetPdfVersion, result.RendererVersion);
         var bytes = result.Bytes.ToImmutableArray();
         Assert.Contains("Revenue Continuation", await DocumentOutput.ReadPdfTextAsync(bytes, 1));
         Assert.DoesNotContain("Revenue Continuation", await DocumentOutput.ReadPdfTextAsync(bytes, 2));

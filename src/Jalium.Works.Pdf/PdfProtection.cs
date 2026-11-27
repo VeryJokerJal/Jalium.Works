@@ -1,4 +1,7 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
+using Jalium.Works.Output;
 using PdfSharp.Pdf.IO;
 using ModelPdf = Jalium.Works.Engine.PdfDocument;
 
@@ -31,40 +34,10 @@ internal static class PdfProtection
             try
             {
                 token.ThrowIfCancellationRequested();
-                using var input = PdfEditableFile.Input(source);
-                using var file = PdfEditableFile.Open(input, PdfDocumentOpenMode.Modify);
-                if (PdfEditableFile.ContainsSignatures(file, token))
-                    throw new NotSupportedException("带签名或认证权限的 PDF 无法重写为加密副本。");
-                var settings = file.SecuritySettings;
-                var handler = file.SecurityHandler;
-                if (options.Algorithm == PdfEncryptionAlgorithm.Aes256)
-                {
-                    file.Version = Math.Max(file.Version, 20);
-                    handler.SetEncryptionToV5();
-                }
-                else
-                {
-                    file.Version = Math.Max(file.Version, 16);
-                    handler.SetEncryptionToV4UsingAES();
-                }
-                var viewer = new string(user);
-                settings.UserPassword = viewer;
-                settings.OwnerPassword = new string(owner);
-                settings.PermitPrint = options.Print != PdfPrintPermission.None;
-                settings.PermitFullQualityPrint = options.Print == PdfPrintPermission.FullQuality;
-                settings.PermitExtractContent = options.AllowExtraction;
-                settings.PermitAnnotations = options.AllowAnnotations;
-                settings.PermitFormsFill = options.AllowFormFilling;
-                settings.PermitModifyDocument = options.AllowModification;
-                settings.PermitAssembleDocument = options.AllowPageAssembly;
-                var protectedCopy = PdfEditableFile.SaveCopy(file, token);
-                // The AES-256 handler performs SASLprep and UTF-8 truncation internally.
-                // Confirm the actual prepared viewer and empty credentials cannot authenticate as owner.
-                if (options.Algorithm == PdfEncryptionAlgorithm.Aes256 &&
-                    (PdfReadAccess.CanOpenAsOwner(protectedCopy.Bytes, viewer) ||
-                        (viewer.Length > 0 && PdfReadAccess.CanOpenAsOwner(protectedCopy.Bytes, ""))))
-                    throw new ArgumentException("所有者口令经过 PDF 规范化后必须非空，并与查看口令不同。", nameof(ownerPassword));
-                return protectedCopy;
+                if (!source.Bytes.IsDefaultOrEmpty && NativePdfStructure.TryWriteProtectedCopy(source.Bytes.AsMemory(), user,
+                        owner, options.Algorithm == PdfEncryptionAlgorithm.Aes256, PermissionFlags(options), token, out var bytes))
+                    return new ModelPdf(Guid.NewGuid(), ImmutableCollectionsMarshal.AsImmutableArray(bytes));
+                return WriteWithCompatibilityReader(source, user, owner, options, token);
             }
             finally
             {
@@ -72,6 +45,59 @@ internal static class PdfProtection
                 Array.Clear(owner);
             }
         });
+    }
+
+    private static int PermissionFlags(PdfProtectionOptions options)
+    {
+        // Reserved high bits and accessibility bit follow the Standard Security permission mask.
+        int flags = unchecked((int)0xfffff2c0);
+        if (options.Print != PdfPrintPermission.None) flags |= 1 << 2;
+        if (options.AllowModification) flags |= 1 << 3;
+        if (options.AllowExtraction) flags |= 1 << 4;
+        if (options.AllowAnnotations) flags |= 1 << 5;
+        if (options.AllowFormFilling) flags |= 1 << 8;
+        if (options.AllowPageAssembly) flags |= 1 << 10;
+        if (options.Print == PdfPrintPermission.FullQuality) flags |= 1 << 11;
+        return flags;
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ModelPdf WriteWithCompatibilityReader(ModelPdf source, char[] user, char[] owner, PdfProtectionOptions options,
+        CancellationToken token)
+    {
+        using var input = PdfEditableFile.Input(source);
+        using var file = PdfEditableFile.Open(input, PdfDocumentOpenMode.Modify);
+        if (PdfEditableFile.ContainsSignatures(file, token))
+            throw new NotSupportedException("带签名或认证权限的 PDF 无法重写为加密副本。");
+        var settings = file.SecuritySettings;
+        var handler = file.SecurityHandler;
+        if (options.Algorithm == PdfEncryptionAlgorithm.Aes256)
+        {
+            file.Version = Math.Max(file.Version, 20);
+            handler.SetEncryptionToV5();
+        }
+        else
+        {
+            file.Version = Math.Max(file.Version, 16);
+            handler.SetEncryptionToV4UsingAES();
+        }
+        var viewer = new string(user);
+        settings.UserPassword = viewer;
+        settings.OwnerPassword = new string(owner);
+        settings.PermitPrint = options.Print != PdfPrintPermission.None;
+        settings.PermitFullQualityPrint = options.Print == PdfPrintPermission.FullQuality;
+        settings.PermitExtractContent = options.AllowExtraction;
+        settings.PermitAnnotations = options.AllowAnnotations;
+        settings.PermitFormsFill = options.AllowFormFilling;
+        settings.PermitModifyDocument = options.AllowModification;
+        settings.PermitAssembleDocument = options.AllowPageAssembly;
+        var protectedCopy = PdfEditableFile.SaveCopy(file, token);
+        // Confirm the prepared viewer and empty credentials cannot authenticate as owner after SASLprep.
+        if (options.Algorithm == PdfEncryptionAlgorithm.Aes256 &&
+            (PdfReadAccess.CanOpenAsOwner(protectedCopy.Bytes, viewer) ||
+                (viewer.Length > 0 && PdfReadAccess.CanOpenAsOwner(protectedCopy.Bytes, ""))))
+            throw new ArgumentException("所有者口令经过 PDF 规范化后必须非空，并与查看口令不同。", "ownerPassword");
+        return protectedCopy;
     }
 
     private static void CheckPassword(ReadOnlySpan<char> password, PdfEncryptionAlgorithm algorithm)

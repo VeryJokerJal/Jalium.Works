@@ -1,5 +1,4 @@
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -7,29 +6,29 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private static readonly SKColor NoteInk = new(43, 69, 55);
+        private const uint NoteInk = 0xff2b4537;
         private const float NotePoints = 9.5f;
 
         private static string NoteDestination(Guid id, bool source) => source ? $"note-source-{id:N}" : $"note-body-{id:N}";
 
-        private void DrawNoteReference(SKCanvas canvas, Guid id, GlyphPiece span, float x, float baseline)
+        private void DrawNoteReference(FixedPageCanvas canvas, Guid id, GlyphPiece span, float x, float baseline)
         {
             float size = span.Font!.Size;
             float y = baseline - size * .43f;
-            canvas.DrawText(span.Text, x, y, SKTextAlign.Left, span.Font, _paint);
-            canvas.DrawNamedDestinationAnnotation(new SKPoint(x, y - size), NoteDestination(id, source: true));
-            canvas.DrawLinkDestinationAnnotation(SKRect.Create(x, y - size, Math.Max(span.Width, 3), size + 2), NoteDestination(id, source: false));
+            canvas.DrawText(span.Text, span.Font!, x, y, span.Color);
+            canvas.NamedDestination(new(x, y - size), NoteDestination(id, source: true));
+            canvas.LinkToDestination(FixedPageRect.Create(x, y - size, Math.Max(span.Width, 3), size + 2), NoteDestination(id, source: false));
         }
 
-        private void DrawNoteBody(SKCanvas? canvas, WordAnchorLocator? anchors, NoteLine item, float x, float top, float width, int page, int label)
+        private void DrawNoteBody(FixedPageCanvas? canvas, WordAnchorLocator? anchors, NoteLine item, float x, float top, float width, int page, int label)
         {
             if (item.First)
             {
                 anchors?.AddPoint(new WordLayoutAnchor(item.Id, 0, WordAnchorKind.NoteContent), page, label, top);
                 if (canvas is not null)
                 {
-                    canvas.DrawNamedDestinationAnnotation(new SKPoint(x, top), NoteDestination(item.Id, source: false));
-                    canvas.DrawLinkDestinationAnnotation(SKRect.Create(x, top, Math.Min(width, 40), item.Line.Height), NoteDestination(item.Id, source: true));
+                    canvas.NamedDestination(new(x, top), NoteDestination(item.Id, source: false));
+                    canvas.LinkToDestination(FixedPageRect.Create(x, top, Math.Min(width, 40), item.Line.Height), NoteDestination(item.Id, source: true));
                 }
             }
             if (canvas is not null) DrawLine(canvas, item.Line, x, top, width, ParagraphAlignment.Left);
@@ -89,13 +88,13 @@ public static partial class DocumentOutput
                 return true;
             }
 
-            internal void Draw(SKCanvas? canvas, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label)
+            internal void Draw(FixedPageCanvas? canvas, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label)
             {
                 if (!OnPage) return;
                 float y = bottom - Height;
                 if (canvas is not null && (document.NoteSettings?.ShowFootnoteSeparator != false || _page[0].Continuation))
                 {
-                    renderer.SetPaint(new SKColor(116, 133, 122));
+                    renderer.SetPaint(FixedPageColor.Rgb(116, 133, 122));
                     canvas.DrawLine(x, y + 3, x + (_page[0].Continuation ? width : Math.Min(112, width / 2)), y + 3, renderer._paint);
                 }
                 y += SeparatorHeight;

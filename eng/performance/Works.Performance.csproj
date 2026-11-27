@@ -19,7 +19,7 @@
   <ItemGroup Condition="'$(WorksBenchmarkVersion)' != ''">
     <PackageReference Include="Jalium.Works.Excel;Jalium.Works.Word" Version="[$(WorksBenchmarkVersion)]" />
   </ItemGroup>
-  <ItemGroup Condition="$([MSBuild]::IsOSPlatform('Linux'))">
+  <ItemGroup Condition="'$(WorksBenchmarkVersion)' != '' and $([MSBuild]::IsOSPlatform('Linux'))">
     <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
   </ItemGroup>
 </Project>

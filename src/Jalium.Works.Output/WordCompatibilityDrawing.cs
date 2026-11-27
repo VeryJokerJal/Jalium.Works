@@ -1,0 +1,131 @@
+using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Output;
+
+public static partial class DocumentOutput
+{
+    private sealed partial class PageRenderer
+    {
+        private interface IWordCompatibilityDrawing
+        {
+            int? LastPage { get; }
+            bool IsDrawing { get; }
+            void Begin(PageSetup setup, uint background, bool captureBody, TextPageDecorations? decorations,
+                PageHeaderFooter? bands, int displayedNumber, bool firstInSection, ImmutableDictionary<Guid, RasterAsset> assets);
+            void End(FloatingWordPage? floating);
+            void BeginClip(float left, float top, float right, float bottom);
+            void EndClip();
+            void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null);
+            void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment);
+            void DrawColumnRule(float x, float top, float bottom);
+            void BeginTableCell(float x, float y, float width, float height, uint fill);
+            void DrawFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label);
+            void DrawEndnote(WordAnchorLocator? anchors, NoteLine note, float x, float top, float width, int page, int label);
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static void LocateFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label)
+            => notes.Draw(null, anchors, x, bottom, width, page, label);
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void LocateEndnote(WordAnchorLocator? anchors, NoteLine note, float x, float top, float width, int page, int label)
+            => DrawNoteBody(null, anchors, note, x, top, width, page, label);
+
+        private sealed class FixedWordDrawing(PageRenderer renderer, PageTarget target) : IWordCompatibilityDrawing
+        {
+            private FixedPageCanvas? _output;
+            private FixedPageCanvas? _body;
+            private FixedPageRecording? _recordedBody;
+
+            public int? LastPage => target.LastPage;
+            public bool IsDrawing => _body is not null;
+
+            public void Begin(PageSetup setup, uint background, bool captureBody, TextPageDecorations? decorations,
+                PageHeaderFooter? bands, int displayedNumber, bool firstInSection, ImmutableDictionary<Guid, RasterAsset> assets)
+            {
+                _recordedBody = null;
+                _body = _output = renderer.Begin(target, setup.Width, setup.Height, background);
+                if (_output is null) return;
+                if (decorations is not null)
+                    renderer.DrawWordPageDecorations(_output, setup, decorations, bands, displayedNumber, firstInSection, assets);
+                if (captureBody)
+                    _body = _recordedBody = new(renderer.Cancellation);
+            }
+
+            public void End(FloatingWordPage? floating)
+            {
+                if (_output is null) return;
+                if (_recordedBody is { } body)
+                {
+                    renderer.DrawFloatingWordObjects(_output, floating!, behind: true);
+                    body.Replay(_output, renderer.Cancellation);
+                    renderer.DrawFloatingWordObjects(_output, floating!, behind: false);
+                }
+                target.End();
+            }
+
+            public void BeginClip(float left, float top, float right, float bottom)
+            {
+                if (_body is not { } canvas) return;
+                canvas.Save();
+                canvas.ClipRect(new FixedPageRect(left, top, right, bottom));
+            }
+
+            public void EndClip() => _body?.Restore();
+
+            public void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null)
+            {
+                if (_body is not { } canvas) return;
+                float baselineOffset = ascent ?? line.Ascent;
+                if (line.Label is { } marker)
+                    DrawFragment(marker, x + line.MarkerX, y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
+                var body = line.PlaceBody(x, y, width, baselineOffset);
+                DrawFragment(line.Body, body.Left, body.Top, body.Width, line.Alignment, label: false);
+
+                void DrawFragment(TextLine fragment, float leftEdge, float topEdge, float measure, ParagraphAlignment alignment, bool label)
+                {
+                    if (renderer.WordTags is not { } tags || !fragment.Spans.Any(span => span.Picture is not null || !string.IsNullOrWhiteSpace(span.Text)))
+                    {
+                        renderer.DrawLine(canvas, fragment, leftEdge, topEdge, measure, alignment);
+                        return;
+                    }
+                    tags.Record(renderer._pageCount, line.ParagraphId, label);
+                    canvas.BeginTag();
+                    try { renderer.DrawLine(canvas, fragment, leftEdge, topEdge, measure, alignment); }
+                    finally { canvas.EndTag(); }
+                }
+            }
+
+            public void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment)
+            {
+                if (_body is { } canvas) renderer.DrawLine(canvas, line, x, y, width, alignment);
+            }
+
+            public void DrawColumnRule(float x, float top, float bottom)
+            {
+                if (_body is not { } canvas) return;
+                renderer.SetPaint(FixedPageColor.Rgb(132, 144, 140), width: .65f);
+                canvas.DrawLine(x, top, x, bottom, renderer._paint);
+            }
+
+            public void BeginTableCell(float x, float y, float width, float height, uint fill)
+            {
+                if (_body is not { } canvas) return;
+                var bounds = FixedPageRect.Create(x, y, width, height);
+                Fill(canvas, bounds, fill);
+                Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
+                canvas.Save();
+                canvas.ClipRect(bounds);
+            }
+
+            public void DrawFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label)
+                => notes.Draw(_body, anchors, x, bottom, width, page, label);
+
+            public void DrawEndnote(WordAnchorLocator? anchors, NoteLine note, float x, float top, float width, int page, int label)
+                => renderer.DrawNoteBody(_body, anchors, note, x, top, width, page, label);
+
+        }
+    }
+}

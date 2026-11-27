@@ -45,6 +45,55 @@ public sealed class SlideTextTests
         }
     }
 
+    [Theory]
+    [InlineData(false, "Launch readiness approved")]
+    [InlineData(true, "Launch review\nReadiness verified\nApproved to proceed")]
+    public async Task UniformPptxTextShrinksToFitTheSameFrameAsRichText(bool wrap, string text)
+    {
+        var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(20, 20, 98, 32),
+            text, PointSize: 24, Color: "#000000")
+        {
+            TextBox = new(3, 3, 3, 3, Wrap: wrap, Fit: SlideTextFit.ShrinkText)
+        };
+        var input = new EngineDeck(Guid.NewGuid(), [new Slide(Guid.NewGuid(), "#FFFFFF", [shape])], 140, 80);
+        var temp = Directory.CreateTempSubdirectory();
+        try
+        {
+            var path = Path.Combine(temp.FullName, "autofit.pptx");
+            await DocumentStore.SaveAsync(DocumentSession.FromDocument(input), path);
+            var imported = await DocumentStore.OpenAsync(path);
+            var deck = Assert.IsType<EngineDeck>(imported.Snapshot.Document);
+            var plain = Assert.Single(deck.Slides[0].Objects);
+            Assert.Null(plain.RichText);
+            Assert.Equal(SlideTextFit.ShrinkText, plain.TextBox?.Fit);
+            Assert.Equal(1d, plain.TextBox?.FontScale);
+            var withRichText = plain.WithRichText(SlideRichText.FromPlainText(plain.Text)) with { Id = Guid.NewGuid() };
+            var snapshot = DocumentSession.FromDocument(deck with
+            {
+                Slides = [deck.Slides[0], new Slide(Guid.NewGuid(), "#FFFFFF", [withRichText])]
+            }).Snapshot;
+
+            using var plainImage = await Render(1);
+            using var richImage = await Render(2);
+            Assert.Equal(richImage.Pixels, plainImage.Pixels);
+
+            var pdf = await DocumentOutput.RenderPdfAsync(snapshot, "Slide autofit");
+            var lastWord = wrap ? "proceed" : "approved";
+            Assert.Equal(2, (await DocumentOutput.FindPdfAsync([.. pdf.Bytes], lastWord)).Length);
+
+            async Task<SKBitmap> Render(int page)
+            {
+                using var output = new MemoryStream();
+                await DocumentOutput.RenderPagePngAsync(snapshot, output, new PngPageOptions(PageNumber: page, Dpi: 72));
+                return SKBitmap.Decode(output.ToArray());
+            }
+        }
+        finally
+        {
+            temp.Delete(recursive: true);
+        }
+    }
+
     [Fact]
     public async Task SingleShapeRendersLineSpacingAndBottomAnchorInFixedLayout()
     {

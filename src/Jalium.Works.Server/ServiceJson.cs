@@ -12,6 +12,7 @@ internal sealed record HealthStatus(string Status);
 [JsonSerializable(typeof(JobRecord))]
 [JsonSerializable(typeof(DocumentArchive.ArchiveDocument))]
 [JsonSerializable(typeof(AuditLedger))]
+[JsonSerializable(typeof(ServiceBackupManifest))]
 internal sealed partial class ServiceJson : JsonSerializerContext;
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, UseStringEnumConverter = true,

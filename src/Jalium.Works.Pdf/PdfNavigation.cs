@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Jalium.Works.Output;
 using PdfSharp.Pdf;
@@ -19,7 +20,31 @@ public sealed record PdfOutlineEntry(string Title, PdfPageDestination? Destinati
 
 public sealed record PdfNavigation(ImmutableArray<PdfOutlineEntry> Outline, ImmutableArray<PdfNamedDestination> NamedDestinations);
 
-internal sealed class PdfNavigationReader
+internal static class PdfNavigationReader
+{
+    internal static Task<PdfNavigation> ReadAsync(ModelPdf source, CancellationToken token) =>
+        Task.Run(() =>
+        {
+            if (source.Bytes.IsDefaultOrEmpty || source.Bytes.Length > PdfPageComposer.MaximumBytes)
+                throw new InvalidDataException("PDF 导航输入无效或超过文件预算。");
+            if (NativePdfStructure.TryReadNavigation(source.Bytes.AsMemory(), out var managed, token))
+                return new PdfNavigation([.. managed.Outline.Select(Adapt)],
+                    [.. managed.NamedDestinations.Select(entry => new PdfNamedDestination(entry.Name, Adapt(entry.Destination)))]);
+            return ReadCompatibility(source, token);
+        }, token);
+
+    private static PdfOutlineEntry Adapt(NativePdfBookmark bookmark) => new(bookmark.Title,
+        bookmark.Destination is { } target ? Adapt(target) : null, bookmark.InitiallyExpanded,
+        [.. bookmark.Children.Select(Adapt)]);
+
+    internal static PdfPageDestination Adapt(NativePdfDestination target) => new(target.PageNumber, target.Left, target.Top);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static PdfNavigation ReadCompatibility(ModelPdf source, CancellationToken token) =>
+        new CompatibilityPdfNavigationReader(token).Read(source);
+}
+
+internal sealed class CompatibilityPdfNavigationReader
 {
     private const int MaximumEntries = 4096;
     private const int MaximumDepth = 32;
@@ -30,15 +55,10 @@ internal sealed class PdfNavigationReader
     private readonly HashSet<PdfDictionary> _seen = new(ReferenceEqualityComparer.Instance);
     private int _remaining;
 
-    private PdfNavigationReader(CancellationToken token) => _token = token;
+    internal CompatibilityPdfNavigationReader(CancellationToken token) => _token = token;
 
-    internal static Task<PdfNavigation> ReadAsync(ModelPdf source, CancellationToken token) =>
-        Task.Run(() => new PdfNavigationReader(token).Read(source), token);
-
-    private PdfNavigation Read(ModelPdf source)
+    internal PdfNavigation Read(ModelPdf source)
     {
-        if (source.Bytes.IsDefaultOrEmpty || source.Bytes.Length > PdfPageComposer.MaximumBytes)
-            throw new InvalidDataException("PDF 导航输入无效或超过文件预算。");
         using var input = new MemoryStream(ImmutableCollectionsMarshal.AsArray(source.Bytes)!, writable: false);
         using var file = PdfFileReader.Open(input, PdfDocumentOpenMode.Import);
         if (PdfInputSecurity.IsEncrypted(file))
@@ -174,16 +194,9 @@ internal sealed class PdfNavigationReader
                 top = Position(5);
                 break;
         }
-        double? x = Normalize(left - bounds.X1, bounds.Width);
-        double? y = Normalize(bounds.Y2 - top, bounds.Height);
-        (x, y) = ((page.Page.Rotate % 360 + 360) % 360) switch
-        {
-            90 => (1 - y, x),
-            180 => (1 - x, 1 - y),
-            270 => (y, 1 - x),
-            _ => (x, y)
-        };
-        return new PdfPageDestination(page.Number, x, y);
+        int rotation = (page.Page.Rotate % 360 + 360) % 360;
+        return PdfNavigationReader.Adapt(NativePdfStructure.ProjectNavigationDestination(page.Number,
+            new(bounds.X1, bounds.Y1, bounds.X2, bounds.Y2), rotation, left, top));
     }
 
     private void CheckBudget(int depth = 0)
@@ -192,10 +205,6 @@ internal sealed class PdfNavigationReader
         if (--_remaining < 0 || depth > MaximumDepth)
             throw new InvalidDataException("PDF 导航结构超出条目数量或层级预算。");
     }
-
-    private static double? Normalize(double? value, double length) =>
-        value is { } offset && double.IsFinite(offset) && double.IsFinite(length) && length > 0
-            ? Math.Clamp(offset / length, 0, 1) : null;
 
     private static PdfDictionary? Dictionary(PdfItem? item) => Direct(item) as PdfDictionary;
 

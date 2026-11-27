@@ -20,6 +20,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(EditBatch), "batch")]
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
+[JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
+[JsonDerivedType(typeof(SetTextParagraphStyleAssignment), "setTextParagraphStyleAssignment")]
 [JsonDerivedType(typeof(SetTextList), "setTextList")]
 [JsonDerivedType(typeof(SetParagraphNavigation), "setParagraphNavigation")]
 [JsonDerivedType(typeof(AddTextComment), "addTextComment")]
@@ -67,6 +69,11 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
 [JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
+[JsonDerivedType(typeof(ChangeWorkbookExternalLinkTarget), "changeWorkbookExternalLinkTarget")]
+[JsonDerivedType(typeof(RefreshWorkbookExternalLink), "refreshWorkbookExternalLink")]
+[JsonDerivedType(typeof(BreakWorkbookExternalLink), "breakWorkbookExternalLink")]
+[JsonDerivedType(typeof(ApplyWorkbookDataConnection), "applyWorkbookDataConnection")]
+[JsonDerivedType(typeof(RemoveWorkbookDataConnection), "removeWorkbookDataConnection")]
 [JsonDerivedType(typeof(AddWorksheet), "addWorksheet")]
 [JsonDerivedType(typeof(RenameWorksheet), "renameWorksheet")]
 [JsonDerivedType(typeof(DeleteWorksheet), "deleteWorksheet")]
@@ -160,6 +167,7 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
         var paragraphs = TextNavigation.Preserve(text.Paragraphs, Paragraphs, UseSuppliedPictures, UseSuppliedFields, UseSuppliedNavigation);
         var tables = Tables.IsDefault ? Reanchor(text, paragraphs) : Tables;
         DocumentValidation.TextBody(paragraphs, tables, text.Assets);
+        TextStyleResolver.ValidateAssignments(text.Styles, paragraphs, tables);
         TextContentControls.CheckLocks(text, paragraphs, tables);
         TextNumbering.Validate(text with { Paragraphs = paragraphs, Tables = tables });
         if (text.Paragraphs.SequenceEqual(paragraphs) && text.Tables.SequenceEqual(tables)) return text;
@@ -474,6 +482,7 @@ internal static class DocumentValidation
                     throw new InvalidDataException("文档的标点压缩设置无效。");
                 Assets(text.Assets);
                 TextBody(text.Paragraphs, text.Tables, text.Assets);
+                TextStyleResolver.Validate(text);
                 TextContentControls.ValidateItems(text.CustomXmlItems);
                 if (text.NativeGlossaryXml is not null) TextContentControls.ReadNative(text.NativeGlossaryXml, "glossaryDocument");
                 TextNumbering.Validate(text);
@@ -494,6 +503,8 @@ internal static class DocumentValidation
                 Sheets(workbook.Sheets);
                 WorksheetProtectionPolicy.Validate(workbook.Protection);
                 WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
+                WorkbookExternalLinks.Validate(workbook.ExternalLinks);
+                WorkbookDataConnections.ValidateConnections(workbook, workbook.DataConnections);
                 break;
             case PresentationDocument presentation:
                 presentation.ViewSettings?.Validate();
@@ -560,7 +571,9 @@ internal static class DocumentValidation
                     throw new InvalidDataException("段落数据无效。");
                 foreach (var run in paragraph.Runs)
                 {
-                    if (run?.Text is null || run.Format is null || run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
+                    if (run?.Text is null || run.Format is null || (run.Format.ExplicitOverrides &
+                        ~(TextFormatOverride.Bold | TextFormatOverride.Italic | TextFormatOverride.Underline)) != 0 ||
+                        run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
                         throw new InvalidDataException("字符格式无效。");
                     if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !assets.ContainsKey(picture.AssetId)
                         || !Dimension(picture.Width) || !Dimension(picture.Height) || !double.IsFinite(picture.Rotation)

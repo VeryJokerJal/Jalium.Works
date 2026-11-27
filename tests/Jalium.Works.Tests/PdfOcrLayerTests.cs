@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using Jalium.Works.Output;
 using Jalium.Works.Pdf;
 using PdfSharp.Drawing;
@@ -18,16 +19,22 @@ public sealed class PdfOcrLayerTests
     public async Task SearchLayerKeepsImagesCropRotationAndOriginalBytes(int pageRotation, PdfOcrRotation inputRotation)
     {
         var source = Scan(pageRotation);
+        Assert.True(NativePdfStructure.TryReadOcrTextPresence(source.Bytes.AsMemory(), new HashSet<int> { 1, 2 }, 2,
+            out var originalText, default));
+        Assert.Empty(originalText!);
         await using var session = PdfSdk.FromDocument(source);
-        var result = Result(source, inputRotation, "OCR proposed words").CorrectLine(0, "Reviewed 交付𠀀 2026");
+        const string reviewed = "Reviewed 交付𠀀 2026";
+        var result = Result(source, inputRotation, "OCR proposed words").CorrectLine(0, reviewed);
         var copy = await PdfSdk.CreateOcrSearchableCopyAsync(session, [result]);
+        Assert.True(NativePdfStructure.TryReadOcrTextPresence(copy.Bytes.AsMemory(), new HashSet<int> { 1, 2 }, 2,
+            out var existingText, default));
+        Assert.Equal(1, Assert.Single(existingText!));
 
         Assert.Equal(source.Bytes, PdfSdk.GetDocument(session).Bytes);
         Assert.NotEqual(source.Id, copy.Id);
         Assert.Empty(await DocumentOutput.FindPdfAsync(source.Bytes, "Reviewed"));
         Assert.Empty(await DocumentOutput.FindPdfAsync(copy.Bytes, "OCR proposed"));
-        var matches = await DocumentOutput.FindPdfAsync(copy.Bytes, "Reviewed 交付𠀀 2026");
-        Assert.True(matches.Length == 1, $"Extracted: [{await DocumentOutput.ReadPdfTextAsync(copy.Bytes, 1)}]");
+        await AssertNativeTextAndSearchMatchesCompatibility(copy, reviewed, reviewed);
         using var original = PigFile.Open(source.Bytes.ToArray());
         using var exported = PigFile.Open(copy.Bytes.ToArray());
         Assert.Equal(original.NumberOfPages, exported.NumberOfPages);
@@ -36,6 +43,39 @@ public sealed class PdfOcrLayerTests
         Assert.Empty(exported.GetPage(2).Letters);
         Assert.Equal(original.GetPage(1).CropBox.Bounds, exported.GetPage(1).CropBox.Bounds);
         Assert.Equal(original.GetPage(1).Rotation, exported.GetPage(1).Rotation);
+    }
+
+    [Theory]
+    [InlineData(null, false)]
+    [InlineData("q 0.25 g 5 8 20 25 re f Q", false)]
+    [InlineData("BT /F1 12 Tf 1 0 0 1 20 200 Tm [(  ) 40 <20>] TJ ET", false)]
+    [InlineData("BT /F1 12 Tf 3 Tr 1 0 0 1 20 200 Tm (Already hidden) Tj ET", true)]
+    [InlineData("/Span << /ActualText (Replacement) >> BDC BT /F1 12 Tf 1 0 0 1 20 200 Tm ( ) Tj ET EMC", true)]
+    [InlineData("/Span << /ActualText (  ) >> BDC BT /F1 12 Tf 3 Tr 1 0 0 1 20 200 Tm (Literal) Tj ET EMC", false)]
+    [InlineData("/Span << /ActualText <FEFF00AD> >> BDC BT /F1 12 Tf 1 0 0 1 20 200 Tm (Literal) Tj ET EMC", false)]
+    [InlineData("/Span << /ActualText (No glyphs) >> BDC EMC", false)]
+    public void NativeGuardMatchesPdfPigLetterPresence(string? content, bool expected)
+    {
+        var source = TextGuardFixture(content);
+        using var legacy = PigFile.Open(source.Bytes.ToArray(), new UglyToad.PdfPig.ParsingOptions { UseActualText = true });
+        Assert.Equal(expected, legacy.GetPage(1).Letters.Any(letter => !string.IsNullOrWhiteSpace(letter.Value)));
+        Assert.True(NativePdfStructure.TryReadOcrTextPresence(source.Bytes.AsMemory(), new HashSet<int> { 1 }, 1,
+            out var found, default));
+        Assert.Equal(expected, found!.Contains(1));
+    }
+
+    [Fact]
+    public async Task NativeGuardUsesNamedActualTextToRejectDuplicateOcr()
+    {
+        const string content = "/Span /Replacement BDC BT /F1 12 Tf 1 0 0 1 20 200 Tm ( ) Tj ET EMC";
+        var source = TextGuardFixture(content, namedProperties: true);
+        Assert.True(NativePdfStructure.TryReadOcrTextPresence(source.Bytes.AsMemory(), new HashSet<int> { 1 }, 1,
+            out var found, default));
+        Assert.Contains(1, found!);
+        await using var session = PdfSdk.FromDocument(source);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            PdfSdk.CreateOcrSearchableCopyAsync(session, [Result(source, PdfOcrRotation.None, "Duplicate OCR")]));
+        Assert.Equal(source.Bytes, PdfSdk.GetDocument(session).Bytes);
     }
 
     [Fact]
@@ -48,7 +88,64 @@ public sealed class PdfOcrLayerTests
         var result = Result(source, PdfOcrRotation.None, "扫 描 文 字 " + alphabet + "𠀀");
 
         var copy = await PdfSdk.CreateOcrSearchableCopyAsync(session, [result]);
-        Assert.Single(await DocumentOutput.FindPdfAsync(copy.Bytes, expected));
+        await AssertNativeTextAndSearchMatchesCompatibility(copy, expected, expected);
+    }
+
+    [Theory]
+    [InlineData(0, PdfOcrRotation.None)]
+    [InlineData(90, PdfOcrRotation.Clockwise270)]
+    public async Task NativeTextReadingKeepsSeparateOcrLines(int pageRotation, PdfOcrRotation inputRotation)
+    {
+        var source = Scan(pageRotation);
+        var result = Result(source, inputRotation, "Project outline") with
+        {
+            Lines = [new("Project outline", new(.14, .12, .78, .23), []),
+                new("review notes", new(.14, .61, .78, .73), [])]
+        };
+        await using var session = PdfSdk.FromDocument(source);
+        var copy = await PdfSdk.CreateOcrSearchableCopyAsync(session, [result]);
+        await AssertNativeTextAndSearchMatchesCompatibility(copy, "Project outline review notes",
+            "Project outline" + Environment.NewLine + "review notes");
+    }
+
+    [Fact]
+    public void ArbitraryInvisibleFontRemainsOnCompatibilityReader()
+    {
+        const string content = "/Span << /ActualText (Replacement) >> BDC BT /F1 12 Tf 3 Tr 1 0 0 1 20 200 Tm (Literal) Tj ET EMC";
+        var bytes = TextGuardFixture(content).Bytes.AsMemory();
+        Assert.True(NativePdfStructure.TryReadOcrTextPresence(bytes, new HashSet<int> { 1 }, 1, out var found, default));
+        Assert.Equal(1, Assert.Single(found!));
+        Assert.False(NativePdfStructure.TryReadPageText(bytes, 1, out _, default));
+        Assert.False(NativePdfStructure.TryReadSearchPages(bytes, 500, out _, default));
+    }
+
+    private static async Task AssertNativeTextAndSearchMatchesCompatibility(ModelPdf copy, string phrase, string expectedText)
+    {
+        Assert.True(NativePdfStructure.TryReadPageText(copy.Bytes.AsMemory(), 1, out var text, default));
+        Assert.Equal(expectedText, text);
+        Assert.Equal(await LegacyPdfOracle.ReadAsync(copy.Bytes, 1, default), text);
+        Assert.Equal(text, await DocumentOutput.ReadPdfTextAsync(copy.Bytes, 1));
+        Assert.True(NativePdfStructure.TryReadSearchPages(copy.Bytes.AsMemory(), 500, out var pages, default));
+        Assert.Equal(2, pages.Length);
+        Assert.Empty(pages[1].Glyphs);
+
+        var legacy = await LegacyPdfOracle.SearchAsync(copy.Bytes, phrase, default);
+        var native = await DocumentOutput.SearchPdfTextAsync(copy.Bytes, phrase);
+        Assert.Equal(legacy.PageCount, native.PageCount);
+        Assert.Equal(legacy.PagesWithText, native.PagesWithText);
+        Assert.Equal(legacy.PagesWithoutText.AsEnumerable(), native.PagesWithoutText.AsEnumerable());
+        var expected = Assert.Single(Assert.Single(legacy.Hits).Occurrences);
+        var actual = Assert.Single(Assert.Single(native.Hits).Occurrences);
+        Assert.Equal(expected.Preview, actual.Preview);
+        Assert.NotEmpty(expected.Bounds);
+        Assert.Equal(expected.Bounds.Length, actual.Bounds.Length);
+        for (int index = 0; index < expected.Bounds.Length; index++)
+        {
+            Assert.Equal(expected.Bounds[index].X, actual.Bounds[index].X, 8);
+            Assert.Equal(expected.Bounds[index].Y, actual.Bounds[index].Y, 8);
+            Assert.Equal(expected.Bounds[index].Width, actual.Bounds[index].Width, 8);
+            Assert.Equal(expected.Bounds[index].Height, actual.Bounds[index].Height, 8);
+        }
     }
 
     [Fact]
@@ -94,6 +191,35 @@ public sealed class PdfOcrLayerTests
             page.CropBox = new PdfRectangle(new XPoint(8, 13), new XPoint(209, 298));
             using var graphics = XGraphics.FromPdfPage(page);
             graphics.DrawImage(image, 0, 0, 216, 310);
+        }
+        using var bytes = new MemoryStream();
+        file.Save(bytes, closeStream: false);
+        return new(Guid.NewGuid(), ImmutableArray.Create(bytes.ToArray()));
+    }
+
+    private static ModelPdf TextGuardFixture(string? content, bool namedProperties = false)
+    {
+        using var file = new PdfDocument();
+        var page = file.AddPage();
+        if (content is not null)
+        {
+            var font = new PdfDictionary(file);
+            font.Elements.SetName("/Type", "/Font");
+            font.Elements.SetName("/Subtype", "/Type1");
+            font.Elements.SetName("/BaseFont", "/Helvetica");
+            font.Elements.SetName("/Encoding", "/WinAnsiEncoding");
+            var fonts = new PdfDictionary(file);
+            fonts.Elements.SetValue("/F1", font);
+            page.Resources.Elements.SetValue("/Font", fonts);
+            if (namedProperties)
+            {
+                var replacement = new PdfDictionary(file);
+                replacement.Elements.SetString("/ActualText", "Named replacement text");
+                var properties = new PdfDictionary(file);
+                properties.Elements.SetValue("/Replacement", replacement);
+                page.Resources.Elements.SetValue("/Properties", properties);
+            }
+            page.Contents.AppendContent().CreateStream(Encoding.ASCII.GetBytes(content));
         }
         using var bytes = new MemoryStream();
         file.Save(bytes, closeStream: false);

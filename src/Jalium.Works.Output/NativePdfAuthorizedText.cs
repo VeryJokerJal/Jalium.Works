@@ -1,0 +1,105 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Jalium.Works.Output;
+
+internal sealed partial class NativePdfStructure
+{
+    private List<byte[]>? _sensitiveTextBuffers;
+
+    internal static bool TryReadAuthorizedPageText(ReadOnlyMemory<byte> bytes, ReadOnlyMemory<char> password, int pageNumber,
+        [NotNullWhen(true)] out string? text, CancellationToken token)
+    {
+        text = null;
+        if (!TryOpenProtectedReader(bytes, password, token, out var reader, out var metadata)) return false;
+        try
+        {
+            reader.RequireTextExtractionPermission();
+            text = reader.ReadDocumentPageText(metadata, pageNumber);
+            return true;
+        }
+        catch (Exception error) when (error is InvalidDataException or DecoderFallbackException or CryptographicException)
+        {
+            return false;
+        }
+        finally { reader.ClearAuthorizedTextState(); }
+    }
+
+    internal static bool TryReadAuthorizedSearchPages(ReadOnlyMemory<byte> bytes, ReadOnlyMemory<char> password, int maximumPages,
+        out ImmutableArray<NativePdfTextSearchPage> pages, CancellationToken token,
+        NativePdfTextClipMode clipMode = NativePdfTextClipMode.Search)
+    {
+        pages = default;
+        if (!TryOpenProtectedReader(bytes, password, token, out var reader, out var metadata)) return false;
+        try
+        {
+            reader.RequireTextExtractionPermission();
+            return reader.ReadDocumentPositionedPages(metadata, maximumPages, out pages, clipMode);
+        }
+        catch (Exception error) when (error is InvalidDataException or DecoderFallbackException or CryptographicException)
+        {
+            return false;
+        }
+        finally { reader.ClearAuthorizedTextState(); }
+    }
+
+    internal static bool TryReadAuthorizedRecoveryPages(ReadOnlyMemory<byte> bytes, ReadOnlyMemory<char> password,
+        PdfTextRecoveryOptions? options, out (int SourcePageCount, int FirstPage, ImmutableArray<NativePdfRecoveryPage> Pages) result,
+        out Dictionary<int, string> fonts, CancellationToken token, bool spatialOrder = false)
+    {
+        result = default;
+        fonts = [];
+        if (!TryOpenProtectedReader(bytes, password, token, out var reader, out var metadata)) return false;
+        try
+        {
+            reader.RequireTextExtractionPermission();
+            return reader.ReadDocumentRecoveryPages(metadata, options, out result, fonts, spatialOrder);
+        }
+        catch (Exception error) when (error is InvalidDataException or DecoderFallbackException or CryptographicException)
+        {
+            return false;
+        }
+        finally { reader.ClearAuthorizedTextState(); }
+    }
+
+    private void RequireTextExtractionPermission()
+    {
+        if (!ProtectedPermissions.MayExtract) throw PdfAccessException.DeniedExtraction();
+    }
+
+    private byte[] DecodeAuthorizedTextStream(NativePdfReference reference, ReadOnlyMemory<byte> encoded,
+        Dictionary<string, NativePdfValueRange> fields, bool fontProgram)
+    {
+        if (_protectedSecurity is not { } security) return DecodeTextStream(encoded, fields, fontProgram);
+        if (fields.TryGetValue("Type", out var type) && ReadName(type) == "Metadata" && !security.EncryptMetadata)
+            throw Invalid();
+        byte[] plaintext = security.DecryptPayload(encoded.Span, reference.Object, reference.Generation);
+        try { return RetainSensitiveText(DecodeTextStream(plaintext, fields, fontProgram)); }
+        finally { CryptographicOperations.ZeroMemory(plaintext); }
+    }
+
+    private byte[] RetainSensitiveText(byte[] bytes)
+    {
+        if (_protectedSecurity is not null) (_sensitiveTextBuffers ??= []).Add(bytes);
+        return bytes;
+    }
+
+    private void ClearSensitiveText(MemoryStream stream)
+    {
+        if (_protectedSecurity is not null)
+            CryptographicOperations.ZeroMemory(stream.GetBuffer());
+    }
+
+    private void ClearAuthorizedTextState()
+    {
+        if (_sensitiveTextBuffers is { } buffers)
+        {
+            foreach (byte[] buffer in buffers)
+                CryptographicOperations.ZeroMemory(buffer);
+            buffers.Clear();
+        }
+        ClearProtectedState();
+    }
+}

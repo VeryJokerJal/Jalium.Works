@@ -27,13 +27,13 @@ public sealed class WordTypographyTests
         float width = Math.Max(font.MeasureText(nominalPrefix), font.MeasureText(second)) + 1;
         var snapshot = Snapshot(width, ParagraphAlignment.Left, new TextRun(source, new(face.FamilyName, Points)));
         var artifact = await DocumentOutput.RenderPdfAsync(snapshot, "Chinese line breaking");
-        using var pdf = PdfDocument.Open(artifact.Bytes);
+        using var pdf = OpenLogicalText(artifact);
         Assert.Equal(new[] { first, second }, LineText(pdf));
 
         float nextWidth = width + Math.Max(font.MeasureText("）"), font.MeasureText("（"));
         var wider = Snapshot(nextWidth, ParagraphAlignment.Left, new TextRun(source, new(face.FamilyName, Points)));
         var widerResult = await DocumentOutput.RenderPdfAsync(wider, "Chinese line breaking at a wider measure");
-        using var widerPdf = PdfDocument.Open(widerResult.Bytes);
+        using var widerPdf = OpenLogicalText(widerResult);
         var widerLines = LineText(widerPdf);
         Assert.Equal(source, string.Concat(widerLines));
         Assert.True(widerLines[0].Length > first.Length);
@@ -53,14 +53,14 @@ public sealed class WordTypographyTests
         var run = new TextRun(source, new(face.FamilyName, Points));
         float nominal = font.MeasureText(source);
         var compact = await DocumentOutput.RenderPdfAsync(Snapshot(nominal - compression / 2, ParagraphAlignment.Left, run), "Compressed punctuation");
-        using var compactPdf = PdfDocument.Open(compact.Bytes);
+        using var compactPdf = OpenLogicalText(compact);
         Assert.Equal([source], LineText(compactPdf));
         var marks = compactPdf.GetPage(1).Letters.Where(letter => letter.Value is "。" or "）").ToArray();
         Assert.InRange(marks[1].StartBaseLine.X - marks[0].StartBaseLine.X, leftAdvance - compression - .25, leftAdvance - compression + .25);
         Assert.True(marks[0].StartBaseLine.X + leftInk.Right < marks[1].StartBaseLine.X + rightInk.Left);
 
         var tight = await DocumentOutput.RenderPdfAsync(Snapshot(nominal - compression - 1, ParagraphAlignment.Left, run), "Narrow compressed punctuation");
-        using var tightPdf = PdfDocument.Open(tight.Bytes);
+        using var tightPdf = OpenLogicalText(tight);
         Assert.Equal(new[] { "甲乙。）", "丙" }, LineText(tightPdf));
     }
 
@@ -72,7 +72,7 @@ public sealed class WordTypographyTests
         var style = new TextFormat(face.FamilyName, Points);
         var mixed = Snapshot(250, ParagraphAlignment.Left, new TextRun("甲", style), new TextRun("AB乙14丙 甲 AB", style));
         var result = await DocumentOutput.RenderPdfAsync(mixed, "Mixed-script spacing");
-        using var pdf = PdfDocument.Open(result.Bytes);
+        using var pdf = OpenLogicalText(result);
         var letters = pdf.GetPage(1).Letters.Where(letter => letter.Value != " ").ToArray();
         Assert.Equal("甲AB乙14丙甲AB", string.Concat(letters.Select(letter => letter.Value)));
         CheckGap(0, "甲", Points / 4);
@@ -86,7 +86,7 @@ public sealed class WordTypographyTests
         float limit = font.MeasureText("甲AB") + Points / 4 + 1;
         var narrow = Snapshot(limit, ParagraphAlignment.Left, new TextRun("甲ABC乙", style));
         var narrower = await DocumentOutput.RenderPdfAsync(narrow, "Mixed-script word wrapping");
-        using var narrowPdf = PdfDocument.Open(narrower.Bytes);
+        using var narrowPdf = OpenLogicalText(narrower);
         Assert.Equal(new[] { "甲", "ABC", "乙" }, LineText(narrowPdf));
 
         void CheckGap(int index, string glyph, float gap)
@@ -107,7 +107,7 @@ public sealed class WordTypographyTests
         var snapshot = Snapshot(width, ParagraphAlignment.Justify, new TextRun("甲乙", regular),
             new TextRun("丙", regular with { Color = "#CC2233" }), new TextRun("丁戊", regular));
         var result = await DocumentOutput.RenderPdfAsync(snapshot, "Chinese justification");
-        using var pdf = PdfDocument.Open(result.Bytes);
+        using var pdf = OpenLogicalText(result);
         var lines = Lines(pdf);
         Assert.Equal(new[] { "甲乙丙", "丁戊" }, LineText(pdf));
         double x = lines[0][2].StartBaseLine.X;
@@ -173,7 +173,7 @@ public sealed class WordTypographyTests
         Assert.Null(restoredDocument.Paragraphs[2].Typography);
 
         var result = await DocumentOutput.RenderPdfAsync(restored.GetSnapshot(), "Native compatibility options");
-        using var pdf = PdfDocument.Open(result.Bytes);
+        using var pdf = OpenLogicalText(result);
         Assert.Equal(new[] { "甲乙丙", "）丁", "甲A", "乙2", "甲。）" }, LineText(pdf));
         var lines = Lines(pdf);
         AssertAdvance(lines[2], 0, font.MeasureText("甲"));
@@ -186,6 +186,31 @@ public sealed class WordTypographyTests
             Assert.InRange(advance, width - .25, width + .25);
         }
     }
+
+    [Fact]
+    public async Task AnIdeographAndItsRadicalKeepDistinctLogicalPdfText()
+    {
+        using var face = ChineseFont();
+        using var font = new SKFont(face, Points);
+        const string text = "甲乙丙⼄丁";
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new TextRun(text, new TextFormat(face.FamilyName, Points))]);
+        var document = new TextDocument(Guid.NewGuid(), [paragraph], new PageSetup(360, 240, Margin, Margin, Margin, Margin))
+        {
+            PageDecorations = new TextPageDecorations()
+        };
+        var artifact = await DocumentOutput.RenderPdfAsync(new(0, document), "Logical CJK text");
+        Assert.Null(artifact.RendererVersion);
+        Assert.Equal(text, await DocumentOutput.ReadPdfTextAsync([.. artifact.Bytes], 1));
+        using var pdf = OpenLogicalText(artifact);
+        var letters = Assert.Single(Lines(pdf));
+        Assert.Equal(text, string.Concat(letters.Select(letter => letter.Value)));
+        Assert.Equal(text.Length, letters.Length);
+        Assert.InRange(letters[2].StartBaseLine.X - letters[1].StartBaseLine.X, font.MeasureText("乙") - .25, font.MeasureText("乙") + .25);
+        Assert.InRange(letters[4].StartBaseLine.X - letters[3].StartBaseLine.X, font.MeasureText("⼄") - .25, font.MeasureText("⼄") + .25);
+    }
+
+    private static PdfDocument OpenLogicalText(PdfArtifact artifact) =>
+        PdfDocument.Open(artifact.Bytes, new UglyToad.PdfPig.ParsingOptions { UseActualText = true });
 
     private static SKTypeface ChineseFont() => SKFontManager.Default.MatchCharacter("Microsoft YaHei", SKFontStyle.Normal, ["zh-CN"], '甲')
         ?? throw new InvalidOperationException("Chinese layout fixtures require a Simplified Chinese system font.");

@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -28,16 +27,11 @@ public static partial class DocumentOutput
     public static async Task<WordFigureLayout> LocateWordFiguresAsync(DocumentSnapshot snapshot, CancellationToken cancellationToken = default)
     {
         if (snapshot.Document is not TextDocument text) throw new ArgumentException("仅文字文档支持图形定位。", nameof(snapshot));
-        await FixedLayoutRenderGate.WaitAsync(cancellationToken).ConfigureAwait(false);
-        try
+        return await Task.Run(() =>
         {
-            return await Task.Run(() =>
-            {
-                using var renderer = new PageRenderer(snapshot, cancellationToken);
-                return renderer.LocateWordFigures(text);
-            }, cancellationToken).ConfigureAwait(false);
-        }
-        finally { FixedLayoutRenderGate.Release(); }
+            using var renderer = new PageRenderer(snapshot, cancellationToken);
+            return renderer.LocateWordFigures(text);
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     private sealed partial class PageRenderer
@@ -74,39 +68,38 @@ public static partial class DocumentOutput
                 float y = Coordinate(vertical, frame.Height, anchor.Y, anchor.VerticalAlignment);
                 var placed = new WordFigurePlacement(figure, number, x, y, clip);
                 var bounds = placed.Bounds;
-                page.Add(new(anchor, SKRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height), Figure: placed));
+                page.Add(new(anchor, WordObjectBounds.FromSize((float)bounds.X, (float)bounds.Y,
+                    (float)bounds.Width, (float)bounds.Height), Figure: placed));
             }
         }
 
-        private void DrawWordFigure(SKCanvas canvas, WordFigurePlacement figure)
+        private void DrawWordFigure(FixedPageCanvas canvas, WordFigurePlacement figure)
         {
-            using var paint = new SKPaint { IsAntialias = true, StrokeCap = SKStrokeCap.Round };
             canvas.Save();
-            canvas.ClipRect(SKRect.Create((float)figure.PageClip.Width, (float)figure.PageClip.Height));
+            canvas.ClipRect(FixedPageRect.Create((float)figure.PageClip.Width, (float)figure.PageClip.Height));
             foreach (var leaf in TextFigureGeometry.Flatten(figure.Figure.Root, figure.X, figure.Y))
             {
                 token.ThrowIfCancellationRequested();
                 var node = leaf.Node;
                 canvas.Save();
-                var matrix = SvgMatrix(leaf.Transform);
-                canvas.Concat(in matrix);
-                var frame = SKRect.Create((float)node.Frame.Width, (float)node.Frame.Height);
+                canvas.Transform(leaf.Transform);
+                var frame = FixedPageRect.Create((float)node.Frame.Width, (float)node.Frame.Height);
                 if (node.Chart is { } chart)
                 {
                     canvas.ClipRect(frame);
-                    Fill(canvas, frame, SKColors.White);
-                    chart.Draw(new FixedChartDrawing(this, canvas, new(0, 0, frame.Width, frame.Height), monochrome: false), frame.Width, frame.Height);
+                    Fill(canvas, frame, FixedPageColor.White);
+                    chart.Draw(new FixedChartDrawing(new FixedWorksheetPageDrawing(this, canvas), new(0, 0, frame.Width, frame.Height), monochrome: false), frame.Width, frame.Height);
                     canvas.Restore();
                     continue;
                 }
-                if (node.Fill is { } fill) Paint(fill, SKPaintStyle.Fill);
-                if (node.Stroke is { } stroke) Paint(stroke, SKPaintStyle.Stroke);
+                if (node.Fill is { } fill) Paint(fill, null);
+                if (node.Stroke is { } stroke) Paint(stroke, (float)node.StrokeWidth);
                 if (node.Text.Length != 0)
                 {
                     canvas.ClipRect(frame);
                     float x = Math.Min(7.2f, frame.Width * .15f), y = Math.Min(3.6f, frame.Height * .15f);
                     float width = Math.Max(1, frame.Width - 2 * x), points = (float)node.TextSize;
-                    foreach (var line in Lines([new TextPiece(node.Text, null, points, Color(node.TextColor, SKColors.Black))], width, points))
+                    foreach (var line in Lines([new TextPiece(node.Text, null, points, FixedPageColor.Parse(node.TextColor, FixedPageColor.Black))], width, points))
                     {
                         if (y >= frame.Height) break;
                         DrawLine(canvas, line, x, y, width, node.TextAlignment);
@@ -115,11 +108,10 @@ public static partial class DocumentOutput
                 }
                 canvas.Restore();
 
-                void Paint(string color, SKPaintStyle style)
+                void Paint(string color, float? width)
                 {
-                    paint.Color = Color(color, SKColors.Black);
-                    paint.Style = style;
-                    paint.StrokeWidth = (float)node.StrokeWidth;
+                    var paint = new FixedPagePaint(Color(color, FixedPageColor.Black),
+                        node.Kind == TextFigureKind.Connector ? width ?? (float)node.StrokeWidth : width, SlideSvgLineCap.Round);
                     if (node.Kind == TextFigureKind.Connector) canvas.DrawLine(0, 0, frame.Right, frame.Bottom, paint);
                     else if (node.Kind == TextFigureKind.Ellipse) canvas.DrawOval(frame, paint);
                     else canvas.DrawRect(frame, paint);

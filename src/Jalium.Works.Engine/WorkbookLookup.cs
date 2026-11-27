@@ -208,6 +208,10 @@ public sealed partial class WorkbookCalculation
                 var input = new FormulaParser(text).Parse();
                 if (input is not (Reference or RangeExpression or NameReference or StructuredTableReference))
                     return AreaResult.Failure("#REF!");
+                // External workbooks are always closed in this evaluator, as in Excel's INDIRECT semantics.
+                if (input is Reference externalCell && WorkbookExternalLinks.TryQualifier(externalCell.Sheet, out _, out _) ||
+                    input is RangeExpression externalRange && WorkbookExternalLinks.TryQualifier(externalRange.Sheet, out _, out _))
+                    return AreaResult.Failure("#REF!");
                 var reference = ResolveArea(input, context);
                 return reference.Area is null && reference.Error.Text is "#NAME?" or "#VALUE!" ? AreaResult.Failure("#REF!") : reference;
             }

@@ -26,6 +26,8 @@ if (args is ["--word-chart-sample", var chartOutput])
     return await WordChartExample.RunAsync(chartOutput, token);
 if (args is ["--excel-chart-format-sample", var excelChartOutput])
     return await ExcelChartFormatExample.RunAsync(excelChartOutput, token);
+if (args is ["--excel-external-link-sample", var excelExternalOutput])
+    return await ExcelExternalLinkExample.RunAsync(excelExternalOutput, token);
 if (args is ["--slide-equations"])
 {
     await SlideEquationExample.VerifyAsync(token);
@@ -52,11 +54,15 @@ if (args is ["--mail-workspace-sample", var mailOutput])
     return await MailWorkspaceExample.RunAsync(mailOutput, token);
 if (args is ["--contacts-workspace-sample", var contactsOutput])
     return await ContactsExample.RunAsync(contactsOutput, token);
+if (args is ["--tasks-workspace-sample", var tasksOutput])
+    return await TasksWorkspaceExample.RunAsync(tasksOutput, token);
 if (args is ["--office-authoring-sample", var authoringOutput])
     return await OfficeAuthoringExample.RunAsync(authoringOutput, token);
 if (args is ["--drawing-roundtrip-sample", var drawingOutput])
     return await DrawingRoundTripExample.RunAsync(drawingOutput, token);
 
+if (args is ["--file-space", var fileSpaceAddress])
+    return await FileSpaceExample.RunAsync(fileSpaceAddress, token);
 if (args is ["--remote", var address])
     return await RemoteExample.RunAsync(address, null, token);
 if (args is ["--remote", var storedAddress, "--credential-profile", var profile])

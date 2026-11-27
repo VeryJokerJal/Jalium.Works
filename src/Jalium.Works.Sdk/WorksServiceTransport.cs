@@ -37,11 +37,18 @@ internal sealed class WorksServiceTransport
             catch (JsonException error) { throw InvalidResponse(error); }
         }, token);
 
-    internal async Task DownloadAsync(string path, Stream output, CancellationToken token)
+    internal Task DownloadAsync(string path, Stream output, CancellationToken token)
+        => DownloadAsync(new HttpRequestMessage(HttpMethod.Get, path), output, token);
+
+    internal async Task DownloadAsync(HttpRequestMessage request, Stream output, CancellationToken token)
     {
-        ArgumentNullException.ThrowIfNull(output);
-        if (!output.CanWrite) throw new ArgumentException("输出流需要可写。", nameof(output));
-        await ExecuteAsync(new HttpRequestMessage(HttpMethod.Get, path), async (response, _) =>
+        if (output is null || !output.CanWrite)
+        {
+            request.Dispose();
+            ArgumentNullException.ThrowIfNull(output);
+            throw new ArgumentException("输出流需要可写。", nameof(output));
+        }
+        await ExecuteAsync(request, async (response, _) =>
         {
             await response.Content.CopyToAsync(output, token).ConfigureAwait(false);
             return true;

@@ -5,6 +5,11 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <PackageReference Include="PDFsharp" Version="[6.2.4]" />
+    <PackageReference Include="PdfPig" Version="0.1.16" />
+    <PackageReference Include="SkiaSharp" Version="[3.119.4]" />
+    <PackageReference Include="SkiaSharp.NativeAssets.Linux" Version="[3.119.4]" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
     <Using Include="Jalium.Works.Sdk.UI" Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'" />
     <InternalsVisibleTo Include="Jalium.Works" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />

@@ -1,6 +1,6 @@
 using PdfSharp.Pdf;
 
-namespace Jalium.Works.Output;
+namespace Jalium.Works.Pdf;
 
 internal static class PdfInputSecurity
 {

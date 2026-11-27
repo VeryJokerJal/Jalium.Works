@@ -1,5 +1,5 @@
+using System.Numerics;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -13,59 +13,52 @@ public static partial class DocumentOutput
             internal LogicalBounds VisualBounds { get; } = Drawing is null ? Bounds : WorksheetDrawings.VisualBounds(Drawing, Bounds);
         }
 
-        private void DrawWorksheetObject(SKCanvas canvas, WorksheetDrawing drawing, LogicalBounds layout, bool monochrome)
+        private static void DrawWorksheetObject(WorksheetPageDrawing page, WorksheetDrawing drawing, LogicalBounds layout, bool monochrome)
         {
-            var bounds = SKRect.Create(0, 0, (float)layout.Width, (float)layout.Height);
-            if (drawing.Rotation != 0) canvas.RotateDegrees((float)drawing.Rotation, bounds.MidX, bounds.MidY);
+            var bounds = FixedPageRect.Create(0, 0, (float)layout.Width, (float)layout.Height);
+            if (drawing.Rotation != 0) page.Rotate((float)drawing.Rotation, bounds.MidX, bounds.MidY);
             if (drawing.FlipHorizontal || drawing.FlipVertical)
-                canvas.Scale(drawing.FlipHorizontal ? -1 : 1, drawing.FlipVertical ? -1 : 1, bounds.MidX, bounds.MidY);
-            using var fill = drawing.Fill is { } background ? new SKPaint
-            {
-                Color = Ink(background, monochrome), IsAntialias = true
-            } : null;
-            using var stroke = drawing.Stroke is { } outline && drawing.StrokeWidth > 0 ? new SKPaint
-            {
-                Color = Ink(outline, monochrome), IsAntialias = true, IsStroke = true, StrokeWidth = (float)drawing.StrokeWidth
-            } : null;
+                page.Scale(drawing.FlipHorizontal ? -1 : 1, drawing.FlipVertical ? -1 : 1, bounds.MidX, bounds.MidY);
+            uint? fill = drawing.Fill is { } background ? Ink(background, monochrome) : null;
+            uint? stroke = drawing.Stroke is { } outline && drawing.StrokeWidth > 0 ? Ink(outline, monochrome) : null;
+            float thickness = (float)drawing.StrokeWidth;
             switch (drawing.Kind)
             {
                 case WorksheetDrawingKind.Picture when drawing.Picture is { } picture:
-                    using (var gray = monochrome ? SKColorFilter.CreateColorMatrix(
-                        [.2126f, .7152f, .0722f, 0, 0, .2126f, .7152f, .0722f, 0, 0, .2126f, .7152f, .0722f, 0, 0, 0, 0, 0, 1, 0]) : null)
-                    using (var paint = gray is not null ? new SKPaint { ColorFilter = gray } : null)
-                        DrawRaster(canvas, bounds, picture, drawing.Crop, paint);
-                    if (stroke is not null) canvas.DrawRect(bounds, stroke);
+                    page.Raster(bounds, picture, drawing.Crop, monochrome);
+                    if (stroke is { } pictureEdge) page.Stroke(bounds, pictureEdge, thickness);
                     break;
                 case WorksheetDrawingKind.Line:
-                    if (stroke is not null) canvas.DrawLine(0, 0, bounds.Right, bounds.Bottom, stroke);
+                    if (stroke is { } lineInk) page.Line(new(0, 0), new(bounds.Right, bounds.Bottom), lineInk, thickness);
                     break;
                 case WorksheetDrawingKind.Ellipse:
-                    if (fill is not null) canvas.DrawOval(bounds, fill);
-                    if (stroke is not null) canvas.DrawOval(bounds, stroke);
+                    var center = new Vector2(bounds.MidX, bounds.MidY);
+                    if (fill is { } ovalFill) page.Ellipse(center, bounds.Width / 2, bounds.Height / 2, ovalFill);
+                    if (stroke is { } ovalEdge) page.Ellipse(center, bounds.Width / 2, bounds.Height / 2, ovalEdge, thickness);
                     break;
                 default:
-                    if (fill is not null) canvas.DrawRect(bounds, fill);
-                    if (stroke is not null) canvas.DrawRect(bounds, stroke);
+                    if (fill is { } rectFill) page.Fill(bounds, rectFill);
+                    if (stroke is { } rectEdge) page.Stroke(bounds, rectEdge, thickness);
                     break;
             }
             if (drawing.Text.Length != 0 && bounds.Width > 16 && bounds.Height > 12)
             {
-                canvas.ClipRect(bounds);
+                page.ClipRect(bounds);
                 var style = new TextPiece("", null, (float)drawing.FontSize, Ink(drawing.TextColor, monochrome));
                 float top = 8, height = (float)(drawing.FontSize * 1.25);
                 foreach (string line in drawing.Text.ReplaceLineEndings("\n").Split('\n'))
                 {
                     if (top > bounds.Bottom) break;
-                    DrawSingle(canvas, line, 8, top, bounds.Width - 16, style);
+                    page.DrawSingle(line, 8, top, bounds.Width - 16, style);
                     top += height;
                 }
             }
 
-            static SKColor Ink(uint argb, bool gray)
+            static uint Ink(uint argb, bool gray)
             {
                 byte r = (byte)(argb >> 16), g = (byte)(argb >> 8), b = (byte)argb, a = (byte)(argb >> 24);
                 if (gray) r = g = b = (byte)Math.Round(.2126 * r + .7152 * g + .0722 * b);
-                return new(r, g, b, a);
+                return FixedPageColor.Rgb(r, g, b, a);
             }
         }
     }

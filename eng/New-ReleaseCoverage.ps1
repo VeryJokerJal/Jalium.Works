@@ -38,14 +38,22 @@ $visual = [ordered]@{ Status = 'not-provided' }
 if ($VerifyVisual -or $RequireCompleteMatrix) {
     if (!$CliPath) { throw 'CliPath is needed to bind visual evidence to the binary being packaged.' }
     $VisualReportPath = & (Join-Path $PSScriptRoot 'Test-PowerPointVisualBaseline.ps1') -CliPath $CliPath -EvidenceDirectory $EvidenceDirectory -ReportOnly
-    $skia = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $CliPath).Path) 'libSkiaSharp.dll'
     $profilePath = Join-Path $PSScriptRoot 'compatibility/powerpoint-20625.zh-CN.json'
     $profile = Get-Content -LiteralPath $profilePath -Raw | ConvertFrom-Json
     $report = Get-Content -LiteralPath $VisualReportPath -Raw | ConvertFrom-Json
     $candidateImage = Join-Path (Split-Path -Parent (Resolve-Path -LiteralPath $VisualReportPath).Path) 'works.png'
     $reportKeys = @($report.Measurements.Region)
+    $runtimePaths = @(Get-ChildItem -LiteralPath (Split-Path -Parent (Resolve-Path -LiteralPath $CliPath).Path) -File | Where-Object {
+        $_.Name -in @('Jalium.Works.Cli.dll', 'Jalium.Works.Engine.dll', 'Jalium.Works.Output.dll',
+            'Jalium.Works.Cli.deps.json', 'Jalium.Works.Cli.runtimeconfig.json')
+    })
+    $runtimeReport = @($report.CliRuntimeSha256.PSObject.Properties)
+    if ($runtimeReport.Count -ne $runtimePaths.Count -or @($runtimePaths | Where-Object {
+        $report.CliRuntimeSha256.($_.Name) -ne (Get-FileHash -LiteralPath $_.FullName).Hash
+    }).Count -ne 0) {
+        throw 'The CLI runtime files differ from the visual evidence.'
+    }
     if ($report.CliSha256 -ne (Get-FileHash -LiteralPath $CliPath).Hash -or
-        $report.SkiaSha256 -ne (Get-FileHash -LiteralPath $skia).Hash -or
         $report.BaselineSha256 -ne (Get-FileHash -LiteralPath $profilePath).Hash -or
         $report.Baseline -ne $profile.id -or $report.FixtureSha256 -ne $profile.fixtureSha256 -or
         $report.ReferenceSha256 -ne $profile.referenceSha256 -or
@@ -63,7 +71,7 @@ if ($VerifyVisual -or $RequireCompleteMatrix) {
         Total = $report.TotalRegions
         ReportSha256 = (Get-FileHash -LiteralPath $VisualReportPath).Hash
         CliSha256 = $report.CliSha256
-        SkiaSha256 = $report.SkiaSha256
+        CliRuntimeSha256 = $report.CliRuntimeSha256
         Exceptions = @($failed | ForEach-Object {
             [ordered]@{ Region = $_.Region; Requirement = $_.Requirement; Result = $_.Difference.Outcome; EdgeDelta = $_.Difference.EdgeDelta }
         })

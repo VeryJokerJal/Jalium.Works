@@ -8,13 +8,15 @@ public enum RemoteServiceOperation
 {
     ImportDocument = 1, ReadDocument, ReadHistory, DownloadDocument, EditDocument, RestoreDocument,
     GrantDocumentAccess, RevokeDocumentAccess, SearchDocuments, ResolveSearchHit, ReadDocumentAudit,
-    SubmitJob, ReadJob, CancelJob, ReplayJob, DownloadJob, ExecuteConversion
+    SubmitJob, ReadJob, CancelJob, ReplayJob, DownloadJob, ExecuteConversion, ExportPortability,
+    ReadFileSpace, ChangeFileSpace
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteAuditStage>))]
 public enum RemoteAuditStage
 {
-    Accepted = 1, Responded, Disconnected, WorkerStarted, WorkerSucceeded, WorkerFailed, WorkerCancelled, WorkerDeferred
+    Accepted = 1, Responded, Disconnected, WorkerStarted, WorkerSucceeded, WorkerFailed, WorkerCancelled, WorkerDeferred,
+    PortabilityPrepared
 }
 
 public sealed record RemoteDocumentAuditEvent(

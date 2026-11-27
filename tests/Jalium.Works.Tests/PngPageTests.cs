@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections.Immutable;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
 using Jalium.Works.PowerPoint;
@@ -9,6 +10,58 @@ namespace Jalium.Works.Tests;
 
 public sealed class PngPageTests
 {
+    [Fact]
+    public async Task GraphicalSlideSharesItsSceneAndKeepsTransformedPixelsAcrossCrops()
+    {
+        var png = RasterAsset.Read(PngPageWriter.EncodeRgba(2, 2,
+            [255, 0, 0, 255, 0, 0, 255, 128, 255, 0, 0, 255, 0, 0, 255, 128]));
+        var svg = SlideVisualAsset.ReadSvg("""
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 80 60">
+              <path fill="#127C63" fill-rule="evenodd" d="M0 0h80v60H0z M18 12h44v36H18z"/>
+              <path d="M3 5Q40 40 78 5" fill="none" stroke="#CFB649" stroke-width="3" stroke-linecap="round"/>
+            </svg>
+            """u8);
+        var slide = new Slide(Guid.NewGuid(), "#F4F7FA",
+        [
+            new(Guid.NewGuid(), SlideObjectKind.Image, new(758, 46, 100, 80), Rotation: 9, AssetId: png.Id, Crop: new(.05, 0, .15, 0)),
+            new SlideObject(Guid.NewGuid(), SlideObjectKind.Image, new(723, 91, 72, 60), Rotation: -8) { Visual = new(SlideVisualKind.Svg, svg.Id) }
+        ]);
+        var deck = new PresentationDocument(Guid.NewGuid(), [slide], 910, 181)
+        {
+            Assets = ImmutableDictionary<Guid, RasterAsset>.Empty.Add(png.Id, png),
+            VisualAssets = ImmutableDictionary<Guid, SlideVisualAsset>.Empty.Add(svg.Id, svg)
+        };
+        await using var session = PowerPointSdk.FromDocument(deck);
+        var options = new PngPageOptions(Dpi: 144, Background: PngBackground.Transparent);
+        using var full = new MemoryStream();
+        await session.RenderPagePngAsync(full, options);
+        Assert.Equal(1, PowerPointSdk.GetPageRenderStatistics(session).RecordedPages);
+
+        var layout = await session.LayoutAsync();
+        Assert.True(layout.FixedPagePdf.AsSpan().StartsWith("%PDF-1.7"u8));
+        var page = Assert.Single(layout.Pages);
+        Assert.Equal(new LayoutRect(0, 0, 910, 181), page.Bounds);
+        Assert.Equal(slide.Objects.Select(shape => shape.Id), page.Content.Select(node => node.Id));
+        Assert.All(page.Content, node => Assert.Equal(LayoutRole.Image, node.Role));
+        Assert.Equal(1, PowerPointSdk.GetPageRenderStatistics(session).ReusedPages);
+
+        var crop = new LogicalBounds(712, 34, 155, 125);
+        using var clipped = new AsyncOnlyOutput();
+        await session.RenderPagePngAsync(clipped, options with { Clip = crop });
+        Assert.Equal(2, PowerPointSdk.GetPageRenderStatistics(session).ReusedPages);
+        var complete = RasterAssetDecoder.Decode(RasterAsset.Read(full.ToArray()));
+        var region = RasterAssetDecoder.Decode(RasterAsset.Read(clipped.ToArray()));
+        Assert.Equal((310, 250), (region.Width, region.Height));
+        for (int row = 0; row < region.Height; row++)
+            Assert.True(region.Pixels.AsSpan(row * region.Width * 4, region.Width * 4).SequenceEqual(
+                complete.Pixels.AsSpan(((row + 68) * complete.Width + 1424) * 4, region.Width * 4)), $"Pixel band differs at row {row}.");
+        Assert.Equal(0, complete.Pixels[3]);
+        int red = (80 * 2 * complete.Width + 770 * 2) * 4;
+        Assert.Equal(new byte[] { 255, 0, 0, 255 }, complete.Pixels.AsSpan(red, 4).ToArray());
+        int translucent = (85 * 2 * complete.Width + 838 * 2) * 4;
+        Assert.InRange(complete.Pixels[translucent + 3], 120, 170);
+    }
+
     [Fact]
     public async Task CropInAPinnedRevisionMatchesTheSamePixelsAcrossBands()
     {
@@ -51,6 +104,43 @@ public sealed class PngPageTests
         Assert.Equal(1, current.Revision);
         Assert.Equal(new SKColor(0x96, 0xB3, 0xC1), oldBitmap.GetPixel(0, 0));
         Assert.Equal(new SKColor(0x8F, 0x4C, 0x29), updatedBitmap.GetPixel(0, 0));
+    }
+
+    [Theory]
+    [InlineData(73, 23, 45)]
+    [InlineData(600, 19, 27)]
+    public async Task PixelAlignedCropSurvivesRoundoffInPointCoordinates(int dpi, int left, int width)
+    {
+        var shape = new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle, new(2, 2, 65, 32),
+            Fill: "#193C79", Stroke: "#59B1C4", Rotation: 9);
+        var deck = new PresentationDocument(Guid.NewGuid(), [new Slide(Guid.NewGuid(), null, [shape])], 90, 70);
+        var snapshot = new DocumentSnapshot(0, deck);
+        var options = new PngPageOptions(Dpi: dpi, Background: PngBackground.Transparent);
+        using var full = new MemoryStream();
+        using var crop = new MemoryStream();
+        await DocumentOutput.RenderPagePngAsync(snapshot, full, options);
+        var receipt = await DocumentOutput.RenderPagePngAsync(snapshot, crop, options with
+        {
+            Clip = new(left * 72d / dpi, 0, width * 72d / dpi, 45 * 72d / dpi)
+        });
+        Assert.Equal((width, 45), (receipt.PixelWidth, receipt.PixelHeight));
+        var complete = RasterAssetDecoder.Decode(RasterAsset.Read(full.ToArray()));
+        var region = RasterAssetDecoder.Decode(RasterAsset.Read(crop.ToArray()));
+        for (int row = 0; row < region.Height; row++)
+            Assert.True(region.Pixels.AsSpan(row * width * 4, width * 4).SequenceEqual(
+                complete.Pixels.AsSpan((row * complete.Width + left) * 4, width * 4)), $"Pixel band differs at row {row}.");
+    }
+
+    [Fact]
+    public async Task DenseGraphicalSlideCanFallBackWithAnAsyncOnlyStream()
+    {
+        var layers = Enumerable.Range(0, 110).Select(index => new SlideObject(Guid.NewGuid(), SlideObjectKind.Rectangle,
+            new(0, 0, 1540, 128), Fill: index == 109 ? "#235854" : "#B19B34")).ToImmutableArray();
+        var deck = new PresentationDocument(Guid.NewGuid(), [new Slide(Guid.NewGuid(), null, layers)], 1540, 128);
+        using var output = new AsyncOnlyOutput();
+        await DocumentOutput.RenderPagePngAsync(new(0, deck), output, new PngPageOptions(Dpi: 72));
+        using var png = SKBitmap.Decode(output.ToArray());
+        Assert.Equal(new SKColor(0x23, 0x58, 0x54), png.GetPixel(500, 80));
     }
 
     [Fact]

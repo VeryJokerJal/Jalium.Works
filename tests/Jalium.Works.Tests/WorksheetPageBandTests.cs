@@ -113,6 +113,7 @@ public sealed class WorksheetPageBandTests
         using var output = new MemoryStream();
         var pdf = await session.ExportWithEnvironmentAsync(output, "Report", Environment);
         Assert.Equal(4, pdf.PageCount);
+        if (OperatingSystem.IsWindows()) Assert.Equal(DocumentOutput.ManagedWorksheetPdfVersion, pdf.RendererVersion);
         var bytes = pdf.Bytes.ToImmutableArray();
         string first = await DocumentOutput.ReadPdfTextAsync(bytes, 1);
         Assert.Contains("FRONT Bands.xlsx", first);

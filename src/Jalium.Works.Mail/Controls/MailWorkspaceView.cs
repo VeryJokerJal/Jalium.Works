@@ -49,6 +49,9 @@ public sealed partial class MailWorkspace
             RecipientToCommand = new(() => SelectRecipientField(RecipientField.To));
             RecipientCcCommand = new(() => SelectRecipientField(RecipientField.Cc));
             RecipientBccCommand = new(() => SelectRecipientField(RecipientField.Bcc));
+            CreateTaskCommand = Action(CreateTaskAsync, () => _selected is not null && !_taskLinkLoading && _linkedTask is null);
+            ToggleTaskCommand = Action(ToggleTaskAsync, () => !_taskLinkLoading && _linkedTask is not null);
+            ShowTaskCommand = new(() => { if (_linkedTask is { } task) _owner.ShowTask(task.Id); }, () => _linkedTask is not null);
         }
 
         public ObservableCollection<FolderRow> Folders { get; } = [];
@@ -298,7 +301,9 @@ public sealed partial class MailWorkspace
 
         private void SetMessage(MailConversationItem? message)
         {
+            var previousId = _selected?.Item.Id;
             _selected = message;
+            if (previousId != message?.Item.Id) RefreshTaskSelection();
             Attachments.Clear();
             if (message is not null)
                 foreach (var part in message.Message.Attachments)
@@ -336,7 +341,7 @@ public sealed partial class MailWorkspace
         {
             foreach (var command in new[] { NewDraftCommand, ImportCommand, SearchCommand, ClearSearchCommand, ArchiveCommand, JunkCommand,
                 TrashCommand, InboxCommand, ReadCommand, FlagCommand, ExportCommand, SaveDraftCommand, ExportDraftCommand, CloseDraftCommand,
-                ToggleRecipientsCommand, RememberSenderCommand }) command.Requery();
+                ToggleRecipientsCommand, RememberSenderCommand, CreateTaskCommand, ToggleTaskCommand, ShowTaskCommand }) command.Requery();
             foreach (var row in Folders) row.Open.Requery();
             foreach (var row in Rows) row.Open.Requery();
             foreach (var row in Attachments) row.Save.Requery();

@@ -1,6 +1,6 @@
+using System.Numerics;
 using System.Text;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -17,7 +17,7 @@ public static partial class DocumentOutput
     internal static byte[] RenderSlideEquation(MathExpression expression, double points, bool display, uint argb)
     {
         using var renderer = EquationPreviewRenderer();
-        return renderer.RenderSlideEquation(expression, (float)points * (display ? 1.2f : 1), new SKColor(argb));
+        return renderer.RenderSlideEquation(expression, (float)points * (display ? 1.2f : 1), argb);
     }
 
     internal static byte[] RenderEquationPreview(MathExpression expression, double points = 21, double maximumWidth = 360, double padding = 6)
@@ -33,10 +33,10 @@ public static partial class DocumentOutput
     {
         private sealed record MathBox(float Width, float Above, float Below, MathToken? Token = null,
             IReadOnlyList<PlacedMath>? Children = null, IReadOnlyList<MathRule>? Rules = null);
-        private sealed record MathToken(string Text, SKFont Font, SKColor? Ink = null);
-        private readonly record struct MathRule(SKPoint Start, SKPoint End, float Width);
+        private sealed record MathToken(string Text, PageTextFont Font, uint? Ink = null);
+        private readonly record struct MathRule(Vector2 Start, Vector2 End, float Width);
         private readonly record struct PlacedMath(MathBox Box, float X, float Baseline);
-        private sealed record InlineEquation(MathBox Box, SKColor Ink, float Scale = 1)
+        private sealed record InlineEquation(MathBox Box, uint Ink, float Scale = 1)
         {
             internal float Width => Box.Width * Scale;
             internal float Above => Box.Above * Scale;
@@ -49,7 +49,7 @@ public static partial class DocumentOutput
 
         internal byte[] RenderMathPreview(MathExpression expression, float points, float maxWidth, float padding)
         {
-            var equation = new InlineEquation(MathLayout(expression, points), new SKColor(28, 48, 40)).Fit(maxWidth, 145);
+            var equation = new InlineEquation(MathLayout(expression, points), 0xff1c3028).Fit(maxWidth, 145);
             return RenderEquationImage(equation, padding, 2);
         }
 
@@ -59,7 +59,7 @@ public static partial class DocumentOutput
             return new(box.Width, box.Above, box.Below);
         }
 
-        internal byte[] RenderSlideEquation(MathExpression expression, float points, SKColor ink)
+        internal byte[] RenderSlideEquation(MathExpression expression, float points, uint ink)
         {
             var equation = new InlineEquation(MathLayout(expression, points), ink);
             float scale = Math.Min(2, 1_800 / (Math.Max(equation.Width, equation.Above + equation.Below) + 4));
@@ -70,14 +70,16 @@ public static partial class DocumentOutput
         {
             int pixelWidth = Math.Max(1, (int)Math.Ceiling(scale * (equation.Width + padding * 2)));
             int pixelHeight = Math.Max(1, (int)Math.Ceiling(scale * (equation.Above + equation.Below + padding * 2)));
-            using var surface = SKSurface.Create(new SKImageInfo(pixelWidth, pixelHeight)) ?? throw new InvalidOperationException("无法创建公式预览。");
-            var canvas = surface.Canvas;
-            canvas.Clear(SKColors.Transparent);
-            canvas.Scale(scale);
+            double width = pixelWidth / (double)scale, height = pixelHeight / (double)scale;
+            var receipt = new PngPageReceipt(snapshot.Revision, 1, 72 * scale, pixelWidth, pixelHeight,
+                new(0, 0, width, height), PngBackground.Transparent);
+            using var raster = new ManagedPageRaster(receipt, width, height, FixedPageColor.Transparent, token);
+            var canvas = new RasterPageCanvas(raster);
             DrawEquation(canvas, equation, padding, padding + equation.Above);
-            using var image = surface.Snapshot();
-            using var png = image.Encode(SKEncodedImageFormat.Png, 100);
-            return png.ToArray();
+            raster.VerifyState();
+            var surface = new FixedRasterSurface(pixelWidth, pixelHeight);
+            raster.DrawTile(surface, Matrix3x2.CreateScale(scale), token);
+            return PngPageWriter.EncodeRgba(pixelWidth, pixelHeight, surface.Pixels);
         }
 
         private InlineEquation EquationLayout(TextPiece piece) => piece.Equation is { } equation
@@ -87,7 +89,7 @@ public static partial class DocumentOutput
         private InlineEquation ControlLayout(TextPiece piece)
         {
             var control = piece.ContentControl!;
-            var ink = control.HasValue ? piece.Color : new SKColor(98, 118, 110);
+            uint ink = control.HasValue ? piece.Color : 0xff62766e;
             var lines = new List<MathBox>();
             var line = new List<MathBox>();
             var runs = control.Kind == TextControlKind.RichText && control.HasValue && !control.RichRuns.IsEmpty
@@ -96,7 +98,8 @@ public static partial class DocumentOutput
             {
                 bool bold = run.Format.Bold || piece.Bold, italic = run.Format.Italic || !control.HasValue;
                 float points = (float?)run.Format.PointSize ?? piece.Points;
-                var style = new TextPiece(run.Text, run.Format.Font ?? piece.Family, points, Color(run.Format.Color, ink), bold, italic);
+                var style = new TextPiece(run.Text, run.Format.Font ?? piece.Family, points,
+                    FixedPageColor.Parse(run.Format.Color, ink), bold, italic);
                 string[] segments = run.Text.ReplaceLineEndings("\n").Split('\n');
                 for (int index = 0; index < segments.Length; index++)
                 {
@@ -152,7 +155,7 @@ public static partial class DocumentOutput
                     float top = -body.Above - points * .10f;
                     var content = new List<PlacedMath> { new(body, lead + sign, 0) };
                     if (degree is not null) content.Add(new(degree, 0, Math.Min(-points * .34f, top + degree.Above)));
-                    SKPoint[] vertices = [new(lead, -points * .13f), new(lead + sign * .22f, -points * .22f),
+                    Vector2[] vertices = [new(lead, -points * .13f), new(lead + sign * .22f, -points * .22f),
                         new(lead + sign * .48f, body.Below * .54f), new(lead + sign, top), new(length, top)];
                     return Compose(length, content, vertices.Zip(vertices.Skip(1), (first, next) => new MathRule(first, next, stroke)).ToArray());
                 }
@@ -227,7 +230,7 @@ public static partial class DocumentOutput
             {
                 string letter = rune.ToString();
                 bool variable = Rune.IsLetter(rune) && rune.Value < 0x400;
-                var font = Font(new TextPiece(letter, "Cambria Math", points, SKColors.Black,
+                var font = Font(new TextPiece(letter, "Cambria Math", points, FixedPageColor.Black,
                     style is MathAtomStyle.Bold or MathAtomStyle.BoldItalic, style == MathAtomStyle.BoldItalic || style == MathAtomStyle.Mathematical && variable), letter);
                 var metrics = font.Metrics;
                 float margin = rune.Value is '=' or '+' or '−' or '×' or '÷' or '≤' or '≥' ? points * .10f : 0;
@@ -242,8 +245,8 @@ public static partial class DocumentOutput
         {
             if (value.Length == 0) yield break;
             bool right = value is ")" or "]" or "}" or "⟩" or "⌋" or "⌉";
-            SKPoint Point(float u, float v) => new(x + width * (right ? 1 - u : u), top + (bottom - top) * v);
-            SKPoint[] path = value switch
+            Vector2 Point(float u, float v) => new(x + width * (right ? 1 - u : u), top + (bottom - top) * v);
+            Vector2[] path = value switch
             {
                 "[" or "]" => [Point(.8f, 0), Point(.26f, 0), Point(.26f, 1), Point(.8f, 1)],
                 "⌈" or "⌉" => [Point(.8f, 0), Point(.26f, 0), Point(.26f, 1)],
@@ -288,7 +291,7 @@ public static partial class DocumentOutput
             return new(width, above, below, Children: children, Rules: rules);
         }
 
-        private void DrawEquation(SKCanvas canvas, InlineEquation equation, float x, float baseline)
+        private void DrawEquation(FixedPageCanvas canvas, InlineEquation equation, float x, float baseline)
         {
             canvas.Save();
             canvas.Translate(x, baseline);
@@ -301,12 +304,12 @@ public static partial class DocumentOutput
                 if (box.Token is { } text)
                 {
                     SetPaint(text.Ink ?? equation.Ink);
-                    canvas.DrawText(text.Text, left, y, SKTextAlign.Left, text.Font, _paint);
+                    canvas.DrawText(text.Text, text.Font, left, y, text.Ink ?? equation.Ink);
                 }
                 if (box.Rules is not null)
                     foreach (var rule in box.Rules)
                     {
-                        SetPaint(equation.Ink, SKPaintStyle.Stroke, rule.Width);
+                        SetPaint(equation.Ink, rule.Width);
                         canvas.DrawLine(left + rule.Start.X, y + rule.Start.Y, left + rule.End.X, y + rule.End.Y, _paint);
                     }
                 if (box.Children is not null)

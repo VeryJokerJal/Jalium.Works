@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using Jalium.Works.Output;
 using PdfSharp.Drawing;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Advanced;
@@ -226,11 +227,12 @@ internal sealed class PdfAnnotationGeometry(PdfPage page)
 {
     private readonly PdfRectangle _crop = page.EffectiveCropBoxReadOnly;
     private readonly int _rotation = (page.Rotate % 360 + 360) % 360;
+    internal PdfAnnotationPageTransform Transform => new(new(_crop.X1, _crop.Y1, _crop.X2, _crop.Y2), _rotation);
 
     internal PdfAnnotationBox FromPdf(PdfRectangle rectangle)
     {
-        CheckPage();
-        PdfAnnotationPoint a = FromPdf(rectangle.X1, rectangle.Y1), b = FromPdf(rectangle.X2, rectangle.Y2);
+        var transform = Transform;
+        PdfAnnotationPoint a = transform.FromPdf(rectangle.X1, rectangle.Y1), b = transform.FromPdf(rectangle.X2, rectangle.Y2);
         return new(Math.Min(a.X, b.X), Math.Min(a.Y, b.Y), Math.Max(a.X, b.X), Math.Max(a.Y, b.Y));
     }
 
@@ -246,23 +248,36 @@ internal sealed class PdfAnnotationGeometry(PdfPage page)
 
     internal XPoint ToPdf(PdfAnnotationPoint point)
     {
+        var mapped = Transform.ToPdf(point);
+        return new(mapped.X, mapped.Y);
+    }
+}
+
+internal readonly record struct PdfAnnotationPageTransform(NativePdfBox Crop, int Rotation)
+{
+    private double Width => Crop.Right - Crop.Left;
+    private double Height => Crop.Top - Crop.Bottom;
+
+    internal PdfAnnotationPoint ToPdf(PdfAnnotationPoint point)
+    {
         CheckPage();
         if (!Unit(point.X) || !Unit(point.Y)) throw new ArgumentOutOfRangeException(nameof(point), "批注坐标超出可见页面。");
-        (double x, double y) = _rotation switch
+        (double x, double y) = Rotation switch
         {
             90 => (point.Y, 1 - point.X),
             180 => (1 - point.X, 1 - point.Y),
             270 => (1 - point.Y, point.X),
             _ => (point.X, point.Y)
         };
-        return new(_crop.X1 + _crop.Width * x, _crop.Y2 - _crop.Height * y);
+        return new(Crop.Left + Width * x, Crop.Top - Height * y);
     }
 
-    private PdfAnnotationPoint FromPdf(double x, double y)
+    internal PdfAnnotationPoint FromPdf(double x, double y)
     {
-        double u = Math.Clamp((x - _crop.X1) / _crop.Width, 0, 1);
-        double v = Math.Clamp((_crop.Y2 - y) / _crop.Height, 0, 1);
-        return _rotation switch
+        CheckPage();
+        double u = Math.Clamp((x - Crop.Left) / Width, 0, 1);
+        double v = Math.Clamp((Crop.Top - y) / Height, 0, 1);
+        return Rotation switch
         {
             90 => new(1 - v, u),
             180 => new(1 - u, 1 - v),
@@ -275,8 +290,8 @@ internal sealed class PdfAnnotationGeometry(PdfPage page)
 
     private void CheckPage()
     {
-        if (_rotation % 90 != 0 || !double.IsFinite(_crop.X1 + _crop.Y1 + _crop.X2 + _crop.Y2) ||
-            _crop.Width <= 0 || _crop.Height <= 0 || _crop.Width > 1e6 || _crop.Height > 1e6)
+        if (Rotation % 90 != 0 || !double.IsFinite(Crop.Left + Crop.Bottom + Crop.Right + Crop.Top) ||
+            Width <= 0 || Height <= 0 || Width > 1e6 || Height > 1e6)
             throw new InvalidDataException("此页面旋转或裁剪框无效。");
     }
 }

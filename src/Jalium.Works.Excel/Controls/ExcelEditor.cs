@@ -47,6 +47,8 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteLocation))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorksheetCleanupCell))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ExternalLinkTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutlineTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(GoalSeekTools))]
@@ -123,6 +125,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Drawings.Refresh();
         _tools.Notes.RefreshCommands();
         _tools.Audit.RefreshSelection();
+        _tools.ExternalLinks.Requery();
         _tools.Outline.Refresh();
     }
 
@@ -148,6 +151,8 @@ public partial class ExcelEditor : DocumentPane
         _tools.Sparklines.Refresh();
         _tools.Charts.Refresh();
         _tools.Drawings.Refresh();
+        _tools.ExternalLinks.UpdateWorkbook();
+        _tools.DataConnections.UpdateWorkbook(snapshot);
     }
 
     protected override void SessionChanged()
@@ -162,6 +167,8 @@ public partial class ExcelEditor : DocumentPane
         _tools.Drawings.Reset();
         _tools.Notes.ResetSheet();
         _tools.Audit.Reset();
+        _tools.ExternalLinks.Close();
+        _tools.DataConnections.Close();
         _calculation = null;
         _tools.RefreshCommands();
     }
@@ -406,8 +413,11 @@ public partial class ExcelEditor : DocumentPane
         var selected = grid.Selection;
         _tools.SelectionRange = selected.ToString();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
-        var stale = (active?.ImportedCache is not null || fixedArray is not null) &&
-            _calculation?.Inspect(sheet.Id, grid.Anchor).ImportedStaleValue is not null;
+        var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
+            ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
+        bool stale = reading?.ImportedStaleValue is not null;
+        bool externalStale = reading is { ExternalSources.IsEmpty: false } observation &&
+            observation.ExternalSources.Any(source => source.State != WorkbookExternalLinkState.Verified);
         _tools.Validation.Refresh(sheet, grid.Anchor, selected);
         _tools.Tables.Refresh(sheet, grid.Anchor, selected);
         _tools.Pivots.Sync(sheet, grid.Anchor, selected);
@@ -420,6 +430,7 @@ public partial class ExcelEditor : DocumentPane
         SetStatus($"{sheet.Name}  ·  {selected}" + (selected.Count > 1 ? $"  ·  {selected.Count:N0} 个单元格" : "")
             + (formulaHidden ? "  ·  公式已隐藏" : !cellUnlocked ? "  ·  单元格已锁定" : "")
             + (stale ? "  ·  原工作簿缓存，需重算" : "")
+            + (externalStale ? "  ·  外部链接缓存未验证" : "")
             + SpillStatus(spill, spillDestination)
             + (fixedArray is not null ? $"  ·  固定数组 {fixedArray.Range} · 整体编辑" : "")
             + (pivot is not null ? $"  ·  透视表 {pivot.Definition.Name} · 只读汇总" : "")
@@ -732,6 +743,8 @@ public partial class ExcelEditor : DocumentPane
         CancelSearch();
         _tools.Protection.Close();
         _tools.Audit.Dispose();
+        _tools.ExternalLinks.Dispose();
+        _tools.DataConnections.Dispose();
         _tools.GoalSeek.Dispose();
         if (_grid is not null)
         {
@@ -774,6 +787,8 @@ public partial class ExcelEditor : DocumentPane
             Charts = new ChartTools(owner);
             Notes = new NoteTools(owner);
             Audit = new FormulaAuditTools(owner);
+            ExternalLinks = new ExternalLinkTools(owner);
+            DataConnections = new DataConnectionTools(owner);
             Outline = new OutlineTools(owner);
             GoalSeek = new GoalSeekTools(owner);
             ArrayFormulas = new ArrayFormulaTools(owner);
@@ -830,6 +845,8 @@ public partial class ExcelEditor : DocumentPane
         public ChartTools Charts { get; }
         public NoteTools Notes { get; }
         public FormulaAuditTools Audit { get; }
+        public ExternalLinkTools ExternalLinks { get; }
+        public DataConnectionTools DataConnections { get; }
         public OutlineTools Outline { get; }
         public GoalSeekTools GoalSeek { get; }
         public ArrayFormulaTools ArrayFormulas { get; }

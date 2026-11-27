@@ -1,7 +1,10 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using Jalium.Works.Output;
 using PdfSharp.Pdf;
 using PdfSharp.Pdf.Advanced;
 using PdfSharp.Pdf.IO;
@@ -11,11 +14,12 @@ using PigFile = UglyToad.PdfPig.PdfDocument;
 
 namespace Jalium.Works.Pdf;
 
-internal static class PdfOcrLayer
+internal static partial class PdfOcrLayer
 {
     private const int MaximumPages = 64;
     private const int MaximumCharacters = 1_000_000;
     private const int CharactersPerFont = 254;
+    private const string GlyphProcedure = "1000 0 0 -200 1000 800 d1\n";
     private static readonly Encoding StrictUnicode = new UnicodeEncoding(bigEndian: true, byteOrderMark: false, throwOnInvalidBytes: true);
 
     internal static string Fingerprint(ImmutableArray<byte> bytes) => Convert.ToHexString(SHA256.HashData(bytes.AsSpan()));
@@ -31,7 +35,8 @@ internal static class PdfOcrLayer
 
     private static ModelPdf Write(ModelPdf source, PdfOcrPage[] pages, CancellationToken token)
     {
-        using var input = PdfEditableFile.Input(source);
+        if (source.Bytes.IsDefaultOrEmpty || source.Bytes.Length > PdfPageComposer.MaximumBytes)
+            throw new InvalidDataException("输入无效或超过 PDF 文件预算。");
         string fingerprint = Fingerprint(source.Bytes);
         var numbers = new HashSet<int>();
         foreach (var result in pages)
@@ -46,18 +51,46 @@ internal static class PdfOcrLayer
                 throw new ArgumentException("所选页面的识别结果为空或超出预算。");
         }
 
+        var byNumber = pages.ToDictionary(result => result.PageNumber);
+        int characters = 0;
+        if (NativePdfStructure.TryWriteOcrCopy(source.Bytes.AsMemory(), numbers,
+                (page, frame, fontNames, objects) => WriteManagedPage(byNumber[page], frame, fontNames, objects, ref characters, token),
+                out var bytes, token))
+            return new ModelPdf(Guid.NewGuid(), ImmutableCollectionsMarshal.AsImmutableArray(bytes));
+        return WriteCompatibilityCopy(source, pages, numbers, token);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ModelPdf WriteCompatibilityCopy(ModelPdf source, PdfOcrPage[] pages, HashSet<int> numbers, CancellationToken token)
+    {
+        using var input = PdfEditableFile.Input(source);
         using var file = PdfEditableFile.Open(input, PdfDocumentOpenMode.Modify);
         if (PdfEditableFile.ContainsSignatures(file, token))
             throw new NotSupportedException("此 PDF 含签名或认证权限，无法写入识别文字层。");
+        if (NativePdfStructure.TryReadOcrTextPresence(source.Bytes.AsMemory(), numbers, file.PageCount, out var pagesWithText, token))
+            return WriteChecked(file, pages, file.PageCount, pagesWithText.Contains, token);
+        return WriteWithCompatibilityTextCheck(source, file, pages, token);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static ModelPdf WriteWithCompatibilityTextCheck(ModelPdf source, PdfFile file, PdfOcrPage[] pages, CancellationToken token)
+    {
         using var textCheck = PigFile.Open(source.Bytes.ToArray(), new UglyToad.PdfPig.ParsingOptions { UseActualText = true });
+        return WriteChecked(file, pages, textCheck.NumberOfPages,
+            number => textCheck.GetPage(number).Letters.Any(letter => !string.IsNullOrWhiteSpace(letter.Value)), token);
+    }
+
+    private static ModelPdf WriteChecked(PdfFile file, PdfOcrPage[] pages, int inspectedPageCount,
+        Func<int, bool> hasText, CancellationToken token)
+    {
         int characters = 0;
         foreach (var result in pages.OrderBy(page => page.PageNumber))
         {
             token.ThrowIfCancellationRequested();
             var number = result.PageNumber;
-            if (number < 1 || number > file.PageCount || number > textCheck.NumberOfPages)
+            if (number < 1 || number > file.PageCount || number > inspectedPageCount)
                 throw new ArgumentOutOfRangeException(nameof(result.PageNumber));
-            if (textCheck.GetPage(number).Letters.Any(letter => !string.IsNullOrWhiteSpace(letter.Value)))
+            if (hasText(number))
                 throw new InvalidOperationException($"第 {number} 页已有可提取的文字层。");
             WritePage(file, file.Pages[number - 1], result, ref characters, token);
         }
@@ -66,7 +99,30 @@ internal static class PdfOcrLayer
 
     private static void WritePage(PdfFile file, PdfPage page, PdfOcrPage result, ref int characters, CancellationToken token)
     {
-        var geometry = new PdfAnnotationGeometry(page);
+        var resources = page.Resources.Elements;
+        var fonts = resources.GetDictionary("/Font");
+        var layer = BuildPageLayer(result, new PdfAnnotationGeometry(page).Transform,
+            name => fonts?.Elements.ContainsKey("/" + name) == true, ref characters, token);
+        if (fonts is null)
+        {
+            if (resources.ContainsKey("/Font"))
+                throw new InvalidDataException("原 PDF 的页面字体资源无法保留。");
+            fonts = new PdfDictionary(file);
+            resources.SetValue("/Font", fonts);
+        }
+        var glyph = Stream(file, GlyphProcedure);
+        for (int offset = 0; offset < layer.Runes.Count; offset += CharactersPerFont)
+        {
+            token.ThrowIfCancellationRequested();
+            int count = Math.Min(CharactersPerFont, layer.Runes.Count - offset);
+            fonts.Elements.SetValue("/" + layer.FontNames[offset / CharactersPerFont], AddFont(file, glyph, layer.Runes, offset, count));
+        }
+        PrependContent(file, page, Stream(file, layer.Commands));
+    }
+
+    private static OcrPageLayer BuildPageLayer(PdfOcrPage result, PdfAnnotationPageTransform geometry, Func<string, bool> fontExists,
+        ref int characters, CancellationToken token)
+    {
         var alphabet = new Dictionary<Rune, int>();
         var runes = new List<Rune>();
         var lines = new List<(string Text, int[] Codes, TextPlacement Placement)>();
@@ -98,26 +154,15 @@ internal static class PdfOcrLayer
         if (lines.Count == 0)
             throw new ArgumentException($"第 {result.PageNumber} 页没有可写入的文字。");
 
-        var resources = page.Resources.Elements;
-        var fonts = resources.GetDictionary("/Font");
-        if (fonts is null)
-        {
-            if (resources.ContainsKey("/Font"))
-                throw new InvalidDataException("原 PDF 的页面字体资源无法保留。");
-            fonts = new PdfDictionary(file);
-            resources.SetValue("/Font", fonts);
-        }
-        var glyph = Stream(file, "1000 0 0 -200 1000 800 d1\n");
         var names = new List<string>();
         int resourceNumber = 0;
         for (int offset = 0; offset < runes.Count; offset += CharactersPerFont)
         {
             token.ThrowIfCancellationRequested();
             string name;
-            do name = "/WorksOCR" + (resourceNumber++).ToString(CultureInfo.InvariantCulture);
-            while (fonts.Elements.ContainsKey(name));
+            do name = "WorksOCR" + (resourceNumber++).ToString(CultureInfo.InvariantCulture);
+            while (fontExists(name));
             names.Add(name);
-            fonts.Elements.SetValue(name, AddFont(file, glyph, runes, offset, Math.Min(CharactersPerFont, runes.Count - offset)));
         }
         var content = new StringBuilder("q\n");
         foreach (var (text, codes, placement) in lines)
@@ -129,7 +174,7 @@ internal static class PdfOcrLayer
             for (int index = 0; index < codes.Length;)
             {
                 int font = codes[index] / CharactersPerFont;
-                content.Append(names[font]).Append(" 1 Tf <");
+                content.Append('/').Append(names[font]).Append(" 1 Tf <");
                 do content.Append(CultureInfo.InvariantCulture, $"{codes[index++] % CharactersPerFont + 1:X2}");
                 while (index < codes.Length && codes[index] / CharactersPerFont == font);
                 content.Append("> Tj\n");
@@ -137,8 +182,10 @@ internal static class PdfOcrLayer
             content.Append("ET\nEMC\n");
         }
         content.Append("Q\n");
-        PrependContent(file, page, Stream(file, content.ToString()));
+        return new(content.ToString(), runes, names);
     }
+
+    private sealed record OcrPageLayer(string Commands, List<Rune> Runes, List<string> FontNames);
 
     private static void PrependContent(PdfFile file, PdfPage page, PdfReference text)
     {
@@ -224,7 +271,7 @@ internal static class PdfOcrLayer
         return stream.Reference!;
     }
 
-    private static TextPlacement Place(PdfAnnotationGeometry geometry, PdfAnnotationBox bounds, PdfOcrRotation rotation, int length)
+    private static TextPlacement Place(PdfAnnotationPageTransform geometry, PdfAnnotationBox bounds, PdfOcrRotation rotation, int length)
     {
         double fifthWidth = (bounds.Right - bounds.Left) / 5;
         double fifthHeight = (bounds.Bottom - bounds.Top) / 5;

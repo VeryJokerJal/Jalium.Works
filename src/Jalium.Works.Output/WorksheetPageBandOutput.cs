@@ -1,6 +1,5 @@
 using System.Globalization;
 using Jalium.Works.Engine;
-using SkiaSharp;
 
 namespace Jalium.Works.Output;
 
@@ -12,7 +11,7 @@ public static partial class DocumentOutput
         private DateTimeOffset WorksheetInstant { get; set; }
         private int WorksheetPageTotal { get; set; }
 
-        private void DrawWorksheetPageBands(SKCanvas canvas, string sheetName, WorksheetPrintSettings settings, int sheetPage, double scale)
+        private void DrawWorksheetPageBands(WorksheetPageDrawing drawing, string sheetName, WorksheetPrintSettings settings, int sheetPage, double scale)
         {
             if (settings.PageBands is not { } bands) return;
             var (pageWidth, pageHeight) = settings.PaperPoints();
@@ -42,9 +41,10 @@ public static partial class DocumentOutput
                     if (source.Length == 0) return;
                     float height = bottom - top;
                     float defaultPoints = 10 * factor;
-                    var ink = new SKColor(39, 47, 42);
+                    const uint ink = 0xff272f2a;
                     var pieces = WorksheetPageBandCodes.Resolve(source, fields).Select(run =>
                     {
+                        drawing.ReserveText(run.Text);
                         if (run.Picture && art is { } image)
                         {
                             var model = new TextPicture(image.Asset.Id, image.Asset.Id, image.Width * factor, image.Height * factor, image.Crop);
@@ -52,19 +52,17 @@ public static partial class DocumentOutput
                         }
                         var format = run.Format;
                         return new TextPiece(run.Text, format.Font, (float)(format.PointSize ?? 10) * factor,
-                            settings.Monochrome ? SKColors.Black : Color(format.Color, ink), format.Bold, format.Italic, format.Underline);
+                            settings.Monochrome ? FixedPageColor.Black : FixedPageColor.Parse(format.Color, ink), format.Bold, format.Italic, format.Underline);
                     });
                     var lines = Lines(pieces, width, defaultPoints, height).ToArray();
                     float y = bottomAligned ? Math.Max(top, bottom - lines.Sum(line => line.Height)) : top;
-                    canvas.Save();
-                    canvas.ClipRect(SKRect.Create(x, top, width, height));
+                    var clip = FixedPageRect.Create(x, top, width, height);
                     foreach (var line in lines)
                     {
                         if (y >= bottom) break;
-                        DrawLine(canvas, line, x, y, width, alignment);
+                        drawing.DrawLine(line, x, y, width, alignment, clip);
                         y += line.Height;
                     }
-                    canvas.Restore();
                 }
             }
         }

@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <IsAotCompatible>true</IsAotCompatible>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Jalium.Works.Sdk" />
@@ -10,11 +11,7 @@
     <InternalsVisibleTo Include="Jalium.Works" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />
     <ProjectReference Include="../Jalium.Works.Engine/Jalium.Works.Engine.csproj" />
-    <PackageReference Include="SkiaSharp" Version="3.119.4" />
-    <PackageReference Include="HarfBuzzSharp" Version="[8.3.1.3]" />
-    <PackageReference Include="HarfBuzzSharp.NativeAssets.Linux" Version="[8.3.1.3]" />
-    <PackageReference Include="PdfPig" Version="0.1.16" />
-    <PackageReference Include="PDFsharp" Version="[6.2.4]" />
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.15" />
+    <None Include="../../NOTICE" Pack="true" PackagePath="/" />
+    <EmbeddedResource Include="ColorProfiles/sRGB2014.icc" LogicalName="Jalium.Works.Output.sRGB2014.icc" />
   </ItemGroup>
 </Project>

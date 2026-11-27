@@ -12,14 +12,17 @@ internal static partial class OpenXmlFormat
     private static TextFormat ReadWordRunFormat(XElement? properties)
     {
         double size = Number(Attr(Child(properties, "sz"), "val")) / 2;
-        string? font = Attr(Child(properties, "rFonts"), "ascii") ?? Attr(Child(properties, "rFonts"), "eastAsia");
+        var fonts = Child(properties, "rFonts");
+        string? font = Attr(fonts, "ascii") ?? Attr(fonts, "hAnsi") ?? Attr(fonts, "eastAsia");
+        bool? bold = StyleFlag(properties, "b"), italic = StyleFlag(properties, "i"), underline = StyleFlag(properties, "u");
         return new(font, size is >= 1 and <= 400 ? size : null, HexColor(Attr(Child(properties, "color"), "val")),
-            On(Child(properties, "b")), On(Child(properties, "i")), On(Child(properties, "u")))
+            bold == true, italic == true, underline == true)
         {
-            SnapToGrid = Child(properties, "snapToGrid") is { } snap ? On(snap) : null
+            SnapToGrid = StyleFlag(properties, "snapToGrid"),
+            ExplicitOverrides = (bold == false ? TextFormatOverride.Bold : TextFormatOverride.None) |
+                (italic == false ? TextFormatOverride.Italic : TextFormatOverride.None) |
+                (underline == false ? TextFormatOverride.Underline : TextFormatOverride.None)
         };
-
-        static bool On(XElement? property) => property is not null && Attr(property, "val") is not ("0" or "false" or "off" or "none");
     }
 
     private static bool UnsupportedWordRunFormat(XElement? properties, bool noteReference = false) => properties?.Elements().Any(item => item.Name.LocalName is not
@@ -29,11 +32,13 @@ internal static partial class OpenXmlFormat
 
     private static XElement WriteWordRunFormat(TextFormat format) => new(W + "rPr",
         format.Font is { Length: > 0 } font ? new XElement(W + "rFonts", new XAttribute(W + "ascii", font), new XAttribute(W + "hAnsi", font), new XAttribute(W + "eastAsia", font)) : null,
-        format.Bold ? new XElement(W + "b") : null, format.Italic ? new XElement(W + "i") : null,
+        format.Bold ? new XElement(W + "b") : format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold) ? StyleProperty("b", "0") : null,
+        format.Italic ? new XElement(W + "i") : format.ExplicitOverrides.HasFlag(TextFormatOverride.Italic) ? StyleProperty("i", "0") : null,
         format.SnapToGrid is { } snap ? new XElement(W + "snapToGrid", new XAttribute(W + "val", snap ? "1" : "0")) : null,
         HexColor(format.Color) is { } color ? new XElement(W + "color", new XAttribute(W + "val", color[1..])) : null,
         format.PointSize is { } size ? new XElement(W + "sz", new XAttribute(W + "val", (int)Math.Round(size * 2))) : null,
-        format.Underline ? new XElement(W + "u", new XAttribute(W + "val", "single")) : null);
+        format.Underline ? StyleProperty("u", "single") :
+            format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline) ? StyleProperty("u", "none") : null);
 
     private sealed class WordRevisionReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {

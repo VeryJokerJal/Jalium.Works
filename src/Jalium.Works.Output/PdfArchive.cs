@@ -63,9 +63,16 @@ public static partial class DocumentOutput
             throw new NotSupportedException("可从文字文档、工作簿或演示文稿生成归档。可对现有 PDF 运行合规验证。");
         var verifier = VeraPdfValidation.Prepare(validator, PdfValidationProfile.PdfA2b);
         settings ??= FixedPageSettings.Capture();
-        var artifact = await RenderPdfCoreAsync(snapshot, title, settings.CalculationTime, settings.GetCulture(), null,
-            settings.FontAssets, null, cancellationToken, settings.WorksheetSource, archival: true).ConfigureAwait(false);
-        var validation = await verifier.CheckAsync(artifact.Bytes, cancellationToken).ConfigureAwait(false);
+        var culture = settings.GetCulture();
+        var artifact = await TryRenderNativePdfAsync(snapshot, title, settings.CalculationTime, culture, null,
+            settings.FontAssets, null, settings.WorksheetSource, cancellationToken, archival: true).ConfigureAwait(false);
+        var validation = artifact is null ? null : await verifier.CheckAsync(artifact.Bytes, cancellationToken).ConfigureAwait(false);
+        if (artifact is null || validation is not { IsCompliant: true })
+        {
+            artifact = await RenderPdfCoreAsync(snapshot, title, settings.CalculationTime, culture, null,
+                settings.FontAssets, null, cancellationToken, settings.WorksheetSource, archival: true).ConfigureAwait(false);
+            validation = await verifier.CheckAsync(artifact.Bytes, cancellationToken).ConfigureAwait(false);
+        }
         if (validation.IsCompliant)
             await AtomicFile.WriteAsync(destination, artifact.Bytes, overwrite, cancellationToken).ConfigureAwait(false);
         return new(validation.IsCompliant ? destination : null, artifact.Revision, artifact.PageCount, validation);

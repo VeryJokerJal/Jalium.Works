@@ -367,16 +367,16 @@ public static partial class WordSdk
         return new(text, links, ReferenceLink: true);
     }
 
-    private static Dictionary<Guid, string> ResolveSequences(IEnumerable<TextParagraph> paragraphs)
+    private static Dictionary<Guid, string> ResolveSequences(IEnumerable<TextParagraph> paragraphs, TextStyleSheet? sheet)
     {
         var results = new Dictionary<Guid, string>();
         var numbers = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var restarts = new Dictionary<(string, int), int>();
         var headings = new int[10];
+        var styles = new TextStyleResolver(sheet);
         foreach (var paragraph in paragraphs)
         {
-            int level = paragraph.OutlineLevel ?? (paragraph.Role == ParagraphRole.Heading ? 1 :
-                paragraph.Role == ParagraphRole.Subheading ? 2 : 0);
+            int level = HeadingLevel(paragraph, styles);
             if (level > 0) headings[level]++;
             foreach (var field in paragraph.Fields)
             {

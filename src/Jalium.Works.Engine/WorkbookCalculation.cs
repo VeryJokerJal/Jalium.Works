@@ -61,6 +61,7 @@ public readonly record struct FormulaValue(FormulaValueKind Kind, double Number,
 public readonly record struct FormulaInspection(FormulaValue Value, FormulaValue? ImportedStaleValue)
 {
     public FormulaValue DisplayValue => ImportedStaleValue ?? Value;
+    public System.Collections.Immutable.ImmutableArray<WorkbookExternalLinkEvidence> ExternalSources { get; init; } = [];
 }
 
 public sealed partial class WorkbookCalculation(WorkbookDocument document)
@@ -105,15 +106,23 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 return new(FormulaValue.Error("#REF!"), null);
             EnsureSpillPlan();
             _remaining = EvaluationBudget;
+            _externalLinksSeen = 0;
             var current = EvaluateCell(sheet, address);
             FormulaValue? imported = null;
             if (includeCache && current.Kind == FormulaValueKind.Error && current.Text is "#NAME?" or "#PARSE!" &&
                 sheet.ArrayFormulaAt(address) is { } legacy && legacy.ImportedResults.TryGetValue(address, out var original))
                 imported = original;
-            if (includeCache && current.Kind == FormulaValueKind.Error && current.Text is "#NAME?" or "#PARSE!" &&
+            if (includeCache && current.Kind == FormulaValueKind.Error &&
+                (current.Text is "#NAME?" or "#PARSE!" || current.Text == "#REF!" && _externalLinksSeen != 0) &&
                 sheet.Cells.GetValueOrDefault(address) is { IsFormula: true, ImportedCache: { } cache } stored)
                 imported = FormulaValue.FromCell(new Cell(cache, stored.ImportedCacheKind ?? CellValueKind.Auto));
-            return new(current, imported);
+            var sourceAddress = _spillPlan is { } spills && spills.Projections.TryGetValue((sheetId, address), out var projection)
+                ? projection.Anchor.Address : sheet.ArrayFormulaAt(address)?.Anchor ?? address;
+            return new(current, imported)
+            {
+                ExternalSources = includeCache && _externalLinksSeen != 0 && WorksheetProtectionPolicy.CanShowFormula(sheet, sourceAddress)
+                    ? ExternalEvidence(_externalLinksSeen) : []
+            };
         }
     }
 
@@ -159,12 +168,16 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 if (_evaluating.Contains(projection.Anchor)) return FormulaValue.Error("#CYCLE!");
                 if (!_planningSpills && _goalSeekObservation is { } probe && probe.VisitedSpills.Add(projection.Anchor))
                     _ = EvaluateCell(sheet, projection.Anchor.Address, track: false);
+                RememberExternal(spills.Anchors.GetValueOrDefault(projection.Anchor)?.ExternalLinks ?? 0);
                 caller?.AddCell(projection.Anchor);
                 audit?.RecordError(sheet.Id, address, projection.Value);
                 return projection.Value;
             }
             if (spills.Anchors.TryGetValue(key, out var outcome) && audit is null && (_planningSpills || _goalSeekObservation is null))
+            {
+                RememberExternal(outcome.ExternalLinks);
                 return _evaluating.Contains(key) ? FormulaValue.Error("#CYCLE!") : outcome.Array.First;
+            }
         }
         if (!sheet.Cells.TryGetValue(address, out var cell))
             return FormulaValue.Blank;
@@ -177,6 +190,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
         if (!_planningSpills && _cache.TryGetValue(key, out var existing))
         {
+            RememberExternal(existing.ExternalLinks);
             audit?.ReadCachedError(sheet.Id, address, existing.Value);
             return existing.Value;
         }
@@ -198,7 +212,10 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 var expression = new FormulaParser(cell.Input[1..]).Parse();
                 result = expression.Evaluate(new Evaluation(this, sheet, address, cell.Input));
                 if (!_planningSpills && _spillPlan?.Anchors.GetValueOrDefault(key) is { } planned)
+                {
+                    RememberExternal(planned.ExternalLinks);
                     result = planned.Array.First;
+                }
             }
             catch (FormulaSyntaxException) { result = FormulaValue.Error("#PARSE!"); }
             audit?.RecordError(sheet.Id, address, result);
@@ -209,6 +226,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         finally
         {
             audit?.Leave();
+            if (caller is not null) caller.ExternalLinks |= trace.ExternalLinks;
             if (!trace.Reusable && caller is not null) caller.Reusable = false;
             _trace = caller;
             _evaluating.Remove(key);
@@ -235,16 +253,19 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         }
 
         internal FormulaValue Cell(CellAddress address, string? sheetName, bool track = true)
-            => Sheet(sheetName) is { } target ? book.EvaluateCell(target, address, track) : FormulaValue.Error("#REF!");
+            => Sheet(sheetName) is { } target ? book.EvaluateCell(target, address, track) :
+                book.ExternalCell(sheetName, address);
 
         internal void TrackArea(CellArea area)
         {
             if (Sheet(area.Sheet) is { } target) book.TrackRange(target.Id, area.Range);
+            else _ = book.ExternalSheet(area.Sheet, track: true);
         }
 
-        internal bool HasSheet(string? name) => Sheet(name) is not null;
+        internal bool HasSheet(string? name) => Sheet(name) is not null || book.ExternalSheet(name, track: true) is not null;
         internal IEnumerable<FormulaValue> SubtotalValues(CellArea area, bool excludeManual) =>
-            Sheet(area.Sheet) is { } target ? book.SubtotalValues(target, area.Range, excludeManual) : [FormulaValue.Error("#REF!")];
+            Sheet(area.Sheet) is { } target ? book.SubtotalValues(target, area.Range, excludeManual) :
+                book.ExternalRange(area.Sheet, area.Range);
         internal bool Charge() => --book._remaining >= 0;
         internal WorkbookDateSystem DateSystem => book.DateSystem;
         internal DateTime Time
@@ -336,13 +357,14 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         }
 
         private NameResolution Resolve(CellArea area) => Sheet(area.Sheet) is { } target
-            ? new NameResolution(area with { Sheet = target.Name }, default) : NameResolution.Error("#REF!");
+            ? new NameResolution(area with { Sheet = target.Name }, default)
+            : book.ExternalSheet(area.Sheet, track: true) is not null ? new NameResolution(area, default) : NameResolution.Error("#REF!");
 
         internal IEnumerable<FormulaValue> Range(CellRange range, string? sheetName)
         {
             if (Sheet(sheetName) is not { } target)
             {
-                yield return FormulaValue.Error("#REF!");
+                foreach (var value in book.ExternalRange(sheetName, range)) yield return value;
                 yield break;
             }
             book.TrackRange(target.Id, range);
@@ -820,9 +842,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 {
                     string externalSheet = token.Text + Consume().Text;
                     Expect("!");
-                    var address = Consume();
-                    return address.Kind == TokenKind.Word && CellAddress.TryParse(address.Text, out var externalAddress)
-                        ? new Reference(externalAddress, externalSheet) : throw new FormulaSyntaxException();
+                    int referenceStart = _lexer.TokenStart;
+                    return QualifiedReference(Consume(), externalSheet, referenceStart);
                 }
                 return TableReference(null, token);
             }
@@ -850,6 +871,13 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 if (token.Kind == TokenKind.Error)
                     return new Literal(FormulaValue.Error(token.Text));
             }
+            return QualifiedReference(token, sheet, nameStart);
+        }
+
+        private Expression QualifiedReference(Token token, string? sheet, int nameStart)
+        {
+            if (token.Kind == TokenKind.Error)
+                return new Literal(FormulaValue.Error(token.Text));
             if (sheet is null && bool.TryParse(token.Text, out var boolean))
                 return new Literal(FormulaValue.Boolean(boolean)) { TokenStart = nameStart };
             if (token.Kind is not (TokenKind.Word or TokenKind.Number))

@@ -23,6 +23,9 @@ public sealed class PdfSignatureTests
         Assert.Equal(fixture.CertificateSha256, signer.CertificateSha256);
         Assert.Contains("Jalium synthetic test signer", signer.Subject);
         Assert.Equal(PdfSignerChainStatus.Untrusted, signer.ChainStatus);
+        await using var session = PdfSdk.FromDocument(new PdfDocument(Guid.NewGuid(), [.. fixture.Bytes]));
+        await Assert.ThrowsAsync<NotSupportedException>(() =>
+            PdfSdk.ProtectCopyAsync(session, "test-viewer".AsMemory(), "test-owner".AsMemory()));
     }
 
     [Fact]

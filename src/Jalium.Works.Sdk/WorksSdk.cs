@@ -68,7 +68,7 @@ public static partial class WorksSdk
         UnauthorizedAccessException => Error("PERMISSION_DENIED", location, "没有访问资源所需的权限。", "检查会话和存储权限。", false, error),
         IOException => Error("IO_FAILED", location, "读取或写入文件失败。", "检查文件是否已被修改、存储是否可用，或使用其他位置。", true, error),
         ArgumentException => Error("INVALID_ARGUMENT", location, "请求参数超出支持范围。", "调整参数后重试。", false, error),
-        DllNotFoundException => Error("PLATFORM_UNAVAILABLE", location, "找不到适用于当前平台的渲染组件。", "检查 .NET 运行时、架构和原生 SkiaSharp 资源。", false, error),
+        DllNotFoundException => Error("PLATFORM_UNAVAILABLE", location, "找不到适用于当前平台的组件。", "检查运行时、体系结构和宿主所需的平台组件。", false, error),
         _ => Error("INTERNAL_ERROR", location, "操作未完成。", "使用诊断追踪标识查阅宿主日志。", false, error)
     };
 

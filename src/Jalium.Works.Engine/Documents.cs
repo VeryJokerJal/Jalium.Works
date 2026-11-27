@@ -33,6 +33,8 @@ public sealed record TextFormat(
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? SnapToGrid { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public TextFormatOverride ExplicitOverrides { get; init; }
 }
 
 [method: JsonConstructor]
@@ -56,6 +58,10 @@ public sealed record TextParagraph(
     Guid Id, ImmutableArray<TextRun> Runs, ParagraphRole Role = ParagraphRole.Body,
     ParagraphAlignment Alignment = ParagraphAlignment.Left)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? StyleId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ExplicitAlignment { get; init; }
     public ImmutableArray<ParagraphLink> Links { get; init; } = [];
     public ImmutableArray<ParagraphBookmark> Bookmarks { get; init; } = [];
     public ImmutableArray<TextField> Fields { get; init; } = [];
@@ -85,6 +91,8 @@ public sealed record PageSetup(
 public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragraphs, PageSetup Page)
     : OfficeDocument(Id)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextStyleSheet? Styles { get; init; }
     public ImmutableArray<TextCommentThread> CommentThreads { get; init; } = [];
     private readonly ImmutableArray<TextFigure> _figures = [];
     public ImmutableArray<TextFigure> Figures { get => _figures; init => _figures = value.IsDefault ? [] : value; }
@@ -145,9 +153,23 @@ public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<d
 
 public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets) : OfficeDocument(Id)
 {
+    private readonly ImmutableArray<WorkbookExternalLink> _externalLinks = [];
+    private readonly ImmutableArray<WorkbookDataConnection> _dataConnections = [];
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
     public ImmutableArray<WorkbookDefinedName> DefinedNames { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookExternalLink> ExternalLinks
+    {
+        get => _externalLinks;
+        init => _externalLinks = value.IsDefault ? [] : value;
+    }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookDataConnection> DataConnections
+    {
+        get => _dataConnections;
+        init => _dataConnections = value.IsDefault ? [] : value;
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookProtection? Protection { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

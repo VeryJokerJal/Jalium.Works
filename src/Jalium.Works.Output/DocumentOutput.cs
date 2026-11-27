@@ -2,22 +2,20 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Jalium.Works.Engine;
-using SkiaSharp;
-using UglyToad.PdfPig.DocumentLayoutAnalysis.TextExtractor;
-using UglyToad.PdfPig.Exceptions;
-using PigDocument = UglyToad.PdfPig.PdfDocument;
 
 namespace Jalium.Works.Output;
 
 public sealed record PdfArtifact(long Revision, int PageCount, byte[] Bytes)
 {
     public FixedPageEnvironment? Environment { get; init; }
+    internal string? RendererVersion { get; init; }
+    internal (double Width, double Height)? GraphicsPageSize { get; init; }
+    internal IReadOnlyList<NativeWordPageGeometry>? WordGeometry { get; init; }
 }
 
 public static partial class DocumentOutput
 {
-    // Overlapping Skia operations on a system typeface can corrupt a PDF's glyph-to-Unicode maps.
-    private static readonly SemaphoreSlim FixedLayoutRenderGate = new(1, 1);
+    private const string FixedPageDrawingVersion = "works-page-drawing-1";
 
     public static Task<PdfArtifact> RenderPdfAsync(DocumentSnapshot snapshot, string title, CancellationToken token = default)
         => RenderPdfAsync(snapshot, title, calculationTime: null, token);
@@ -54,31 +52,43 @@ public static partial class DocumentOutput
         PresentationPageCache? presentationPages, CancellationToken token, WorksheetPrintSource? worksheetSource, bool archival = false,
         PdfWordTagPlan? wordTags = null)
     {
-        if (snapshot.Document is Engine.PdfDocument)
-            return await RenderAsync().ConfigureAwait(false);
+        if (snapshot.Document is Engine.PdfDocument source)
+            return await Task.Run(() => ExistingPdfArtifact(snapshot.Revision, source, token), token).ConfigureAwait(false);
 
-        await FixedLayoutRenderGate.WaitAsync(token).ConfigureAwait(false);
-        try
+        if (!archival && wordTags is null)
         {
-            return await RenderAsync().ConfigureAwait(false);
-        }
-        finally
-        {
-            FixedLayoutRenderGate.Release();
+            var managed = await TryRenderNativePdfAsync(snapshot, title, calculationTime, culture, fonts, fontAssets,
+                presentationPages, worksheetSource, token).ConfigureAwait(false);
+            if (managed is not null) return managed;
         }
 
-        Task<PdfArtifact> RenderAsync() => Task.Run(() =>
+        return await Task.Run(() =>
         {
             using var renderer = new PageRenderer(snapshot, token, calculationTime, presentationPages, culture)
             {
                 FontUsage = fonts, FontAssets = fontAssets, WorksheetSource = worksheetSource,
-                ArchiveTextFonts = archival || wordTags is not null, WordTags = wordTags
+                WordTags = wordTags
             };
             if (!fontAssets.IsDefaultOrEmpty)
                 renderer.RegisterFontAssets();
             return renderer.CreatePdf(title, archival);
-        }, token);
+        }, token).ConfigureAwait(false);
     }
+
+    private static Task<PdfArtifact?> TryRenderNativePdfAsync(DocumentSnapshot snapshot, string title, DateTimeOffset? calculationTime,
+        CultureInfo? culture, FixedPageFontCollector? fonts, ImmutableArray<FixedPageFontAsset> fontAssets,
+        PresentationPageCache? presentationPages, WorksheetPrintSource? worksheetSource, CancellationToken token, bool archival = false)
+        => Task.Run(() => snapshot.Document switch
+        {
+            PresentationDocument deck when fontAssets.IsDefaultOrEmpty =>
+                GraphicsSlidePdf.TryRender(snapshot, deck, title, presentationPages, token, archival) ??
+                TryRenderManagedPresentationPdf(snapshot, deck, title, presentationPages, fonts, token, archival),
+            TextDocument text when fontAssets.IsDefaultOrEmpty || OperatingSystem.IsLinux() =>
+                TryRenderManagedWordPdf(snapshot, text, title, fonts, fontAssets, culture, token, archival),
+            WorkbookDocument workbook when fontAssets.IsDefaultOrEmpty =>
+                TryRenderManagedWorksheetPdf(snapshot, workbook, title, calculationTime, culture, fonts, worksheetSource, token, archival),
+            _ => null
+        }, token);
 
     public static Task<PngPageReceipt> RenderPagePngAsync(DocumentSnapshot snapshot, Stream output,
         PngPageOptions options, CancellationToken token = default)
@@ -92,32 +102,43 @@ public static partial class DocumentOutput
             ArgumentNullException.ThrowIfNull(options);
             if (!output.CanWrite)
                 throw new ArgumentException("输出流需要可写。", nameof(output));
-            (PictureLease Drawing, PngPageReceipt Receipt, SKColor Background) page;
-            await FixedLayoutRenderGate.WaitAsync(token).ConfigureAwait(false);
-            try
+            var culture = options.CultureName is { } name ? CultureInfo.GetCultureInfo(name) : null;
+            PngPageWriter.ValidateOptions(options);
+            if (snapshot.Document is PresentationDocument deck)
             {
-                using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, presentationPages,
-                    options.CultureName is { } name ? CultureInfo.GetCultureInfo(name) : null)
-                    { WorksheetSource = options.WorksheetSource };
-                page = renderer.RecordPngPage(options);
+                if (GraphicsSlidePng.Prepare(snapshot, deck, options, presentationPages, token) is { } graphics)
+                {
+                    await PngPageWriter.WriteAsync(output, graphics, token).ConfigureAwait(false);
+                    return graphics.Receipt;
+                }
+                if (PrepareManagedPresentationPng(snapshot, deck, options, token, presentationPages) is { } presentation)
+                {
+                    await PngPageWriter.WriteManagedAsync(output, presentation.Receipt, presentation.DrawTile, token).ConfigureAwait(false);
+                    return presentation.Receipt;
+                }
             }
-            finally
+            if (snapshot.Document is TextDocument text &&
+                PrepareManagedWordPng(snapshot, text, options, culture, token) is { } word)
             {
-                FixedLayoutRenderGate.Release();
+                await PngPageWriter.WriteManagedAsync(output, word.Receipt, word.DrawTile, token).ConfigureAwait(false);
+                return word.Receipt;
             }
-            try
+            if (snapshot.Document is WorkbookDocument workbook &&
+                PrepareManagedWorksheetPng(snapshot, workbook, options, culture, token) is { } worksheet)
             {
-                await PngPageWriter.WriteAsync(output, page.Drawing.Picture, page.Receipt, page.Background, FixedLayoutRenderGate, token)
-                    .ConfigureAwait(false);
-                return page.Receipt;
+                await PngPageWriter.WriteManagedAsync(output, worksheet.Receipt, worksheet.DrawTile, token).ConfigureAwait(false);
+                return worksheet.Receipt;
             }
-            finally
-            {
-                await FixedLayoutRenderGate.WaitAsync(CancellationToken.None).ConfigureAwait(false);
-                try { page.Drawing.Dispose(); }
-                finally { FixedLayoutRenderGate.Release(); }
-            }
+            return await RenderFixedPagePngAsync(snapshot, output, options, presentationPages, culture, token).ConfigureAwait(false);
         }, token);
+
+    private static async Task<PngPageReceipt> RenderFixedPagePngAsync(DocumentSnapshot snapshot, Stream output, PngPageOptions options,
+        PresentationPageCache? presentationPages, CultureInfo? culture, CancellationToken token)
+    {
+        using var renderer = new PageRenderer(snapshot, token, options.CalculationTime, presentationPages, culture)
+            { WorksheetSource = options.WorksheetSource };
+        return await renderer.WritePngPageAsync(output, options).ConfigureAwait(false);
+    }
 
     public static Task<PngPageReceipt> ExportPagePngAsync(DocumentSnapshot snapshot, string path, PngPageOptions options,
         bool overwrite, CancellationToken token = default) =>
@@ -147,92 +168,86 @@ public static partial class DocumentOutput
     }
 
     public static Task<string> ReadPdfTextAsync(ImmutableArray<byte> bytes, int pageNumber, CancellationToken token = default)
-        => ReadPdfTextCoreAsync(bytes, pageNumber, null, token);
+        => ReadPdfTextCoreAsync(bytes, pageNumber, token);
 
-    internal static Task<string> ReadPdfTextCoreAsync(ImmutableArray<byte> bytes, int pageNumber, string? authorizedPassword,
-        CancellationToken token)
+    internal static Task<string> ReadPdfTextCoreAsync(ImmutableArray<byte> bytes, int pageNumber,
+        CancellationToken token, ReadOnlyMemory<char>? protectedPassword = null)
         => Task.Run(() =>
         {
             token.ThrowIfCancellationRequested();
-            using var input = OpenPdfForContent(bytes.ToArray(), authorizedPassword);
-            if (pageNumber < 1 || pageNumber > input.NumberOfPages)
-                throw new ArgumentOutOfRangeException(nameof(pageNumber));
-            return ContentOrderTextExtractor.GetText(input.GetPage(pageNumber));
+            if (protectedPassword is { } password)
+            {
+                if (NativePdfStructure.TryReadAuthorizedPageText(bytes.AsMemory(), password, pageNumber, out var native, token))
+                    return native;
+                throw PdfAccessException.Unsupported();
+            }
+            if (NativePdfStructure.TryReadPageText(bytes.AsMemory(), pageNumber, out var text, token)) return text;
+            ReadUnprotectedPdfPageCount(bytes.AsMemory(), token);
+            throw UnreadablePdfText();
         }, token);
 
     public static Task<ImmutableArray<PdfSearchHit>> FindPdfAsync(ImmutableArray<byte> bytes, string query, CancellationToken token = default)
-        => FindPdfCoreAsync(bytes, query, null, token);
+        => FindPdfCoreAsync(bytes, query, token);
 
     internal static async Task<ImmutableArray<PdfSearchHit>> FindPdfCoreAsync(ImmutableArray<byte> bytes, string query,
-        string? authorizedPassword, CancellationToken token)
-        => (await SearchPdfTextCoreAsync(bytes, query, authorizedPassword, token).ConfigureAwait(false)).Hits;
+        CancellationToken token, ReadOnlyMemory<char>? protectedPassword = null)
+        => (await SearchPdfTextCoreAsync(bytes, query, token, protectedPassword).ConfigureAwait(false)).Hits;
 
-    private static PigDocument OpenPdfForContent(byte[] bytes, string? authorizedPassword)
+    private static int ReadUnprotectedPdfPageCount(ReadOnlyMemory<byte> bytes, CancellationToken token)
     {
-        PigDocument input;
-        try
-        {
-            var options = new UglyToad.PdfPig.ParsingOptions { UseActualText = true };
-            if (authorizedPassword is not null) options.Password = authorizedPassword;
-            input = PigDocument.Open(bytes, options);
-        }
-        catch (PdfDocumentEncryptedException)
-        {
-            throw authorizedPassword is null ? PdfAccessException.RequiresPassword() : PdfAccessException.Unsupported();
-        }
-        if (!input.IsEncrypted || authorizedPassword is not null) return input;
-        input.Dispose();
-        throw PdfAccessException.RequiresPassword();
+        if (NativePdfStructure.TryReadPageCount(bytes, out int count, out bool encrypted, out _, token)) return count;
+        if (encrypted) throw PdfAccessException.RequiresPassword();
+        throw new InvalidDataException("PDF 结构无效或超出页数读取支持范围。");
     }
 
-    private delegate SKCanvas? BeginPage(int number, double width, double height, SKColor background);
+    private static InvalidDataException UnreadablePdfText() => new("无法读取此 PDF 的文字编码或内容流。");
+
+    private static PdfArtifact ExistingPdfArtifact(long revision, Engine.PdfDocument source, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        int count = ReadUnprotectedPdfPageCount(source.Bytes.AsMemory(), token);
+        return new(revision, count, source.Bytes.ToArray());
+    }
+
+    private delegate FixedPageCanvas? BeginPage(int number, double width, double height, uint background);
     private sealed record PageTarget(BeginPage Begin, Action End, int? LastPage = null);
+    private sealed record RecordedPngPage(FixedPageRecording Drawing, PngPageReceipt Receipt, uint Background, double Width, double Height);
 
     private sealed partial class PageRenderer(DocumentSnapshot snapshot, CancellationToken token,
         DateTimeOffset? calculationTime = null, PresentationPageCache? presentationPages = null,
         CultureInfo? culture = null) : IDisposable
     {
         private const int PageLimit = 1_000;
-        private readonly Dictionary<Guid, SKImage> _images = [];
-        private readonly SKPaint _paint = new() { IsAntialias = true };
-        private SKPaint? _tagLayerPaint;
+        private FixedPagePaint _paint;
+        private Dictionary<(Guid Id, bool Monochrome), DecodedRaster>? _decodedImages;
         private int _pageCount;
+        private CancellationToken Cancellation => token;
         internal PdfWordTagPlan? WordTags { private get; init; }
 
         internal PdfArtifact CreatePdf(string title, bool archival)
         {
-            if (snapshot.Document is Engine.PdfDocument source)
-            {
-                var bytes = source.Bytes.ToArray();
-                using var pdf = OpenPdfForContent(bytes, null);
-                return new PdfArtifact(snapshot.Revision, pdf.NumberOfPages, bytes);
-            }
+            if (!archival && WordTags is null && FontAssets.IsDefaultOrEmpty && snapshot.Document is TextDocument text &&
+                TryCreateNativeWordPdf(text, title) is { } positioned)
+                return positioned;
             using var stream = new MemoryStream();
-            using var output = SKDocument.CreatePdf(stream, new SKDocumentPdfMetadata
-            {
-                Title = title, Creator = "Jalium Works", Producer = "Jalium Works",
-                Subject = $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}", PdfA = archival
-            }) ?? throw new InvalidOperationException("无法初始化 PDF 输出。");
+            var output = new NativePdfWriter(title, $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}");
+            var fonts = new Dictionary<ManagedOpenTypeFace, NativePdfFont>();
+            var images = new Dictionary<DecodedRaster, NativePdfImage>();
             if (snapshot.Document is WorkbookDocument && WorksheetSource is null && !string.IsNullOrEmpty(title))
                 WorksheetSource = new WorksheetPrintSource(WorksheetPrintSource.FromPath(title).FileName);
-            Render(new PageTarget((_, width, height, background) =>
+            Render(new PageTarget((number, width, height, background) =>
             {
-                var canvas = output.BeginPage((float)width, (float)height);
-                canvas.Clear(background);
-                return canvas;
-            }, output.EndPage));
-            output.Close();
-            token.ThrowIfCancellationRequested();
+                var page = output.AddPage(width, height);
+                page.FillRectangle(new(0, 0, width, height), FixedPageColor.Pdf(background));
+                return new PdfPageCanvas(output, page, number, fonts, images, requireSubsets: !FontAssets.IsDefaultOrEmpty);
+            }, static () => { }));
+            if (!output.TryWrite(stream, 64 * 1024 * 1024, token, archival))
+                throw new InvalidDataException("固定版式 PDF 超出字体程序或归档元数据的支持范围。");
             return new PdfArtifact(snapshot.Revision, _pageCount, stream.ToArray());
         }
 
-        internal (PictureLease Drawing, PngPageReceipt Receipt, SKColor Background) RecordPngPage(PngPageOptions options)
+        private RecordedPngPage RecordPngPage(PngPageOptions options)
         {
-            if (options.PageNumber is < 1 or > PageLimit)
-                throw new ArgumentOutOfRangeException(nameof(options), "页码必须在 1 到 1,000 之间。");
-            if (!double.IsFinite(options.Dpi) || options.Dpi is < 36 or > 600 || !Enum.IsDefined(options.Background))
-                throw new ArgumentException("PNG 分辨率必须在 36 到 600 DPI 之间，并选择受支持的背景。", nameof(options));
-
             if (presentationPages is not null && snapshot.Document is PresentationDocument deck)
             {
                 var visible = deck.Slides.Where(slide => !slide.Hidden).ToArray();
@@ -244,38 +259,35 @@ public static partial class DocumentOutput
                 var slide = visible[options.PageNumber - 1];
                 var selected = PngPageWriter.Prepare(snapshot.Revision, options, deck.Width, deck.Height);
                 var drawing = presentationPages.Acquire(deck, slide, () => RecordSlide(deck, slide));
-                return (drawing, selected, PageBackground(options, Color(slide.Background, SKColors.White)));
+                return new(drawing.Drawing, selected, PageBackground(options, Color(slide.Background, FixedPageColor.White)),
+                    deck.Width, deck.Height);
             }
 
-            using var recorder = new SKPictureRecorder();
-            SKPicture? picture = null;
-            PngPageReceipt? receipt = null;
-            SKColor fill = default;
-            try
+            RecordedPngPage? page = null;
+            Render(new PageTarget((number, width, height, background) =>
             {
-                Render(new PageTarget((number, width, height, background) =>
-                {
-                    if (number != options.PageNumber)
-                        return null;
-                    receipt = PngPageWriter.Prepare(snapshot.Revision, options, width, height);
-                    fill = PageBackground(options, background);
-                    return recorder.BeginRecording(SKRect.Create((float)width, (float)height));
-                }, () => picture = recorder.EndRecording(), options.PageNumber));
-                if (picture is null || receipt is null)
-                    throw new ArgumentOutOfRangeException(nameof(options), "指定的页面不存在。");
-                return (new SharedPicture(picture).Acquire(), receipt, fill);
-            }
-            catch
-            {
-                picture?.Dispose();
-                throw;
-            }
+                if (number != options.PageNumber) return null;
+                page = new(new(token), PngPageWriter.Prepare(snapshot.Revision, options, width, height),
+                    PageBackground(options, background), width, height);
+                return page.Drawing;
+            }, static () => { }, options.PageNumber));
+            return page ?? throw new ArgumentOutOfRangeException(nameof(options), "指定的页面不存在。");
         }
 
-        private static SKColor PageBackground(PngPageOptions options, SKColor document) => options.Background switch
+        internal async Task<PngPageReceipt> WritePngPageAsync(Stream output, PngPageOptions options)
         {
-            PngBackground.White => SKColors.White,
-            PngBackground.Transparent => SKColors.Transparent,
+            var page = RecordPngPage(options);
+            using var raster = new ManagedPageRaster(page.Receipt, page.Width, page.Height, page.Background, token);
+            page.Drawing.Replay(new RasterPageCanvas(raster), token);
+            raster.VerifyState();
+            await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token).ConfigureAwait(false);
+            return page.Receipt;
+        }
+
+        private static uint PageBackground(PngPageOptions options, uint document) => options.Background switch
+        {
+            PngBackground.White => FixedPageColor.White,
+            PngBackground.Transparent => FixedPageColor.Transparent,
             _ => document
         };
 
@@ -290,33 +302,28 @@ public static partial class DocumentOutput
             }
         }
 
-        public void Dispose()
-        {
-            _paint.Dispose();
-            _tagLayerPaint?.Dispose();
-            DisposeShapingFonts();
-            DisposeFonts();
-            foreach (var image in _images.Values)
-                image.Dispose();
-        }
+        public void Dispose() => DisposeShapingFonts();
 
-        private SKCanvas? Begin(PageTarget target, double width, double height, SKColor background)
+        private FixedPageCanvas? Begin(PageTarget target, double width, double height, uint background) =>
+            target.Begin(NextPageNumber(), width, height, background);
+
+        private int NextPageNumber()
         {
             token.ThrowIfCancellationRequested();
             if (++_pageCount > PageLimit)
                 throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
-            return target.Begin(_pageCount, width, height, background);
+            return _pageCount;
         }
 
         private void RenderText(PageTarget target, TextDocument document)
         {
             var layouts = document.GetSectionLayouts();
-            int total = layouts.Any(section => section.HeaderFooter?.NeedsPageCount == true) ? LayoutText(null, document, layouts, 0) : 0;
-            LayoutText(target, document, layouts, total);
+            var drawing = new FixedWordDrawing(this, target);
+            LayoutText(drawing, document, layouts, CountPagesForRunningText(document, layouts));
         }
 
-        private int LayoutText(PageTarget? target, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,
-            WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null)
+        private int LayoutText(IWordCompatibilityDrawing? drawing, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,
+            WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null)
         {
             int sectionIndex = 0;
             var setup = layouts[0].Page;
@@ -328,8 +335,6 @@ public static partial class DocumentOutput
             float columnTop = top, bandEnd = top, occupiedEnd = top;
             var floating = !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Picture?.Anchor is not null))
                 ? new FloatingWordPage() : null;
-            using var recorder = floating is not null && target is not null ? new SKPictureRecorder() : null;
-            SKCanvas? outputCanvas = null, canvas = null;
             var pageBands = layouts[0].HeaderFooter;
             int pageNumber = 1;
             int displayedNumber = layouts[0].PageNumberStart ?? 1;
@@ -344,6 +349,7 @@ public static partial class DocumentOutput
             var tables = document.Tables.ToLookup(table => table.AfterParagraphId);
             var figures = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
             var numbering = TextNumbering.Resolve(document);
+            var styles = new TextStyleResolver(document.Styles);
             foreach (var table in tables[null])
                 if (!RenderTable(table))
                     return pageNumber;
@@ -358,12 +364,18 @@ public static partial class DocumentOutput
                     ParagraphRole.Caption => (10f, false, 2f, 6.5f),
                     _ => (11.5f, false, 0f, 6f)
                 };
+                var style = styles.ForParagraph(paragraph);
+                appearance.Size = (float?)style.PointSize ?? appearance.Size;
+                appearance.Bold = style.Bold ?? appearance.Bold;
+                appearance.Above = (float?)style.SpaceBefore ?? appearance.Above;
+                appearance.Below = (float?)style.SpaceAfter ?? appearance.Below;
                 bool firstFragment = true;
                 foreach (var fragment in WordColumnFragments(ParagraphPieces(paragraph, document.Assets, appearance.Size,
-                    appearance.Bold, measureFloating: true, notes: paragraphNotes[paragraph.Id])))
+                    appearance.Bold, style, measureFloating: true, notes: paragraphNotes[paragraph.Id])))
                 {
                     float above = firstFragment ? appearance.Above : 0;
                     if (!RenderFragment(paragraph, fragment, appearance.Size, appearance.Bold, above, firstFragment)) return pageNumber;
+                    if (nativeOutput?.Failed == true) return pageNumber;
                     if (fragment.BreakAfter && !NextBodyColumn()) return pageNumber;
                     if (!fragment.Pieces.IsEmpty) firstFragment = false;
                 }
@@ -444,9 +456,15 @@ public static partial class DocumentOutput
             IEnumerable<ParagraphLine> LayoutParagraph(TextParagraph paragraph, float available, float size, bool bold, float pictureHeight,
                 Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true, bool gridEnabled = true)
             {
-                var alignment = paragraph.Runs.Length == 1 && paragraph.Runs[0].Equation?.Display == true &&
-                    paragraph.Alignment == ParagraphAlignment.Left ? ParagraphAlignment.Center : paragraph.Alignment;
+                var style = styles.ForParagraph(paragraph);
+                size = (float?)style.PointSize ?? size;
+                bold = style.Bold ?? bold;
+                var alignment = TextStyleResolver.Alignment(paragraph, style);
+                if (paragraph.Runs.Length == 1 && paragraph.Runs[0].Equation?.Display == true &&
+                    alignment == ParagraphAlignment.Left && !paragraph.ExplicitAlignment)
+                    alignment = ParagraphAlignment.Center;
                 TextLine? label = null;
+                bool separateMarker = false;
                 float indent = 0, markerX = 0;
                 if (numbering.TryGetValue(paragraph.Id, out var marker))
                 {
@@ -454,8 +472,9 @@ public static partial class DocumentOutput
                     markerX = Math.Max(0, indent - (float)marker.HangingIndent);
                     if (firstFragment && marker.Text.Length > 0)
                     {
-                        label = Lines([new TextPiece(marker.Text, marker.Font, size, new SKColor(45, 62, 54), bold)],
+                        label = Lines([new TextPiece(marker.Text, marker.Font, size, 0xff2d3e36, bold)],
                             float.PositiveInfinity, size).First();
+                        separateMarker = marker.Suffix != TextListSuffix.None;
                         markerX = Math.Max(0, markerX - (marker.Alignment switch
                         {
                             TextListAlignment.Center => label.Width / 2, TextListAlignment.Right => label.Width, _ => 0
@@ -467,13 +486,13 @@ public static partial class DocumentOutput
                     indent = Math.Clamp(indent, 0, Math.Max(0, available - 1));
                 }
                 foreach (var body in WordLines(pieces?.Where(piece => piece.Picture?.Model.Anchor is null) ??
-                    ParagraphPieces(paragraph, document.Assets, size, bold, notes: paragraphNotes[paragraph.Id]),
+                    ParagraphPieces(paragraph, document.Assets, size, bold, style, notes: paragraphNotes[paragraph.Id]),
                     Math.Max(1, available - indent), size, pictureHeight,
                     lineWidth is null ? null : () => Math.Max(1, lineWidth() - indent), alignment: alignment,
                     typography: paragraph.Typography, punctuationCompression: document.PunctuationCompression,
                     characterGrid: gridEnabled ? layouts[sectionIndex].DocumentGrid : null))
                 {
-                    yield return new(body, alignment, indent, label, markerX, paragraph.Id);
+                    yield return new(body, alignment, indent, label, markerX, paragraph.Id, separateMarker);
                     label = null;
                 }
             }
@@ -557,22 +576,47 @@ public static partial class DocumentOutput
             void DrawBodyLine(ParagraphLine line, float x, float available, float y, float? ascent = null)
             {
                 LocateLine(line, y);
-                if (canvas is null) return;
-                canvas.Save();
-                canvas.ClipRect(new SKRect(x, columnTop, x + available, BodyBottom()));
-                DrawParagraphLine(canvas, line, x, y, available, ascent);
-                canvas.Restore();
+                if (nativeOutput is not null)
+                    DrawNativeParagraphLine(line, x, y, available, ascent ?? line.Ascent, new(x, columnTop, x + available, BodyBottom()));
+                if (drawing?.IsDrawing != true) return;
+                drawing.BeginClip(x, columnTop, x + available, BodyBottom());
+                drawing.DrawParagraphLine(line, x, y, available, ascent);
+                drawing.EndClip();
+            }
+
+            void DrawNativeParagraphLine(ParagraphLine line, float x, float y, float width, float ascent, FixedPageRect clip)
+            {
+                if (nativeOutput is null) return;
+                if (line.Label is { } marker)
+                {
+                    foreach (var span in marker.Spans)
+                        if (!nativeOutput.TryReserveText(span.Text)) return;
+                    nativeOutput.DrawLine(marker, x + line.MarkerX, y + ascent - marker.Ascent, marker.Width,
+                        ParagraphAlignment.Left, clip.Left, clip.Top, clip.Width, clip.Bottom);
+                    if (line.SeparateMarker && marker.Spans.LastOrDefault() is { Font: not null } style &&
+                        nativeOutput.TryReserveText(" "))
+                    {
+                        // Keep the suffix in the exported text without adding to the list indentation.
+                        var space = new GlyphPiece(" ", 0, style.Font, style.Color, false);
+                        var separator = new TextLine([space], 0, marker.Ascent, marker.Height, 0, true);
+                        nativeOutput.DrawLine(separator, x + line.MarkerX + marker.Width, y + ascent - marker.Ascent, 1,
+                            ParagraphAlignment.Left, clip.Left, clip.Top, clip.Width, clip.Bottom);
+                    }
+                }
+                var body = line.PlaceBody(x, y, width, ascent);
+                nativeOutput.DrawLine(line.Body, body.Left, body.Top, body.Width, line.Alignment,
+                    clip.Left, clip.Top, clip.Width, clip.Bottom);
             }
 
             void DrawBodyLineNumber(TextParagraph paragraph, float baseline)
             {
                 if (paragraph.SuppressLineNumbering || layouts[sectionIndex].LineNumbering is not { } settings) return;
                 int line = nextLineNumber++;
-                if (canvas is null || line % settings.CountBy != 0) return;
-                var label = new TextPiece(line.ToString(CultureInfo.InvariantCulture), null, 8.5f, new SKColor(90, 104, 97));
+                if (drawing?.IsDrawing != true || line % settings.CountBy != 0) return;
+                var label = new TextPiece(line.ToString(CultureInfo.InvariantCulture), null, 8.5f, 0xff5a6861);
                 var textLine = Lines([label], float.PositiveInfinity, label.Points).First();
                 float edge = left - (float)(settings.Distance is > 0 ? settings.Distance.Value : 8);
-                DrawLine(canvas, textLine, edge - textLine.Width, baseline - textLine.Ascent, textLine.Width, ParagraphAlignment.Left);
+                drawing.DrawTextLine(textLine, edge - textLine.Width, baseline - textLine.Ascent, textLine.Width, ParagraphAlignment.Left);
             }
 
             void LocateLine(ParagraphLine line, float y)
@@ -615,27 +659,6 @@ public static partial class DocumentOutput
                 }
             }
 
-            void DrawParagraphLine(SKCanvas targetCanvas, ParagraphLine line, float x, float y, float available, float? sharedAscent = null)
-            {
-                float ascent = sharedAscent ?? line.Ascent;
-                if (line.Label is { } marker)
-                    DrawFragment(marker, x + line.MarkerX, y + ascent - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
-                DrawFragment(line.Body, x + line.Indent, y + ascent - line.Body.Ascent, Math.Max(1, available - line.Indent), line.Alignment, label: false);
-
-                void DrawFragment(TextLine fragment, float leftEdge, float topEdge, float measure, ParagraphAlignment alignment, bool label)
-                {
-                    if (WordTags is not { } tags || !fragment.Spans.Any(span => span.Picture is not null || !string.IsNullOrWhiteSpace(span.Text)))
-                    {
-                        DrawLine(targetCanvas, fragment, leftEdge, topEdge, measure, alignment);
-                        return;
-                    }
-                    tags.Record(_pageCount, line.ParagraphId, label);
-                    int layer = targetCanvas.SaveLayer(_tagLayerPaint ??= new SKPaint());
-                    try { DrawLine(targetCanvas, fragment, leftEdge, topEdge, measure, alignment); }
-                    finally { targetCanvas.RestoreToCount(layer); }
-                }
-            }
-
             bool NextPage()
             {
                 FinishPage();
@@ -653,15 +676,13 @@ public static partial class DocumentOutput
 
             void DrawColumnRules(float end)
             {
-                if (canvas is null || columns.Length < 2 || !layouts[sectionIndex].Columns.Separator || end <= columnTop) return;
-                SetPaint(new SKColor(132, 144, 140));
-                _paint.StrokeWidth = .65f;
+                if (drawing?.IsDrawing != true || columns.Length < 2 || !layouts[sectionIndex].Columns.Separator || end <= columnTop) return;
                 float x = pageLeft;
                 for (int index = 0; index < columns.Length - 1; index++)
                 {
                     var column = columns[index];
                     x += (float)(column.Width + column.GapAfter / 2);
-                    canvas.DrawLine(x, columnTop, x, end, _paint);
+                    drawing.DrawColumnRule(x, columnTop, end);
                     x += (float)(column.GapAfter / 2);
                 }
             }
@@ -722,7 +743,7 @@ public static partial class DocumentOutput
 
             bool OpenPage(bool first, int? restart = null, bool showDecorations = true, bool continuationOnly = false)
             {
-                if (target?.LastPage == pageNumber) return false;
+                if (drawing?.LastPage == pageNumber || nativeOutput?.LastPage == pageNumber) return false;
                 if (++pageNumber > PageLimit) throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
                 pageBands = layouts[sectionIndex].HeaderFooter;
                 displayedNumber = restart ?? displayedNumber + 1;
@@ -742,37 +763,34 @@ public static partial class DocumentOutput
                 columnTop = bandEnd = occupiedEnd = top;
                 if (layouts[sectionIndex].LineNumbering is { Restart: TextLineNumberRestart.Page } lineNumbers)
                     nextLineNumber = lineNumbers.Start;
-                outputCanvas = target is null ? null : Begin(target, setup.Width, setup.Height,
-                    showDecorations ? Color(document.PageBackgroundColor, SKColors.White) : SKColors.White);
-                if (outputCanvas is not null && showDecorations && layouts[sectionIndex].Decorations is { } decoration)
-                    DrawWordPageDecorations(outputCanvas, setup, decoration, pageBands, displayedNumber, firstInSection, document.Assets);
-                canvas = outputCanvas is not null && recorder is not null
-                    ? recorder.BeginRecording(SKRect.Create((float)setup.Width, (float)setup.Height)) : outputCanvas;
+                uint background = showDecorations
+                    ? FixedPageColor.Parse(document.PageBackgroundColor, FixedPageColor.White) : FixedPageColor.White;
+                nativeOutput?.BeginPage(pageNumber, setup.Width, setup.Height, background);
+                drawing?.Begin(setup, background, floating is not null, showDecorations ? layouts[sectionIndex].Decorations : null,
+                    pageBands, displayedNumber, firstInSection, document.Assets);
             }
 
             void FinishPage(bool showBands = true)
             {
                 if (showBands) DrawColumnRules(Math.Min(BodyBottom(), bandEnd));
-                pageNotes?.Draw(canvas, anchors, pageLeft, bottom, pageWidth, pageNumber, displayedNumber);
+                if (pageNotes is not null)
+                {
+                    if (drawing is not null) drawing.DrawFootnotes(pageNotes, anchors, pageLeft, bottom, pageWidth, pageNumber, displayedNumber);
+                    else LocateFootnotes(pageNotes, anchors, pageLeft, bottom, pageWidth, pageNumber, displayedNumber);
+                }
                 if (figureLocations is not null && floating is not null)
                     foreach (var item in floating.Objects)
                         if (item.Figure is { } figure) figureLocations.Add(figure);
-                if (canvas is null || target is null) return;
-                if (showBands && pageBands is { } content)
+                if (showBands && pageBands is { } content && (drawing?.IsDrawing == true || nativeOutput is { Failed: false }))
                 {
-                    DrawRunningText(canvas, content.ForPage(true, displayedNumber, firstInSection), pageLeft, pageWidth,
+                    DrawRunningText(drawing, nativeOutput, content.ForPage(true, displayedNumber, firstInSection), pageLeft, pageWidth,
                         (float)content.HeaderDistance, top, true, displayedNumber, total, document.PunctuationCompression);
-                    DrawRunningText(canvas, content.ForPage(false, displayedNumber, firstInSection), pageLeft, pageWidth, bottom,
+                    DrawRunningText(drawing, nativeOutput, content.ForPage(false, displayedNumber, firstInSection), pageLeft, pageWidth, bottom,
                         (float)(setup.Height - content.FooterDistance), false, displayedNumber, total, document.PunctuationCompression);
                 }
-                if (recorder is not null)
-                {
-                    using var bodyPicture = recorder.EndRecording();
-                    DrawFloatingWordObjects(outputCanvas!, floating!, behind: true);
-                    outputCanvas!.DrawPicture(bodyPicture);
-                    DrawFloatingWordObjects(outputCanvas, floating!, behind: false);
-                }
-                target.End();
+                if (nativeOutput is { Failed: false } && floating is { Objects.Count: > 0 })
+                    nativeOutput.DrawFloatingPictures(floating);
+                drawing?.End(floating);
             }
 
             bool FinishAndDrain()
@@ -796,7 +814,7 @@ public static partial class DocumentOutput
                     {
                         if (!OpenPage(false)) return;
                         var heading = Lines([new TextPiece("尾注", null, 14, NoteInk, Bold: true)], pageWidth, 14).First();
-                        if (canvas is not null) DrawLine(canvas, heading, pageLeft, position, pageWidth, ParagraphAlignment.Left);
+                        drawing?.DrawTextLine(heading, pageLeft, position, pageWidth, ParagraphAlignment.Left);
                         position += heading.Height + 8;
                         started = true;
                     }
@@ -804,7 +822,9 @@ public static partial class DocumentOutput
                     foreach (var line in NoteContent(entry, pageWidth, document.PunctuationCompression))
                     {
                         if (position + line.Height > bottom && position > top && !NextPage()) return;
-                        DrawNoteBody(canvas, anchors, new NoteLine(entry.Note.Id, line, first), pageLeft, position, pageWidth, pageNumber, displayedNumber);
+                        var note = new NoteLine(entry.Note.Id, line, first);
+                        if (drawing is not null) drawing.DrawEndnote(anchors, note, pageLeft, position, pageWidth, pageNumber, displayedNumber);
+                        else LocateEndnote(anchors, note, pageLeft, position, pageWidth, pageNumber, displayedNumber);
                         position += line.Height;
                         first = false;
                     }
@@ -823,7 +843,7 @@ public static partial class DocumentOutput
                 foreach (var row in table.Rows)
                 {
                     token.ThrowIfCancellationRequested();
-                    var parts = new List<(float X, float Width, SKColor Fill, ParagraphLine[] Lines)>();
+                    var parts = new List<(float X, float Width, uint Fill, ParagraphLine[] Lines)>();
                     int column = 0;
                     float x = 0;
                     foreach (var model in row.Cells)
@@ -832,7 +852,7 @@ public static partial class DocumentOutput
                         column += model.ColumnSpan;
                         var lines = model.Paragraphs.SelectMany(paragraph => LayoutParagraph(paragraph,
                             Math.Max(1, span - padding * 2), 10.75f, row.Header, Math.Max(1, bottom - top - 34), gridEnabled: false)).ToArray();
-                        parts.Add((x, span, Color(model.Fill, row.Header ? new SKColor(230, 239, 231) : SKColors.White), lines));
+                        parts.Add((x, span, FixedPageColor.Parse(model.Fill, row.Header ? 0xffe6efe7 : FixedPageColor.White), lines));
                         x += span;
                     }
                     float needed = parts.Max(cell => cell.Lines.Sum(item => item.Height)) + padding * 2;
@@ -882,34 +902,31 @@ public static partial class DocumentOutput
                         }
                         for (int cellIndex = 0; cellIndex < parts.Count; cellIndex++)
                         {
-                            if (anchors is not null)
-                            {
-                                var lines = parts[cellIndex].Lines;
-                                float rowTop = position + padding;
-                                for (int lineIndex = offsets[cellIndex]; lineIndex < end[cellIndex]; lineIndex++)
-                                {
-                                    var line = lines[lineIndex];
-                                    LocateLine(line, rowTop);
-                                    rowTop += line.Height;
-                                }
-                            }
-                            if (canvas is not null)
+                            if (anchors is not null || drawing?.IsDrawing == true || nativeOutput is not null)
                             {
                                 var (cellX, cellWidth, fill, lines) = parts[cellIndex];
                                 cellX += left;
-                                var bounds = SKRect.Create(cellX, position, cellWidth, rowHeight);
-                                Fill(canvas, bounds, fill);
-                                Stroke(canvas, bounds, new SKColor(199, 214, 203), 0.45f);
-                                canvas.Save();
-                                canvas.ClipRect(bounds);
-                                float y = position + padding;
-                                for (int lineIndex = offsets[cellIndex]; lineIndex < end[cellIndex]; lineIndex++)
+                                nativeOutput?.DrawTableCell(cellX, position, cellWidth, rowHeight, fill);
+                                if (nativeOutput?.Failed == true) return false;
+                                drawing?.BeginTableCell(cellX, position, cellWidth, rowHeight, fill);
+                                try
                                 {
-                                    var line = lines[lineIndex];
-                                    DrawParagraphLine(canvas, line, cellX + padding, y, Math.Max(1, cellWidth - padding * 2));
-                                    y += line.Height;
+                                    float y = position + padding, textWidth = Math.Max(1, cellWidth - padding * 2);
+                                    for (int lineIndex = offsets[cellIndex]; lineIndex < end[cellIndex]; lineIndex++)
+                                    {
+                                        var line = lines[lineIndex];
+                                        LocateLine(line, y);
+                                        if (nativeOutput is not null)
+                                        {
+                                            DrawNativeParagraphLine(line, cellX + padding, y, textWidth, line.Ascent,
+                                                FixedPageRect.Create(cellX, position, cellWidth, rowHeight));
+                                            if (nativeOutput.Failed) return false;
+                                        }
+                                        drawing?.DrawParagraphLine(line, cellX + padding, y, textWidth);
+                                        y += line.Height;
+                                    }
                                 }
-                                canvas.Restore();
+                                finally { drawing?.EndClip(); }
                             }
                             offsets[cellIndex] = end[cellIndex];
                         }
@@ -927,26 +944,36 @@ public static partial class DocumentOutput
             }
         }
 
-        private void DrawRunningText(SKCanvas canvas, RunningPageText? band, float left, float width, float top,
+        private void DrawRunningText(IWordCompatibilityDrawing? drawing, IWordPageOutput? nativeOutput, RunningPageText? band, float left, float width, float top,
             float bottom, bool atTop, int pageNumber, int pageCount, TextPunctuationCompression? compression)
         {
             if (band is null || bottom <= top || band.Template.Length == 0) return;
+            string text = band.Resolve(pageNumber, pageCount);
+            if (nativeOutput is not null && !nativeOutput.TryReserveText(text)) return;
             const float size = 11.5f;
-            var piece = new TextPiece(band.Resolve(pageNumber, pageCount), null, size, new SKColor(52, 66, 59));
+            var piece = new TextPiece(text, null, size, 0xff34423b);
             var lines = WordLines([piece], width, size, alignment: band.Alignment, punctuationCompression: compression).ToArray();
             var y = atTop ? top : Math.Max(top, bottom - lines.Sum(line => line.Height));
-            canvas.Save();
-            canvas.ClipRect(SKRect.Create(left, top, width, bottom - top));
-            foreach (var line in lines)
+            drawing?.BeginClip(left, top, left + width, top + (bottom - top));
+            try
             {
-                if (y >= bottom) break;
-                DrawLine(canvas, line, left, y, width, band.Alignment);
-                y += line.Height;
+                foreach (var line in lines)
+                {
+                    if (y >= bottom || nativeOutput?.Failed == true) break;
+                    drawing?.DrawTextLine(line, left, y, width, band.Alignment);
+                    nativeOutput?.DrawLine(line, left, y, width, band.Alignment, left, top, width, bottom);
+                    y += line.Height;
+                }
             }
-            canvas.Restore();
+            finally { drawing?.EndClip(); }
         }
 
-        private void RenderWorkbook(PageTarget target, WorkbookDocument workbook)
+        private void RenderWorkbook(PageTarget target, WorkbookDocument workbook) =>
+            RenderWorkbook(new WorksheetPageTarget((number, width, height) =>
+                target.Begin(number, width, height, FixedPageColor.White) is { } canvas ? new FixedWorksheetPageDrawing(this, canvas) : null,
+                target.End, target.LastPage), workbook);
+
+        private void RenderWorkbook(WorksheetPageTarget target, WorkbookDocument workbook)
         {
             bool hasBands = workbook.Sheets.Any(sheet => sheet.PrintSettings?.PageBands is not null);
             WorksheetInstant = calculationTime ?? DateTimeOffset.Now;
@@ -954,14 +981,14 @@ public static partial class DocumentOutput
                 hasBands || calculationTime.HasValue ? new FixedClock(WorksheetInstant) : TimeProvider.System);
             if (workbook.Sheets.Any(sheet => sheet.PrintSettings?.PageBands?.RequiresPageTotal == true))
             {
-                RenderWorkbookPages(new PageTarget(static (_, _, _, _) => null, static () => { }), workbook, calculator);
+                RenderWorkbookPages(new WorksheetPageTarget(static (_, _, _) => null, static () => { }), workbook, calculator);
                 WorksheetPageTotal = _pageCount;
                 _pageCount = 0;
             }
             RenderWorkbookPages(target, workbook, calculator);
         }
 
-        private void RenderWorkbookPages(PageTarget target, WorkbookDocument workbook, WorkbookCalculation calculator)
+        private void RenderWorkbookPages(WorksheetPageTarget target, WorkbookDocument workbook, WorkbookCalculation calculator)
         {
             const int rowsPerPage = 24, columnsPerPage = 8;
             const double pageWidth = 841.89, pageHeight = 595.28;
@@ -992,12 +1019,12 @@ public static partial class DocumentOutput
                 int visibleCellCount = visibleCells.Length;
                 foreach (var (tileRow, tileColumn) in tiles)
                 {
-                    var canvas = Begin(target, pageWidth, pageHeight, SKColors.White);
-                    if (canvas is null)
+                    var drawing = BeginWorksheet(target, pageWidth, pageHeight);
+                    if (drawing is null)
                         continue;
-                    var ink = new SKColor(28, 46, 38);
-                    var muted = new SKColor(83, 105, 94);
-                    var line = new SKColor(210, 222, 214);
+                    var ink = FixedPageColor.Rgb(28, 46, 38);
+                    var muted = FixedPageColor.Rgb(83, 105, 94);
+                    var line = FixedPageColor.Rgb(210, 222, 214);
                     var baseRank = tileRow * rowsPerPage;
                     int rowCount = Math.Min(visibleRows - baseRank, rowsPerPage);
                     int firstRow = rowCount == 0 ? 0 : visibility.RowAt(baseRank);
@@ -1006,10 +1033,12 @@ public static partial class DocumentOutput
                     var tile = new CellRange(new(firstRow, baseColumn),
                         new(lastRow,
                             Math.Min(baseColumn + columnsPerPage, CellAddress.ColumnCount) - 1));
-                    var acrossValues = new List<(CellAddress Address, CellStyle? Style, SKRect Bounds)>();
-                    DrawSingle(canvas, sheet.Name, x, 26, width - 70, new TextPiece("", null, 19, ink, true));
+                    var acrossValues = new List<(CellAddress Address, CellStyle? Style, FixedPageRect Bounds)>();
+                    var overflow = new WorksheetPrintOverflow(sheet, calculator, Enumerable.Range(tile.Left, tile.Right - tile.Left + 1).ToArray(),
+                        column => x + 34 + (column + 1) * cellWidth);
+                    drawing.DrawSingle(sheet.Name, x, 26, width - 70, new TextPiece("", null, 19, ink, true));
                     string overview = $"{CellAddress.ColumnLabel(baseColumn)}{firstRow + 1}    /    {visibleCellCount:N0}";
-                    DrawSingle(canvas, overview, x, 52, width - 70, new TextPiece("", null, 9, muted));
+                    drawing.DrawSingle(overview, x, 52, width - 70, new TextPiece("", null, 9, muted));
                     for (int row = -1; row < rowCount; row++)
                     {
                         int physicalRow = row < 0 ? 0 : visibility.RowAt(baseRank + row);
@@ -1018,13 +1047,13 @@ public static partial class DocumentOutput
                             float left = column < 0 ? x : x + 34 + column * cellWidth;
                             float top = y + (row + 1) * rowHeight;
                             float cellSpan = column < 0 ? 34 : cellWidth;
-                            var bounds = SKRect.Create(left, top, cellSpan, rowHeight);
+                            var bounds = FixedPageRect.Create(left, top, cellSpan, rowHeight);
                             if (row == -1 || column == -1)
                             {
-                                Fill(canvas, bounds, new SKColor(232, 241, 234));
+                                drawing.Fill(bounds, FixedPageColor.Rgb(232, 241, 234));
                                 string label = row == -1 ? column < 0 ? "" : CellAddress.ColumnLabel(baseColumn + column)
                                     : (physicalRow + 1).ToString(CultureInfo.InvariantCulture);
-                                DrawSingle(canvas, label, left + 4, top + 3, cellSpan - 8, new TextPiece("", null, 9, muted), ParagraphAlignment.Center);
+                                drawing.DrawSingle(label, left + 4, top + 3, cellSpan - 8, new TextPiece("", null, 9, muted), ParagraphAlignment.Center);
                             }
                             else
                             {
@@ -1034,24 +1063,24 @@ public static partial class DocumentOutput
                                     var appearance = calculator.GetCellAppearance(sheet.Id, address);
                                     var style = appearance.Style;
                                     if (style?.Fill is { } fill)
-                                        Fill(canvas, bounds, Color(fill, SKColors.White));
-                                    DrawPrintedSparkline(canvas, calculator.CalculateSparkline(sheet.Id, address), bounds);
+                                        drawing.Fill(bounds, FixedPageColor.Parse(fill, FixedPageColor.White));
+                                    DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, address), bounds);
                                     if (sheet.Cells.ContainsKey(address) || calculator.IsCalculatedDestination(sheet.Id, address))
                                     {
-                                        float inset = DrawWorksheetDecorations(canvas, bounds, appearance);
+                                        float inset = DrawWorksheetDecorations(drawing, bounds, appearance);
                                         if (appearance.ShowValue)
                                         {
                                             if (style?.HorizontalAlignment == CellHorizontalAlignment.CenterAcross &&
                                                 sheet.CenteredAcrossRange(address) is { Count: > 1 } centered)
-                                                acrossValues.Add((address, style, SKRect.Create(left + inset, top,
+                                                acrossValues.Add((address, style, FixedPageRect.Create(left + inset, top,
                                                     (Math.Min(tile.Right, centered.Right) - address.Column + 1) * cellWidth - inset, rowHeight)));
                                             else
-                                                DrawCell(address, style, new SKRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
+                                                DrawCell(address, style, new FixedPageRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom), column);
                                         }
                                     }
                                 }
                             }
-                            Stroke(canvas, bounds, line, .45f);
+                            drawing.Stroke(bounds, line, .45f);
                         }
                     }
                     foreach (var merge in sheet.Merges)
@@ -1062,40 +1091,30 @@ public static partial class DocumentOutput
                         int top = Math.Max(baseRank, visibility.CountBefore(area.Top));
                         int bottom = Math.Min(baseRank + rowCount, visibility.CountBefore(area.Bottom + 1));
                         if (bottom <= top) continue;
-                        var bounds = SKRect.Create(x + 34 + (left - baseColumn) * cellWidth, y + (top - baseRank + 1) * rowHeight,
+                        var bounds = FixedPageRect.Create(x + 34 + (left - baseColumn) * cellWidth, y + (top - baseRank + 1) * rowHeight,
                             (right - left + 1) * cellWidth, (bottom - top) * rowHeight);
                         var appearance = calculator.GetCellAppearance(sheet.Id, merge.Anchor);
                         var style = appearance.Style;
-                        Fill(canvas, bounds, Color(style?.Fill, SKColors.White));
+                        drawing.Fill(bounds, FixedPageColor.Parse(style?.Fill, FixedPageColor.White));
                         if (tile.Contains(merge.Anchor) && visibility.IsVisible(merge.Anchor.Row))
-                            DrawPrintedSparkline(canvas, calculator.CalculateSparkline(sheet.Id, merge.Anchor), bounds);
+                            DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, merge.Anchor), bounds);
                         if (tile.Contains(merge.Anchor) && visibility.IsVisible(merge.Anchor.Row) && sheet.Cells.ContainsKey(merge.Anchor))
                         {
-                            float inset = DrawWorksheetDecorations(canvas, bounds, appearance);
+                            float inset = DrawWorksheetDecorations(drawing, bounds, appearance);
                             if (appearance.ShowValue)
-                                DrawCell(merge.Anchor, style, new SKRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
+                                DrawCell(merge.Anchor, style, new FixedPageRect(bounds.Left + inset, bounds.Top, bounds.Right, bounds.Bottom));
                         }
-                        Stroke(canvas, bounds, line, .45f);
+                        drawing.Stroke(bounds, line, .45f);
                     }
                     foreach (var (address, style, bounds) in acrossValues)
                         DrawCell(address, style, bounds);
+                    DrawWorksheetOverflow(drawing, overflow);
                     target.End();
                     if (target.LastPage == _pageCount)
                         return;
 
-                    void DrawCell(CellAddress address, CellStyle? style, SKRect bounds)
-                    {
-                        var value = calculator.Value(sheet.Id, address);
-                        var alignment = style?.HorizontalAlignment switch
-                        {
-                            CellHorizontalAlignment.Left => ParagraphAlignment.Left,
-                            CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => ParagraphAlignment.Center,
-                            CellHorizontalAlignment.Right => ParagraphAlignment.Right,
-                            _ => value.Kind == FormulaValueKind.Number ? ParagraphAlignment.Right : ParagraphAlignment.Left
-                        };
-                        DrawSingle(canvas, value.Display(style, culture, calculator.DateSystem), bounds.Left + 4, bounds.Top + 3, bounds.Width - 8,
-                            new TextPiece("", null, 9.5f, Color(style?.Color, ink), style?.Bold ?? false, style?.Italic ?? false), alignment);
-                    }
+                    void DrawCell(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1) =>
+                        DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, FixedPageColor.Parse(style?.Color, ink), overflow, column);
                 }
             }
         }
@@ -1107,15 +1126,15 @@ public static partial class DocumentOutput
                 throw new InvalidOperationException("演示文稿没有可导出的可见幻灯片。");
             foreach (var slide in slides)
             {
-                var canvas = Begin(target, deck.Width, deck.Height, Color(slide.Background, SKColors.White));
+                var canvas = Begin(target, deck.Width, deck.Height, Color(slide.Background, FixedPageColor.White));
                 if (canvas is null)
                     continue;
                 if (presentationPages is null)
                     RenderSlide(canvas, deck, slide);
                 else
                 {
-                    using var drawing = presentationPages.Acquire(deck, slide, () => RecordSlide(deck, slide));
-                    canvas.DrawPicture(drawing.Picture);
+                    var drawing = presentationPages.Acquire(deck, slide, () => RecordSlide(deck, slide));
+                    drawing.Drawing.Replay(canvas, token);
                     FontUsage?.Merge(drawing.Fonts, drawing.FontManifestComplete);
                 }
                 target.End();
@@ -1129,26 +1148,25 @@ public static partial class DocumentOutput
             var previous = FontUsage;
             var fonts = new FixedPageFontCollector();
             FontUsage = fonts;
-            using var recorder = new SKPictureRecorder();
             try
             {
-                var canvas = recorder.BeginRecording(SKRect.Create((float)deck.Width, (float)deck.Height));
+                var canvas = new FixedPageRecording(token);
                 RenderSlide(canvas, deck, slide, includeImages);
-                var observations = fonts.Snapshot();
-                return new(recorder.EndRecording(), observations, fonts.IsComplete);
+                canvas.VerifyState();
+                return new(canvas, fonts.Snapshot(), fonts.IsComplete);
             }
             finally { FontUsage = previous; }
         }
 
-        private void RenderSlide(SKCanvas canvas, PresentationDocument deck, Slide slide, bool includeImages = true)
+        private void RenderSlide(FixedPageCanvas canvas, PresentationDocument deck, Slide slide, bool includeImages = true)
         {
             foreach (var item in slide.Objects)
             {
                 token.ThrowIfCancellationRequested();
-                var bounds = SKRect.Create((float)item.Bounds.X, (float)item.Bounds.Y, (float)item.Bounds.Width, (float)item.Bounds.Height);
+                var bounds = FixedPageRect.Create((float)item.Bounds.X, (float)item.Bounds.Y, (float)item.Bounds.Width, (float)item.Bounds.Height);
                 canvas.Save();
                 if (Math.Abs(item.Rotation) > 0.001)
-                    canvas.RotateDegrees((float)item.Rotation, bounds.MidX, bounds.MidY);
+                    canvas.Rotate((float)item.Rotation, bounds.MidX, bounds.MidY);
                 if (item.Kind == SlideObjectKind.Image)
                     DrawSlideVisual(canvas, deck, item, bounds, includeImages);
                 else if (item.Kind == SlideObjectKind.Media && item.AssetId is { } assetId)
@@ -1157,7 +1175,7 @@ public static partial class DocumentOutput
                 }
                 else if (item.Media is { } media)
                 {
-                    Fill(canvas, bounds, Color("#EDF4F0", SKColors.White));
+                    Fill(canvas, bounds, Color("#EDF4F0", FixedPageColor.White));
                     string label = media.Kind == SlideMediaKind.Audio ? "音频" : "视频";
                     canvas.ClipRect(bounds);
                     DrawSlideText(canvas, item with { Kind = SlideObjectKind.Text, Text = $"{label} · {media.Name}",
@@ -1170,87 +1188,36 @@ public static partial class DocumentOutput
                     double width = Math.Max(180, item.Bounds.Width), height = Math.Max(180, item.Bounds.Height);
                     canvas.Translate(bounds.Left, bounds.Top);
                     canvas.Scale((float)(item.Bounds.Width / width), (float)(item.Bounds.Height / height));
-                    SetPaint(SKColors.White, SKPaintStyle.Fill, 0);
-                    canvas.DrawRect(SKRect.Create((float)width, (float)height), _paint);
-                    chart.Draw(new FixedChartDrawing(this, canvas, new ChartRect(0, 0, width, height), monochrome: false),
+                    SetPaint(FixedPageColor.White);
+                    canvas.DrawRect(FixedPageRect.Create((float)width, (float)height), _paint);
+                    chart.Draw(new FixedChartDrawing(new FixedWorksheetPageDrawing(this, canvas), new ChartRect(0, 0, width, height), monochrome: false),
                         width, height, CultureInfo.InvariantCulture);
                 }
                 else if (item.Kind == SlideObjectKind.Line)
                 {
-                    SetPaint(Color(item.Stroke ?? item.Color, SKColors.Black), SKPaintStyle.Stroke, 1.25f);
+                    SetPaint(Color(item.Stroke ?? item.Color, FixedPageColor.Black), 1.25f);
                     canvas.DrawLine(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, _paint);
                 }
                 else
                 {
                     if (item.Fill is { } fill)
-                        Shape(SKPaintStyle.Fill, fill);
+                        Shape(fill, null);
                     if (item.Stroke is { } stroke)
-                        Shape(SKPaintStyle.Stroke, stroke);
+                        Shape(stroke, 1);
                 }
                 if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
                     (item.Text.Length != 0 || item.RichText is not null))
                     DrawSlideText(canvas, item);
                 canvas.Restore();
 
-                void Shape(SKPaintStyle style, string color)
+                void Shape(string color, float? width)
                 {
-                    SetPaint(Color(color, SKColors.Black), style, 1);
+                    SetPaint(Color(color, FixedPageColor.Black), width);
                     if (item.Kind == SlideObjectKind.Ellipse)
                         canvas.DrawOval(bounds, _paint);
                     else
                         canvas.DrawRect(bounds, _paint);
                 }
-            }
-        }
-
-        private void DrawSlideText(SKCanvas canvas, SlideObject item)
-        {
-            var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
-            if (item.RichText is { } rich)
-            {
-                DrawRichSlideText(canvas, item, box, rich);
-                return;
-            }
-            if (box.Columns > 1)
-            {
-                DrawRichSlideText(canvas, item, box, SlideRichText.FromPlainText(item.Text));
-                return;
-            }
-            var bounds = box.ContentBounds(item.Bounds);
-            bool grows = box.Fit == SlideTextFit.GrowShape;
-            if ((!grows || box.Wrap) && bounds.Width <= 0 || !grows && bounds.Height <= 0)
-                return;
-
-            float points = (float)(item.PointSize * box.FontScale);
-            var style = new TextPiece("", box.LatinFont ?? SlideTextBox.DefaultLatinFont, points, Color(item.Color, SKColors.Black), item.Bold);
-            var metrics = Font(style, "A").Metrics;
-            var (ascent, naturalHeight) = box.LineMetrics(points, -metrics.Ascent,
-                -metrics.Ascent + metrics.Descent + Math.Max(0, metrics.Leading));
-            float advance = (float)box.LineAdvance(naturalHeight);
-            float top = (float)bounds.Y, width = (float)bounds.Width, height = (float)bounds.Height;
-            var lines = Lines(SlideTextPieces(item.Text, style, box.EastAsianFont ?? SlideTextBox.DefaultEastAsianFont),
-                box.Wrap ? width : float.PositiveInfinity, points);
-            if (!grows && advance > 0)
-                lines = lines.Take((int)Math.Min(int.MaxValue, Math.Ceiling(height / advance)));
-            var measured = lines.ToArray();
-            if (measured.Length == 0)
-                return;
-
-            float blockHeight = (float)naturalHeight + (measured.Length - 1) * advance;
-            if (grows)
-            {
-                height = Math.Max(height, blockHeight);
-                if (!box.Wrap)
-                    width = Math.Max(width, measured.Max(line => line.Width));
-            }
-
-            float left = (float)bounds.X;
-            canvas.ClipRect(SKRect.Create(left, top, width, height));
-            top += (float)box.Offset(height, blockHeight);
-            foreach (var line in measured)
-            {
-                DrawLine(canvas, line with { Ascent = (float)ascent }, left, top, width, item.Alignment);
-                top += advance;
             }
         }
 
@@ -1283,13 +1250,13 @@ public static partial class DocumentOutput
                 TimeZoneInfo.CreateCustomTimeZone("Render time", instant.Offset, "Render time", "Render time");
         }
 
-        private void DrawSlideTable(SKCanvas canvas, SlideTable table, LogicalBounds bounds)
+        private void DrawSlideTable(FixedPageCanvas canvas, SlideTable table, LogicalBounds bounds)
         {
             var cells = table.Layout(bounds).ToArray();
             foreach (var cell in cells)
                 if (cell.Cell.Fill is { } fill)
                 {
-                    SetPaint(Color(fill, SKColors.White));
+                    SetPaint(Color(fill, FixedPageColor.White));
                     canvas.DrawRect(Rectangle(cell.Bounds), _paint);
                 }
             foreach (var cell in cells)
@@ -1306,14 +1273,14 @@ public static partial class DocumentOutput
                 if (cell.Cell.Text.Length == 0 || content.Width < 1 || content.Height < 1)
                     continue;
                 float points = (float)cell.Cell.PointSize;
-                var lines = Lines([new TextPiece(cell.Cell.Text, cell.Cell.Font, points, Color(cell.Cell.Color, SKColors.Black),
+                var lines = Lines([new TextPiece(cell.Cell.Text, cell.Cell.Font, points, FixedPageColor.Parse(cell.Cell.Color, FixedPageColor.Black),
                     cell.Cell.Bold, cell.Cell.Italic)], content.Width, points).ToArray();
                 float free = Math.Max(0, content.Height - lines.Sum(line => line.Height));
                 float top = content.Top + (cell.Cell.Anchor == SlideCellAnchor.Center ? free / 2 : cell.Cell.Anchor == SlideCellAnchor.Bottom ? free : 0);
                 canvas.Save();
                 canvas.ClipRect(rect);
                 if (cell.TextRotation != 0)
-                    canvas.RotateDegrees((float)cell.TextRotation, rect.MidX, rect.MidY);
+                    canvas.Rotate((float)cell.TextRotation, rect.MidX, rect.MidY);
                 canvas.ClipRect(content);
                 foreach (var line in lines)
                 {
@@ -1325,39 +1292,33 @@ public static partial class DocumentOutput
                 canvas.Restore();
             }
 
-            static SKRect Rectangle(LogicalBounds value) => SKRect.Create((float)value.X, (float)value.Y, (float)value.Width, (float)value.Height);
+            static FixedPageRect Rectangle(LogicalBounds value) => FixedPageRect.Create((float)value.X, (float)value.Y, (float)value.Width, (float)value.Height);
 
             void Edge(SlideTableBorder? edge, float x1, float y1, float x2, float y2)
             {
                 if (edge is null)
                     return;
-                SetPaint(Color(edge.Color, SKColors.Black), SKPaintStyle.Stroke, (float)edge.Width);
+                SetPaint(Color(edge.Color, FixedPageColor.Black), (float)edge.Width);
                 canvas.DrawLine(x1, y1, x2, y2, _paint);
             }
         }
 
-        private void DrawRaster(SKCanvas canvas, SKRect bounds, RasterAsset asset, ImageCrop? crop, SKPaint? paint = null)
+        private void DrawRaster(FixedPageCanvas canvas, FixedPageRect bounds, RasterAsset asset, ImageCrop? crop,
+            bool monochrome = false, byte opacity = 255)
         {
-            if (!_images.TryGetValue(asset.Id, out var image))
+            var images = _decodedImages ??= [];
+            var key = (asset.Id, monochrome);
+            if (!images.TryGetValue(key, out var image))
             {
-                if (_images.Count >= 8)
-                {
-                    var oldest = _images.First();
-                    _images.Remove(oldest.Key);
-                    oldest.Value.Dispose();
-                }
-                image = SKImage.FromEncodedData(asset.Bytes.ToArray()) ?? throw new InvalidDataException("无法解码图片资源。");
-                _images.Add(asset.Id, image);
+                if (images.Count >= 8) images.Remove(images.First().Key);
+                image = DecodeFixedPageRaster(asset, monochrome, token);
+                images.Add(key, image);
             }
-
-            var source = crop is null ? new SKRect(0, 0, image.Width, image.Height) : new SKRect(
-                (float)(crop.Left * image.Width), (float)(crop.Top * image.Height),
-                (float)((1 - crop.Right) * image.Width), (float)((1 - crop.Bottom) * image.Height));
-            canvas.DrawImage(image, source, bounds, new SKSamplingOptions(SKFilterMode.Linear), paint);
+            canvas.DrawCroppedImage(image, bounds, crop, opacity);
         }
 
         private static IEnumerable<TextPiece> ParagraphPieces(TextParagraph paragraph, ImmutableDictionary<Guid, RasterAsset> assets,
-            float defaultSize, bool bold, bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null)
+            float defaultSize, bool bold, TextStyleProperties style, bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null)
         {
             var noteOffsets = notes?.ToLookup(item => item.Note.Offset);
             if (!paragraph.Links.IsEmpty || noteOffsets?.Count > 0)
@@ -1393,28 +1354,35 @@ public static partial class DocumentOutput
                     yield return new TextPiece(entry.Label, null, Math.Max(6, defaultSize * .65f), NoteInk, SourceStart: at, NoteId: entry.Note.Id);
             }
 
-            TextPiece Piece(TextRun run, bool linked, int offset) => new(run.Text, run.Format.Font, (float?)run.Format.PointSize ?? defaultSize,
-                Color(run.Format.Color, linked ? new SKColor(49, 95, 157) : new SKColor(27, 40, 35)),
-                run.Format.Bold || bold, run.Format.Italic, run.Format.Underline || linked,
+            TextPiece Piece(TextRun run, bool linked, int offset) => new(run.Text, run.Format.Font ?? style.Font, (float?)run.Format.PointSize ?? defaultSize,
+                FixedPageColor.Parse(run.Format.Color ?? (linked ? null : style.Color), linked ? 0xff315f9d : 0xff1b2823),
+                TextStyleResolver.Flag(run.Format.Bold, run.Format, TextFormatOverride.Bold, bold),
+                TextStyleResolver.Flag(run.Format.Italic, run.Format, TextFormatOverride.Italic, style.Italic == true),
+                TextStyleResolver.Flag(run.Format.Underline, run.Format, TextFormatOverride.Underline, linked || style.Underline == true),
                 (run.Picture ?? run.ContentControl?.Picture) is { } picture ? new InlinePicture(picture, assets[picture.AssetId]) : null, offset,
                 SnapToGrid: run.Format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl);
         }
 
-        private void DrawSingle(SKCanvas canvas, string text, float left, float top, float width, TextPiece style, ParagraphAlignment alignment = ParagraphAlignment.Left)
+        private void DrawSingle(FixedPageCanvas canvas, string text, float left, float top, float width, TextPiece style, ParagraphAlignment alignment = ParagraphAlignment.Left)
         {
             var first = Lines([style with { Text = text }], float.PositiveInfinity, style.Points).First();
             canvas.Save();
-            canvas.ClipRect(SKRect.Create(left, top, width, first.Height));
+            canvas.ClipRect(FixedPageRect.Create(left, top, width, first.Height));
             DrawLine(canvas, first, left, top, width, alignment);
             canvas.Restore();
         }
 
-        private void DrawLine(SKCanvas canvas, TextLine line, float x, float y, float width, ParagraphAlignment alignment)
+        private static (float Left, float Baseline, float Expansion) LineOrigin(TextLine line, float x, float y, float width,
+            ParagraphAlignment alignment)
         {
             float free = Math.Max(0, width - line.Width);
-            x += alignment == ParagraphAlignment.Center ? free / 2 : alignment == ParagraphAlignment.Right ? free : 0;
-            float baseline = y + line.Ascent;
-            float expansion = line.Expansion(alignment, free);
+            float shift = alignment == ParagraphAlignment.Center ? free / 2 : alignment == ParagraphAlignment.Right ? free : 0;
+            return (x + shift, y + line.Ascent, line.Expansion(alignment, free));
+        }
+
+        private void DrawLine(FixedPageCanvas canvas, TextLine line, float x, float y, float width, ParagraphAlignment alignment)
+        {
+            (x, float baseline, float expansion) = LineOrigin(line, x, y, width, alignment);
             if (line.Complex is { } complex)
             {
                 DrawComplexLine(canvas, complex, x, baseline, expansion);
@@ -1431,7 +1399,7 @@ public static partial class DocumentOutput
                 {
                     SetPaint(span.Color);
                     if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, x, baseline);
-                    else canvas.DrawText(span.Text, x, baseline, SKTextAlign.Left, span.Font!, _paint);
+                    else canvas.DrawText(span.Text, span.Font!, x, baseline, span.Color);
                     if (span.Underline)
                         canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, _paint);
                 }
@@ -1489,7 +1457,7 @@ public static partial class DocumentOutput
                             frame = picture.Model.Layout(limit, pictureHeight);
                         }
                     }
-                    line.Add(new GlyphPiece("", (float)frame.Width, null, SKColors.Transparent, false, picture with { Frame = frame },
+                    line.Add(new GlyphPiece("", (float)frame.Width, null, FixedPageColor.Transparent, false, picture with { Frame = frame },
                         SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart));
                     width += (float)frame.Width;
                     breakIndex = line.Count;
@@ -1598,20 +1566,15 @@ public static partial class DocumentOutput
             }
         }
 
-        private void SetPaint(SKColor color, SKPaintStyle style = SKPaintStyle.Fill, float width = 0)
-        {
-            _paint.Color = color;
-            _paint.Style = style;
-            _paint.StrokeWidth = width;
-        }
-        private void Fill(SKCanvas canvas, SKRect rect, SKColor color) { SetPaint(color); canvas.DrawRect(rect, _paint); }
-        private void Stroke(SKCanvas canvas, SKRect rect, SKColor color, float width) { SetPaint(color, SKPaintStyle.Stroke, width); canvas.DrawRect(rect, _paint); }
-        private static SKColor Color(string? value, SKColor fallback) => value is not null && SKColor.TryParse(value, out var color) ? color : fallback;
+        private void SetPaint(uint color, float? width = null) => _paint = new(color, width);
+        private static void Fill(FixedPageCanvas canvas, FixedPageRect rect, uint color) => canvas.DrawRect(rect, new(color));
+        private static void Stroke(FixedPageCanvas canvas, FixedPageRect rect, uint color, float width) => canvas.DrawRect(rect, new(color, width));
+        private static uint Color(string? value, uint fallback) => FixedPageColor.Parse(value, fallback);
 
-        private record TextPiece(string Text, string? Family, float Points, SKColor Color, bool Bold = false, bool Italic = false, bool Underline = false,
+        private record TextPiece(string Text, string? Family, float Points, uint Color, bool Bold = false, bool Italic = false, bool Underline = false,
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
             TextContentControl? ContentControl = null);
-        private record GlyphPiece(string Text, float Width, SKFont? Font, SKColor Color, bool Underline, InlinePicture? Picture = null,
+        private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null, InlineEquation? Equation = null)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
@@ -1623,12 +1586,15 @@ public static partial class DocumentOutput
             public float Expansion(ParagraphAlignment alignment, float free) =>
                 alignment == ParagraphAlignment.Justify && !EndsParagraph && JustificationSlots > 0 ? free / JustificationSlots : 0;
         }
-        private readonly record struct ParagraphLine(TextLine Body, ParagraphAlignment Alignment, float Indent, TextLine? Label, float MarkerX, Guid ParagraphId)
+        private readonly record struct ParagraphLine(TextLine Body, ParagraphAlignment Alignment, float Indent, TextLine? Label,
+            float MarkerX, Guid ParagraphId, bool SeparateMarker = false)
         {
             internal float Ascent => Math.Max(Body.Ascent, Label?.Ascent ?? 0);
             internal float Height => Label is { } label
                 ? Ascent + Math.Max(Body.Height - Body.Ascent, label.Height - label.Ascent)
                 : Body.Height;
+            internal (float Left, float Top, float Width) PlaceBody(float x, float y, float width, float ascent) =>
+                (x + Indent, y + ascent - Body.Ascent, Math.Max(1, width - Indent));
         }
     }
 }
