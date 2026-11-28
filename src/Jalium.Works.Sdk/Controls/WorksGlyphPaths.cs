@@ -85,6 +85,7 @@ internal static class WorksGlyphPaths
         ['\uE923'] = Outline("M6 9 H15 V18 H6 Z M9 9 V6 H18 V15 H15"), // Restore
         ['\uE9D5'] = Outline("M3 6 L4.5 7.5 L7 4.8 M3 12 L4.5 13.5 L7 10.8 M3 18 L4.5 19.5 L7 16.8 M10 6 H21 M10 12 H21 M10 18 H21"), // Checklist
         ['\uE9D9'] = Outline("M2.5 12 H7 L9.5 6 L13 18 L16 10 L18 12 H21.5"), // Diagnostics
+        ['\uE9FA'] = Outline("M3 20 H21 M6 16 V12 M12 16 V8 M18 16 V4"), // Column chart
         ['\uEA90'] = Outline("M6.5 3 H15 L20 8 V19 Q20 21 18 21 H6.5 Q4.5 21 4.5 19 V5 Q4.5 3 6.5 3 Z M14 3 V8.5 H20 M7.5 16.5 C10 15 12.5 11 11.3 9.8 C9.9 9 11.1 14 14.9 15.7 C18 17 17 14.6 14.5 14.8 C10.7 15 6.4 17.7 7.5 16.5 Z"), // PDF
         ['\uEB9F'] = Outline("M5 4 H19 Q21 4 21 6 V18 Q21 20 19 20 H5 Q3 20 3 18 V6 Q3 4 5 4 Z M3 16 L8 11 L12.5 15 L16 12 L21 17 M17.5 8.5 A1.5 1.5 0 1 1 14.5 8.5 A1.5 1.5 0 1 1 17.5 8.5"), // Picture
     };

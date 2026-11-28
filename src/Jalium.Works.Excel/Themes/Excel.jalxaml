@@ -146,7 +146,11 @@
       <Grid Height="31">
         <Border CornerRadius="6,6,0,0" Background="{DynamicResource Works.Selection}" Margin="-9,2,-9,1"
                 Visibility="{Binding GroupTintVisibility}" IsHitTestVisible="False" />
-        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,2,2" />
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,2,2">
+          <sdk:WorkGlyph Text="&#xE9FA;" FontSize="13" Margin="0,0,6,0"
+                         Visibility="{Binding ChartIconVisibility}" Foreground="{DynamicResource Works.Accent}" />
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" />
+        </StackPanel>
         <Border Height="2" CornerRadius="1" Background="{Binding Accent}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
       </Grid>
     </sdk:WorkButton>
@@ -159,6 +163,8 @@
       </Border>
       <Border DockPanel.Dock="Left" Width="4" Height="20" Background="{Binding Swatch}" Margin="2,0,9,0"
               CornerRadius="2" VerticalAlignment="Center" />
+      <sdk:WorkGlyph DockPanel.Dock="Left" Text="&#xE9FA;" FontSize="13" Margin="0,0,8,0"
+                     Visibility="{Binding ChartIconVisibility}" Foreground="{DynamicResource Works.Accent}" />
       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
     </DockPanel>
   </DataTemplate>
@@ -425,9 +431,9 @@
       <ControlTemplate TargetType="{x:Type works:ExcelEditor}">
         <Grid x:Name="PART_EditorSurface" Background="{DynamicResource Works.Surface}">
           <Grid.RowDefinitions>
-            <RowDefinition Height="Auto" /><RowDefinition Height="43" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="38" />
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="38" />
           </Grid.RowDefinitions>
-          <StackPanel>
+          <StackPanel Visibility="{Binding GridVisibility}">
             <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="0,0,0,1" Padding="14,5">
               <DockPanel LastChildFill="True">
@@ -484,7 +490,7 @@
                                     AccessibleName="数据透视表" />
                   </StackPanel>
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Height="30" Padding="8,0" Content="图表" Icon="&#xE9D9;" IsCurrent="{Binding Charts.IsOpen}"
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="图表" Icon="&#xE9FA;" IsCurrent="{Binding Charts.IsOpen}"
                                     Command="{Binding Charts.Toggle}" AccessibleName="工作表图表" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="绘图" IsCurrent="{Binding Drawings.IsOpen}"
                                     Command="{Binding Drawings.Toggle}" AccessibleName="工作表绘图" />
@@ -547,7 +553,25 @@
               </Grid>
             </Border>
           </StackPanel>
-          <Border Grid.Row="1" Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+          <Border Visibility="{Binding ChartSheetVisibility}" Background="{DynamicResource Works.Paper}"
+                  BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,7">
+            <WrapPanel ItemHeight="34">
+              <Border Background="{DynamicResource Works.Selection}" CornerRadius="6" Padding="10,0" Margin="0,0,11,0" Height="32">
+                <StackPanel Orientation="Horizontal">
+                  <sdk:WorkGlyph Text="&#xE9FA;" FontSize="14" Foreground="{DynamicResource Works.Accent}" Margin="0,0,7,0" />
+                  <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="图表工作表" VerticalAlignment="Center" />
+                </StackPanel>
+              </Border>
+              <sdk:WorkButton Height="32" Padding="10,0" Icon="&#xE70F;" Content="编辑图表" IsCurrent="{Binding Charts.IsOpen}"
+                              Command="{Binding Charts.Toggle}" />
+              <sdk:WorkButton Height="32" Padding="10,0" Content="复制图表" Command="{Binding Charts.Copy}" />
+              <sdk:WorkButton Height="32" Padding="10,0" Icon="&#xE8A5;" Content="页面设置" IsCurrent="{Binding Print.IsOpen}"
+                              Command="{Binding Print.Toggle}" />
+              <sdk:WorkButton Height="32" Padding="10,0" Content="管理工作表" IsCurrent="{Binding Management.IsOpen}"
+                              Command="{Binding Management.Toggle}" />
+            </WrapPanel>
+          </Border>
+          <Border Grid.Row="1" Height="43" Visibility="{Binding GridVisibility}" Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="True">
               <TextBox x:Name="PART_Address" DockPanel.Dock="Left" Style="{StaticResource Works.Field}" Width="92"
                        Text="{Binding Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="单元格地址" />
@@ -1917,7 +1941,7 @@
                       </StackPanel>
                     </Border>
                     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                            CornerRadius="7" Padding="10" Margin="0,0,0,8">
+                            CornerRadius="7" Padding="10" Margin="0,0,0,8" Visibility="{Binding Print.GridOptionsVisibility}">
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.SectionTitle}" Text="内容与标题" Margin="0,0,0,8" />
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="打印区域" Margin="0,0,0,3" />
@@ -1943,7 +1967,7 @@
                       </StackPanel>
                     </Border>
                     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                            CornerRadius="7" Padding="10" Margin="0,0,0,8">
+                            CornerRadius="7" Padding="10" Margin="0,0,0,8" Visibility="{Binding Print.GridOptionsVisibility}">
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.SectionTitle}" Text="缩放与分页" Margin="0,0,0,8" />
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,0,0,7" SelectedIndex="{Binding Print.ScaleMode, Mode=TwoWay}"
@@ -1984,7 +2008,8 @@
                             CornerRadius="7" Padding="10">
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印选项" Margin="0,0,0,6" />
-                        <Grid>
+                        <CheckBox Content="黑白打印" IsChecked="{Binding Print.Monochrome, Mode=TwoWay}" Visibility="{Binding Print.ChartOptionsVisibility}" />
+                        <Grid Visibility="{Binding Print.GridOptionsVisibility}">
                           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                           <StackPanel>
                             <CheckBox Content="网格线" IsChecked="{Binding Print.GridLines, Mode=TwoWay}" Margin="0,0,0,5" />
@@ -2780,9 +2805,19 @@
                 </DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="33" Margin="0,0,0,7" Icon="&#xE9FA;"
+                                  Content="{Binding Charts.NewSheetLabel}" Command="{Binding Charts.NewChartSheet}"
+                                  Visibility="{Binding Charts.NewSheetVisibility}" HorizontalContentAlignment="Center" />
+                  <DockPanel LastChildFill="True" Margin="0,0,0,8" Visibility="{Binding Charts.EmbedVisibility}">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="33" Margin="7,0,0,0"
+                                    Content="移至数据表" Command="{Binding Charts.EmbedChart}" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                              ItemsSource="{Binding Charts.EmbedNames}" SelectedIndex="{Binding Charts.EmbedIndex, Mode=TwoWay}"
+                              Height="33" automation:AutomationProperties.Name="嵌入图表的目标工作表" />
+                  </DockPanel>
                   <DockPanel>
                     <sdk:WorkButton DockPanel.Dock="Left" Content="删除图表" Command="{Binding Charts.Delete}" Height="36"
-                                    Margin="0,0,7,0" Visibility="{Binding Charts.EditVisibility}" />
+                                    Margin="0,0,7,0" Visibility="{Binding Charts.PlacementVisibility}" />
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="{Binding Charts.Action}"
                                     Command="{Binding Charts.Apply}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </DockPanel>
@@ -2791,12 +2826,12 @@
                   <StackPanel>
                     <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
                               ItemsSource="{Binding Charts.Items}" SelectedIndex="{Binding Charts.ChartIndex, Mode=TwoWay}"
-                              Height="35" Margin="0,0,0,10" automation:AutomationProperties.Name="选择图表" />
+                              Height="35" Margin="0,0,0,10" Visibility="{Binding Charts.ChartPickerVisibility}" automation:AutomationProperties.Name="选择图表" />
                     <Border Visibility="{Binding Charts.EditVisibility}" Background="{DynamicResource Works.Paper}"
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9,6" Margin="0,0,0,10">
                       <DockPanel>
                         <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Margin="6,0,0,0" Command="{Binding Charts.GoTo}"
-                                        AccessibleName="定位图表" />
+                                        Visibility="{Binding Charts.PlacementVisibility}" AccessibleName="定位图表" />
                         <sdk:WorkButton DockPanel.Dock="Right" Content="复制" Height="28" Margin="6,0,0,0" Command="{Binding Charts.Copy}"
                                         AccessibleName="复制可编辑图表" ToolTip="复制可编辑图表" />
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Charts.Summary}"
@@ -2829,30 +2864,32 @@
                         <CheckBox Content="首列作为类别或横坐标" IsChecked="{Binding Charts.Categories, Mode=TwoWay}" />
                       </StackPanel>
                       <StackPanel Visibility="{Binding Charts.EditVisibility}">
-                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表锚定方式" Margin="0,0,0,4" />
-                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                  SelectedIndex="{Binding Charts.AnchorKind, Mode=TwoWay}" Height="34" Margin="0,0,0,7"
-                                  automation:AutomationProperties.Name="图表锚定方式">
-                          <ComboBoxItem Content="绝对位置" /><ComboBoxItem Content="单单元格" /><ComboBoxItem Content="双单元格" />
-                        </ComboBox>
-                        <StackPanel Visibility="{Binding Charts.RelativeVisibility}" Margin="0,0,0,8">
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="13" PlaceholderText="起始单元格"
-                                   Text="{Binding Charts.Anchor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                   automation:AutomationProperties.Name="图表锚点" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="13" Margin="0,6,0,0"
-                                   PlaceholderText="结束单元格" Visibility="{Binding Charts.TwoCellVisibility}"
-                                   Text="{Binding Charts.EndAnchor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                   automation:AutomationProperties.Name="图表结束单元格" />
+                        <StackPanel Visibility="{Binding Charts.PlacementVisibility}">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="图表锚定方式" Margin="0,0,0,4" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    SelectedIndex="{Binding Charts.AnchorKind, Mode=TwoWay}" Height="34" Margin="0,0,0,7"
+                                    automation:AutomationProperties.Name="图表锚定方式">
+                            <ComboBoxItem Content="绝对位置" /><ComboBoxItem Content="单单元格" /><ComboBoxItem Content="双单元格" />
+                          </ComboBox>
+                          <StackPanel Visibility="{Binding Charts.RelativeVisibility}" Margin="0,0,0,8">
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="13" PlaceholderText="起始单元格"
+                                     Text="{Binding Charts.Anchor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表锚点" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="13" Margin="0,6,0,0"
+                                     PlaceholderText="结束单元格" Visibility="{Binding Charts.TwoCellVisibility}"
+                                     Text="{Binding Charts.EndAnchor, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表结束单元格" />
+                          </StackPanel>
+                          <Grid Visibility="{Binding Charts.AbsoluteVisibility}" Margin="0,0,0,8">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="15" Margin="0,0,4,0" PlaceholderText="横向（磅）"
+                                     Text="{Binding Charts.PositionX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表横向位置" />
+                            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="33" MaxLength="15" Margin="4,0,0,0" PlaceholderText="纵向（磅）"
+                                     Text="{Binding Charts.PositionY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图表纵向位置" />
+                          </Grid>
                         </StackPanel>
-                        <Grid Visibility="{Binding Charts.AbsoluteVisibility}" Margin="0,0,0,8">
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                          <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="15" Margin="0,0,4,0" PlaceholderText="横向（磅）"
-                                   Text="{Binding Charts.PositionX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                   automation:AutomationProperties.Name="图表横向位置" />
-                          <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="33" MaxLength="15" Margin="4,0,0,0" PlaceholderText="纵向（磅）"
-                                   Text="{Binding Charts.PositionY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                   automation:AutomationProperties.Name="图表纵向位置" />
-                        </Grid>
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数据系列" Margin="0,0,0,4" />
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
                                   ItemsSource="{Binding Charts.SeriesNames}" SelectedIndex="{Binding Charts.SeriesIndex, Mode=TwoWay}"
@@ -2870,7 +2907,7 @@
                         <CheckBox Content="包括隐藏行" IsChecked="{Binding Charts.Hidden, Mode=TwoWay}" Margin="0,0,0,5" />
                         <CheckBox Content="按日期间距排列类别" IsChecked="{Binding Charts.Dates, Mode=TwoWay}" Margin="0,0,0,5" />
                         <CheckBox Content="空单元格绘为零" IsChecked="{Binding Charts.Zeros, Mode=TwoWay}" Margin="0,0,0,5" />
-                        <CheckBox Content="随工作表打印" IsChecked="{Binding Charts.Print, Mode=TwoWay}" />
+                        <CheckBox Content="随工作表打印" IsChecked="{Binding Charts.Print, Mode=TwoWay}" Visibility="{Binding Charts.PlacementVisibility}" />
                       </StackPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding Charts.FormattingVisibility}" IsEnabled="{Binding Charts.CanWrite}">
@@ -3403,10 +3440,29 @@
               </Grid>
             </Border>
             <Grid ClipToBounds="True">
-              <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True" />
-              <Canvas x:Name="PART_ChartOverlay" IsHitTestVisible="False" />
+              <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True"
+                            Visibility="{Binding GridVisibility}" />
+              <Canvas x:Name="PART_ChartOverlay" IsHitTestVisible="False" Visibility="{Binding GridVisibility}" />
               <works:WorksheetNoteMarkers x:Name="PART_NoteMarkers" Fill="{DynamicResource Works.NoteAccent}"
-                                          ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" />
+                                          ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" Visibility="{Binding GridVisibility}" />
+              <Border Background="{DynamicResource Works.Paper}" Visibility="{Binding ChartSheetVisibility}">
+                <Grid>
+                  <ScrollViewer x:Name="PART_ChartSheetViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Focusable="True"
+                                automation:AutomationProperties.Name="图表工作表画布">
+                    <works:WorksheetChartView x:Name="PART_ChartSheetView" Margin="24,18" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                              Visibility="{Binding ChartContentVisibility}" />
+                  </ScrollViewer>
+                  <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="430" Margin="22"
+                              Visibility="{Binding ChartEmptyVisibility}">
+                    <Border Background="{DynamicResource Works.Selection}" Width="44" Height="44" CornerRadius="10" HorizontalAlignment="Center">
+                      <sdk:WorkGlyph Text="&#xE9FA;" FontSize="21" Foreground="{DynamicResource Works.Accent}" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding ChartEmptyTitle}" TextAlignment="Center" Margin="0,12,0,4" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ChartEmptyHelp}" TextWrapping="Wrap" TextAlignment="Center" />
+                  </StackPanel>
+                </Grid>
+              </Border>
             </Grid>
           </DockPanel>
           <Border Grid.Row="4" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">

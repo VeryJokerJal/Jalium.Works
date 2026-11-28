@@ -22,8 +22,9 @@ public partial class ExcelEditor
         {
             _owner = owner;
             Bands = new PageBandTools(owner);
-            Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
-            UseSelection = new(() => { if (owner._grid is { } grid) Area = grid.Selection.ToString(); }, () => CanWrite && owner._grid is not null);
+            Toggle = new(TogglePanel, () => owner.ActiveTab is not null);
+            UseSelection = new(() => { if (owner._grid is { } grid) Area = grid.Selection.ToString(); },
+                () => CanWrite && owner.ActiveSheet is not null && owner._grid is not null);
             Apply = new(ApplySettings, () => CanWrite);
             Reset = new(ResetSettings, () => CanWrite && _applied is not null);
         }
@@ -33,7 +34,10 @@ public partial class ExcelEditor
         public WorksCommand Apply { get; }
         public WorksCommand Reset { get; }
         public PageBandTools Bands { get; }
-        public bool CanWrite => _owner.CanEdit && _owner.ActiveSheet is not null;
+        public bool CanWrite => _owner.CanEdit && !_owner.HasSheetGroup && _owner.ActiveTab is not null;
+        public Visibility GridOptionsVisibility => UiState.Visible(_owner.ActiveSheet is not null);
+        public Visibility ChartOptionsVisibility => UiState.Visible(_owner.ActiveTab?.IsChartSheet == true);
+        private WorksheetPrintSettings CurrentDefaults => _owner.ActiveTab?.IsChartSheet == true ? WorksheetChartSheets.DefaultPrinting : Defaults;
         public bool IsOpen { get => _open; private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); } }
         public Visibility Visibility => UiState.Visible(IsOpen);
         public string Status { get => _status; private set => Set(ref _status, value); }
@@ -82,11 +86,13 @@ public partial class ExcelEditor
             Reset.Requery();
             UseSelection.Requery();
             Notify(nameof(CanWrite));
+            Notify(nameof(GridOptionsVisibility));
+            Notify(nameof(ChartOptionsVisibility));
         }
 
         internal void Refresh()
         {
-            if (_owner.ActiveSheet is not { } sheet)
+            if (_owner.ActiveTab is not { } sheet)
             {
                 Close();
                 UpdateCommands();
@@ -95,8 +101,9 @@ public partial class ExcelEditor
             bool changed = _sheetId != sheet.Id || _applied != sheet.PrintSettings;
             _sheetId = sheet.Id;
             _applied = sheet.PrintSettings;
-            string summary = _applied is not { } current ? "默认工作表版式" :
-                $"{current.Paper} · {(current.Orientation == WorksheetPageOrientation.Portrait ? "纵向" : "横向")} · {current.PrintArea?.ToString() ?? "使用区"}";
+            var current = _applied ?? CurrentDefaults;
+            string coverage = sheet.IsChartSheet ? "整页图表" : current.PrintArea?.ToString() ?? "使用区";
+            string summary = $"{current.Paper} · {(current.Orientation == WorksheetPageOrientation.Portrait ? "纵向" : "横向")} · {coverage}";
             Summary = sheet.Name + "  /  " + summary;
             if (IsOpen && changed) Load();
             UpdateCommands();
@@ -124,7 +131,7 @@ public partial class ExcelEditor
 
         private void Load()
         {
-            var current = _applied ?? Defaults;
+            var current = _applied ?? CurrentDefaults;
             Paper = (int)current.Paper;
             Orientation = (int)current.Orientation;
             Order = (int)current.PageOrder;
@@ -155,8 +162,8 @@ public partial class ExcelEditor
         private void ApplySettings()
         {
             _owner.CommitPendingInput();
-            if (_owner.ActiveSheet is not { } sheet) return;
-            var current = _applied ?? Defaults;
+            if (_owner.ActiveTab is not { } sheet) return;
+            var current = _applied ?? CurrentDefaults;
             bool fit = ScaleMode == 1;
             int scale = current.ScalePercent, fitWidth = current.FitWidth, fitHeight = current.FitHeight;
             if (!fit && !TryCount(Scale, 10, 400, out scale))
@@ -226,7 +233,7 @@ public partial class ExcelEditor
 
         private void ResetSettings()
         {
-            if (_owner.ActiveSheet is not { } sheet || !_owner.Execute(new SetWorksheetPrintSettings(sheet.Id, null))) return;
+            if (_owner.ActiveTab is not { } sheet || !_owner.Execute(new SetWorksheetPrintSettings(sheet.Id, null))) return;
             Refresh();
             Status = "已恢复默认工作表版式。";
         }

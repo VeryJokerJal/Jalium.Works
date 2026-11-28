@@ -119,6 +119,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(InsertWorksheetSubtotals), "insertWorksheetSubtotals")]
 [JsonDerivedType(typeof(SetWorksheetPrintSettings), "setWorksheetPrintSettings")]
 [JsonDerivedType(typeof(SetWorksheetChart), "setWorksheetChart")]
+[JsonDerivedType(typeof(MoveWorksheetChart), "moveWorksheetChart")]
 [JsonDerivedType(typeof(SetWorksheetDrawing), "setWorksheetDrawing")]
 [JsonDerivedType(typeof(SetWorksheetSparklineGroup), "setWorksheetSparklineGroup")]
 [JsonDerivedType(typeof(DeleteWorksheetSparklines), "deleteWorksheetSparklines")]
@@ -810,6 +811,7 @@ internal static class DocumentValidation
                 throw new InvalidDataException("工作表可见状态或标签颜色无效。");
             if (sheet.Cells is null || sheet.Cells.Count > MaximumCells)
                 throw new InvalidDataException("工作表超出单元格预算。");
+            WorksheetChartSheets.Validate(sheet);
             if (!sheet.FrozenPane.IsValid)
                 throw new InvalidDataException("工作表冻结位置超出范围。");
             WorksheetValidationRules.Validate(sheet.Validations);

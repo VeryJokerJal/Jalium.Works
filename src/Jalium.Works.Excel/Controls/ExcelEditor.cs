@@ -17,6 +17,8 @@ namespace Jalium.Works.Excel;
 [TemplatePart(Name = "PART_ExcelSearchResults", Type = typeof(ListBox))]
 [TemplatePart(Name = "PART_CommentDraft", Type = typeof(TextBox))]
 [TemplatePart(Name = "PART_CommentMessages", Type = typeof(ListBox))]
+[TemplatePart(Name = "PART_ChartSheetView", Type = typeof(WorksheetChartView))]
+[TemplatePart(Name = "PART_ChartSheetViewport", Type = typeof(ScrollViewer))]
 public partial class ExcelEditor : DocumentPane
 {
     private readonly SheetTools _tools;
@@ -129,6 +131,7 @@ public partial class ExcelEditor : DocumentPane
         base.OnApplyTemplate();
         _grid = GetTemplateChild("PART_SheetGrid") as CellGrid;
         _chartOverlay = GetTemplateChild("PART_ChartOverlay") as Canvas;
+        BindChartSheetParts();
         _noteMarkers = GetTemplateChild("PART_NoteMarkers") as WorksheetNoteMarkers;
         _commentDraft = GetTemplateChild("PART_CommentDraft") as TextBox;
         _commentMessages = GetTemplateChild("PART_CommentMessages") as ListBox;
@@ -184,7 +187,7 @@ public partial class ExcelEditor : DocumentPane
         bool reset = _selectedSheet != _tabSelection.ActiveSheetId;
         if (reset)
         {
-            if (_selectedSheet != Guid.Empty && previous?.Id == book.Id && _grid is { } grid)
+            if (previous?.Id == book.Id && previous.Sheets.Any(sheet => sheet.Id == _selectedSheet && !sheet.IsChartSheet) && _grid is { } grid)
                 _views[_selectedSheet] = grid.Capture();
             _selectedSheet = _tabSelection.ActiveSheetId;
             _groupAnchor = _selectedSheet;
@@ -242,12 +245,13 @@ public partial class ExcelEditor : DocumentPane
     {
         if (_grid is not null)
             _grid.Zoom = Zoom;
+        SizeChartSheet();
     }
 
     public override void Activate()
     {
         if (_tools.Search.IsOpen) _searchBox?.Focus();
-        else _grid?.Focus();
+        else FocusCurrentSheet();
     }
     public override void Find() => OpenSearch(replace: false);
 
@@ -265,13 +269,15 @@ public partial class ExcelEditor : DocumentPane
         return _tools.Validation.AcceptReviewVisibility != Visibility.Visible;
     }
 
-    private Worksheet? ActiveSheet => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet && sheet.IsVisible);
+    private Worksheet? ActiveTab => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet && sheet.IsVisible);
+    private Worksheet? ActiveSheet => ActiveTab is { IsChartSheet: false } grid ? grid : null;
     private bool CanEdit => Session is { IsReadOnly: false };
     private bool CanEditStructure => CanEdit && !HasSheetGroup && _workbook?.Protection?.LockStructure != true;
 
     private void BindGrid(bool resetView)
     {
         _localizedFormulas.Clear();
+        RefreshChartSheet();
         if (_grid is null)
             return;
         _grid.Zoom = Zoom;
@@ -296,7 +302,7 @@ public partial class ExcelEditor : DocumentPane
     private void ActivateWorksheet(Guid sheet, bool fromSearch)
     {
         if (_workbook is not { } workbook) return;
-        if (_grid is not null)
+        if (_grid is not null && ActiveSheet is not null)
         {
             var previous = _grid.Capture();
             _views[_selectedSheet] = previous;
@@ -321,7 +327,7 @@ public partial class ExcelEditor : DocumentPane
         if (!fromSearch)
         {
             _tools.Search.OnSheetChange();
-            _grid?.Focus();
+            FocusCurrentSheet();
         }
     }
 
@@ -837,6 +843,7 @@ public partial class ExcelEditor : DocumentPane
         if (_noteMarkers is not null) _noteMarkers.Grid = null;
         _chartOverlay?.Children.Clear();
         _chartViews.Clear();
+        UnbindChartSheetParts();
         ClearDrawingViews();
         base.Dispose();
     }
@@ -859,7 +866,7 @@ public partial class ExcelEditor : DocumentPane
             GroupAllCommand = new(owner.GroupAllWorksheets, () => Sheets.Count > 1 && GroupCount < Sheets.Count);
             UngroupCommand = new(owner.UngroupWorksheets, () => owner.HasSheetGroup);
             FillAcrossCommand = new(() => owner.ApplyAcrossWorksheets((WorksheetCellPasteMode)AcrossModeIndex),
-                () => owner.CanEdit && owner.HasSheetGroup && owner._grid is not null);
+                () => owner.CanEdit && owner.HasGridGroup && owner.ActiveSheet is not null && owner._grid is not null);
             FindCommand = new(owner.Find, () => owner.ActiveSheet is not null);
             ToolbarCommand = new(value =>
             {
@@ -1107,6 +1114,7 @@ public partial class ExcelEditor : DocumentPane
     {
         private bool _current;
         private bool _grouped;
+        private bool _chartSheet;
         private string _name = name;
         private string? _tabColor;
         private Brush? _accent;
@@ -1115,18 +1123,22 @@ public partial class ExcelEditor : DocumentPane
         public WorksCommand SelectCommand { get; } = new(select);
         public bool IsCurrent { get => _current; set => Set(ref _current, value); }
         public Visibility GroupTintVisibility => UiState.Visible(_grouped && !_current);
-        public string AccessibleLabel => _grouped ? $"{Name}，组内工作表" : Name;
+        public Visibility ChartIconVisibility => UiState.Visible(_chartSheet);
+        public string AccessibleLabel => Name + (_chartSheet ? "，图表工作表" : "") + (_grouped ? "，组内工作表" : "");
         public Brush? Accent => _accent;
 
         internal void Refresh(Worksheet sheet, Guid selected, bool grouped)
         {
             bool nameChanged = Name != sheet.Name;
+            bool kindChanged = _chartSheet != sheet.IsChartSheet;
             bool changed = _grouped != grouped || _current != (Id == selected);
             Name = sheet.Name;
             IsCurrent = Id == selected;
             _grouped = grouped;
+            _chartSheet = sheet.IsChartSheet;
             if (changed) Notify(nameof(GroupTintVisibility));
-            if (changed || nameChanged) Notify(nameof(AccessibleLabel));
+            if (kindChanged) Notify(nameof(ChartIconVisibility));
+            if (changed || nameChanged || kindChanged) Notify(nameof(AccessibleLabel));
             if (_tabColor == sheet.TabColor) return;
             _tabColor = sheet.TabColor;
             _accent = _tabColor is { } color ? UiState.Brush(color) : null;

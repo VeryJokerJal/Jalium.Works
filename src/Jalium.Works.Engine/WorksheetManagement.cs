@@ -34,6 +34,12 @@ internal static class WorksheetTabs
             throw new ArgumentException("工作表选择包含重复、隐藏或不存在的工作表。", nameof(ids));
         return selected;
     }
+
+    internal static ImmutableArray<Worksheet> SelectedGrids(WorkbookDocument book, ImmutableArray<Guid> ids)
+    {
+        var grids = SelectedSheets(book, ids).Where(sheet => !sheet.IsChartSheet).ToImmutableArray();
+        return grids.IsEmpty ? throw new ArgumentException("请选择至少一张含有单元格的工作表。", nameof(ids)) : grids;
+    }
 }
 
 /// <summary>Moves an existing worksheet before another worksheet, or to the end when no target is given.</summary>

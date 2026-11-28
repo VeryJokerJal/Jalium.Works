@@ -153,12 +153,13 @@ internal static partial class OpenXmlFormat
             WriteWorksheetOutlineProperties(sheet.Outline),
             sheet.PrintSettings is { FitToPages: true } ? new XElement(S + "pageSetUpPr", new XAttribute("fitToPage", 1)) : null);
 
-    private static IEnumerable<XElement> WriteWorksheetPrinting(WorksheetPrintSettings? settings)
+    private static IEnumerable<XElement> WriteWorksheetPrinting(WorksheetPrintSettings? settings, bool chartSheet = false)
     {
         if (settings is null) yield break;
-        yield return new XElement(S + "printOptions", new XAttribute("gridLines", settings.PrintGridLines),
-            new XAttribute("gridLinesSet", true), new XAttribute("headings", settings.PrintHeadings),
-            new XAttribute("horizontalCentered", settings.CenterHorizontally), new XAttribute("verticalCentered", settings.CenterVertically));
+        if (!chartSheet)
+            yield return new XElement(S + "printOptions", new XAttribute("gridLines", settings.PrintGridLines),
+                new XAttribute("gridLinesSet", true), new XAttribute("headings", settings.PrintHeadings),
+                new XAttribute("horizontalCentered", settings.CenterHorizontally), new XAttribute("verticalCentered", settings.CenterVertically));
         var margins = settings.Margins;
         yield return new XElement(S + "pageMargins", new XAttribute("left", margins.Left), new XAttribute("right", margins.Right),
             new XAttribute("top", margins.Top), new XAttribute("bottom", margins.Bottom),
@@ -167,9 +168,11 @@ internal static partial class OpenXmlFormat
             WorksheetPaperSize.A5 => 11, _ => 9 };
         yield return new XElement(S + "pageSetup", new XAttribute("paperSize", paper),
             new XAttribute("orientation", settings.Orientation == WorksheetPageOrientation.Landscape ? "landscape" : "portrait"),
-            new XAttribute("scale", settings.ScalePercent), new XAttribute("fitToWidth", settings.FitWidth), new XAttribute("fitToHeight", settings.FitHeight),
-            new XAttribute("pageOrder", settings.PageOrder == WorksheetPageOrder.OverThenDown ? "overThenDown" : "downThenOver"),
-            new XAttribute("blackAndWhite", settings.Monochrome), new XAttribute("draft", settings.Draft),
+            chartSheet ? null : new object[] { new XAttribute("scale", settings.ScalePercent),
+                new XAttribute("fitToWidth", settings.FitWidth), new XAttribute("fitToHeight", settings.FitHeight),
+                new XAttribute("pageOrder", settings.PageOrder == WorksheetPageOrder.OverThenDown ? "overThenDown" : "downThenOver"),
+                new XAttribute("draft", settings.Draft) },
+            new XAttribute("blackAndWhite", settings.Monochrome),
             settings.FirstPageNumber is { } first ? new object[] { new XAttribute("useFirstPageNumber", true), new XAttribute("firstPageNumber", first) } : null);
     }
 

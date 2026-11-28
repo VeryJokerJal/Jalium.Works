@@ -33,9 +33,9 @@ internal static partial class OpenXmlFormat
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
         var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
-        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person"))
+        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "chartsheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person"))
             || dynamicMetadata.HasUnsupportedMetadata)
-            notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型、图表工作表等部件需要在源文件中保留。"));
+            notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型或其他扩展部件需要在源文件中保留。"));
 
         var sheets = ImmutableArray.CreateBuilder<Worksheet>();
         var sheetParts = new List<string>();
@@ -56,7 +56,8 @@ internal static partial class OpenXmlFormat
         {
             package.CheckCancellation();
             var id = RelationshipId(item);
-            var sheetPart = id is null ? null : package.Related(part, "worksheet", id);
+            var chartSheetPart = id is null ? null : package.Related(part, "chartsheet", id);
+            var sheetPart = chartSheetPart ?? (id is null ? null : package.Related(part, "worksheet", id));
             if (sheetPart is null)
             {
                 notices.Add(Loss("XLS-SHEET-KIND", part, "存在当前编辑器无法显示的工作表类型。"));
@@ -64,6 +65,19 @@ internal static partial class OpenXmlFormat
                 continue;
             }
             var sheet = package.Xml(sheetPart);
+            if (chartSheetPart is not null)
+            {
+                var chartSheet = ReadChartSheet(package, item, sheet, chartSheetPart, sheets.Count, drawingBudget, palette, notices, out bool selected);
+                sheets.Add(chartSheet);
+                if (selected && chartSheet.IsVisible) selectedTabs.Add(chartSheet.Id);
+                if (printNames[scopes.Count].Any())
+                    notices.Add(Loss("XLS-CHARTSHEET-PRINT-NAME", chartSheetPart, "独立图表的打印区域或重复标题需要在源文件中保留。"));
+                scopes.Add(chartSheet.Id);
+                sheetParts.Add(chartSheetPart);
+                advancedFilterMarks.Add((chartSheetPart, false));
+                sparklineExtensions.Add(null);
+                continue;
+            }
             var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
             if (sheet.Elements().Any(el => el.Name.LocalName is not
                 ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
@@ -424,7 +438,7 @@ internal static partial class OpenXmlFormat
         var tabs = WorksheetTabs.Normalize(document, document.TabSelection);
         int activeTab = DocumentValidation.IndexOf(document.Sheets, sheet => sheet.Id == tabs.ActiveSheetId);
         bool writeView = document.TabSelection is not null || activeTab > 0 ||
-            document.Sheets.Any(sheet => sheet.FrozenPane.IsActive || sheet.RightToLeft);
+            document.Sheets.Any(sheet => sheet.IsChartSheet || sheet.FrozenPane.IsActive || sheet.RightToLeft);
         var selectedTabs = tabs.SelectedSheetIds.ToHashSet();
         var styles = new List<CellStyle> { new() };
         var indices = new Dictionary<CellStyle, int> { [styles[0]] = 0 };
@@ -450,8 +464,9 @@ internal static partial class OpenXmlFormat
         {
             var sheet = document.Sheets[i];
             package.Identity($"sheet:{i}", sheet.Id);
-            string relationshipId = $"rId{i + 1}", filename = $"worksheets/sheet{i + 1}.xml";
-            relationship.Add((relationshipId, "worksheet", filename));
+            string kind = sheet.IsChartSheet ? "chartsheet" : "worksheet";
+            string relationshipId = $"rId{i + 1}", filename = $"{kind}s/sheet{i + 1}.xml";
+            relationship.Add((relationshipId, kind, filename));
             sheetList.Add(new XElement(S + "sheet", new XAttribute("name", sheet.Name), new XAttribute("sheetId", i + 1),
                 sheet.Visibility switch
                 {
@@ -459,6 +474,11 @@ internal static partial class OpenXmlFormat
                     WorksheetVisibility.VeryHidden => new XAttribute("state", "veryHidden"),
                     _ => null
                 }, new XAttribute(R + "id", relationshipId)));
+            if (sheet.IsChartSheet)
+            {
+                WriteChartSheet(package, "xl/" + filename, sheet, i, calculation, selectedTabs.Contains(sheet.Id), ref chartId);
+                continue;
+            }
             var visibility = calculation.GetRowVisibility(sheet.Id);
             var columns = calculation.GetColumnVisibility(sheet.Id);
             var rowOutline = new OutlineAxisExport(sheet.Outline, WorksheetAxis.Row);

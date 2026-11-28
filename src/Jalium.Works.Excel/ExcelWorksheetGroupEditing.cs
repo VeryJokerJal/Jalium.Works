@@ -47,7 +47,7 @@ public static partial class ExcelSdk
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
         var workbook = WorksheetManagement.Workbook(snapshot.Document);
-        var targets = WorksheetTabs.SelectedSheets(workbook, sheetIds);
+        var targets = WorksheetTabs.SelectedGrids(workbook, sheetIds);
         return new(snapshot, [.. targets.Select(sheet => sheet.Id)], PlanGroupInput(workbook, targets, values, culture ?? CultureInfo.InvariantCulture));
     }
 
@@ -64,7 +64,7 @@ public static partial class ExcelSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
-        var targets = WorksheetTabs.SelectedSheets(WorksheetManagement.Workbook(snapshot.Document), sheetIds);
+        var targets = WorksheetTabs.SelectedGrids(WorksheetManagement.Workbook(snapshot.Document), sheetIds);
         return new(snapshot, [.. targets.Select(sheet => sheet.Id)], PlanGroupPaste(snapshot, targets, destination, source, options).Edit);
     }
 
@@ -74,7 +74,7 @@ public static partial class ExcelSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
-        var group = WorksheetTabs.SelectedSheets(WorksheetManagement.Workbook(snapshot.Document), sheetIds);
+        var group = WorksheetTabs.SelectedGrids(WorksheetManagement.Workbook(snapshot.Document), sheetIds);
         var plan = PlanFillAcross(snapshot, group, sourceSheetId, range, mode);
         return new(snapshot, [.. group.Where(sheet => sheet.Id != sourceSheetId).Select(sheet => sheet.Id)], plan);
     }
@@ -98,7 +98,7 @@ public static partial class ExcelSdk
         ArgumentNullException.ThrowIfNull(session);
         var snapshot = session.GetSnapshot(revision);
         var workbook = WorksheetManagement.Workbook(snapshot.Document);
-        var targets = WorksheetTabs.SelectedSheets(workbook, sheetIds);
+        var targets = WorksheetTabs.SelectedGrids(workbook, sheetIds);
         CheckGroupCellBudget(cells, targets.Length);
         return new(snapshot, [.. targets.Select(sheet => sheet.Id)], new SetWorkbookCells([.. targets.Select(sheet => prepare(workbook, sheet))]));
     }

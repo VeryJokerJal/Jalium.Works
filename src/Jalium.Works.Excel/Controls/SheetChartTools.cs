@@ -77,13 +77,17 @@ public partial class ExcelEditor
         internal ChartTools(ExcelEditor owner)
         {
             _owner = owner;
-            Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
-            UseSelection = new(LoadRange, () => owner._grid is not null);
+            Toggle = new(TogglePanel, () => owner.ActiveSheet is not null || owner.ActiveTab is { Charts.IsEmpty: false });
+            UseSelection = new(LoadRange, () => owner.ActiveSheet is not null && owner._grid is not null);
             Apply = new(ApplyChart, () => CanWrite);
-            Delete = new(DeleteChart, () => CanWrite && _loaded is not null);
-            GoTo = new(GoToChart, () => _loaded is not null && owner._grid is not null);
+            Delete = new(DeleteChart, () => CanWrite && _loaded is not null && owner.ActiveSheet is not null);
+            GoTo = new(GoToChart, () => _loaded is not null && owner.ActiveSheet is not null && owner._grid is not null);
             Copy = new(CopyChart, () => _loaded is not null);
             ToggleFormatting = new(() => FormattingOpen = !FormattingOpen);
+            NewChartSheet = new(PromoteChart, () => CanWrite && owner.CanEditStructure && owner.ActiveSheet is not null &&
+                owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
+            EmbedChart = new(EmbedSelectedChart, () => CanWrite && owner.CanEditStructure && _loaded is not null &&
+                owner.ActiveTab is { IsChartSheet: true } && _embedIndex < _embedTargets.Length && _embedTargets[_embedIndex].Protection is null);
         }
 
         public WorksCommand Toggle { get; }
@@ -106,7 +110,8 @@ public partial class ExcelEditor
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility NewVisibility => UiState.Visible(_loaded is null);
         public Visibility EditVisibility => UiState.Visible(_loaded is not null);
-        public bool CanWrite => _owner.CanEdit && _owner.ActiveSheet is { Protection: null };
+        public bool CanWrite => _owner.CanEdit && !_owner.HasSheetGroup && _owner.ActiveTab is { Protection: null } sheet &&
+            (sheet.IsChartSheet ? _loaded is not null && sheet.ChartSheetProtection is not ({ Content: true } or { Objects: true }) : true);
         public string Action => _loaded is null ? "插入图表" : "应用更改";
         public string Title { get => _title; set => Set(ref _title, value); }
         public string Range { get => _range; set => Set(ref _range, value); }
@@ -145,11 +150,11 @@ public partial class ExcelEditor
         public ImmutableArray<string> SeriesNames => _seriesNames;
         public int ChartIndex
         {
-            get => _owner.ActiveSheet is { } sheet && _id is { } id
+            get => _owner.ActiveTab is { } sheet && _id is { } id
                 ? Array.FindIndex(sheet.Charts.ToArray(), chart => chart.Id == id) + 1 : 0;
             set
             {
-                if (_owner.ActiveSheet is not { } sheet || value < 0 || value > sheet.Charts.Length) return;
+                if (_owner.ActiveTab is not { IsChartSheet: false } sheet || value < 0 || value > sheet.Charts.Length) return;
                 Guid? id = value == 0 ? null : sheet.Charts[value - 1].Id;
                 if (id != _id) Select(id);
             }
@@ -179,7 +184,8 @@ public partial class ExcelEditor
 
         internal void Refresh()
         {
-            var charts = _owner.ActiveSheet?.Charts ?? [];
+            var sheet = _owner.ActiveTab;
+            var charts = sheet?.Charts ?? [];
             var items = charts.Select((chart, index) => string.IsNullOrWhiteSpace(chart.Title) ? $"图表 {index + 1}" : chart.Title)
                 .Prepend("新建图表").ToImmutableArray();
             if (!_items.SequenceEqual(items))
@@ -188,7 +194,11 @@ public partial class ExcelEditor
                 Notify(nameof(Items));
                 Notify(nameof(ChartIndex));
             }
-            if (_id is { } id && charts.All(chart => chart.Id != id)) Select(charts.LastOrDefault()?.Id);
+            if (sheet?.IsChartSheet == true || _id is { } id && charts.All(chart => chart.Id != id))
+            {
+                var next = charts.LastOrDefault()?.Id;
+                if (_id != next) Select(next);
+            }
             var active = charts.FirstOrDefault(chart => chart.Id == _id);
             if (active != _loaded) Load(active);
             ShowSummary(active);
@@ -204,6 +214,7 @@ public partial class ExcelEditor
             GoTo.Requery();
             Copy.Requery();
             Notify(nameof(CanWrite));
+            RefreshChartSheetCommands();
         }
 
         private void TogglePanel()
@@ -223,7 +234,7 @@ public partial class ExcelEditor
             tools.Audit.Close();
             tools.Outline.Close();
             tools.Sparklines.Close();
-            Select(_id ?? _owner.ActiveSheet?.Charts.LastOrDefault()?.Id);
+            Select(_id ?? _owner.ActiveTab?.Charts.LastOrDefault()?.Id);
             Refresh();
             IsOpen = true;
         }
@@ -232,7 +243,7 @@ public partial class ExcelEditor
         {
             _id = chart;
             Notify(nameof(ChartIndex));
-            var selected = _owner.ActiveSheet?.Charts.FirstOrDefault(item => item.Id == chart);
+            var selected = _owner.ActiveTab?.Charts.FirstOrDefault(item => item.Id == chart);
             Load(selected);
             ShowSummary(selected);
             UpdateCommands();
@@ -282,7 +293,7 @@ public partial class ExcelEditor
 
         private void ShowSummary(WorksheetChart? chart)
         {
-            if (chart is null || _owner.ActiveSheet is not { } sheet || _owner._calculation is not { } calculation)
+            if (chart is null || _owner.ActiveTab is not { } sheet || _owner._calculation is not { } calculation)
             {
                 Summary = "";
                 return;
@@ -344,34 +355,11 @@ public partial class ExcelEditor
 
         private void ApplyChart()
         {
-            if (_owner.ActiveSheet is not { } sheet || _owner._workbook is not { } workbook || !CanWrite) return;
-            _owner.CommitPendingInput();
+            if (!CanWrite || !_owner.TryCommitPendingInput() || _owner.ActiveTab is not { } sheet ||
+                _owner._workbook is not { } workbook) return;
             try
             {
-                var kind = (WorksheetChartKind)Kind;
-                WorksheetChart chart;
-                if (_loaded is not { } prior)
-                {
-                    chart = WorksheetCharts.FromSelection(_owner._workbook ?? workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header, Categories);
-                }
-                else
-                {
-                    SaveSeries();
-                    bool dateAxis = Dates && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
-                    var categoryKind = kind == WorksheetChartKind.Scatter || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
-                    var series = _draft.Select(item => item with
-                    {
-                        Categories = item.Categories is { } source ? source with { Kind = categoryKind } : null
-                    }).ToImmutableArray();
-                    var anchor = AcceptedPlacement(sheet, prior.Anchor);
-                    chart = prior with
-                    {
-                        Title = Title.Trim(), Kind = kind, Series = series, ShowLegend = Legend, IncludeHiddenRows = Hidden,
-                        DateAxis = dateAxis, Blanks = Zeros ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
-                        Anchor = anchor, PrintWithSheet = Print
-                    };
-                }
-                chart = chart with { Formatting = ReadFormatting(chart) };
+                var chart = ReadChart(workbook, sheet);
                 if (_owner.Execute(new SetWorksheetChart(sheet.Id, chart.Id, chart)))
                 {
                     Select(chart.Id);
@@ -382,6 +370,31 @@ public partial class ExcelEditor
             {
                 Status = error.Message;
             }
+        }
+
+        private WorksheetChart ReadChart(WorkbookDocument workbook, Worksheet sheet)
+        {
+            var kind = (WorksheetChartKind)Kind;
+            WorksheetChart chart;
+            if (_loaded is not { } prior)
+                chart = WorksheetCharts.FromSelection(workbook, sheet.Id, ParsedRange(), kind, Title.Trim(), Header, Categories);
+            else
+            {
+                SaveSeries();
+                bool dateAxis = Dates && kind is not (WorksheetChartKind.Scatter or WorksheetChartKind.Pie or WorksheetChartKind.Doughnut);
+                var categoryKind = kind == WorksheetChartKind.Scatter || dateAxis ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels;
+                var series = _draft.Select(item => item with
+                {
+                    Categories = item.Categories is { } source ? source with { Kind = categoryKind } : null
+                }).ToImmutableArray();
+                chart = prior with
+                {
+                    Title = Title.Trim(), Kind = kind, Series = series, ShowLegend = Legend, IncludeHiddenRows = Hidden,
+                    DateAxis = dateAxis, Blanks = Zeros ? WorksheetChartBlankMode.Zero : WorksheetChartBlankMode.Gap,
+                    Anchor = sheet.IsChartSheet ? prior.Anchor : AcceptedPlacement(sheet, prior.Anchor), PrintWithSheet = Print
+                };
+            }
+            return chart with { Formatting = ReadFormatting(chart) };
         }
 
         private WorksheetChartAnchor AcceptedPlacement(Worksheet sheet, WorksheetChartAnchor old)
@@ -435,7 +448,7 @@ public partial class ExcelEditor
         private void CopyChart()
         {
             _owner.CommitPendingInput();
-            if (_loaded is not { } chart || _owner.ActiveSheet is not { } sheet ||
+            if (_loaded is not { } chart || _owner.ActiveTab is not { } sheet ||
                 _owner.Session?.Snapshot.Document is not WorkbookDocument document) return;
             try
             {

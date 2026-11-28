@@ -812,6 +812,12 @@ XLSX 与 JWORK 保留格式代码。高级区域历法、扩展数字系统和�
 
 `WorksheetChartFormatting` 携带坐标轴范围、步长、对数基底、网格、图例位置、数据标签和辅助阅读描述。`WorksheetChartSeriesFormatting` 携带颜色、线性趋势线及固定值、百分比或标准差误差线。XLSX 和 JWORK 保留受支持的设置，图表显示可沿用源单元格数字格式或使用显式格式。[Excel 图表格式样例](../samples/Jalium.Works.Sdk.Headless/ExcelChartFormatExample.cs)
 
+## Excel 图表工作表
+
+`WorkbookDocument.Sheets` 按标签顺序返回数据表和图表工作表。用 `Worksheet.IsChartSheet` 判断类型。`ExcelSdk.AddChartSheet` 接收独立标签标识、名称和图表，可把 `CreateChart` 从数据选区生成的图表直接传入。用 `MoveChartToNewSheet` 将嵌入图表移至数据表之前的新标签。图表和系列的标识保持，局部地址及名称会限定到原数据表。用 `MoveChartToWorksheet` 将图表移至可见数据表并指定网格锚点，原图表页随同一次提交移除。图表依赖本页局部名称或含有附属绘图时，需要先整理来源数据或绘图才能嵌入。
+
+图表页可用工作表管理 API 复制、改名、移动、更改标签颜色和隐藏。混合编组的编辑预览只列出实际写入的数据表。图表工作表保存原生 XLSX 图表页关系、当前标签和视图信息，桌面默认整图适合画布。页面设置支持纸张、方向、边距、黑白打印及页眉页脚，PDF 和 PNG 使用同一单页版式。 [XLSX 图表工作表结构](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-sheets)
+
 ## Excel 迷你图
 
 `ExcelSdk.SetSparklineGroup` 提交折线、柱形或盈亏组。每个目标单元格对应本工作簿中的一行或一列连续源数据。`GetSparkline` 返回指定修订的单格投影，`DeleteSparkline` 与 `DeleteSparklineGroup` 支持单图与整组撤销。网格和固定页面共用轴范围、特殊点与空格规则，原生 XLSX 和 JWORK 保留设置。[迷你图示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSparklineExample.cs)

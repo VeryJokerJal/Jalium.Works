@@ -37,7 +37,7 @@ internal static partial class OpenXmlFormat
             package.CheckCancellation();
             var model = document.Sheets[index];
             if (Attr(sourceSheets[index], "name") != model.Name || RelationshipId(sourceSheets[index]) is not { } id ||
-                package.Related(workbookPath, "worksheet", id) is not { } path || !usedParts.Add(path))
+                package.Related(workbookPath, model.IsChartSheet ? "chartsheet" : "worksheet", id) is not { } path || !usedParts.Add(path))
                 throw new InvalidDataException("无法匹配源工作表视图。");
 
             var sheet = package.Xml(path);

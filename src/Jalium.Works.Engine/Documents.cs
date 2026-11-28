@@ -289,6 +289,11 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
 public sealed record WorkbookDefinedName(Guid Id, string Name, Guid? WorksheetId, string Formula, bool Hidden = false, string? Comment = null);
 
 public enum WorksheetVisibility { Visible, Hidden, VeryHidden }
+public enum WorksheetKind { Grid, ChartSheet }
+
+/// <summary>The saved magnification and fit setting of a chart sheet.</summary>
+public readonly record struct WorksheetChartSheetView(int ZoomPercent, bool FitToWindow = false);
+public sealed record WorksheetChartSheetProtection(bool Content, bool Objects, SpreadsheetProtectionKey? Key = null);
 
 public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAddress, Cell> Cells)
 {
@@ -296,6 +301,14 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     private readonly ImmutableArray<WorksheetDrawingPassthrough> _drawingPassthrough = [];
     private readonly ImmutableDictionary<int, double> _columnWidths = ImmutableDictionary<int, double>.Empty;
     private readonly ImmutableDictionary<CellAddress, WorksheetCommentThread> _commentThreads = ImmutableDictionary<CellAddress, WorksheetCommentThread>.Empty;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorksheetKind Kind { get; init; }
+    [JsonIgnore]
+    public bool IsChartSheet => Kind == WorksheetKind.ChartSheet;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartSheetView? ChartSheetView { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetChartSheetProtection? ChartSheetProtection { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public WorksheetVisibility Visibility { get; init; }
     [JsonIgnore]

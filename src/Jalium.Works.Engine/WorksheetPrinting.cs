@@ -128,6 +128,8 @@ public sealed record SetWorksheetPrintSettings(Guid SheetId, WorksheetPrintSetti
         int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
         WorksheetPrintSettings.Validate(Settings);
+        if (sheet.IsChartSheet && !WorksheetChartSheets.ValidPrintSettings(Settings))
+            throw new InvalidOperationException("图表工作表按单页打印，支持纸张、方向、页边距和页眉页脚设置。");
         return Settings == sheet.PrintSettings ? workbook :
             workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { PrintSettings = Settings }) };
     }

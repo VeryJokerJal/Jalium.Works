@@ -27,6 +27,27 @@ public static partial class ExcelSdk
         return ApplyWorksheetStructure(session, new AddWorksheet(sheet), expectedRevision, idempotencyKey);
     }
 
+    /// <summary>Adds a chart sheet with a chart whose sources refer to workbook names or data sheets.</summary>
+    public static EditResult AddChartSheet(WorksSession session, Guid sheetId, string name, WorksheetChart chart,
+        WorksheetPrintSettings? printSettings = null, long? expectedRevision = null, Guid? idempotencyKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(chart);
+        return AddWorksheet(session, WorksheetChartSheets.Create(sheetId, name, chart, printSettings), expectedRevision, idempotencyKey);
+    }
+
+    /// <summary>Moves an embedded chart to its own new sheet before the source sheet.</summary>
+    public static EditResult MoveChartToNewSheet(WorksSession session, Guid sourceSheetId, Guid chartId, Guid newSheetId, string name,
+        long? expectedRevision = null, Guid? idempotencyKey = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(name);
+        return ApplyWorksheetStructure(session, new MoveWorksheetChart(sourceSheetId, chartId, newSheetId, name), expectedRevision, idempotencyKey);
+    }
+
+    /// <summary>Moves a chart to a visible data sheet, removing the original chart sheet when applicable.</summary>
+    public static EditResult MoveChartToWorksheet(WorksSession session, Guid sourceSheetId, Guid chartId, Guid targetSheetId,
+        WorksheetChartAnchor? anchor = null, long? expectedRevision = null, Guid? idempotencyKey = null) =>
+        ApplyWorksheetStructure(session, new MoveWorksheetChart(sourceSheetId, chartId, targetSheetId, Anchor: anchor), expectedRevision, idempotencyKey);
+
     public static EditResult RenameWorksheet(WorksSession session, Guid sheetId, string name,
         long? expectedRevision = null, Guid? idempotencyKey = null) =>
         ApplyWorksheetStructure(session, new RenameWorksheet(sheetId, name), expectedRevision, idempotencyKey);

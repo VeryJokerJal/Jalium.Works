@@ -113,7 +113,7 @@ public partial class ExcelEditor
             Toggle.Requery();
             if (!_open) return;
             var rows = sheets.Where(sheet => sheet.Visibility != WorksheetVisibility.VeryHidden)
-                .Select(sheet => new ManagedSheetRow(sheet.Id, sheet.Name, sheet.IsVisible, sheet.TabColor)).ToImmutableArray();
+                .Select(sheet => new ManagedSheetRow(sheet.Id, sheet.Name, sheet.IsVisible, sheet.TabColor, sheet.IsChartSheet)).ToImmutableArray();
             Guid preferred = _activeId == active && Selected is { } selected ? selected.Id : active;
             _activeId = active;
             _refreshing = true;
@@ -252,11 +252,12 @@ public partial class ExcelEditor
         }
     }
 
-    private sealed record ManagedSheetRow(Guid Id, string Name, bool IsVisible, string? Color)
+    private sealed record ManagedSheetRow(Guid Id, string Name, bool IsVisible, string? Color, bool IsChartSheet)
     {
         public Brush? Swatch => Color is { } rgb ? UiState.Brush(rgb) : null;
         public Visibility HiddenVisibility => UiState.Visible(!IsVisible);
-        public string AccessibleLabel => IsVisible ? Name : Name + "，已隐藏";
+        public Visibility ChartIconVisibility => UiState.Visible(IsChartSheet);
+        public string AccessibleLabel => Name + (IsChartSheet ? "，图表工作表" : "") + (IsVisible ? "" : "，已隐藏");
     }
 
     private sealed record SheetColorChoice(string Name, string Hex, WorksCommand Command)

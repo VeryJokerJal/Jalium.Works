@@ -113,12 +113,16 @@ public static class WorksheetProtectionPolicy
 
     internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command)
     {
-        if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or SetWorksheetVisibility or SetWorksheetTabColor)
+        if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or
+            SetWorksheetVisibility or SetWorksheetTabColor or MoveWorksheetChart)
         {
             if (workbook.Protection is { LockStructure: true })
                 throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
             return;
         }
+        if (command is not (EditBatch or SetWorksheetChart or SetWorksheetPrintSettings or SetWorkbookName or DeleteWorkbookName) &&
+            workbook.Sheets.Any(sheet => sheet.IsChartSheet && command.Targets.Contains(sheet.Id)))
+            throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
         if (command is EditBatch or SetCells or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
             SetFrozenPane or SetWorksheetPrintSettings or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
@@ -153,6 +157,8 @@ public static class WorksheetProtectionPolicy
 
     internal static Cell? CheckCellChange(Worksheet sheet, CellAddress address, Cell? replacement)
     {
+        if (sheet.IsChartSheet)
+            throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
         if (sheet.Protection is not { } protection) return replacement;
         var previous = sheet.Cells.GetValueOrDefault(address);
         bool content = Cell.ContentChanged(previous, replacement) ||

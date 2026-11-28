@@ -338,9 +338,9 @@ public static partial class DocumentStore
                 "缺少可读取数据源的图表将用当前缓存重建为内嵌数据副本。原文件仍保留原链接。"));
         if (document is WorkbookDocument workbook && format is DocumentFormat.Csv or DocumentFormat.Tsv)
         {
-            var firstVisible = workbook.Sheets.First(sheet => sheet.IsVisible);
+            var firstVisible = DelimitedText.ExportSheet(workbook);
             if (workbook.Sheets.Length > 1)
-                notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张可见工作表。"));
+                notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张可见数据工作表。"));
             if (firstVisible.TabColor is not null)
                 notices.Add(new("EXPORT-SHEET-COLOR", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表标签颜色。"));
             if (firstVisible.FrozenPane.IsActive)
@@ -660,7 +660,7 @@ public static class DelimitedText
 
     internal static string Write(WorkbookDocument workbook, char separator, CancellationToken token)
     {
-        var sheet = workbook.Sheets.First(item => item.IsVisible);
+        var sheet = ExportSheet(workbook);
         if (sheet.Cells.IsEmpty)
             return "";
         var calculation = new WorkbookCalculation(workbook);
@@ -689,4 +689,8 @@ public static class DelimitedText
         }
         return result.ToString();
     }
+
+    internal static Worksheet ExportSheet(WorkbookDocument workbook) =>
+        workbook.Sheets.FirstOrDefault(sheet => sheet.IsVisible && !sheet.IsChartSheet) ??
+        throw new InvalidOperationException("工作簿需要至少一张可见数据工作表才能导出分隔文本。");
 }

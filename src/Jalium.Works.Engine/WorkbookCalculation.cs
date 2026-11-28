@@ -158,6 +158,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     private FormulaValue EvaluateCell(Worksheet sheet, CellAddress address, bool track = true)
     {
+        if (sheet.IsChartSheet) return FormulaValue.Error("#REF!");
         var key = (sheet.Id, address);
         if (_goalSeekObservation is { } observed)
         {
@@ -276,7 +277,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             else _ = book.ExternalSheet(area.Sheet, track: true);
         }
 
-        internal bool HasSheet(string? name) => Sheet(name) is not null || book.ExternalSheet(name, track: true) is not null;
+        internal bool HasSheet(string? name) => Sheet(name) is { IsChartSheet: false } || book.ExternalSheet(name, track: true) is not null;
         internal IEnumerable<FormulaValue> SubtotalValues(CellArea area, bool excludeManual) =>
             Sheet(area.Sheet) is { } target ? book.SubtotalValues(target, area.Range, excludeManual) :
                 book.ExternalRange(area.Sheet, area.Range);
@@ -370,7 +371,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
         }
 
-        private NameResolution Resolve(CellArea area) => Sheet(area.Sheet) is { } target
+        private NameResolution Resolve(CellArea area) => Sheet(area.Sheet) is { IsChartSheet: false } target
             ? new NameResolution(area with { Sheet = target.Name }, default)
             : book.ExternalSheet(area.Sheet, track: true) is not null ? new NameResolution(area, default) : NameResolution.Error("#REF!");
 

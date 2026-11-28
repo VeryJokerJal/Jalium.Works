@@ -20,7 +20,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static WorksheetDrawingContent ReadWorksheetDrawing(PackageReader package, XElement worksheet, string sheetPart,
-        int sheetIndex, WorksheetDrawingReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices)
+        int sheetIndex, WorksheetDrawingReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices, bool chartSheet = false)
     {
         if (Child(worksheet, "drawing") is not { } link) return WorksheetDrawingContent.Empty;
         if (RelationshipId(link) is not { } linkId || package.Related(sheetPart, "drawing", linkId) is not { } drawingPart ||
@@ -46,7 +46,7 @@ internal static partial class OpenXmlFormat
             bool print = Attr(Child(element, "clientData"), "fPrintsWithSheet") is not ("0" or "false");
             var frame = element.Element(WorksheetDrawing + "graphicFrame");
             var chartLink = frame?.Descendants(ChartXml + "chart").FirstOrDefault();
-            if (hasAnchor && chartLink is not null && charts.Count < WorkbookCharts.MaximumChartsPerSheet &&
+            if (hasAnchor && chartLink is not null && charts.Count < (chartSheet ? 1 : WorkbookCharts.MaximumChartsPerSheet) &&
                 budget.Charts < WorkbookCharts.MaximumCharts && RelationshipId(chartLink) is { } chartId &&
                 package.Related(drawingPart, "chart", chartId) is { } chartPart && package.TryXml(chartPart) is { } chartXml &&
                 ReadWorksheetChart(package, chartXml, chartPart, ChartIdentity(sheetIndex, order), anchor, print, notices) is { } chart)

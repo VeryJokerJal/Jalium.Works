@@ -59,12 +59,19 @@ public sealed record SetWorksheetChart(Guid SheetId, Guid ChartId, WorksheetChar
             throw new ArgumentException("图表标识无效。", nameof(ChartId));
         var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
+        if (sheet.ChartSheetProtection is { Content: true } or { Objects: true })
+            throw new SpreadsheetProtectionException("图表工作表已保护。", SheetId);
         var prior = sheet.Charts.FirstOrDefault(item => item.Id == ChartId);
         if (prior == Chart) return workbook;
         if (Chart is not null && !WorkbookCharts.Valid(Chart))
             throw new InvalidDataException("图表类型、位置或数据系列无效。");
+        if (sheet.IsChartSheet && (prior is null && (!sheet.Charts.IsEmpty || !sheet.DrawingPassthrough.IsEmpty) ||
+            prior is not null && Chart is null))
+            throw new InvalidOperationException("图表工作表只容纳一个主图表。请使用工作表管理删除此页。");
+        var replacement = sheet.IsChartSheet && Chart is not null
+            ? Chart with { Anchor = prior?.Anchor ?? WorksheetChartSheets.PageAnchor } : Chart;
         var charts = Chart is null ? sheet.Charts.Remove(prior!)
-            : prior is null ? sheet.Charts.Add(Chart) : sheet.Charts.Replace(prior, Chart);
+            : prior is null ? sheet.Charts.Add(replacement!) : sheet.Charts.Replace(prior, replacement!);
         var sheets = workbook.Sheets.SetItem(index, sheet with { Charts = charts });
         WorkbookCharts.Validate(sheets);
         return workbook with { Sheets = sheets };
@@ -92,7 +99,7 @@ public static class WorksheetCharts
         string title, bool firstRowIsHeader = true, bool firstColumnIsCategories = true)
     {
         ArgumentNullException.ThrowIfNull(workbook);
-        var sheet = workbook.Sheets.FirstOrDefault(item => item.Id == sheetId) ??
+        var sheet = workbook.Sheets.FirstOrDefault(item => item.Id == sheetId && !item.IsChartSheet) ??
             throw new ArgumentException("找不到图表所在的工作表。", nameof(sheetId));
         int first = range.Top + (firstRowIsHeader ? 1 : 0);
         int valueColumn = range.Left + (firstColumnIsCategories && range.Left != range.Right ? 1 : 0);
@@ -383,7 +390,7 @@ public sealed partial class WorkbookCalculation
         if (resolved.Area is not { IsVector: true } area || area.Length > maximumLength)
             return Cached(AreaWarning(resolved.Error));
         var origin = area.Sheet is { } name ? _names.GetValueOrDefault(name) : context;
-        if (origin is null) return Cached("找不到数据源。");
+        if (origin is null || origin.IsChartSheet) return Cached("找不到数据工作表。");
         int remaining = _remaining;
         var visibility = GetRowVisibility(origin.Id);
         var columns = GetColumnVisibility(origin.Id);

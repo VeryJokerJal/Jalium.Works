@@ -16,6 +16,8 @@ public partial class ExcelEditor
     private SheetTabPress? _sheetTabPress;
 
     private bool HasSheetGroup => _tabSelection is { SelectedSheetIds.Length: > 1 };
+    private bool HasGridGroup => HasSheetGroup && _workbook is { } book &&
+        book.Sheets.Count(sheet => !sheet.IsChartSheet && _tabSelection!.SelectedSheetIds.Contains(sheet.Id)) > 1;
 
     private void ObserveWorksheetTabs()
     {
@@ -61,7 +63,7 @@ public partial class ExcelEditor
         try
         {
             session.SelectWorksheetTabs(active, selected);
-            if (!fromSearch) _grid?.Focus();
+            if (!fromSearch) FocusCurrentSheet();
         }
         catch (ArgumentException error) { Report?.Invoke(error.Message); }
         finally { _searchTabNavigation = false; }
@@ -147,14 +149,14 @@ public partial class ExcelEditor
 
     private void GroupAllWorksheets()
     {
-        if (_workbook is not { } workbook || ActiveSheet is not { } sheet) return;
+        if (_workbook is not { } workbook || ActiveTab is not { } sheet) return;
         _groupAnchor = sheet.Id;
         SelectWorksheetTabs(sheet.Id, [.. workbook.Sheets.Where(item => item.IsVisible).Select(item => item.Id)]);
     }
 
     private void UngroupWorksheets()
     {
-        if (ActiveSheet is not { } sheet) return;
+        if (ActiveTab is not { } sheet) return;
         _groupAnchor = sheet.Id;
         SelectWorksheetTabs(sheet.Id, [sheet.Id]);
     }
@@ -172,7 +174,7 @@ public partial class ExcelEditor
         => RequireSingleWorksheet() && base.Execute(edit, undoGroup);
 
     private ImmutableArray<Worksheet> GroupSheets(WorkbookDocument workbook) =>
-        WorksheetTabs.SelectedSheets(workbook, _tabSelection?.SelectedSheetIds ?? [_selectedSheet]);
+        WorksheetTabs.SelectedGrids(workbook, _tabSelection?.SelectedSheetIds ?? [_selectedSheet]);
 
     private void ApplyGroupCells(long estimate, Func<WorkbookDocument, Worksheet, SetCells> makeEdit, Action? afterCommit = null)
     {
@@ -206,7 +208,7 @@ public partial class ExcelEditor
 
     private void ApplyAcrossWorksheets(WorksheetCellPasteMode mode)
     {
-        if (!CanEdit || !HasSheetGroup || _grid is not { } grid || ActiveSheet is not { } sheet || !TryCommitPendingInput() ||
+        if (!CanEdit || !HasGridGroup || _grid is not { } grid || ActiveSheet is not { } sheet || !TryCommitPendingInput() ||
             Session?.Snapshot is not { Document: WorkbookDocument } source) return;
         var range = grid.Selection;
         ApplyGroupPlan(source, targets => ExcelSdk.PlanFillAcross(source, targets, sheet.Id, range, mode),
@@ -230,7 +232,7 @@ public partial class ExcelEditor
         public string GroupStatus => $"编组 · {GroupCount} 张";
         public Visibility GroupVisibility => UiState.Visible(_owner.HasSheetGroup);
         public Visibility GroupAllVisibility => UiState.Visible(Sheets.Count > 1 && GroupCount < Sheets.Count);
-        public Visibility FillAcrossVisibility => UiState.Visible(_owner.HasSheetGroup && _owner.CanEdit);
+        public Visibility FillAcrossVisibility => UiState.Visible(_owner.HasGridGroup && _owner.CanEdit && _owner.ActiveSheet is not null);
         public int AcrossModeIndex
         {
             get => _acrossModeIndex;
