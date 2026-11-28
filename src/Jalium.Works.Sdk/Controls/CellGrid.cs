@@ -1050,8 +1050,15 @@ public sealed class CellSurface : FrameworkElement
         var selectedColumns = SelectionSlots(columnLabels, grid.FrozenColumns, range.Left, range.Right).ToArray();
         foreach (var (top, rowCount) in selectedRows)
         foreach (var (left, columnCount) in selectedColumns)
-            context.DrawRectangle(null, ink, new Rect(grid.ColumnLeftAtSlot(left) + .5, grid.RowTopAtSlot(top) + .5,
-                Math.Max(0, grid.ColumnsWidth(left, columnCount) - 1), Math.Max(0, grid.RowsHeight(top, rowCount) - 1)));
+        {
+            double x = grid.ColumnLeftAtSlot(left) + .5, y = grid.RowTopAtSlot(top) + .5;
+            double right = x + Math.Max(0, grid.ColumnsWidth(left, columnCount) - 1);
+            double bottom = y + Math.Max(0, grid.RowsHeight(top, rowCount) - 1);
+            context.DrawLine(ink, new Point(x, y), new Point(right, y));
+            context.DrawLine(ink, new Point(right, y), new Point(right, bottom));
+            context.DrawLine(ink, new Point(right, bottom), new Point(x, bottom));
+            context.DrawLine(ink, new Point(x, bottom), new Point(x, y));
+        }
         context.Pop();
         var divider = new Pen(PaneDivider, 1.5);
         if (grid.FrozenRows > 0)
