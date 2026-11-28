@@ -98,6 +98,8 @@ internal static class TextRevisions
         var paragraph = Find(document, paragraphId);
         if (runs.IsDefault || runs.Any(run => !IsTextRun(run)) || !TextComments.ValidRange(paragraph.Text, start, length) ||
             !IsAuthor(author) || changeId == Guid.Empty) Fail();
+        if (runs.Any(run => run.Format.CharacterStyleId is not null))
+            TextStyleResolver.ValidateCharacterAssignments(runs, document.Styles?.CharacterStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal));
         var updated = Change(document, paragraph, start, length, runs);
         return ProjectEdit(document, updated, paragraph, Find(updated, paragraphId), start, start + length, start + RunText(runs).Length,
             recordChange ? author : null, time, changeId);

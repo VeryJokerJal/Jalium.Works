@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.Works.Engine;
 
@@ -24,6 +25,9 @@ public partial class WordEditor
         panel.Dismissed += StyleInspectorDismissed;
         panel.SaveRequested += SaveNamedStyle;
         panel.ApplyRequested += ApplyNamedStyle;
+        panel.CharacterSaveRequested += SaveNamedCharacterStyle;
+        panel.CharacterApplyRequested += ApplyNamedCharacterStyle;
+        panel.ThemeSaveRequested += SaveDocumentStyleTheme;
     }
 
     private void UnbindStyleInspector()
@@ -33,6 +37,9 @@ public partial class WordEditor
         panel.Dismissed -= StyleInspectorDismissed;
         panel.SaveRequested -= SaveNamedStyle;
         panel.ApplyRequested -= ApplyNamedStyle;
+        panel.CharacterSaveRequested -= SaveNamedCharacterStyle;
+        panel.CharacterApplyRequested -= ApplyNamedCharacterStyle;
+        panel.ThemeSaveRequested -= SaveDocumentStyleTheme;
         _styles = null;
     }
 
@@ -44,6 +51,7 @@ public partial class WordEditor
         if (_styles is not { } panel) return;
         panel.Styles = null;
         panel.Paragraph = null;
+        panel.HasTextSelection = false;
         panel.CanModify = false;
     }
 
@@ -70,6 +78,7 @@ public partial class WordEditor
         panel.CanModify = CanEdit && document.EditingProtection?.IsActive != true;
         panel.Paragraph = ReadNavigationRange(document) is { } range
             ? document.Paragraphs.FirstOrDefault(item => item.Id == range.ParagraphId) : null;
+        panel.HasTextSelection = _editor is { } editor && RichPasteSelection(editor, document) is { } selection && selection.Start != selection.End;
     }
 
     private void StyleSelectionChanged(object? sender, EventArgs e)
@@ -80,9 +89,24 @@ public partial class WordEditor
 
     private void SaveNamedStyle(object? sender, TextParagraphStyle style)
     {
-        if (_styles is not { CanModify: true } panel) return;
-        CommitPendingInput();
-        panel.Status = Execute(new SetTextParagraphStyle(style)) ? $"已保存“{style.Name}”。" : "样式未更改。";
+        SaveStyle(new SetTextParagraphStyle(style), style.Properties, style.Name);
+    }
+
+    private void SaveNamedCharacterStyle(object? sender, TextCharacterStyle style) =>
+        SaveStyle(new SetTextCharacterStyle(style), style.Properties, style.Name);
+
+    private void SaveStyle(DocumentEdit edit, TextStyleProperties? properties, string name)
+    {
+        if (_styles is not { CanModify: true } panel || !TryCommitPendingInput() || Session?.Snapshot.Document is not TextDocument text) return;
+        if (text.Styles?.Theme is null && (properties?.ThemeColor is not null || properties?.Fonts?.UsesTheme == true))
+            edit = new EditBatch([new SetTextTheme(TextTheme.CreateDefault()), edit]);
+        panel.Status = Execute(edit) ? $"已保存“{name}”。" : "样式未更改。";
+    }
+
+    private void SaveDocumentStyleTheme(object? sender, TextTheme theme)
+    {
+        if (_styles is not { CanModify: true } panel || !TryCommitPendingInput()) return;
+        panel.Status = Execute(new SetTextTheme(theme)) ? "主题已保存。" : "主题未更改。";
     }
 
     private void ApplyNamedStyle(object? sender, string id)
@@ -96,6 +120,41 @@ public partial class WordEditor
         }
         if (Execute(new SetTextParagraphStyleAssignment(range.ParagraphId, id)))
             panel.Status = "样式已应用，直接格式已保留。";
+    }
+
+    private void ApplyNamedCharacterStyle(object? sender, string? id)
+    {
+        if (_styles is not { CanModify: true } panel || !TryCommitPendingInput() || _editor is not { } editor ||
+            Session?.Snapshot.Document is not TextDocument document || RichPasteSelection(editor, document) is not { } range) return;
+        var paragraphs = document.Paragraphs;
+        int first = DocumentValidation.FindIndex(paragraphs, paragraph => paragraph.Id == range.Start.ParagraphId);
+        int last = DocumentValidation.FindIndex(paragraphs, paragraph => paragraph.Id == range.End.ParagraphId);
+        if (first < 0 || last < first) return;
+        var edits = ImmutableArray.CreateBuilder<DocumentEdit>();
+        try
+        {
+            for (int index = first; index <= last; index++)
+            {
+                var paragraph = paragraphs[index];
+                if (_chapterOwners.ContainsKey(paragraph.Id)) continue;
+                int start = index == first ? range.Start.Offset : 0;
+                int end = index == last ? range.End.Offset : paragraph.Text.Length;
+                if (end > start && WordSdk.CreateCharacterStyleEdit(document, paragraph, start, end - start, id, CurrentRevisionAuthor) is { } edit)
+                    edits.Add(edit);
+            }
+        }
+        catch (InvalidDataException error)
+        {
+            panel.Status = error.Message;
+            return;
+        }
+        if (edits.Count == 0)
+        {
+            panel.Status = "选区的字符样式未更改。";
+            return;
+        }
+        if (Execute(edits.Count == 1 ? edits[0] : new EditBatch(edits.ToImmutable())))
+            panel.Status = id is null ? "已清除选区的字符样式。" : "字符样式已应用，直接格式已保留。";
     }
 
     private void ApplyRoleStyle(TextStyleSheet sheet, Guid paragraphId, ParagraphRole role)

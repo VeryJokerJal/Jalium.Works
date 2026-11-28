@@ -47,12 +47,12 @@ public partial class WordEditor
     internal static TextPicture? ProjectedPicture(Inline inline) => inline.GetValue(ProjectedPictureProperty) as TextPicture;
     private static bool IsLiteralPictureCharacter(Run run) => run.GetValue(LiteralPictureCharacterProperty) is true;
 
-    private IEnumerable<Inline> ProjectRun(TextRun run, WordTextCanvas? canvas, double width)
+    private IEnumerable<Inline> ProjectRun(TextRun run, WordTextCanvas? canvas, double width, TextFormat? effective = null)
     {
         if (run.ContentControl is not null || run.Equation is not null || run.Picture is not null ||
             !run.Text.Contains(PictureReplacement) && !run.Text.Contains(TextColumnLayout.Break))
         {
-            yield return PresentInline(run, canvas, width);
+            yield return effective is not null ? PresentRun(run, effective) : PresentInline(run, canvas, width);
             yield break;
         }
 
@@ -61,7 +61,7 @@ public partial class WordEditor
         {
             char character = run.Text[marker];
             if (character is not (PictureReplacement or TextColumnLayout.Break)) continue;
-            if (marker > start) yield return PresentRun(run with { Text = run.Text[start..marker] });
+            if (marker > start) yield return PresentRun(run with { Text = run.Text[start..marker] }, effective);
             if (character == TextColumnLayout.Break)
             {
                 var line = new LineBreak();
@@ -71,13 +71,13 @@ public partial class WordEditor
             }
             else
             {
-                var literal = PresentRun(run with { Text = PictureReplacement.ToString() });
+                var literal = PresentRun(run with { Text = PictureReplacement.ToString() }, effective);
                 literal.SetValue(LiteralPictureCharacterProperty, true);
                 yield return literal;
             }
             start = marker + 1;
         }
-        if (start < run.Text.Length) yield return PresentRun(run with { Text = run.Text[start..] });
+        if (start < run.Text.Length) yield return PresentRun(run with { Text = run.Text[start..] }, effective);
     }
 
     private void KeepMarkerOnParagraphSplit(KeyEventArgs e)

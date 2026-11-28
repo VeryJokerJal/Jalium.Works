@@ -20,38 +20,33 @@ public partial class WordEditor
         public int Length => Link?.Length ?? Bookmark!.Length;
     }
 
-    private void PresentParagraph(Paragraph visual, TextParagraph model, WordTextCanvas? canvas = null, double? lineWidth = null)
+    private void PresentParagraph(Paragraph visual, TextParagraph model, TextStyleResolver styles, TextStyleProperties style,
+        WordTextCanvas? canvas = null, double? lineWidth = null)
     {
         canvas ??= _editor as WordTextCanvas;
         double width = lineWidth ?? PaperWidth - PaperPadding.Left - PaperPadding.Right;
         if (model.Links.IsEmpty)
         {
             foreach (var run in model.Runs)
-                foreach (var inline in ProjectRun(run, canvas, width)) visual.Inlines.Add(inline);
+                AddRun(run, false);
             return;
         }
-        Span? current = null;
-        ParagraphLink? link = null;
         foreach (var segment in TextNavigation.Segments(model))
+            AddRun(segment.Run, segment.Link is not null);
+
+        void AddRun(TextRun run, bool linked)
         {
-            if (segment.Run.Picture is not null)
+            bool projectStyle = run.Format.CharacterStyleId is not null || run.Format.Fonts is not null || run.Format.ThemeColor is not null ||
+                linked || styles.HasDefaultCharacterStyle || style.Fonts is not null;
+            if (!projectStyle || run.Picture is not null || run.Equation is not null || run.ContentControl is not null)
             {
-                visual.Inlines.Add(PresentInline(segment.Run, canvas, width));
-                current = null;
-                link = null;
-                continue;
+                foreach (var inline in ProjectRun(run, canvas, width)) visual.Inlines.Add(inline);
+                return;
             }
-            if (segment.Link != link)
-            {
-                link = segment.Link;
-                current = link is null ? null : new Span
-                {
-                    Foreground = TryFindResource("Works.Blue") as Brush ?? UiState.Brush("#315F9D"),
-                    TextDecorations = TextDecorations.Underline
-                };
-                if (current is not null) visual.Inlines.Add(current);
-            }
-            foreach (var inline in ProjectRun(segment.Run, canvas, width)) (current?.Inlines ?? visual.Inlines).Add(inline);
+            var effective = styles.EffectiveRun(run.Format, style, linked);
+            foreach (var fragment in TextScriptFontLayout.Split(run.Text, effective))
+                foreach (var inline in ProjectRun(run with { Text = fragment.Text }, canvas, width, effective with { Font = fragment.Family }))
+                    visual.Inlines.Add(inline);
         }
     }
 

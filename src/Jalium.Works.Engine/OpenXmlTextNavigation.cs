@@ -116,7 +116,7 @@ internal static partial class OpenXmlFormat
     }
 
     private sealed class TextNavigationWriter(PackageWriter package, WordCommentWriter comments, WordRevisionWriter revisions,
-        WordNoteWriter notes, WordPermissionWriter permissions)
+        WordNoteWriter notes, WordPermissionWriter permissions, string hyperlinkStyleId)
     {
         private readonly Dictionary<string, string> _external = new(StringComparer.Ordinal);
         private int _nextBookmark;
@@ -157,7 +157,8 @@ internal static partial class OpenXmlFormat
                 }
                 AddMarks(parent, segment.Offset);
                 var run = writeContent(segment.Run);
-                if (current is not null && segment.Run.Picture is null && segment.Run.Equation is null && segment.Run.ContentControl is null)
+                if (current is not null && segment.Run.Format.CharacterStyleId is null &&
+                    segment.Run.Picture is null && segment.Run.Equation is null && segment.Run.ContentControl is null)
                 {
                     var properties = Child(run, "rPr");
                     if (properties is null)
@@ -165,7 +166,7 @@ internal static partial class OpenXmlFormat
                         properties = new XElement(W + "rPr");
                         run.AddFirst(properties);
                     }
-                    properties.AddFirst(new XElement(W + "rStyle", new XAttribute(W + "val", "Hyperlink")));
+                    properties.AddFirst(StyleProperty("rStyle", hyperlinkStyleId));
                 }
                 if (review is null) parent.Add(run);
                 else review.Visible(parent, segment.Offset, segment.Run, run);

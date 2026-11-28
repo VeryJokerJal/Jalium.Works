@@ -35,6 +35,12 @@ public sealed record TextFormat(
     public bool? SnapToGrid { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public TextFormatOverride ExplicitOverrides { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? CharacterStyleId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextScriptFonts? Fonts { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextThemeColor? ThemeColor { get; init; }
 }
 
 [method: JsonConstructor]

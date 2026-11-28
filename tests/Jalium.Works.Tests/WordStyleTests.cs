@@ -119,12 +119,155 @@ public sealed class WordStyleTests
             new TextStyleProperties(Bold: true, Italic: true));
         Assert.True(WordSdk.SetParagraphStyle(session, switched).Changed);
         Assert.True(WordSdk.ApplyParagraphStyle(session, first.Id, switched.Id).Changed);
-        var toggled = WordSdk.GetEffectiveRunFormat(session, first.Id, 0);
-        Assert.False(toggled.Bold || toggled.Italic);
+        var withinParagraphStyle = WordSdk.GetEffectiveRunFormat(session, first.Id, 0);
+        Assert.True(withinParagraphStyle.Bold && withinParagraphStyle.Italic);
+        var toggle = new TextCharacterStyle("InlineToggle", "Inline toggle", Properties: new(Bold: true, Italic: true));
+        Assert.True(WordSdk.SetCharacterStyle(session, toggle).Changed);
+        Assert.True(WordSdk.ApplyCharacterStyle(session, first.Id, 0, first.Text.Length, toggle.Id).Changed);
+        var acrossStyleLevels = WordSdk.GetEffectiveRunFormat(session, first.Id, 0);
+        Assert.False(acrossStyleLevels.Bold || acrossStyleLevels.Italic);
         Assert.True(WordSdk.ApplyParagraphStyle(session, second.Id, switched.Id).Changed);
         Assert.Equal(Assert.Single(second.Runs).Format, Assert.Single(WordSdk.GetDocument(session).Paragraphs[1].Runs).Format);
         Assert.True(session.Undo());
         Assert.Equal("Derived", WordSdk.InspectParagraphStyle(session, second.Id).StyleId);
+    }
+
+    [Fact]
+    public async Task CharacterStylesAndThemeReachNativeFormatsAndFixedPages()
+    {
+        var theme = TextTheme.CreateDefault();
+        theme = theme with
+        {
+            Colors = theme.Colors.SetItem("accent1", "#204060").SetItem("accent3", "#A53675").SetItem("hlink", "#2A518E"),
+            ColorMapping = theme.ColorMapping.Add("text1", "accent3"),
+            MajorFonts = new("Arial") { SupplementalFonts = theme.MajorFonts.SupplementalFonts.Add("Hans", "Microsoft YaHei") },
+            EastAsianLanguage = "zh-CN"
+        };
+        var ink = new TextStyleProperties(PointSize: 22, Bold: true)
+        {
+            ThemeColor = new("accent1", Shade: 127),
+            Fonts = new(new(ThemeRole: TextThemeFontRole.MajorLatin), new(ThemeRole: TextThemeFontRole.MajorEastAsian))
+        };
+        var emphasis = new TextCharacterStyle("BrandEmphasis", "Brand emphasis", "Brand", new(Italic: true));
+        TextParagraph paragraph = new(Guid.NewGuid(),
+        [
+            new("H", new TextFormat { CharacterStyleId = emphasis.Id }),
+            new("X", new TextFormat(PointSize: 13, Color: "#BE5628")
+                { CharacterStyleId = emphasis.Id, ExplicitOverrides = TextFormatOverride.Bold }),
+            new("Z", new TextFormat { ThemeColor = new("text1") })
+        ]);
+        var link = TextParagraph.Create("Open handbook") with
+        {
+            Links = [new(Guid.NewGuid(), 0, "Open handbook".Length, TextLinkKind.External, "https://example.com/handbook")]
+        };
+        var source = new TextDocument(Guid.NewGuid(), [paragraph, link], new())
+        {
+            Styles = new TextStyleSheet([new("Normal", "Normal", Properties: new(PointSize: 12)),
+                new("Spotlight", "Spotlight", "Normal", new(Italic: true, SpaceAfter: 14)) { LinkedCharacterStyleId = emphasis.Id }], "Normal")
+            {
+                CharacterStyles = [new("Brand", "Brand", Properties: ink), emphasis,
+                    new("LocalLink", "Hyperlink", Properties: new(Underline: true) { ThemeColor = new("hyperlink") })],
+                Theme = theme
+            }
+        };
+        await using var session = WordSdk.FromDocument(source);
+        var initial = WordSdk.GetEffectiveRunFormat(session, paragraph.Id, 0);
+        Assert.Equal("#102030", initial.Color);
+        Assert.Equal("Arial", initial.Font);
+        Assert.Equal("Microsoft YaHei", initial.Fonts?.EastAsian?.Family);
+        Assert.True(initial.Bold && initial.Italic);
+        Assert.Equal("#A53675", WordSdk.GetEffectiveRunFormat(session, paragraph.Id, 2).Color);
+
+        var revised = theme with { Colors = theme.Colors.SetItem("accent1", "#408060"), MajorFonts = theme.MajorFonts with { Latin = "Georgia" } };
+        Assert.True(WordSdk.SetTheme(session, revised).Changed);
+        var root = WordSdk.GetCharacterStyles(session).Single(style => style.Id == "Brand");
+        Assert.True(WordSdk.SetCharacterStyle(session, root with { Properties = ink with { PointSize = 28 } }).Changed);
+        Assert.Equal(28, WordSdk.GetEffectiveRunFormat(session, paragraph.Id, 0).PointSize);
+        Assert.True(session.Undo());
+        Assert.Equal(22, WordSdk.GetEffectiveRunFormat(session, paragraph.Id, 0).PointSize);
+        Assert.True(session.Redo());
+        Assert.True(WordSdk.SetCharacterStyle(session, emphasis with { Properties = new(Italic: true, Underline: true) }).Changed);
+        var linked = WordSdk.GetParagraphStyles(session).ParagraphStyles.Single(style => style.Id == "Spotlight");
+        Assert.True(linked.Properties?.Underline);
+        Assert.Equal(14, linked.Properties?.SpaceAfter);
+
+        foreach (var format in new[] { WorksFormat.Docx, WorksFormat.Works })
+        {
+            using var artifact = new MemoryStream();
+            await session.SaveCopyAsync(artifact, format);
+            if (format == WorksFormat.Docx)
+            {
+                using var package = WordprocessingDocument.Open(new MemoryStream(artifact.ToArray()), false);
+                Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(package).Select(item => item.Description));
+                var part = package.MainDocumentPart!;
+                Assert.NotNull(part.ThemePart);
+                var styles = XDocument.Load(part.StyleDefinitionsPart!.GetStream()).Descendants(Word + "style");
+                var native = Assert.Single(styles, style => (string?)style.Attribute(Word + "styleId") == emphasis.Id);
+                Assert.Equal("Spotlight", (string?)native.Element(Word + "link")?.Attribute(Word + "val"));
+                var linkStyle = Assert.Single(styles, style => (string?)style.Element(Word + "name")?.Attribute(Word + "val") == "Hyperlink");
+                Assert.Equal("LocalLink", (string?)linkStyle.Attribute(Word + "styleId"));
+                var xml = XDocument.Load(part.GetStream());
+                Assert.Equal(2, xml.Descendants(Word + "rStyle").Count(item => (string?)item.Attribute(Word + "val") == emphasis.Id));
+                Assert.Equal("LocalLink", (string?)Assert.Single(xml.Descendants(Word + "hyperlink")).Descendants(Word + "rStyle").Single().Attribute(Word + "val"));
+            }
+            artifact.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(artifact, new WorksOpenOptions("brand" + DocumentStore.Extension(format)));
+            Assert.Empty(reopened.Compatibility);
+            var effective = WordSdk.GetEffectiveRunFormat(reopened, paragraph.Id, 0);
+            Assert.Equal("#204030", effective.Color);
+            Assert.Equal("Georgia", effective.Font);
+            Assert.True(effective.Underline);
+            Assert.Equal(28, effective.PointSize);
+            var direct = WordSdk.GetEffectiveRunFormat(reopened, paragraph.Id, 1);
+            Assert.Equal("#BE5628", direct.Color);
+            Assert.Equal(13, direct.PointSize);
+            Assert.False(direct.Bold);
+            Assert.Equal("#A53675", WordSdk.GetEffectiveRunFormat(reopened, paragraph.Id, 2).Color);
+            var linkFormat = WordSdk.GetEffectiveRunFormat(reopened, link.Id, 0);
+            Assert.Equal("#2A518E", linkFormat.Color);
+            Assert.True(linkFormat.Underline);
+            Assert.Equal(emphasis.Id, WordSdk.GetDocument(reopened).Paragraphs[0].Runs[0].Format.CharacterStyleId);
+        }
+
+        using var png = new MemoryStream();
+        await session.RenderPagePngAsync(png, new PngPageOptions(Dpi: 96));
+        using var pixels = SKBitmap.Decode(png.ToArray());
+        Assert.Contains(pixels.Pixels, pixel => pixel is { Red: 32, Green: 64, Blue: 48 });
+        Assert.Contains(pixels.Pixels, pixel => pixel is { Red: 190, Green: 86, Blue: 40 });
+        var pdf = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "Brand styles");
+        using var pages = PdfReader.Open(pdf.Bytes);
+        Assert.Equal(28, Assert.Single(pages.GetPage(1).Letters, letter => letter.Value == "H").FontSize);
+        Assert.Equal(13, Assert.Single(pages.GetPage(1).Letters, letter => letter.Value == "X").FontSize);
+    }
+
+    [Fact]
+    public async Task ApplyingACharacterStyleKeepsDirectFormattingAndTracksTheSelectedGrapheme()
+    {
+        var raw = new TextFormat(Color: "#783A20") { ExplicitOverrides = TextFormatOverride.Italic };
+        var paragraph = new TextParagraph(Guid.NewGuid(), [new("Lead e\u0301 tail", raw)]);
+        await using var session = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new()) { TrackTextRevisions = true });
+        var style = new TextCharacterStyle("Mark", "Mark", Properties: new(PointSize: 19, Color: "#405884", Italic: true));
+        WordSdk.SetCharacterStyle(session, style);
+        long revision = session.GetSnapshot().Revision;
+        Assert.Throws<InvalidDataException>(() => WordSdk.ApplyCharacterStyle(session, paragraph.Id, 5, 1, style.Id, revision));
+        Assert.Equal(revision, session.GetSnapshot().Revision);
+        Assert.True(WordSdk.ApplyCharacterStyle(session, paragraph.Id, 5, 2, style.Id, revision).Changed);
+        var edited = WordSdk.GetDocument(session);
+        Assert.Equal(new[] { "Lead ", "e\u0301", " tail" }, edited.Paragraphs[0].Runs.Select(run => run.Text));
+        Assert.Equal(raw, edited.Paragraphs[0].Runs[0].Format);
+        Assert.Equal(raw with { CharacterStyleId = style.Id }, edited.Paragraphs[0].Runs[1].Format);
+        Assert.Equal(raw, edited.Paragraphs[0].Runs[2].Format);
+        var appearance = WordSdk.GetEffectiveRunFormat(session, paragraph.Id, 1);
+        Assert.False(appearance.Italic);
+        Assert.Equal("#783A20", appearance.Color);
+        Assert.Equal(19, appearance.PointSize);
+        var review = Assert.Single(edited.Revisions);
+        Assert.Equal(TextRevisionKind.Formatting, review.Kind);
+        Assert.Equal(raw, Assert.Single(review.PreviousRuns).Format);
+        Assert.True(session.Undo());
+        Assert.Equal(paragraph, WordSdk.GetDocument(session).Paragraphs[0]);
+        Assert.True(session.Redo());
+        Assert.False(WordSdk.ApplyCharacterStyle(session, paragraph.Id, 5, 2, style.Id).Changed);
     }
 
     private static async Task<((double Size, double X) Inherited, (double Size, double X) Direct)> RenderLetters(WorksSession session)

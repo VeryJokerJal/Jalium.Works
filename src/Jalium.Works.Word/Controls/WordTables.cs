@@ -171,7 +171,7 @@ public sealed partial class WordTables : Control
             var paragraph = cell.Paragraphs.FirstOrDefault(para => para.Runs.Any(run => run.Text.Length > 0)) ?? cell.Paragraphs[0];
             var inherited = paragraphStyles.ForParagraph(paragraph, look.Text);
             var direct = paragraph.Runs.FirstOrDefault(run => run.Text.Length > 0)?.Format ?? new TextFormat();
-            var ink = TextStyleResolver.EffectiveRun(direct, inherited with { Bold = inherited.Bold ?? header });
+            var ink = paragraphStyles.EffectiveRun(direct, inherited with { Bold = inherited.Bold ?? header });
             var color = ink.Color;
             if (color?.Length != 7) color = null;
             cells[slot.Range.Start] = new(WordTableStructure.CellText(cell), CellValueKind.Text,

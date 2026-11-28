@@ -89,7 +89,7 @@ public static partial class WorksClipboard
                         run.ContentControl?.DisplayText() ?? run.Text;
                     text.Append(literal);
                     if (literal.Length == 0) continue;
-                    var effective = TextStyleResolver.EffectiveRun(run.Format, style);
+                    var effective = styles.EffectiveRun(run.Format, style);
                     typography |= effective.Font is not null || effective.PointSize.HasValue || effective.Underline;
                     var next = new CellStyle(effective.Bold || tableStyle is null && header, ReadColor(effective.Color), fill, Italic: effective.Italic)
                         { HorizontalAlignment = horizontal };

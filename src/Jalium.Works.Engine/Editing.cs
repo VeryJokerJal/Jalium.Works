@@ -22,6 +22,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
 [JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
 [JsonDerivedType(typeof(SetTextParagraphStyleAssignment), "setTextParagraphStyleAssignment")]
+[JsonDerivedType(typeof(SetTextCharacterStyle), "setTextCharacterStyle")]
+[JsonDerivedType(typeof(SetTextTheme), "setTextTheme")]
 [JsonDerivedType(typeof(SetTextTableStyle), "setTextTableStyle")]
 [JsonDerivedType(typeof(SetTextTableFormula), "setTextTableFormula")]
 [JsonDerivedType(typeof(RefreshTextTableFormulas), "refreshTextTableFormulas")]
@@ -634,6 +636,7 @@ internal static class DocumentValidation
                 {
                     if (run?.Text is null || run.Format is null || (run.Format.ExplicitOverrides &
                         ~(TextFormatOverride.Bold | TextFormatOverride.Italic | TextFormatOverride.Underline)) != 0 ||
+                        run.Format.Fonts?.IsValid == false || run.Format.ThemeColor?.IsValid == false ||
                         run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
                         throw new InvalidDataException("字符格式无效。");
                     if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !assets.ContainsKey(picture.AssetId)

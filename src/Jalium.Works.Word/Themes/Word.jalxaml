@@ -730,28 +730,39 @@
             <DockPanel DockPanel.Dock="Top" Margin="0,0,0,11">
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Icon="&#xE711;"
                               Command="{Binding Close}" AccessibleName="关闭样式检查器" />
-              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="段落样式" VerticalAlignment="Center" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="文档样式" VerticalAlignment="Center" />
             </DockPanel>
+            <UniformGrid DockPanel.Dock="Top" Columns="3" Margin="0,0,0,13">
+              <sdk:WorkButton Content="段落" Command="{Binding SelectCatalog}" CommandParameter="Paragraph" IsCurrent="{Binding IsParagraph}"
+                              Height="32" Margin="0,0,4,0" AccessibleName="段落样式" />
+              <sdk:WorkButton Content="字符" Command="{Binding SelectCatalog}" CommandParameter="Character" IsCurrent="{Binding IsCharacter}"
+                              Height="32" Margin="2,0" AccessibleName="字符样式" />
+              <sdk:WorkButton Content="主题" Command="{Binding SelectCatalog}" CommandParameter="Theme" IsCurrent="{Binding IsTheme}"
+                              Height="32" Margin="4,0,0,0" AccessibleName="文档主题" />
+            </UniformGrid>
             <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap"
                          automation:AutomationProperties.AutomationId="WordStyleStatus" />
               <DockPanel Margin="0,7,0,0">
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" Padding="11,0"
-                                Content="保存样式" Command="{Binding Save}" AccessibleName="保存段落样式" />
-                <sdk:WorkButton DockPanel.Dock="Left" Height="34" Padding="9,0" Content="应用到段落"
-                                Command="{Binding Apply}" AccessibleName="将样式应用到段落" />
+                                Content="{Binding SaveLabel}" Command="{Binding Save}" AccessibleName="{Binding SaveLabel}" />
+                <sdk:WorkButton DockPanel.Dock="Left" Height="34" Padding="9,0" Content="{Binding ApplyLabel}"
+                                Command="{Binding Apply}" AccessibleName="{Binding ApplyLabel}" Visibility="{Binding StyleFields}" />
+                <sdk:WorkButton DockPanel.Dock="Left" Height="34" Padding="8,0" Margin="6,0,0,0" Content="清除"
+                                Command="{Binding ClearCharacter}" AccessibleName="清除选区字符样式" Visibility="{Binding CharacterFields}" />
               </DockPanel>
             </StackPanel>
             <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
               <StackPanel>
+              <StackPanel Visibility="{Binding StyleFields}">
                 <Border Background="{DynamicResource Works.Stage}" CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
                   <TextBlock Text="{Binding CurrentParagraph}" Style="{StaticResource Works.BodyText}" TextWrapping="Wrap" />
                 </Border>
                 <DockPanel Margin="0,0,0,14">
                   <sdk:WorkButton DockPanel.Dock="Right" Height="32" Padding="8,0" Content="新建" Command="{Binding New}"
-                                  Margin="7,0,0,0" AccessibleName="新建段落样式" />
+                                  Margin="7,0,0,0" AccessibleName="新建样式" />
                   <ComboBox ItemsSource="{Binding StyleNames}" SelectedIndex="{Binding Selected, Mode=TwoWay}" Height="32"
-                            automation:AutomationProperties.Name="选择段落样式" />
+                            automation:AutomationProperties.Name="选择样式" />
                 </DockPanel>
                 <TextBlock Text="{Binding EditorTitle}" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,8" />
                 <TextBox Style="{StaticResource Works.Field}" MaxLength="253" Height="32" Margin="0,0,0,9" PlaceholderText="样式名称"
@@ -761,9 +772,26 @@
                 <ComboBox ItemsSource="{Binding BaseNames}" SelectedIndex="{Binding BaseIndex, Mode=TwoWay}" Height="32"
                           IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="基样式" />
                 <TextBlock Text="{Binding BaseAppearance}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,12" />
+                <StackPanel Visibility="{Binding ParagraphFields}" Margin="0,0,0,10">
+                  <TextBlock Text="关联字符样式" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                  <ComboBox ItemsSource="{Binding LinkNames}" SelectedIndex="{Binding LinkedIndex, Mode=TwoWay}" Height="32"
+                            IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="关联字符样式" />
+                </StackPanel>
                 <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}" Padding="0,10,0,0">
                   <StackPanel>
-                    <TextBlock Text="文字与段落" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,6" />
+                    <TextBlock Text="文字格式" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,7" />
+                    <UniformGrid Columns="2" Margin="0,0,0,7">
+                      <StackPanel Margin="0,0,4,0">
+                        <TextBlock Text="字体来源" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding FontOrigins}" SelectedIndex="{Binding FontOrigin, Mode=TwoWay}" Height="32"
+                                  IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="样式字体来源" />
+                      </StackPanel>
+                      <StackPanel Margin="4,0,0,0">
+                        <TextBlock Text="颜色来源" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding ColorOrigins}" SelectedIndex="{Binding ColorOrigin, Mode=TwoWay}" Height="32"
+                                  IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="样式颜色来源" />
+                      </StackPanel>
+                    </UniformGrid>
                     <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="253" Margin="0,0,0,7" PlaceholderText="字体 · 留空继承"
                              IsReadOnly="{Binding ReadOnly}" Text="{Binding Font, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              automation:AutomationProperties.Name="样式字体" />
@@ -775,7 +803,7 @@
                                IsReadOnly="{Binding ReadOnly}" Text="{Binding Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                automation:AutomationProperties.Name="样式颜色" />
                     </UniformGrid>
-                    <UniformGrid Columns="2" Margin="0,0,0,7">
+                    <UniformGrid Columns="2" Margin="0,0,0,7" Visibility="{Binding ParagraphFields}">
                       <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="10" Margin="0,0,4,0" PlaceholderText="段前 · 磅"
                                IsReadOnly="{Binding ReadOnly}" Text="{Binding SpaceBefore, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                automation:AutomationProperties.Name="段前间距" />
@@ -784,23 +812,81 @@
                                automation:AutomationProperties.Name="段后间距" />
                     </UniformGrid>
                     <UniformGrid Columns="2" Margin="0,0,0,7">
-                      <StackPanel Margin="0,0,4,0">
+                      <StackPanel Margin="0,0,4,0" Visibility="{Binding ParagraphFields}">
                         <TextBlock Text="对齐" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
                         <ComboBox ItemsSource="{Binding Alignments}" SelectedIndex="{Binding AlignmentIndex, Mode=TwoWay}" Height="32"
                                   IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="样式对齐" />
                       </StackPanel>
                       <StackPanel Margin="4,0,0,0">
                         <TextBlock Text="下划线" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
-                        <ComboBox ItemsSource="{Binding UnderlineOptions}" SelectedIndex="{Binding UnderlineIndex, Mode=TwoWay}" Height="32"
+                        <ComboBox ItemsSource="{Binding FormatOptions}" SelectedIndex="{Binding UnderlineIndex, Mode=TwoWay}" Height="32"
                                   IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="样式下划线" />
                       </StackPanel>
                     </UniformGrid>
                     <UniformGrid Columns="2">
-                      <CheckBox Content="反转继承的粗体" IsEnabled="{Binding Editable}" IsChecked="{Binding ToggleBold, Mode=TwoWay}" />
-                      <CheckBox Content="反转继承的斜体" IsEnabled="{Binding Editable}" IsChecked="{Binding ToggleItalic, Mode=TwoWay}" />
+                      <StackPanel Margin="0,0,4,0">
+                        <TextBlock Text="粗体" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding FormatOptions}" SelectedIndex="{Binding BoldIndex, Mode=TwoWay}" Height="32"
+                                  IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="样式粗体" />
+                      </StackPanel>
+                      <StackPanel Margin="4,0,0,0">
+                        <TextBlock Text="斜体" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <ComboBox ItemsSource="{Binding FormatOptions}" SelectedIndex="{Binding ItalicIndex, Mode=TwoWay}" Height="32"
+                                  IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="样式斜体" />
+                      </StackPanel>
                     </UniformGrid>
                   </StackPanel>
                 </Border>
+              </StackPanel>
+              <StackPanel Visibility="{Binding ThemeFields}">
+                <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="253" PlaceholderText="主题名称"
+                         IsReadOnly="{Binding ReadOnly}" Text="{Binding ThemeName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         automation:AutomationProperties.Name="主题名称" Margin="0,0,0,12" />
+                <Border Background="{DynamicResource Works.SurfaceTint}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="9" Padding="11" Margin="0,0,0,10">
+                  <StackPanel>
+                    <TextBlock Text="主题配色" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,9" />
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="104" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <ComboBox ItemsSource="{Binding PaletteSlots}" SelectedIndex="{Binding PaletteIndex, Mode=TwoWay}" Height="34"
+                                automation:AutomationProperties.Name="主题颜色槽" />
+                      <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" Margin="8,0,0,0" MaxLength="7"
+                               IsReadOnly="{Binding ReadOnly}" Text="{Binding PaletteHex, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="主题颜色 RGB" />
+                      <Border Grid.Column="2" Width="21" Height="21" Margin="8,0,0,0" CornerRadius="5" VerticalAlignment="Center"
+                              BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{Binding PaletteBrush}" />
+                    </Grid>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource Works.SurfaceTint}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="9" Padding="11">
+                  <StackPanel>
+                    <TextBlock Text="主题字体" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,9" />
+                    <UniformGrid Columns="2">
+                      <StackPanel Margin="0,0,4,0">
+                        <TextBlock Text="标题西文" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="253" IsReadOnly="{Binding ReadOnly}"
+                                 Text="{Binding MajorLatin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="标题西文字体" />
+                      </StackPanel>
+                      <StackPanel Margin="4,0,0,0">
+                        <TextBlock Text="正文西文" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="253" IsReadOnly="{Binding ReadOnly}"
+                                 Text="{Binding MinorLatin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="正文西文字体" />
+                      </StackPanel>
+                      <StackPanel Margin="0,8,4,0">
+                        <TextBlock Text="标题东亚文字" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="253" IsReadOnly="{Binding ReadOnly}" PlaceholderText="沿用语言映射"
+                                 Text="{Binding MajorEast, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="标题东亚字体" />
+                      </StackPanel>
+                      <StackPanel Margin="4,8,0,0">
+                        <TextBlock Text="正文东亚文字" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="253" IsReadOnly="{Binding ReadOnly}" PlaceholderText="沿用语言映射"
+                                 Text="{Binding MinorEast, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="正文东亚字体" />
+                      </StackPanel>
+                    </UniformGrid>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
               </StackPanel>
             </ScrollViewer>
           </DockPanel>

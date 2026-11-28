@@ -179,7 +179,7 @@ public partial class WordEditor
             paragraph.FontSize = (style.PointSize ?? 10.75) * DipsPerPoint;
             paragraph.FontWeight = (style.Bold ?? table.Rows[slot.Row].Header) ? FontWeights.Bold : FontWeights.Normal;
             paragraph.Margin = new Thickness(paragraph.Margin.Left, 0, 0, 0);
-            PresentParagraph(paragraph, model, editor, width);
+            PresentParagraph(paragraph, model, styles, style with { Bold = Equals(paragraph.FontWeight, FontWeights.Bold) }, editor, width);
             if (marker is { Text.Length: > 0 }) ProjectListMarker(paragraph, marker);
             flow.Blocks.Add(paragraph);
             draft.Projected.Add(paragraph, new(model, [.. ReadInlines(paragraph.Inlines)]));

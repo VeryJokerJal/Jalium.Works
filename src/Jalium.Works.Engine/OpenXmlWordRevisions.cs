@@ -12,12 +12,15 @@ internal static partial class OpenXmlFormat
     private static TextFormat ReadWordRunFormat(XElement? properties)
     {
         double size = Number(Attr(Child(properties, "sz"), "val")) / 2;
-        var fonts = Child(properties, "rFonts");
-        string? font = Attr(fonts, "ascii") ?? Attr(fonts, "hAnsi") ?? Attr(fonts, "eastAsia");
+        string? font = ReadWordFonts(Child(properties, "rFonts"), out var fonts);
         bool? bold = StyleFlag(properties, "b"), italic = StyleFlag(properties, "i"), underline = StyleFlag(properties, "u");
-        return new(font, size is >= 1 and <= 400 ? size : null, HexColor(Attr(Child(properties, "color"), "val")),
+        var color = Child(properties, "color");
+        return new(font, size is >= 1 and <= 400 ? size : null, HexColor(Attr(color, "val")),
             bold == true, italic == true, underline == true)
         {
+            CharacterStyleId = Attr(Child(properties, "rStyle"), "val"),
+            Fonts = fonts,
+            ThemeColor = ReadWordThemeColor(color),
             SnapToGrid = StyleFlag(properties, "snapToGrid"),
             ExplicitOverrides = (bold == false ? TextFormatOverride.Bold : TextFormatOverride.None) |
                 (italic == false ? TextFormatOverride.Italic : TextFormatOverride.None) |
@@ -26,16 +29,16 @@ internal static partial class OpenXmlFormat
     }
 
     private static bool UnsupportedWordRunFormat(XElement? properties, bool noteReference = false) => properties?.Elements().Any(item => item.Name.LocalName is not
-        ("rFonts" or "sz" or "szCs" or "color" or "b" or "bCs" or "i" or "iCs" or "u" or "lang" or "noProof" or "rPrChange" or "snapToGrid") &&
-        !(item.Name.LocalName == "rStyle" && (Attr(item, "val") == "Hyperlink" || noteReference && Attr(item, "val") is "FootnoteReference" or "EndnoteReference")) &&
+        ("rStyle" or "rFonts" or "sz" or "szCs" or "color" or "b" or "bCs" or "i" or "iCs" or "u" or "lang" or "noProof" or "rPrChange" or "snapToGrid") &&
         !(noteReference && item.Name.LocalName == "vertAlign" && Attr(item, "val") == "superscript")) == true;
 
     private static XElement WriteWordRunFormat(TextFormat format) => new(W + "rPr",
-        format.Font is { Length: > 0 } font ? new XElement(W + "rFonts", new XAttribute(W + "ascii", font), new XAttribute(W + "hAnsi", font), new XAttribute(W + "eastAsia", font)) : null,
+        format.CharacterStyleId is { } style ? StyleProperty("rStyle", style) : null,
+        WriteWordFonts(format),
         format.Bold ? new XElement(W + "b") : format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold) ? StyleProperty("b", "0") : null,
         format.Italic ? new XElement(W + "i") : format.ExplicitOverrides.HasFlag(TextFormatOverride.Italic) ? StyleProperty("i", "0") : null,
         format.SnapToGrid is { } snap ? new XElement(W + "snapToGrid", new XAttribute(W + "val", snap ? "1" : "0")) : null,
-        HexColor(format.Color) is { } color ? new XElement(W + "color", new XAttribute(W + "val", color[1..])) : null,
+        WriteWordColor(format),
         format.PointSize is { } size ? new XElement(W + "sz", new XAttribute(W + "val", (int)Math.Round(size * 2))) : null,
         format.Underline ? StyleProperty("u", "single") :
             format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline) ? StyleProperty("u", "none") : null);

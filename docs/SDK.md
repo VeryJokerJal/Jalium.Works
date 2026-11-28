@@ -407,6 +407,26 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 - `WorksheetPrintSettings.PageBands` 配置首页、奇偶页及常规页的页眉页脚。每个页带含左中右三区和可选图像。一次固定页任务使用同一分页与时间，XLSX 保留支持的字段、格式和图像。[Excel 页眉页脚示例](../samples/Jalium.Works.Sdk.Headless/ExcelHeaderFooterExample.cs)
 - `PowerPointSdk.SetAnimations` 按顺序提交单页对象动画，`EvaluateAnimations` 给定绝对时间及单击时点后返回对象播放状态。求值保持编辑态对象属性。[PowerPoint 对象动画示例](../samples/Jalium.Works.Sdk.Headless/SlideAnimationExample.cs)
 
+## Word 样式与主题
+
+`WordSdk.GetParagraphStyles(session, revision)` 读取样式表，`GetCharacterStyles` 列出字符样式，`GetTheme` 返回配色与字体方案。`GetEffectiveRunFormat` 解析指定修订中正文或表格的文字格式。基样式链逐属性合并，随后应用表格、段落和字符样式各层。显式的字符颜色、字体、字号和粗斜体优先。DOCX 读写原生基样式、段落与字符的关联、主题槽及文字引用。
+
+`SetParagraphStyle` 和 `SetCharacterStyle` 更新定义并重算关联内容。修改关联样式的字符属性会同步其配对样式的字符属性。各自的基样式和段落版式继续独立设置。`SetTheme` 提交可撤销的主题修改。字体可以引用标题或正文字体，颜色可以引用文字、背景、强调色和链接槽，支持原生主题的明暗调整与颜色映射。
+
+```csharp
+await using var session = await WordSdk.OpenAsync("brief.docx");
+var revision = session.GetSnapshot().Revision;
+if (WordSdk.GetTheme(session, revision) is { } theme)
+{
+    WordSdk.SetTheme(session, theme with
+    {
+        Colors = theme.Colors.SetItem("accent1", "#305A9F")
+    }, expectedRevision: revision);
+}
+```
+
+`ApplyCharacterStyle` 接收段落标识、UTF-16 起点和长度。范围须落在完整字素边界内，正文和表格中可编辑的普通文字均可使用。传入 `null` 清除字符样式引用。命令保留直接格式、书签与超链接，并遵循修订跟踪及文档保护。专用复杂文字格式和高级主题绘图效果仍有兼容限制。 [原生字符样式](https://learn.microsoft.com/en-us/office/open-xml/word/how-to-create-and-add-a-character-style-to-a-word-processing-document) · [字重与斜体规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/f7130225-2368-48f3-acae-a9d278d0fb25)
+
 ## Word 域与目录
 
 `WordSdk.GetFields(session, revision)` 读取段落及表格中的域代码、缓存结果和锁定状态。`WordSdk.UpdateFieldsAsync(session, calculationTime)` 用同一修订更新已支持的顶层域，包括 PAGE、NUMPAGES、DATE、TIME、REF、PAGEREF 和 TOC。更新使用实际分页和可选固定时间。未知域和锁定域保留原缓存与状态。

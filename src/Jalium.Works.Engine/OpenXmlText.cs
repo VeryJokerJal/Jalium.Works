@@ -26,7 +26,8 @@ internal static partial class OpenXmlFormat
         string? glossary = controls.ReadGlossary();
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
         var numbering = new WordNumberingReader(package, part, notices);
-        var styles = ReadWordStyles(package, part, notices, out var tableStyles);
+        var settings = package.Related(part, "settings") is { } path ? package.TryXml(path) : null;
+        var styles = ReadWordStyles(package, part, settings, notices, out var tableStyles);
         var styleIds = styles?.ParagraphStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var tableStyleIds = tableStyles?.Styles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
@@ -70,7 +71,6 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        var settings = package.Related(part, "settings") is { } path ? package.TryXml(path) : null;
         if (Child(settings, "mailMerge") is not null)
             notices.Add(Loss("DOC-MAIL-MERGE-CONNECTION", part, "原生邮件合并连接和查询仍由源文件保留。可在 Jalium Word 中绑定本地数据副本。"));
         bool evenPages = PageFlag(Child(settings, "evenAndOddHeaders"));
@@ -141,11 +141,11 @@ internal static partial class OpenXmlFormat
             CustomXmlItems = controls.ReadItems(),
             NativeGlossaryXml = glossary
         };
-        return TextReferenceFields.WithLinks(document with
+        return TextReferenceFields.WithLinks(KeepKnownWordCharacterStyles(document with
         {
             CommentThreads = comments.Complete(document), Revisions = revisions.Complete(), Notes = notes.Complete(),
             EditableRanges = permissions.Complete(document)
-        });
+        }, notices, part));
     }
 
     private static TextSectionLayout ReadTextSection(PackageReader package, string part, XElement? section, PageSetup inherited,
@@ -527,6 +527,7 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("DOC-RUN", part, "部分嵌入对象或高级字符格式无法在编辑副本中保留。"));
             var buffer = new StringBuilder();
             var link = run.Ancestors(ns + "hyperlink").FirstOrDefault();
+            if (link is not null && format.CharacterStyleId == "Hyperlink") format = format with { CharacterStyleId = null };
             foreach (var item in run.Elements())
             {
                 if (item.Name.LocalName is "footnoteReference" or "endnoteReference")
@@ -608,7 +609,8 @@ internal static partial class OpenXmlFormat
         var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
         var notes = new WordNoteWriter(package, document, relationships);
         var navigation = new TextNavigationWriter(package, new WordCommentWriter(package, document, relationships),
-            new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document));
+            new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document),
+            TextStyleResolver.HyperlinkStyleId(document.Styles) ?? "Hyperlink");
         var pictures = new WordPictureWriter(package, document.Assets);
         var figureWriter = new WordFigureWriter(package, relationships);
         var figureGroups = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
@@ -618,9 +620,15 @@ internal static partial class OpenXmlFormat
         var tableStyles = new TextTableStyleResolver(document.TableStyles);
         var layouts = TextSections.Resolve(document);
         if (numbering.HasLists) relationships.Add(("rIdNumbering", "numbering", "numbering.xml"));
+        var theme = document.Styles?.Theme;
+        if (theme is not null)
+        {
+            relationships.Add(("rIdTheme", "theme", "theme/theme1.xml"));
+            package.Add("word/theme/theme1.xml", WriteWordTheme(theme), ThemeMime);
+        }
         WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PunctuationCompression,
             document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
-            notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings));
+            notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings), theme);
         int sectionIndex = 0;
         int tableIndex = 0;
         foreach (var table in tableGroups.At(null, null))
@@ -663,7 +671,8 @@ internal static partial class OpenXmlFormat
         if (document.Styles is not null) package.Identity(StyleSheetIdentityKey, StyleSheetMarker);
         var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing, document.Styles);
         styles.Add(WriteWordTableStyles(document.TableStyles));
-        styles.Add(notes.Styles());
+        var styleIds = Items(styles, "style").Select(style => Attr(style, "styleId")).ToHashSet(StringComparer.Ordinal);
+        styles.Add(notes.Styles().Where(style => styleIds.Add(Attr(style, "styleId"))));
         package.Add("word/styles.xml", styles, "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
 
         XElement WriteSection(int index)
@@ -870,7 +879,7 @@ internal static partial class OpenXmlFormat
             styles.Add(new XElement(W + "docDefaults", defaultRun.HasElements ? new XElement(W + "rPrDefault", defaultRun) : null,
                 defaultParagraph is not null ? new XElement(W + "pPrDefault", defaultParagraph) : null));
         if (sheet is not null)
-            styles.Add(WriteNamedParagraphStyles(sheet));
+            styles.Add(WriteNamedWordStyles(sheet));
         foreach (var role in sheet is null ? Enum.GetValues<ParagraphRole>() : [])
         {
             var name = RoleName(role);
@@ -899,7 +908,7 @@ internal static partial class OpenXmlFormat
                         ParagraphRole.Caption => 20, _ => 23
                     })))));
         }
-        if (hasLinks)
+        if (hasLinks && TextStyleResolver.HyperlinkStyleId(sheet) is null)
             styles.Add(new XElement(W + "style", new XAttribute(W + "type", "character"), new XAttribute(W + "styleId", "Hyperlink"),
                 new XElement(W + "name", new XAttribute(W + "val", "Hyperlink")),
                 new XElement(W + "rPr", new XElement(W + "color", new XAttribute(W + "val", "315F9D")),

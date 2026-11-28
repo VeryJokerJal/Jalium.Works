@@ -371,7 +371,7 @@ public static partial class DocumentOutput
                 appearance.Below = (float?)style.SpaceAfter ?? appearance.Below;
                 bool firstFragment = true;
                 foreach (var fragment in WordColumnFragments(ParagraphPieces(paragraph, document.Assets, appearance.Size,
-                    appearance.Bold, style, measureFloating: true, notes: paragraphNotes[paragraph.Id])))
+                    appearance.Bold, style, styles, measureFloating: true, notes: paragraphNotes[paragraph.Id])))
                 {
                     float above = firstFragment ? appearance.Above : 0;
                     if (!RenderFragment(paragraph, fragment, appearance.Size, appearance.Bold, above, firstFragment)) return pageNumber;
@@ -1122,7 +1122,7 @@ public static partial class DocumentOutput
                 indent = Math.Clamp(indent, 0, Math.Max(0, available - 1));
             }
             foreach (var body in WordLines(pieces?.Where(piece => piece.Picture?.Model.Anchor is null) ??
-                ParagraphPieces(paragraph, context.Document.Assets, size, bold, style, notes: context.Notes[paragraph.Id]),
+                ParagraphPieces(paragraph, context.Document.Assets, size, bold, style, context.Styles, notes: context.Notes[paragraph.Id]),
                 Math.Max(1, available - indent), size, pictureHeight,
                 lineWidth is null ? null : () => Math.Max(1, lineWidth() - indent), alignment: alignment,
                 typography: paragraph.Typography, punctuationCompression: context.Document.PunctuationCompression,
@@ -1507,8 +1507,10 @@ public static partial class DocumentOutput
         }
 
         private static IEnumerable<TextPiece> ParagraphPieces(TextParagraph paragraph, ImmutableDictionary<Guid, RasterAsset> assets,
-            float defaultSize, bool bold, TextStyleProperties style, bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null)
+            float defaultSize, bool bold, TextStyleProperties style, TextStyleResolver styles,
+            bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null)
         {
+            var baseline = style.Bold is null && bold ? style with { Bold = true } : style;
             var noteOffsets = notes?.ToLookup(item => item.Note.Offset);
             if (!paragraph.Links.IsEmpty || noteOffsets?.Count > 0)
             {
@@ -1520,7 +1522,8 @@ public static partial class DocumentOutput
                         foreach (var part in NotePieces(segment.Offset)) yield return part;
                         last = segment.Offset;
                     }
-                    if (Include(segment.Run)) yield return Piece(segment.Run, segment.Link is not null, segment.Offset);
+                    if (Include(segment.Run))
+                        foreach (var piece in Pieces(segment.Run, segment.Link is not null, segment.Offset)) yield return piece;
                     end = segment.Offset + segment.Run.Text.Length;
                 }
                 if (end != last)
@@ -1530,7 +1533,8 @@ public static partial class DocumentOutput
             int source = 0;
             foreach (var run in paragraph.Runs)
             {
-                if (Include(run)) yield return Piece(run, false, source);
+                if (Include(run))
+                    foreach (var piece in Pieces(run, false, source)) yield return piece;
                 source += run.Text.Length;
             }
 
@@ -1543,13 +1547,16 @@ public static partial class DocumentOutput
                     yield return new TextPiece(entry.Label, null, Math.Max(6, defaultSize * .65f), NoteInk, SourceStart: at, NoteId: entry.Note.Id);
             }
 
-            TextPiece Piece(TextRun run, bool linked, int offset) => new(run.Text, run.Format.Font ?? style.Font, (float?)run.Format.PointSize ?? defaultSize,
-                FixedPageColor.Parse(run.Format.Color ?? (linked ? null : style.Color), linked ? 0xff315f9d : 0xff1b2823),
-                TextStyleResolver.Flag(run.Format.Bold, run.Format, TextFormatOverride.Bold, bold),
-                TextStyleResolver.Flag(run.Format.Italic, run.Format, TextFormatOverride.Italic, style.Italic == true),
-                TextStyleResolver.Flag(run.Format.Underline, run.Format, TextFormatOverride.Underline, linked || style.Underline == true),
-                (run.Picture ?? run.ContentControl?.Picture) is { } picture ? new InlinePicture(picture, assets[picture.AssetId]) : null, offset,
-                SnapToGrid: run.Format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl);
+            IEnumerable<TextPiece> Pieces(TextRun run, bool linked, int offset)
+            {
+                var format = styles.EffectiveRun(run.Format, baseline, linked);
+                var picture = run.Picture ?? run.ContentControl?.Picture;
+                var image = picture is null ? null : new InlinePicture(picture, assets[picture.AssetId]);
+                foreach (var range in TextScriptFontLayout.Split(run.Text, format))
+                    yield return new TextPiece(range.Text, range.Family, (float?)format.PointSize ?? defaultSize,
+                        FixedPageColor.Parse(format.Color, 0xff1b2823), format.Bold, format.Italic, format.Underline, image,
+                        offset + range.Offset, SnapToGrid: format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl);
+            }
         }
 
         private void DrawSingle(FixedPageCanvas canvas, string text, float left, float top, float width, TextPiece style, ParagraphAlignment alignment = ParagraphAlignment.Left)

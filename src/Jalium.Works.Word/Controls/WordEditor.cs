@@ -256,7 +256,7 @@ public partial class WordEditor : DocumentPane
                 {
                     ProjectedAlignment = alignment
                 });
-                PresentParagraph(para, model);
+                PresentParagraph(para, model, styles, style with { Bold = Equals(para.FontWeight, FontWeights.Bold) });
                 if (marker is { Text.Length: > 0 })
                     ProjectListMarker(para, marker);
                 flow.Blocks.Add(para);
@@ -593,24 +593,7 @@ public partial class WordEditor : DocumentPane
                         continue;
                     }
 
-                    var localSize = run.ReadLocalValue(TextElement.FontSizeProperty);
-                    var font = run.ReadLocalValue(TextElement.FontFamilyProperty) as FontFamily;
-                    var color = run.ReadLocalValue(TextElement.ForegroundProperty) as SolidColorBrush;
-                    var weight = run.ReadLocalValue(TextElement.FontWeightProperty);
-                    var slant = run.ReadLocalValue(TextElement.FontStyleProperty);
-                    var decorations = run.ReadLocalValue(TextElement.TextDecorationsProperty);
-                    bool bold = Equals(weight, FontWeights.Bold), italic = Equals(slant, FontStyles.Italic);
-                    bool underlined = decorations is TextDecorationCollection { Count: > 0 };
-                    yield return new TextRun(IsLiteralPictureCharacter(run) ? content : StripPictureCharacters(content), new TextFormat(font?.Source,
-                        localSize is double size ? size / DipsPerPoint : null,
-                        color is null ? null : $"#{color.Color.R:X2}{color.Color.G:X2}{color.Color.B:X2}",
-                        bold, italic, underlined)
-                    {
-                        SnapToGrid = run.GetValue(RunSnapToGridProperty) as bool?,
-                        ExplicitOverrides = (!bold && weight is FontWeight ? TextFormatOverride.Bold : TextFormatOverride.None) |
-                            (!italic && slant is FontStyle ? TextFormatOverride.Italic : TextFormatOverride.None) |
-                            (!underlined && !ReferenceEquals(decorations, DependencyProperty.UnsetValue) ? TextFormatOverride.Underline : TextFormatOverride.None)
-                    });
+                    yield return new TextRun(IsLiteralPictureCharacter(run) ? content : StripPictureCharacters(content), ReadRunFormat(run));
                 }
             }
         }
@@ -628,19 +611,72 @@ public partial class WordEditor : DocumentPane
             NavigateTo(range.ParagraphId, range.Start + 1, 0);
     }
 
-    private static Run PresentRun(TextRun model)
+    private sealed record RunStyleProjection(TextFormat Original, TextFormat Display);
+
+    private static readonly DependencyProperty RunStyleProjectionProperty = DependencyProperty.RegisterAttached(
+        "RunStyleProjection", typeof(RunStyleProjection), typeof(WordEditor), new PropertyMetadata(null));
+
+    private static TextFormat ReadLocalRunFormat(Run run)
     {
+        var localSize = run.ReadLocalValue(TextElement.FontSizeProperty);
+        var font = run.ReadLocalValue(TextElement.FontFamilyProperty) as FontFamily;
+        var color = run.ReadLocalValue(TextElement.ForegroundProperty) as SolidColorBrush;
+        var weight = run.ReadLocalValue(TextElement.FontWeightProperty);
+        var slant = run.ReadLocalValue(TextElement.FontStyleProperty);
+        var decorations = run.ReadLocalValue(TextElement.TextDecorationsProperty);
+        bool bold = Equals(weight, FontWeights.Bold), italic = Equals(slant, FontStyles.Italic);
+        bool underlined = decorations is TextDecorationCollection { Count: > 0 };
+        return new TextFormat(font?.Source, localSize is double size ? size / DipsPerPoint : null,
+            color is null ? null : $"#{color.Color.R:X2}{color.Color.G:X2}{color.Color.B:X2}", bold, italic, underlined)
+        {
+            SnapToGrid = run.GetValue(RunSnapToGridProperty) as bool?,
+            ExplicitOverrides = (!bold && weight is FontWeight ? TextFormatOverride.Bold : TextFormatOverride.None) |
+                (!italic && slant is FontStyle ? TextFormatOverride.Italic : TextFormatOverride.None) |
+                (!underlined && !ReferenceEquals(decorations, DependencyProperty.UnsetValue) ? TextFormatOverride.Underline : TextFormatOverride.None)
+        };
+    }
+
+    private static TextFormat ReadRunFormat(Run run)
+    {
+        var local = ReadLocalRunFormat(run);
+        if (run.GetValue(RunStyleProjectionProperty) is not RunStyleProjection projection) return local;
+        var original = projection.Original;
+        var display = projection.Display;
+        if (local == display) return original;
+        var edited = display.ExplicitOverrides ^ local.ExplicitOverrides;
+        if (display.Bold != local.Bold) edited |= TextFormatOverride.Bold;
+        if (display.Italic != local.Italic) edited |= TextFormatOverride.Italic;
+        if (display.Underline != local.Underline) edited |= TextFormatOverride.Underline;
+        return original with
+        {
+            Font = local.Font == display.Font ? original.Font : local.Font,
+            Fonts = local.Font == display.Font ? original.Fonts : null,
+            Color = local.Color == display.Color ? original.Color : local.Color,
+            ThemeColor = local.Color == display.Color ? original.ThemeColor : null,
+            PointSize = local.PointSize == display.PointSize ? original.PointSize : local.PointSize,
+            Bold = edited.HasFlag(TextFormatOverride.Bold) ? local.Bold : original.Bold,
+            Italic = edited.HasFlag(TextFormatOverride.Italic) ? local.Italic : original.Italic,
+            Underline = edited.HasFlag(TextFormatOverride.Underline) ? local.Underline : original.Underline,
+            SnapToGrid = local.SnapToGrid,
+            ExplicitOverrides = (original.ExplicitOverrides & ~edited) | (local.ExplicitOverrides & edited)
+        };
+    }
+
+    private static Run PresentRun(TextRun model, TextFormat? effective = null)
+    {
+        var format = effective ?? model.Format;
         var run = new Run(model.Text);
-        if (model.Format.Font is { } font) run.FontFamily = new FontFamily(font);
-        if (model.Format.PointSize is { } size) run.FontSize = size * DipsPerPoint;
-        if (model.Format.Color is { } color) run.Foreground = UiState.Brush(color);
-        if (model.Format.Bold) run.FontWeight = FontWeights.Bold;
-        else if (model.Format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold)) run.FontWeight = FontWeights.Normal;
-        if (model.Format.Italic) run.FontStyle = FontStyles.Italic;
-        else if (model.Format.ExplicitOverrides.HasFlag(TextFormatOverride.Italic)) run.FontStyle = FontStyles.Normal;
-        if (model.Format.Underline) run.TextDecorations = TextDecorations.Underline;
-        else if (model.Format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline)) run.TextDecorations = new TextDecorationCollection();
-        if (model.Format.SnapToGrid is { } snap) run.SetValue(RunSnapToGridProperty, snap);
+        if (format.Font is { } font) run.FontFamily = new FontFamily(font);
+        if (format.PointSize is { } size) run.FontSize = size * DipsPerPoint;
+        if (format.Color is { } color) run.Foreground = UiState.Brush(color);
+        if (format.Bold) run.FontWeight = FontWeights.Bold;
+        else if (effective is not null || format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold)) run.FontWeight = FontWeights.Normal;
+        if (format.Italic) run.FontStyle = FontStyles.Italic;
+        else if (effective is not null || format.ExplicitOverrides.HasFlag(TextFormatOverride.Italic)) run.FontStyle = FontStyles.Normal;
+        if (format.Underline) run.TextDecorations = TextDecorations.Underline;
+        else if (effective is not null || format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline)) run.TextDecorations = new TextDecorationCollection();
+        if (format.SnapToGrid is { } snap) run.SetValue(RunSnapToGridProperty, snap);
+        if (effective is not null) run.SetValue(RunStyleProjectionProperty, new RunStyleProjection(model.Format, ReadLocalRunFormat(run)));
         return run;
     }
 
