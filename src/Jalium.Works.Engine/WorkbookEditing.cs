@@ -93,7 +93,8 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
             sheet.SparklineGroups.Any(group => group.Members.Any(member => member.SourceSheetId == SheetId))))
             throw new InvalidDataException("其他工作表的迷你图仍在使用此源工作表。请先删除或调整迷你图。");
         return workbook with {
-            Sheets = WorkbookReferences.RewriteSheets(workbook.Sheets.RemoveAt(index), removed.Name, null),
+            Sheets = WorkbookReferences.RewriteSheets(workbook.Sheets.RemoveAt(index), removed.Name, null)
+                .Select(sheet => WorksheetAdvancedFilters.WithoutSheet(sheet, SheetId)).ToImmutableArray(),
             DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, removed, null),
             DataConnections = workbook.DataConnections.RemoveAll(item => item.Definition.WorksheetId == SheetId)
         };

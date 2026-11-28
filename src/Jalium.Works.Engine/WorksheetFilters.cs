@@ -62,8 +62,9 @@ public sealed record SetWorksheetFilter(Guid SheetId, WorksheetFilter? Filter) :
         var sheet = workbook.Sheets[index];
         WorksheetFilters.Validate(Filter, sheet.ManuallyHiddenRows);
         WorksheetFilters.CheckBudget(sheet with { AutoFilter = Filter });
-        return WorksheetFilters.Equal(sheet.AutoFilter, Filter) ? workbook :
-            workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { AutoFilter = Filter }) };
+        var advanced = sheet.AdvancedFilter is { } state ? WorksheetAdvancedFilters.Clear(state) : null;
+        return WorksheetFilters.Equal(sheet.AutoFilter, Filter) && advanced == sheet.AdvancedFilter ? workbook :
+            workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { AutoFilter = Filter, AdvancedFilter = advanced }) };
     }
 }
 
@@ -81,9 +82,13 @@ public sealed record SetWorkbookTableFilter(Guid SheetId, Guid TableId, Immutabl
         var table = sheet.Tables[tableIndex];
         var next = new WorksheetFilter(table.FilterRange, Columns);
         WorksheetFilters.Validate(next, []);
-        if (WorksheetFilters.Equal(new WorksheetFilter(table.FilterRange, table.FilterColumns), next)) return workbook;
+        var advanced = sheet.AdvancedFilter is { IsActive: true } state && !Columns.IsEmpty && state.Source.Intersects(table.FilterRange)
+            ? WorksheetAdvancedFilters.Clear(state) : sheet.AdvancedFilter;
+        if (WorksheetFilters.Equal(new WorksheetFilter(table.FilterRange, table.FilterColumns), next) && advanced == sheet.AdvancedFilter)
+            return workbook;
         var replacement = sheet with
         {
+            AdvancedFilter = advanced,
             Tables = sheet.Tables.SetItem(tableIndex, table with { FilterColumns = Columns,
                 ShowFilterButtons = table.ShowFilterButtons || !Columns.IsEmpty })
         };
@@ -179,7 +184,9 @@ internal static class WorksheetFilters
     internal const int MaximumComparisons = 2;
     internal const int MaximumCriteriaApplications = 2_000_000;
 
-    internal static bool HasActive(Worksheet sheet) => sheet.AutoFilter is { Columns.IsEmpty: false } ||
+    internal static bool HasActive(Worksheet sheet) => sheet.AdvancedFilter is { IsActive: true } || HasColumnFilters(sheet);
+
+    internal static bool HasColumnFilters(Worksheet sheet) => sheet.AutoFilter is { Columns.IsEmpty: false } ||
         sheet.Tables.Any(table => !table.FilterColumns.IsEmpty);
 
     internal static bool UsesVisuals(Worksheet sheet) =>

@@ -46,6 +46,8 @@ public static partial class WorksSdk
             "按工作表的数据验证条件调整输入。", error: error),
         WorksheetMergeException merge => Error("MERGED_CELL_CONFLICT", merge.Range.ToString(), merge.Message,
             "调整合并范围或编辑左上单元格。", error: error),
+        WorksheetAdvancedFilterOverwriteException extract => Error("ADVANCED_FILTER_OVERWRITE", extract.Output.Range.ToString(), extract.Message,
+            "预览提取范围后确认覆盖，或选择其他位置。", error: error),
         WorksheetSpillEditException spill => Error("SPILL_DESTINATION_READ_ONLY", spill.Address.ToString(), spill.Message,
             "修改或删除公式锚点。", error: error),
         WorksheetArrayEditException array => Error("FIXED_ARRAY_EDIT_CONFLICT", array.Range.ToString(), array.Message,

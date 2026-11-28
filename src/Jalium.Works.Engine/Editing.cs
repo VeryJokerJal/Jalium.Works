@@ -98,6 +98,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetConditionalFormats), "setWorksheetConditionalFormats")]
 [JsonDerivedType(typeof(SetWorksheetFilter), "setWorksheetFilter")]
 [JsonDerivedType(typeof(SetWorkbookTableFilter), "setWorkbookTableFilter")]
+[JsonDerivedType(typeof(ApplyWorksheetAdvancedFilter), "applyWorksheetAdvancedFilter")]
+[JsonDerivedType(typeof(ClearWorksheetAdvancedFilter), "clearWorksheetAdvancedFilter")]
 [JsonDerivedType(typeof(SetWorksheetOutline), "setWorksheetOutline")]
 [JsonDerivedType(typeof(InsertWorksheetSubtotals), "insertWorksheetSubtotals")]
 [JsonDerivedType(typeof(SetWorksheetPrintSettings), "setWorksheetPrintSettings")]
@@ -692,6 +694,9 @@ internal static class DocumentValidation
             foreach (var (address, cell) in sheet.Cells)
                 Cell(address, cell ?? throw new InvalidDataException("单元格为空。"));
         }
+        foreach (var sheet in sheets)
+            if (sheet.AdvancedFilter is { } advanced && !WorksheetAdvancedFilters.Valid(sheet, advanced, ids))
+                throw new InvalidDataException("高级筛选的数据区域、条件或隐藏行无效。");
         WorkbookTables.Validate(sheets);
         WorkbookLegacyArrays.Validate(sheets);
         WorkbookPivots.Validate(sheets);

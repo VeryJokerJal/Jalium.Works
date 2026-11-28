@@ -122,6 +122,7 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         var conditional = RewriteConditionalFormats(source, edited, moveCells);
         var editable = moveCells ? MoveEditableRanges(source.EditableRanges) : source.EditableRanges;
         var filter = moveCells ? MoveFilter(source.AutoFilter) : source.AutoFilter;
+        var advanced = MoveAdvancedFilter(source.AdvancedFilter, edited.Id, moveCells);
         var print = moveCells ? MovePrinting(source.PrintSettings) : source.PrintSettings;
         var hidden = moveCells && Axis == WorksheetAxis.Row && !source.ManuallyHiddenRows.IsEmpty
             ? source.ManuallyHiddenRows.Select(MoveCoordinate).OfType<int>().ToImmutableArray()
@@ -133,11 +134,12 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         var heights = moveCells && Axis == WorksheetAxis.Row ? MoveRowHeights(source.RowHeights) : source.RowHeights;
         var updated = cells.ToImmutable();
         var revised = ReferenceEquals(updated, source.Cells) && pane == source.FrozenPane && rules == source.Validations &&
-            merges == source.Merges && conditional == source.ConditionalFormats && editable == source.EditableRanges && filter == source.AutoFilter && print == source.PrintSettings &&
+            merges == source.Merges && conditional == source.ConditionalFormats && editable == source.EditableRanges &&
+            filter == source.AutoFilter && advanced == source.AdvancedFilter && print == source.PrintSettings &&
             heights == source.RowHeights && outline == source.Outline && hiddenColumns.SequenceEqual(source.ManuallyHiddenColumns) &&
             (hidden == source.ManuallyHiddenRows || hidden.SequenceEqual(source.ManuallyHiddenRows))
             ? source : source with { Cells = updated, FrozenPane = pane, Validations = rules, Merges = merges,
-                ConditionalFormats = conditional, EditableRanges = editable, AutoFilter = filter, ManuallyHiddenRows = hidden,
+                ConditionalFormats = conditional, EditableRanges = editable, AutoFilter = filter, AdvancedFilter = advanced, ManuallyHiddenRows = hidden,
                 PrintSettings = print, RowHeights = heights, ManuallyHiddenColumns = hiddenColumns, Outline = outline };
         var change = this;
         revised = WorkbookCharts.RewriteSources(revised, formula => WorkbookReferences.RewriteStructure(formula, source.Name, edited.Name, change));
@@ -194,6 +196,32 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         WorksheetFilters.Validate(result, []);
         return result;
     }
+
+    private WorksheetAdvancedFilter? MoveAdvancedFilter(WorksheetAdvancedFilter? filter, Guid editedId, bool moveSource)
+    {
+        if (filter is null) return null;
+        var change = this;
+        var source = moveSource ? MoveHeaderRange(filter.Source) : filter.Source;
+        if (source is not { } area || area.Top == area.Bottom) return null;
+        var criteria = MoveAddress(filter.Criteria);
+        if (criteria is { Range: var tests } && tests.Top == tests.Bottom) criteria = null;
+        var headers = MoveAddress(filter.ExtractHeaders);
+        var output = filter.ExtractHeaders?.SheetId == editedId && filter.LastExtract is { } last
+            ? MoveHeaderRange(last) : filter.LastExtract;
+        var state = filter.Criteria is not null && criteria is null ? WorksheetAdvancedFilters.Clear(filter) : filter;
+        var hidden = moveSource && Axis == WorksheetAxis.Row && !state.FilteredRows.IsEmpty
+            ? state.FilteredRows.Select(MoveCoordinate).OfType<int>().ToImmutableArray() : state.FilteredRows;
+        return state with { Source = area, Criteria = criteria, ExtractHeaders = headers, LastExtract = headers is null ? null : output,
+            FilteredRows = hidden.SequenceEqual(state.FilteredRows) ? state.FilteredRows : hidden };
+
+        WorksheetRangeAddress? MoveAddress(WorksheetRangeAddress? address)
+            => address is { } reference && reference.SheetId == editedId
+                ? change.MoveHeaderRange(reference.Range) is { } changed ? reference with { Range = changed } : null
+                : address;
+    }
+
+    private CellRange? MoveHeaderRange(CellRange range)
+        => Axis == WorksheetAxis.Row && MoveCoordinate(range.Top) is null ? null : MoveCellRange(range);
 
     private ImmutableArray<WorksheetValidation> RewriteValidations(Worksheet source, Worksheet edited, bool move)
     {

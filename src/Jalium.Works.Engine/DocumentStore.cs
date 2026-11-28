@@ -309,7 +309,7 @@ public static partial class DocumentStore
                 notices.Add(new("EXPORT-TABLES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本会保留结构化表格的单元格数据。表名、计算列和样式随源工作簿保留。"));
             if (!workbook.Sheets[0].Merges.IsEmpty || !workbook.Sheets[0].Validations.IsEmpty || !workbook.Sheets[0].ConditionalFormats.IsEmpty)
                 notices.Add(new("EXPORT-REGIONS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留合并区域、数据验证或条件格式。"));
-            if (workbook.Sheets[0].AutoFilter is not null || !workbook.Sheets[0].ManuallyHiddenRows.IsEmpty ||
+            if (workbook.Sheets[0].AutoFilter is not null || workbook.Sheets[0].AdvancedFilter is not null || !workbook.Sheets[0].ManuallyHiddenRows.IsEmpty ||
                 !workbook.Sheets[0].ManuallyHiddenColumns.IsEmpty || workbook.Sheets[0].Outline is { Groups.IsEmpty: false })
                 notices.Add(new("EXPORT-FILTER", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本包含各行列的数据。筛选、大纲和隐藏状态随源工作簿保留。"));
             if (workbook.Sheets.Any(sheet => !sheet.Charts.IsEmpty))

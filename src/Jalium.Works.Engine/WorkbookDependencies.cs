@@ -112,7 +112,7 @@ public sealed partial class WorkbookCalculation
            workbook.DefinedNames.SequenceEqual(SourceWorkbook.DefinedNames) && workbook.Sheets.Length == _sheets.Count &&
            workbook.ExternalLinks == SourceWorkbook.ExternalLinks &&
            workbook.Sheets.All(sheet => _sheets.TryGetValue(sheet.Id, out var old) && sheet.Name == old.Name &&
-               sheet.Tables.SequenceEqual(old.Tables) && sheet.AutoFilter == old.AutoFilter &&
+               sheet.Tables.SequenceEqual(old.Tables) && sheet.AutoFilter == old.AutoFilter && sheet.AdvancedFilter == old.AdvancedFilter &&
                sheet.ManuallyHiddenRows.SequenceEqual(old.ManuallyHiddenRows) && sheet.Outline == old.Outline &&
                sheet.ManuallyHiddenColumns.SequenceEqual(old.ManuallyHiddenColumns) &&
                (sheet.ConditionalFormats == old.ConditionalFormats || !WorksheetFilters.UsesVisuals(sheet)));

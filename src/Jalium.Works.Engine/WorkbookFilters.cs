@@ -48,9 +48,12 @@ public sealed partial class WorkbookCalculation
     {
         if (_rowVisibility.TryGetValue(sheet.Id, out var existing)) return existing;
         var collapsed = sheet.Outline?.CollapsedPositions(WorksheetAxis.Row) ?? [];
-        if (_ignoreFilters || !WorksheetFilters.HasActive(sheet))
-            return _rowVisibility[sheet.Id] = sheet.ManuallyHiddenRows.IsEmpty && collapsed.IsEmpty ? WorksheetRowVisibility.All :
-                new WorksheetRowVisibility([], sheet.ManuallyHiddenRows, true, collapsed);
+        if (_ignoreFilters || !WorksheetFilters.HasColumnFilters(sheet))
+        {
+            var excluded = !_ignoreFilters && sheet.AdvancedFilter is { IsActive: true } active ? active.FilteredRows : [];
+            return _rowVisibility[sheet.Id] = excluded.IsEmpty && sheet.ManuallyHiddenRows.IsEmpty && collapsed.IsEmpty ? WorksheetRowVisibility.All :
+                new WorksheetRowVisibility(excluded, sheet.ManuallyHiddenRows, true, collapsed);
+        }
 
         var evaluator = _filterCalculation ??= new WorkbookCalculation(SourceWorkbook, _evaluationTime, _importedDynamicBounds)
         {
@@ -75,7 +78,8 @@ public sealed partial class WorkbookCalculation
     private WorksheetRowVisibility ProjectFilters(Worksheet sheet, ImmutableArray<int> collapsed, CancellationToken token)
     {
         var comparison = new Evaluation(this, sheet);
-        var hidden = new HashSet<int>();
+        var advanced = sheet.AdvancedFilter is { IsActive: true } state ? state.FilteredRows : [];
+        var hidden = advanced.ToHashSet();
         foreach (var filter in WorksheetFilters.Active(sheet))
         {
             var columns = filter.Columns.Select(column => (Column: filter.Range.Left + column.Column, Test: Predicate(filter.Range, column))).ToArray();
@@ -96,7 +100,7 @@ public sealed partial class WorkbookCalculation
         }
         return new WorksheetRowVisibility([.. hidden.Order()], sheet.ManuallyHiddenRows, true, collapsed);
 
-        WorksheetRowVisibility Incomplete() => new([], sheet.ManuallyHiddenRows, false, collapsed);
+        WorksheetRowVisibility Incomplete() => new(advanced, sheet.ManuallyHiddenRows, false, collapsed);
 
         Func<CellAddress, bool?> Predicate(CellRange range, WorksheetFilterColumn column)
         {

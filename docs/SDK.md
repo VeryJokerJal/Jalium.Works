@@ -121,6 +121,12 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 宿主可在 `CellGrid` 控件模板中通过 `CellSurface.FilterGlyph` 和 `CellSurface.ActiveFilterGlyph` 替换表头的筛选图形。路径坐标以按钮中心为原点。
 
+`ApplyWorksheetAdvancedFilter` 接受数据区域、可选条件区域及可选提取标题区域。条件区同一行的条件须同时满足，任一条件行匹配即可。重复标题可以为同一字段指定上下限。普通文字按前缀匹配，显式等号可指定精确匹配，`*`、`?` 与 `~` 支持通配和转义。公式条件使用与数据标题不同的名称或空标题，并用相对引用指向第一条记录。条件与提取区域可通过 `WorksheetRangeAddress.TryParse` 使用本地或带工作表名的 A1 引用。
+
+`ExcelSdk.PreviewAdvancedFilterAsync` 返回预览修订、匹配的源行索引、提取范围和将被替换的单元格数。提取到空起点时输出全部列，预先填写标题可指定列和顺序。唯一记录比较所选列的显示值并保留首次出现的记录。提取写入计算值及直接格式。使用预览修订调用 `ApplyAdvancedFilter`，并以 `AllowOverwrite` 明确授权替换已有内容。目标被占用且未确认时返回 `ADVANCED_FILTER_OVERWRITE`。
+
+原地筛选结果在应用时保存，并参与 `SUBTOTAL` 和 PDF 输出。`ReapplyAdvancedFilter` 重新计算已保存条件，`ClearAdvancedFilter` 移除筛选隐藏。原生命名区域、筛选标记和隐藏行写入 XLSX，Works 附加信息保存唯一记录选项、历史提取边界及独立的行可见性。第三方 XLSX 缺少已选条件或去重选项时可保留已保存结果，重新应用前可在窗格补充设置。
+
 `SetTextList` 原子提交列表样式、实例和段落指派。级别从零开始，`TextNumbering.Resolve` 按正文顺序计算标记，包括锚定表格单元格的段落。编号定义支持起始值、重启层、占位符、缩进和段落样式绑定。应用新的实例可重启或自定义起点，重复引用已有实例可继续编号。
 
 `SetTextSectionBreak` 按正文段落 ID 设置节断点、节起始方式和可选的节内版式。`SetFirstPageNumber` 设置首节的页码起点。`TextDocument.GetSectionLayouts()` 返回按正文排列的有效布局。`RemoveTextSectionBreak` 将断点两侧内容合并到后节的版式。连续分节在纸张和边距一致且页码连续时可共用物理页面，页面沿用开启该页的节的页眉页脚。

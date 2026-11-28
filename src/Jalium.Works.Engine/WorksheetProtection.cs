@@ -116,7 +116,7 @@ public static class WorksheetProtectionPolicy
         if (workbook.Protection is { LockStructure: true } && command is AddWorksheet or RenameWorksheet or DeleteWorksheet)
             throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
         if (command is EditBatch or SetCells or FillRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
-            SetFrozenPane or SetWorksheetPrintSettings or AddWorksheet or RenameWorksheet or DeleteWorksheet)
+            SetFrozenPane or SetWorksheetPrintSettings or AddWorksheet or RenameWorksheet or DeleteWorksheet or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
 
         var targets = command.Targets;
@@ -138,6 +138,9 @@ public static class WorksheetProtectionPolicy
                 continue;
             if (command is SetWorkbookTableFilter tableFilter && protection.AllowFilter &&
                 sheet.Tables.Any(table => table.Id == tableFilter.TableId && table.ShowFilterButtons))
+                continue;
+            if (protection.AllowFilter && (command is ClearWorksheetAdvancedFilter ||
+                command is ApplyWorksheetAdvancedFilter advanced && sheet.AdvancedFilter is { IsActive: true } active && advanced.Source == active.Source))
                 continue;
             if (command is SetWorksheetRowHeight && protection.AllowFormatting) continue;
             throw new SpreadsheetProtectionException("工作表已保护，当前操作需要先取消保护。", sheet.Id);

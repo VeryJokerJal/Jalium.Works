@@ -39,6 +39,7 @@ internal static partial class OpenXmlFormat
 
         var sheets = ImmutableArray.CreateBuilder<Worksheet>();
         var sheetParts = new List<string>();
+        var advancedFilterMarks = new List<(string Part, bool InPlace)>();
         var sparklineExtensions = new List<KeyValuePair<string, XElement>?>();
         var scopes = new List<Guid?>();
         var printNames = Items(Child(main, "definedNames"), "definedName")
@@ -177,6 +178,8 @@ internal static partial class OpenXmlFormat
             sheets.Add(modeledSheet);
             scopes.Add(sheetId);
             sheetParts.Add(sheetPart);
+            advancedFilterMarks.Add((sheetPart, Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } propertiesWithFilter &&
+                Flag(propertiesWithFilter, "filterMode")));
             sparklineExtensions.Add(extensions.FirstOrDefault(IsSparklineExtension)?.Elements().FirstOrDefault() is { } groups
                 ? new KeyValuePair<string, XElement>(sheetPart, groups) : null);
         }
@@ -186,18 +189,21 @@ internal static partial class OpenXmlFormat
         var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
         var workbook = new WorkbookDocument(package.Identity("document"), withPivots)
         {
-            DefinedNames = ReadDefinedNames(package, Child(main, "definedNames"), scopes, part, notices),
             ExternalLinks = ReadExternalWorkbookLinks(package, part, main, notices),
             DateSystem = dateSystem,
             LegacyImplicitIntersection = ReadLegacyFormulaMode(main),
             Protection = ReadWorkbookProtection(Child(main, "workbookProtection"), part, notices)
         };
+        var nativeNames = Child(main, "definedNames");
+        var advancedNames = new HashSet<XElement>();
+        workbook = ReadAdvancedFilters(package, workbook, nativeNames, scopes, advancedFilterMarks, explicitManualRows, advancedNames, notices);
+        workbook = workbook with { DefinedNames = ReadDefinedNames(package, nativeNames, scopes, advancedNames, part, notices) };
         return SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) },
             explicitManualRows, filterContext.DynamicBounds);
     }
 
     private static ImmutableArray<WorkbookDefinedName> ReadDefinedNames(PackageReader package, XElement? source,
-        IReadOnlyList<Guid?> scopes, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+        IReadOnlyList<Guid?> scopes, IReadOnlySet<XElement> advancedNames, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var definitions = ImmutableArray.CreateBuilder<WorkbookDefinedName>();
         var keys = new HashSet<(Guid?, string)>();
@@ -207,7 +213,7 @@ internal static partial class OpenXmlFormat
         {
             package.CheckCancellation();
             int entry = index++;
-            if (string.Equals(Attr(item, "name"), FilterDatabaseName, StringComparison.OrdinalIgnoreCase))
+            if (advancedNames.Contains(item) || string.Equals(Attr(item, "name"), FilterDatabaseName, StringComparison.OrdinalIgnoreCase))
                 continue;
             if (IsWorksheetPrintName(Attr(item, "name")))
             {
@@ -471,8 +477,9 @@ internal static partial class OpenXmlFormat
             var sheetRelationships = new List<(string Id, string Type, string Target)>();
             WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks);
             WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
+            WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
-                WriteWorksheetProperties(sheet.PrintSettings, !visibility.FilteredRows.IsEmpty, sheet.Outline),
+                WriteWorksheetProperties(sheet.PrintSettings, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty, sheet.Outline),
                 WriteFrozenPane(sheet.FrozenPane),
                 sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty ||
                     rowOutline.MaximumLevel > 0 || columnOutline.MaximumLevel > 0
@@ -529,10 +536,13 @@ internal static partial class OpenXmlFormat
 
     private static XElement? WriteDefinedNames(PackageWriter package, WorkbookDocument document)
     {
-        if (document.DefinedNames.IsDefaultOrEmpty && document.Sheets.All(sheet => sheet.AutoFilter is null &&
+        if (document.DefinedNames.IsDefaultOrEmpty && document.Sheets.All(sheet => sheet.AutoFilter is null && sheet.AdvancedFilter is null &&
                 sheet.PrintSettings is null or { PrintArea: null, RepeatRows: null, RepeatColumns: null })) return null;
         var indices = document.Sheets.Select((sheet, index) => (sheet.Id, index)).ToDictionary(entry => entry.Id, entry => entry.index);
-        return new XElement(S + "definedNames", document.DefinedNames.Select((definition, index) =>
+        var filterNames = NativeFilterNames(document).ToArray();
+        var reserved = filterNames.Select(item => WorkbookNames.Key(item.Scope, item.Name)).ToHashSet();
+        var names = document.DefinedNames.Where(definition => !reserved.Contains(WorkbookNames.Key(definition.WorksheetId, definition.Name)));
+        return new XElement(S + "definedNames", names.Select((definition, index) =>
         {
             package.Identity($"definedName:{index}", definition.Id);
             return new XElement(S + "definedName", new XAttribute("name", definition.Name),
@@ -540,10 +550,9 @@ internal static partial class OpenXmlFormat
                 definition.Hidden ? new XAttribute("hidden", 1) : null,
                 definition.Comment is { } comment ? new XAttribute("comment", comment) : null,
                 WorkbookReferences.FutureFunctions(WorkbookCalculation.CanonicalExternalSlots(document, definition.Formula)[1..], toOpenXml: true));
-        }), document.Sheets.Select((sheet, index) => sheet.AutoFilter is { } filter
-            ? new XElement(S + "definedName", new XAttribute("name", FilterDatabaseName), new XAttribute("localSheetId", index),
-                new XAttribute("hidden", 1), "'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!" +
-                FilterRangeText(filter.Range, absolute: true)) : null), document.Sheets.SelectMany(WriteWorksheetPrintNames));
+        }), filterNames.Select(item => new XElement(S + "definedName", new XAttribute("name", item.Name),
+            new XAttribute("localSheetId", indices[item.Scope]), item.Hidden ? new XAttribute("hidden", 1) : null,
+            QualifiedRange(document, item.Address))), document.Sheets.SelectMany(WriteWorksheetPrintNames));
     }
 
     private static XElement? WriteFrozenPane(FrozenWorksheetPane pane)

@@ -27,6 +27,7 @@ public partial class ExcelEditor
         internal FilterTools(ExcelEditor owner)
         {
             _owner = owner;
+            Advanced = new(owner, ToggleAdvancedPanel);
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
             UseSelection = new(CaptureSelection, () => owner._grid is not null && _tableId is null);
             Apply = new(ApplyFilter, () => owner.CanEdit);
@@ -36,6 +37,7 @@ public partial class ExcelEditor
         }
 
         public WorksCommand Toggle { get; }
+        public AdvancedFilterTools Advanced { get; }
         public WorksCommand UseSelection { get; }
         public WorksCommand Apply { get; }
         public WorksCommand Reapply { get; }
@@ -128,8 +130,13 @@ public partial class ExcelEditor
         {
             IsOpen = false;
             _optionRequest.Cancel();
+            Advanced.Close();
         }
-        internal void Dispose() => _optionRequest.Dispose();
+        internal void Dispose()
+        {
+            _optionRequest.Dispose();
+            Advanced.Dispose();
+        }
 
         internal void UpdateCommands()
         {
@@ -145,6 +152,7 @@ public partial class ExcelEditor
 
         internal void Refresh(bool forceScope = false)
         {
+            Advanced.Refresh();
             if (_owner.ActiveSheet is not { } sheet) return;
             bool changedSheet = _sheetId != sheet.Id;
             int oldIndex = ScopeIndex;
@@ -189,7 +197,7 @@ public partial class ExcelEditor
                 }
             }
             else if (IsOpen && Mode is 2 or 4) RequestOptions();
-            IsActive = WorksheetFilters.HasActive(sheet);
+            IsActive = WorksheetFilters.HasColumnFilters(sheet);
             Summary = Describe(sheet, filter);
             UpdateCommands();
         }
@@ -225,6 +233,32 @@ public partial class ExcelEditor
         private void OpenAt(CellAddress? address, bool selectColumn)
         {
             if (_owner.ActiveSheet is not { } sheet) return;
+            Advanced.Close();
+            PreparePanel();
+            IsOpen = true;
+            _tables = sheet.Tables;
+            _tableId = selectColumn && address is { } cell ? _tables.FirstOrDefault(table =>
+                table.ShowFilterButtons && table.FilterRange.Top == cell.Row && table.FilterRange.Contains(cell))?.Id : TableAt(address)?.Id;
+            Notify(nameof(ScopeIndex));
+            Refresh(forceScope: true);
+            if (selectColumn && address is { } target)
+            {
+                Column = CellAddress.ColumnLabel(target.Column);
+                LoadColumn(target.Column);
+            }
+        }
+
+        private void ToggleAdvancedPanel()
+        {
+            if (Advanced.IsOpen) { Advanced.Close(); return; }
+            if (_owner.ActiveSheet is null) return;
+            Close();
+            PreparePanel();
+            Advanced.Open();
+        }
+
+        private void PreparePanel()
+        {
             _owner._tools.SortOpen = false;
             _owner._tools.Names.Close();
             _owner._tools.Validation.Close();
@@ -237,17 +271,6 @@ public partial class ExcelEditor
             _owner._tools.Notes.Close();
             _owner._tools.Audit.Close();
             _owner._tools.Outline.Close();
-            IsOpen = true;
-            _tables = sheet.Tables;
-            _tableId = selectColumn && address is { } cell ? _tables.FirstOrDefault(table =>
-                table.ShowFilterButtons && table.FilterRange.Top == cell.Row && table.FilterRange.Contains(cell))?.Id : TableAt(address)?.Id;
-            Notify(nameof(ScopeIndex));
-            Refresh(forceScope: true);
-            if (selectColumn && address is { } target)
-            {
-                Column = CellAddress.ColumnLabel(target.Column);
-                LoadColumn(target.Column);
-            }
         }
 
         private void CaptureSelection()

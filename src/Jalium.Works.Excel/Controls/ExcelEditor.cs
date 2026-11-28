@@ -41,6 +41,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterDateChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterVisualChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AdvancedFilterTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PrintTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageBandTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalRow))]
@@ -181,6 +182,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.ExternalLinks.Close();
         _tools.DataConnections.Close();
         _tools.Validation.ResetValidationCircles();
+        _tools.Filters.Close();
         _tools.Validation.DismissReview(restoreFocus: false);
         _calculation = null;
         _tools.RefreshCommands();
