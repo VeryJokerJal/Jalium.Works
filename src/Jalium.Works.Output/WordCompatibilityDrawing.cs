@@ -20,7 +20,7 @@ public static partial class DocumentOutput
             void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null);
             void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment);
             void DrawColumnRule(float x, float top, float bottom);
-            void BeginTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom);
+            void BeginTableCell(WordTableCellPaint paint);
             void BeginTableHeaderRepeat();
             void EndTableHeaderRepeat();
             void DrawFootnotes(FootnotePages notes, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label);
@@ -57,13 +57,25 @@ public static partial class DocumentOutput
             }
         }
 
-        private static void BeginWordTableCell(FixedPageCanvas canvas, float x, float y, float width, float height, uint fill,
-            bool top, bool bottom)
+        private static void BeginWordTableCell(FixedPageCanvas canvas, WordTableCellPaint paint)
         {
-            var bounds = FixedPageRect.Create(x, y, width, height);
-            Fill(canvas, bounds, fill);
-            if (top && bottom) Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
-            else canvas.DrawPath(WordTableBorderPath(x, y, width, height, top, bottom), null,
+            var bounds = paint.Bounds;
+            Fill(canvas, bounds, paint.Fill);
+            if (paint.Borders is { } borders)
+            {
+                foreach (var mark in borders)
+                {
+                    if (mark.Clip is { } clip)
+                    {
+                        canvas.Save();
+                        canvas.ClipRect(clip);
+                    }
+                    canvas.DrawPath(mark.Path, null, mark.Stroke);
+                    if (mark.Clip is not null) canvas.Restore();
+                }
+            }
+            else if (paint.TopEdge && paint.BottomEdge) Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
+            else canvas.DrawPath(WordTableBorderPath(bounds.Left, bounds.Top, bounds.Width, bounds.Height, paint.TopEdge, paint.BottomEdge), null,
                 new(WordTableBorder, WordTableBorderWidth, SlideSvgLineCap.Butt, SlideSvgLineJoin.Miter, 4));
             canvas.Save();
             canvas.ClipRect(bounds);
@@ -130,9 +142,9 @@ public static partial class DocumentOutput
                 canvas.DrawLine(x, top, x, bottom, renderer._paint);
             }
 
-            public void BeginTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
+            public void BeginTableCell(WordTableCellPaint paint)
             {
-                if (_body is { } canvas) BeginWordTableCell(canvas, x, y, width, height, fill, top, bottom);
+                if (_body is { } canvas) BeginWordTableCell(canvas, paint);
             }
 
             public void BeginTableHeaderRepeat()

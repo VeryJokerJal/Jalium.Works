@@ -30,7 +30,7 @@ internal static partial class OpenXmlFormat
             string? name = Attr(Child(item, "name"), "val");
             var properties = Child(item, "tblPr");
             var definition = new TextTableStyle(id!, TextStyleResolver.ValidName(name) ? name! : id!,
-                Attr(Child(item, "basedOn"), "val"), ReadWordTableStyleFormat(item, ref unsupported),
+                Attr(Child(item, "basedOn"), "val"), ReadWordTableStyleFormat(item, conditional: false, ref unsupported),
                 ReadWordTableBandSize(properties, "tblStyleRowBandSize", ref unsupported),
                 ReadWordTableBandSize(properties, "tblStyleColBandSize", ref unsupported));
             var regions = ImmutableArray.CreateBuilder<TextTableStyleOverride>();
@@ -46,7 +46,7 @@ internal static partial class OpenXmlFormat
                 if (region.Elements().Any(child => child.Name.LocalName is not ("pPr" or "rPr" or "tblPr" or "tcPr")) ||
                     Child(region, "tblPr")?.Elements().Any(child => child.Name.LocalName is "tblStyleRowBandSize" or "tblStyleColBandSize") == true)
                     unsupported = true;
-                if (ReadWordTableStyleFormat(region, ref unsupported) is { } formatting)
+                if (ReadWordTableStyleFormat(region, conditional: index != 0, ref unsupported) is { } formatting)
                     regions.Add(new((TextTableStyleRegion)index, formatting));
             }
             unsupported |= item.Elements().Any(child => child.Name.LocalName is not
@@ -77,16 +77,16 @@ internal static partial class OpenXmlFormat
                 };
         }
         if (unsupported)
-            notices.Add(Loss("DOC-TABLE-STYLE", path, "部分表格样式的边框、主题色、底纹图案或其他属性在编辑副本中可能改变。"));
+            notices.Add(Loss("DOC-TABLE-STYLE", path, "部分表格样式的边框效果、主题色、底纹图案或其他属性在编辑副本中可能改变。"));
         return definitions.Count == 0 ? null : new([.. definitions.Values], defaultStyle);
     }
 
-    private static TextTableStyleFormat? ReadWordTableStyleFormat(XElement node, ref bool unsupported)
+    private static TextTableStyleFormat? ReadWordTableStyleFormat(XElement node, bool conditional, ref bool unsupported)
     {
         var table = Child(node, "tblPr");
         var cell = Child(node, "tcPr");
-        unsupported |= table?.Elements().Any(child => child.Name.LocalName is not ("shd" or "tblStyleRowBandSize" or "tblStyleColBandSize")) == true ||
-            cell?.Elements().Any(child => child.Name.LocalName != "shd") == true;
+        unsupported |= table?.Elements().Any(child => child.Name.LocalName is not ("tblBorders" or "shd" or "tblStyleRowBandSize" or "tblStyleColBandSize")) == true ||
+            cell?.Elements().Any(child => child.Name.LocalName != "shd" && (!conditional || child.Name.LocalName != "tcBorders")) == true;
         var text = ReadWordStyleProperties(Child(node, "rPr"), Child(node, "pPr"), ref unsupported);
         if (text is not null)
         {
@@ -99,24 +99,25 @@ internal static partial class OpenXmlFormat
         }
         var format = new TextTableStyleFormat(
             ReadWordTableFill(Child(table, "shd"), ref unsupported),
-            ReadWordTableFill(Child(cell, "shd"), ref unsupported), text);
+            ReadWordTableFill(Child(cell, "shd"), ref unsupported), text,
+            ReadWordTableBorders(Child(table, "tblBorders"), cell: false, ref unsupported),
+            conditional ? ReadWordTableBorders(Child(cell, "tcBorders"), cell: true, ref unsupported) : null);
         return format.IsEmpty ? null : format;
     }
 
-    private static TextTableDesign? ReadWordTableDesign(XElement? table, HashSet<string>? styleIds, ref bool unsupported)
+    private static TextTableDesign ReadWordTableDesign(XElement? table, HashSet<string>? styleIds, ref bool unsupported)
     {
-        if (table is null) return null;
         string? style = Attr(Child(table, "tblStyle"), "val");
         if (style is not null && styleIds?.Contains(style) != true)
         {
             unsupported = true;
             style = null;
         }
-        var design = new TextTableDesign(style, ReadWordTableLook(Child(table, "tblLook"), ref unsupported),
+        return new TextTableDesign(style, ReadWordTableLook(Child(table, "tblLook"), ref unsupported),
             ReadWordTableFill(Child(table, "shd"), ref unsupported),
             ReadWordTableBandSize(table, "tblStyleRowBandSize", ref unsupported),
-            ReadWordTableBandSize(table, "tblStyleColBandSize", ref unsupported));
-        return design.IsEmpty ? null : design;
+            ReadWordTableBandSize(table, "tblStyleColBandSize", ref unsupported),
+            ReadWordTableBorders(Child(table, "tblBorders"), cell: false, ref unsupported), UseDefaultGrid: false);
     }
 
     private static int? ReadWordTableBandSize(XElement? container, string name, ref bool unsupported)
@@ -196,9 +197,11 @@ internal static partial class OpenXmlFormat
     {
         if (WriteStyleParagraphFormat(format?.Text) is { } paragraph) yield return paragraph;
         if (WriteStyleRunFormat(format?.Text) is { } run && run.HasElements) yield return run;
-        var table = new XElement(W + "tblPr", WriteWordBandSizes(row, column), WriteWordTableFill(format?.TableFill));
+        var table = new XElement(W + "tblPr", WriteWordBandSizes(row, column), WriteWordTableBorders("tblBorders", format?.TableBorders),
+            WriteWordTableFill(format?.TableFill));
         if (table.HasElements) yield return table;
-        if (WriteWordTableFill(format?.CellFill) is { } fill) yield return new(W + "tcPr", fill);
+        var cell = new XElement(W + "tcPr", WriteWordTableBorders("tcBorders", format?.CellBorders), WriteWordTableFill(format?.CellFill));
+        if (cell.HasElements) yield return cell;
     }
 
     private static IEnumerable<XElement> WriteWordBandSizes(int? row, int? column)

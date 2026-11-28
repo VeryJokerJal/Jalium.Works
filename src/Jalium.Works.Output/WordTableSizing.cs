@@ -74,9 +74,10 @@ public static partial class DocumentOutput
                 {
                     var parent = owner.Table;
                     var cell = owner.Slot;
-                    var edges = WordTableEdges(context, parent, new(parent), width, height);
+                    var grid = new TextTableGrid(parent);
+                    var edges = WordTableEdges(context, parent, grid, width, height);
                     float span = edges[cell.Range.Right + 1] - edges[cell.Range.Left];
-                    var margins = TextTableMargins.Resolve(cell.Cell.Margins, parent.Rows[cell.Row].CellMargins, parent.CellMargins);
+                    var margins = context.Margins(parent, cell, context.Borders(parent, grid, context.TableStyles.ForTable(parent)));
                     var (left, right) = FitTablePadding(margins.Left!.Value, margins.Right!.Value, span - 1);
                     var (top, bottom) = FitTablePadding(margins.Top!.Value, margins.Bottom!.Value, height - 34);
                     width = Math.Max(1, span - left - right);
@@ -108,11 +109,12 @@ public static partial class DocumentOutput
             double preferredReference = Math.Min(available, requested ?? available);
             var constraints = new TableColumnDemand[columns, columns];
             var tableStyle = context.TableStyles.ForTable(table);
+            var borderGrid = context.Borders(table, grid, tableStyle);
             foreach (var slot in grid.Owners())
             {
                 token.ThrowIfCancellationRequested();
                 var row = table.Rows[slot.Row];
-                var margins = TextTableMargins.Resolve(slot.Cell.Margins, row.CellMargins, table.CellMargins);
+                var margins = context.Margins(table, slot, borderGrid);
                 double padding = Math.Min(available, margins.Left.GetValueOrDefault() + margins.Right.GetValueOrDefault());
                 float pictureHeight = Math.Max(1, bodyHeight - (float)(margins.Top.GetValueOrDefault() + margins.Bottom.GetValueOrDefault()) - 24);
                 var style = tableStyle.Resolve(slot).Text;

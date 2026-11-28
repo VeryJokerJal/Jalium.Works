@@ -164,7 +164,7 @@ public partial class WordEditor
         draft.Shading = tableStyle.Fill is { } fill && fill != TextTableStyleResolver.AutoFill ? UiState.Brush(fill) : null;
         draft.Caret = tableStyle.Text?.Color is { } color ? UiState.Brush(color) : null;
         var numbering = TextNumbering.Resolve(document);
-        var margins = TextTableMargins.Resolve(slot.Cell.Margins, table.Rows[slot.Row].CellMargins, table.CellMargins);
+        var margins = DocumentOutput.ResolveWordCellMargins(document, table, slot);
         var padding = new Thickness(margins.Left!.Value * DipsPerPoint, margins.Top!.Value * DipsPerPoint,
             margins.Right!.Value * DipsPerPoint, margins.Bottom!.Value * DipsPerPoint);
         draft.Padding = padding;

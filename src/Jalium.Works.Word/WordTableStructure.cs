@@ -229,8 +229,9 @@ internal static class WordTableStructure
                 .SelectMany(cell => cell.Paragraphs))
         };
         var normalized = new CellRange(new(selection.Top, selection.Left), new(selection.Bottom, selection.Right));
-        return Rebuild(table, grid, table.Rows, table.ColumnWidths,
+        var rebuilt = Rebuild(table, grid, table.Rows, table.ColumnWidths,
             all.Where(slot => !selection.Intersects(slot.Range)).Append(owner with { Cell = top, Range = normalized }));
+        return WordTableBorderEditing.PreservePerimeter(grid, rebuilt, normalized);
     }
 
     internal static TextTable Split(TextTable table, CellAddress address)
@@ -239,8 +240,9 @@ internal static class WordTableStructure
         var owner = grid.Resolve(address);
         if (owner.Range.Count == 1) return table;
         var top = new CellAddress(owner.Range.Top, owner.Range.Left);
-        return Rebuild(table, grid, table.Rows, table.ColumnWidths,
+        var rebuilt = Rebuild(table, grid, table.Rows, table.ColumnWidths,
             grid.Owners().Select(slot => slot.Cell.Id == owner.Cell.Id ? slot with { Range = new(top, top) } : slot));
+        return WordTableBorderEditing.PreservePerimeter(grid, rebuilt, owner.Range);
     }
 
     internal static TextTable ChangeAxis(TextTable table, int index, bool rows, bool insert, double width = 90)

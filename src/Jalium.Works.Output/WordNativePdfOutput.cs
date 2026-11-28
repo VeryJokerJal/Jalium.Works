@@ -134,7 +134,7 @@ public static partial class DocumentOutput
             bool Failed { get; }
             bool TryReserveText(string text);
             void BeginPage(int number, double width, double height, uint background);
-            void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom);
+            void DrawTableCell(WordTableCellPaint paint);
             void BeginTableHeaderRepeat() { }
             void EndTableHeaderRepeat() { }
             void DrawFloatingPictures(FloatingWordPage floating);
@@ -200,17 +200,34 @@ public static partial class DocumentOutput
                 }
             }
 
-            public void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
+            public void DrawTableCell(WordTableCellPaint paint)
             {
-                if (Failed || width <= 0 || height <= 0) return;
+                var bounds = paint.Bounds;
+                if (Failed || bounds.Width <= 0 || bounds.Height <= 0) return;
                 if (++_tableCells > MaximumTableCellFragments)
                 {
                     Failed = true;
                     return;
                 }
-                Page.FillRectangle(new(x, y, width, height), FixedPageColor.Pdf(fill));
-                Page.Stroke(NativePdfPath.FromSegments(WordTableBorderPath(x, y, width, height, top, bottom)),
-                    FixedPageColor.Pdf(WordTableBorder), WordTableBorderWidth);
+                Page.FillRectangle(new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), FixedPageColor.Pdf(paint.Fill));
+                if (paint.Borders is not { } borders)
+                {
+                    Page.Stroke(NativePdfPath.FromSegments(WordTableBorderPath(bounds.Left, bounds.Top, bounds.Width, bounds.Height,
+                        paint.TopEdge, paint.BottomEdge)), FixedPageColor.Pdf(WordTableBorder), WordTableBorderWidth);
+                    return;
+                }
+
+                foreach (var mark in borders)
+                {
+                    if (mark.Clip is { } clip)
+                    {
+                        Page.Save();
+                        Page.Clip(NativePdfPath.FromSegments(WordTableCellPath(clip.Left, clip.Top, clip.Width, clip.Height)));
+                    }
+                    Page.Stroke(NativePdfPath.FromSegments(mark.Path), FixedPageColor.Pdf(mark.Stroke.Argb), mark.Stroke.Width,
+                        (int)mark.Stroke.Cap, (int)mark.Stroke.Join, mark.Stroke.Miter);
+                    if (mark.Clip is not null) Page.Restore();
+                }
             }
 
             public void BeginTableHeaderRepeat() => _repeatedHeader = true;

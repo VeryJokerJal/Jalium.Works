@@ -558,13 +558,14 @@ internal static class DocumentValidation
             foreach (var row in table.Rows)
             {
                 if (row is null || !Unique(row.Id) || row.Cells.IsDefaultOrEmpty || row.Cells.Length > table.ColumnWidths.Length ||
-                    row.CellMargins is { IsValid: false })
+                    row.CellMargins is { IsValid: false } || row.Borders?.IsValid(cell: false) == false)
                     throw new InvalidDataException("表格行结构无效。");
                 int column = 0;
                 foreach (var cell in row.Cells)
                 {
                     if (cell is null || !Unique(cell.Id) || cell.ColumnSpan < 1 || cell.ColumnSpan > table.ColumnWidths.Length ||
-                        cell.Margins is { IsValid: false } || cell.PreferredWidth is { IsValid: false } || !Enum.IsDefined(cell.VerticalAlignment))
+                        cell.Margins is { IsValid: false } || cell.PreferredWidth is { IsValid: false } ||
+                        !Enum.IsDefined(cell.VerticalAlignment) || cell.Borders?.IsValid(cell: true) == false)
                         throw new InvalidDataException("表格单元格结构无效。");
                     column += cell.ColumnSpan;
                     ValidateParagraphs(cell.Paragraphs, allowFloatingPictures: false);

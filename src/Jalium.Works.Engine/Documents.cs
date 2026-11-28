@@ -143,6 +143,9 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
 public sealed record TextTableCell(Guid Id, ImmutableArray<TextParagraph> Paragraphs, int ColumnSpan = 1, string? Fill = null)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableBorders? Borders { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextTablePreferredWidth? PreferredWidth { get; init; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -156,6 +159,9 @@ public sealed record TextTableCell(Guid Id, ImmutableArray<TextParagraph> Paragr
 
 public sealed record TextTableRow(Guid Id, ImmutableArray<TextTableCell> Cells, bool Header = false)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableBorders? Borders { get; init; }
+
     /// <summary>True keeps a row together when feasible. False explicitly allows a split.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? KeepTogether { get; init; }

@@ -15,7 +15,7 @@ public static partial class WorksClipboard
         var notices = ImmutableArray.CreateBuilder<WorksPasteNotice>();
         var assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
         var styles = new TextStyleResolver(sourceStyles);
-        var appearance = table.Design is not null || sourceTableStyles?.DefaultStyleId is not null
+        var appearance = table.Design is { StyleId: not null } or { Fill: not null } || sourceTableStyles?.DefaultStyleId is not null
             ? new TextTableStyleResolver(sourceTableStyles).ForTable(table) : null;
         var grid = new TextTableGrid(table);
         bool mixed = false, typography = false, special = false, floating = false, colors = false, nested = false;

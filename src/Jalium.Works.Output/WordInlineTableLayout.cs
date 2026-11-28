@@ -106,7 +106,7 @@ public static partial class DocumentOutput
                     float left = x + cell.X, top = y + row.Offset;
                     float height = slice.Height ?? row.Height;
                     hits.Add(new(band.Table, cell.CellId, cell.Range.Start, FixedPageRect.Create(left, top, cell.Width, height)));
-                    BeginWordTableCell(canvas, left, top, cell.Width, height, cell.Fill, slice.TopEdge, slice.BottomEdge);
+                    BeginWordTableCell(canvas, WordTableCellPaint.Create(slice, left, top, height));
                     try
                     {
                         float textX = left + cell.LeftPadding, textY = top + slice.TextOffset;

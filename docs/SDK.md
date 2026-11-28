@@ -420,7 +420,21 @@ WordSdk.SetTableCellShading(word, tableId, new(new(1, 1), new(2, 2)), "#E6EFF6")
 
 `SetTableBandSizes` 采用与 Word 兼容的 0 至 3。正数表示每组包含的行数或列数，`0` 关闭该方向的交替底纹，`null` 沿用样式带宽。单元格地址从零开始，选区包含两端。`SetTableShading` 设置整表背景，`SetTableCellShading` 设置选区内的直接底纹，`null` 恢复继承，`"auto"` 清除填充。`InspectTableCellStyle` 返回单元格的实际底纹及继承的文字格式。单元格直接底纹和直接文字格式优先于样式。
 
-桌面表格窗格的「样式」提供预设和行列开关。固定页面和复制表格沿用解析后的底纹与文字格式。DOCX 和 JWORK 往返保留受支持的样式。复杂边框及图案底纹会触发兼容告知，带有显式 RGB 后备色的主题底纹按该颜色读取。 [Word 的行带宽规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/77519f5b-08b3-4547-9f5d-0c4d87854220) · [样式与导出回归用例](../tests/Jalium.Works.Tests/WordTableStyleTests.cs)
+桌面表格窗格的「样式」提供预设和行列开关。固定页面和复制表格沿用解析后的底纹与文字格式。DOCX 和 JWORK 往返保留受支持的样式。图案底纹会触发兼容告知，带有显式 RGB 后备色的主题底纹按该颜色读取。 [Word 的行带宽规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/77519f5b-08b3-4547-9f5d-0c4d87854220) · [样式与导出回归用例](../tests/Jalium.Works.Tests/WordTableStyleTests.cs)
+
+### 表格边框
+
+`SetTableBorders` 设置整表边框，`SetTableRowBorders` 设置指定行的边框例外。样式通过 `TextTableStyleFormat.TableBorders` 定义整表边框，通过条件样式的 `CellBorders` 定义首末行列和带状区域的边框。`SetTableCellBorders` 把选区边框写入单元格。选区会包含与之相交的合并格，首末行条件与重复表头的设置各自生效。
+
+```csharp
+var rule = new TextTableBorder(TextTableBorderStyle.Double, Size: 12, Color: "#23776C");
+WordSdk.SetTableCellBorders(word, tableId, new(new(0, 0), new(0, 3)), TextTableBorderEdges.Bottom, rule);
+var visible = WordSdk.InspectTableCellBorders(word, tableId, new(0, 0));
+```
+
+线宽 `Size` 以八分之一磅计，范围为 2 至 96。双线和三线按单条线的宽度设置。`null` 移除直接声明并恢复继承，`TextTableBorder.Nil` 明确抑制共享边，`TextTableBorder.None` 保留相邻边的参与。检查接口按零起算的网格边界返回可见线段，`End` 为排他端点。表格窗格的「边框」可以指定线型、线宽及 RGB 颜色，对选区应用外侧、内部、单侧或对角线。
+
+DOCX 和 JWORK 保存表格、行级例外、单元格及条件样式的边框。对于零格距表格，正文、固定版式和续页表头使用相同的共享边规则。主题色、非零格距和特殊的边框效果仍有兼容差异。 [Word 共享边规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93) · [边框回归用例](../tests/Jalium.Works.Tests/WordTableBorderTests.cs)
 
 ## 跨应用粘贴
 

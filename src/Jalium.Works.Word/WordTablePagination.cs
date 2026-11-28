@@ -83,7 +83,7 @@ internal static class WordTablePagination
         return changed ? table with { Rows = rows.MoveToImmutable() } : table;
     }
 
-    private static TextTable UpdateRows(TextTable table, int first, int last, Func<int, TextTableRow, TextTableRow> change)
+    internal static TextTable UpdateRows(TextTable table, int first, int last, Func<int, TextTableRow, TextTableRow> change)
     {
         var rows = table.Rows.ToBuilder();
         bool changed = false;

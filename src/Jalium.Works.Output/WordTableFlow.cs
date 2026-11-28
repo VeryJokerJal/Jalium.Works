@@ -22,6 +22,7 @@ public static partial class DocumentOutput
             var rows = new List<WordTableRowFlow>();
             var owners = new Dictionary<(int Row, int Column), WordTableCellFlow>();
             var tableStyle = context.TableStyles.ForTable(table);
+            var borderGrid = context.Borders(table, grid, tableStyle);
             int last = Math.Max(first, headerRows - 1);
             for (int index = first; index <= last; index++)
             {
@@ -33,7 +34,7 @@ public static partial class DocumentOutput
                     if (!slot.IsOwner) return owners[key];
                     last = Math.Max(last, slot.Range.Bottom);
                     float x = edges[slot.Range.Left], width = edges[slot.Range.Right + 1] - x;
-                    var margins = TextTableMargins.Resolve(slot.Cell.Margins, model.CellMargins, table.CellMargins);
+                    var margins = context.Margins(table, slot, borderGrid);
                     var (left, right) = FitTablePadding(margins.Left!.Value, margins.Right!.Value, width - 1);
                     var (top, bottom) = FitTablePadding(margins.Top!.Value, margins.Bottom!.Value, bodyHeight - 34);
                     float innerHeight = Math.Max(1, bodyHeight - top - bottom);
@@ -42,7 +43,7 @@ public static partial class DocumentOutput
                     var items = WordTableCellItems(context, slot.Cell, model.Header, innerWidth, innerHeight, appearance.Text).ToArray();
                     uint fill = appearance.Fill == TextTableStyleResolver.AutoFill ? 0 : FixedPageColor.Parse(appearance.Fill, FixedPageColor.White);
                     var cell = new WordTableCellFlow(slot.Cell.Id, slot.Range, x, width, fill, items,
-                        left, right, top, bottom, slot.Cell.VerticalAlignment);
+                        left, right, top, bottom, slot.Cell.VerticalAlignment, edges, borderGrid);
                     owners.Add(key, cell);
                     return cell;
                 }).ToArray());
@@ -122,14 +123,14 @@ public static partial class DocumentOutput
         {
             var offsets = new float[group.Rows.Length + 1];
             for (int index = 0; index < group.Rows.Length; index++) offsets[index + 1] = offsets[index] + group.Rows[index].Height;
+            var rowsGeometry = new WordTableRowsGeometry(group.First, offsets);
             var rows = new WordTableBandRow[group.Rows.Length];
             for (int index = 0; index < group.Rows.Length; index++)
             {
                 var row = group.Rows[index];
                 var cells = row.Cells.Where(cell => cell.Range.Top == row.Index).Select(cell => new WordTableCellSlice(cell,
                     cell.Items.Select(item => new WordTablePlacement(item.Line, item.Table?.Complete())).ToArray(),
-                    cell.TopPadding + cell.LeadingSpace, true, true, default,
-                    offsets[cell.Range.Bottom - group.First + 1] - offsets[index])).ToArray();
+                    cell.TopPadding + cell.LeadingSpace, true, true, default, row.Index, rowsGeometry)).ToArray();
                 rows[index] = new(offsets[index], row.Height, cells);
             }
             return new(table, offsets[^1], rows);
@@ -202,7 +203,7 @@ public static partial class DocumentOutput
                 progress |= items.Count > 0 || gap > TableFitTolerance;
                 height = Math.Max(height, topPad + used + bottomPad);
                 slices[index] = new(cell, items.ToArray(), topPad + gap, topEdge, last,
-                    new(next, cursor.LeadingSpace - gap, room.Page, room.Column, resume));
+                    new(next, cursor.LeadingSpace - gap, room.Page, room.Column, resume), row.Index);
             }
             if (!progress && (waiting || nominal <= TableFitTolerance)) return null;
             bool spills = waiting || nominal + TableFitTolerance < remaining;
@@ -358,7 +359,8 @@ public static partial class DocumentOutput
         }
 
         private sealed class WordTableCellFlow(Guid cellId, CellRange range, float x, float width, uint fill, WordTableItem[] items,
-            float leftPadding, float rightPadding, float topPadding, float bottomPadding, TextTableVerticalAlignment alignment)
+            float leftPadding, float rightPadding, float topPadding, float bottomPadding, TextTableVerticalAlignment alignment,
+            float[] columnEdges, TextTableBorderGrid? borderGrid)
         {
             private readonly float[] _tails = WordTableTailHeights(items.Select(item => item.Height));
             internal Guid CellId { get; } = cellId;
@@ -372,6 +374,8 @@ public static partial class DocumentOutput
             internal float BottomPadding { get; } = bottomPadding;
             internal float TextWidth { get; } = Math.Max(1, width - leftPadding - rightPadding);
             internal TextTableVerticalAlignment Alignment { get; } = alignment;
+            internal float[] ColumnEdges { get; } = columnEdges;
+            internal TextTableBorderGrid? BorderGrid { get; } = borderGrid;
             internal float LeadingSpace { get; set; }
             internal float NaturalHeight => _tails[0] + TopPadding + BottomPadding;
             internal WordTableCellCursor Start => new(0, LeadingSpace, 0, 0, null);
@@ -411,8 +415,16 @@ public static partial class DocumentOutput
             float HeightLeft, int Page, WordNestedBand? Header);
         private readonly record struct WordNestedPage(WordNestedBand? Band, WordNestedCursor? Next, bool NeedsHeaderSpace);
         private sealed record WordTableRowPlan(float Height, float Remaining, bool Spills, WordTableCellSlice[] Cells);
+        private sealed record WordTableRowsGeometry(int First, float[] Offsets)
+        {
+            internal float Distance(int from, int to) => Offsets[to - First] - Offsets[from - First];
+        }
+
         private readonly record struct WordTableCellSlice(WordTableCellFlow Cell, WordTablePlacement[] Items, float TextOffset,
-            bool TopEdge, bool BottomEdge, WordTableCellCursor Next, float? Height = null);
+            bool TopEdge, bool BottomEdge, WordTableCellCursor Next, int Row, WordTableRowsGeometry? CompleteRows = null)
+        {
+            internal float? Height => CompleteRows?.Distance(Row, Cell.Range.Bottom + 1);
+        }
         private readonly record struct WordTableItem(ParagraphLine? Line, WordNestedTable? Table)
         {
             internal float Height => Line?.Height ?? Table!.TailHeights[0];

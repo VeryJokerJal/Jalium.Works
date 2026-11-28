@@ -89,15 +89,41 @@ public static partial class DocumentOutput
                 _paper = RasterClip.Rectangle(0, 0, width, height, _device);
             }
 
-            public void DrawTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
+            public void DrawTableCell(WordTableCellPaint paint)
             {
-                if (Failed || Receipt is null || width <= 0 || height <= 0) return;
-                bool closed = top && bottom;
-                float start = top ? y : AlignEdge(y);
-                float end = bottom ? y + height : AlignEdge(y + height);
-                var path = WordTableCellPath(x, start, width, end - start);
-                uint color = fill >> 24 == 0 ? 0 : fill;
-                var border = closed ? path : WordTableBorderPath(x, start, width, end - start, top, bottom);
+                var cell = paint.Bounds;
+                if (Failed || Receipt is null || cell.Width <= 0 || cell.Height <= 0) return;
+                bool closed = paint.TopEdge && paint.BottomEdge;
+                float start = paint.TopEdge ? cell.Top : AlignEdge(cell.Top);
+                float end = paint.BottomEdge ? cell.Bottom : AlignEdge(cell.Bottom);
+                var path = WordTableCellPath(cell.Left, start, cell.Width, end - start);
+                uint color = paint.Fill >> 24 == 0 ? 0 : paint.Fill;
+                var paper = new LogicalBounds(0, 0, _pageWidth, _pageHeight);
+                if (paint.Borders is { } borders)
+                {
+                    var marks = new List<RasterMark>();
+                    if (!RecordPath(path, Matrix3x2.Identity, color, _paper, marks))
+                    {
+                        Failed = true;
+                        return;
+                    }
+                    foreach (var mark in borders)
+                    {
+                        var clip = mark.Clip is { } area ? ClipPath(area, _paper, _device) : _paper;
+                        long workOfBorder = PngPageWriter.EstimateManagedPathTileWork(mark.Path, _device, null, mark.Stroke, clip);
+                        if (workOfBorder == 0) continue;
+                        if (!ReserveWork(workOfBorder))
+                        {
+                            Failed = true;
+                            return;
+                        }
+                        marks.Add(new(mark.Path, Matrix3x2.Identity, 0, null, Stroke: mark.Stroke, PathClip: mark.Clip));
+                    }
+                    if (marks.Count != 0) _lines.Add(new(paper, marks));
+                    return;
+                }
+
+                var border = closed ? path : WordTableBorderPath(cell.Left, start, cell.Width, end - start, paint.TopEdge, paint.BottomEdge);
                 long work = closed ? PngPageWriter.EstimateManagedPathTileWork(path, _device, color, TableBorder, _paper) :
                     PngPageWriter.EstimateManagedPathTileWork(path, _device, color, null, _paper) +
                     PngPageWriter.EstimateManagedPathTileWork(border, _device, null, TableBorder, _paper);
@@ -107,7 +133,6 @@ public static partial class DocumentOutput
                     Failed = true;
                     return;
                 }
-                var paper = new LogicalBounds(0, 0, _pageWidth, _pageHeight);
                 _lines.Add(new(paper, closed ? [new(path, Matrix3x2.Identity, color, null, Stroke: TableBorder)] :
                     [new(path, Matrix3x2.Identity, color, null), new(border, Matrix3x2.Identity, 0, null, Stroke: TableBorder)]));
 
@@ -325,10 +350,14 @@ public static partial class DocumentOutput
                     foreach (var mark in marks)
                     {
                         if (mark.Image is { } image) surface.DrawImage(image, mark.Transform, mark.ImageClip ?? clip);
-                        else surface.DrawPath(mark.Path!, mark.Transform * pageToDevice, mark.Color, mark.Stroke, false, clip);
+                        else surface.DrawPath(mark.Path!, mark.Transform * pageToDevice, mark.Color, mark.Stroke, false,
+                            mark.PathClip is { } region ? ClipPath(region, clip, pageToDevice) : clip);
                     }
                 }
             }
+
+            private static RasterClip ClipPath(FixedPageRect rect, RasterClip clip, Matrix3x2 transform) =>
+                clip.Intersect(RasterClip.Rectangle(rect.Left, rect.Top, rect.Width, rect.Height, transform));
 
             public void Dispose()
             {
@@ -338,7 +367,7 @@ public static partial class DocumentOutput
 
             private readonly record struct RasterLine(LogicalBounds Bounds, List<RasterMark> Marks);
             private readonly record struct RasterMark(FixedPathSegment[]? Path, Matrix3x2 Transform, uint Color, DecodedRaster? Image,
-                RasterClip? ImageClip = null, SlideSvgStroke? Stroke = null);
+                RasterClip? ImageClip = null, SlideSvgStroke? Stroke = null, FixedPageRect? PathClip = null);
         }
     }
 }

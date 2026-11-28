@@ -1951,29 +1951,30 @@
                 <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Dimensions}" VerticalAlignment="Center" />
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="正文表格" FontSize="17" VerticalAlignment="Center" />
               </DockPanel>
-              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,9,0,0">
-                <ItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.WordTableTab}">
-                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                </ItemsControl>
-              </ScrollViewer>
+              <DockPanel Margin="0,9,0,0">
+                <sdk:WorkButton DockPanel.Dock="Right" Height="27" Padding="8,0" Content="复制表格" Command="{Binding CopyCommand}"
+                                AccessibleName="复制正文表格" Visibility="{Binding GridVisibility}" />
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                  <ItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.WordTableTab}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  </ItemsControl>
+                </ScrollViewer>
+              </DockPanel>
             </StackPanel>
             <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,1"
                     Padding="10,5" Visibility="{Binding GridVisibility}">
               <StackPanel>
-                <DockPanel>
-                  <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                    <sdk:WorkButton Height="30" Content="样式" Command="{Binding Styles.ToggleCommand}" IsCurrent="{Binding Styles.IsOpen}"
-                                    AccessibleName="表格样式和底纹" />
-                    <sdk:WorkButton Height="30" Content="布局" Command="{Binding LayoutCommand}" IsCurrent="{Binding LayoutOpen}"
-                                    AccessibleName="表格分页和单元格布局" />
-                    <sdk:WorkButton Height="30" Content="复制表格" Command="{Binding CopyCommand}" AccessibleName="复制正文表格" />
-                  </StackPanel>
-                  <StackPanel Orientation="Horizontal">
-                    <sdk:WorkButton Height="30" Content="合并单元格" Command="{Binding MergeCommand}"
-                                    ToolTip="合并选区，并按行保留各单元格的内容" />
-                    <sdk:WorkButton Height="30" Content="取消合并" Command="{Binding SplitCommand}" />
-                  </StackPanel>
-                </DockPanel>
+                <WrapPanel>
+                  <sdk:WorkButton Height="30" Content="合并单元格" Command="{Binding MergeCommand}"
+                                  ToolTip="合并选区，并按行保留各单元格的内容" />
+                  <sdk:WorkButton Height="30" Content="取消合并" Command="{Binding SplitCommand}" Margin="0,0,6,0" />
+                  <sdk:WorkButton Height="30" Content="样式" Command="{Binding Styles.ToggleCommand}" IsCurrent="{Binding Styles.IsOpen}"
+                                  AccessibleName="表格样式和底纹" />
+                  <sdk:WorkButton Height="30" Content="边框" Command="{Binding Borders.ToggleCommand}" IsCurrent="{Binding Borders.IsOpen}"
+                                  AccessibleName="表格边框设置" />
+                  <sdk:WorkButton Height="30" Content="布局" Command="{Binding LayoutCommand}" IsCurrent="{Binding LayoutOpen}"
+                                  AccessibleName="表格分页和单元格布局" />
+                </WrapPanel>
                 <DockPanel Margin="0,4,0,0">
                   <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="删除表格" Command="{Binding RemoveTableCommand}" />
                   <WrapPanel>
@@ -2085,6 +2086,44 @@
                                         AccessibleName="继承表格样式底纹" />
                         <sdk:WorkButton Height="28" Padding="6,0" Content="透明" Command="{Binding Styles.ClearFillCommand}"
                                         AccessibleName="清除选区底纹" />
+                      </WrapPanel>
+                    </Border>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="7" Padding="9" Margin="0,6,0,4" Visibility="{Binding Borders.Visibility}">
+                  <StackPanel>
+                    <WrapPanel Margin="0,0,0,7">
+                      <ComboBox Width="92" Height="29" Margin="0,0,8,0" Style="{StaticResource Works.PictureSelect}"
+                                ItemsSource="{Binding Borders.LineLabels}" SelectedIndex="{Binding Borders.LineStyle, Mode=TwoWay}"
+                                IsEnabled="{Binding Borders.CanEdit}" automation:AutomationProperties.Name="边框线型" />
+                      <TextBox Width="49" Height="29" Style="{StaticResource Works.Field}" MaxLength="6" IsReadOnly="{Binding Borders.ReadOnly}"
+                               ToolTip="线宽 0.25 至 12 磅" Text="{Binding Borders.Points, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="边框线宽，单位为磅" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="磅" VerticalAlignment="Center" Margin="5,0,9,0" />
+                      <Border Background="{Binding Borders.Swatch}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                              Width="17" Height="17" CornerRadius="4" VerticalAlignment="Center" Margin="0,0,6,0" />
+                      <TextBox Width="79" Height="29" MaxLength="7" Style="{StaticResource Works.Field}" PlaceholderText="自动颜色"
+                               Text="{Binding Borders.Rgb, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Borders.ReadOnly}"
+                               automation:AutomationProperties.Name="边框 RGB 颜色" />
+                    </WrapPanel>
+                    <WrapPanel>
+                      <sdk:WorkButton Height="28" Padding="8,0" Content="外边框" Command="{Binding Borders.OutlineCommand}" AccessibleName="为选区应用外边框" />
+                      <sdk:WorkButton Height="28" Padding="8,0" Content="内部" Command="{Binding Borders.InsideCommand}" AccessibleName="为选区应用内部边框" />
+                      <sdk:WorkButton Height="28" Padding="8,0" Content="全部" Command="{Binding Borders.GridCommand}" AccessibleName="为选区应用全部网格边框" />
+                      <sdk:WorkButton Height="28" Padding="8,0" Content="无边框" Command="{Binding Borders.RemoveCommand}" AccessibleName="清除选区边框" />
+                      <sdk:WorkButton Height="28" Padding="8,0" Content="继承" Command="{Binding Borders.InheritCommand}" AccessibleName="继承表格的边框" />
+                    </WrapPanel>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="0,4,0,0">
+                      <WrapPanel>
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="上" Command="{Binding Borders.TopCommand}" AccessibleName="为选区应用上边框" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="下" Command="{Binding Borders.BottomCommand}" AccessibleName="为选区应用下边框" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="左" Command="{Binding Borders.LeftCommand}" AccessibleName="为选区应用左边框" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="右" Command="{Binding Borders.RightCommand}" AccessibleName="为选区应用右边框" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="内横" Command="{Binding Borders.HorizontalCommand}" AccessibleName="为选区应用内部横线" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="内竖" Command="{Binding Borders.VerticalCommand}" AccessibleName="为选区应用内部竖线" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="↘" Command="{Binding Borders.DownCommand}" AccessibleName="为选区应用右下对角线" ToolTip="右下对角线" />
+                        <sdk:WorkButton Height="27" Padding="7,0" Content="↙" Command="{Binding Borders.UpCommand}" AccessibleName="为选区应用左下对角线" ToolTip="左下对角线" />
                       </WrapPanel>
                     </Border>
                   </StackPanel>

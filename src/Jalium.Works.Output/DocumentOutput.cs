@@ -876,7 +876,8 @@ public static partial class DocumentOutput
                             if (!MoveColumn()) return false;
                             continue;
                         }
-                        if (!DrawPendingHeader() || !DrawSlice(plan.Cells, left, position, plan.Height, repeated: false)) return false;
+                        if (!DrawPendingHeader(out var repeatedRows) ||
+                            !DrawSlice(plan.Cells, left, position, plan.Height, repeated: false, repeatedHeaderRows: repeatedRows)) return false;
                         CaptureHeaderRow(rowIndex, plan.Height, plan.Cells, plan.Spills);
                         position += plan.Height;
                         leadingGap = false;
@@ -936,11 +937,12 @@ public static partial class DocumentOutput
 
                 bool DrawWholeGroup(WordNestedBand band, int groupStart)
                 {
-                    if (!DrawPendingHeader()) return false;
+                    if (!DrawPendingHeader(out var repeatedRows)) return false;
                     for (int index = 0; index < band.Rows.Length; index++)
                     {
                         var row = band.Rows[index];
-                        if (!DrawSlice(row.Cells, left, position + row.Offset, row.Height, repeated: false)) return false;
+                        if (!DrawSlice(row.Cells, left, position + row.Offset, row.Height, repeated: false,
+                            repeatedHeaderRows: index == 0 ? repeatedRows : null)) return false;
                         CaptureHeaderRow(groupStart + index, row.Height, row.Cells, spills: false);
                     }
                     position += band.Height;
@@ -961,11 +963,13 @@ public static partial class DocumentOutput
                     return true;
                 }
 
-                bool DrawPendingHeader()
+                bool DrawPendingHeader(out int? repeatedRows)
                 {
+                    repeatedRows = null;
                     if (pendingHeader <= 0) return true;
                     float y = position - pendingHeader;
                     pendingHeader = 0;
+                    repeatedRows = headerRows;
                     drawing?.BeginTableHeaderRepeat();
                     nativeOutput?.BeginTableHeaderRepeat();
                     try
@@ -984,7 +988,7 @@ public static partial class DocumentOutput
                     }
                 }
 
-                bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated)
+                bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated, int? repeatedHeaderRows = null)
                 {
                     if (anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
                     foreach (var slice in slices)
@@ -992,9 +996,11 @@ public static partial class DocumentOutput
                         var cell = slice.Cell;
                         float x = rowLeft + cell.X;
                         float cellHeight = slice.Height ?? height;
-                        nativeOutput?.DrawTableCell(x, y, cell.Width, cellHeight, cell.Fill, slice.TopEdge, slice.BottomEdge);
+                        var paint = nativeOutput is not null || drawing?.IsDrawing == true
+                            ? WordTableCellPaint.Create(slice, x, y, cellHeight, repeatedHeaderRows) : default;
+                        nativeOutput?.DrawTableCell(paint);
                         if (nativeOutput?.Failed == true) return false;
-                        drawing?.BeginTableCell(x, y, cell.Width, cellHeight, cell.Fill, slice.TopEdge, slice.BottomEdge);
+                        drawing?.BeginTableCell(paint);
                         try
                         {
                             float textY = y + slice.TextOffset;
@@ -1026,13 +1032,18 @@ public static partial class DocumentOutput
 
                 bool DrawBand(WordNestedBand band, float x, float y, bool repeated)
                 {
+                    int? repeatedRows = null;
                     if (band.PageHeader is { } header)
                     {
                         if (!DrawNestedHeader(header, x, y, repeated)) return false;
                         y += header.Height;
+                        repeatedRows = header.Rows.Length;
                     }
                     foreach (var row in band.Rows)
-                        if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated)) return false;
+                    {
+                        if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated, repeatedRows)) return false;
+                        repeatedRows = null;
+                    }
                     return true;
                 }
 
@@ -1053,10 +1064,26 @@ public static partial class DocumentOutput
 
         private sealed class WordParagraphContext(TextDocument document, ILookup<Guid, TextNoteEntry> notes)
         {
+            private readonly Dictionary<Guid, TextTableBorderGrid?> _borders = [];
+            private readonly Dictionary<Guid, TextTableMargins> _margins = [];
+
             internal TextDocument Document { get; } = document;
             internal TextTableHierarchy Tables { get; } = new(document.Tables);
             internal TextStyleResolver Styles { get; } = new(document.Styles);
             internal TextTableStyleResolver TableStyles { get; } = new(document.TableStyles);
+
+            internal TextTableBorderGrid? Borders(TextTable table, TextTableGrid grid, TextTableStyleResolver.TableAppearance style)
+            {
+                if (_borders.TryGetValue(table.Id, out var borders)) return borders;
+                return _borders[table.Id] = TextTableBorderGrid.ForDrawing(table, grid, style);
+            }
+
+            internal TextTableMargins Margins(TextTable table, TextTableSlot slot, TextTableBorderGrid? borders)
+            {
+                if (borders is null) return ResolveWordCellMargins(table, slot, null);
+                if (_margins.TryGetValue(slot.Cell.Id, out var margins)) return margins;
+                return _margins[slot.Cell.Id] = ResolveWordCellMargins(table, slot, borders);
+            }
             internal ImmutableDictionary<Guid, TextListMarker> Numbering { get; } = TextNumbering.Resolve(document);
             internal ILookup<Guid, TextNoteEntry> Notes { get; } = notes;
         }

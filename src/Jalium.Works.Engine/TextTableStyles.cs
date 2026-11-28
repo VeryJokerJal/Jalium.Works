@@ -18,15 +18,18 @@ public enum TextTableStyleRegion
 }
 
 /// <summary>Shading and inherited text formatting. A null value inherits. "auto" clears shading.</summary>
-public sealed record TextTableStyleFormat(string? TableFill = null, string? CellFill = null, TextStyleProperties? Text = null)
+public sealed record TextTableStyleFormat(string? TableFill = null, string? CellFill = null, TextStyleProperties? Text = null,
+    TextTableBorders? TableBorders = null, TextTableBorders? CellBorders = null)
 {
-    internal bool IsEmpty => TableFill is null && CellFill is null && Text is null;
+    internal bool IsEmpty => TableFill is null && CellFill is null && Text is null && TableBorders is null && CellBorders is null;
     internal bool IsValid => TextTableStyleResolver.ValidFill(TableFill) && TextTableStyleResolver.ValidFill(CellFill) &&
-        TextStyleResolver.ValidProperties(Text) && Text?.OutlineLevel is null && Text?.SpaceBefore is null && Text?.SpaceAfter is null;
+        TextStyleResolver.ValidProperties(Text) && Text?.OutlineLevel is null && Text?.SpaceBefore is null && Text?.SpaceAfter is null &&
+        TableBorders?.IsValid(cell: false) != false && CellBorders?.IsValid(cell: true) != false;
 
     internal static TextTableStyleFormat Cascade(TextTableStyleFormat previous, TextTableStyleFormat? next) =>
         next is null ? previous : new(next.TableFill ?? previous.TableFill, next.CellFill ?? previous.CellFill,
-            next.Text is null ? previous.Text : TextStyleResolver.Cascade(previous.Text ?? new(), next.Text));
+            next.Text is null ? previous.Text : TextStyleResolver.Cascade(previous.Text ?? new(), next.Text),
+            TextTableBorders.Cascade(previous.TableBorders, next.TableBorders), TextTableBorders.Cascade(previous.CellBorders, next.CellBorders));
 }
 
 public sealed record TextTableStyleOverride(TextTableStyleRegion Region, TextTableStyleFormat Format);
@@ -50,9 +53,10 @@ public sealed record TextTableStyleSheet(ImmutableArray<TextTableStyle> Styles, 
 
 /// <summary>A named table style and direct table appearance, separate from repeat-header settings.</summary>
 public sealed record TextTableDesign(string? StyleId = null, TextTableLook? Look = null, string? Fill = null,
-    int? RowBandSize = null, int? ColumnBandSize = null)
+    int? RowBandSize = null, int? ColumnBandSize = null, TextTableBorders? Borders = null, bool UseDefaultGrid = true)
 {
-    internal bool IsEmpty => StyleId is null && Look is null && Fill is null && RowBandSize is null && ColumnBandSize is null;
+    internal bool IsEmpty => StyleId is null && Look is null && Fill is null && RowBandSize is null && ColumnBandSize is null &&
+        Borders is null && UseDefaultGrid;
 }
 
 public sealed record SetTextTableStyle(TextTableStyle Style) : DocumentEdit
@@ -113,12 +117,28 @@ internal sealed class TextTableStyleResolver(TextTableStyleSheet? sheet)
     internal sealed class TableAppearance(TextTable table, ResolvedStyle? style)
     {
         internal TextTableLook Look => table.Design?.Look ?? DefaultLook;
+        internal bool UsesDefaultGrid => table.Design?.UseDefaultGrid != false && style?.DefinesBorders != true;
+        internal TextTableBorders? DirectTableBorders => TextTableBorders.Cascade(UsesDefaultGrid ? TextTableBorders.DefaultGrid : null,
+            table.Design?.Borders);
+        internal bool IsDefaultGrid => style?.DefinesBorders != true && DirectTableBorders == TextTableBorders.DefaultGrid;
+
         internal TextTableCellAppearance Resolve(TextTableSlot slot)
         {
             if (style is null)
                 return new(slot.Cell.Fill ?? table.Design?.Fill ?? (table.Rows[slot.Row].Header ? "#E6EFE7" : null), null);
             var format = style.Properties;
-            int row = slot.Range.Top, column = slot.Range.Left;
+            int regions = Regions(slot);
+            foreach (var region in RegionOrder)
+                if ((regions & Bit(region)) != 0)
+                    format = TextTableStyleFormat.Cascade(format, style.Regions.GetValueOrDefault(region));
+            return new(slot.Cell.Fill ?? format.CellFill ?? table.Design?.Fill ?? format.TableFill, format.Text);
+        }
+
+        internal int Regions(TextTableSlot slot, bool physicalRow = false)
+        {
+            if (style is null) return 0;
+            int regions = 0;
+            int row = physicalRow ? slot.Row : slot.Range.Top, column = slot.Range.Left;
             bool firstRow = Look.HasFlag(TextTableLook.FirstRow) && row == 0;
             bool lastRow = Look.HasFlag(TextTableLook.LastRow) && row == table.Rows.Length - 1;
             bool firstColumn = Look.HasFlag(TextTableLook.FirstColumn) && column == 0;
@@ -128,30 +148,50 @@ internal sealed class TextTableStyleResolver(TextTableStyleSheet? sheet)
             if (rowsPerBand > 0 && Look.HasFlag(TextTableLook.BandedRows) && !firstRow && !lastRow)
             {
                 int band = (row - (Look.HasFlag(TextTableLook.FirstRow) ? 1 : 0)) / rowsPerBand;
-                format = Apply(format, band % 2 == 0 ? TextTableStyleRegion.OddRows : TextTableStyleRegion.EvenRows);
+                regions |= Bit(band % 2 == 0 ? TextTableStyleRegion.OddRows : TextTableStyleRegion.EvenRows);
             }
             if (columnsPerBand > 0 && Look.HasFlag(TextTableLook.BandedColumns) && !firstColumn && !lastColumn)
             {
                 int band = (column - (Look.HasFlag(TextTableLook.FirstColumn) ? 1 : 0)) / columnsPerBand;
-                format = Apply(format, band % 2 == 0 ? TextTableStyleRegion.OddColumns : TextTableStyleRegion.EvenColumns);
+                regions |= Bit(band % 2 == 0 ? TextTableStyleRegion.OddColumns : TextTableStyleRegion.EvenColumns);
             }
-            if (firstColumn) format = Apply(format, TextTableStyleRegion.FirstColumn);
-            if (lastColumn) format = Apply(format, TextTableStyleRegion.LastColumn);
-            if (firstRow) format = Apply(format, TextTableStyleRegion.FirstRow);
-            if (lastRow) format = Apply(format, TextTableStyleRegion.LastRow);
-            if (firstRow && firstColumn) format = Apply(format, TextTableStyleRegion.TopLeft);
-            if (firstRow && lastColumn) format = Apply(format, TextTableStyleRegion.TopRight);
-            if (lastRow && firstColumn) format = Apply(format, TextTableStyleRegion.BottomLeft);
-            if (lastRow && lastColumn) format = Apply(format, TextTableStyleRegion.BottomRight);
-            return new(slot.Cell.Fill ?? format.CellFill ?? table.Design?.Fill ?? format.TableFill, format.Text);
+            if (firstColumn) regions |= Bit(TextTableStyleRegion.FirstColumn);
+            if (lastColumn) regions |= Bit(TextTableStyleRegion.LastColumn);
+            if (firstRow) regions |= Bit(TextTableStyleRegion.FirstRow);
+            if (lastRow) regions |= Bit(TextTableStyleRegion.LastRow);
+            if (firstRow && firstColumn) regions |= Bit(TextTableStyleRegion.TopLeft);
+            if (firstRow && lastColumn) regions |= Bit(TextTableStyleRegion.TopRight);
+            if (lastRow && firstColumn) regions |= Bit(TextTableStyleRegion.BottomLeft);
+            if (lastRow && lastColumn) regions |= Bit(TextTableStyleRegion.BottomRight);
+            return regions;
         }
 
-        private TextTableStyleFormat Apply(TextTableStyleFormat format, TextTableStyleRegion region) =>
-            TextTableStyleFormat.Cascade(format, style!.Regions.GetValueOrDefault(region));
+        internal TextTableBorder? Border(int regions, int adjacent, TextTableBorderEdges side, TextTableBorderEdges inside, bool cell)
+        {
+            if (style?.DefinesBorders != true) return null;
+            var border = cell ? null : style.Properties.TableBorders?[inside];
+            foreach (var region in RegionOrder)
+            {
+                int bit = Bit(region);
+                if ((regions & bit) == 0 || !style.Regions.TryGetValue(region, out var format)) continue;
+                var borders = cell ? format.CellBorders : format.TableBorders;
+                border = borders?[(adjacent & bit) == 0 ? side : inside] ?? border;
+            }
+            return border;
+        }
+
+        private static int Bit(TextTableStyleRegion value) => 1 << (int)value;
     }
 
+    private static readonly TextTableStyleRegion[] RegionOrder = Enum.GetValues<TextTableStyleRegion>()
+        .Where(region => region != TextTableStyleRegion.WholeTable).ToArray();
+
     internal sealed record ResolvedStyle(TextTableStyleFormat Properties, int RowBandSize, int ColumnBandSize,
-        ImmutableDictionary<TextTableStyleRegion, TextTableStyleFormat> Regions);
+        ImmutableDictionary<TextTableStyleRegion, TextTableStyleFormat> Regions)
+    {
+        internal bool DefinesBorders { get; } = Properties.TableBorders is { IsEmpty: false } ||
+            Regions.Values.Any(format => format.TableBorders is { IsEmpty: false } || format.CellBorders is { IsEmpty: false });
+    }
 
     internal static bool ValidFill(string? fill) => fill is null or AutoFill ||
         fill.Length == 7 && fill[0] == '#' && fill.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
@@ -171,7 +211,8 @@ internal sealed class TextTableStyleResolver(TextTableStyleSheet? sheet)
             if (table.Design is { } design &&
                 (design.StyleId is { } id && ids?.Contains(id) != true ||
                  design.Look is { } look && (look & ~AllFlags) != 0 ||
-                 !ValidFill(design.Fill) || !ValidBand(design.RowBandSize) || !ValidBand(design.ColumnBandSize)))
+                 !ValidFill(design.Fill) || !ValidBand(design.RowBandSize) || !ValidBand(design.ColumnBandSize) ||
+                 design.Borders?.IsValid(cell: false) == false))
                 throw new InvalidDataException("表格的样式引用、底纹或带状格式无效。");
     }
 
@@ -182,12 +223,14 @@ internal sealed class TextTableStyleResolver(TextTableStyleSheet? sheet)
         foreach (var style in sheet.Styles)
         {
             if (style is null || !TextStyleResolver.ValidId(style.Id) || !TextStyleResolver.ValidName(style.Name) ||
-                !ValidBand(style.RowBandSize) || !ValidBand(style.ColumnBandSize) || style.Properties is { IsValid: false } ||
+                !ValidBand(style.RowBandSize) || !ValidBand(style.ColumnBandSize) ||
+                style.Properties is { IsValid: false } or { CellBorders.IsEmpty: false } ||
                 style.Overrides.IsDefault || !definitions.TryAdd(style.Id, style))
                 throw new InvalidDataException("表格样式定义无效。");
             var parts = new HashSet<TextTableStyleRegion>();
             foreach (var region in style.Overrides)
-                if (region is null || !Enum.IsDefined(region.Region) || region.Format is not { IsValid: true } || !parts.Add(region.Region))
+                if (region is null || !Enum.IsDefined(region.Region) || region.Format is not { IsValid: true } || !parts.Add(region.Region) ||
+                    region.Region == TextTableStyleRegion.WholeTable && region.Format.CellBorders is { IsEmpty: false })
                     throw new InvalidDataException("重复或无效的表格样式区域。");
         }
         if (sheet.DefaultStyleId is { } id && !definitions.ContainsKey(id))

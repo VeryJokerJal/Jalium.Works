@@ -27,6 +27,7 @@ public sealed partial class WordTables : Control
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableStyleTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableStyleChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableLookOption))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableBorderTools))]
     public WordTables()
     {
         _model = new TableModel(this);
@@ -418,7 +419,8 @@ public sealed partial class WordTables : Control
         internal TableModel(WordTables owner)
         {
             _owner = owner;
-            Styles = new(owner, () => LayoutOpen = false);
+            Styles = new(owner, CloseBordersAndLayout);
+            Borders = new(owner, CloseStylesAndLayout);
             CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
             MergeCommand = new(owner.MergeCells, () => owner.CanMerge);
             SplitCommand = new(owner.SplitCell, () => owner.CanSplit);
@@ -446,6 +448,7 @@ public sealed partial class WordTables : Control
         public WorksCommand InsertChildCommand { get; }
         public WorksCommand ParentCommand { get; }
         public TableStyleTools Styles { get; }
+        public TableBorderTools Borders { get; }
         public string TablePath => _owner.TablePath();
         public Visibility ParentVisibility => UiState.Visible(_owner.ContainingCell is not null);
         public Visibility ChildrenVisibility => UiState.Visible(ChildTabs.Count != 0);
@@ -478,7 +481,11 @@ public sealed partial class WordTables : Control
             private set
             {
                 if (!Set(ref _layoutOpen, value)) return;
-                if (value) Styles.Close();
+                if (value)
+                {
+                    Styles.Close();
+                    Borders.Close();
+                }
                 RefreshLayout();
                 Notify(nameof(LayoutVisibility));
             }
@@ -546,7 +553,20 @@ public sealed partial class WordTables : Control
             AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery();
             LayoutCommand.Requery();
             Styles.Refresh();
+            Borders.Refresh();
             if (LayoutOpen) RefreshLayout();
+        }
+
+        private void CloseBordersAndLayout()
+        {
+            Borders.Close();
+            LayoutOpen = false;
+        }
+
+        private void CloseStylesAndLayout()
+        {
+            Styles.Close();
+            LayoutOpen = false;
         }
 
         internal void RefreshWidths()
