@@ -223,6 +223,118 @@ public sealed class WordTablePaginationTests
         finally { directory.Delete(recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task RepeatedHeaderIncludesTheRowsConnectedByOverlappingVerticalMerges(bool nested)
+    {
+        var first = Row(Cell("LeftKey", "RefNote") with { Fill = "#F3CCA5" },
+            Cell("HeadKey") with { Fill = "#B5D8EB" }, Cell("Location")) with { Header = true };
+        var connected = Row(TextTableCell.Create(), Cell("BatchKey"), Cell("InitialSlot"));
+        var lastConnected = Row(Cell("WarehouseKey"), TextTableCell.Create(), Cell("CarrySlot") with { Fill = "#E8CAE9" });
+        string[] bodyLabels = Enumerable.Range(1, 17).Select(index => $"Batch{index:000}").ToArray();
+        var (doc, table) = MakeTable([65, 72, 85], [first, connected, lastConnected,
+            .. bodyLabels.Select(label => Row(Cell("Stock"), Cell(label), Cell("Open")))], "Context", "Scope", "Owner", "Revision");
+        table = table with { VerticalMerges = [new(new(1, 1), new(2, 1)), new(new(0, 0), new(1, 0))] };
+        doc = doc with { Tables = [table] };
+        if (nested)
+        {
+            var holder = Cell("Details");
+            var outer = new TextTable(Guid.NewGuid(), table.AfterParagraphId, [242],
+                [Row(holder) with { KeepTogether = false }]);
+            table = table with { AfterParagraphId = holder.Paragraphs[0].Id, ParentCellId = holder.Id };
+            doc = doc with { Tables = [outer, table] };
+        }
+        using var docx = new MemoryStream();
+        await using var word = WordSdk.FromDocument(doc);
+        await word.SaveCopyAsync(docx, Format.Docx);
+        docx.Position = 0;
+        await using var reopened = await WordSdk.OpenAsync(docx, new("merged-header.docx"));
+        var imported = WordSdk.GetTable(reopened, table.Id);
+        Assert.Equal(1, imported.RepeatingHeaderRowCount);
+        Assert.True(imported.VerticalMerges.ToHashSet().SetEquals(table.VerticalMerges));
+        doc = WordSdk.GetDocument(reopened);
+
+        var pdf = await Render(doc);
+        var heading = await Hit(pdf, "HeadKey");
+        Assert.Equal(2, heading.PageNumber);
+        Assert.Equal(1, heading.Count);
+        foreach (string label in new[] { "LeftKey", "RefNote", "BatchKey", "CarrySlot" })
+        {
+            var original = await Hit(pdf, label);
+            Assert.Equal(heading.PageNumber, original.PageNumber);
+            Assert.Equal(1, original.Count);
+        }
+        foreach (string label in bodyLabels) Assert.Equal(1, (await Hit(pdf, label)).Count);
+
+        int continuation = heading.PageNumber + 1;
+        using var png = new MemoryStream();
+        await DocumentOutput.RenderPagePngAsync(new(0, doc), png, new PngPageOptions(PageNumber: continuation, Dpi: 72));
+        var raster = RasterAssetDecoder.Decode(RasterAsset.Read(png.ToArray()));
+        Assert.True(HasFill(raster, [181, 216, 235, 255]));
+        Assert.True(HasFill(raster, [232, 202, 233, 255]));
+        string text = await DocumentOutput.ReadPdfTextAsync([.. pdf.Bytes], continuation);
+        Assert.DoesNotContain("HeadKey", text);
+        Assert.DoesNotContain("CarrySlot", text);
+
+        if (!nested && PdfValidationOptions.FromEnvironment() is { } validator)
+        {
+            var directory = Directory.CreateTempSubdirectory("works-merged-header-");
+            try
+            {
+                var structure = Assert.Single(PdfWordTagPlan.Create(doc).Document.Children, node => node.Role == "/Table");
+                Assert.Equal(2, structure.Children[0].Children[0].RowSpan);
+                Assert.All(structure.Children[2].Children, cell => Assert.Equal("/TD", cell.Role));
+                string path = Path.Combine(directory.FullName, "report.pdf");
+                var result = await DocumentOutput.ExportTaggedPdfAsync(new(0, doc), "Merged table header", path, "en-US", validator);
+                Assert.True(result.Validation.IsCompliant, string.Join('\n', result.Validation.Failures));
+                var tagged = ImmutableArray.Create(await File.ReadAllBytesAsync(path));
+                Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(tagged, "CarrySlot")).Count);
+            }
+            finally { directory.Delete(recursive: true); }
+        }
+    }
+
+    [Fact]
+    public async Task AHeaderWithAFullPageSpanningMergeLetsTheBodyContinue()
+    {
+        string[] mergedLabels = Enumerable.Range(1, 31).Select(index => $"Merged{index:000}").ToArray();
+        string[] bodyLabels = Enumerable.Range(1, 23).Select(index => $"Batch{index:000}").ToArray();
+        var heading = Row(Cell(mergedLabels), Cell("HeadingKey") with { Fill = "#B5D8EB" }) with { Header = true };
+        var (doc, table) = MakeTable([85, 105], [heading,
+            .. bodyLabels.Select(label => Row(TextTableCell.Create(), Cell(label)))], "Stock register");
+        doc = doc with { Tables = [table with { VerticalMerges = [new(new(0, 0), new(20, 0))] }] };
+        var pdf = await Render(doc);
+        Assert.True(pdf.PageCount >= 4);
+        int firstPage = (await Hit(pdf, "HeadingKey")).PageNumber;
+        int previous = firstPage;
+        foreach (string label in mergedLabels)
+        {
+            var match = await Hit(pdf, label);
+            Assert.Equal(1, match.Count);
+            Assert.InRange(match.PageNumber, previous, pdf.PageCount);
+            Assert.All(Assert.Single(match.Occurrences).Bounds, box =>
+            {
+                Assert.True(box.Y * doc.Page.Height >= doc.Page.Top - .1);
+                Assert.True((box.Y + box.Height) * doc.Page.Height <= doc.Page.Height - doc.Page.Bottom + .1);
+            });
+            previous = match.PageNumber;
+        }
+        foreach (string label in bodyLabels) Assert.Equal(1, (await Hit(pdf, label)).Count);
+
+        using var png = new MemoryStream();
+        await DocumentOutput.RenderPagePngAsync(new(0, doc), png, new PngPageOptions(PageNumber: firstPage + 1, Dpi: 72));
+        var raster = RasterAssetDecoder.Decode(RasterAsset.Read(png.ToArray()));
+        Assert.False(HasFill(raster, [181, 216, 235, 255]));
+    }
+
+    private static bool HasFill(DecodedRaster raster, ReadOnlySpan<byte> color)
+    {
+        for (int offset = 0; offset < raster.Pixels.Length; offset += 4)
+            if (raster.Pixels.AsSpan(offset, 4).SequenceEqual(color)) return true;
+        return false;
+    }
+
     private static TextDocument RepeatingHeaderDocument()
     {
         var left = Cell("Territory") with { Fill = "#F4E0AD" };

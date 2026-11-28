@@ -799,7 +799,7 @@ public static partial class DocumentOutput
                 const float fitTolerance = TableFitTolerance;
                 var grid = new TextTableGrid(table);
                 var edges = WordTableEdges(paragraphLayout, table, grid, columns.Min(column => column.Width), bottom - top);
-                int headerRows = RepeatableWordTableRows(table);
+                int headerRows = RepeatableWordTableRows(table, grid);
                 bool captureHeader = headerRows > 0;
                 var header = new List<(float Height, WordTableCellSlice[] Cells)>();
                 int headerPage = 0, headerColumn = 0;
@@ -812,7 +812,7 @@ public static partial class DocumentOutput
                 {
                     token.ThrowIfCancellationRequested();
                     if (group is null || rowIndex >= group.First + group.Rows.Length)
-                        group = new(rowIndex, MeasureWordTableGroup(paragraphLayout, table, grid, edges, rowIndex, bottom - top));
+                        group = new(rowIndex, MeasureWordTableGroup(paragraphLayout, table, grid, edges, rowIndex, bottom - top, headerRows));
                     var row = group.Rows[rowIndex - group.First];
                     int nextRow = rowIndex - group.First + 1;
                     float remaining = row.Height;
@@ -822,17 +822,30 @@ public static partial class DocumentOutput
                     {
                         token.ThrowIfCancellationRequested();
                         float available = BodyBottom() - position;
-                        if (!continued && rowIndex == group.First && group.Rows.Length > 1 && group.Height <= available + fitTolerance)
+                        if (!continued && rowIndex == group.First)
                         {
-                            var band = CompleteTableBand(table.Id, group);
-                            if (Reserve(band.Rows.SelectMany(bandRow => WordTableNotes(bandRow.Cells)), band.Height, AtColumnStart()))
+                            bool keepHeader = WholeWordTableHeaderFits(group, headerRows, bottom - top);
+                            if ((group.Rows.Length > 1 || keepHeader) && group.Height <= available + fitTolerance)
                             {
-                                if (!DrawWholeGroup(band, group.First)) return false;
-                                rowIndex += group.Rows.Length - 1;
-                                cursors = null;
-                                leadingGap = false;
-                                RecordBodyEnd();
-                                break;
+                                var band = CompleteTableBand(table.Id, group);
+                                if (Reserve(band.Rows.SelectMany(bandRow => WordTableNotes(bandRow.Cells)), band.Height, AtColumnStart()))
+                                {
+                                    if (!DrawWholeGroup(band, group.First)) return false;
+                                    rowIndex += group.Rows.Length - 1;
+                                    cursors = null;
+                                    leadingGap = false;
+                                    RecordBodyEnd();
+                                    break;
+                                }
+                            }
+                            if (keepHeader)
+                            {
+                                if (!AtColumnStart() || columnTop > top)
+                                {
+                                    if (!MoveColumn()) return false;
+                                    continue;
+                                }
+                                if (DropOptionalSpace()) continue;
                             }
                         }
                         var plan = Plan(available);

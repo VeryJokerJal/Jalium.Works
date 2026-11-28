@@ -17,11 +17,11 @@ public static partial class DocumentOutput
         }
 
         private WordTableRowFlow[] MeasureWordTableGroup(WordParagraphContext context, TextTable table, TextTableGrid grid,
-            float[] edges, int first, float bodyHeight)
+            float[] edges, int first, float bodyHeight, int headerRows = 0)
         {
             var rows = new List<WordTableRowFlow>();
             var owners = new Dictionary<(int Row, int Column), WordTableCellFlow>();
-            int last = first;
+            int last = Math.Max(first, headerRows - 1);
             for (int index = first; index <= last; index++)
             {
                 token.ThrowIfCancellationRequested();
@@ -82,28 +82,38 @@ public static partial class DocumentOutput
             {
                 var grid = new TextTableGrid(child);
                 var edges = WordTableEdges(context, child, grid, width, height);
-                return new WordNestedTable(child.Id, RepeatableWordTableRows(child),
-                    MeasureWordTableGroups(context, child, grid, edges, height).ToArray());
+                int headerRows = RepeatableWordTableRows(child, grid);
+                return new WordNestedTable(child.Id, headerRows,
+                    MeasureWordTableGroups(context, child, grid, edges, height, headerRows).ToArray());
             });
         }
 
         private IEnumerable<WordTableGroup> MeasureWordTableGroups(WordParagraphContext context, TextTable table, TextTableGrid grid,
-            float[] edges, float height)
+            float[] edges, float height, int headerRows = 0)
         {
             for (int first = 0; first < table.Rows.Length;)
             {
-                var rows = MeasureWordTableGroup(context, table, grid, edges, first, height);
+                var rows = MeasureWordTableGroup(context, table, grid, edges, first, height, headerRows);
                 yield return new(first, rows);
                 first += rows.Length;
             }
         }
 
-        private static int RepeatableWordTableRows(TextTable table)
+        private static int RepeatableWordTableRows(TextTable table, TextTableGrid grid)
         {
             int count = table.RepeatingHeaderRowCount;
-            return count > 0 && count < table.Rows.Length && !table.VerticalMerges.Any(range => range.Top < count && range.Bottom >= count)
-                ? count : 0;
+            // Include every row sharing a vertically merged cell with the repeated block.
+            while (count > 0 && count < table.Rows.Length)
+            {
+                int end = grid.Row(count - 1).Max(slot => slot.Range.Bottom + 1);
+                if (end == count) return count;
+                count = end;
+            }
+            return 0;
         }
+
+        private static bool WholeWordTableHeaderFits(WordTableGroup group, int headerRows, float height) =>
+            group.First == 0 && group.Rows.Length == headerRows && group.Height <= height + TableFitTolerance;
 
         private static WordNestedBand CompleteTableBand(Guid table, WordTableGroup group)
         {
@@ -222,6 +232,12 @@ public static partial class DocumentOutput
                     token.ThrowIfCancellationRequested();
                     var group = table.Groups[groupIndex];
                     float available = room.Available - headerHeight - used;
+                    if (prior is null && rowIndex == 0 && WholeWordTableHeaderFits(group, table.HeaderRows, room.FullHeight) &&
+                        group.Height > available + TableFitTolerance)
+                    {
+                        if (!room.AtStart) break;
+                        if (group.Height <= available + room.HeaderSpace + TableFitTolerance) return new(null, null, true);
+                    }
                     if (rowIndex == 0 && !continued && group.Height <= available + TableFitTolerance)
                     {
                         var band = CompleteTableBand(table.Id, group);
