@@ -1,6 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Media;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
 using Jalium.Works.Output;
@@ -13,6 +14,18 @@ namespace Jalium.Works.Desktop;
 public class EditorFrame : ContentControl
 {
     static EditorFrame() => DefaultStyleKeyProperty.OverrideMetadata(typeof(EditorFrame), new FrameworkPropertyMetadata(typeof(EditorFrame)));
+
+    internal void RefreshTransferredVisuals() => InvalidateSubtree(this);
+
+    private static void InvalidateSubtree(DependencyObject? visual)
+    {
+        if (visual is null) return;
+        if (visual is UIElement element)
+            element.InvalidateVisual();
+        int count = VisualTreeHelper.GetChildrenCount(visual);
+        for (int index = 0; index < count; index++)
+            InvalidateSubtree(VisualTreeHelper.GetChild(visual, index));
+    }
 }
 
 internal sealed class DocumentTab : Bindable, IDisposable

@@ -40,6 +40,9 @@ internal sealed partial class WorkspaceModel
             destination.Show();
             destination.Activate();
             tab.Editor.Activate();
+            // The editor's retained drawing commands belong to its previous window.
+            destination.RequestFullInvalidation();
+            tab.Frame.RefreshTransferredVisuals();
             _window.RequestFullInvalidation();
             _window.InvalidateWindow();
         }
