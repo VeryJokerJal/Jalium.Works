@@ -216,7 +216,13 @@ public partial class PowerPointEditor
             {
                 PointSize = size ?? style.PointSize, Color = Color.Length > 0 ? Color.ToUpperInvariant() : style.Color,
                 LatinFont = Font.Trim().Length > 0 ? Font.Trim() : style.LatinFont,
-                EastAsianFont = Font.Trim().Length > 0 ? Font.Trim() : style.EastAsianFont
+                EastAsianFont = Font.Trim().Length > 0 ? Font.Trim() : style.EastAsianFont,
+                Theme = style.Theme is not { } theme ? null : theme with
+                {
+                    Color = Color.Length > 0 ? null : theme.Color,
+                    LatinFont = Font.Trim().Length > 0 ? null : theme.LatinFont,
+                    EastAsianFont = Font.Trim().Length > 0 ? null : theme.EastAsianFont
+                }
             });
         }
 

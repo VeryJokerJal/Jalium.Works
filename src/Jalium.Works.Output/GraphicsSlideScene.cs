@@ -27,8 +27,8 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
     internal GraphicsSlideScene? Read(Slide slide, CancellationToken token, bool includeText = false)
     {
         int segments = 0;
-        var items = new List<GraphicsSlideItem>(slide.Objects.Length);
-        foreach (var item in slide.Objects)
+        var items = new List<GraphicsSlideItem>(slide.Objects.Length + slide.InheritedArtwork.Length);
+        foreach (var item in slide.DrawingObjects)
         {
             token.ThrowIfCancellationRequested();
             var frame = item.Bounds;

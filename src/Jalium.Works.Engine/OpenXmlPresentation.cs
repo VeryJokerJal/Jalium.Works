@@ -17,8 +17,7 @@ internal static partial class OpenXmlFormat
         var slideSize = Child(main, "sldSz");
         var width = Number(Attr(slideSize, "cx"), 960 * EmuPerPoint) / EmuPerPoint;
         var height = Number(Attr(slideSize, "cy"), 540 * EmuPerPoint) / EmuPerPoint;
-        if (!package.UsesWorksIdentities)
-            notices.Add(Loss("PPT-MASTER", part, "外部母版、布局继承和主题在编辑副本中仅保留当前可识别的对象样式。"));
+        var designs = new PresentationDesignReader(package, part, main);
         if (package.UsesWorksIdentities && package.Related(part, "notesMaster") is { } notesMaster &&
             package.Related(notesMaster, "theme") is { } notesTheme)
             _ = package.TryXml(notesTheme);
@@ -59,15 +58,16 @@ internal static partial class OpenXmlFormat
             var content = Child(slide, "cSld");
             var tree = Child(content, "spTree");
             var layoutPath = package.Related(slidePart, "slideLayout");
-            var layout = layoutPath is null ? null : package.TryXml(layoutPath);
+            var layout = designs.Part(layoutPath);
             var masterPath = layoutPath is null ? null : package.Related(layoutPath, "slideMaster");
-            var master = masterPath is null ? null : package.TryXml(masterPath);
+            var master = designs.Part(masterPath);
             if (master is null || masterPath is null || master.Name.LocalName != "sldMaster" || layout?.Name.LocalName != "sldLayout" ||
                 package.RelationshipTypes(slidePart).Count(type => type == "slideLayout") != 1 ||
                 package.RelationshipTypes(layoutPath!).Count(type => type == "slideMaster") != 1) completeMasterMapping = false;
             else usedMasters.Add(masterPath);
             var themePath = masterPath is null ? null : package.Related(masterPath, "theme");
-            var theme = themePath is null ? null : package.TryXml(themePath);
+            var theme = designs.Part(themePath);
+            var designBinding = designs.Bind(layoutPath, slide);
             var scheme = ChildrenDeep(theme, "clrScheme").FirstOrDefault();
             var colorMap = Child(Child(slide, "clrMapOvr"), "overrideClrMapping")
                 ?? Child(Child(layout, "clrMapOvr"), "overrideClrMapping") ?? Child(master, "clrMap");
@@ -97,7 +97,7 @@ internal static partial class OpenXmlFormat
                 sourceIndex++;
                 var properties = Child(shape, "spPr");
                 var text = Child(shape, "txBody");
-                var placeholder = Placeholder(shape);
+                var placeholder = SlideShapePlaceholder(shape);
                 var fallback = placeholder is not null ? MatchPlaceholder(layoutTree, placeholder) ?? MatchPlaceholder(masterTree, placeholder) : null;
                 var transform = Child(shape, "xfrm") ?? Child(properties, "xfrm") ?? Child(Child(fallback, "spPr"), "xfrm");
                 var location = Child(transform, "off");
@@ -194,9 +194,12 @@ internal static partial class OpenXmlFormat
                 if (properties?.Elements().Any(el => el.Name.LocalName is "custGeom" or "gradFill" or "blipFill" or "pattFill" or "effectLst") == true ||
                     geometry is not (null or "rect" or "ellipse" or "line"))
                     notices.Add(Loss("PPT-SHAPE", slidePart, "自定义路径、渐变或特殊图形按基础几何显示。"));
-                var defaults = SlideTextDefaultParagraph(text);
-                var font = Child(defaults, "defRPr") ?? ChildrenDeep(text, "rPr").FirstOrDefault() ?? ChildrenDeep(text, "defRPr").FirstOrDefault();
-                var align = ReadSlideTextAlignment(Attr(defaults ?? ChildrenDeep(text, "pPr").FirstOrDefault(), "algn")) ?? ParagraphAlignment.Left;
+                var defaults = SlideTextDefaultParagraph(text) ?? Child(Child(text, "lstStyle"), "lvl1pPr");
+                var paragraph = defaults ?? ChildrenDeep(text, "pPr").FirstOrDefault();
+                bool richText = text is not null && HasRichSlideText(text);
+                var font = Child(defaults, "defRPr") ?? (designBinding is not null && richText ? Child(paragraph, "defRPr") :
+                    ChildrenDeep(text, "rPr").FirstOrDefault() ?? ChildrenDeep(text, "defRPr").FirstOrDefault());
+                var align = ReadSlideTextAlignment(Attr(paragraph, "algn")) ?? ParagraphAlignment.Left;
                 var contentText = string.Join('\n', Items(text, "p").Select(para => string.Concat(para.Elements().Select(run =>
                     run.Name.LocalName == "br" ? "\n" : Child(run, "t")?.Value ?? ""))));
                 var defaultTextSize = Attr(placeholder, "type") is "title" or "ctrTitle" ? 36 : 22;
@@ -208,14 +211,16 @@ internal static partial class OpenXmlFormat
                 var item = new SlideObject(package.Identity($"slide:{slides.Count}:shape:{index}"), kind, bounds, contentText,
                     Math.Clamp(Number(Attr(font, "sz"), defaultTextSize * 100) / 100, 1, 400), color, fill,
                     Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
-                    { TextBox = textBox, ClickAction = actionReader.Read(shape) };
+                    { TextBox = textBox, ClickAction = actionReader.Read(shape),
+                        Design = designBinding is null ? null : designs.BindShape(shape, placeholder,
+                            Child(shape, "xfrm") ?? Child(properties, "xfrm"), paragraph, font) };
                 if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
-                    (HasRichSlideText(text) || textBox is { Columns: > 1 }))
+                    (richText || textBox is { Columns: > 1 }))
                 {
                     try
                     {
                         var rich = ReadSlideRichText(text, properties => Solid(properties, scheme), slidePart, notices, ref equations,
-                            out bool limitedRich);
+                            out bool limitedRich, designBinding is not null ? properties => designs.Paint(properties) : null);
                         limitedTextBox |= limitedRich;
                         item = item.WithRichText(rich);
                     }
@@ -229,7 +234,7 @@ internal static partial class OpenXmlFormat
             string notes = "";
             if (package.Related(slidePart, "notesSlide") is { } notesPart && package.TryXml(notesPart) is { } notesContent)
             {
-                notes = string.Join('\n', ChildrenDeep(notesContent, "sp").Where(shape => Attr(Placeholder(shape), "type") == "body")
+                notes = string.Join('\n', ChildrenDeep(notesContent, "sp").Where(shape => Attr(SlideShapePlaceholder(shape), "type") == "body")
                     .SelectMany(shape => Items(Child(shape, "txBody"), "p"))
                     .Select(p => string.Concat(ChildrenDeep(p, "t").Select(t => t.Value))));
             }
@@ -240,6 +245,7 @@ internal static partial class OpenXmlFormat
             var animations = ReadSlideAnimations(slide, slidePart, slides.Count, nativeShapeIds, mediaIds, package, notices);
             slides.Add(new Slide(slideId, background ?? "#FFFFFF", shapes.ToImmutable(), notes, Attr(slide, "show") is "0" or "false")
             {
+                Design = designBinding,
                 Transition = transition,
                 Animations = animations,
                 Rehearsal = ReadSlideRehearsal(slide, transition, animations, slidePart, notices),
@@ -300,14 +306,21 @@ internal static partial class OpenXmlFormat
                     notices.Add(new("PPT-UNUSED-MASTER", candidate, CompatibilityImpact.Information,
                         "源 PPTX 的幻灯片布局未引用此母版。"));
         }
-        return new PresentationDocument(package.Identity("document"), slides.Count == 0
-            ? [new Slide(package.Identity("slide:0"), "#FFFFFF", [])] : slides.ToImmutable(), width, height)
+        if (designs.Limited)
+            notices.Add(Loss("PPT-MASTER", part, "部分母版装饰、效果或复杂占位符属性仅随原件保留。"));
+        var pages = slides.Count == 0 ? [new Slide(package.Identity("slide:0"), "#FFFFFF", [])] : slides.ToImmutable();
+        if (designs.Design is { } design)
+        {
+            var projection = new SlideDesignProjection(design);
+            projection.ValidateSlides(pages);
+            pages = projection.Resolve(pages, width);
+        }
+        return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = assets.ToImmutable(), MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
-                CommentThreads = comments.Result(), ViewSettings = view };
+                CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design };
 
-        static XElement? Placeholder(XElement shape) => Child(Child(Child(shape, "nvSpPr"), "nvPr"), "ph");
         static XElement? MatchPlaceholder(XElement? candidates, XElement target) => Items(candidates, "sp").FirstOrDefault(shape =>
-            Placeholder(shape) is { } candidate &&
+            SlideShapePlaceholder(shape) is { } candidate &&
             (Attr(target, "idx") is { } key ? Attr(candidate, "idx") == key : Attr(candidate, "type") == Attr(target, "type")));
 
         static string? Solid(XElement? container, XElement? theme)
@@ -328,7 +341,11 @@ internal static partial class OpenXmlFormat
     {
         const string part = "ppt/presentation.xml";
         bool hasNotes = document.Slides.Any(slide => slide.Notes.Length != 0);
-        var relations = new List<(string Id, string Type, string Target)> { ("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml") };
+        var relations = new List<(string Id, string Type, string Target)>();
+        var design = document.Design is { } catalog ? new PresentationDesignWriter(package, catalog) : null;
+        var masters = design?.WriteMasterList(relations) ?? new XElement(P + "sldMasterIdLst",
+            new XElement(P + "sldMasterId", new XAttribute("id", 2_147_483_648L), new XAttribute(R + "id", "rIdMaster")));
+        if (design is null) relations.Add(("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml"));
         var slideNumbers = document.Slides.Select((slide, i) => (slide.Id, Number: i + 1)).ToDictionary(item => item.Id, item => item.Number);
         var slideList = new XElement(P + "sldIdLst");
         var comments = new PresentationCommentWriter(document);
@@ -343,7 +360,7 @@ internal static partial class OpenXmlFormat
             relations.Add((id, "slide", target));
             var slideRelations = new List<(string Id, string Type, string Target)>
             {
-                ("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml")
+                ("rId1", "slideLayout", design?.LayoutTarget(slide) ?? "../slideLayouts/slideLayout1.xml")
             };
             var external = new List<(string Id, string Type, string Target)>();
             var objects = slide.Objects.Select((value, index) =>
@@ -370,7 +387,10 @@ internal static partial class OpenXmlFormat
             var orderExtension = WriteSlideReadingOrder(slide);
             var rehearsalExtension = WriteSlideRehearsal(slide.Rehearsal);
             var slideRoot = new XElement(P + "sld", DeckNamespaces(),
-                slide.Hidden ? new XAttribute("show", 0) : null, CommonSlide(objects, slide.Background), ColorMapOverride(),
+                slide.Hidden ? new XAttribute("show", 0) : null,
+                slide.Design is { ShowMasterArtwork: false } ? new XAttribute("showMasterSp", 0) : null,
+                slide.Design is { } slideDesign ? DesignCommonSlide(objects, slideDesign.Background) : CommonSlide(objects, slide.Background),
+                slide.Design is { } mapping ? DesignColorMapOverride(mapping.ColorMap, mapping.UseMasterColorMap) : ColorMapOverride(),
                 WriteSlideTransition(slide.Transition), WriteSlideAnimations(slide, i, package),
                 orderExtension is null && rehearsalExtension is null ? null : new XElement(P + "extLst", orderExtension, rehearsalExtension));
             package.Add(slidePart, slideRoot, DeckMime + "slide+xml");
@@ -390,19 +410,21 @@ internal static partial class OpenXmlFormat
             relations.Add(("rIdNotes", "notesMaster", "notesMasters/notesMaster1.xml"));
             package.Add("ppt/notesMasters/notesMaster1.xml", new XElement(P + "notesMaster", DeckNamespaces(), CommonSlide([]), ColorMap()), DeckMime + "notesMaster+xml");
             // PowerPoint requires a separate theme part for notes and slide masters.
-            package.Relationships("ppt/notesMasters/notesMaster1.xml", ("rId1", "theme", "../theme/theme2.xml"));
-            package.Add("ppt/theme/theme2.xml", DeckTheme(), ThemeMime);
+            string notesTheme = design?.NotesThemeFile ?? "theme2.xml";
+            package.Relationships("ppt/notesMasters/notesMaster1.xml", ("rId1", "theme", "../theme/" + notesTheme));
+            package.Add("ppt/theme/" + notesTheme, DeckTheme(), ThemeMime);
         }
         comments.WriteAuthors(package, relations);
         WriteRehearsalShowSettings(package, document, relations);
         WritePresentationView(package, document.ViewSettings, relations);
         package.Main(part, DeckMime + "presentation.main+xml", new XElement(P + "presentation", DeckNamespaces(),
-            new XElement(P + "sldMasterIdLst", new XElement(P + "sldMasterId", new XAttribute("id", 2_147_483_648L), new XAttribute(R + "id", "rIdMaster"))),
+            masters,
             hasNotes ? new XElement(P + "notesMasterIdLst", new XElement(P + "notesMasterId", new XAttribute(R + "id", "rIdNotes"))) : null,
             slideList, new XElement(P + "sldSz", new XAttribute("cx", Emu(document.Width)), new XAttribute("cy", Emu(document.Height)), new XAttribute("type", "custom")),
             new XElement(P + "notesSz", new XAttribute("cx", Emu(540)), new XAttribute("cy", Emu(720)))));
         package.Relationships(part, relations.ToArray());
 
+        if (design is not null) return;
         const string master = "ppt/slideMasters/slideMaster1.xml", layout = "ppt/slideLayouts/slideLayout1.xml";
         package.Add(master, new XElement(P + "sldMaster", DeckNamespaces(), CommonSlide([], "#FFFFFF"), ColorMap(),
             new XElement(P + "sldLayoutIdLst", new XElement(P + "sldLayoutId", new XAttribute("id", 2_147_483_649L), new XAttribute(R + "id", "rId1"))),
@@ -417,8 +439,12 @@ internal static partial class OpenXmlFormat
     private static XAttribute[] DeckNamespaces() => [new(XNamespace.Xmlns + "p", P), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "r", R)];
     private static long Emu(double point) => (long)Math.Round(point * EmuPerPoint);
 
-    private static XElement CommonSlide(IEnumerable<XElement> shapes, string? background = null) => new(P + "cSld",
-        background is not null ? new XElement(P + "bg", new XElement(P + "bgPr", SolidFill(background), new XElement(A + "effectLst"))) : null,
+    private static XElement CommonSlide(IEnumerable<XElement> shapes, string? background = null)
+        => DesignCommonSlide(shapes, background is null ? null : new SlidePaint(background));
+
+    private static XElement DesignCommonSlide(IEnumerable<XElement> shapes, SlidePaint? background, string? name = null) => new(P + "cSld",
+        name is null ? null : new XAttribute("name", name),
+        background is not null ? new XElement(P + "bg", new XElement(P + "bgPr", DesignFill(background), new XElement(A + "effectLst"))) : null,
         new XElement(P + "spTree",
             new XElement(P + "nvGrpSpPr", new XElement(P + "cNvPr", new XAttribute("id", 1), new XAttribute("name", "")), new XElement(P + "cNvGrpSpPr"), new XElement(P + "nvPr")),
             new XElement(P + "grpSpPr", new XElement(A + "xfrm", XY("off", 0, 0), Ext("ext", 0, 0), XY("chOff", 0, 0), Ext("chExt", 0, 0))), shapes));
@@ -452,21 +478,20 @@ internal static partial class OpenXmlFormat
     private static XElement WriteSlideObject(SlideObject item, int id, string? placeholder = null, XElement? action = null,
         bool nativeEquations = true)
     {
-        var bounds = item.Bounds;
+        var design = item.Design;
         var drawing = new XElement(P + "spPr",
-            new XElement(A + "xfrm", item.Rotation != 0 ? new XAttribute("rot", (int)Math.Round(item.Rotation % 360 * 60_000)) : null,
-                XY("off", bounds.X, bounds.Y), Ext("ext", bounds.Width, bounds.Height)),
+            DesignTransform(Writes(item, SlideInheritedFormatting.Bounds) ? item.Bounds : null,
+                Writes(item, SlideInheritedFormatting.Rotation) && (item.Rotation != 0 || !Writes(item, SlideInheritedFormatting.Bounds)) ? item.Rotation : null),
             new XElement(A + "prstGeom", new XAttribute("prst", item.Kind switch { SlideObjectKind.Ellipse => "ellipse", SlideObjectKind.Line => "line", _ => "rect" }),
                 new XElement(A + "avLst")),
-            item.Fill is { } fill ? SolidFill(fill) : new XElement(A + "noFill"),
-            new XElement(A + "ln", item.Stroke is { } outline ? SolidFill(outline) : item.Kind == SlideObjectKind.Line ? SolidFill(item.Color) : new XElement(A + "noFill")));
+            Writes(item, SlideInheritedFormatting.Fill) ? DesignFill(design?.Fill ?? new SlidePaint(item.Fill)) : null,
+            Writes(item, SlideInheritedFormatting.Line) ? new XElement(A + "ln",
+                DesignFill(design?.Line ?? new SlidePaint(item.Stroke ?? (item.Kind == SlideObjectKind.Line ? item.Color : null)))) : null);
         var textBox = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
         var paragraphs = item.Text.ReplaceLineEndings("\n").Split('\n').Select(line => new XElement(A + "p",
-            new XElement(A + "pPr", new XAttribute("algn", item.Alignment switch
-                { ParagraphAlignment.Center => "ctr", ParagraphAlignment.Right => "r", ParagraphAlignment.Justify => "just", _ => "l" }),
+            new XElement(A + "pPr", Writes(item, SlideInheritedFormatting.Alignment) ? new XAttribute("algn", SlideAlignment(item.Alignment)) : null,
                 WriteSlideLineSpacing(textBox)),
-            new XElement(A + "r", new XElement(A + "rPr", new XAttribute("sz", (int)Math.Round(item.PointSize * 100)), new XAttribute("b", item.Bold ? 1 : 0),
-                SolidFill(item.Color), WriteSlideFont("latin", textBox.LatinFont), WriteSlideFont("ea", textBox.EastAsianFont)),
+            new XElement(A + "r", WriteObjectRunProperties("rPr", item, textBox),
                 Literal(A + "t", line))));
         var text = item.RichText is { } richText ? WriteRichSlideTextBody(item, textBox, richText, nativeEquations)
             : item.Text.Length == 0 && item.Kind != SlideObjectKind.Text && item.TextBox is null ? null : new XElement(P + "txBody",
@@ -474,8 +499,9 @@ internal static partial class OpenXmlFormat
             new XElement(A + "lstStyle"), paragraphs);
         return new XElement(P + "sp", new XElement(P + "nvSpPr",
             new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", item.Kind == SlideObjectKind.Text ? $"Text {id - 1}" : $"{item.Kind} {id - 1}"), action),
-            new XElement(P + "cNvSpPr", item.Kind == SlideObjectKind.Text ? new XAttribute("txBox", 1) : null),
-            new XElement(P + "nvPr", placeholder is not null ? new XElement(P + "ph", new XAttribute("type", placeholder)) : null)), drawing, text);
+            new XElement(P + "cNvSpPr", item.Kind == SlideObjectKind.Text && design?.PlaceholderIndex is null ? new XAttribute("txBox", 1) : null),
+            new XElement(P + "nvPr", design is { PlaceholderIndex: { } index, PlaceholderType: { } type } ? WritePlaceholder(index, type)
+                : placeholder is not null ? WritePlaceholder(0, placeholder) : null)), drawing, text);
     }
 
     private static XElement ColorMapOverride() => new(P + "clrMapOvr", new XElement(A + "masterClrMapping"));
@@ -484,13 +510,9 @@ internal static partial class OpenXmlFormat
 
     private static XElement DeckTheme()
     {
-        (string Key, string Color)[] palette =
-        [
-            ("dk1", "172A24"), ("lt1", "FFFFFF"), ("dk2", "365449"), ("lt2", "F3F6F3"), ("accent1", "247658"), ("accent2", "AD673F"),
-            ("accent3", "4571A1"), ("accent4", "8B7BA5"), ("accent5", "636F55"), ("accent6", "CCAB60"), ("hlink", "2F6290"), ("folHlink", "6C5583")
-        ];
-        var colors = new XElement(A + "clrScheme", new XAttribute("name", "Jalium Works"), palette.Select(pair => new XElement(A + pair.Key,
-            new XElement(A + "srgbClr", new XAttribute("val", pair.Color)))));
+        var colors = new XElement(A + "clrScheme", new XAttribute("name", "Jalium Works"),
+            SlideDesignProjection.ColorSlots.Select(slot => new XElement(A + slot,
+                new XElement(A + "srgbClr", new XAttribute("val", ColorValue(SlideDesignProjection.DefaultColors[slot]))))));
         XElement Font(string kind) => new(A + kind,
             new XElement(A + "latin", new XAttribute("typeface", SlideTextBox.DefaultLatinFont)),
             new XElement(A + "ea", new XAttribute("typeface", SlideTextBox.DefaultEastAsianFont)),

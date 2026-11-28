@@ -6,15 +6,21 @@ namespace Jalium.Works.Engine;
 
 public enum SlideBulletKind { None, Character, ArabicPeriod }
 
+public sealed record SlideRunTheme(SlidePaint? Color = null, string? LatinFont = null, string? EastAsianFont = null);
+
 /// <summary>Character formatting. Unset values inherit the text box's default style.</summary>
 public sealed record SlideRunStyle(double? PointSize = null, string? Color = null, bool? Bold = null,
     bool Italic = false, bool Underline = false, string? LatinFont = null, string? EastAsianFont = null)
 {
     internal static readonly SlideRunStyle Default = new();
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideRunTheme? Theme { get; init; }
 
     internal bool IsValid => (PointSize is null || PointSize is >= 1 and <= 400) &&
         (Color is null || Color.Length == 7 && Color[0] == '#' && Color.Skip(1).All(char.IsAsciiHexDigit)) &&
-        Font(LatinFont) && Font(EastAsianFont);
+        Font(LatinFont) && Font(EastAsianFont) &&
+        (Theme is null || SlideDesignProjection.ValidPaint(Theme.Color) &&
+            (Theme.LatinFont is null or "+mj-lt" or "+mn-lt") && (Theme.EastAsianFont is null or "+mj-ea" or "+mn-ea"));
 
     private static bool Font(string? name) => name is null || name is { Length: > 0 and <= 127 } && !name.Any(char.IsControl);
 }

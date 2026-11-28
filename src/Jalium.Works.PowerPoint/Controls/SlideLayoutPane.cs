@@ -8,6 +8,8 @@ using Jalium.Works.Engine;
 namespace Jalium.Works.PowerPoint;
 
 /// <summary>A replaceable editor template for selection, reference lines and alignment commands.</summary>
+[TemplatePart(Name = "PART_LayoutSurface", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_DesignSurface", Type = typeof(FrameworkElement))]
 public sealed class SlideLayoutPane : Control
 {
     private static readonly DependencyPropertyKey TemplateStateKey = DependencyProperty.RegisterReadOnly(
@@ -15,6 +17,8 @@ public sealed class SlideLayoutPane : Control
     public static readonly DependencyProperty TemplateStateProperty = TemplateStateKey.DependencyProperty;
     public object? TemplateState => GetValue(TemplateStateProperty);
     private FrameworkElement? _surface;
+    private FrameworkElement? _designSurface;
+    private object? _designState;
 
     static SlideLayoutPane() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideLayoutPane),
         new FrameworkPropertyMetadata(typeof(SlideLayoutPane)));
@@ -22,30 +26,48 @@ public sealed class SlideLayoutPane : Control
     public override void OnApplyTemplate()
     {
         _surface?.ClearValue(DataContextProperty);
+        _designSurface?.ClearValue(DataContextProperty);
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_LayoutSurface") as FrameworkElement;
+        _designSurface = GetTemplateChild("PART_DesignSurface") as FrameworkElement;
         if (_surface is not null) _surface.DataContext = TemplateState;
+        if (_designSurface is not null) _designSurface.DataContext = _designState;
     }
 
-    internal void SetTemplateState(object? state)
+    internal void SetTemplateState(object? state, object? designState = null)
     {
         SetValue(TemplateStateKey, state);
+        _designState = designState;
         if (_surface is not null) _surface.DataContext = state;
+        if (_designSurface is not null) _designSurface.DataContext = designState;
     }
 }
 
 public partial class PowerPointEditor
 {
+    private enum LayoutTab { Objects, Guides, Design }
     private SlideLayoutPane? _layoutPane;
 
     private void ToggleLayoutPane()
     {
         if (_layoutPane is null || !TryCommitInput()) return;
         if (_tools.Layout.IsOpen) { _tools.Layout.Close(); return; }
+        ShowLayoutTab(LayoutTab.Objects);
+    }
+
+    private void ToggleDesignPane()
+    {
+        if (_layoutPane is null || !TryCommitInput()) return;
+        if (_tools.Layout.IsOpen && _tools.Layout.IsDesignTab) { _tools.Layout.Close(); return; }
+        ShowLayoutTab(LayoutTab.Design);
+    }
+
+    private void ShowLayoutTab(LayoutTab tab)
+    {
         if (_tools.Transitions.IsOpen) _tools.Transitions.Toggle();
         _tools.Review.Close(); _tools.Comments.Close(); _tools.Animations.Close(); _tools.Charts.Close();
-        _tools.ReadingOrder.Close(); _tools.Media.Close(); _tools.RichText.Close();
-        _tools.Layout.Open();
+        _tools.ReadingOrder.Close(); _tools.Media.Close(); _tools.RichText.Close(); _tools.Equations.Close();
+        _tools.Layout.Open(tab);
     }
 
     private sealed class LayoutTools : Bindable
@@ -55,7 +77,7 @@ public partial class PowerPointEditor
         private SlideViewSettings? _view;
         private Guid? _slideId, _guideId;
         private int _page, _guideAxis, _target;
-        private bool _guidesTab;
+        private LayoutTab _tab;
         private string _gridWidth = "4", _gridHeight = "4", _guideLocation = "", _status = "";
         private ObjectEntry[] _objects = [];
         private GuideEntry[] _guides = [];
@@ -65,9 +87,11 @@ public partial class PowerPointEditor
         internal LayoutTools(PowerPointEditor owner)
         {
             _owner = owner;
+            Design = new(owner);
             Dismiss = new(owner.ToggleLayoutPane);
-            ObjectsTab = new(() => SetTab(false));
-            GuidesTab = new(() => SetTab(true));
+            ObjectsTab = new(() => SetTab(LayoutTab.Objects));
+            GuidesTab = new(() => SetTab(LayoutTab.Guides));
+            DesignTab = new(() => SetTab(LayoutTab.Design));
             Previous = new(() => { _page--; Refresh(); }, () => _page > 0);
             Next = new(() => { _page++; Refresh(); }, () => (_page + 1) * PageSize < Count);
             SelectAll = new(ChooseAll, () => Count > 0);
@@ -85,13 +109,19 @@ public partial class PowerPointEditor
         public string[] Targets { get; } = ["所选对象", "幻灯片"];
         public string[] GuideAxes { get; } = ["竖直参考线", "水平参考线"];
         public bool IsOpen { get; private set; }
-        public bool IsObjectsTab => !_guidesTab;
-        public bool IsGuidesTab => _guidesTab;
+        public bool IsObjectsTab => _tab == LayoutTab.Objects;
+        public bool IsGuidesTab => _tab == LayoutTab.Guides;
+        public bool IsDesignTab => _tab == LayoutTab.Design;
+        public bool LayoutOpen => IsOpen && !IsDesignTab;
+        public bool DesignOpen => IsOpen && IsDesignTab;
+        public string Heading => IsDesignTab ? "母版与主题" : "布局";
         public bool CanEdit => _owner.CanEdit;
         public bool IsReadOnly => !CanEdit;
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility ObjectsVisibility => UiState.Visible(IsObjectsTab);
         public Visibility GuidesVisibility => UiState.Visible(IsGuidesTab);
+        public Visibility DesignVisibility => UiState.Visible(IsDesignTab);
+        public Visibility SummaryVisibility => UiState.Visible(!IsDesignTab);
         public Visibility PagesVisibility => UiState.Visible(Count > PageSize);
         public Visibility EmptyVisibility => UiState.Visible(Count == 0);
         public string Summary => $"已选 {_owner._selection.Count} 项 · 共 {Count} 项";
@@ -114,6 +144,8 @@ public partial class PowerPointEditor
         public WorksCommand Dismiss { get; }
         public WorksCommand ObjectsTab { get; }
         public WorksCommand GuidesTab { get; }
+        public WorksCommand DesignTab { get; }
+        public DesignTools Design { get; }
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand SelectAll { get; }
@@ -128,10 +160,13 @@ public partial class PowerPointEditor
         private int Count => _owner.CurrentSlide?.Objects.Length ?? 0;
         private SlideViewSettings View => _owner._document?.ViewSettings ?? SlideViewSettings.Default;
 
-        internal void Open()
+        internal void Open(LayoutTab tab)
         {
             IsOpen = true;
+            SetTab(tab);
             Notify(nameof(Visibility));
+            Notify(nameof(LayoutOpen));
+            Notify(nameof(DesignOpen));
             _owner._tools.NotifyInspectorMode();
             Refresh();
         }
@@ -141,16 +176,24 @@ public partial class PowerPointEditor
             if (!IsOpen) return;
             IsOpen = false;
             Status = "";
+            Design.Clear();
             _slideId = null;
             _view = null;
             ResetGuide();
             Notify(nameof(Visibility));
+            Notify(nameof(LayoutOpen));
+            Notify(nameof(DesignOpen));
             _owner._tools.NotifyInspectorMode();
         }
 
         internal void Refresh()
         {
             if (!IsOpen || _owner.CurrentSlide is not { } slide) return;
+            if (IsDesignTab)
+            {
+                Design.Refresh();
+                return;
+            }
             if (_slideId != slide.Id) { _slideId = slide.Id; _page = 0; }
             _page = Math.Clamp(_page, 0, Math.Max(0, (Count - 1) / PageSize));
             var next = slide.Objects.Reverse().Skip(_page * PageSize).Take(PageSize).ToArray();
@@ -170,12 +213,15 @@ public partial class PowerPointEditor
             foreach (var action in new[] { Previous, Next, SelectAll, Deselect, Arrange, ToggleSetting, SaveGrid, SaveGuide, AddCenter, NewGuide }) action.Requery();
         }
 
-        private void SetTab(bool guides)
+        private void SetTab(LayoutTab tab)
         {
-            if (_guidesTab == guides) return;
-            _guidesTab = guides;
+            if (_tab == tab) return;
+            _tab = tab;
             Status = "";
-            Notify(nameof(IsObjectsTab)); Notify(nameof(IsGuidesTab)); Notify(nameof(ObjectsVisibility)); Notify(nameof(GuidesVisibility));
+            foreach (string property in new[] { nameof(Heading), nameof(IsObjectsTab), nameof(IsGuidesTab), nameof(IsDesignTab),
+                nameof(LayoutOpen), nameof(DesignOpen), nameof(ObjectsVisibility), nameof(GuidesVisibility), nameof(DesignVisibility), nameof(SummaryVisibility) })
+                Notify(property);
+            Refresh();
         }
 
         private void ChooseAll()

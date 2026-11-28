@@ -456,8 +456,10 @@
                                   automation:AutomationProperties.Name="编辑对象动画" />
                   <sdk:WorkButton Height="30" Content="阅读顺序" IsCurrent="{Binding ReadingOrder.IsOpen}" Command="{Binding ToggleReadingOrderCommand}"
                                   automation:AutomationProperties.Name="编辑阅读顺序" />
-                  <sdk:WorkButton Height="30" Content="布局" IsCurrent="{Binding Layout.IsOpen}" Command="{Binding ToggleLayoutCommand}"
+                  <sdk:WorkButton Height="30" Content="布局" IsCurrent="{Binding Layout.LayoutOpen}" Command="{Binding ToggleLayoutCommand}"
                                   automation:AutomationProperties.Name="打开布局和选择窗格" />
+                  <sdk:WorkButton Height="30" Content="母版与主题" IsCurrent="{Binding Layout.DesignOpen}" Command="{Binding ToggleDesignCommand}"
+                                  automation:AutomationProperties.Name="编辑幻灯片母版和主题" />
                 </StackPanel>
                 <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                   <sdk:WorkButton Height="30" Content="文本框" Command="{Binding ObjectCommand}" CommandParameter="Text" />
@@ -785,6 +787,18 @@
     <Setter Property="Margin" Value="0,0,5,5" />
   </Style>
 
+  <Style x:Key="Works.SlideDesignCard" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="9" />
+    <Setter Property="Padding" Value="11" />
+    <Setter Property="Margin" Value="0,0,0,9" />
+  </Style>
+  <Style x:Key="Works.SlideDesignField" TargetType="TextBox" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="Margin" Value="0,3,0,6" />
+  </Style>
   <Style TargetType="{x:Type works:SlideLayoutPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideLayoutPane}">
@@ -794,14 +808,15 @@
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding Dismiss}"
                               automation:AutomationProperties.Name="关闭布局窗格" />
               <StackPanel>
-                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="布局" />
-                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" Margin="0,3,0,0" />
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="{Binding Heading}" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Summary}" Margin="0,3,0,0" Visibility="{Binding SummaryVisibility}" />
               </StackPanel>
             </DockPanel>
             <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="选择与对齐" IsCurrent="{Binding IsObjectsTab}" Command="{Binding ObjectsTab}" />
               <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.SlideLayoutAction}" Content="网格与参考线" IsCurrent="{Binding IsGuidesTab}" Command="{Binding GuidesTab}" />
+              <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.SlideLayoutAction}" Content="母版与主题" IsCurrent="{Binding IsDesignTab}" Command="{Binding DesignTab}" />
             </Grid>
           </StackPanel>
           <TextBlock DockPanel.Dock="Bottom" Text="{Binding Status}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,0" />
@@ -899,6 +914,106 @@
                 </Border>
               </StackPanel>
             </ScrollViewer>
+            <Grid Visibility="{Binding DesignVisibility}">
+              <DockPanel x:Name="PART_DesignSurface" LastChildFill="True">
+                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap"
+                           Margin="0,6,0,0" automation:AutomationProperties.Name="母版编辑状态" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <Grid>
+                    <Border Style="{StaticResource Works.SlideDesignCard}" VerticalAlignment="Top" Visibility="{Binding Empty}">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="此演示文稿尚未设置母版。" TextWrapping="Wrap" />
+                        <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="创建母版和版式" Command="{Binding Initialize}"
+                                        Height="32" HorizontalAlignment="Left" Margin="0,8,0,0" />
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Visibility="{Binding Ready}">
+                      <Border Style="{StaticResource Works.SlideDesignCard}">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="当前幻灯片的版式" />
+                          <ComboBox ItemsSource="{Binding LayoutNames}" SelectedIndex="{Binding LayoutIndex, Mode=TwoWay}"
+                                    PlaceholderText="选择版式" Height="33" Margin="0,7,0,4" automation:AutomationProperties.Name="幻灯片版式" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Context}" TextTrimming="CharacterEllipsis" />
+                          <WrapPanel Margin="0,7,0,0">
+                            <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="应用版式" Command="{Binding ApplyLayout}"
+                                            Height="31" HorizontalAlignment="Left" Margin="0,0,5,0" />
+                            <sdk:WorkButton Content="继承背景" Command="{Binding UseInheritedBackground}"
+                                            Height="31" Visibility="{Binding BackgroundOverrideVisibility}" />
+                          </WrapPanel>
+                        </StackPanel>
+                      </Border>
+                      <Border Style="{StaticResource Works.SlideDesignCard}">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="主题颜色和字体" />
+                          <Grid Margin="0,7,0,0">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="98" /><ColumnDefinition Width="25" /></Grid.ColumnDefinitions>
+                            <ComboBox ItemsSource="{Binding ColorNames}" SelectedIndex="{Binding SlotIndex, Mode=TwoWay}" Height="32" PlaceholderText="主题颜色"
+                                      Margin="0,3,6,6" automation:AutomationProperties.Name="主题颜色槽" />
+                            <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Text="{Binding ColorValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     MaxLength="7" IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="主题颜色值" />
+                            <Border Grid.Column="2" Background="{Binding Swatch}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                    CornerRadius="5" Width="20" Height="20" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,0,3" />
+                          </Grid>
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,6,0">
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="标题西文字体" />
+                              <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding HeadingFont, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       MaxLength="127" IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="标题西文字体" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="正文西文字体" />
+                              <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding BodyFont, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       MaxLength="127" IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="正文西文字体" />
+                            </StackPanel>
+                          </Grid>
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存主题" Command="{Binding ApplyTheme}"
+                                          Height="31" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Border>
+                      <Border Style="{StaticResource Works.SlideDesignCard}">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="母版设置" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Usage}" Margin="0,4,0,7" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="背景颜色或主题槽" />
+                          <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding BackgroundValue, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   PlaceholderText="例如 #FFFFFF 或 bg1" MaxLength="12" IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="母版背景颜色" />
+                          <StackPanel Visibility="{Binding PlaceholderVisibility}" Margin="0,3,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="占位符" />
+                            <ComboBox ItemsSource="{Binding PlaceholderNames}" SelectedIndex="{Binding PlaceholderIndex, Mode=TwoWay}"
+                                    PlaceholderText="选择占位符" Height="31" Margin="0,3,0,6" automation:AutomationProperties.Name="母版占位符" />
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="位置、大小和字号（磅）" />
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <TextBox Style="{StaticResource Works.SlideDesignField}" Margin="0,3,6,4"
+                                       Text="{Binding Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="左"
+                                       IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="占位符左侧位置" />
+                              <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,6,4"
+                                       Text="{Binding Top, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="上"
+                                       IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="占位符顶部位置" />
+                              <TextBox Grid.Column="2" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,0,4"
+                                       Text="{Binding Size, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="字号"
+                                       IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="占位符字号" />
+                            </Grid>
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <TextBox Style="{StaticResource Works.SlideDesignField}" Margin="0,3,6,6"
+                                       Text="{Binding Width, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="宽度"
+                                       IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="占位符宽度" />
+                              <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}"
+                                       Text="{Binding Height, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="高度"
+                                       IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="占位符高度" />
+                            </Grid>
+                          </StackPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存母版" Command="{Binding ApplyMaster}"
+                                          Height="31" HorizontalAlignment="Left" Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </Grid>
+                </ScrollViewer>
+              </DockPanel>
+            </Grid>
           </Grid>
         </DockPanel>
       </ControlTemplate>

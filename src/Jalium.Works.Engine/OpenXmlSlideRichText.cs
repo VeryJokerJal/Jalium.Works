@@ -32,7 +32,8 @@ internal static partial class OpenXmlFormat
     }
 
     private static SlideRichText ReadSlideRichText(XElement body, Func<XElement?, string?> readColor,
-        string part, ImmutableArray<CompatibilityNotice>.Builder notices, ref int equations, out bool limited)
+        string part, ImmutableArray<CompatibilityNotice>.Builder notices, ref int equations, out bool limited,
+        Func<XElement?, SlidePaint?>? readSourcePaint = null)
     {
         bool unsupported = false;
         var paragraphs = ImmutableArray.CreateBuilder<SlideRichParagraph>();
@@ -111,23 +112,32 @@ internal static partial class OpenXmlFormat
             string? Setting(string name) => Attr(native, name) ?? Attr(inherited, name);
             string? Family(string name)
             {
-                string? value = Attr(Child(native, name), "typeface") ?? Attr(Child(inherited, name), "typeface");
-                return value is { Length: > 0 and <= 127 } && !value.StartsWith('+') && !value.Any(char.IsControl) ? value : null;
+                return Attr(Child(native, name), "typeface") ?? Attr(Child(inherited, name), "typeface");
             }
+            static string? Direct(string? value)
+                => value is { Length: > 0 and <= 127 } && !value.StartsWith('+') && !value.Any(char.IsControl) ? value : null;
             unsupported |= Setting("u") is not (null or "none" or "sng") || Setting("baseline") is not (null or "0") ||
                 Setting("strike") is not (null or "noStrike") || native?.Elements().Any(item => item.Name.LocalName is not
                 ("solidFill" or "latin" or "ea" or "cs" or "sym")) == true;
+            string? latin = Family("latin"), eastAsian = Family("ea");
             var value = new SlideRunStyle(Setting("sz") is { } points ? Math.Clamp(Number(points, 2400) / 100, 1, 400) : null,
                 readColor(native) ?? readColor(inherited), Setting("b") is { } bold ? bold is "1" or "true" : null,
-                Setting("i") is "1" or "true", Setting("u") is not (null or "none"), Family("latin"), Family("ea"));
+                Setting("i") is "1" or "true", Setting("u") is not (null or "none"), Direct(latin), Direct(eastAsian));
+            if (readSourcePaint is not null)
+            {
+                var color = readSourcePaint(native) ?? readSourcePaint(inherited);
+                var source = new SlideRunTheme(color is { FromTheme: true } || color is not null && !color.Adjustments.IsDefaultOrEmpty ? color : null,
+                    latin is "+mj-lt" or "+mn-lt" ? latin : null, eastAsian is "+mj-ea" or "+mn-ea" ? eastAsian : null);
+                if (source != new SlideRunTheme()) value = value with { Theme = source };
+            }
             return value == SlideRunStyle.Default ? null : value;
         }
     }
 
     private static XElement WriteRichSlideTextBody(SlideObject item, SlideTextBox box, SlideRichText text, bool nativeEquations) => new(P + "txBody",
         WriteSlideTextBox(box), new XElement(A + "lstStyle", new XElement(A + "defPPr",
-            new XAttribute("algn", SlideAlignment(item.Alignment)), WriteSlideLineSpacing(box),
-            WriteSlideRunProperties("defRPr", new(item.PointSize, item.Color, item.Bold, LatinFont: box.LatinFont, EastAsianFont: box.EastAsianFont)))),
+            Writes(item, SlideInheritedFormatting.Alignment) ? new XAttribute("algn", SlideAlignment(item.Alignment)) : null, WriteSlideLineSpacing(box),
+            WriteObjectRunProperties("defRPr", item, box))),
         text.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations)));
 
     private static XElement WriteRichParagraph(SlideRichParagraph paragraph, bool nativeEquations) => new(A + "p",
@@ -169,7 +179,8 @@ internal static partial class OpenXmlFormat
         style.PointSize is { } size ? new XAttribute("sz", (int)Math.Round(size * 100)) : null,
         style.Bold is { } bold ? new XAttribute("b", bold ? 1 : 0) : null,
         style.Italic ? new XAttribute("i", 1) : null, style.Underline ? new XAttribute("u", "sng") : null,
-        style.Color is { } color ? SolidFill(color) : null, WriteSlideFont("latin", style.LatinFont), WriteSlideFont("ea", style.EastAsianFont));
+        style.Theme?.Color is { } source ? DesignFill(source) : style.Color is { } color ? SolidFill(color) : null,
+        WriteSlideFont("latin", style.Theme?.LatinFont ?? style.LatinFont), WriteSlideFont("ea", style.Theme?.EastAsianFont ?? style.EastAsianFont));
 
     private static XElement Spacing(string name, double points) => new(A + name,
         new XElement(A + "spcPts", new XAttribute("val", (int)Math.Round(points * 100))));

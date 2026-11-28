@@ -87,7 +87,7 @@ public static partial class DocumentOutput
             while (_recency.Last is { } last && (_entries.Count >= MaximumPages || _bytes + bytes > MaximumBytes))
                 Remove(last);
 
-            var entry = new Entry(key, deck.Width, deck.Height, slide.Objects, raster, vector, drawing, graphics, bytes);
+            var entry = new Entry(key, deck.Width, deck.Height, slide.Objects, slide.InheritedArtwork, raster, vector, drawing, graphics, bytes);
             _entries.Add(key, _recency.AddFirst(entry));
             _bytes += bytes;
         }
@@ -111,10 +111,11 @@ public static partial class DocumentOutput
         }
 
         private sealed record Entry((Guid Document, Guid Slide, bool Managed) Key, double Width, double Height,
-            ImmutableArray<SlideObject> Objects, (Guid Id, RasterAsset Asset)[] Assets, (Guid Id, SlideVisualAsset Asset)[] VisualAssets,
+            ImmutableArray<SlideObject> Objects, ImmutableArray<SlideObject> Artwork, (Guid Id, RasterAsset Asset)[] Assets, (Guid Id, SlideVisualAsset Asset)[] VisualAssets,
             RecordedPresentationPage? Drawing, GraphicsSlideScene? Graphics, long Bytes)
         {
             internal bool Matches(PresentationDocument deck, Slide slide) => Width == deck.Width && Height == deck.Height && Objects == slide.Objects &&
+                Artwork == slide.InheritedArtwork &&
                 Assets.All(pair => ReferenceEquals(pair.Asset, deck.Assets.GetValueOrDefault(pair.Id))) &&
                 VisualAssets.All(pair => ReferenceEquals(pair.Asset, deck.VisualAssets.GetValueOrDefault(pair.Id)));
         }

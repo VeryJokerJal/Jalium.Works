@@ -440,7 +440,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         switch (motion.Transition.Kind)
         {
             case SlideTransitionKind.Morph when motion.Morph is { } morph:
-                DrawMorph(context, area, scale, morph);
+                DrawMorph(context, area, scale, morph, motion.Outgoing.InheritedArtwork, slide.InheritedArtwork);
                 break;
             case SlideTransitionKind.Push:
                 var movement = motion.Transition.Direction switch
@@ -488,6 +488,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (opacities is null && _objects is { } frame && frame.SlideId == slide.Id) opacities = frame.Opacities;
         context.DrawRectangle(ColorOf(slide.Background, DefaultPaper), null, area);
         context.PushClip(new RectangleGeometry(area));
+        foreach (var item in slide.InheritedArtwork) DrawObject(context, item, area, scale, 1, false, null, null);
         if (EditingView?.ShowGrid == true) DrawGrid(context, area, scale);
         foreach (var item in slide.Objects)
         {
@@ -499,7 +500,8 @@ public sealed partial class SlideArtwork : FrameworkElement
         context.Pop();
     }
 
-    private void DrawMorph(DrawingContext context, Rect area, double scale, SlideMorphFrame morph)
+    private void DrawMorph(DrawingContext context, Rect area, double scale, SlideMorphFrame morph,
+        ImmutableArray<SlideObject> outgoing, ImmutableArray<SlideObject> incoming)
     {
         if (morph.BackgroundProgress < 1)
         {
@@ -508,6 +510,13 @@ public sealed partial class SlideArtwork : FrameworkElement
         }
         context.DrawRectangle(ColorOf(morph.Background, DefaultPaper), null, area);
         if (morph.BackgroundProgress < 1) context.Pop();
+        if (!outgoing.SequenceEqual(incoming))
+        {
+            foreach (var item in outgoing) DrawObject(context, item, area, scale, 1 - morph.BackgroundProgress, false, null, null);
+            foreach (var item in incoming) DrawObject(context, item, area, scale, morph.BackgroundProgress, false, null, null);
+        }
+        else
+            foreach (var item in incoming) DrawObject(context, item, area, scale, 1, false, null, null);
         foreach (var layer in morph.Layers)
             DrawObject(context, layer.Object, area, scale, layer.Opacity, false, null, layer.CornerFraction);
     }
@@ -552,6 +561,16 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
             (item.Text.Length > 0 || item.RichText is not null) && bounds.Width > 1 && bounds.Height > 1)
             Text(context, item, bounds, scale);
+        else if (EditingView is not null && item.Design is { PlaceholderType: "title" or "ctrTitle" or "body" or "obj" or "subTitle" } placeholder &&
+            bounds.Width >= 36 && bounds.Height >= 18)
+        {
+            var border = new Pen(SelectionBrush, .85) { DashStyle = new DashStyle([4d, 3d], 0) };
+            context.DrawRectangle(null, border, bounds);
+            string prompt = SlideDesignProjection.IsTitle(placeholder.PlaceholderType) ? "添加标题" :
+                placeholder.PlaceholderType == "subTitle" ? "添加副标题" : "添加正文";
+            Text(context, item with { Text = prompt, Color = "#5C6E64",
+                Bold = false, PointSize = Math.Min(16, item.PointSize) }, bounds, scale);
+        }
         if (selected) context.DrawRectangle(null, new Pen(SelectionBrush, 1.5), bounds);
         if (item.Rotation != 0) context.Pop();
         if (opacity < 1) context.Pop();

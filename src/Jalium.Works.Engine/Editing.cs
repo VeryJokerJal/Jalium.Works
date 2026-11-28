@@ -118,6 +118,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DeleteWorksheetPivot), "deleteWorksheetPivot")]
 [JsonDerivedType(typeof(ConvertWorkbookTableToRange), "convertWorkbookTableToRange")]
 [JsonDerivedType(typeof(SetSlides), "setSlides")]
+[JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
+[JsonDerivedType(typeof(SetPresentationSlideLayout), "setPresentationSlideLayout")]
 [JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
 [JsonDerivedType(typeof(SetSlideTable), "setSlideTable")]
 [JsonDerivedType(typeof(SetSlideChart), "setSlideChart")]
@@ -296,6 +298,16 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<Rast
             : presentation.VisualAssets.SetItems(AddVisualAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
         var slides = SlideAnimations.RemoveDeletedTargets(SlideAction.RemoveDeletedTargets(Slides, presentation.Slides), presentation.Slides);
         slides = SlideRehearsal.Reconcile(slides, presentation.Slides);
+        if (presentation.Design is { } design)
+        {
+            var oldSlides = presentation.Slides.ToDictionary(slide => slide.Id);
+            slides = slides.Select(slide => oldSlides.TryGetValue(slide.Id, out var previous)
+                ? SlideDesignProjection.TrackLocalEdits(slide, previous) : slide).ToImmutableArray();
+            var projection = new SlideDesignProjection(design);
+            projection.ValidateSlides(slides);
+            slides = projection.Resolve(slides, presentation.Width);
+        }
+        else SlideDesignProjection.ValidateWithoutDesign(slides);
         DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
         var references = slides.SelectMany(slide => slide.Objects).Select(shape => shape.AssetId).OfType<Guid>().ToHashSet();
         assets = assets.RemoveRange(assets.Keys.Where(id => !references.Contains(id)));
@@ -340,6 +352,15 @@ public sealed class DocumentSession
         bool recovered = false, string? displayName = null, CancellationToken cancellationToken = default)
     {
         DocumentValidation.Validate(document);
+        if (document is PresentationDocument { Design: { } design } presentation)
+        {
+            var slides = new SlideDesignProjection(design).Resolve(presentation.Slides, presentation.Width);
+            if (slides != presentation.Slides)
+            {
+                document = presentation with { Slides = slides };
+                if (source is not null) source = source with { Original = document };
+            }
+        }
         if (source?.Format == DocumentFormat.Docx && document is TextDocument text)
         {
             document = TextTableFormulaCalculation.Refresh(text, cancellationToken);
@@ -545,6 +566,9 @@ internal static class DocumentValidation
                 SlideMediaAsset.ValidateAssets(presentation.MediaAssets);
                 SlideVisualAsset.ValidateAssets(presentation.VisualAssets);
                 Slides(presentation.Slides, presentation.Assets, presentation.MediaAssets, presentation.VisualAssets);
+                if (presentation.Design is { } design)
+                    new SlideDesignProjection(design).ValidateSlides(presentation.Slides);
+                else SlideDesignProjection.ValidateWithoutDesign(presentation.Slides);
                 SlideComments.Validate(presentation.CommentThreads);
                 break;
             case PdfDocument pdf when pdf.Bytes.IsDefaultOrEmpty:

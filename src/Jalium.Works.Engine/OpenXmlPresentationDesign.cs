@@ -1,0 +1,407 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private const string PresentationDesignIdentity = "presentation:design";
+    private static readonly Guid PresentationDesignMarker = new("64368bdd-f4ef-4cbc-a98f-c383f849a142");
+
+    private sealed class PresentationDesignReader
+    {
+        private readonly PackageReader _package;
+        private readonly Dictionary<string, XElement?> _xml = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, Guid> _layoutIds = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, SlideThemeDesign> _themeParts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly List<SlideMasterDesign> _masters = [];
+        private readonly List<SlideLayoutDesign> _layouts = [];
+
+        internal PresentationDesignReader(PackageReader package, string part, XElement main)
+        {
+            _package = package;
+            if (package.UsesWorksIdentities && package.Identity(PresentationDesignIdentity) != PresentationDesignMarker)
+                return;
+
+            var masters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var reference in Items(Child(main, "sldMasterIdLst"), "sldMasterId"))
+            {
+                if (RelationshipId(reference) is not { } id || package.Related(part, "slideMaster", id) is not { } path ||
+                    !masters.Add(path) || _masters.Count == 128)
+                {
+                    Limited = true;
+                    continue;
+                }
+                ReadMaster(path);
+            }
+            if (_layouts.Count != 0)
+            {
+                var themes = _themeParts.Values.Where(theme => _masters.Any(master => master.ThemeId == theme.Id)).ToImmutableArray();
+                Design = new(themes, [.. _masters], [.. _layouts]);
+            }
+            else if (!package.UsesWorksIdentities)
+                Limited = true;
+        }
+
+        internal PresentationDesign? Design { get; }
+        internal bool Limited { get; private set; }
+
+        internal XElement? Part(string? part)
+        {
+            if (part is null) return null;
+            if (!_xml.TryGetValue(part, out var xml))
+                _xml.Add(part, xml = _package.TryXml(part));
+            return xml;
+        }
+
+        internal SlideDesignBinding? Bind(string? layout, XElement slide)
+        {
+            if (layout is null || !_layoutIds.TryGetValue(layout, out var id))
+            {
+                if (Design is not null) Limited = true;
+                return null;
+            }
+            var mapping = Child(slide, "clrMapOvr");
+            return new(id, Background(Child(slide, "cSld")), ReadMap(Child(mapping, "overrideClrMapping")),
+                Child(mapping, "masterClrMapping") is not null, MasterArtworkVisible(slide));
+        }
+
+        internal SlideObjectDesign? BindShape(XElement shape, XElement? placeholder, XElement? geometry, XElement? text, XElement? font)
+        {
+            var shapeProperties = Child(shape, "spPr");
+            var style = Child(shape, "style");
+            var color = Paint(font);
+            var fill = Paint(shapeProperties);
+            var line = Paint(Child(shapeProperties, "ln"));
+            bool inPlaceholder = TryPlaceholder(placeholder, out uint index, out string type);
+            if (!inPlaceholder)
+            {
+                color ??= Paint(Child(style, "fontRef"), direct: true);
+                fill ??= StylePaint("fillRef");
+                line ??= StylePaint("lnRef");
+            }
+            string? latin = Typeface(Child(font, "latin")), eastAsian = Typeface(Child(font, "ea"));
+            if (inPlaceholder)
+            {
+                var formatting = SlideInheritedFormatting.None;
+                if (Child(geometry, "off") is null || Child(geometry, "ext") is null) formatting |= SlideInheritedFormatting.Bounds;
+                if (Attr(geometry, "rot") is null && (formatting & SlideInheritedFormatting.Bounds) != 0) formatting |= SlideInheritedFormatting.Rotation;
+                if (Attr(font, "sz") is null) formatting |= SlideInheritedFormatting.PointSize;
+                if (Attr(font, "b") is null) formatting |= SlideInheritedFormatting.Bold;
+                if (Attr(text, "algn") is null) formatting |= SlideInheritedFormatting.Alignment;
+                if (color is null) formatting |= SlideInheritedFormatting.TextColor;
+                if (fill is null) formatting |= SlideInheritedFormatting.Fill;
+                if (line is null) formatting |= SlideInheritedFormatting.Line;
+                if (latin is null) formatting |= SlideInheritedFormatting.LatinFont;
+                if (eastAsian is null) formatting |= SlideInheritedFormatting.EastAsianFont;
+                return new(index, type, formatting, color, fill, line, latin, eastAsian);
+            }
+            bool linked = color is { FromTheme: true } || fill is { FromTheme: true } || line is { FromTheme: true } ||
+                HasAdjustments(color) || HasAdjustments(fill) || HasAdjustments(line) ||
+                latin?.StartsWith('+') == true || eastAsian?.StartsWith('+') == true;
+            return linked ? new(TextColor: color, Fill: fill, Line: line, LatinFont: latin, EastAsianFont: eastAsian) : null;
+
+            SlidePaint? StylePaint(string name)
+            {
+                var source = Child(style, name);
+                if (source is null) return null;
+                if (Attr(source, "idx") is null or "0") return SlidePaint.None;
+                Limited = true; // The matrix can contain gradients, line effects or transforms.
+                return Paint(source, direct: true);
+            }
+
+            static bool HasAdjustments(SlidePaint? paint) => paint is not null && !paint.Adjustments.IsDefaultOrEmpty;
+        }
+
+        private void ReadMaster(string path)
+        {
+            if (Part(path) is not { } master || master.Name.LocalName != "sldMaster" ||
+                _package.Related(path, "theme") is not { } themePath || ReadTheme(themePath) is not { } theme)
+            {
+                Limited = true;
+                return;
+            }
+            Guid masterId = _package.Identity(DesignKey("master", path));
+            int start = _layouts.Count;
+            foreach (var reference in Items(Child(master, "sldLayoutIdLst"), "sldLayoutId"))
+            {
+                if (RelationshipId(reference) is not { } child || _package.Related(path, "slideLayout", child) is not { } layoutPath ||
+                    _layoutIds.ContainsKey(layoutPath) || _layouts.Count == 2048 ||
+                    Part(layoutPath) is not { } layout || layout.Name.LocalName != "sldLayout" ||
+                    !string.Equals(_package.Related(layoutPath, "slideMaster"), path, StringComparison.OrdinalIgnoreCase))
+                {
+                    Limited = true;
+                    continue;
+                }
+                var content = Child(layout, "cSld");
+                string type = Attr(layout, "type") ?? "cust";
+                if (!SlideDesignProjection.LayoutTypes.Contains(type))
+                {
+                    Limited = true;
+                    type = "cust";
+                }
+                Guid id = _package.Identity(DesignKey("layout", layoutPath));
+                _layoutIds.Add(layoutPath, id);
+                _layouts.Add(new(id, Name(Attr(content, "name") ?? Attr(layout, "matchingName"), $"版式 {_layouts.Count + 1}"),
+                    masterId, Placeholders(content), Background(content),
+                    ReadMap(Child(Child(layout, "clrMapOvr"), "overrideClrMapping")), type)
+                {
+                    Artwork = Artwork(content, layoutPath),
+                    ShowMasterArtwork = MasterArtworkVisible(layout)
+                });
+                Limited |= layout.Elements().Any(el => el.Name.LocalName is not ("cSld" or "clrMapOvr"));
+            }
+            if (_layouts.Count == start)
+            {
+                Limited = true;
+                return;
+            }
+            var masterContent = Child(master, "cSld");
+            var styles = Child(master, "txStyles");
+            _masters.Add(new(masterId, Name(Attr(masterContent, "name"), $"母版 {_masters.Count + 1}"), theme.Id,
+                Placeholders(masterContent), Background(masterContent), ReadMap(Child(master, "clrMap")))
+            {
+                TitleStyle = TextDefaults(Child(styles, "titleStyle")),
+                BodyStyle = TextDefaults(Child(styles, "bodyStyle")),
+                OtherStyle = TextDefaults(Child(styles, "otherStyle")),
+                Artwork = Artwork(masterContent, path)
+            });
+            Limited |= master.Elements().Any(el => el.Name.LocalName is not ("cSld" or "clrMap" or "sldLayoutIdLst" or "txStyles"));
+        }
+
+        private SlideThemeDesign? ReadTheme(string path)
+        {
+            if (_themeParts.TryGetValue(path, out var existing)) return existing;
+            if (_themeParts.Count == 128 || Part(path) is not { } root || root.Name.LocalName != "theme" ||
+                Child(Child(root, "themeElements"), "clrScheme") is not { } colors) return null;
+            var palette = ImmutableDictionary.CreateBuilder<string, string>(StringComparer.Ordinal);
+            foreach (string slot in SlideDesignProjection.ColorSlots)
+            {
+                var color = Child(colors, slot);
+                string? rgb = HexColor(Attr(Child(color, "srgbClr"), "val") ?? Attr(Child(color, "sysClr"), "lastClr"));
+                if (rgb is null)
+                {
+                    Limited = true;
+                    rgb = slot.StartsWith("lt", StringComparison.Ordinal) ? "#FFFFFF" : "#172A24";
+                }
+                palette.Add(slot, rgb);
+            }
+            var fonts = Child(Child(root, "themeElements"), "fontScheme");
+            var major = Child(fonts, "majorFont");
+            var minor = Child(fonts, "minorFont");
+            string? EastAsian(XElement? parent) => Typeface(Child(parent, "ea")) ??
+                Typeface(Items(parent, "font").FirstOrDefault(item => Attr(item, "script") == "Hans"));
+            var theme = new SlideThemeDesign(_package.Identity(DesignKey("theme", path)),
+                Name(Attr(root, "name") ?? Attr(colors, "name"), $"主题 {_themeParts.Count + 1}"),
+                palette.ToImmutable(), Typeface(Child(major, "latin")), Typeface(Child(minor, "latin")),
+                EastAsian(major), EastAsian(minor));
+            _themeParts.Add(path, theme);
+            Limited |= root.Elements().Any(el => el.Name.LocalName is not ("themeElements" or "objectDefaults"));
+            return theme;
+        }
+
+        private ImmutableArray<SlidePlaceholderDefinition> Placeholders(XElement? content)
+        {
+            var result = ImmutableArray.CreateBuilder<SlidePlaceholderDefinition>();
+            var used = new HashSet<uint>();
+            foreach (var shape in Child(content, "spTree")?.Elements() ?? [])
+            {
+                if (SlideShapePlaceholder(shape) is not { } placeholder) continue;
+                if (!TryPlaceholder(placeholder, out uint index, out string type) || index == uint.MaxValue || !used.Add(index) || result.Count == 512)
+                {
+                    Limited = true;
+                    continue;
+                }
+                var properties = Child(shape, "spPr");
+                var body = Child(shape, "txBody");
+                var paragraph = Child(Items(body, "p").FirstOrDefault(), "pPr")
+                    ?? SlideTextDefaultParagraph(body) ?? Child(Child(body, "lstStyle"), "lvl1pPr");
+                var font = Child(paragraph, "defRPr");
+                var transform = Child(properties, "xfrm");
+                LogicalBounds? bounds = ReadBounds(transform);
+                result.Add(new(index, type, ReadTextFormatting(paragraph, font) with
+                {
+                    Bounds = bounds,
+                    Rotation = Attr(transform, "rot") is { } rotation ? Number(rotation) / 60_000 : bounds is not null ? 0 : null,
+                    Fill = Paint(properties),
+                    Line = Paint(Child(properties, "ln"))
+                }));
+                Limited |= Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
+                    properties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom" or "solidFill" or "noFill" or "ln")) == true ||
+                    Child(shape, "style") is not null;
+            }
+            return result.ToImmutable();
+        }
+
+        private ImmutableArray<SlideObject> Artwork(XElement? content, string part)
+        {
+            var objects = ImmutableArray.CreateBuilder<SlideObject>();
+            foreach (var native in Child(content, "spTree")?.Elements() ?? [])
+            {
+                if (native.Name.LocalName is "nvGrpSpPr" or "grpSpPr" || SlideShapePlaceholder(native) is not null) continue;
+                var properties = Child(native, "spPr");
+                var transform = Child(properties, "xfrm");
+                string? geometry = Attr(Child(properties, "prstGeom"), "prst");
+                if (objects.Count == 512 || native.Name.LocalName is not ("sp" or "cxnSp") ||
+                    geometry is not ("rect" or "ellipse" or "line") || ReadBounds(transform) is not { } bounds)
+                {
+                    Limited = true;
+                    continue;
+                }
+                var body = Child(native, "txBody");
+                var paragraph = Child(Items(body, "p").FirstOrDefault(), "pPr") ?? SlideTextDefaultParagraph(body);
+                var font = Child(paragraph, "defRPr") ?? ChildrenDeep(body, "rPr").FirstOrDefault();
+                string text = string.Join('\n', Items(body, "p").Select(p => string.Concat(ChildrenDeep(p, "t").Select(run => run.Value))));
+                if (text.Length > 8192)
+                {
+                    Limited = true;
+                    continue;
+                }
+                var style = BindShape(native, null, transform, paragraph, font);
+                var color = Paint(font);
+                var fill = Paint(properties);
+                var line = Paint(Child(properties, "ln"));
+                var kind = geometry switch
+                {
+                    "ellipse" => SlideObjectKind.Ellipse,
+                    "line" => SlideObjectKind.Line,
+                    _ => SlideObjectKind.Rectangle
+                };
+                var item = new SlideObject(_package.Identity(ArtworkKey(part, objects.Count)), kind, bounds, text,
+                    Math.Clamp(Number(Attr(font, "sz"), 2400) / 100, 1, 400),
+                    color is { FromTheme: false, Value: { } rgb } ? rgb : "#172A24",
+                    fill is { FromTheme: false } ? fill.Value : null, Attr(font, "b") is "1" or "true",
+                    line is { FromTheme: false } ? line.Value : null, Number(Attr(transform, "rot")) / 60_000,
+                    ReadSlideTextAlignment(Attr(paragraph, "algn")) ?? ParagraphAlignment.Left)
+                {
+                    IsDecorative = true,
+                    Design = style,
+                    TextBox = ReadSlideTextBox(body, null, font, null, kind, null, out bool limitedBox)
+                };
+                Limited |= limitedBox || body is not null && HasRichSlideText(body) ||
+                    properties?.Elements().Any(el => el.Name.LocalName is not ("xfrm" or "prstGeom" or "solidFill" or "noFill" or "ln")) == true ||
+                    Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true";
+                objects.Add(item);
+            }
+            return objects.ToImmutable();
+        }
+
+        private static LogicalBounds? ReadBounds(XElement? transform)
+        {
+            var position = Child(transform, "off");
+            var size = Child(transform, "ext");
+            return position is null || size is null ? null :
+                new(Number(Attr(position, "x")) / EmuPerPoint, Number(Attr(position, "y")) / EmuPerPoint,
+                    Math.Clamp(Number(Attr(size, "cx")) / EmuPerPoint, 1, 14_400),
+                    Math.Clamp(Number(Attr(size, "cy")) / EmuPerPoint, 1, 14_400));
+        }
+
+        private SlidePlaceholderFormatting? TextDefaults(XElement? style)
+        {
+            var paragraph = Child(style, "lvl1pPr") ?? Child(style, "defPPr");
+            var formatting = ReadTextFormatting(paragraph, Child(paragraph, "defRPr"));
+            if (style?.Elements().Any(element => element != paragraph) == true) Limited = true;
+            return formatting == SlidePlaceholderFormatting.Empty ? null : formatting;
+        }
+
+        private SlidePlaceholderFormatting ReadTextFormatting(XElement? paragraph, XElement? font)
+        {
+            Limited |= paragraph?.Elements().Any(el => el.Name.LocalName != "defRPr") == true ||
+                font?.Elements().Any(el => el.Name.LocalName is not ("solidFill" or "noFill" or "latin" or "ea" or "cs" or "sym")) == true;
+            return new(PointSize: Attr(font, "sz") is { } size ? Math.Clamp(Number(size, 2400) / 100, 1, 400) : null,
+                Bold: Attr(font, "b") is { } bold ? bold is "1" or "true" : null, Alignment: ReadSlideTextAlignment(Attr(paragraph, "algn")),
+                TextColor: Paint(font), LatinFont: Typeface(Child(font, "latin")), EastAsianFont: Typeface(Child(font, "ea")));
+        }
+
+        private SlidePaint? Background(XElement? content)
+        {
+            var background = Child(content, "bg");
+            if (background is null) return null;
+            if (Child(background, "bgRef") is { } reference)
+            {
+                Limited |= Attr(reference, "idx") != "1001";
+                return Paint(reference, direct: true);
+            }
+            return Paint(Child(background, "bgPr"));
+        }
+
+        internal SlidePaint? Paint(XElement? container, bool direct = false)
+        {
+            if (container is null) return null;
+            if (!direct && Child(container, "noFill") is not null) return SlidePaint.None;
+            var fill = direct ? container : Child(container, "solidFill");
+            if (fill is null)
+            {
+                Limited |= container.Elements().Any(item => item.Name.LocalName is "gradFill" or "pattFill" or "blipFill" or "grpFill");
+                return null;
+            }
+            var color = fill.Elements().FirstOrDefault();
+            string? value = color?.Name.LocalName switch
+            {
+                "srgbClr" => HexColor(Attr(color, "val")),
+                "sysClr" => HexColor(Attr(color, "lastClr")),
+                "schemeClr" => Attr(color, "val"),
+                _ => null
+            };
+            var paint = new SlidePaint(value, color?.Name.LocalName == "schemeClr");
+            if (value is null || !SlideDesignProjection.ValidPaint(paint))
+            {
+                if (color is not null) Limited = true;
+                return null;
+            }
+            var transforms = ImmutableArray.CreateBuilder<SlideColorAdjustment>();
+            foreach (var element in color?.Elements() ?? [])
+            {
+                SlideColorAdjustmentKind? kind = element.Name.LocalName switch
+                {
+                    "tint" => SlideColorAdjustmentKind.Tint,
+                    "shade" => SlideColorAdjustmentKind.Shade,
+                    "lumMod" => SlideColorAdjustmentKind.LuminanceMultiplier,
+                    "lumOff" => SlideColorAdjustmentKind.LuminanceOffset,
+                    _ => null
+                };
+                if (kind is { } adjustment && transforms.Count < 16 &&
+                    int.TryParse(Attr(element, "val"), NumberStyles.None, CultureInfo.InvariantCulture, out int amount) && amount is >= 0 and <= 100_000)
+                    transforms.Add(new(adjustment, amount));
+                else if (element.Name.LocalName != "alpha" || Attr(element, "val") != "100000")
+                    Limited = true;
+            }
+            return transforms.Count == 0 ? paint : paint with { Adjustments = transforms.ToImmutable() };
+        }
+
+        private ImmutableDictionary<string, string>? ReadMap(XElement? source)
+        {
+            if (source is null) return null;
+            var map = SlideDesignProjection.DefaultColorMap.ToBuilder();
+            foreach (var attribute in source.Attributes())
+            {
+                string key = attribute.Name.LocalName;
+                if (map.ContainsKey(key) && SlideDesignProjection.ColorSlots.Contains(attribute.Value))
+                    map[key] = attribute.Value;
+                else if (!attribute.IsNamespaceDeclaration) Limited = true;
+            }
+            return map.ToImmutable();
+        }
+
+        private static string? Typeface(XElement? element) =>
+            Attr(element, "typeface") is { Length: > 0 and <= 127 } text && !text.Any(char.IsControl) &&
+            (text[0] != '+' || text is "+mj-lt" or "+mn-lt" or "+mj-ea" or "+mn-ea") ? text : null;
+
+        private static string Name(string? value, string fallback)
+            => !string.IsNullOrWhiteSpace(value) && value.Length <= 256 && !value.Any(char.IsControl) ? value : fallback;
+
+        private static bool TryPlaceholder(XElement? element, out uint index, out string type)
+        {
+            type = Attr(element, "type") ?? "obj";
+            if (!uint.TryParse(Attr(element, "idx"), NumberStyles.None, CultureInfo.InvariantCulture, out index))
+                index = 0;
+            return element is not null && SlideDesignProjection.PlaceholderTypes.Contains(type);
+        }
+    }
+
+    private static XElement? SlideShapePlaceholder(XElement shape) => Child(Child(Child(shape, "nvSpPr"), "nvPr"), "ph");
+    private static string DesignKey(string kind, string part) => $"presentation:{kind}:{part.ToLowerInvariant()}";
+    private static string ArtworkKey(string part, int index) => $"{DesignKey("artwork", part)}:{index}";
+    private static bool MasterArtworkVisible(XElement element) => Attr(element, "showMasterSp") is not ("0" or "false");
+}

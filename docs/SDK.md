@@ -199,6 +199,26 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 文字文档可用 `SetPageHeaderFooter` 变更默认、首页和偶数页的页眉页脚。`RunningPageText` 以 `{PAGE}` 标记页码，以 `{NUMPAGES}` 标记总页数。双花括号表示字面花括号。DOCX 保留两个字段，固定版式输出根据实际分页求值。
 
+## 演示文稿母版与主题
+
+`PowerPointSdk.GetDesign()` 读取指定修订上的 `PresentationDesign`，其中的主题、母版和版式各有稳定标识。`Slide.Design.LayoutId` 指向当前版式。`SlideObject.Design` 记录占位符标识、继承字段和颜色或字体绑定，`Slide.Objects` 提供解析后的页面对象。母版和版式的基础图形位于 `Slide.InheritedArtwork`，在可编辑对象下方绘制。
+
+`PowerPointSdk.SetDesign()` 将主题和母版更新作为一个可撤销修订提交。`SetSlideLayout()` 保留相符占位符的本地覆盖，补齐新布局中的文本占位符。未匹配的内容保留在页面上。空白演示可用 `CreateDesign()` 建立主题、母版和起始版式，再通过 `SetDesign()` 指定初始版式。
+
+```csharp
+await using var session = await PowerPointSdk.OpenAsync("report.pptx");
+var revision = session.GetSnapshot().Revision;
+if (PowerPointSdk.GetDesign(session, revision) is { } design)
+{
+    var theme = design.Themes[0];
+    var updated = theme with { Colors = theme.Colors.SetItem("accent1", "#305A9F") };
+    PowerPointSdk.SetDesign(session, design with { Themes = design.Themes.Replace(theme, updated) },
+        expectedRevision: revision);
+}
+```
+
+PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、变体、复杂占位符属性和母版图片仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
+
 ## 会话和数据交付
 
 - `OpenAsync` 通过容器内容识别 OOXML 和 PDF。流参数的文件名提示用于识别 TXT、CSV 和 TSV。流从当前位置读取，所有权留给宿主。
@@ -358,6 +378,7 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 | `ExcelEditor` | `PART_SheetGrid` 视口、`PART_Formula` 公式栏、`PART_Address` 地址框 |
 | `CellGrid` | `PART_GridSurface` 绘制、`PART_InlineEditor` 活动单元格、`PART_Vertical` / `PART_Horizontal` 滚动条 |
 | `PowerPointEditor` | `PART_Stage` 舞台、`PART_DeckSearch` 查找 |
+| `SlideLayoutPane` | `PART_LayoutSurface` 布局状态、`PART_DesignSurface` 母版和主题状态 |
 | `SlideStage` | `PART_SlideArtwork` 绘制 |
 | `PdfReader` | `PART_PdfScroll`、`PART_PdfPage`、`PART_PdfSearch`、`PART_PdfNavigation`、`PART_PdfImage` |
 

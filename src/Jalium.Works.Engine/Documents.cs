@@ -478,6 +478,8 @@ public sealed record SlideObject(
     public SlideTextBox? TextBox { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideRichText? RichText { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideObjectDesign? Design { get; init; }
 
     /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
     public SlideObject WithRichText(SlideRichText value)
@@ -497,6 +499,12 @@ public sealed record SlideObject(
 
 public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObject> Objects, string Notes = "", bool Hidden = false)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideDesignBinding? Design { get; init; }
+    /// <summary>Resolved master and layout graphics, painted beneath editable slide objects.</summary>
+    [JsonIgnore]
+    public ImmutableArray<SlideObject> InheritedArtwork { get; internal init; } = [];
+    internal IEnumerable<SlideObject> DrawingObjects => InheritedArtwork.IsEmpty ? Objects : InheritedArtwork.Concat(Objects);
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideTransition? Transition { get; init; }
     public ImmutableArray<SlideAnimation> Animations { get; init; } = [];
@@ -527,6 +535,8 @@ public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObje
 public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides, double Width = 960, double Height = 540)
     : OfficeDocument(Id)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PresentationDesign? Design { get; init; }
     public ImmutableDictionary<Guid, RasterAsset> Assets { get; init; } = ImmutableDictionary<Guid, RasterAsset>.Empty;
     public ImmutableDictionary<Guid, SlideMediaAsset> MediaAssets { get; init; } = ImmutableDictionary<Guid, SlideMediaAsset>.Empty;
     public ImmutableDictionary<Guid, SlideVisualAsset> VisualAssets { get; init; } = ImmutableDictionary<Guid, SlideVisualAsset>.Empty;

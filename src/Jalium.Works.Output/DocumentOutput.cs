@@ -1349,7 +1349,7 @@ public static partial class DocumentOutput
 
         private void RenderSlide(FixedPageCanvas canvas, PresentationDocument deck, Slide slide, bool includeImages = true)
         {
-            foreach (var item in slide.Objects)
+            foreach (var item in slide.DrawingObjects)
             {
                 token.ThrowIfCancellationRequested();
                 var bounds = FixedPageRect.Create((float)item.Bounds.X, (float)item.Bounds.Y, (float)item.Bounds.Width, (float)item.Bounds.Height);

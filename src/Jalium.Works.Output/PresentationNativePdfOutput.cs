@@ -24,7 +24,7 @@ public static partial class DocumentOutput
             const int maximumCharacters = 160_000;
             var visible = deck.Slides.Where(slide => !slide.Hidden).ToArray();
             if (visible.Length is 0 or > 1_000 ||
-                !visible.Any(slide => slide.Objects.Any(item => item.Text.Length != 0 || item.RichText is not null)))
+                !visible.Any(slide => slide.DrawingObjects.Any(item => item.Text.Length != 0 || item.RichText is not null)))
                 return null;
             if (!ManagedWordFonts.TryCreate(token, default, out _managedWordFonts)) return null;
             var sink = new NativeTextPdfSink(title, $"Document {deck.Id:D}, revision {snapshot.Revision}", false, maximumCharacters);
@@ -40,7 +40,7 @@ public static partial class DocumentOutput
                     if (!GraphicsSlideReader.TryColor(slide.Background, GraphicsSlideReader.White, out uint background))
                         return null;
                     var scene = cache?.PeekGraphics(deck, slide) ?? reader.Read(slide, token,
-                        includeText: slide.Objects.Any(item => item.Text.Length != 0 || item.RichText is not null));
+                        includeText: slide.DrawingObjects.Any(item => item.Text.Length != 0 || item.RichText is not null));
                     if (scene is null) return null;
                     sink.BeginPage(index + 1, deck.Width, deck.Height, background);
                     if (!painter.Draw(sink.Page, scene, item => DrawManagedSlideText(sink, item))) return null;

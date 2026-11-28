@@ -42,6 +42,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RichTextTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(EquationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayoutTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools))]
     public PowerPointEditor() : base(DocumentKind.Presentation)
     {
         _tools = new PresentationTools(this);
@@ -89,7 +90,7 @@ public partial class PowerPointEditor : DocumentPane
         _equationPane?.SetTemplateState(_tools.Equations);
         if (_equationPane is null) _tools.Equations.Close();
         _layoutPane = GetTemplateChild("PART_SlideLayout") as SlideLayoutPane;
-        _layoutPane?.SetTemplateState(_tools.Layout);
+        _layoutPane?.SetTemplateState(_tools.Layout, _tools.Layout.Design);
         if (_layoutPane is null) _tools.Layout.Close();
         _accessibilityPane = GetTemplateChild("PART_SlideAccessibility") as SlideAccessibilityPane;
         _accessibilityPane?.SetTemplateState(_tools.ReadingOrder);
@@ -223,7 +224,9 @@ public partial class PowerPointEditor : DocumentPane
         CommitPendingInput();
         if (_document is not { } doc || CurrentSlide is not { } slide)
             return;
-        var next = duplicate ? PowerPointSdk.DuplicateSlide(slide) : DocumentFactory.CreateSlide();
+        var layout = doc.Design?.Layouts.FirstOrDefault(item => item.Id == slide.Design?.LayoutId);
+        var next = duplicate ? PowerPointSdk.DuplicateSlide(slide)
+            : layout is not null ? PowerPointSdk.CreateFromLayout(layout) : DocumentFactory.CreateSlide();
         if (Execute(new SetSlides(doc.Slides.Insert(_index + 1, next))))
             Select(next.Id);
     }
@@ -606,6 +609,7 @@ public partial class PowerPointEditor : DocumentPane
             EditEquationCommand = new(() => owner.ShowEquationPane(edit: true), () => owner._equationPane is not null && owner.SelectedObject?.RichText?.EquationCount > 0);
             Layout = new(owner);
             ToggleLayoutCommand = new(owner.ToggleLayoutPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
+            ToggleDesignCommand = new(owner.ToggleDesignPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
             ResetCropCommand = new(owner.ResetCrop, () => owner.CanEdit && owner.SelectedObject?.Crop is not null);
             FillCommand = new(value => { if (value is string color) owner.Fill(color); }, _ => owner.CanEdit);
             ApplyCommand = new(() => owner.ApplyInspector(), () => owner.CanEdit);
@@ -715,6 +719,7 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand InsertEquationCommand { get; }
         public WorksCommand EditEquationCommand { get; }
         public WorksCommand ToggleLayoutCommand { get; }
+        public WorksCommand ToggleDesignCommand { get; }
         public WorksCommand ResetCropCommand { get; }
         public WorksCommand FillCommand { get; }
         public WorksCommand ApplyCommand { get; }
@@ -819,7 +824,7 @@ public partial class PowerPointEditor : DocumentPane
             ToggleReadingOrderCommand.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
-                ToggleLayoutCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })
+                ToggleLayoutCommand, ToggleDesignCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })
                 command.Requery();
         }
 

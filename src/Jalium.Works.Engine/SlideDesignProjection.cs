@@ -1,0 +1,394 @@
+using System.Collections.Immutable;
+
+namespace Jalium.Works.Engine;
+
+internal sealed class SlideDesignProjection
+{
+    internal static readonly ImmutableArray<string> ColorSlots =
+        ["dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
+    internal static readonly ImmutableDictionary<string, string> DefaultColors = ColorSlots.Zip(
+        (string[])["#172A24", "#FFFFFF", "#365449", "#F3F6F3", "#247658", "#AD673F", "#4571A1", "#8B7BA5", "#636F55", "#CCAB60", "#2F6290", "#6C5583"])
+        .ToImmutableDictionary(pair => pair.First, pair => pair.Second, StringComparer.Ordinal);
+    internal static readonly ImmutableDictionary<string, string> DefaultColorMap = new Dictionary<string, string>
+    {
+        ["bg1"] = "lt1", ["tx1"] = "dk1", ["bg2"] = "lt2", ["tx2"] = "dk2",
+        ["accent1"] = "accent1", ["accent2"] = "accent2", ["accent3"] = "accent3", ["accent4"] = "accent4",
+        ["accent5"] = "accent5", ["accent6"] = "accent6", ["hlink"] = "hlink", ["folHlink"] = "folHlink"
+    }.ToImmutableDictionary(StringComparer.Ordinal);
+
+    internal static readonly ImmutableArray<string> PlaceholderTypes =
+        ["title", "body", "ctrTitle", "subTitle", "dt", "sldNum", "ftr", "hdr", "obj", "chart", "tbl", "clipArt", "dgm", "media", "sldImg", "pic"];
+    internal static readonly ImmutableArray<string> LayoutTypes =
+        ["title", "tx", "twoColTx", "tbl", "txAndChart", "chartAndTx", "dgm", "chart", "txAndClipArt", "clipArtAndTx",
+         "titleOnly", "blank", "txAndObj", "objAndTx", "objOnly", "obj", "txAndMedia", "mediaAndTx", "objOverTx",
+         "txOverObj", "txAndTwoObj", "twoObjAndTx", "twoObjOverTx", "fourObj", "vertTx", "clipArtAndVertTx",
+         "vertTitleAndTx", "vertTitleAndTxOverChart", "twoObj", "objAndTwoObj", "twoObjAndObj", "cust", "secHead",
+         "twoTxTwoObj", "objTx", "picTx"];
+
+    private readonly Dictionary<Guid, SlideThemeDesign> _themes = [];
+    private readonly Dictionary<Guid, SlideMasterDesign> _masters = [];
+    private readonly Dictionary<Guid, SlideLayoutDesign> _layouts = [];
+    private readonly Dictionary<(Guid Layout, bool ShowMaster), ImmutableArray<SlideObject>> _artwork = [];
+
+    internal SlideDesignProjection(PresentationDesign design)
+    {
+        if (design.Themes.IsDefaultOrEmpty || design.Themes.Length > 128 ||
+            design.Masters.IsDefaultOrEmpty || design.Masters.Length > 128 ||
+            design.Layouts.IsDefaultOrEmpty || design.Layouts.Length > 2048)
+            throw new InvalidDataException("演示文稿的主题、母版或版式数量无效。");
+        foreach (var theme in design.Themes)
+        {
+            if (theme is null || theme.Id == Guid.Empty || !_themes.TryAdd(theme.Id, theme) || !Name(theme.Name) ||
+                theme.Colors is null || theme.Colors.Count != ColorSlots.Length ||
+                theme.Colors.Any(pair => !ColorSlots.Contains(pair.Key) || !IsRgb(pair.Value)) ||
+                !Font(theme.MajorLatinFont, false) || !Font(theme.MinorLatinFont, false) ||
+                !Font(theme.MajorEastAsianFont, false) || !Font(theme.MinorEastAsianFont, false))
+                throw new InvalidDataException("演示文稿主题的标识、颜色或字体无效。");
+        }
+        foreach (var master in design.Masters)
+        {
+            if (master is null || master.Id == Guid.Empty || !_masters.TryAdd(master.Id, master) ||
+                !_themes.ContainsKey(master.ThemeId) || !Name(master.Name) ||
+                !ValidPaint(master.Background) || !ValidMap(master.ColorMap))
+                throw new InvalidDataException("幻灯片母版的标识、关系或背景无效。");
+            ValidatePlaceholders(master.Placeholders);
+            ValidateFormatting(master.TitleStyle);
+            ValidateFormatting(master.BodyStyle);
+            ValidateFormatting(master.OtherStyle);
+            ValidateArtwork(master.Artwork);
+        }
+        foreach (var layout in design.Layouts)
+        {
+            if (layout is null || layout.Id == Guid.Empty || !_layouts.TryAdd(layout.Id, layout) ||
+                !_masters.ContainsKey(layout.MasterId) || !Name(layout.Name) || !LayoutTypes.Contains(layout.Type) ||
+                !ValidPaint(layout.Background) || !ValidMap(layout.ColorMap))
+                throw new InvalidDataException("幻灯片版式的标识、关系或背景无效。");
+            ValidatePlaceholders(layout.Placeholders);
+            ValidateArtwork(layout.Artwork);
+        }
+        var parents = design.Layouts.Select(layout => layout.MasterId).ToHashSet();
+        if (design.Masters.Any(master => !parents.Contains(master.Id)))
+            throw new InvalidDataException("每个幻灯片母版都需要至少一个版式。");
+    }
+
+    internal void ValidateSlides(ImmutableArray<Slide> slides)
+    {
+        if (slides.IsDefault) throw new InvalidDataException("幻灯片列表无效。");
+        foreach (var slide in slides)
+        {
+            if (slide?.Design is { } binding && (!_layouts.ContainsKey(binding.LayoutId) ||
+                !ValidPaint(binding.Background) || !ValidMap(binding.ColorMap) ||
+                binding.UseMasterColorMap && binding.ColorMap is not null))
+                throw new InvalidDataException("幻灯片的原生版式关系或颜色映射无效。");
+            if (slide is null || slide.Objects.IsDefault) continue;
+            foreach (var shape in slide.Objects)
+            {
+                if (shape?.Design is not { } style) continue;
+                if (slide.Design is null || (style.Inherited & ~SlideInheritedFormatting.All) != 0 ||
+                    (style.PlaceholderIndex is null) != (style.PlaceholderType is null) ||
+                    style.PlaceholderType is { } type && !PlaceholderTypes.Contains(type) ||
+                    style.PlaceholderIndex is null && style.Inherited != SlideInheritedFormatting.None ||
+                    !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
+                    !Font(style.LatinFont, true) || !Font(style.EastAsianFont, true))
+                    throw new InvalidDataException("幻灯片对象的母版继承设置无效。");
+            }
+        }
+    }
+
+    internal static void ValidateWithoutDesign(ImmutableArray<Slide> slides)
+    {
+        if (!slides.IsDefault && slides.Any(slide => slide is not null &&
+            (slide.Design is not null || !slide.Objects.IsDefault && slide.Objects.Any(shape => shape?.Design is not null))))
+            throw new InvalidDataException("幻灯片引用了缺失的母版和版式。");
+    }
+
+    internal ImmutableArray<Slide> Resolve(ImmutableArray<Slide> slides, double slideWidth)
+    {
+        ImmutableArray<Slide>.Builder? changed = null;
+        for (int index = 0; index < slides.Length; index++)
+        {
+            var slide = slides[index];
+            var resolved = Resolve(slide, slideWidth);
+            if (!ReferenceEquals(resolved, slide)) (changed ??= slides.ToBuilder())[index] = resolved;
+        }
+        return changed is null ? slides : changed.MoveToImmutable();
+    }
+
+    internal Slide Resolve(Slide slide, double slideWidth)
+    {
+        if (slide.Design is not { } binding) return slide;
+        var layout = _layouts[binding.LayoutId];
+        var master = _masters[layout.MasterId];
+        var theme = _themes[master.ThemeId];
+        var map = binding.UseMasterColorMap ? master.ColorMap : binding.ColorMap ?? layout.ColorMap ?? master.ColorMap;
+        string? background = ResolveColor(binding.Background ?? layout.Background ?? master.Background, theme, map) ?? "#FFFFFF";
+        ImmutableArray<SlideObject>.Builder? changed = null;
+        for (int index = 0; index < slide.Objects.Length; index++)
+        {
+            var shape = slide.Objects[index];
+            var resolved = shape.Design is { } style ? ResolveObject(shape, style, layout, master, theme, map, slideWidth, index) : shape;
+            if (shape.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
+                resolved = resolved with { RichText = text };
+            if (resolved != shape) (changed ??= slide.Objects.ToBuilder())[index] = resolved;
+        }
+        var artwork = ResolveArtwork(slide.InheritedArtwork, binding.ShowMasterArtwork && layout.ShowMasterArtwork, layout, master, theme, slideWidth);
+        return changed is null && background == slide.Background && artwork == slide.InheritedArtwork ? slide :
+            slide with { Background = background, Objects = changed is null ? slide.Objects : changed.MoveToImmutable(), InheritedArtwork = artwork };
+    }
+
+    private ImmutableArray<SlideObject> ResolveArtwork(ImmutableArray<SlideObject> previous, bool showMaster,
+        SlideLayoutDesign layout, SlideMasterDesign master, SlideThemeDesign theme, double width)
+    {
+        if ((!showMaster || master.Artwork.IsEmpty) && layout.Artwork.IsEmpty) return [];
+        var key = (layout.Id, showMaster);
+        if (_artwork.TryGetValue(key, out var resolved)) return resolved == previous || resolved.SequenceEqual(previous) ? previous : resolved;
+        var items = ImmutableArray.CreateBuilder<SlideObject>((showMaster ? master.Artwork.Length : 0) + layout.Artwork.Length);
+        if (showMaster) Append(master.Artwork, master.ColorMap);
+        Append(layout.Artwork, layout.ColorMap ?? master.ColorMap);
+        resolved = items.SequenceEqual(previous) ? previous : items.MoveToImmutable();
+        _artwork.Add(key, resolved);
+        return resolved;
+
+        void Append(ImmutableArray<SlideObject> artwork, ImmutableDictionary<string, string>? map)
+        {
+            foreach (var item in artwork)
+                items.Add(item.Design is { } style ? ResolveObject(item, style, layout, master, theme, map, width, 0) : item);
+        }
+    }
+
+    private static SlideRichText? ResolveRichText(SlideRichText rich, SlideThemeDesign theme, ImmutableDictionary<string, string>? map)
+    {
+        ImmutableArray<SlideRichParagraph>.Builder? paragraphs = null;
+        for (int paragraphIndex = 0; paragraphIndex < rich.Paragraphs.Length; paragraphIndex++)
+        {
+            var paragraph = rich.Paragraphs[paragraphIndex];
+            ImmutableArray<SlideTextRun>.Builder? runs = null;
+            for (int runIndex = 0; runIndex < paragraph.Runs.Length; runIndex++)
+            {
+                var run = paragraph.Runs[runIndex];
+                if (run.Style is not { Theme: { } source } style) continue;
+                var resolved = style with
+                {
+                    Color = source.Color is null ? style.Color : ResolveColor(source.Color, theme, map),
+                    LatinFont = source.LatinFont is null ? style.LatinFont : ResolveFont(source.LatinFont, theme),
+                    EastAsianFont = source.EastAsianFont is null ? style.EastAsianFont : ResolveFont(source.EastAsianFont, theme)
+                };
+                if (resolved != style) (runs ??= paragraph.Runs.ToBuilder())[runIndex] = run with { Style = resolved };
+            }
+            if (runs is not null)
+                (paragraphs ??= rich.Paragraphs.ToBuilder())[paragraphIndex] = paragraph with { Runs = runs.MoveToImmutable() };
+        }
+        return paragraphs is null ? null : new SlideRichText(paragraphs.MoveToImmutable());
+    }
+
+    private static SlideObject ResolveObject(SlideObject shape, SlideObjectDesign style, SlideLayoutDesign layout,
+        SlideMasterDesign master, SlideThemeDesign theme, ImmutableDictionary<string, string>? map, double width, int index)
+    {
+        var inherited = GetFormatting(style, layout, master);
+        var box = shape.TextBox ?? SlideTextBox.DefaultFor(shape.Kind);
+        if (style.LatinFont is not null || style.EastAsianFont is not null ||
+            Has(SlideInheritedFormatting.LatinFont) || Has(SlideInheritedFormatting.EastAsianFont))
+        {
+            box = box with
+            {
+                LatinFont = FontValue(style.LatinFont, inherited.LatinFont, box.LatinFont, SlideInheritedFormatting.LatinFont, false),
+                EastAsianFont = FontValue(style.EastAsianFont, inherited.EastAsianFont, box.EastAsianFont, SlideInheritedFormatting.EastAsianFont, true)
+            };
+        }
+        return shape with
+        {
+            Bounds = Has(SlideInheritedFormatting.Bounds) ? inherited.Bounds ?? new(40, 25 + index * 60, Math.Max(1, width - 80), 55) : shape.Bounds,
+            Rotation = Has(SlideInheritedFormatting.Rotation) ? inherited.Rotation ?? 0 : shape.Rotation,
+            PointSize = Has(SlideInheritedFormatting.PointSize) ? inherited.PointSize ?? (IsTitle(style.PlaceholderType) ? 36 : 22) : shape.PointSize,
+            Bold = Has(SlideInheritedFormatting.Bold) ? inherited.Bold ?? false : shape.Bold,
+            Alignment = Has(SlideInheritedFormatting.Alignment) ? inherited.Alignment ?? ParagraphAlignment.Left : shape.Alignment,
+            Color = Paint(style.TextColor, inherited.TextColor, shape.Color, SlideInheritedFormatting.TextColor, "#172A24") ?? "#172A24",
+            Fill = Paint(style.Fill, inherited.Fill, shape.Fill, SlideInheritedFormatting.Fill, null),
+            Stroke = Paint(style.Line, inherited.Line, shape.Stroke, SlideInheritedFormatting.Line, null),
+            TextBox = box == SlideTextBox.DefaultFor(shape.Kind) ? null : box
+        };
+
+        bool Has(SlideInheritedFormatting field) => (style.Inherited & field) != 0;
+        string? Paint(SlidePaint? local, SlidePaint? parent, string? current, SlideInheritedFormatting field, string? fallback)
+            => Has(field) ? parent is null ? fallback : ResolveColor(parent, theme, map)
+                : local is null ? current : ResolveColor(local, theme, map);
+        string? FontValue(string? local, string? parent, string? current, SlideInheritedFormatting field, bool eastAsian)
+            => Has(field) ? ResolveFont(parent ?? (IsTitle(style.PlaceholderType) ? "+mj-" : "+mn-") + (eastAsian ? "ea" : "lt"), theme)
+                : local is null ? current : ResolveFont(local, theme);
+    }
+
+    internal static SlidePlaceholderFormatting GetFormatting(SlideObjectDesign style, SlideLayoutDesign layout, SlideMasterDesign master)
+    {
+        if (style.PlaceholderIndex is not { } index) return SlidePlaceholderFormatting.Empty;
+        var layoutPlaceholder = layout.Placeholders.FirstOrDefault(item => item.Index == index);
+        string? type = layoutPlaceholder?.Type ?? style.PlaceholderType;
+        string? parentType = IsTitle(type) ? "title" : type is "obj" or "subTitle" ? "body" : type;
+        var masterPlaceholder = master.Placeholders.FirstOrDefault(item => item.Type == type)
+            ?? master.Placeholders.FirstOrDefault(item => item.Type == parentType);
+        var defaults = IsTitle(type) ? master.TitleStyle :
+            type is "obj" or "body" or "subTitle" ? master.BodyStyle : master.OtherStyle;
+        var parent = (masterPlaceholder?.Formatting ?? SlidePlaceholderFormatting.Empty)
+            .Over(defaults ?? SlidePlaceholderFormatting.Empty);
+        return layoutPlaceholder?.Formatting.Over(parent) ?? parent;
+    }
+
+    internal static Slide AssignLayout(Slide slide, SlideDesignBinding binding, SlideLayoutDesign layout)
+    {
+        var matched = new HashSet<uint>();
+        var shapes = slide.Objects.Select(shape =>
+        {
+            if (shape.Design is not { PlaceholderIndex: { } index, PlaceholderType: { } type } style) return shape;
+            var target = layout.Placeholders.FirstOrDefault(item => item.Index == index && SameRole(item.Type, type) && !matched.Contains(item.Index))
+                ?? layout.Placeholders.FirstOrDefault(item => SameRole(item.Type, type) && !matched.Contains(item.Index));
+            if (target is null)
+                return shape with { Design = new(TextColor: style.TextColor, Fill: style.Fill, Line: style.Line,
+                    LatinFont: style.LatinFont, EastAsianFont: style.EastAsianFont) };
+            matched.Add(target.Index);
+            return shape with { Design = style with { PlaceholderIndex = target.Index, PlaceholderType = target.Type } };
+        }).ToImmutableArray();
+        var ids = shapes.Select(shape => shape.Id).ToHashSet();
+        return slide with { Design = binding, Objects = shapes.AddRange(CreatePlaceholders(slide.Id, layout, matched, ids)) };
+    }
+
+    internal static IEnumerable<SlideObject> CreatePlaceholders(Guid slideId, SlideLayoutDesign layout,
+        ISet<uint>? matched = null, ISet<Guid>? existingIds = null)
+    {
+        foreach (var item in layout.Placeholders)
+        {
+            if (item.Type is not ("title" or "ctrTitle" or "body" or "obj" or "subTitle") ||
+                matched?.Contains(item.Index) == true) continue;
+            string key = $"layout:{layout.Id:D}:{item.Index}";
+            string scope = slideId.ToString("D");
+            Guid id = StableIds.From(scope, key);
+            int suffix = 0;
+            while (existingIds?.Add(id) == false) id = StableIds.From(scope, $"{key}:{++suffix}");
+            yield return new SlideObject(id, SlideObjectKind.Text, new(0, 0, 1, 1))
+            {
+                Design = new(item.Index, item.Type, SlideInheritedFormatting.All)
+            };
+        }
+    }
+
+    internal static Slide TrackLocalEdits(Slide edited, Slide previous)
+    {
+        if (ReferenceEquals(edited, previous) || edited.Design is null) return edited;
+        if (edited.Design == previous.Design && edited.Background != previous.Background)
+            edited = edited with { Design = edited.Design with { Background = new SlidePaint(edited.Background) } };
+        if (edited.Objects == previous.Objects || edited.Objects.IsDefault) return edited;
+        var old = new Dictionary<Guid, SlideObject>(previous.Objects.Length);
+        foreach (var shape in previous.Objects) old.TryAdd(shape.Id, shape);
+        ImmutableArray<SlideObject>.Builder? changed = null;
+        for (int index = 0; index < edited.Objects.Length; index++)
+        {
+            var shape = edited.Objects[index];
+            if (shape?.Design is not { } style || !old.TryGetValue(shape.Id, out var original) || style != original.Design)
+                continue;
+            var fields = style.Inherited;
+            Clear(shape.Bounds != original.Bounds, SlideInheritedFormatting.Bounds);
+            Clear(shape.Rotation != original.Rotation, SlideInheritedFormatting.Rotation);
+            Clear(shape.PointSize != original.PointSize, SlideInheritedFormatting.PointSize);
+            Clear(shape.Bold != original.Bold, SlideInheritedFormatting.Bold);
+            Clear(shape.Alignment != original.Alignment, SlideInheritedFormatting.Alignment);
+            Clear(shape.Color != original.Color, SlideInheritedFormatting.TextColor);
+            Clear(shape.Fill != original.Fill, SlideInheritedFormatting.Fill);
+            Clear(shape.Stroke != original.Stroke, SlideInheritedFormatting.Line);
+            Clear(shape.TextBox?.LatinFont != original.TextBox?.LatinFont, SlideInheritedFormatting.LatinFont);
+            Clear(shape.TextBox?.EastAsianFont != original.TextBox?.EastAsianFont, SlideInheritedFormatting.EastAsianFont);
+            var local = style with
+            {
+                Inherited = fields,
+                TextColor = shape.Color == original.Color ? style.TextColor : new SlidePaint(shape.Color),
+                Fill = shape.Fill == original.Fill ? style.Fill : new SlidePaint(shape.Fill),
+                Line = shape.Stroke == original.Stroke ? style.Line : new SlidePaint(shape.Stroke),
+                LatinFont = shape.TextBox?.LatinFont == original.TextBox?.LatinFont ? style.LatinFont : shape.TextBox?.LatinFont,
+                EastAsianFont = shape.TextBox?.EastAsianFont == original.TextBox?.EastAsianFont ? style.EastAsianFont : shape.TextBox?.EastAsianFont
+            };
+            if (local != style) (changed ??= edited.Objects.ToBuilder())[index] = shape with { Design = local };
+
+            void Clear(bool editedField, SlideInheritedFormatting field)
+            {
+                if (editedField) fields &= ~field;
+            }
+        }
+        return changed is null ? edited : edited with { Objects = changed.MoveToImmutable() };
+    }
+
+    internal static bool IsTitle(string? type) => type is "title" or "ctrTitle";
+    private static bool SameRole(string first, string second) => first == second || IsTitle(first) && IsTitle(second);
+    internal static bool IsRgb(string? color) => color is { Length: 7 } && color[0] == '#' && color.AsSpan(1).IndexOfAnyExcept("0123456789abcdefABCDEF") < 0;
+    internal static bool ValidPaint(SlidePaint? paint) => paint is null ||
+        (paint.FromTheme ? paint.Value is { } role && (ColorSlots.Contains(role) || DefaultColorMap.ContainsKey(role))
+            : paint.Value is null || IsRgb(paint.Value)) &&
+        (paint.Adjustments.IsDefaultOrEmpty || paint.Value is not null && paint.Adjustments.Length <= 16 &&
+            paint.Adjustments.All(item => Enum.IsDefined(item.Kind) && item.Amount is >= 0 and <= 100_000));
+
+    private static bool Name(string? name) => !string.IsNullOrWhiteSpace(name) && name.Length <= 256 && !name.Any(char.IsControl);
+    private static bool Font(string? name, bool allowReference) => name is null || name is { Length: > 0 and <= 127 } &&
+        !name.Any(char.IsControl) && (name[0] != '+' || allowReference && name is "+mj-lt" or "+mn-lt" or "+mj-ea" or "+mn-ea");
+    private static bool ValidMap(ImmutableDictionary<string, string>? map) => map is null ||
+        map.Count == DefaultColorMap.Count && map.All(pair => DefaultColorMap.ContainsKey(pair.Key) && ColorSlots.Contains(pair.Value));
+
+    private static void ValidatePlaceholders(ImmutableArray<SlidePlaceholderDefinition> placeholders)
+    {
+        if (placeholders.IsDefault || placeholders.Length > 512) throw new InvalidDataException("母版占位符数量超出范围。");
+        var ids = new HashSet<uint>();
+        foreach (var placeholder in placeholders)
+        {
+            if (placeholder is null || !ids.Add(placeholder.Index) || placeholder.Index == uint.MaxValue ||
+                !PlaceholderTypes.Contains(placeholder.Type) || placeholder.Formatting is null)
+                throw new InvalidDataException("母版占位符的类型或标识无效。");
+            ValidateFormatting(placeholder.Formatting);
+        }
+    }
+
+    private static void ValidateArtwork(ImmutableArray<SlideObject> artwork)
+    {
+        if (artwork.IsDefault || artwork.Length > 512) throw new InvalidDataException("母版装饰数量超出范围。");
+        var ids = new HashSet<Guid>();
+        foreach (var shape in artwork)
+        {
+            if (shape is null || shape.Id == Guid.Empty || !ids.Add(shape.Id) || shape.Bounds is null ||
+                shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line) ||
+                shape.Text is null || shape.Text.Length > 8192 || !IsRgb(shape.Color) ||
+                shape.Fill is { } fill && !IsRgb(fill) || shape.Stroke is { } line && !IsRgb(line) ||
+                shape.AssetId is not null || shape.RichText is not null || shape.ClickAction is not null ||
+                shape.Design is { } style && (style.PlaceholderIndex is not null || style.PlaceholderType is not null ||
+                    style.Inherited != SlideInheritedFormatting.None ||
+                    !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
+                    !Font(style.LatinFont, true) || !Font(style.EastAsianFont, true)))
+                throw new InvalidDataException("母版装饰的几何或格式无效。");
+            ValidateFormatting(new(shape.Bounds, shape.Rotation, shape.PointSize, shape.Bold, shape.Alignment));
+        }
+    }
+
+    private static void ValidateFormatting(SlidePlaceholderFormatting? format)
+    {
+        if (format is null) return;
+        if (format.Bounds is { } bounds && (!double.IsFinite(bounds.X) || !double.IsFinite(bounds.Y) ||
+            bounds.Width is < 1 or > 14_400 || bounds.Height is < 1 or > 14_400 ||
+            !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height)) ||
+            format.Rotation is { } rotation && !double.IsFinite(rotation) ||
+            format.PointSize is { } points && (!double.IsFinite(points) || points is < 1 or > 400) ||
+            format.Alignment is { } alignment && !Enum.IsDefined(alignment) ||
+            !ValidPaint(format.TextColor) || !ValidPaint(format.Fill) || !ValidPaint(format.Line) ||
+            !Font(format.LatinFont, true) || !Font(format.EastAsianFont, true))
+            throw new InvalidDataException("母版占位符的几何或格式无效。");
+    }
+
+    internal static string? ResolveFont(string? name, SlideThemeDesign theme) => name switch
+    {
+        "+mj-lt" => theme.MajorLatinFont, "+mn-lt" => theme.MinorLatinFont,
+        "+mj-ea" => theme.MajorEastAsianFont, "+mn-ea" => theme.MinorEastAsianFont, _ => name
+    };
+
+    internal static string? ResolveColor(SlidePaint? paint, SlideThemeDesign theme, ImmutableDictionary<string, string>? map)
+    {
+        if (paint?.Value is not { } value) return null;
+        if (paint.FromTheme)
+        {
+            string slot = (map ?? DefaultColorMap).GetValueOrDefault(value, value);
+            value = theme.Colors.GetValueOrDefault(slot, "#172A24");
+        }
+        return paint.Adjustments.IsDefaultOrEmpty ? value : SlideThemeColors.Apply(value, paint.Adjustments);
+    }
+}
