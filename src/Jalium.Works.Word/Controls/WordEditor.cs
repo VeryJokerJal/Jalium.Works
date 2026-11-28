@@ -13,6 +13,8 @@ using Jalium.Works.Output;
 
 namespace Jalium.Works.Word;
 
+[TemplatePart(Name = "PART_CellEditorLayer", Type = typeof(Canvas))]
+[TemplatePart(Name = "PART_CellEditor", Type = typeof(WordTextCanvas))]
 public partial class WordEditor : DocumentPane
 {
     private const double DipsPerPoint = 96.0 / 72.0;
@@ -67,6 +69,7 @@ public partial class WordEditor : DocumentPane
 
     public override void OnApplyTemplate()
     {
+        UnbindInlineCellEditor();
         var previousPageView = _pageView;
         if (previousPageView is not null)
         {
@@ -80,8 +83,9 @@ public partial class WordEditor : DocumentPane
                 previousCanvas.SetPictureAssets(null);
                 previousCanvas.SetInlineTableDocument(null);
                 previousCanvas.TableParagraphId = null;
-                previousCanvas.OpenInlineTableCell = null;
+                previousCanvas.InlineTablePressed = null;
                 previousCanvas.InlineTableError = null;
+                previousCanvas.InlineTableLayoutChanged -= InlineTableLayoutChanged;
             }
             _editor.TextChanged -= Edited;
             _editor.SelectionChanged -= StyleSelectionChanged;
@@ -123,8 +127,9 @@ public partial class WordEditor : DocumentPane
             if (_editor is WordTextCanvas canvas)
             {
                 canvas.TableParagraphId = paragraph => _paragraphMap.TryGetValue(paragraph, out var info) ? info.Id : null;
-                canvas.OpenInlineTableCell = OpenInlineTableCell;
+                canvas.InlineTablePressed = InlineTablePressed;
                 canvas.InlineTableError = message => Report?.Invoke(message);
+                canvas.InlineTableLayoutChanged += InlineTableLayoutChanged;
             }
             _editor.TextChanged += Edited;
             _editor.SelectionChanged += StyleSelectionChanged;
@@ -136,6 +141,7 @@ public partial class WordEditor : DocumentPane
             SetPictureClipboardMenu(_editor);
             _editor.IsUndoEnabled = false;
         }
+        BindInlineCellEditor();
         OnZoomChanged();
         if (Session is { } session) Refresh(session.Snapshot);
         _tools.Refresh();
@@ -143,6 +149,7 @@ public partial class WordEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        SwitchInlineCellSession();
         CloseComments();
         CloseProofing();
         CloseRevisions();
@@ -283,30 +290,33 @@ public partial class WordEditor : DocumentPane
     public override void Activate()
     {
         if (IsPageViewOpen) _pageView?.Focus();
+        else if (_inlineCellDraft is not null) _inlineCellEditor?.Focus();
         else if (!_tools.SearchVisible)
             _editor?.Focus();
     }
 
     public override void Find()
     {
+        if (!TryCommitInlineCell()) return;
         ClosePageView(restoreFocus: false);
         _tools.SearchVisible = true;
         _searchBox?.Focus();
         _searchBox?.SelectAll();
     }
 
-    public override void CommitPendingInput()
+    public override void CommitPendingInput() => TryCommitPendingInput();
+
+    public override bool TryCommitPendingInput()
     {
+        if (!TryCommitInlineCell()) return false;
         _tables?.Commit();
-        _tools.PageBands.Commit();
-        _tools.Pictures.Commit();
+        return _tools.PageBands.Commit() && _tools.Pictures.Commit();
     }
 
     private void OpenPageView()
     {
         if (_pageView is not { } pageView || Session is not { } session || IsPageViewOpen) return;
-        _tables?.Commit();
-        if (!_tools.PageBands.Commit() || !_tools.Pictures.Commit()) return;
+        if (!TryCommitPendingInput()) return;
         CloseProofing();
         SetPageViewOpen(true);
         pageView.SetSnapshot(session.Snapshot);
@@ -348,7 +358,7 @@ public partial class WordEditor : DocumentPane
 
     private void InsertTable()
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || Session?.Snapshot.Document is not TextDocument doc)
             return;
         var p = _editor?.Selection.Start.Paragraph;
@@ -384,6 +394,7 @@ public partial class WordEditor : DocumentPane
 
     private void HandleFormatShortcut(object sender, KeyEventArgs e)
     {
+        if (HandleSelectedCellKey(e)) return;
         if (e.Key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && CanEdit)
         {
             InsertColumnBreakAtCaret();
@@ -852,6 +863,8 @@ public partial class WordEditor : DocumentPane
             _pageView = null;
         }
         if (_editor is WordTextCanvas canvas) canvas.SetPictureAssets(null);
+        CloseInlineCellDraft();
+        UnbindInlineCellEditor();
         base.Dispose();
     }
 
@@ -975,9 +988,11 @@ public partial class WordEditor : DocumentPane
                     Protection.Close();
                     MailMerge.Close();
                     _owner.CloseReferences();
+                    if (_owner._selectedBodyCell is { } selected)
+                        _owner._tables?.SelectInlineCell(selected, focus: false);
                 }
                 else if (_owner._editor is WordTextCanvas canvas)
-                    canvas.SetInlineTableSelection(null);
+                    canvas.SetInlineTableSelection(_owner._selectedBodyCell is { } current ? (current.TableId, current.Address) : null);
                 Notify(nameof(TableVisibility));
             }
         }

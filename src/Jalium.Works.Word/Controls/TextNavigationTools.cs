@@ -20,12 +20,14 @@ public partial class WordEditor
         public int Length => Link?.Length ?? Bookmark!.Length;
     }
 
-    private void PresentParagraph(Paragraph visual, TextParagraph model)
+    private void PresentParagraph(Paragraph visual, TextParagraph model, WordTextCanvas? canvas = null, double? lineWidth = null)
     {
+        canvas ??= _editor as WordTextCanvas;
+        double width = lineWidth ?? PaperWidth - PaperPadding.Left - PaperPadding.Right;
         if (model.Links.IsEmpty)
         {
             foreach (var run in model.Runs)
-                foreach (var inline in ProjectRun(run)) visual.Inlines.Add(inline);
+                foreach (var inline in ProjectRun(run, canvas, width)) visual.Inlines.Add(inline);
             return;
         }
         Span? current = null;
@@ -34,7 +36,7 @@ public partial class WordEditor
         {
             if (segment.Run.Picture is not null)
             {
-                visual.Inlines.Add(PresentInline(segment.Run));
+                visual.Inlines.Add(PresentInline(segment.Run, canvas, width));
                 current = null;
                 link = null;
                 continue;
@@ -49,7 +51,7 @@ public partial class WordEditor
                 };
                 if (current is not null) visual.Inlines.Add(current);
             }
-            foreach (var inline in ProjectRun(segment.Run)) (current?.Inlines ?? visual.Inlines).Add(inline);
+            foreach (var inline in ProjectRun(segment.Run, canvas, width)) (current?.Inlines ?? visual.Inlines).Add(inline);
         }
     }
 

@@ -381,9 +381,13 @@ PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接
 
 ## Word 表格
 
-Windows 默认 `WordEditor` 模板以 `WordTextCanvas` 作为 `PART_Text`，以 `WordTables` 作为 `PART_Tables`。正文根据锚点和单元格所属关系绘制表格，复用固定版式导出的列宽计算、底纹及格内排版规则。点击正文单元格会选中合并格的首格或最内层可见子表的单元格，并将焦点交给表格窗格。在窗格中按 F2 编辑，按 Enter 提交。
+Windows 默认 `WordEditor` 模板以 `WordTextCanvas` 作为 `PART_Text`，以 `WordTables` 作为 `PART_Tables`。正文根据锚点和单元格所属关系绘制表格，复用固定版式导出的列宽计算、底纹及格内排版规则。单击选择单元格，双击或按 F2 就地编辑。正文编辑层由 `PART_CellEditorLayer` 和 `PART_CellEditor` 两个可替换模板部件提供。
+
+在正文单元格中按 Enter 新建段落，按 Ctrl+Enter 提交，按 Esc 取消。Tab 和 Shift+Tab 提交并移到同表中的相邻单元格。按住 Ctrl 单击可打开表格窗格。提交或离开编辑框时校验最新文档修订。同一单元格发生并发修改时可保留草稿。宿主在保存或导出前调用 `TryCommitPendingInput` 检查提交结果。
 
 `WordSdk.GetTable` 读取指定修订的表格。用 `MergeTableCells` 合并矩形选区，`SplitTableCell` 取消合并。合并会按行把有内容的单元格追加到左上角，保留段落标识。拆分后内容仍位于左上角。`SetTableCellText` 也接受合并区域内的地址，编辑会定位到拥有正文的首格。
+
+`WordSdk.SetTableCellParagraphs` 在单个事务中提交合并首格或普通单元格的富文本段落，包括字符格式和段落元数据。修改已有段落时保留其标识可维持锚点关系。现有会话校验适用于正文和 SDK，追踪修订时段落拆分与合并受当前模型限制。 [富文本单元格与 DOCX 往返用例](../tests/Jalium.Works.Tests/WordTableRichEditingTests.cs)
 
 行列可通过 `InsertTableRow`、`DeleteTableRow`、`InsertTableColumn` 和 `DeleteTableColumn` 增删。插入合并区域内部会扩展该区域。首行或首列删除后，只要合并格仍有位置，内容与标识就会随它移到新的首格。`SetTableColumnWidth` 以磅设置列宽。以上编辑支持指定预期修订和撤销。Windows 默认表格窗格通过可替换的 JALXAML 模板提供相同操作。
 

@@ -19,10 +19,10 @@ public partial class WordEditor
     private static readonly DependencyProperty ColumnBreakMarkerProperty = DependencyProperty.RegisterAttached(
         "ColumnBreakMarker", typeof(bool), typeof(WordEditor), new PropertyMetadata(false));
 
-    private Inline PresentInline(TextRun run)
+    private Inline PresentInline(TextRun run, WordTextCanvas? canvas, double width)
     {
-        if (run.ContentControl is { } control) return PresentContentControl(control);
-        if (run.Equation is { } equation) return PresentEquation(run, equation);
+        if (run.ContentControl is { } control) return PresentContentControl(control, canvas, width);
+        if (run.Equation is { } equation) return PresentEquation(equation, canvas, width);
         if (run.Picture is not { } picture)
             return PresentRun(run);
 
@@ -33,9 +33,9 @@ public partial class WordEditor
             FontFamily = new FontFamily(WordTextCanvas.PictureFont),
             Foreground = TryFindResource("Works.Accent") as Brush ?? UiState.Brush("#226349")
         };
-        if (_editor is WordTextCanvas canvas && canvas.HasPictureAsset(picture.AssetId))
+        if (canvas?.HasPictureAsset(picture.AssetId) == true)
         {
-            marker.FontSize = canvas.PictureSlotFontSize(picture, PaperWidth - PaperPadding.Left - PaperPadding.Right);
+            marker.FontSize = canvas.PictureSlotFontSize(picture, width);
             marker.Foreground = Brushes.Transparent;
         }
         marker.SetValue(ProjectedPictureProperty, picture);
@@ -47,12 +47,12 @@ public partial class WordEditor
     internal static TextPicture? ProjectedPicture(Inline inline) => inline.GetValue(ProjectedPictureProperty) as TextPicture;
     private static bool IsLiteralPictureCharacter(Run run) => run.GetValue(LiteralPictureCharacterProperty) is true;
 
-    private IEnumerable<Inline> ProjectRun(TextRun run)
+    private IEnumerable<Inline> ProjectRun(TextRun run, WordTextCanvas? canvas, double width)
     {
         if (run.ContentControl is not null || run.Equation is not null || run.Picture is not null ||
             !run.Text.Contains(PictureReplacement) && !run.Text.Contains(TextColumnLayout.Break))
         {
-            yield return PresentInline(run);
+            yield return PresentInline(run, canvas, width);
             yield break;
         }
 
@@ -105,6 +105,7 @@ public partial class WordEditor
     {
         if (_editor is not { } editor) return;
         var position = e.GetPosition(editor);
+        if (editor is WordTextCanvas tableCanvas && tableCanvas.InlineCellAt(position) is not null) return;
         if (editor.GetPositionFromPoint(position, false)?.Parent is Run controlRun && ProjectedContentControl(controlRun) is { } control)
         {
             _tools.ContentControls.Show(control.Id);

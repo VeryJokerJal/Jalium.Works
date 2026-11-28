@@ -510,7 +510,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     {
         if (tab.Busy)
             return false;
-        tab.Editor.CommitPendingInput();
+        if (!tab.Editor.TryCommitPendingInput()) return false;
         string? current = tab.Session.Path;
         var currentPreview = current is null ? null : DocumentStore.PreviewSave(tab.Session, current);
         bool protectsOriginal = currentPreview?.RequiresNewDestination == true;
@@ -577,7 +577,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     {
         if (tab.Busy)
             return;
-        tab.Editor.CommitPendingInput();
+        if (!tab.Editor.TryCommitPendingInput()) return;
         if (tab.Session.Notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
         {
             var answer = await Prompt("导出当前可显示内容", "PDF 会使用当前编辑器的内容和版式。", "继续", null, "取消",
@@ -696,7 +696,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     {
         if (tab.Busy)
             return;
-        tab.Editor.CommitPendingInput();
+        if (!tab.Editor.TryCommitPendingInput()) return;
         tab.Busy = true;
         try
         {
@@ -799,7 +799,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
 
     private async Task<bool> ConfirmClose(DocumentTab tab)
     {
-        tab.Editor.CommitPendingInput();
+        if (!tab.Editor.TryCommitPendingInput()) return false;
         if (!tab.Session.IsDirty || tab.Session.IsReadOnly)
             return true;
         var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");

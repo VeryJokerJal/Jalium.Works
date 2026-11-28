@@ -15,13 +15,13 @@ public partial class WordEditor
 
     internal static TextEquation? ProjectedEquation(Inline inline) => inline.GetValue(ProjectedEquationProperty) as TextEquation;
 
-    private Run PresentEquation(TextRun model, TextEquation equation)
+    private static Run PresentEquation(TextEquation equation, WordTextCanvas? canvas, double width)
     {
         var marker = new Run(TextEquation.Anchor.ToString())
         {
             FontFamily = new FontFamily(WordTextCanvas.PictureFont), Foreground = UiState.Brush("#226349")
         };
-        if (_editor is WordTextCanvas canvas && canvas.EquationSlotSize(equation, Math.Max(30, PaperWidth - PaperPadding.Left - PaperPadding.Right)) is { } size)
+        if (canvas?.EquationSlotSize(equation, Math.Max(1, width)) is { } size)
         {
             marker.FontSize = size;
             marker.Foreground = Brushes.Transparent;

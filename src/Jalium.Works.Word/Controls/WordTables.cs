@@ -116,25 +116,22 @@ public sealed class WordTables : Control
         UpdateToolbar();
     }
 
-    internal bool FocusInlineCell(WordInlineTableCell target)
+    internal bool FocusInlineCell(WordInlineTableCell target) => SelectInlineCell(target, focus: true);
+
+    internal bool SelectInlineCell(WordInlineTableCell target, bool focus)
     {
         Commit();
-        if (_document?.Tables.FirstOrDefault(table => table.Id == target.TableId) is not { } table) return false;
-        var shape = new TextTableGrid(table);
-        var address = target.Address;
-        if (address.Row >= table.Rows.Length || address.Column >= table.ColumnWidths.Length || shape.Resolve(address).Cell.Id != target.CellId)
-        {
-            var owner = shape.Owners().FirstOrDefault(slot => slot.Cell.Id == target.CellId);
-            if (owner.Cell is null) return false;
-            address = owner.Range.Start;
-        }
+        if (_document?.Tables.FirstOrDefault(table => table.Id == target.TableId) is not { } table ||
+            WordTableStructure.LocateCell(table, target.CellId, target.Address) is not { } owner)
+            return false;
+        var address = owner.Range.Start;
 
         Select(target.TableId);
         if (_grid is null) ApplyTemplate();
         if (_grid is not { } grid) return false;
         grid.Select(address, address, scroll: true);
         _editor?.TrackInlineTableSelection(table.Id, grid.Anchor);
-        if (!grid.Focus())
+        if (focus && !grid.Focus())
             Dispatcher.BeginInvoke(() =>
             {
                 if (ReferenceEquals(_grid, grid) && IsVisible && Current?.Id == target.TableId && grid.Anchor == address)

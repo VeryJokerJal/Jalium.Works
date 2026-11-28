@@ -73,6 +73,12 @@ public static partial class WordSdk
     public static EditResult SetTableCellText(WorksSession session, Guid tableId, CellAddress address, string text, long? revision = null) =>
         EditTable(session, tableId, revision, (_, table) => WordTableStructure.EditText(table, address, text));
 
+    /// <summary>Replaces a cell's paragraphs in one edit. Retain paragraph IDs to preserve their anchors.</summary>
+    public static EditResult SetTableCellParagraphs(WorksSession session, Guid tableId, CellAddress address,
+        ImmutableArray<TextParagraph> paragraphs, long? revision = null) =>
+        EditTable(session, tableId, revision, (_, table) =>
+            WordTableStructure.ReplaceCellParagraphs(table, new TextTableGrid(table).Resolve(address), paragraphs));
+
     private static TextTable FindTable(TextDocument document, Guid id) =>
         document.Tables.FirstOrDefault(table => table.Id == id) ??
         throw new ArgumentException("找不到指定的正文表格。", nameof(id));
@@ -98,6 +104,32 @@ public static partial class WordSdk
 
 internal static class WordTableStructure
 {
+    internal static TextTableSlot? LocateCell(TextTable table, Guid cellId, CellAddress hint)
+    {
+        var grid = new TextTableGrid(table);
+        if (hint.Row >= 0 && hint.Row < table.Rows.Length && hint.Column >= 0 && hint.Column < table.ColumnWidths.Length &&
+            grid.Resolve(hint) is { } resolved && resolved.Cell.Id == cellId)
+            return resolved;
+        foreach (var owner in grid.Owners())
+            if (owner.Cell.Id == cellId) return owner;
+        return null;
+    }
+
+    internal static TextTableSlot? AdjacentCell(TextTable table, TextTableSlot from, bool backward)
+    {
+        var grid = new TextTableGrid(table);
+        int step = backward ? -1 : 1;
+        for (int row = from.Row; row >= 0 && row < table.Rows.Length; row += step)
+        {
+            IEnumerable<TextTableSlot> cells = grid.Row(row);
+            if (backward) cells = cells.Reverse();
+            foreach (var cell in cells)
+                if (cell.IsOwner && (row != from.Row || (cell.Range.Left - from.Range.Left) * step > 0))
+                    return cell;
+        }
+        return null;
+    }
+
     internal static TextTable CreateNestedTable(Guid id, TextDocument document, TextTable parent, CellAddress address,
         int rows, int columns, Guid? afterParagraphId)
     {
@@ -287,14 +319,22 @@ internal static class WordTableStructure
                 throw new InvalidOperationException("含图片、公式或内容控件的单元格段落需要保留这些对象。");
             return TextNavigation.ReplaceRuns(old, [new TextRun(line, old.Runs.FirstOrDefault()?.Format ?? new())]);
         }).ToImmutableArray();
-        var row = table.Rows[slot.Row];
-        return table with { Rows = table.Rows.SetItem(slot.Row, row with
-        {
-            Cells = row.Cells.SetItem(slot.Index, cell with { Paragraphs = paragraphs })
-        }) };
+        return ReplaceCellParagraphs(table, slot, paragraphs);
 
         static bool ContainsInlineObjects(TextParagraph paragraph) =>
             paragraph.Runs.Any(run => run.Picture is not null || run.Equation is not null || run.ContentControl is not null);
+    }
+
+    internal static TextTable ReplaceCellParagraphs(TextTable table, TextTableSlot slot, ImmutableArray<TextParagraph> paragraphs)
+    {
+        if (paragraphs.IsDefaultOrEmpty)
+            throw new ArgumentException("单元格至少需要一个段落。", nameof(paragraphs));
+        if (slot.Cell.Paragraphs.SequenceEqual(paragraphs)) return table;
+        var row = table.Rows[slot.Row];
+        return table with { Rows = table.Rows.SetItem(slot.Row, row with
+        {
+            Cells = row.Cells.SetItem(slot.Index, slot.Cell with { Paragraphs = paragraphs })
+        }) };
     }
 
     internal static string CellText(TextTableCell cell) =>

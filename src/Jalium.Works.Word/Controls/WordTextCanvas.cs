@@ -270,7 +270,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         return bitmap;
     }
 
-    private Rect VisibleViewport()
+    internal Rect VisibleViewport()
     {
         var bounds = new Rect(RenderSize);
         if (_scroll is not { } scroll || scroll.ViewportWidth <= 0 || scroll.ViewportHeight <= 0 ||

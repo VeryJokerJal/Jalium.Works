@@ -81,6 +81,12 @@ public abstract class DocumentPane : Control, IDisposable
 
     public virtual void Activate() { }
     public virtual void CommitPendingInput() { }
+    /// <summary>Commits pending control input before an operation that uses the document snapshot.</summary>
+    public virtual bool TryCommitPendingInput()
+    {
+        CommitPendingInput();
+        return true;
+    }
     public abstract void Find();
 
     protected virtual void SessionChanged() { }

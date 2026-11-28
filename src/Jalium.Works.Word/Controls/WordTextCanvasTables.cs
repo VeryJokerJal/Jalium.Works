@@ -9,6 +9,8 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
+internal readonly record struct WordInlineCellPlacement(WordInlineTableCell Cell, Rect Bounds);
+
 public sealed partial class WordTextCanvas
 {
     private const double InlineTableGap = 9;
@@ -24,8 +26,9 @@ public sealed partial class WordTextCanvas
     private (Guid Table, CellAddress Address)? _selectedInlineCell;
 
     internal Func<Paragraph, Guid?>? TableParagraphId { private get; set; }
-    internal Func<WordInlineTableCell, bool>? OpenInlineTableCell { private get; set; }
+    internal Func<WordInlineCellPlacement?, MouseButtonEventArgs, bool>? InlineTablePressed { private get; set; }
     internal Action<string>? InlineTableError { private get; set; }
+    internal event EventHandler? InlineTableLayoutChanged;
     internal bool UpdatingInlineTableSpacing { get; private set; }
 
     internal void SetInlineTableDocument(TextDocument? document)
@@ -49,7 +52,7 @@ public sealed partial class WordTextCanvas
 
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
-        if (OpenInlineTableCell is { } open && InlineCellAt(e.GetPosition(this)) is { } cell && open(cell))
+        if (!e.Handled && InlineTablePressed is { } pressed && pressed(InlineCellAt(e.GetPosition(this)), e))
         {
             e.Handled = true;
             return;
@@ -57,13 +60,35 @@ public sealed partial class WordTextCanvas
         base.OnPreviewMouseLeftButtonDown(e);
     }
 
-    internal WordInlineTableCell? InlineCellAt(Point point)
+    internal WordInlineCellPlacement? InlineCellAt(Point point)
     {
         if (_inlineTableSlots.Count == 0) return null;
         int index = FindInlineTable(point.Y);
         if (index >= _inlineTableSlots.Count || InlineTableTop(index) is not { } y || point.Y < y) return null;
-        var slot = _inlineTableSlots[index];
-        return slot.Layout.CellAt((point.X - InlineTableLeft) / DipsPerPoint, (point.Y - y) / DipsPerPoint);
+        var table = _inlineTableSlots[index].Layout;
+        double localY = (point.Y - y) / DipsPerPoint;
+        return table.CellAt((point.X - InlineTableLeft) / DipsPerPoint, localY) is { } cell
+            ? PlaceInlineCell(cell, y, table.Bands[table.FirstBand(localY)].Top) : null;
+    }
+
+    internal WordInlineCellPlacement? LocateInlineCell(Guid table, Guid cell)
+    {
+        for (int slot = 0; slot < _inlineTableSlots.Count; slot++)
+        {
+            var layout = _inlineTableSlots[slot].Layout;
+            foreach (var band in layout.Bands)
+                foreach (var owner in band.Cells)
+                    if (owner.TableId == table && owner.CellId == cell && InlineTableTop(slot) is { } top)
+                        return PlaceInlineCell(owner, top, band.Top);
+        }
+        return null;
+    }
+
+    private WordInlineCellPlacement PlaceInlineCell(WordInlineTableCell cell, double tableTop, float bandTop)
+    {
+        var bounds = cell.Bounds;
+        return new(cell, new(InlineTableLeft + bounds.Left * DipsPerPoint, tableTop + (bandTop + bounds.Top) * DipsPerPoint,
+            bounds.Width * DipsPerPoint, bounds.Height * DipsPerPoint));
     }
 
     private void RequestInlineTableLayout()
@@ -156,6 +181,7 @@ public sealed partial class WordTextCanvas
         }
         finally { UpdatingInlineTableSpacing = false; }
         InvalidateVisual();
+        InlineTableLayoutChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private double AddSlots(IEnumerable<WordInlineTableLayout> tables, Paragraph paragraph, bool before, double spacing)

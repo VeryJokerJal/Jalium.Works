@@ -15,15 +15,15 @@ public partial class WordEditor
 
     internal static TextContentControl? ProjectedContentControl(Inline inline) => inline.GetValue(ProjectedContentControlProperty) as TextContentControl;
 
-    private Inline PresentContentControl(TextContentControl control)
+    private Inline PresentContentControl(TextContentControl control, WordTextCanvas? canvas, double width)
     {
-        var marker = control.Picture is { } picture ? PresentInline(TextRun.FromPicture(picture)) : new Run(TextContentControl.Anchor.ToString())
+        var marker = control.Picture is { } picture ? PresentInline(TextRun.FromPicture(picture), canvas, width) : new Run(TextContentControl.Anchor.ToString())
         {
             FontFamily = new FontFamily(WordTextCanvas.PictureFont), Foreground = UiState.Brush("#226349")
         };
-        if (marker is Run run && control.Picture is null && _editor is WordTextCanvas canvas)
+        if (marker is Run run && control.Picture is null && canvas is not null)
         {
-            run.FontSize = canvas.ControlSlotSize(control, Math.Max(30, PaperWidth - PaperPadding.Left - PaperPadding.Right));
+            run.FontSize = canvas.ControlSlotSize(control, Math.Max(1, width));
             run.FontStretch = FontStretches.UltraExpanded;
             run.Foreground = Brushes.Transparent;
         }

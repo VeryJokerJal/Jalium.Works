@@ -159,15 +159,13 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     internal void Undo()
     {
-        Editor.CommitPendingInput();
-        if (Session.CanUndo && !Busy)
+        if (!Busy && Editor.TryCommitPendingInput() && Session.CanUndo)
             Session.Undo();
     }
 
     internal void Redo()
     {
-        Editor.CommitPendingInput();
-        if (Session.CanRedo && !Busy)
+        if (!Busy && Editor.TryCommitPendingInput() && Session.CanRedo)
             Session.Redo();
     }
 

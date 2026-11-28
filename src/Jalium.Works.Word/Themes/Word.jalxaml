@@ -1730,9 +1730,19 @@
                 <Border x:Name="PART_Paper" Margin="0,0,0,2" Background="White" BorderBrush="#CFD9D1" BorderThickness="1"
                         Width="{TemplateBinding PaperWidth}" MinHeight="{TemplateBinding PaperHeight}" Padding="{TemplateBinding PaperPadding}"
                         HorizontalAlignment="Center" VerticalAlignment="Top">
-                  <works:WordTextCanvas x:Name="PART_Text" AllowDrop="True" automation:AutomationProperties.Name="文字正文" Background="White" Foreground="#1B2921" BorderThickness="0" Padding="0"
-                               FontFamily="Segoe UI" FontSize="15.33" SelectionBrush="#BFDCC8" CaretBrush="#172922"
-                               HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />
+                  <Grid ClipToBounds="True">
+                    <works:WordTextCanvas x:Name="PART_Text" AllowDrop="True" automation:AutomationProperties.Name="文字正文" Background="White" Foreground="#1B2921" BorderThickness="0" Padding="0"
+                                 FontFamily="Segoe UI" FontSize="15.33" SelectionBrush="#BFDCC8" CaretBrush="#172922"
+                                 HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />
+                    <Canvas x:Name="PART_CellEditorLayer">
+                      <works:WordTextCanvas x:Name="PART_CellEditor" Visibility="Collapsed" FontFamily="Segoe UI" FontSize="14.33"
+                                   automation:AutomationProperties.Name="正文表格单元格"
+                                   Background="{DynamicResource Works.Surface}" Foreground="{DynamicResource Works.Ink}"
+                                   BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1.4" CornerRadius="1"
+                                   SelectionBrush="#BFDCC8" CaretBrush="#172922" AcceptsReturn="True"
+                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" />
+                    </Canvas>
+                  </Grid>
                 </Border>
               </Grid>
             </ScrollViewer>
