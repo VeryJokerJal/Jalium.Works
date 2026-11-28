@@ -76,6 +76,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextPageDecorations), "setTextPageDecorations")]
 [JsonDerivedType(typeof(SetTextPageBackground), "setTextPageBackground")]
 [JsonDerivedType(typeof(SetCells), "setCells")]
+[JsonDerivedType(typeof(SetWorkbookCells), "setWorkbookCells")]
 [JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
 [JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
@@ -118,6 +119,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetSparklineGroup), "setWorksheetSparklineGroup")]
 [JsonDerivedType(typeof(DeleteWorksheetSparklines), "deleteWorksheetSparklines")]
 [JsonDerivedType(typeof(SetWorksheetNote), "setWorksheetNote")]
+[JsonDerivedType(typeof(SetWorksheetNotes), "setWorksheetNotes")]
 [JsonDerivedType(typeof(SetWorksheetRowHeight), "setWorksheetRowHeight")]
 [JsonDerivedType(typeof(SetWorksheetColumnWidth), "setWorksheetColumnWidth")]
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
@@ -240,37 +242,73 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
         ? ApplyTo(workbook) : throw new InvalidOperationException("当前文档不是工作簿。");
 
     internal WorkbookDocument ApplyTo(WorkbookDocument workbook, ICollection<WorksheetValidationIssue>? validationPreview = null)
+        => ApplyAll(workbook, [this], validationPreview);
+
+    internal static WorkbookDocument ApplyAll(WorkbookDocument workbook, ImmutableArray<SetCells> edits,
+        ICollection<WorksheetValidationIssue>? validationPreview = null)
     {
-        var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
-        var sheet = workbook.Sheets[index];
-        var cells = sheet.Cells.ToBuilder();
-        var changes = sheet.Protection is null ? null : ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
-        foreach (var (address, cell) in Values)
+        if (edits.IsDefault || edits.Length > workbook.Sheets.Length || edits.Any(edit => edit?.Values is null) ||
+            edits.Select(edit => edit.SheetId).Distinct().Count() != edits.Length)
+            throw new ArgumentException("每张工作表只能包含一组有效的单元格编辑。", nameof(edits));
+        var sheets = workbook.Sheets.ToBuilder();
+        var staged = new List<StagedCells>(edits.Length);
+        foreach (var edit in edits)
         {
-            DocumentValidation.Cell(address, cell);
-            var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, cell);
-            if (changes is not null) changes[address] = replacement;
-            if (replacement is null)
-                cells.Remove(address);
-            else
-                cells[address] = replacement;
+            int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == edit.SheetId);
+            var sheet = workbook.Sheets[index];
+            var cells = sheet.Cells.ToBuilder();
+            var changes = sheet.Protection is null ? null : ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+            foreach (var (address, cell) in edit.Values)
+            {
+                DocumentValidation.Cell(address, cell);
+                var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, cell);
+                if (changes is not null) changes[address] = replacement;
+                if (replacement is null) cells.Remove(address);
+                else cells[address] = replacement;
+            }
+            if (cells.Count > DocumentValidation.MaximumCells)
+                throw new InvalidDataException("工作表超出单元格预算。");
+            var effective = changes?.ToImmutable() ?? edit.Values;
+            WorkbookLegacyArrays.CheckEdits(sheet, effective);
+            WorkbookPivots.CheckEdits(sheet, effective);
+            WorkbookCalculation.CheckSpillEdits(workbook, edit.SheetId, effective);
+            var updated = cells.ToImmutable();
+            if (ReferenceEquals(updated, sheet.Cells)) continue;
+            WorksheetMerges.CheckEdits(sheet, effective);
+            sheets[index] = sheet with { Cells = updated };
+            staged.Add(new(index, effective));
         }
-        if (cells.Count > DocumentValidation.MaximumCells)
-            throw new InvalidDataException("工作表超出单元格预算。");
-        var effective = changes?.ToImmutable() ?? Values;
-        WorkbookLegacyArrays.CheckEdits(sheet, effective);
-        WorkbookPivots.CheckEdits(sheet, effective);
-        WorkbookCalculation.CheckSpillEdits(workbook, SheetId, effective);
-        var updated = cells.ToImmutable();
-        if (ReferenceEquals(updated, sheet.Cells)) return workbook;
-        var candidate = workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Cells = updated }) };
-        WorksheetMerges.CheckEdits(sheet, effective);
-        candidate = WorkbookTables.OnCellChanges(workbook, candidate, index, effective, out var generated);
-        WorksheetProtectionPolicy.CheckGeneratedChanges(sheet, candidate.Sheets[index], generated);
-        WorksheetValidationRules.CheckEdits(candidate, sheet, generated is null ? effective : effective.SetItems(generated), validationPreview);
-        if (generated is null) WorkbookCellEdits.Record(workbook, candidate, SheetId, effective);
+        if (staged.Count == 0) return workbook;
+
+        var candidate = workbook with { Sheets = sheets.MoveToImmutable() };
+        bool generatedChanges = false;
+        for (int index = 0; index < staged.Count; index++)
+        {
+            var stage = staged[index];
+            candidate = WorkbookTables.OnCellChanges(workbook, candidate, stage.Index, stage.Changes, out var generated);
+            WorksheetProtectionPolicy.CheckGeneratedChanges(workbook.Sheets[stage.Index], candidate.Sheets[stage.Index], generated);
+            if (generated is null) continue;
+            generatedChanges = true;
+            staged[index] = stage with { Changes = stage.Changes.SetItems(generated) };
+        }
+        // Each rule observes the completed edit, including values written on other sheets.
+        WorkbookCalculation? validation = null;
+        foreach (var stage in staged)
+            WorksheetValidationRules.CheckEdits(candidate, workbook.Sheets[stage.Index], stage.Changes, validationPreview, ref validation);
+        if (!generatedChanges && staged.Count == 1)
+            WorkbookCellEdits.Record(workbook, candidate, workbook.Sheets[staged[0].Index].Id, staged[0].Changes);
         return candidate;
     }
+
+    private readonly record struct StagedCells(int Index, ImmutableDictionary<CellAddress, Cell?> Changes);
+}
+
+/// <summary>Applies cell changes across sheets in one transaction before evaluating any validation rules.</summary>
+public sealed record SetWorkbookCells(ImmutableArray<SetCells> Sheets) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [.. Sheets.Select(sheet => sheet.SheetId)];
+    internal override OfficeDocument Apply(OfficeDocument document) => document is WorkbookDocument workbook
+        ? SetCells.ApplyAll(workbook, Sheets) : throw new InvalidOperationException("当前文档不是工作簿。");
 }
 
 public sealed record AddWorksheet(Worksheet Sheet) : DocumentEdit

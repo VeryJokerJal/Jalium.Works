@@ -19,6 +19,15 @@
   <SolidColorBrush x:Key="Works.OnAccent" Color="#FFFFFF" />
   <SolidColorBrush x:Key="Works.Focus" Color="#226349" />
   <SolidColorBrush x:Key="Works.FocusOnAccent" Color="#BBD2A8" />
+  <SolidColorBrush x:Key="Works.TabRail" Color="#F8F9FD" />
+  <SolidColorBrush x:Key="Works.TabSurface" Color="#FBFBFE" />
+  <SolidColorBrush x:Key="Works.TabInk" Color="#3C455B" />
+  <SolidColorBrush x:Key="Works.TabEdge" Color="#DCDFEA" />
+  <SolidColorBrush x:Key="Works.TabHover" Color="#F0EDFD" />
+  <SolidColorBrush x:Key="Works.TabActive" Color="#6C54E6" />
+  <SolidColorBrush x:Key="Works.TabActiveEdge" Color="#E8DEFF" />
+  <SolidColorBrush x:Key="Works.TabActiveInk" Color="#FFFFFF" />
+  <SolidColorBrush x:Key="Works.TabPending" Color="#7667AC" />
   <SolidColorBrush x:Key="Works.DarkInk" Color="#0E2822" />
   <SolidColorBrush x:Key="Works.DarkText" Color="#DBE9E0" />
   <SolidColorBrush x:Key="Works.Warn" Color="#8B5127" />

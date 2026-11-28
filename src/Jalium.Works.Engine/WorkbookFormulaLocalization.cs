@@ -73,6 +73,13 @@ public sealed partial class WorkbookCalculation
             TryTranslateGermanFormula(formula, toCanonical: true, workbook, sheetId, out canonical);
     }
 
+    internal static bool IsFormulaSyntaxValid(string formula)
+    {
+        if (formula is not { Length: > 1 } || formula[0] != '=') return false;
+        try { _ = new FormulaParser(formula[1..]).Parse(); return true; }
+        catch (FormulaSyntaxException) { return false; }
+    }
+
     private static void ValidateFormulaLocale(string formula, WorksheetFormulaLocale locale)
     {
         ArgumentNullException.ThrowIfNull(formula);

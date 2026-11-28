@@ -5,16 +5,113 @@
                     xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
                     xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
 
+  <Style x:Key="Works.DocumentTabButton" TargetType="{x:Type widgets:WorkButton}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type widgets:WorkButton}">
+        <Grid Background="Transparent">
+          <Path x:Name="TabPlate" Margin="1" Stretch="Fill" StrokeThickness="1.2" IsHitTestVisible="False"
+                Fill="{DynamicResource Works.TabSurface}" Stroke="{DynamicResource Works.TabEdge}"
+                Data="M 9,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 3,41 Q 0,41 1,35 L 6,6 Q 7,1 9,1 Z" />
+          <Path x:Name="OuterDash" Margin="3,2.5" Stretch="Fill" StrokeThickness="1.15" StrokeDashArray="4,2.5"
+                Stroke="{DynamicResource Works.TabPending}" Visibility="Collapsed" IsHitTestVisible="False"
+                Data="M 9,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 3,41 Q 0,41 1,35 L 6,6 Q 7,1 9,1 Z" />
+          <Path x:Name="InnerDash" Margin="6,5.5" Stretch="Fill" StrokeThickness="1.15" StrokeDashArray="4,2.5"
+                Stroke="{DynamicResource Works.TabPending}" Visibility="Collapsed" IsHitTestVisible="False"
+                Data="M 9,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 3,41 Q 0,41 1,35 L 6,6 Q 7,1 9,1 Z" />
+          <DockPanel Margin="21,0,61,0" LastChildFill="True" ClipToBounds="True" IsHitTestVisible="False">
+            <widgets:WorkGlyph x:Name="TabIcon" DockPanel.Dock="Left" FontSize="18" Margin="0,0,9,0"
+                               Text="{TemplateBinding Icon}" Foreground="{DynamicResource Works.TabInk}" />
+            <TextBlock x:Name="TabTitle" FontFamily="Segoe UI" FontSize="14" FontWeight="SemiBold" MaxWidth="202" Text="{TemplateBinding Content}"
+                       TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabInk}" />
+          </DockPanel>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <DataTrigger Binding="{Binding IsLeading}" Value="True">
+            <Setter TargetName="TabPlate" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
+            <Setter TargetName="OuterDash" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
+            <Setter TargetName="InnerDash" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
+          </DataTrigger>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabPlate" Property="Fill" Value="{DynamicResource Works.TabHover}" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="TabPlate" Property="Fill" Value="{DynamicResource Works.TabActive}" />
+            <Setter TargetName="TabPlate" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
+            <Setter TargetName="OuterDash" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
+            <Setter TargetName="InnerDash" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
+            <Setter TargetName="TabIcon" Property="Foreground" Value="{DynamicResource Works.TabActiveInk}" />
+            <Setter TargetName="TabTitle" Property="Foreground" Value="{DynamicResource Works.TabActiveInk}" />
+          </Trigger>
+          <DataTrigger Binding="{Binding HasPendingStorage}" Value="True">
+            <Setter TargetName="TabPlate" Property="Stroke" Value="Transparent" />
+            <Setter TargetName="OuterDash" Property="Visibility" Value="Visible" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding IsModifiedFile}" Value="True">
+            <Setter TargetName="InnerDash" Property="Visibility" Value="Visible" />
+          </DataTrigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="TabPlate" Property="StrokeThickness" Value="2" />
+            <Setter TargetName="OuterDash" Property="StrokeThickness" Value="2" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style x:Key="Works.DocumentTabClose" TargetType="{x:Type widgets:WorkButton}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type widgets:WorkButton}">
+        <Grid x:Name="CloseTarget" Background="Transparent">
+          <Ellipse x:Name="CloseHalo" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Fill="{DynamicResource Works.TabInk}" Opacity="0" IsHitTestVisible="False" />
+          <Ellipse x:Name="CloseFocus" Width="24" Height="24" HorizontalAlignment="Center" VerticalAlignment="Center"
+                   Stroke="{DynamicResource Works.TabPending}" StrokeThickness="1.2" Opacity="0" IsHitTestVisible="False" />
+          <Path x:Name="CloseIcon" Data="M 1,1 L 9,9 M 9,1 L 1,9" Width="11" Height="11" Stretch="Fill"
+                HorizontalAlignment="Center" VerticalAlignment="Center" Stroke="{DynamicResource Works.TabInk}"
+                StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                Opacity="0.75" IsHitTestVisible="False" />
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsCurrent" Value="True">
+            <Setter TargetName="CloseHalo" Property="Fill" Value="{DynamicResource Works.TabActiveInk}" />
+            <Setter TargetName="CloseFocus" Property="Stroke" Value="{DynamicResource Works.TabActiveInk}" />
+            <Setter TargetName="CloseIcon" Property="Stroke" Value="{DynamicResource Works.TabActiveInk}" />
+          </Trigger>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="CloseHalo" Property="Opacity" Value="0.14" />
+            <Setter TargetName="CloseIcon" Property="Opacity" Value="1" />
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="CloseHalo" Property="Opacity" Value="0.25" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="CloseFocus" Property="Opacity" Value="1" />
+            <Setter TargetName="CloseIcon" Property="Opacity" Value="1" />
+          </Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="CloseTarget" Property="Opacity" Value="0.4" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style x:Key="Works.TabAction" TargetType="{x:Type widgets:WorkButton}" BasedOn="{StaticResource Works.IconButton}">
+    <Setter Property="Height" Value="38" /><Setter Property="Width" Value="40" />
+    <Setter Property="Accent" Value="{DynamicResource Works.TabInk}" />
+  </Style>
+
   <DataTemplate x:Key="Works.EditorTab">
-    <Border Background="{DynamicResource Works.Surface}" CornerRadius="7,7,0,0" Margin="0,4,3,0" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,1,1,0">
-      <DockPanel LastChildFill="True" Height="33">
-        <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="30" Height="29"
-                          Accent="{DynamicResource Works.Muted}" Command="{Binding CloseCommand}" automation:AutomationProperties.Name="关闭标签" ToolTip="关闭标签" />
-        <widgets:WorkButton Style="{StaticResource Works.Nav}" Height="31" Margin="0" CornerRadius="6,6,0,0" IsCurrent="{Binding IsCurrent}"
-                          Icon="{Binding Icon}" Accent="{Binding Accent}" Content="{Binding Display}" AccessibleName="{Binding Display}"
-                          Command="{Binding SelectCommand}" MaxWidth="194" />
-      </DockPanel>
-    </Border>
+    <Grid Height="43" Margin="0,0,2,0">
+      <Grid.ColumnDefinitions>
+        <ColumnDefinition Width="*" />
+        <ColumnDefinition Width="30" />
+        <ColumnDefinition Width="23" />
+      </Grid.ColumnDefinitions>
+      <widgets:WorkButton Grid.ColumnSpan="3" Style="{StaticResource Works.DocumentTabButton}" Icon="{Binding Icon}" IsCurrent="{Binding IsCurrent}"
+                          Content="{Binding Title}" AccessibleName="{Binding TabName}" ToolTip="{Binding TabName}" Command="{Binding SelectCommand}" />
+      <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.DocumentTabClose}" Height="32"
+                          VerticalAlignment="Center" IsCurrent="{Binding IsCurrent}" Command="{Binding CloseCommand}"
+                          AccessibleName="{Binding CloseTabName}" ToolTip="{Binding CloseTabName}" />
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.OpenDocumentMenuRow">
+    <widgets:WorkButton Style="{StaticResource Works.Nav}" Command="{Binding SelectCommand}" Icon="{Binding Icon}"
+                        Accent="{Binding Accent}" IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding TabName}" ToolTip="{Binding TabName}">
+      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+    </widgets:WorkButton>
   </DataTemplate>
 
   <Style TargetType="{x:Type works:WorkspaceControl}">
@@ -71,13 +168,26 @@
             </Grid>
           </Border>
 
-          <Border Grid.Row="1" Background="{DynamicResource Works.Rail}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
-                  Padding="14,0,14,0" Visibility="{Binding TabVisibility}">
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-              <widgets:WorkItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}">
-                <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-              </widgets:WorkItemsControl>
-            </ScrollViewer>
+          <Border Grid.Row="1" Background="{DynamicResource Works.TabRail}" BorderBrush="{DynamicResource Works.TabEdge}" BorderThickness="1"
+                  CornerRadius="12" Margin="12,6" Padding="6,4" Visibility="{Binding TabVisibility}">
+            <DockPanel LastChildFill="True">
+              <widgets:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.TabAction}" Command="{Binding HomeCommand}"
+                                  Icon="&#xECA5;" AccessibleName="返回工作区" ToolTip="返回工作区" VerticalAlignment="Center" />
+              <Border DockPanel.Dock="Left" Width="1" Height="25" Margin="6,0,10,0" Background="{DynamicResource Works.TabEdge}" />
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <Border Width="1" Height="25" Margin="7,0,6,0" Background="{DynamicResource Works.TabEdge}" />
+                <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE710;" Command="{Binding TabMenuCommand}" CommandParameter="New"
+                                    IsCurrent="{Binding NewTabMenuOpen}" AccessibleName="新建文档" ToolTip="新建文档" />
+                <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE712;" Command="{Binding TabMenuCommand}" CommandParameter="More"
+                                    IsCurrent="{Binding MoreTabMenuOpen}" AccessibleName="更多文档操作" ToolTip="更多文档操作" />
+              </StackPanel>
+              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                <widgets:WorkItemsControl x:Name="PART_OpenTabs" ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}"
+                                          automation:AutomationProperties.Name="已打开文档">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                </widgets:WorkItemsControl>
+              </ScrollViewer>
+            </DockPanel>
           </Border>
 
           <DockPanel Grid.Row="2" LastChildFill="True">
@@ -173,6 +283,31 @@
               <TextBlock Text="{Binding Notification}" Foreground="White" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
             </DockPanel>
           </Border>
+          <Grid Grid.Row="2" Grid.RowSpan="2" Visibility="{Binding TabMenuVisibility}">
+            <widgets:WorkButton Focusable="False" IsTabStop="False" Command="{Binding DismissTabMenuCommand}">
+              <widgets:WorkButton.Template>
+                <ControlTemplate TargetType="{x:Type widgets:WorkButton}"><Border Background="Transparent" /></ControlTemplate>
+              </widgets:WorkButton.Template>
+            </widgets:WorkButton>
+            <Border MaxWidth="258" Width="258" Padding="8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.TabEdge}"
+                    BorderThickness="1" CornerRadius="11" Margin="0,0,13,0" HorizontalAlignment="Right" VerticalAlignment="Top">
+              <Grid>
+                <StackPanel Visibility="{Binding NewTabMenuVisibility}">
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A5;" Content="文字文档" Command="{Binding NewTextCommand}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE80A;" Content="电子表格" Command="{Binding NewSheetCommand}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE7F8;" Content="演示文稿" Command="{Binding NewDeckCommand}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A9;" Content="从模板新建" Command="{Binding TemplatesCommand}" />
+                </StackPanel>
+                <StackPanel Visibility="{Binding MoreTabMenuVisibility}">
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE838;" Content="打开文件" Command="{Binding OpenCommand}" />
+                  <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="4,5" />
+                  <ScrollViewer MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <widgets:WorkItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.OpenDocumentMenuRow}" />
+                  </ScrollViewer>
+                </StackPanel>
+              </Grid>
+            </Border>
+          </Grid>
           <mail:CalendarReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}"
                                        OpenCommand="{Binding OpenCalendarReminderCommand}" />
           <mail:TaskReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}" OpenTaskCommand="{Binding OpenTaskCommand}" />

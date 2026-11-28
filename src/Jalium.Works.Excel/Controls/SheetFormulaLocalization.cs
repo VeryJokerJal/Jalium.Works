@@ -23,6 +23,7 @@ public partial class ExcelEditor
             _tools.RefreshFormulaLocale();
             _tools.ArrayFormulas.RefreshFormulaLocale(previous);
             _tools.Names.RefreshFormulaLocale(previous);
+            _tools.Search.Invalidate();
             _grid?.RefreshFormulaPresentation();
             UpdateSelection();
         }

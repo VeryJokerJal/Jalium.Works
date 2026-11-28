@@ -115,7 +115,7 @@ public static class WorksheetProtectionPolicy
     {
         if (workbook.Protection is { LockStructure: true } && command is AddWorksheet or RenameWorksheet or DeleteWorksheet)
             throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
-        if (command is EditBatch or SetCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
+        if (command is EditBatch or SetCells or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
             SetFrozenPane or SetWorksheetPrintSettings or AddWorksheet or RenameWorksheet or DeleteWorksheet or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
 

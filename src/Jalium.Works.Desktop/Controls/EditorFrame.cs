@@ -19,6 +19,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
 {
     private readonly WorkspaceModel _workspace;
     private bool _current;
+    private bool _leading;
     private bool _busy;
     private string _title;
 
@@ -79,7 +80,12 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public DocumentPane Editor { get; }
     public EditorFrame Frame { get; }
     public string Title => _title;
-    public string Display => _title + (Session.IsDirty && !Session.IsReadOnly ? "  •" : "");
+    public bool IsLeading { get => _leading; internal set => Set(ref _leading, value); }
+    public bool IsUncreated => !Session.IsReadOnly && Session.Path is null;
+    public bool IsModifiedFile => !Session.IsReadOnly && Session.Path is not null && Session.IsDirty;
+    public bool HasPendingStorage => IsUncreated || IsModifiedFile;
+    public string TabName => $"{Title}，{(IsUncreated ? "首次保存前" : IsModifiedFile ? "有未保存的修改" : Session.IsReadOnly ? "只读" : "已保存")}";
+    public string CloseTabName => $"关闭 {Title}";
     public string KindLabel => FileAppearance.KindLabel(Kind);
     public string Icon => FileAppearance.Icon(Kind);
     public Jalium.UI.Media.Brush Accent => FileAppearance.Brush(Kind, false);
@@ -90,7 +96,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Notify(nameof(Tint));
     }
 
-    public string FileStatus => Busy ? "正在处理…" : Session.IsReadOnly ? "只读" :
+    public string FileStatus => Busy ? "正在处理…" : Session.IsReadOnly ? "只读" : IsUncreated ? "尚未首次保存" :
         Session.IsDirty ? "有未保存的修改" : "已保存到此设备";
     public string SaveLabel => Session.IsReadOnly ? "保存副本" : "保存";
     public string PageStatus => Editor.ViewStatus;
@@ -135,15 +141,20 @@ internal sealed class DocumentTab : Bindable, IDisposable
     {
         _title = title;
         Notify(nameof(Title));
-        Notify(nameof(Display));
-        Notify(nameof(FileStatus));
+        Notify(nameof(CloseTabName));
+        NotifyStorageState();
     }
 
     private void OnSessionChanged(object? sender, DocumentSnapshot eventArgs)
     {
-        Notify(nameof(Display));
-        Notify(nameof(FileStatus));
+        NotifyStorageState();
         Requery();
+    }
+
+    private void NotifyStorageState()
+    {
+        Notify(nameof(FileStatus)); Notify(nameof(TabName));
+        Notify(nameof(IsUncreated)); Notify(nameof(IsModifiedFile)); Notify(nameof(HasPendingStorage));
     }
 
     private void OnViewState(object? sender, EventArgs e) => Notify(nameof(PageStatus));

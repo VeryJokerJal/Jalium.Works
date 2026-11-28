@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
+using Jalium.Works.Excel;
 using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Desktop;
@@ -67,6 +68,7 @@ public partial class WorksWindow : Window
     }
 
     internal void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+    internal void RevealTab(DocumentTab tab) => Workspace?.RevealTab(tab);
 
     internal bool ApplyAppearance(WorksAppearanceMode mode, bool reduceMotion)
     {
@@ -84,11 +86,16 @@ public partial class WorksWindow : Window
     {
         if (e.Handled)
             return;
+        if (e.Key == Key.Escape && _model.DismissTabMenu())
+        {
+            e.Handled = true;
+            return;
+        }
         var modifiers = e.KeyboardModifiers;
         if ((modifiers & ModifierKeys.Control) == 0)
             return;
         bool shift = (modifiers & ModifierKeys.Shift) != 0;
-        if (_model.InProductWorkspace && e.Key is Key.S or Key.N or Key.F or Key.Z or Key.Y or Key.P or Key.W)
+        if (_model.InProductWorkspace && e.Key is Key.S or Key.N or Key.F or Key.H or Key.Z or Key.Y or Key.P or Key.W)
             return;
         switch (e.Key)
         {
@@ -98,6 +105,7 @@ public partial class WorksWindow : Window
             case Key.N: _model.NewTextCommand.Execute(null); break;
             case Key.OemComma: _model.ShowAppearanceSettings(); break;
             case Key.F when _model.ActiveTab is not null: _model.ActiveTab.Editor.Find(); break;
+            case Key.H when _model.ActiveTab?.Editor is ExcelEditor excel: excel.FindAndReplace(); break;
             case Key.F or Key.K:
                 _model.GoHome();
                 if (Workspace is { } workspace)

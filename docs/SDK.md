@@ -115,7 +115,7 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `WorkbookCalculation.WithDocument` 从已有计算创建新修订的计算，复用未受影响的公式结果。`DependencyStatistics` 提供求值、复用、失效和依赖计数。Excel 编辑器和 `WorksSession.CalculateAsync` 在修订之间复用这一计算图。整列及整行引用用范围记录，常用聚合按已填单元格计算。名称、表结构及筛选配置变化可触发重建，跨工作簿外链计算仍待实现。
 
-`ExcelSdk.FindNextAsync` 在指定修订的工作表中搜索，从指定单元格之后查找并在末尾回绕。结果含修订、地址和匹配数。可传入 `IProgress<WorksheetSearchProgress>` 接收按填充单元格计数的进度，并用 `CancellationToken` 取消。
+`ExcelSdk.FindNextAsync` 在指定修订的工作表中搜索，从指定单元格之后查找并在末尾回绕。结果含修订、地址和匹配数。可传入 `IProgress<WorksheetSearchProgress>` 接收按填充单元格计数的进度，并用 `CancellationToken` 取消。跨表查找和替换见 [Excel 查找与替换](#excel-查找与替换)。
 
 `SetWorksheetPrintSettings` 设置工作表的 `WorksheetPrintSettings`，可指定纸型、方向、边距、比例、适合页数、打印顺序、区域和重复标题。`PrintArea` 接收连续区域，`WorksheetPrintSpan` 的起点和终点从零开始且都包含在范围内。PDF、PNG 和桌面预览使用这些设置分页。
 
@@ -701,6 +701,22 @@ Windows 默认模板在同一组部件开启图片拖放。使用自定义模板
 `PowerPointSdk.GetRehearsal` 读取各页已有的排练记录，`SetRehearsal` 原子提交指定页的排练和动画点击时间。PPTX 原生推进时间供其他编辑器使用，Works 扩展保存动画提示以供本应用重播。放映中可在私有排练窗记录、暂停、重录及预览选中页。摄像、旁白和墨迹录制仍待实现。[排练示例](../samples/Jalium.Works.Sdk.Headless/SlideRehearsalExample.cs)
 
 `PowerPointSdk.SetReadingOrder` 接收每个对象恰好一次的标识列表，绘制顺序由原对象数组决定。`SetObjectAccessibility` 设置原生替代文字及装饰标记。`GetReadingOrder` 默认跳过装饰对象，编辑工具可包含它们。独立顺序保存在 JWORK 及 PPTX 的 Works 扩展内，供 Jalium 编辑器和 `WorksLayout.GetAccessibilityTree` 使用。桌面画布可用 Alt 加左右方向键按该顺序选择。[阅读顺序示例](../samples/Jalium.Works.Sdk.Headless/SlideAccessibilityExample.cs)
+
+## Excel 查找与替换
+
+`ExcelSdk.FindMatchesAsync` 按工作表和单元格顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式及传统备注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)
+
+`PreviewReplaceAsync` 返回匹配行、替换结果、跳过原因、`ChangeCount` 和受表结构影响的 `RelatedCellChanges`。提交前检查公式语法，并用整批修改后的候选工作簿执行数据验证。公式派生值、受保护的内容和非法公式会在预览中给出原因。用 `ApplyReplace` 提交同一预览时校验会话和修订，可传入稳定的 `idempotencyKey` 重试。同一批替换一次撤销。传统备注随 XLSX 和 JWORK 保存。
+
+```csharp
+var options = new ExcelSearchOptions("=B6*2", ExcelSearchTarget.Formulas, MatchWholeCell: true);
+var preview = await ExcelSdk.PreviewReplaceAsync(session, options, "=C6*2",
+    cancellationToken: cancellationToken);
+if (preview.ChangeCount > 0 && preview.BatchError is null)
+    ExcelSdk.ApplyReplace(session, preview);
+```
+
+桌面侧栏由 `ExcelEditor` 的 `PART_ExcelSearchPane` 和默认 JALXAML 模板提供。可定位跨表匹配，预览单项或整批替换，并从选区取样格式。
 
 ## Excel 数字格式
 

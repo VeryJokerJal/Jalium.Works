@@ -11,6 +11,9 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
+[TemplatePart(Name = "PART_ExcelSearchPane", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_SheetSearch", Type = typeof(TextBox))]
+[TemplatePart(Name = "PART_ExcelSearchResults", Type = typeof(ListBox))]
 public partial class ExcelEditor : DocumentPane
 {
     private readonly SheetTools _tools;
@@ -25,7 +28,6 @@ public partial class ExcelEditor : DocumentPane
     private Guid _selectedSheet;
     private bool _formulaDirty;
     private bool _reviewingClipboard;
-    private CancellationTokenSource? _searchCancellation;
 
     static ExcelEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(ExcelEditor), new FrameworkPropertyMetadata(typeof(ExcelEditor)));
 
@@ -75,6 +77,8 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PasteTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RangeFillTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NumberFormatTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     public ExcelEditor() : base(DocumentKind.Workbook)
     {
         _tools = new SheetTools(this);
@@ -120,7 +124,7 @@ public partial class ExcelEditor : DocumentPane
         if (_noteMarkers is not null) _noteMarkers.Grid = _grid;
         _formulaBox = GetTemplateChild("PART_Formula") as TextBox;
         _addressBox = GetTemplateChild("PART_Address") as TextBox;
-        _searchBox = GetTemplateChild("PART_SheetSearch") as TextBox;
+        BindSearch();
         _protectionPassword = GetTemplateChild("PART_ProtectionPassword") as PasswordBox;
         if (_grid is not null)
         {
@@ -161,7 +165,6 @@ public partial class ExcelEditor : DocumentPane
     {
         if (snapshot.Document is not WorkbookDocument book)
             return;
-        if (!ReferenceEquals(_workbook, book)) CancelSearch();
         _workbook = book;
         _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
         bool reset = !book.Sheets.Any(view => view.Id == _selectedSheet);
@@ -182,11 +185,12 @@ public partial class ExcelEditor : DocumentPane
         _tools.Drawings.Refresh();
         _tools.ExternalLinks.UpdateWorkbook();
         _tools.DataConnections.UpdateWorkbook(snapshot);
+        _tools.Search.OnRevision(snapshot.Revision);
     }
 
     protected override void SessionChanged()
     {
-        CancelSearch();
+        _tools.Search.Close(restoreFocus: false);
         CancelCut();
         _tools.RangeFill.Close();
         _tools.NumberFormats.Close();
@@ -215,13 +219,12 @@ public partial class ExcelEditor : DocumentPane
             _grid.Zoom = Zoom;
     }
 
-    public override void Activate() => _grid?.Focus();
-    public override void Find()
+    public override void Activate()
     {
-        _tools.SearchVisible = true;
-        _searchBox?.Focus();
-        _searchBox?.SelectAll();
+        if (_tools.Search.IsOpen) _searchBox?.Focus();
+        else _grid?.Focus();
     }
+    public override void Find() => OpenSearch(replace: false);
 
     public override void CommitPendingInput()
     {
@@ -251,14 +254,13 @@ public partial class ExcelEditor : DocumentPane
         UpdateSelection();
     }
 
-    private void SelectSheet(Guid sheet)
+    private void SelectSheet(Guid sheet, bool fromSearch = false)
     {
         if (sheet == _selectedSheet || _workbook?.Sheets.All(item => item.Id != sheet) != false)
             return;
         CommitPendingInput();
         if (_grid is not null)
             _views[_selectedSheet] = _grid.Capture();
-        CancelSearch();
         _tools.Protection.Close();
         _tools.Cleanup.Close();
         _tools.GoalSeek.Close();
@@ -274,7 +276,11 @@ public partial class ExcelEditor : DocumentPane
         _tools.Conditions.Refresh();
         _tools.Filters.Refresh();
         _tools.Print.Refresh();
-        Activate();
+        if (!fromSearch)
+        {
+            _tools.Search.OnSheetChange();
+            _grid?.Focus();
+        }
     }
 
     private void AddSheet()
@@ -730,61 +736,10 @@ public partial class ExcelEditor : DocumentPane
         catch (InvalidDataException error) { Report?.Invoke(error.Message); }
     }
 
-    private async Task SearchAsync()
-    {
-        if (_grid is not { } grid || ActiveSheet is not { } sheet || _tools.Query.Length == 0 || Session is not { } session)
-            return;
-        string query = _tools.Query;
-        var after = grid.Anchor;
-        var snapshot = session.Snapshot;
-        CancelSearch();
-        CancelCut();
-        _tools.RangeFill.Close();
-        using var cancellation = new CancellationTokenSource();
-        _searchCancellation = cancellation;
-        _tools.IsSearching = true;
-        _tools.SearchStatus = "正在准备查找…";
-        var progress = new Progress<WorksheetSearchProgress>(value =>
-        {
-            if (ReferenceEquals(_searchCancellation, cancellation) && value.ScannedCells is > 0 && value.ScannedCells < value.TotalCells)
-                _tools.SearchStatus = $"已查找 {value.ScannedCells:N0} / {value.TotalCells:N0}";
-        });
-        try
-        {
-            var match = await Task.Run(() => WorksheetSearch.FindNext(snapshot, sheet.Id, query, after, progress, cancellation.Token), cancellation.Token);
-            if (!ReferenceEquals(_searchCancellation, cancellation)) return;
-            if (match.Address is { } found) _grid?.Select(found, found, scroll: true);
-            _tools.SearchStatus = match.MatchCount == 0 ? "没有匹配项" : $"{match.MatchCount:N0} 个单元格";
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
-        catch (Exception error) when (error is not OutOfMemoryException)
-        {
-            if (!ReferenceEquals(_searchCancellation, cancellation)) return;
-            _tools.SearchStatus = "工作表查找失败";
-            Report?.Invoke(error.Message);
-        }
-        finally
-        {
-            if (ReferenceEquals(_searchCancellation, cancellation))
-            {
-                _searchCancellation = null;
-                _tools.IsSearching = false;
-            }
-        }
-    }
-
-    private void CancelSearch(string status = "")
-    {
-        var previous = _searchCancellation;
-        _searchCancellation = null;
-        previous?.Cancel();
-        _tools.IsSearching = false;
-        _tools.SearchStatus = status;
-    }
-
     public override void Dispose()
     {
-        CancelSearch();
+        if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
+        _tools.Search.Dispose();
         _tools.PasteSpecial.Close();
         _tools.Protection.Close();
         _tools.Audit.Dispose();
@@ -812,8 +767,7 @@ public partial class ExcelEditor : DocumentPane
     private sealed class SheetTools : Bindable
     {
         private readonly ExcelEditor _owner;
-        private string _address = "A1", _formula = "", _query = "", _status = "";
-        private bool _visible, _searching;
+        private string _address = "A1", _formula = "", _toolbar = "Home";
         private string _sheetName = "";
         private bool _managerOpen;
         private bool _freezeOpen, _structureOpen, _formatToolsOpen, _mergeToolsOpen;
@@ -825,6 +779,15 @@ public partial class ExcelEditor : DocumentPane
         internal SheetTools(ExcelEditor owner)
         {
             _owner = owner;
+            Search = new(owner);
+            FindCommand = new(owner.Find, () => owner.ActiveSheet is not null);
+            ToolbarCommand = new(value =>
+            {
+                if (value is not ("Home" or "Insert" or "Page" or "Data" or "Formula" or "Review") || !Set(ref _toolbar, (string)value)) return;
+                Notify(nameof(HomeCurrent)); Notify(nameof(HomeTools)); Notify(nameof(InsertCurrent)); Notify(nameof(InsertTools));
+                Notify(nameof(PageCurrent)); Notify(nameof(PageTools)); Notify(nameof(DataCurrent)); Notify(nameof(DataTools));
+                Notify(nameof(FormulaCurrent)); Notify(nameof(FormulaTools)); Notify(nameof(ReviewCurrent)); Notify(nameof(ReviewTools));
+            });
             PasteSpecial = new PasteTools(owner);
             RangeFill = new RangeFillTools(owner);
             Validation = new ValidationTools(owner);
@@ -862,9 +825,6 @@ public partial class ExcelEditor : DocumentPane
             SetCalendar = new(value => { if (value is string mode) owner.ChangeDateSystem(mode); }, _ => owner.CanEdit);
             ToggleMergeTools = new(() => MergeToolsOpen = !MergeToolsOpen, () => owner.CanEdit);
             EditMergeCommand = new(value => { if (value is string mode) owner.EditMerges(mode); }, _ => owner.CanEdit);
-            FindCommand = new(() => _ = owner.SearchAsync(), () => !_searching && _query.Length != 0);
-            StopSearchCommand = new(() => owner.CancelSearch("已停止查找"), () => _searching);
-            DismissCommand = new(() => { SearchVisible = false; owner.Activate(); });
             ToggleFreezeCommand = new(() => FreezeOpen = !FreezeOpen, () => owner.CanEdit);
             GoToAddressCommand = new(owner.GoToAddress);
             FreezeCommand = new(value => { if (value is string command) owner.FreezeSheet(command); }, _ => owner.CanEdit);
@@ -927,8 +887,20 @@ public partial class ExcelEditor : DocumentPane
         public WorksCommand ToggleMergeTools { get; }
         public WorksCommand EditMergeCommand { get; }
         public WorksCommand FindCommand { get; }
-        public WorksCommand StopSearchCommand { get; }
-        public WorksCommand DismissCommand { get; }
+        public SearchTools Search { get; }
+        public WorksCommand ToolbarCommand { get; }
+        public bool HomeCurrent => _toolbar == "Home";
+        public bool InsertCurrent => _toolbar == "Insert";
+        public bool PageCurrent => _toolbar == "Page";
+        public bool DataCurrent => _toolbar == "Data";
+        public bool FormulaCurrent => _toolbar == "Formula";
+        public bool ReviewCurrent => _toolbar == "Review";
+        public Visibility HomeTools => UiState.Visible(HomeCurrent);
+        public Visibility InsertTools => UiState.Visible(InsertCurrent);
+        public Visibility PageTools => UiState.Visible(PageCurrent);
+        public Visibility DataTools => UiState.Visible(DataCurrent);
+        public Visibility FormulaTools => UiState.Visible(FormulaCurrent);
+        public Visibility ReviewTools => UiState.Visible(ReviewCurrent);
         public WorksCommand ToggleFreezeCommand { get; }
         public WorksCommand FreezeCommand { get; }
         public WorksCommand ToggleStructureCommand { get; }
@@ -939,34 +911,6 @@ public partial class ExcelEditor : DocumentPane
         public string ColumnWidthText { get => _columnWidthText; set => Set(ref _columnWidthText, value); }
         public string Address { get => _address; set => Set(ref _address, value); }
         public string Formula { get => _formula; set => Set(ref _formula, value); }
-        public string Query
-        {
-            get => _query;
-            set { if (Set(ref _query, value)) { _owner.CancelSearch(); FindCommand.Requery(); } }
-        }
-        public string SearchStatus { get => _status; set => Set(ref _status, value); }
-        public bool SearchVisible
-        {
-            set
-            {
-                if (!Set(ref _visible, value)) return;
-                Notify(nameof(SearchVisibility));
-                if (!value) _owner.CancelSearch();
-            }
-        }
-        public bool IsSearching
-        {
-            get => _searching;
-            set
-            {
-                if (!Set(ref _searching, value)) return;
-                Notify(nameof(StopSearchVisibility));
-                FindCommand.Requery();
-                StopSearchCommand.Requery();
-            }
-        }
-        public Visibility StopSearchVisibility => UiState.Visible(_searching);
-        public Visibility SearchVisibility => UiState.Visible(_visible);
         public string SheetName { get => _sheetName; set => Set(ref _sheetName, value); }
         public bool ManagerOpen
         {
@@ -1018,6 +962,7 @@ public partial class ExcelEditor : DocumentPane
 
         internal void RefreshCommands()
         {
+            FindCommand.Requery(); Search.Refresh();
             AddSheetCommand.Requery(); EditCommand.Requery(); PasteCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
             CopyCommand.Requery(); CutCommand.Requery();
             PasteSpecial.Requery();

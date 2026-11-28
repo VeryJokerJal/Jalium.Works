@@ -25,6 +25,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     private readonly LibraryControl _library = new();
     private readonly TemplateGallery _templates = new();
     private readonly PreferencesControl _preferences = new();
+    private string? _tabMenu;
     private NotesWorkspace? _notes;
     private MailWorkspace? _mail;
     private CalendarWorkspace? _calendar;
@@ -62,6 +63,11 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         HomeCommand = new(GoHome);
         FilesCommand = new(() => Navigate(WorkspacePage.Files));
         TemplatesCommand = new(() => Navigate(WorkspacePage.Templates));
+        TabMenuCommand = new(value =>
+        {
+            if (value is string menu && menu is "New" or "More") SetTabMenu(_tabMenu == menu ? null : menu);
+        });
+        DismissTabMenuCommand = new(() => DismissTabMenu());
         SettingsCommand = new(() => Navigate(WorkspacePage.Settings));
         NotesCommand = new(() => Navigate(WorkspacePage.Notes));
         MailCommand = new(() => Navigate(WorkspacePage.Mail));
@@ -86,7 +92,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         FilterSheetCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Workbook));
         FilterDeckCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Presentation));
         FilterPdfCommand = new(() => Navigate(WorkspacePage.Files, DocumentKind.Pdf));
-        OpenCommand = new(() => _ = Run(() => PickOpenAsync(false)));
+        OpenCommand = new(() => { DismissTabMenu(); _ = Run(() => PickOpenAsync(false)); });
         OpenPdfCommand = new(() => _ = Run(() => PickOpenAsync(true)));
         NewTextCommand = new(() => NewDocument(DocumentKind.Text));
         NewSheetCommand = new(() => NewDocument(DocumentKind.Workbook));
@@ -117,6 +123,11 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
             new("品牌方案评审", "演示文稿 · 3 张幻灯片", DocumentKind.Presentation, () => ApplyTemplate("品牌方案评审", WorkspaceSamples.Proposal))
         ];
         _recoveryTimer.Tick += (_, _) => _ = Run(WriteRecoveryAsync);
+        Tabs.CollectionChanged += (_, _) =>
+        {
+            for (int index = 0; index < Tabs.Count; index++) Tabs[index].IsLeading = index == 0;
+            if (Tabs.Count == 0) DismissTabMenu();
+        };
     }
 
     public ImageSource? Folio { get; }
@@ -126,6 +137,8 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     public WorksCommand HomeCommand { get; }
     public WorksCommand FilesCommand { get; }
     public WorksCommand TemplatesCommand { get; }
+    public WorksCommand TabMenuCommand { get; }
+    public WorksCommand DismissTabMenuCommand { get; }
     public WorksCommand SettingsCommand { get; }
     public WorksCommand NotesCommand { get; }
     public WorksCommand MailCommand { get; }
@@ -207,6 +220,11 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     public Visibility ProductNavigationVisibility => Visible(InProductWorkspace);
     public Visibility TitleVisibility => Visible(_page == WorkspacePage.Editor || InProductWorkspace);
     public Visibility TabVisibility => Visible(Tabs.Count != 0);
+    public Visibility TabMenuVisibility => Visible(_tabMenu is not null);
+    public Visibility NewTabMenuVisibility => Visible(NewTabMenuOpen);
+    public Visibility MoreTabMenuVisibility => Visible(MoreTabMenuOpen);
+    public bool NewTabMenuOpen => _tabMenu == "New";
+    public bool MoreTabMenuOpen => _tabMenu == "More";
     public Visibility WelcomeVisibility => Visible(_page == WorkspacePage.Home && _search.Length == 0);
     public Visibility CreateVisibility => WelcomeVisibility;
     public bool HomeCurrent => _page == WorkspacePage.Home;
@@ -366,6 +384,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
 
     private void RefreshRoute()
     {
+        DismissTabMenu();
         foreach (var tab in Tabs) tab.IsCurrent = tab == ActiveTab;
         foreach (var name in new[]
         {
@@ -376,6 +395,20 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
             nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
         _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
+    }
+
+    internal bool DismissTabMenu()
+    {
+        if (_tabMenu is null) return false;
+        SetTabMenu(null);
+        return true;
+    }
+
+    private void SetTabMenu(string? menu)
+    {
+        if (!Set(ref _tabMenu, menu)) return;
+        Notify(nameof(TabMenuVisibility)); Notify(nameof(NewTabMenuVisibility)); Notify(nameof(MoreTabMenuVisibility));
+        Notify(nameof(NewTabMenuOpen)); Notify(nameof(MoreTabMenuOpen));
     }
 
     private void FilterPins(bool pinned)
@@ -499,6 +532,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         _page = WorkspacePage.Editor;
         RefreshRoute();
         tab.Editor.Activate();
+        _window.RevealTab(tab);
     }
 
     internal void SaveActive(bool asCopy)
@@ -752,6 +786,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
 
     internal async Task CloseTabAsync(DocumentTab tab)
     {
+        DismissTabMenu();
         if (_closing || tab.Busy || !await ConfirmClose(tab))
             return;
         int index = Tabs.IndexOf(tab);

@@ -166,9 +166,15 @@ internal static class WorksheetValidationRules
     internal static void CheckEdits(WorkbookDocument candidate, Worksheet prior, ImmutableDictionary<CellAddress, Cell?> changes,
         ICollection<WorksheetValidationIssue>? preview = null)
     {
+        WorkbookCalculation? calculation = null;
+        CheckEdits(candidate, prior, changes, preview, ref calculation);
+    }
+
+    internal static void CheckEdits(WorkbookDocument candidate, Worksheet prior, ImmutableDictionary<CellAddress, Cell?> changes,
+        ICollection<WorksheetValidationIssue>? preview, ref WorkbookCalculation? calculation)
+    {
         if (prior.Validations.IsEmpty || !prior.Validations.Any(rule => rule.ShowError &&
                 (rule.Alert == WorksheetValidationAlert.Stop || preview is not null))) return;
-        WorkbookCalculation? calculation = null;
         var target = candidate.Sheets.First(sheet => sheet.Id == prior.Id);
         foreach (var (address, rule) in MatchingRules(target.Validations, changes.Keys.Order()))
         {

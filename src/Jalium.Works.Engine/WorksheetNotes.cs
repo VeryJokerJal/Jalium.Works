@@ -10,27 +10,43 @@ public sealed record WorksheetNote(Guid Id, string Author, string Text, bool IsP
 public sealed record SetWorksheetNote(Guid SheetId, CellAddress Address, WorksheetNote? Note) : DocumentEdit
 {
     public override ImmutableArray<Guid> Targets => Note is null ? [SheetId] : [SheetId, Note.Id];
+    internal override OfficeDocument Apply(OfficeDocument document) => WorksheetNotes.ApplyChanges(document, SheetId,
+        [new KeyValuePair<CellAddress, WorksheetNote?>(Address, Note)]);
+}
 
-    internal override OfficeDocument Apply(OfficeDocument document)
-    {
-        if (document is not WorkbookDocument workbook)
-            throw new InvalidOperationException("当前文档不是工作簿。");
-        if (!Address.IsValid) throw new ArgumentOutOfRangeException(nameof(Address));
-        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
-        var sheet = workbook.Sheets[index];
-        var previous = sheet.Notes.GetValueOrDefault(Address);
-        if (previous == Note) return workbook;
-        if (Note is not null && (!WorksheetNotes.IsValid(Note) || previous is not null && previous.Id != Note.Id))
-            throw new InvalidDataException("备注的标识、作者或文字无效。修改备注时应保留原标识。");
-        var notes = Note is null ? sheet.Notes.Remove(Address) : sheet.Notes.SetItem(Address, Note);
-        var sheets = workbook.Sheets.SetItem(index, sheet with { Notes = notes });
-        WorksheetNotes.Validate(sheets);
-        return workbook with { Sheets = sheets };
-    }
+/// <summary>Updates the notes for multiple cells while preserving their existing identities.</summary>
+public sealed record SetWorksheetNotes(Guid SheetId, ImmutableDictionary<CellAddress, WorksheetNote?> Notes) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId, .. Notes.Values.OfType<WorksheetNote>().Select(note => note.Id)];
+    internal override OfficeDocument Apply(OfficeDocument document) => WorksheetNotes.ApplyChanges(document, SheetId, Notes);
 }
 
 internal static class WorksheetNotes
 {
+    internal static OfficeDocument ApplyChanges(OfficeDocument document, Guid sheetId,
+        IEnumerable<KeyValuePair<CellAddress, WorksheetNote?>> changes)
+    {
+        if (document is not WorkbookDocument workbook)
+            throw new InvalidOperationException("当前文档不是工作簿。");
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == sheetId);
+        var sheet = workbook.Sheets[index];
+        var notes = sheet.Notes.ToBuilder();
+        foreach (var (address, note) in changes)
+        {
+            if (!address.IsValid) throw new ArgumentOutOfRangeException(nameof(changes), "备注的单元格地址无效。");
+            var previous = notes.GetValueOrDefault(address);
+            if (previous == note) continue;
+            if (note is not null && (!IsValid(note) || previous is not null && previous.Id != note.Id))
+                throw new InvalidDataException("备注的标识、作者或文字无效。修改备注时应保留原标识。");
+            if (note is null) notes.Remove(address);
+            else notes[address] = note;
+        }
+        var updated = notes.ToImmutable();
+        if (ReferenceEquals(updated, sheet.Notes)) return workbook;
+        var sheets = workbook.Sheets.SetItem(index, sheet with { Notes = updated });
+        Validate(sheets);
+        return workbook with { Sheets = sheets };
+    }
     internal const int MaximumCount = 20_000;
     internal const int MaximumAuthorLength = 255;
     internal const int MaximumTextLength = 32_767;
