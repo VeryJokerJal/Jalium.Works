@@ -436,6 +436,24 @@ var visible = WordSdk.InspectTableCellBorders(word, tableId, new(0, 0));
 
 DOCX 和 JWORK 保存表格、行级例外、单元格及条件样式的边框。对于零格距表格，正文、固定版式和续页表头使用相同的共享边规则。主题色、非零格距和特殊的边框效果仍有兼容差异。 [Word 共享边规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7c791c5d-44c3-4fe8-abdd-8f136761bb93) · [边框回归用例](../tests/Jalium.Works.Tests/WordTableBorderTests.cs)
 
+### 表格排序
+
+`WordSdk.SortTable` 按 1 至 3 个条件排序，条件包括列、文本或数值或日期，以及升序或降序。列索引与 `FirstRow`、`LastRow` 从零开始，行范围包含两端。省略行范围时处理整表。省略 `HeaderRows` 时保留已有的重复表头，显式设置为 `0` 可将首行内容纳入排序。
+
+```csharp
+var sort = new WordTableSortOptions(
+[
+    new(1),
+    new(2, WordTableSortType.Number, SortDirection.Descending),
+    new(3, WordTableSortType.Date)
+], HeaderRows: 1, CultureName: "zh-CN");
+WordSdk.SortTable(word, tableId, sort);
+```
+
+相同排序值保持原有次序，每级条件的空白或无法解析的键留在末尾。语言参数控制文本比较和数值、日期解析，省略时使用当前区域设置。`MatchCase` 控制文本大小写。纵向合并相连的行以一组移动，并取组内第一行的排序键。选区边界需要包含完整的合并行。段落、书签、批注、表格边框以及嵌套表随其记录移动。
+
+桌面「排序」面板可选择整表或所选行、保留表头及排序语言。启用保留表头时，已有重复表头保持原位，普通表格保留第一行。排序是一次可撤销编辑，DOCX、JWORK 和导出共享排序后的行序。 [Microsoft Word 表格排序](https://support.microsoft.com/en-us/word/sort-the-contents-of-a-table) · [排序与往返回归用例](../tests/Jalium.Works.Tests/WordTableSortTests.cs)
+
 ## 跨应用粘贴
 
 `WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。矩形合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。

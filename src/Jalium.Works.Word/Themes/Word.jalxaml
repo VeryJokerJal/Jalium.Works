@@ -1940,6 +1940,22 @@
     <sdk:WorkButton Height="27" Margin="0,0,2,2" Padding="7,0" Content="{Binding Label}" AccessibleName="{Binding Label}"
                     Command="{Binding Command}" IsCurrent="{Binding IsCurrent}" />
   </DataTemplate>
+  <DataTemplate x:Key="Works.WordTableSortKey">
+    <Grid Margin="0,0,0,5">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="94" /><ColumnDefinition Width="94" /><ColumnDefinition Width="30" /></Grid.ColumnDefinitions>
+      <ComboBox Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,5,0"
+                ItemsSource="{Binding Columns}" SelectedIndex="{Binding Column, Mode=TwoWay}"
+                automation:AutomationProperties.Name="排序列" />
+      <ComboBox Grid.Column="1" Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,5,0"
+                ItemsSource="{Binding Types}" SelectedIndex="{Binding Type, Mode=TwoWay}"
+                automation:AutomationProperties.Name="排序数据类型" />
+      <ComboBox Grid.Column="2" Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,3,0"
+                ItemsSource="{Binding Directions}" SelectedIndex="{Binding Direction, Mode=TwoWay}"
+                automation:AutomationProperties.Name="排序方向" />
+      <sdk:WorkButton Grid.Column="3" Height="29" Width="29" Padding="0" Content="×"
+                      Command="{Binding RemoveCommand}" AccessibleName="移除此排序条件" />
+    </Grid>
+  </DataTemplate>
   <Style TargetType="{x:Type works:WordTables}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordTables}">
@@ -1952,8 +1968,12 @@
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="正文表格" FontSize="17" VerticalAlignment="Center" />
               </DockPanel>
               <DockPanel Margin="0,9,0,0">
-                <sdk:WorkButton DockPanel.Dock="Right" Height="27" Padding="8,0" Content="复制表格" Command="{Binding CopyCommand}"
-                                AccessibleName="复制正文表格" Visibility="{Binding GridVisibility}" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding GridVisibility}">
+                  <sdk:WorkButton Height="27" Padding="8,0" Content="排序" Command="{Binding Sorting.ToggleCommand}"
+                                  IsCurrent="{Binding Sorting.IsOpen}" AccessibleName="表格排序设置" />
+                  <sdk:WorkButton Height="27" Padding="8,0" Content="复制表格" Command="{Binding CopyCommand}"
+                                  AccessibleName="复制正文表格" />
+                </StackPanel>
                 <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                   <ItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.WordTableTab}">
                     <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -2126,6 +2146,34 @@
                         <sdk:WorkButton Height="27" Padding="7,0" Content="↙" Command="{Binding Borders.UpCommand}" AccessibleName="为选区应用左下对角线" ToolTip="左下对角线" />
                       </WrapPanel>
                     </Border>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="7" Padding="9" Margin="0,6,0,4" Visibility="{Binding Sorting.Visibility}">
+                  <StackPanel>
+                    <WrapPanel Margin="0,0,0,8">
+                      <ComboBox Style="{StaticResource Works.PictureSelect}" MinWidth="0" Width="114" Height="30" Margin="0,0,6,0"
+                                ItemsSource="{Binding Sorting.Scopes}" SelectedIndex="{Binding Sorting.Scope, Mode=TwoWay}"
+                                IsEnabled="{Binding Sorting.CanConfigure}" automation:AutomationProperties.Name="排序行范围" />
+                      <sdk:WorkButton Height="30" Padding="8,0" Content="保留表头" Command="{Binding Sorting.HeadersCommand}"
+                                      IsCurrent="{Binding Sorting.PreserveHeader}" AccessibleName="保留表头行的位置" />
+                      <sdk:WorkButton Height="30" Padding="8,0" Content="区分大小写" Command="{Binding Sorting.CaseCommand}"
+                                      IsCurrent="{Binding Sorting.MatchCase}" AccessibleName="排序时区分大小写" />
+                    </WrapPanel>
+                    <ItemsControl ItemsSource="{Binding Sorting.Keys}" ItemTemplate="{StaticResource Works.WordTableSortKey}"
+                                  IsEnabled="{Binding Sorting.CanConfigure}" />
+                    <DockPanel Margin="0,4,0,0">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="31" Padding="10,0" Content="应用排序" Style="{StaticResource Works.Primary}"
+                                      Command="{Binding Sorting.ApplyCommand}" AccessibleName="应用表格排序" />
+                      <WrapPanel>
+                        <sdk:WorkButton Height="31" Padding="7,0" Content="添加条件" Command="{Binding Sorting.AddKeyCommand}"
+                                        AccessibleName="添加下一级排序条件" />
+                        <TextBox Height="31" Width="99" Style="{StaticResource Works.Field}" Margin="3,0,0,0"
+                                 PlaceholderText="系统语言" MaxLength="40" ToolTip="输入语言标签，例如 zh-CN"
+                                 Text="{Binding Sorting.Locale, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsEnabled="{Binding Sorting.CanConfigure}" automation:AutomationProperties.Name="排序语言标签" />
+                      </WrapPanel>
+                    </DockPanel>
                   </StackPanel>
                 </Border>
                 <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="4,4,0,0">

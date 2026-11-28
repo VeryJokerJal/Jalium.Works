@@ -41,7 +41,7 @@ Windows 上，Word、Excel 和 PowerPoint 可从剪贴板或拖放读取 HTML �
 
 Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制代码，将 Word、Excel 和 PowerPoint 导出为可搜索 PDF 和分块 PNG。渲染器读取受支持的静态 TrueType 与 OpenType CFF 字体。Linux 可从系统字体目录匹配字体，包含适用于中日韩文字的 Noto CJK。导出报告记录实际字体、样式及文件指纹。 [SDK 固定版式输出](docs/SDK.md)
 
-Word 的列表、表格、脚注、公式、页面装饰及图片环绕使用同一套固定版式布局。Word 的表格窗格提供命名样式、首末行列、交替底纹、选区底纹和边框。边框可按外侧、内部、单侧及对角线应用。样式保存在 DOCX 或 JWORK 中，正文、打印预览及 PDF、PNG 使用相同的样式规则。 [Word 表格 SDK](docs/SDK.md#word-表格)
+Word 的列表、表格、脚注、公式、页面装饰及图片环绕使用同一套固定版式布局。表格窗格支持命名样式、首末行列、交替底纹和选区边框。表格可按文本、数值和日期进行多级排序，保留整行内容、子表和样式。DOCX 和 JWORK 保存排序结果及样式，正文、打印预览、PDF 和 PNG 使用相同的文档内容。 [Word 表格 SDK](docs/SDK.md#word-表格)
 
 工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。 [渲染与第三方依赖](docs/ThirdParty.md)
 
