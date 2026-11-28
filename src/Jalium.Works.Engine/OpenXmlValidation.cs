@@ -225,10 +225,17 @@ internal static partial class OpenXmlFormat
         int sheetIndex)
     {
         var extensions = WriteSparklines(package, sheet, sourceNames, sheetIndex);
-        if (WriteValidations(package, sheet.Validations, sheetIndex, extended: true) is not { } group) return extensions;
-        extensions ??= new XElement(S + "extLst");
-        extensions.Add(new XElement(S + "ext", new XAttribute("uri", ValidationExtensionUri),
-            new XAttribute(XNamespace.Xmlns + "x14", SparklineXml), group));
+        if (WriteValidations(package, sheet.Validations, sheetIndex, extended: true) is { } group)
+        {
+            extensions ??= new XElement(S + "extLst");
+            extensions.Add(new XElement(S + "ext", new XAttribute("uri", ValidationExtensionUri),
+                new XAttribute(XNamespace.Xmlns + "x14", SparklineXml), group));
+        }
+        if (WriteExtendedIconRules(sheet.ConditionalFormats) is { } icons)
+        {
+            extensions ??= new XElement(S + "extLst");
+            extensions.Add(icons);
+        }
         return extensions;
     }
 

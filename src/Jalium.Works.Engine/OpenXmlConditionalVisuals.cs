@@ -12,6 +12,7 @@ internal static partial class OpenXmlFormat
             payload.Name != rule.Name.Namespace + type ||
             !HasOnlyAttributes(rule, "type", "priority", "dxfId", "stopIfTrue"))
             return null;
+        if (type == "iconSet") return ReadIconSet(payload, extended: false);
         var parts = payload.Elements().ToArray();
         var thresholdElements = parts.TakeWhile(part => part.Name == rule.Name.Namespace + "cfvo").ToArray();
         var stops = ImmutableArray.CreateBuilder<WorksheetConditionalThreshold>(thresholdElements.Length);
@@ -39,33 +40,56 @@ internal static partial class OpenXmlFormat
             HasOnlyAttributes(payload, "minLength", "maxLength", "showValue") && palette.Resolve(colors[0]) is { } barColor)
             return new DataBarCondition(thresholds[0], thresholds[1], barColor,
                 ReadLength("minLength", 10), ReadLength("maxLength", 90), IsEnabled(payload, "showValue"));
-        if (type == "iconSet" && thresholds.Length == 3 && colors.Length == 0 &&
-            HasOnlyAttributes(payload, "iconSet", "reverse", "showValue"))
-        {
-            var icons = ReadWorksheetIconSet(Attr(payload, "iconSet") ?? "3TrafficLights1");
-            if (icons is { } set)
-                return new IconSetCondition(set, thresholds, Flag(payload, "reverse"), IsEnabled(payload, "showValue"));
-        }
         return null;
 
         int ReadLength(string attribute, int fallback) =>
             Attr(payload, attribute) is { } value ? Integer(value, -1) : fallback;
     }
 
-    private static WorksheetIconSet? ReadWorksheetIconSet(string? token) => token switch
+    private static IconSetCondition? ReadIconSet(XElement payload, bool extended)
     {
-        "3Arrows" => WorksheetIconSet.Arrows, "3TrafficLights1" => WorksheetIconSet.TrafficLights,
-        "3Symbols" => WorksheetIconSet.Symbols, _ => null
-    };
+        if (!HasOnlyAttributes(payload, "iconSet", "reverse", "showValue", "percent", "custom") ||
+            WorksheetIconSets.Read(Attr(payload, "iconSet") ?? "3TrafficLights1") is not { } set)
+            return null;
+        bool custom = Flag(payload, "custom");
+        if (!extended && (custom || WorksheetIconSets.IsExtended(set))) return null;
+        int count = WorksheetIconSets.LevelCount(set);
+        var parts = payload.Elements().Take(count * 2 + 1).ToArray();
+        if (parts.Length != (custom ? count * 2 : count)) return null;
+        var thresholds = ImmutableArray.CreateBuilder<WorksheetConditionalThreshold>(count);
+        var icons = ImmutableArray.CreateBuilder<WorksheetIconReference?>(custom ? count : 0);
+        for (int band = 0; band < count; band++)
+        {
+            var item = parts[band];
+            if (item.Name != payload.Name.Namespace + "cfvo" || ReadThreshold(item, extended) is not { } threshold) return null;
+            thresholds.Add(threshold);
+            if (!custom) continue;
+            var assignment = parts[count + band];
+            if (assignment.Name != payload.Name.Namespace + "cfIcon" || assignment.HasElements ||
+                !HasOnlyAttributes(assignment, "iconSet", "iconId") || Attr(assignment, "iconSet") is not { } token)
+                return null;
+            int index = Integer(Attr(assignment, "iconId"), -1);
+            if (token == "NoIcons" && index == 0) icons.Add(null);
+            else if (WorksheetIconSets.Read(token) is { } named && WorksheetIconSets.Contains(new(named, index))) icons.Add(new WorksheetIconReference(named, index));
+            else return null;
+        }
+        return new IconSetCondition(set, thresholds.MoveToImmutable(), Flag(payload, "reverse"), IsEnabled(payload, "showValue"))
+        {
+            CustomIcons = icons.MoveToImmutable()
+        };
+    }
 
-    private static string WorksheetIconSetToken(WorksheetIconSet set) => set switch
+    private static WorksheetConditionalThreshold? ReadThreshold(XElement element, bool extended = false)
     {
-        WorksheetIconSet.Arrows => "3Arrows", WorksheetIconSet.Symbols => "3Symbols", _ => "3TrafficLights1"
-    };
-
-    private static WorksheetConditionalThreshold? ReadThreshold(XElement element)
-    {
-        if (element.HasElements || !HasOnlyAttributes(element, "type", "val", "gte")) return null;
+        string? value = Attr(element, "val");
+        if (!HasOnlyAttributes(element, "type", "val", "gte")) return null;
+        if (extended)
+        {
+            var children = element.Elements().Take(2).ToArray();
+            if (children is [var formula] && formula.Name == SpreadsheetFormulaXml + "f" && !formula.HasElements) value = formula.Value;
+            else if (children.Length != 0) return null;
+        }
+        else if (element.HasElements) return null;
         WorksheetThresholdKind? kind = Attr(element, "type") switch
         {
             "min" => WorksheetThresholdKind.Minimum, "max" => WorksheetThresholdKind.Maximum,
@@ -75,7 +99,7 @@ internal static partial class OpenXmlFormat
         if (kind is WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum)
             return new(kind.Value, Inclusive: IsEnabled(element, "gte"));
         return kind is { } selected &&
-            double.TryParse(Attr(element, "val"), NumberStyles.Float, CultureInfo.InvariantCulture, out double limit)
+            double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double limit)
             ? new(selected, limit, IsEnabled(element, "gte")) : null;
     }
 
@@ -90,25 +114,43 @@ internal static partial class OpenXmlFormat
                 bar.MaximumLength == 90 ? null : new XAttribute("maxLength", bar.MaximumLength),
                 bar.ShowValue ? null : new XAttribute("showValue", 0),
                 WriteThreshold(bar.Minimum), WriteThreshold(bar.Maximum), WriteVisualColor(bar.Color)),
-            IconSetCondition icons => new(S + "iconSet",
-                new XAttribute("iconSet", WorksheetIconSetToken(icons.Set)),
-                icons.ShowValue ? null : new XAttribute("showValue", 0), icons.Reverse ? new XAttribute("reverse", 1) : null,
-                icons.Thresholds.Select(WriteThreshold)),
+            IconSetCondition icons => WriteIconSet(icons, extended: false),
             _ => throw new InvalidOperationException("未知条件图形。")
         };
         rule.SetAttributeValue("type", payload.Name.LocalName);
         rule.Add(payload);
     }
 
-    private static XElement WriteThreshold(WorksheetConditionalThreshold threshold) => new(S + "cfvo",
-        new XAttribute("type", threshold.Kind switch
+    private static XElement WriteIconSet(IconSetCondition icons, bool extended)
+    {
+        XNamespace ns = extended ? SparklineXml : S;
+        return new XElement(ns + "iconSet", new XAttribute("iconSet", WorksheetIconSets.Token(icons.Set)),
+            icons.ShowValue ? null : new XAttribute("showValue", 0), icons.Reverse ? new XAttribute("reverse", 1) : null,
+            icons.CustomIcons.IsEmpty ? null : new XAttribute("custom", 1),
+            icons.Thresholds.Select(threshold => WriteThreshold(threshold.Kind switch
+            {
+                WorksheetThresholdKind.Minimum => threshold with { Kind = WorksheetThresholdKind.Percent, Value = 0 },
+                WorksheetThresholdKind.Maximum => threshold with { Kind = WorksheetThresholdKind.Percent, Value = 100 },
+                _ => threshold
+            }, extended)),
+            icons.CustomIcons.Select(icon => new XElement(ns + "cfIcon",
+                new XAttribute("iconSet", icon is { } value ? WorksheetIconSets.Token(value.Set) : "NoIcons"),
+                new XAttribute("iconId", icon?.Index ?? 0))));
+    }
+
+    private static XElement WriteThreshold(WorksheetConditionalThreshold threshold, bool extended = false)
+    {
+        XNamespace ns = extended ? SparklineXml : S;
+        string? value = threshold.Kind is WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum
+            ? null : threshold.Value.ToString("R", CultureInfo.InvariantCulture);
+        return new XElement(ns + "cfvo", new XAttribute("type", threshold.Kind switch
         {
             WorksheetThresholdKind.Minimum => "min", WorksheetThresholdKind.Maximum => "max",
             WorksheetThresholdKind.Number => "num", WorksheetThresholdKind.Percent => "percent", _ => "percentile"
         }),
-        threshold.Kind is WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum ? null :
-            new XAttribute("val", threshold.Value.ToString("R", CultureInfo.InvariantCulture)),
-        threshold.Inclusive ? null : new XAttribute("gte", 0));
+        !extended && value is not null ? new XAttribute("val", value) : null, threshold.Inclusive ? null : new XAttribute("gte", 0),
+        extended && value is not null ? new XElement(SpreadsheetFormulaXml + "f", value) : null);
+    }
 
     private static bool IsEnabled(XElement element, string name) => Attr(element, name) is not ("0" or "false");
 

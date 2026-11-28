@@ -28,15 +28,23 @@ internal static partial class OpenXmlFormat
     private static bool? FontToggle(XElement? element) => element is null ? null : Attr(element, "val") is not ("0" or "false" or "off");
 
     private static ImmutableArray<WorksheetConditionalFormat> ReadConditionalFormats(PackageReader package, IEnumerable<XElement> blocks,
-        IReadOnlyList<ConditionalCellFormat?> differential, WorkbookColors palette, int sheet, string location,
+        XElement? extended, IReadOnlyList<ConditionalCellFormat?> differential, WorkbookColors palette, int sheet, string location,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var rules = new List<(int Priority, WorksheetConditionalFormat Rule)>();
         bool loss = false;
-        foreach (var block in blocks)
+        foreach (var (block, extension) in blocks.Select(block => (block, false)).Concat(
+                     (extended?.Elements() ?? []).Select(block => (block, true))))
         {
             package.CheckCancellation();
-            var addresses = (Attr(block, "sqref") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+            if (extension && (block.Name != SparklineXml + "conditionalFormatting" ||
+                block.Elements(SpreadsheetFormulaXml + "sqref").Take(2).Count() != 1))
+            {
+                loss = true;
+                continue;
+            }
+            string? reference = extension ? block.Element(SpreadsheetFormulaXml + "sqref")?.Value : Attr(block, "sqref");
+            var addresses = (reference ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
             if (addresses.Length is < 1 or > WorksheetConditionalFormats.MaximumAreas || Flag(block, "pivot"))
             {
                 loss = true;
@@ -53,6 +61,7 @@ internal static partial class OpenXmlFormat
             var ranges = areas.ToImmutable();
             foreach (var item in block.Elements())
             {
+                if (extension && item.Name == SpreadsheetFormulaXml + "sqref") continue;
                 package.CheckCancellation();
                 if (rules.Count >= WorksheetConditionalFormats.MaximumRules)
                 {
@@ -64,7 +73,7 @@ internal static partial class OpenXmlFormat
                 int index = Integer(styleId, -1);
                 var style = styleId is null ? new ConditionalCellFormat()
                     : index >= 0 && index < differential.Count ? differential[index] : null;
-                var condition = ReadSheetCondition(item, palette);
+                var condition = extension ? ReadExtendedIconRule(item) : ReadSheetCondition(item, palette);
                 if (item.Name != block.Name.Namespace + "cfRule" || priority < 1 || style is null || condition is null)
                 {
                     loss = true;
@@ -78,7 +87,8 @@ internal static partial class OpenXmlFormat
         }
         if (loss || rules.Select(item => item.Priority).Distinct().Count() != rules.Count)
             notices.Add(Loss("XLS-CONDITIONAL", location, "部分条件格式使用当前版本无法转换的样式、条件或范围。请保留原文件。"));
-        return rules.OrderBy(item => item.Priority).Select(item => item.Rule).ToImmutableArray();
+        return rules.OrderBy(item => item.Priority).Select((item, index) =>
+            item.Rule with { Id = package.Identity(ConditionalKey(sheet, index)) }).ToImmutableArray();
     }
 
     private static WorksheetCondition? ReadSheetCondition(XElement item, WorkbookColors palette)
@@ -132,6 +142,7 @@ internal static partial class OpenXmlFormat
         {
             var rule = rules[index];
             package.Identity(ConditionalKey(sheet, index), rule.Id);
+            if (IsExtendedIconRule(rule.Condition)) continue;
             var data = new XElement(S + "cfRule", NeedsDifferentialFormat(rule) ? new XAttribute("dxfId", differential[rule.Format]) : null,
                 new XAttribute("priority", index + 1),
                 rule.StopIfTrue ? new XAttribute("stopIfTrue", 1) : null);

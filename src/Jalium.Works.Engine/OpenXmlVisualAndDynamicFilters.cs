@@ -70,10 +70,24 @@ internal static partial class OpenXmlFormat
 
     private static WorksheetIconFilter? ReadIconFilter(XElement node)
     {
-        if (!HasOnlyAttributes(node, "iconSet", "iconId") || ReadWorksheetIconSet(Attr(node, "iconSet")) is not { } set)
+        if (!HasOnlyAttributes(node, "iconSet", "iconId") || Attr(node, "iconSet") is not { } token) return null;
+        string? index = Attr(node, "iconId");
+        if (token == "NoIcons" && index is null or "0") return new(WorksheetIconSet.Arrows, null);
+        if (WorksheetIconSets.Read(token) is not { } set || WorksheetIconSets.IsExtended(set) && node.Name.Namespace != SparklineXml)
             return null;
-        if (Attr(node, "iconId") is not { } index) return new(set, null);
-        return int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? new(set, id) : null;
+        return index is null ? new(set, null)
+            : int.TryParse(index, NumberStyles.None, CultureInfo.InvariantCulture, out int id) ? new(set, id) : null;
+    }
+
+    private static XElement WriteIconFilter(WorksheetIconFilter icon)
+    {
+        bool extended = WorksheetIconSets.IsExtended(icon.Set);
+        XNamespace ns = extended ? SparklineXml : S;
+        var format = new XElement(ns + "iconFilter", new XAttribute("iconSet", WorksheetIconSets.Token(icon.Set)),
+            icon.Index is { } id ? new XAttribute("iconId", id) : null);
+        return extended ? WriteX14Choice(format, new XElement(S + "customFilters",
+            new XElement(S + "customFilter", new XAttribute("val", "")),
+            new XElement(S + "customFilter", new XAttribute("operator", "notEqual"), new XAttribute("val", " ")))) : format;
     }
 
     private static XElement WriteColorFilterDifferential(WorksheetColorFilter filter)

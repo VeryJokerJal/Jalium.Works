@@ -229,7 +229,7 @@ internal static class WorksheetFilters
         WorksheetRankFilter rank => rank.Count >= 1 && rank.Count <= (rank.Percent ? 100 : 500),
         WorksheetColorFilter color => color.Target is WorksheetFilterVisualKind.FillColor or WorksheetFilterVisualKind.FontColor &&
             WorksheetConditionalFormats.IsColor(color.Color),
-        WorksheetIconFilter icon => Enum.IsDefined(icon.Set) && icon.Index is null or >= 0 and <= 2,
+        WorksheetIconFilter icon => Enum.IsDefined(icon.Set) && (icon.Index is null || WorksheetIconSets.Contains(new(icon.Set, icon.Index.Value))),
         WorksheetDynamicFilter dynamic => Enum.IsDefined(dynamic.Kind),
         _ => false
     };

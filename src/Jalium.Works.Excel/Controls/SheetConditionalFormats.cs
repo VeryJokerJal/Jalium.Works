@@ -26,7 +26,7 @@ public partial class ExcelEditor
             FormulaCondition formula => formula.Formula,
             ColorScaleCondition scale => $"{scale.Stops.Length} 色色阶",
             DataBarCondition => "数据条",
-            IconSetCondition => "图标集",
+            IconSetCondition icons => ConditionalIconSetChoice.Choices[(int)icons.Set].Label + (icons.CustomIcons.IsEmpty ? "" : " · 自定义"),
             _ => ""
         };
         public Brush? Swatch => (Rule.Condition switch
@@ -46,7 +46,7 @@ public partial class ExcelEditor
         };
     }
 
-    private sealed class ConditionalTools : Bindable
+    private sealed partial class ConditionalTools : Bindable
     {
         private readonly ExcelEditor _owner;
         private Guid _sheet;
@@ -60,12 +60,12 @@ public partial class ExcelEditor
         private string _first = "", _second = "", _text = "", _rank = "10", _status = "";
         private ConditionalCellFormat _format = Palette("Sage");
         private string _lowLimit = "", _highLimit = "", _barColor = "#529783";
-        private bool _showVisualValue = true, _reverseIcons;
-        private int _iconSet = 1;
+        private bool _showVisualValue = true;
 
         internal ConditionalTools(ExcelEditor owner)
         {
             _owner = owner;
+            InitializeIconTools();
             Toggle = new(() =>
             {
                 if (IsOpen) { Close(); owner.Activate(); return; }
@@ -141,12 +141,6 @@ public partial class ExcelEditor
         public string LowLimit { get => _lowLimit; set => Set(ref _lowLimit, value); }
         public string HighLimit { get => _highLimit; set => Set(ref _highLimit, value); }
         public bool ShowVisualValue { get => _showVisualValue; set => Set(ref _showVisualValue, value); }
-        public bool ReverseIcons { get => _reverseIcons; set => Set(ref _reverseIcons, value); }
-        public int IconSetIndex
-        {
-            get => _iconSet;
-            set { if (Enum.IsDefined((WorksheetIconSet)value)) Set(ref _iconSet, value); }
-        }
         public string Status { get => _status; private set => Set(ref _status, value); }
 
         public int KindIndex
@@ -155,6 +149,7 @@ public partial class ExcelEditor
             set
             {
                 if (!Enum.IsDefined((ConditionalKind)value) || !Set(ref _kind, (ConditionalKind)value)) return;
+                if (_kind != ConditionalKind.IconSet) CloseIconReplacement();
                 Notify(nameof(NumberVisibility)); Notify(nameof(TextVisibility)); Notify(nameof(TextModeVisibility));
                 Notify(nameof(RankVisibility)); Notify(nameof(AverageVisibility)); Notify(nameof(TextLabel)); Notify(nameof(TextHint));
                 Notify(nameof(BoundsVisibility)); Notify(nameof(IconsVisibility)); Notify(nameof(GraphicValueVisibility));
@@ -191,6 +186,7 @@ public partial class ExcelEditor
 
         internal void Close()
         {
+            CloseIconReplacement();
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
         }
 
@@ -258,8 +254,7 @@ public partial class ExcelEditor
             LowLimit = TextLimit(limits.Item1);
             HighLimit = TextLimit(limits.Item2);
             ShowVisualValue = condition switch { DataBarCondition bar => bar.ShowValue, IconSetCondition icons => icons.ShowValue, _ => true };
-            ReverseIcons = condition is IconSetCondition { Reverse: true };
-            IconSetIndex = (int)((condition as IconSetCondition)?.Set ?? WorksheetIconSet.TrafficLights);
+            LoadIconSettings(condition as IconSetCondition);
             _barColor = (condition as DataBarCondition)?.Color ?? "#529783";
             Status = "";
             Notify(nameof(PreviewFill)); Notify(nameof(PreviewInk));
@@ -271,6 +266,7 @@ public partial class ExcelEditor
             Notify(nameof(FormVisibility)); Notify(nameof(CanWrite)); Notify(nameof(Scope));
             Toggle.Requery(); New.Requery(); Save.Requery(); Delete.Requery();
             RaisePriority.Requery(); LowerPriority.Requery(); ChoosePalette.Requery();
+            RefreshIconPreviews();
         }
 
         private void Commit()
@@ -299,10 +295,7 @@ public partial class ExcelEditor
             if (_kind is ConditionalKind.ColorScale or ConditionalKind.DataBar)
                 return BuildColorRule();
             if (_kind == ConditionalKind.IconSet)
-                return new IconSetCondition((WorksheetIconSet)IconSetIndex,
-                    (_sourceVisual as IconSetCondition)?.Thresholds ??
-                    [new(WorksheetThresholdKind.Percent), new(WorksheetThresholdKind.Percent, 33), new(WorksheetThresholdKind.Percent, 67)],
-                    ReverseIcons, ShowVisualValue);
+                return BuildIcons();
             if (_kind == ConditionalKind.Number)
             {
                 if (!ParseNumber(First, out double first)) return null;

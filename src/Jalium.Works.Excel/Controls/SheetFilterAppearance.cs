@@ -135,12 +135,9 @@ public partial class ExcelEditor
                 Label = "无图标";
                 return;
             }
-            var appearance = new WorksheetCellIcon(icon.Set, index, ShowValue: true);
-            Glyph = appearance.Glyph;
-            GlyphBrush = UiState.Brush(appearance.Color);
-            var set = icon.Set switch { WorksheetIconSet.Arrows => "方向箭头", WorksheetIconSet.TrafficLights => "信号灯", _ => "状态符号" };
-            var level = index switch { 0 => "低", 1 => "中", _ => "高" };
-            Label = $"{set} · {level}";
+            var reference = new WorksheetIconReference(icon.Set, index);
+            Picture = WorksheetIconImages.Get(reference);
+            Label = ConditionalIconSetChoice.IconLabel(reference);
         }
 
         public WorksheetFilterCriteria Criterion { get; }
@@ -148,5 +145,6 @@ public partial class ExcelEditor
         public string Glyph { get; } = "";
         public Brush? Swatch { get; }
         public Brush? GlyphBrush { get; }
+        public ImageSource? Picture { get; }
     }
 }

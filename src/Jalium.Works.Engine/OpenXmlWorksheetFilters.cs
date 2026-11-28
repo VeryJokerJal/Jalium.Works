@@ -42,9 +42,11 @@ internal static partial class OpenXmlFormat
                 return false;
             var children = item.Elements().Take(2).ToArray();
             if (children.Length == 0) continue;
-            if (children.Length != 1 || children[0].Name.Namespace != parent.Name.Namespace)
+            if (children.Length != 1)
                 return false;
-            var condition = children[0];
+            var condition = children[0].Name.Namespace == parent.Name.Namespace
+                ? children[0] : ReadX14Choice(children[0], "iconFilter");
+            if (condition is null) return false;
             if (condition.Name.LocalName == "dynamicFilter" && !condition.HasElements &&
                 Attr(condition, "type") == "null" && HasOnlyAttributes(condition, "type")) continue;
             var criteria = ReadFilterCriteria(condition, context);
@@ -167,8 +169,7 @@ internal static partial class OpenXmlFormat
             bounds?.Maximum is { } maximum ? new XAttribute("maxVal", maximum) : null),
         WorksheetColorFilter color => new XElement(S + "colorFilter", new XAttribute("dxfId", differential[color]),
             color.Target == WorksheetFilterVisualKind.FontColor ? new XAttribute("cellColor", 0) : null),
-        WorksheetIconFilter icon => new XElement(S + "iconFilter", new XAttribute("iconSet", WorksheetIconSetToken(icon.Set)),
-            icon.Index is { } id ? new XAttribute("iconId", id) : null),
+        WorksheetIconFilter icon => WriteIconFilter(icon),
         WorksheetComparisonFilter comparisons => new XElement(S + "customFilters", comparisons.MatchAll ? new XAttribute("and", 1) : null,
             comparisons.Comparisons.Select(item => new XElement(S + "customFilter",
                 new XAttribute("operator", item.Operator switch

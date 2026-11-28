@@ -31,6 +31,7 @@ public sealed partial class WorkbookCalculation
         bool? bold = null, italic = null;
         WorksheetDataBar? bar = null;
         WorksheetCellIcon? icon = null;
+        bool iconAssigned = false, suppressIconValue = false;
         foreach (var rule in sheet.ConditionalFormats)
         {
             if (_ignoreFilters && --_remaining < 0) return default;
@@ -48,7 +49,12 @@ public sealed partial class WorkbookCalculation
                     break;
                 case IconSetCondition icons:
                     if (current.Kind != FormulaValueKind.Number || ConditionalIcon(sheet, rule, icons, current.Number) is not { } drawnIcon) continue;
-                    icon ??= drawnIcon;
+                    if (!iconAssigned)
+                    {
+                        iconAssigned = true;
+                        icon = drawnIcon.Icon;
+                        suppressIconValue = !drawnIcon.ShowValue;
+                    }
                     break;
                 default:
                     if (!ConditionMatches(sheet, address, current, rule)) continue;
@@ -69,7 +75,7 @@ public sealed partial class WorkbookCalculation
                 Bold = bold ?? original?.Bold ?? false, Italic = italic ?? original?.Italic ?? false
             };
         }
-        var appearance = new WorksheetCellAppearance(style, bar, icon);
+        var appearance = new WorksheetCellAppearance(style, bar, icon) { SuppressIconValue = suppressIconValue };
         if (_remaining >= 0 && _formatCache.Count < 100_000) _formatCache.Add(key, appearance);
         return appearance;
     }

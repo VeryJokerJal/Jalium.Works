@@ -151,11 +151,60 @@
     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
       <Border Width="24" Height="20" CornerRadius="4" Margin="0,0,8,0"
               BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{Binding Swatch}">
-        <TextBlock Text="{Binding Glyph}" Foreground="{Binding GlyphBrush}" FontWeight="SemiBold"
-                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+        <Grid>
+          <TextBlock Text="{Binding Glyph}" Foreground="{Binding GlyphBrush}" FontWeight="SemiBold"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" />
+          <Image Source="{Binding Picture}" Width="17" Height="17" />
+        </Grid>
       </Border>
       <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
     </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.ConditionalIconSet">
+    <DockPanel MinHeight="25" LastChildFill="True">
+      <ItemsControl DockPanel.Dock="Right" ItemsSource="{Binding Images}" Margin="8,0,1,0" VerticalAlignment="Center">
+        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+        <ItemsControl.ItemTemplate>
+          <DataTemplate><Image Source="{Binding}" Width="15" Height="15" Margin="2,0,0,0" /></DataTemplate>
+        </ItemsControl.ItemTemplate>
+      </ItemsControl>
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.ConditionalIconReplacement">
+    <StackPanel Orientation="Horizontal">
+      <Image Source="{Binding Picture}" Width="17" Height="17" Margin="0,0,8,0" />
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" VerticalAlignment="Center" />
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.ConditionalIconBand">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="0,4">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" Background="{DynamicResource Works.Paper}" CornerRadius="5" Width="32" Height="32"
+                Margin="0,0,6,0" ToolTip="{Binding IconLabel}" automation:AutomationProperties.Name="{Binding IconLabel}">
+          <Image Source="{Binding IconPicture}" Width="19" Height="19" />
+        </Border>
+        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="30" Height="32" Margin="4,0,0,0"
+                        Visibility="{Binding EditVisibility}" Icon="&#xE70F;" Command="{Binding Edit}"
+                        AccessibleName="{Binding EditLabel}" ToolTip="{Binding EditLabel}" />
+        <Grid>
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="低于下一档阈值" VerticalAlignment="Center"
+                     Visibility="{Binding DefaultVisibility}" />
+          <Grid Visibility="{Binding BoundaryVisibility}">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="50" /><ColumnDefinition Width="*" /><ColumnDefinition Width="112" /></Grid.ColumnDefinitions>
+            <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="4,0"
+                            Content="{Binding ComparisonLabel}" Command="{Binding ToggleComparison}"
+                            AccessibleName="切换阈值比较符" ToolTip="切换 ≥ 或 &gt;" />
+            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" Margin="5,0" MaxLength="32"
+                     Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="{Binding BoundaryName}" />
+            <ComboBox Grid.Column="2" Style="{StaticResource Works.ValidationSelect}" Height="32" MinWidth="0"
+                      SelectedIndex="{Binding KindIndex, Mode=TwoWay}" automation:AutomationProperties.Name="阈值类型">
+              <ComboBoxItem Content="数值" /><ComboBoxItem Content="百分比" /><ComboBoxItem Content="百分位" />
+            </ComboBox>
+          </Grid>
+        </Grid>
+      </DockPanel>
+    </Border>
   </DataTemplate>
   <DataTemplate x:Key="Works.SortKey">
     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
@@ -510,10 +559,10 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="331" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+            <Border DockPanel.Dock="Right" Width="368" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Conditions.Visibility}">
               <Grid Margin="14,13,14,13">
-                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                 <StackPanel Margin="0,0,0,7">
                   <DockPanel>
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
@@ -525,10 +574,11 @@
                                       Command="{Binding Conditions.LowerPriority}" AccessibleName="降低规则优先级" ToolTip="降低规则优先级" />
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE70E;"
                                       Command="{Binding Conditions.RaisePriority}" AccessibleName="提高规则优先级" ToolTip="提高规则优先级" />
-                    <sdk:WorkButton Content="从选区新建规则" Height="32" Padding="8,0" Icon="&#xE710;" Command="{Binding Conditions.New}" HorizontalAlignment="Left" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="从选区新建规则" Height="32" Padding="8,0"
+                                    Icon="&#xE710;" Command="{Binding Conditions.New}" HorizontalAlignment="Left" />
                   </DockPanel>
                 </StackPanel>
-                <Grid Grid.Row="1">
+                <Grid Grid.Row="1" MaxHeight="120" MinHeight="31">
                   <ListBox ItemsSource="{Binding Conditions.Rows}" SelectedItem="{Binding Conditions.Selected, Mode=TwoWay}"
                            ItemTemplate="{StaticResource Works.ConditionalRule}" ItemContainerStyle="{StaticResource Works.DefinedNameItem}"
                            BorderThickness="0" Background="Transparent" automation:AutomationProperties.Name="条件格式优先级列表">
@@ -555,7 +605,7 @@
                                           HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                       </DockPanel>
                     </StackPanel>
-                    <ScrollViewer MaxHeight="269" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                       <StackPanel IsEnabled="{Binding Conditions.CanWrite}">
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="条件" Margin="0,0,0,4" />
                         <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.KindIndex, Mode=TwoWay}" Height="36" Margin="0,0,0,7"
@@ -627,13 +677,43 @@
                                    automation:AutomationProperties.Name="条件图形固定上限" />
                         </Grid>
                         <StackPanel Visibility="{Binding Conditions.IconsVisibility}">
-                          <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.IconSetIndex, Mode=TwoWay}"
-                                    Height="36" Margin="0,0,0,6" automation:AutomationProperties.Name="条件格式图标样式">
-                            <ComboBoxItem Content="方向箭头" Style="{StaticResource Works.ValidationOption}" />
-                            <ComboBoxItem Content="信号灯" Style="{StaticResource Works.ValidationOption}" />
-                            <ComboBoxItem Content="状态标记" Style="{StaticResource Works.ValidationOption}" />
-                          </ComboBox>
-                          <CheckBox Content="反转图标顺序" IsChecked="{Binding Conditions.ReverseIcons, Mode=TwoWay}" Margin="0,0,0,6" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图标集" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    ItemsSource="{Binding Conditions.IconSets}" ItemTemplate="{StaticResource Works.ConditionalIconSet}"
+                                    SelectedIndex="{Binding Conditions.IconSetIndex, Mode=TwoWay}" Height="38" Margin="0,0,0,8"
+                                    automation:AutomationProperties.Name="条件格式图标样式" />
+                          <WrapPanel Margin="0,0,0,7">
+                            <CheckBox Content="反转图标顺序" IsEnabled="{Binding Conditions.CanReverseIcons}"
+                                      IsChecked="{Binding Conditions.ReverseIcons, Mode=TwoWay}" Margin="0,0,14,4" />
+                            <CheckBox Content="逐档自定义图标" IsChecked="{Binding Conditions.CustomIconMode, Mode=TwoWay}" Margin="0,0,0,4" />
+                          </WrapPanel>
+                          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                                  BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,8">
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="各档最低值" Margin="0,0,0,3" />
+                              <ItemsControl ItemsSource="{Binding Conditions.IconBands}" ItemTemplate="{StaticResource Works.ConditionalIconBand}" />
+                            </StackPanel>
+                          </Border>
+                          <Border Visibility="{Binding Conditions.ReplacementVisibility}" Background="{DynamicResource Works.Selection}"
+                                  BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,9">
+                            <StackPanel>
+                              <DockPanel Margin="0,0,0,5">
+                                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="28" Height="29"
+                                                Icon="&#xE711;" Command="{Binding Conditions.CloseReplacement}" AccessibleName="关闭图标替换" />
+                                <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Conditions.ReplacementTitle}" VerticalAlignment="Center" />
+                              </DockPanel>
+                              <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                        ItemsSource="{Binding Conditions.ReplacementSets}" ItemTemplate="{StaticResource Works.ConditionalIconSet}"
+                                        SelectedIndex="{Binding Conditions.ReplacementSetIndex, Mode=TwoWay}" Height="36" Margin="0,0,0,5"
+                                        automation:AutomationProperties.Name="替换图标来源" />
+                              <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                        ItemsSource="{Binding Conditions.ReplacementIcons}" ItemTemplate="{StaticResource Works.ConditionalIconReplacement}"
+                                        Visibility="{Binding Conditions.ReplacementIconsVisibility}" SelectedIndex="{Binding Conditions.ReplacementIndex, Mode=TwoWay}"
+                                        Height="34" Margin="0,0,0,6" automation:AutomationProperties.Name="替换图标档位" />
+                              <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" HorizontalAlignment="Right"
+                                              Content="选用图标" Command="{Binding Conditions.ReplaceIcon}" />
+                            </StackPanel>
+                          </Border>
                         </StackPanel>
                         <CheckBox Visibility="{Binding Conditions.GraphicValueVisibility}" Content="同时显示单元格值"
                                   IsChecked="{Binding Conditions.ShowVisualValue, Mode=TwoWay}" Margin="0,0,0,7" />

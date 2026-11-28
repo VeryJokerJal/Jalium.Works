@@ -550,8 +550,9 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "ROUND" or "MOD" or "POWER" when Arguments.Count == 2 => NumericPair(context),
                 "TRUE" when Arguments.Count == 0 => FormulaValue.Boolean(true),
                 "FALSE" when Arguments.Count == 0 => FormulaValue.Boolean(false),
+                "NA" when Arguments.Count == 0 => FormulaValue.Error("#N/A"),
                 "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE"
-                    or "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" => FormulaValue.Error("#VALUE!"),
+                    or "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" or "NA" => FormulaValue.Error("#VALUE!"),
                 _ => InvokeNamed(context).First
             };
         }

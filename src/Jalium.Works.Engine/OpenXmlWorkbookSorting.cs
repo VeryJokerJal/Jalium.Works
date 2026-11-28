@@ -45,18 +45,19 @@ internal static partial class OpenXmlFormat
         else if (extension is not null) return false;
 
         var keys = ImmutableArray.CreateBuilder<SheetSortKey>();
-        foreach (var condition in element.Elements())
+        foreach (var node in element.Elements())
         {
-            if (condition == extension) continue;
-            if (keys.Count >= SortRows.MaximumKeys || condition.Name != element.Name.Namespace + "sortCondition" || condition.HasElements ||
+            if (node == extension) continue;
+            var condition = node.Name == element.Name.Namespace + "sortCondition" ? node : ReadX14Choice(node, "sortCondition");
+            if (keys.Count >= SortRows.MaximumKeys || condition is null || condition.HasElements ||
                 !HasOnlyAttributes(condition, "ref", "sortBy", "descending", "customList", "dxfId", "iconSet", "iconId") ||
                 Attr(condition, "ref") is not { } fieldReference || !ParseCellRange(fieldReference, out var field))
                 return false;
 
-            // Excel may save a shortened lower edge when the last records were excluded by AutoFilter.
-            if (!columns && filterRange is { } filter && field.Top == data.Top && field.Bottom > data.Bottom &&
-                field.Bottom <= filter.Bottom && data.Top > filter.Top && data.Left == filter.Left && data.Right == filter.Right)
-                data = new(data.Start, new(field.Bottom, data.Right));
+            // Excel can record only the visible extent when the boundary records are filtered out.
+            if (!columns && filterRange is { } filter && data.Top > filter.Top && data.Bottom <= filter.Bottom &&
+                field.Top > filter.Top && field.Bottom <= filter.Bottom && data.Left == filter.Left && data.Right == filter.Right)
+                data = new(new(Math.Min(data.Top, field.Top), data.Left), new(Math.Max(data.Bottom, field.Bottom), data.Right));
             if (!data.Contains(field.Start) || !data.Contains(field.End) ||
                 (columns ? field.Top != field.Bottom : field.Left != field.Right)) return false;
             var key = new SheetSortKey(columns ? field.Top : field.Left, Flag(condition, "descending") ? SortDirection.Descending : SortDirection.Ascending);
@@ -74,9 +75,10 @@ internal static partial class OpenXmlFormat
                     break;
                 case "icon":
                     string? icon = Attr(condition, "iconSet");
-                    var set = icon is null or "NoIcons" ? WorksheetIconSet.Arrows : ReadWorksheetIconSet(icon);
+                    var set = icon is null or "NoIcons" ? WorksheetIconSet.Arrows : WorksheetIconSets.Read(icon);
                     int? id = Attr(condition, "iconId") is { } iconId ? Integer(iconId, -1) : null;
-                    if (set is null || (icon is null or "NoIcons") && id is not null) return false;
+                    if (set is null || (icon is null or "NoIcons") && id is not null ||
+                        WorksheetIconSets.IsExtended(set.Value) && condition.Name.Namespace != SparklineXml) return false;
                     key = key with { Appearance = new WorksheetIconFilter(set.Value, id) };
                     break;
                 default:
@@ -128,7 +130,8 @@ internal static partial class OpenXmlFormat
         {
             var field = columns ? new CellRange(new(key.Column, range.Left), new(key.Column, range.Right))
                 : new CellRange(new(range.Top, key.Column), new(range.Bottom, key.Column));
-            var condition = new XElement(S + "sortCondition", new XAttribute("ref", FilterRangeText(field)),
+            bool extended = key.Appearance is WorksheetIconFilter target && WorksheetIconSets.IsExtended(target.Set);
+            var condition = new XElement((extended ? SparklineXml : S) + "sortCondition", new XAttribute("ref", FilterRangeText(field)),
                 key.Direction == SortDirection.Descending ? new XAttribute("descending", 1) : null);
             switch (key.Appearance)
             {
@@ -137,14 +140,14 @@ internal static partial class OpenXmlFormat
                         new XAttribute("dxfId", colors[color]));
                     break;
                 case WorksheetIconFilter icon:
-                    condition.Add(new XAttribute("sortBy", "icon"), new XAttribute("iconSet", WorksheetIconSetToken(icon.Set)),
+                    condition.Add(new XAttribute("sortBy", "icon"), new XAttribute("iconSet", WorksheetIconSets.Token(icon.Set)),
                         icon.Index is { } index ? new XAttribute("iconId", index) : null);
                     break;
                 default:
                     if (!key.CustomList.IsEmpty) condition.Add(new XAttribute("customList", string.Join(',', key.CustomList)));
                     break;
             }
-            return condition;
+            return extended ? WriteX14Choice(condition) : condition;
         }
     }
 

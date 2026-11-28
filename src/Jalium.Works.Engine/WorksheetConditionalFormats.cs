@@ -86,7 +86,10 @@ internal static class WorksheetConditionalFormats
             DataBarCondition bar => ThresholdsValid([bar.Minimum, bar.Maximum]) && bar.Color is not null && IsColor(bar.Color) &&
                 bar.MinimumLength is >= 0 and <= 100 && bar.MaximumLength is >= 0 and <= 100 && bar.MinimumLength <= bar.MaximumLength,
             IconSetCondition icons => Enum.IsDefined(icons.Set) && !icons.Thresholds.IsDefault &&
-                icons.Thresholds.Length == 3 && ThresholdsValid(icons.Thresholds),
+                icons.Thresholds.Length == WorksheetIconSets.LevelCount(icons.Set) && ThresholdsValid(icons.Thresholds) &&
+                (!icons.NeedsExtendedXlsx || rule.Format == new ConditionalCellFormat()) &&
+                !icons.CustomIcons.IsDefault && (icons.CustomIcons.IsEmpty || icons.CustomIcons.Length == icons.Thresholds.Length &&
+                    icons.CustomIcons.All(icon => icon is null || WorksheetIconSets.Contains(icon.Value))),
             _ => false
         };
     }

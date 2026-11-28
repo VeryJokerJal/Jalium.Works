@@ -1,4 +1,3 @@
-using System.Numerics;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
@@ -23,9 +22,14 @@ public static partial class DocumentOutput
             }
             if (appearance.Icon is not { } icon) return 0;
             float iconWidth = Math.Min(bounds.Width, 16.5f);
-            float radius = Math.Min(4.25f, Math.Min(iconWidth, bounds.Height) / 2 - padding);
-            if (radius > 0)
-                DrawConditionalIcon(drawing, icon, bounds.Left + iconWidth / 2, bounds.Top + bounds.Height / 2, radius, PrintColor(icon.Color));
+            float size = Math.Min(9.75f, Math.Min(iconWidth, bounds.Height) - padding);
+            if (size > 0)
+            {
+                float x = bounds.Left + (iconWidth - size) / 2, y = bounds.Top + (bounds.Height - size) / 2;
+                foreach (var part in WorksheetIconArtwork.Draw(new(icon.Set, icon.Level)))
+                    drawing.Polygon(part.Points.Select(point => new ChartPoint(x + point.X * size, y + point.Y * size)).ToArray(),
+                        PrintColor(part.Color));
+            }
             return Math.Max(0, iconWidth - padding);
 
             uint PrintColor(string rgb)
@@ -35,52 +39,5 @@ public static partial class DocumentOutput
             }
         }
 
-        private static void DrawConditionalIcon(WorksheetPageDrawing drawing, WorksheetCellIcon icon,
-            float x, float y, float radius, uint color)
-        {
-            var center = new Vector2(x, y);
-            float thickness = radius * .30f;
-            switch (icon.Set)
-            {
-                case WorksheetIconSet.Arrows:
-                    float tail = radius * .28f;
-                    drawing.Save();
-                    drawing.Rotate(icon.Level switch { 0 => 90, 1 => 0, _ => -90 }, x, y);
-                    drawing.Polygon(
-                    [
-                        new(x - radius, y - tail), new(x, y - tail), new(x, y - radius),
-                        new(x + radius, y), new(x, y + radius), new(x, y + tail), new(x - radius, y + tail)
-                    ], color);
-                    drawing.Restore();
-                    break;
-                case WorksheetIconSet.Symbols:
-                    float inset = radius * .76f;
-                    if (icon.Level == 0)
-                    {
-                        drawing.Line(new(x - inset, y - inset), new(x + inset, y + inset), color, thickness);
-                        drawing.Line(new(x - inset, y + inset), new(x + inset, y - inset), color, thickness);
-                    }
-                    else if (icon.Level == 1)
-                    {
-                        drawing.Line(new(x, y - radius), new(x, y + radius * .28f), color, thickness);
-                        drawing.Ellipse(new(x, y + inset), thickness / 2, thickness / 2, color, null);
-                    }
-                    else
-                    {
-                        var knee = new Vector2(x - radius * .2f, y + inset);
-                        drawing.Line(new(x - radius, y), knee, color, thickness);
-                        drawing.Line(knee, new(x + radius, y - inset), color, thickness);
-                    }
-                    break;
-                default:
-                    drawing.Ellipse(center, radius, radius, color, icon.Level == 0 ? null : thickness);
-                    if (icon.Level != 1) break;
-                    drawing.Save();
-                    drawing.ClipRect(FixedPageRect.Create(x - radius, y - radius, radius, radius * 2));
-                    drawing.Ellipse(center, radius, radius, color, null);
-                    drawing.Restore();
-                    break;
-            }
-        }
     }
 }

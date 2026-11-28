@@ -107,6 +107,8 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `SetWorksheetConditionalFormats` 按从高到低的顺序原子更新工作表规则。`WorksheetConditionalFormat` 包含适用区域、类型化条件、覆盖样式和 `StopIfTrue`。计算结果的 `DisplayStyle` 提供实际显示样式，底层单元格样式和值保持独立。XLSX 和 JWORK 保留优先级、区域及规则标识。
 
+`WorksheetIconSets.All` 提供 20 组图标，`LevelCount` 与 `DefaultThresholds` 提供对应档数与百分比阈值。`IconSetCondition.CustomIcons` 从低到高指定每档的图标集与零基索引，`null` 隐藏该档图标。内置图标顺序可反转，自定义档位按指定顺序显示。可选择数值、百分比和百分位阈值，`Inclusive` 决定边界是否进入该档。`GetCellAppearance` 返回经过规则计算的实际图标及数值可见性。
+
 `SetWorkbookTable` 提交表名、标题、范围、计算列、总计和表样式。`ConvertWorkbookTableToRange` 移除表定义并保留单元格内容和受支持的样式。连续录入扩展表范围并生成新行的计算列。常用列引用、当前行和表区域选择器参与重算，表名或列名变更会改写受支持的引用。
 
 `ExcelSdk.ApplySort` 在指定修订上应用 `SortRows`，接受矩形区域、标题选项和最多 64 个按优先级排列的键。默认按行重排，使用 `WorksheetSortOrientation.Columns` 可重排普通区域中的列。键的坐标是绝对零基列号或行号。结构化表格按完整数据行排序，保留标题和汇总行。筛选、手工隐藏或大纲折叠造成的隐藏位置保持原位。值排序可按数值比较数字文本并保留单元格类型，空白保持在末尾，同键记录保持原顺序。
@@ -119,7 +121,7 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `WorksheetValueFilter` 可同时包含显式值、空白选项及 `DateGroups`。`ExcelSdk.GetFilterDatesAsync` 读取指定修订及绝对列号中采用日期格式的数据，按指定粒度返回分组。`WorksheetComparisonFilter` 可组合至多两项比较。`WorksheetRankFilter` 按该列数值确定前／后 N 项，也支持百分比。百分比计算的项数向下取整，列含有数值时至少选取一项，边界同值一并保留。
 
-`ExcelSdk.GetFilterVisualsAsync` 返回指定修订和绝对列号中出现的填充色、字体颜色或图标。颜色选择可包含单元格格式和条件格式，表格自动条纹不计入。使用 `WorksheetColorFilter` 的 `null` 颜色匹配无填充或自动字体颜色。`WorksheetIconFilter` 的 `Index` 从零起算，`null` 匹配无图标。当前支持方向箭头、信号灯和状态符号三组。
+`ExcelSdk.GetFilterVisualsAsync` 返回指定修订和绝对列号中出现的填充色、字体颜色或图标。颜色选择可包含单元格格式和条件格式，表格自动条纹不计入。使用 `WorksheetColorFilter` 的 `null` 颜色匹配无填充或自动字体颜色。`WorksheetIconFilter` 的 `Index` 从零起算，`null` 匹配无图标。筛选与排序的图标条件使用实际显示的图标组和档位，包括自定义替换。
 
 `WorksheetDynamicFilter` 可匹配过去、当前或下一日期期间，跨年份的月份或季度，以及高于或低于列平均值。日期条件使用计算实例的本地时点和工作簿日期系统，周日为一周的第一天。平均值使用筛选区域该列的全部数值。导入 XLSX 时，原生日期边界帮助识别历史筛选隐藏的行，后续计算按当前日期应用规则。
 

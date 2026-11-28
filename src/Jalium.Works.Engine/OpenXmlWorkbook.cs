@@ -64,8 +64,9 @@ internal static partial class OpenXmlFormat
             var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
             if (sheet.Elements().Any(el => el.Name.LocalName is not
                 ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
-                || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element)) ||
-                extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1
+                || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) && !IsConditionalFormatExtension(element)) ||
+                extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1 ||
+                extensions.Count(IsConditionalFormatExtension) > 1
                 || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr")) || !HasOnlyAttributes(properties, "filterMode"))
                 || Items(Child(sheet, "sheetData"), "row").Any(row => row.Attributes().Any(at => at.Name.LocalName is not ("r" or "spans" or "hidden" or "ht" or "customHeight" or "outlineLevel" or "collapsed")))
                 || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol")
@@ -171,7 +172,9 @@ internal static partial class OpenXmlFormat
                 DrawingPassthrough = worksheetDrawing.Passthrough,
                 Notes = ReadWorksheetNotes(package, sheet, sheetPart, sheets.Count, noteBudget, notices),
                 DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(),
-                ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"), differential, palette, sheets.Count, sheetPart, notices)
+                ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"),
+                    extensions.FirstOrDefault(IsConditionalFormatExtension)?.Elements().FirstOrDefault(),
+                    differential, palette, sheets.Count, sheetPart, notices)
             };
             if (!WorksheetFilters.FitsBudget(modeledSheet))
             {
@@ -379,7 +382,8 @@ internal static partial class OpenXmlFormat
         const string part = "xl/workbook.xml";
         var styles = new List<CellStyle> { new() };
         var indices = new Dictionary<CellStyle, int> { [styles[0]] = 0 };
-        var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats).Where(NeedsDifferentialFormat).Select(rule => rule.Format)
+        var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats)
+            .Where(rule => !IsExtendedIconRule(rule.Condition) && NeedsDifferentialFormat(rule)).Select(rule => rule.Format)
             .Distinct().Select((format, index) => (format, index)).ToDictionary(item => item.format, item => item.index);
         var filterDifferential = document.Sheets.SelectMany(WorksheetFilters.Active).SelectMany(filter => filter.Columns)
             .Select(column => column.Criteria).OfType<WorksheetColorFilter>().Distinct()

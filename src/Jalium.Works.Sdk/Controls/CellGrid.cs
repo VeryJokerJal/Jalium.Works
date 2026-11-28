@@ -1069,8 +1069,10 @@ public sealed class CellSurface : FrameworkElement
             }
             if (appearance.Icon is not { } icon) return 0;
             double width = Math.Min(bounds.Width, 22 * zoom);
-            DrawText(context, icon.Glyph, new Rect(bounds.Left, bounds.Top, width, bounds.Height),
-                12 * zoom, ColorBrush(icon.Color), TextAlignment.Center, bold: true);
+            double size = Math.Min(13 * zoom, Math.Min(width, bounds.Height) - padding);
+            if (size > 0)
+                context.DrawImage(WorksheetIconImages.Get(new(icon.Set, icon.Level)), new Rect(
+                    bounds.Left + (width - size) / 2, bounds.Top + (bounds.Height - size) / 2, size, size));
             return width - padding;
         }
 

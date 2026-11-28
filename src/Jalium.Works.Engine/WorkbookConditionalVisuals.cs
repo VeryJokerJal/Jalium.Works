@@ -35,7 +35,7 @@ public sealed partial class WorkbookCalculation
             : new(baseline, baseline + (1 - baseline) * width, axis, bars.Color, bars.ShowValue);
     }
 
-    private WorksheetCellIcon? ConditionalIcon(Worksheet sheet, WorksheetConditionalFormat rule, IconSetCondition icons, double value)
+    private (WorksheetCellIcon? Icon, bool ShowValue)? ConditionalIcon(Worksheet sheet, WorksheetConditionalFormat rule, IconSetCondition icons, double value)
     {
         var limits = ResolveThresholds(sheet, rule);
         if (limits is null) return null;
@@ -43,7 +43,8 @@ public sealed partial class WorkbookCalculation
         for (int index = 1; index < limits.Length; index++)
             if (value > limits[index] || (icons.Thresholds[index].Inclusive && value == limits[index]))
                 level = index;
-        return new(icons.Set, icons.Reverse ? 2 - level : level, icons.ShowValue);
+        var icon = icons.IconForBand(level);
+        return (icon is { } drawn ? new(drawn.Set, drawn.Index, icons.ShowValue) : null, icons.ShowValue);
     }
 
     private double[]? ResolveThresholds(Worksheet sheet, WorksheetConditionalFormat rule)

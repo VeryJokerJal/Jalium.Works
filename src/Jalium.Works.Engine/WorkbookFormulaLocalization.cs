@@ -22,7 +22,7 @@ public sealed partial class WorkbookCalculation
         ["ISNA"] = "ISTNV", ["ISNONTEXT"] = "ISTKTEXT", ["ISNUMBER"] = "ISTZAHL", ["ISOMITTED"] = "ISTAUSGELASSEN",
         ["ISTEXT"] = "ISTTEXT", ["LEN"] = "LÄNGE", ["LOOKUP"] = "VERWEIS", ["LOWER"] = "KLEIN",
         ["MAP"] = "KARTE", ["MATCH"] = "VERGLEICH", ["MIRR"] = "QIKV", ["MOD"] = "REST",
-        ["MONTH"] = "MONAT", ["NORM.DIST"] = "NORM.VERT", ["NORM.S.DIST"] = "NORM.S.VERT",
+        ["MONTH"] = "MONAT", ["NA"] = "NV", ["NORM.DIST"] = "NORM.VERT", ["NORM.S.DIST"] = "NORM.S.VERT",
         ["NORMDIST"] = "NORMVERT", ["NORMINV"] = "NORMINV", ["NORMSDIST"] = "STANDNORMVERT",
         ["NORMSINV"] = "STANDNORMINV", ["NOT"] = "NICHT", ["NOW"] = "JETZT", ["NPER"] = "ZZR",
         ["NPV"] = "NBW", ["OFFSET"] = "BEREICH.VERSCHIEBEN", ["OR"] = "ODER", ["PMT"] = "RMZ",
