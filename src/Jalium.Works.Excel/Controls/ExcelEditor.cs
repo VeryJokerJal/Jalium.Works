@@ -30,7 +30,9 @@ public partial class ExcelEditor : DocumentPane
     static ExcelEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(ExcelEditor), new FrameworkPropertyMetadata(typeof(ExcelEditor)));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetTools))]
-    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortKeyRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortKeyRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortFieldChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetTab))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DefinedNameTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DefinedNameRow))]
@@ -170,6 +172,7 @@ public partial class ExcelEditor : DocumentPane
     protected override void SessionChanged()
     {
         CancelSearch();
+        _tools.SortOpen = false;
         _tools.Protection.Close();
         _tools.Cleanup.Close();
         _tools.GoalSeek.Close();
@@ -291,43 +294,6 @@ public partial class ExcelEditor : DocumentPane
         }
     }
 
-    private void SortSelection()
-    {
-        CommitPendingInput();
-        if (!CanEdit || _grid is not { } grid || ActiveSheet is not { } sheet)
-            return;
-        var range = grid.Selection;
-        int rows = range.Bottom - range.Top + 1 - (_tools.FirstRowIsHeader ? 1 : 0);
-        if (rows < 2)
-        {
-            _tools.SortStatus = "请选择至少两行数据。标题行会留在原位。";
-            return;
-        }
-        if (range.Count > 20_000)
-        {
-            _tools.SortStatus = "一次可排序的选区最多包含 20,000 个单元格。";
-            return;
-        }
-        var columns = new HashSet<int>();
-        var keys = ImmutableArray.CreateBuilder<SheetSortKey>();
-        foreach (var key in _tools.SortKeys)
-        {
-            string label = key.Column.Trim();
-            if (label.Length is < 1 or > 3 || !label.All(char.IsAsciiLetter) || !CellAddress.TryParse(label + "1", out var address) ||
-                address.Column < range.Left || address.Column > range.Right || !columns.Add(address.Column))
-            {
-                _tools.SortStatus = "每个排序键都需要一个不同的选区内列字母。";
-                return;
-            }
-            keys.Add(new(address.Column, key.Descending ? SortDirection.Descending : SortDirection.Ascending));
-        }
-        _tools.SortStatus = "";
-        if (Execute(new SortRows(sheet.Id, range, keys.ToImmutable(), _tools.FirstRowIsHeader)))
-            _tools.SortStatus = $"已重新排列 {rows:N0} 行。";
-        else
-            _tools.SortStatus = "选区顺序保持不变。";
-    }
-
     private void FreezeSheet(string command)
     {
         CommitPendingInput();
@@ -426,7 +392,6 @@ public partial class ExcelEditor : DocumentPane
             ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
         _formulaDirty = false;
         var selected = grid.Selection;
-        _tools.SelectionRange = selected.ToString();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
@@ -833,8 +798,6 @@ public partial class ExcelEditor : DocumentPane
         private bool _visible, _searching;
         private string _sheetName = "";
         private bool _managerOpen;
-        private bool _sortOpen, _firstRowIsHeader;
-        private string _selectionRange = "A1", _sortStatus = "";
         private bool _freezeOpen, _structureOpen, _formatToolsOpen, _mergeToolsOpen;
         private string _freezeStatus = "未冻结";
         private string _rowHeightText = "";
@@ -844,6 +807,7 @@ public partial class ExcelEditor : DocumentPane
         {
             _owner = owner;
             Validation = new ValidationTools(owner);
+            Sort = new SortTools(owner);
             Filters = new FilterTools(owner);
             Conditions = new ConditionalTools(owner);
             Tables = new TableTools(owner);
@@ -877,9 +841,6 @@ public partial class ExcelEditor : DocumentPane
             FindCommand = new(() => _ = owner.SearchAsync(), () => !_searching && _query.Length != 0);
             StopSearchCommand = new(() => owner.CancelSearch("已停止查找"), () => _searching);
             DismissCommand = new(() => { SearchVisible = false; owner.Activate(); });
-            ToggleSortCommand = new(() => SortOpen = !SortOpen, () => owner.CanEdit);
-            AddSortKeyCommand = new(AddSortKey, () => SortKeys.Count < 8);
-            ApplySortCommand = new(owner.SortSelection, () => owner.CanEdit && SortKeys.Count > 0);
             ToggleFreezeCommand = new(() => FreezeOpen = !FreezeOpen, () => owner.CanEdit);
             GoToAddressCommand = new(owner.GoToAddress);
             FreezeCommand = new(value => { if (value is string command) owner.FreezeSheet(command); }, _ => owner.CanEdit);
@@ -920,7 +881,7 @@ public partial class ExcelEditor : DocumentPane
         public ArrayFormulaTools ArrayFormulas { get; }
         public SparklineTools Sparklines { get; }
         public DrawingTools Drawings { get; }
-        public ObservableCollection<SortKeyRow> SortKeys { get; } = [];
+        public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public WorksCommand RenameSheetCommand { get; }
         public WorksCommand RemoveSheetCommand { get; }
@@ -937,9 +898,6 @@ public partial class ExcelEditor : DocumentPane
         public WorksCommand FindCommand { get; }
         public WorksCommand StopSearchCommand { get; }
         public WorksCommand DismissCommand { get; }
-        public WorksCommand ToggleSortCommand { get; }
-        public WorksCommand AddSortKeyCommand { get; }
-        public WorksCommand ApplySortCommand { get; }
         public WorksCommand ToggleFreezeCommand { get; }
         public WorksCommand FreezeCommand { get; }
         public WorksCommand ToggleStructureCommand { get; }
@@ -990,40 +948,8 @@ public partial class ExcelEditor : DocumentPane
             }
         }
         public Visibility ManagerVisibility => UiState.Visible(_managerOpen);
-        public bool SortOpen
-        {
-            get => _sortOpen;
-            set
-            {
-                if (!Set(ref _sortOpen, value)) return;
-                Notify(nameof(SortVisibility));
-                if (!value) return;
-                Names.Close();
-                Validation.Close();
-                Conditions.Close();
-                Filters.Close();
-                Tables.Close();
-                Print.Close();
-                Cleanup.Close();
-                Charts.Close();
-                Sparklines.Close();
-                Notes.Close();
-                Audit.Close();
-                Outline.Close();
-                SortKeys.Clear();
-                FirstRowIsHeader = false;
-                SortStatus = "";
-                AddSortKey();
-            }
-        }
-        public Visibility SortVisibility => UiState.Visible(SortOpen);
-        public string SelectionRange
-        {
-            get => _selectionRange;
-            set { if (Set(ref _selectionRange, value)) SortStatus = ""; }
-        }
-        public bool FirstRowIsHeader { get => _firstRowIsHeader; set => Set(ref _firstRowIsHeader, value); }
-        public string SortStatus { get => _sortStatus; set => Set(ref _sortStatus, value); }
+        internal bool SortOpen { get => Sort.IsOpen; set => Sort.IsOpen = value; }
+
         public bool FreezeOpen
         {
             get => _freezeOpen;
@@ -1052,44 +978,12 @@ public partial class ExcelEditor : DocumentPane
         public bool Calendar1904 => _owner._workbook?.DateSystem == WorkbookDateSystem.Excel1904;
         public bool Calendar1900 => !Calendar1904;
 
-        private void AddSortKey()
-        {
-            var row = new SortKeyRow(this);
-            if (_owner._grid is { } grid)
-            {
-                var selected = grid.Selection;
-                row.Column = Enumerable.Range(selected.Left, selected.Right - selected.Left + 1)
-                    .Select(CellAddress.ColumnLabel)
-                    .FirstOrDefault(label => SortKeys.All(key => !key.Column.Equals(label, StringComparison.OrdinalIgnoreCase))) ?? "";
-            }
-            SortKeys.Add(row);
-            RefreshSortKeys();
-        }
-
-        internal void RemoveSortKey(SortKeyRow row)
-        {
-            if (SortKeys.Count <= 1) return;
-            SortKeys.Remove(row);
-            RefreshSortKeys();
-        }
-
-        private void RefreshSortKeys()
-        {
-            for (int index = 0; index < SortKeys.Count; index++)
-            {
-                SortKeys[index].Label = index == 0 ? "首要列" : $"第 {index + 1} 键";
-                SortKeys[index].RemoveCommand.Requery();
-            }
-            AddSortKeyCommand.Requery();
-            ApplySortCommand.Requery();
-        }
-
         internal void RefreshCommands()
         {
             AddSheetCommand.Requery(); EditCommand.Requery(); PasteCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
             ToggleMergeTools.Requery(); EditMergeCommand.Requery();
             RenameSheetCommand.Requery(); RemoveSheetCommand.Requery(); FillCommand.Requery();
-            ToggleSortCommand.Requery(); ApplySortCommand.Requery();
+            Sort.RefreshSnapshot();
             ToggleFreezeCommand.Requery(); FreezeCommand.Requery();
             ToggleStructureCommand.Requery(); StructureCommand.Requery();
             ApplyRowHeightCommand.Requery();
@@ -1140,29 +1034,6 @@ public partial class ExcelEditor : DocumentPane
             Notify(nameof(Calendar1904));
             RefreshCommands();
         }
-    }
-
-    private sealed class SortKeyRow : Bindable
-    {
-        private string _label = "", _column = "";
-        private bool _descending;
-
-        internal SortKeyRow(SheetTools tools)
-        {
-            DirectionCommand = new(() => Descending = !Descending);
-            RemoveCommand = new(() => tools.RemoveSortKey(this), () => tools.SortKeys.Count > 1);
-        }
-
-        public string Label { get => _label; set => Set(ref _label, value); }
-        public string Column { get => _column; set => Set(ref _column, value); }
-        public bool Descending
-        {
-            get => _descending;
-            private set { if (Set(ref _descending, value)) Notify(nameof(Direction)); }
-        }
-        public string Direction => Descending ? "降序" : "升序";
-        public WorksCommand DirectionCommand { get; }
-        public WorksCommand RemoveCommand { get; }
     }
 
     private sealed class SheetTab(Guid id, string name, Action select) : Bindable

@@ -199,16 +199,18 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static XElement? WriteDifferentialFormats(IReadOnlyList<ConditionalCellFormat> formats, IReadOnlyList<WorksheetColorFilter> filterColors)
+    private static XElement? WriteDifferentialFormats(IReadOnlyList<ConditionalCellFormat> formats, IReadOnlyList<WorksheetColorFilter> filterColors,
+        IReadOnlyList<WorksheetColorFilter> sortColors)
     {
-        if (formats.Count == 0 && filterColors.Count == 0) return null;
-        return new XElement(S + "dxfs", new XAttribute("count", formats.Count + filterColors.Count), formats.Select(format =>
+        int count = formats.Count + filterColors.Count + sortColors.Count;
+        if (count == 0) return null;
+        return new XElement(S + "dxfs", new XAttribute("count", count), formats.Select(format =>
         {
             var font = new XElement(S + "font", Toggle("b", format.Bold), Toggle("i", format.Italic),
                 format.Color is { } text ? ColorElement("color", text) : null);
             return new XElement(S + "dxf", font.HasElements ? font : null,
                 format.Fill is { } fill ? new XElement(S + "fill", new XElement(S + "patternFill", ColorElement("bgColor", fill))) : null);
-        }), filterColors.Select(WriteColorFilterDifferential));
+        }), filterColors.Select(WriteColorFilterDifferential), sortColors.Select(WriteSortColorDifferential));
 
         static XElement? Toggle(string name, bool? flag) => flag is { } value
             ? new XElement(S + name, value ? null : new XAttribute("val", 0)) : null;

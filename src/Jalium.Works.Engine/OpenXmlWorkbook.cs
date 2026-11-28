@@ -63,7 +63,7 @@ internal static partial class OpenXmlFormat
             var sheet = package.Xml(sheetPart);
             var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
             if (sheet.Elements().Any(el => el.Name.LocalName is not
-                ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
+                ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
                 || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element)) ||
                 extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1
                 || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr")) || !HasOnlyAttributes(properties, "filterMode"))
@@ -147,12 +147,16 @@ internal static partial class OpenXmlFormat
                 ref totalArrays, ref totalArrayCells, notices);
             string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
             var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices);
+            var nativeFilter = Child(sheet, "autoFilter");
+            var modeledFilter = ReadWorksheetFilter(nativeFilter, filterContext, sheetPart, notices);
             var modeledSheet = new Worksheet(sheetId, sheetName, cells.ToImmutable())
             {
                 FrozenPane = pane,
                 Protection = ReadWorksheetProtection(Child(sheet, "sheetProtection"), sheetPart, notices),
                 EditableRanges = ReadEditableRanges(Child(sheet, "protectedRanges"), sheetPart, notices),
-                AutoFilter = ReadWorksheetFilter(Child(sheet, "autoFilter"), filterContext, sheetPart, notices),
+                AutoFilter = modeledFilter,
+                SortState = ReadWorksheetSort(Child(sheet, "sortState") ?? Child(nativeFilter, "sortState"), filterContext,
+                    modeledFilter?.Range, sheetPart, notices),
                 PrintSettings = ReadWorksheetPrinting(package, sheet, sheetName, printNames[scopes.Count], sheetPart, notices),
                 ManuallyHiddenRows = outline.ManualRows,
                 ManuallyHiddenColumns = outline.ManualColumns,
@@ -380,6 +384,10 @@ internal static partial class OpenXmlFormat
         var filterDifferential = document.Sheets.SelectMany(WorksheetFilters.Active).SelectMany(filter => filter.Columns)
             .Select(column => column.Criteria).OfType<WorksheetColorFilter>().Distinct()
             .Select((format, index) => (format, index: index + differential.Count)).ToDictionary(item => item.format, item => item.index);
+        var sortDifferential = document.Sheets.SelectMany(sheet => sheet.Tables.Select(table => table.SortState).Prepend(sheet.SortState))
+            .OfType<WorksheetSortState>().SelectMany(state => state.Keys).Select(key => key.Appearance).OfType<WorksheetColorFilter>().Distinct()
+            .Select((format, index) => (format, index: index + differential.Count + filterDifferential.Count))
+            .ToDictionary(item => item.format, item => item.index);
         var relationship = new List<(string Id, string Type, string Target)>();
         var externalReferences = WriteExternalWorkbookLinks(package, document, relationship);
         var cacheLinks = new List<XElement>();
@@ -490,14 +498,15 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetColumns(columns, columnOutline),
                 new XElement(S + "sheetData", rows),
                 WriteWorksheetProtection(sheet.Protection), WriteEditableRanges(sheet.EditableRanges),
-                WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id, filterDifferential), WriteMerges(package, sheet.Merges, i),
+                WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id, filterDifferential),
+                WriteWorksheetSort(sheet.SortState, sortDifferential), WriteMerges(package, sheet.Merges, i),
                 WriteConditionalFormats(package, sheet.ConditionalFormats, i, differential), WriteValidations(package, sheet.Validations, i),
                 WriteWorksheetPrinting(sheet.PrintSettings),
                 WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
                 WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId),
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
-                WriteTableParts(package, sheet, calculation, filterDifferential, i, sheetRelationships, ref tableId),
+                WriteTableParts(package, sheet, calculation, filterDifferential, sortDifferential, i, sheetRelationships, ref tableId),
                 WriteWorksheetExtensions(package, sheet, sourceNames, i)),
                 SheetMime + "worksheet+xml");
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
@@ -520,7 +529,8 @@ internal static partial class OpenXmlFormat
             WriteWorkbookExtensions(document)));
         package.Relationships(part, relationship.ToArray());
         package.Add("xl/styles.xml", WriteCellStyles(styles, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
-            filterDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
+            filterDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
+            sortDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
     }
 
     private static double? ReadRowHeight(XElement? row, string attribute, string part,
@@ -576,7 +586,7 @@ internal static partial class OpenXmlFormat
     };
 
     private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, IReadOnlyList<ConditionalCellFormat> differential,
-        IReadOnlyList<WorksheetColorFilter> filterDifferential)
+        IReadOnlyList<WorksheetColorFilter> filterDifferential, IReadOnlyList<WorksheetColorFilter> sortDifferential)
     {
         var dates = new XElement(S + "numFmts");
         foreach (var format in styles.Select(style => style.NumberFormat).Distinct())
@@ -636,7 +646,7 @@ internal static partial class OpenXmlFormat
                 new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0))),
             formats, new XElement(S + "cellStyles", new XAttribute("count", 1), new XElement(S + "cellStyle",
                 new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))),
-            WriteDifferentialFormats(differential, filterDifferential));
+            WriteDifferentialFormats(differential, filterDifferential, sortDifferential));
     }
 
     private static int NumberFormatId(CellNumberFormat format) => format switch

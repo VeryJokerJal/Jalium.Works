@@ -33,6 +33,7 @@ internal static partial class OpenXmlFormat
         var used = new HashSet<int>();
         foreach (var item in parent.Elements())
         {
+            if (item.Name == parent.Name.Namespace + "sortState") continue;
             if (item.Name != parent.Name.Namespace + "filterColumn" ||
                 !int.TryParse(Attr(item, "colId"), NumberStyles.None, CultureInfo.InvariantCulture, out int column) ||
                 column > range.Right - range.Left || !used.Add(column) ||

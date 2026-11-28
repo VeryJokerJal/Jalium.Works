@@ -305,6 +305,8 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetAdvancedFilter? AdvancedFilter { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetSortState? SortState { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetPrintSettings? PrintSettings { get; init; }
     public ImmutableArray<int> ManuallyHiddenRows { get; init; } = [];
     public ImmutableArray<int> ManuallyHiddenColumns { get; init; } = [];

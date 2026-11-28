@@ -26,15 +26,19 @@ internal static partial class OpenXmlFormat
         {
             int index = Integer(Attr(node, "dxfId"), -1);
             if (!HasOnlyAttributes(node, "dxfId", "cellColor") ||
-                Attr(node, "cellColor") is not (null or "0" or "1" or "false" or "true") ||
-                index < 0 || index >= _formats.Length) return null;
-            bool font = Attr(node, "cellColor") is "0" or "false";
+                Attr(node, "cellColor") is not (null or "0" or "1" or "false" or "true")) return null;
+            return ReadDifferentialColor(index, Attr(node, "cellColor") is "0" or "false");
+        }
+
+        public WorksheetColorFilter? ReadDifferentialColor(int index, bool font)
+        {
+            if (index < 0 || index >= _formats.Length) return null;
             var format = _formats[index];
             var pattern = Child(Child(format, "fill"), "patternFill");
             string? type = Attr(pattern, "patternType");
             if (!font && type == "none") return new WorksheetColorFilter(WorksheetFilterVisualKind.FillColor, null);
             if (type is not (null or "solid")) return null;
-            var color = Child(pattern, "fgColor") ?? (font ? Child(Child(format, "font"), "color") : null) ?? Child(pattern, "bgColor");
+            var color = (font ? Child(Child(format, "font"), "color") : null) ?? Child(pattern, "fgColor") ?? Child(pattern, "bgColor");
             if (font && WorkbookColors.IsAutomatic(color)) return new WorksheetColorFilter(WorksheetFilterVisualKind.FontColor, null);
             string? rgb = colors.Resolve(color);
             return rgb is null ? null : new WorksheetColorFilter(font ? WorksheetFilterVisualKind.FontColor : WorksheetFilterVisualKind.FillColor, rgb);

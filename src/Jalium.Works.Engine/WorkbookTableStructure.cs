@@ -41,6 +41,8 @@ internal static partial class WorkbookTables
                                 inserted.Add(address, new Cell(WorkbookReferences.Relocate(formula, row - updated.FirstDataRow, 0), Style: style));
                             }
                 }
+                if (move && range != table.Range)
+                    updated = updated with { SortState = WorksheetSorting.ForTable(WorksheetSorting.Rebase(table.SortState, change), updated) };
                 return range == table.Range && updated.Columns.SequenceEqual(table.Columns) ? table : updated;
 
                 string Rewrite(string formula) => WorkbookReferences.RewriteStructure(formula, sheet.Name, edited.Name, change);

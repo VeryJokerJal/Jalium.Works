@@ -312,6 +312,8 @@ public static partial class DocumentStore
             if (workbook.Sheets[0].AutoFilter is not null || workbook.Sheets[0].AdvancedFilter is not null || !workbook.Sheets[0].ManuallyHiddenRows.IsEmpty ||
                 !workbook.Sheets[0].ManuallyHiddenColumns.IsEmpty || workbook.Sheets[0].Outline is { Groups.IsEmpty: false })
                 notices.Add(new("EXPORT-FILTER", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本包含各行列的数据。筛选、大纲和隐藏状态随源工作簿保留。"));
+            if (workbook.Sheets[0].SortState is not null || workbook.Sheets[0].Tables.Any(table => table.SortState is not null))
+                notices.Add(new("EXPORT-SORT", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本按当前顺序导出，排序设置随源工作簿保留。"));
             if (workbook.Sheets.Any(sheet => !sheet.Charts.IsEmpty))
                 notices.Add(new("EXPORT-CHARTS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本保存单元格数据。图表、系列引用和缓存随工作簿保留。"));
             if (workbook.Sheets.Any(sheet => !sheet.Drawings.IsEmpty || !sheet.DrawingPassthrough.IsEmpty))

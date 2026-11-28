@@ -125,13 +125,13 @@ public static class WorksheetProtectionPolicy
             if (sheet.Protection is not { } protection || !targets.Contains(sheet.Id)) continue;
             if (command is SortRows sort && protection.AllowSort)
             {
-                if (!sort.Range.Start.IsValid || !sort.Range.End.IsValid || sort.Range.Count > 20_000)
+                if (!WorksheetAdvancedFilters.ValidRange(sort.Range) || sort.Range.Count > SortRows.MaximumCells)
                     throw new InvalidDataException("排序区域超出保护检查预算。");
-                int first = sort.Range.Top + (sort.FirstRowIsHeader ? 1 : 0);
-                for (int row = first; row <= sort.Range.Bottom; row++)
-                    for (int column = sort.Range.Left; column <= sort.Range.Right; column++)
-                        if (!CanWriteCell(sheet, new(row, column)))
-                            throw Locked(sheet, new(row, column));
+                if (sort.DataRange() is { } data)
+                    for (int row = data.Top; row <= data.Bottom; row++)
+                        for (int column = data.Left; column <= data.Right; column++)
+                            if (!CanWriteCell(sheet, new(row, column)))
+                                throw Locked(sheet, new(row, column));
                 continue;
             }
             if (command is SetWorksheetFilter { Filter: { } filter } && protection.AllowFilter && sheet.AutoFilter?.Range == filter.Range)

@@ -688,6 +688,8 @@ internal static class DocumentValidation
             WorksheetProtectionPolicy.Validate(sheet.Protection);
             WorksheetProtectionPolicy.ValidateRanges(sheet.EditableRanges);
             WorksheetFilters.Validate(sheet.AutoFilter, sheet.ManuallyHiddenRows);
+            if (sheet.SortState is { } sort && !WorksheetSorting.Valid(sort))
+                throw new InvalidDataException("工作表的排序范围或排序键无效。");
             WorksheetOutline.Validate(sheet.Outline, sheet.ManuallyHiddenColumns);
             WorksheetPrintSettings.Validate(sheet.PrintSettings);
             WorksheetGridLayout.Validate(sheet);

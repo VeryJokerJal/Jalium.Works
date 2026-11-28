@@ -93,18 +93,19 @@ internal static class WorksheetNotes
         return sheet with { Notes = notes.ToImmutable() };
     }
 
-    internal static Worksheet Sort(Worksheet sheet, CellRange area, int first, int[] sortedRows)
+    internal static Worksheet Sort(Worksheet sheet, CellRange area, IReadOnlyDictionary<int, int> moves, bool byColumn)
     {
-        if (sheet.Notes.IsEmpty) return sheet;
-        var positions = new int[sortedRows.Length];
-        for (int index = 0; index < sortedRows.Length; index++)
-            positions[sortedRows[index] - first] = first + index;
-        var moved = sheet.Notes.Where(item => item.Key.Row >= first && area.Contains(item.Key) &&
-            positions[item.Key.Row - first] != item.Key.Row).ToArray();
+        if (sheet.Notes.IsEmpty || moves.Count == 0) return sheet;
+        var moved = sheet.Notes.Where(item => area.Contains(item.Key) && moves.ContainsKey(Axis(item.Key))).ToArray();
         if (moved.Length == 0) return sheet;
         var notes = sheet.Notes.RemoveRange(moved.Select(item => item.Key)).ToBuilder();
         foreach (var (address, note) in moved)
-            notes.Add(new CellAddress(positions[address.Row - first], address.Column), note);
+        {
+            int destination = moves[Axis(address)];
+            notes.Add(byColumn ? new(address.Row, destination) : new(destination, address.Column), note);
+        }
         return sheet with { Notes = notes.ToImmutable() };
+
+        int Axis(CellAddress cell) => byColumn ? cell.Column : cell.Row;
     }
 }

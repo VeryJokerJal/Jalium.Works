@@ -13,18 +13,40 @@ public sealed partial class WorkbookCalculation
         if (!range.Start.IsValid || !range.End.IsValid || absoluteColumn < range.Left || absoluteColumn > range.Right ||
             !Enum.IsDefined(kind) || maximumChoices is < 1 or > WorksheetFilters.MaximumValues)
             throw new ArgumentOutOfRangeException(nameof(range));
+        return GetVisualChoices(sheet, Enumerable.Range(range.Top + 1, range.Bottom - range.Top)
+            .Select(row => new CellAddress(row, absoluteColumn)), kind, maximumChoices, cancellationToken);
+    }
 
+    internal WorksheetFilterVisualOptions GetSortVisuals(Guid sheetId, CellRange data, int field,
+        WorksheetSortOrientation orientation, WorksheetFilterVisualKind kind, int maximumChoices, CancellationToken token)
+    {
+        if (!_sheets.TryGetValue(sheetId, out var sheet)) throw new ArgumentException("找不到工作表。", nameof(sheetId));
+        bool columns = orientation == WorksheetSortOrientation.Columns;
+        if (!WorksheetAdvancedFilters.ValidRange(data) || !Enum.IsDefined(orientation) || !Enum.IsDefined(kind) ||
+            maximumChoices is < 1 or > WorksheetFilters.MaximumValues ||
+            (columns ? field < data.Top || field > data.Bottom : field < data.Left || field > data.Right))
+            throw new ArgumentOutOfRangeException(nameof(data));
+        int first = columns ? data.Left : data.Top;
+        int count = columns ? data.Right - first + 1 : data.Bottom - first + 1;
+        var addresses = Enumerable.Range(first, count).Select(index => columns ? new CellAddress(field, index) : new CellAddress(index, field));
+        return GetVisualChoices(sheet, addresses, kind, maximumChoices, token);
+    }
+
+    private WorksheetFilterVisualOptions GetVisualChoices(Worksheet sheet, IEnumerable<CellAddress> addresses,
+        WorksheetFilterVisualKind kind, int maximumChoices, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
         var evaluation = new WorkbookCalculation(SourceWorkbook, _evaluationTime);
         evaluation.EnsureSpillPlan();
         evaluation._remaining = WorksheetFilters.MaximumCriteriaApplications * 4;
         var choices = new HashSet<WorksheetFilterCriteria>();
         bool complete = true;
         bool hasNoIcon = false;
-        for (int row = range.Top + 1; row <= range.Bottom; row++)
+        foreach (var address in addresses)
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var appearance = evaluation.FilterAppearance(sheet, new(row, absoluteColumn));
-            if (evaluation._remaining < 0) { complete = false; break; }
+            var appearance = evaluation.FilterAppearance(sheet, address);
+            if (--evaluation._remaining < 0) { complete = false; break; }
             WorksheetFilterCriteria choice;
             if (kind != WorksheetFilterVisualKind.Icon)
                 choice = new WorksheetColorFilter(kind, FilterColor(appearance, kind)?.ToUpperInvariant());

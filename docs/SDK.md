@@ -109,6 +109,12 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `SetWorkbookTable` 提交表名、标题、范围、计算列、总计和表样式。`ConvertWorkbookTableToRange` 移除表定义并保留单元格内容和受支持的样式。连续录入扩展表范围并生成新行的计算列。常用列引用、当前行和表区域选择器参与重算，表名或列名变更会改写受支持的引用。
 
+`ExcelSdk.ApplySort` 在指定修订上应用 `SortRows`，接受矩形区域、标题选项和最多 64 个按优先级排列的键。默认按行重排，使用 `WorksheetSortOrientation.Columns` 可重排普通区域中的列。键的坐标是绝对零基列号或行号。结构化表格按完整数据行排序，保留标题和汇总行。筛选、手工隐藏或大纲折叠造成的隐藏位置保持原位。值排序可按数值比较数字文本并保留单元格类型，空白保持在末尾，同键记录保持原顺序。
+
+通过 `GetSortVisualsAsync` 查询当前数据范围的填充色、字体色或条件图标。设置 `SheetSortKey.Appearance` 可指定优先或靠后的颜色和图标，同一字段可组合多个不同外观条件。`CustomList` 按列出的值建立顺序。`WorksheetSortOptions` 支持区分大小写、按区域文字比较，以及中文拼音和笔画。文字细排顺序使用运行时的系统排序规则。
+
+`GetSortState` 读取上次应用的工作表或表格设置，`ReapplySort` 在新修订上重排。XLSX 保存原生排序范围、样式引用、图标、自定义列表与排序方法。指定区域名称和数字文本选项由 Works 扩展保存，外部编辑器可能省略这些选项。
+
 `SetWorksheetFilter` 接受带标题行的区域和列条件。`ExcelSdk.GetTableFilter` 查询指定表格的筛选区域及条件。`ExcelSdk.SetTableFilter` 用一次可撤销事务更新该表的筛选条件，传入空数组即可清除。列索引从各筛选区域的左边界开始，以零为起点。表格总计行位于筛选区域之外。
 
 `WorksheetValueFilter` 可同时包含显式值、空白选项及 `DateGroups`。`ExcelSdk.GetFilterDatesAsync` 读取指定修订及绝对列号中采用日期格式的数据，按指定粒度返回分组。`WorksheetComparisonFilter` 可组合至多两项比较。`WorksheetRankFilter` 按该列数值确定前／后 N 项，也支持百分比。百分比计算的项数向下取整，列含有数值时至少选取一项，边界同值一并保留。

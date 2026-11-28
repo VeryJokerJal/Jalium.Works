@@ -17,6 +17,8 @@ public sealed record WorkbookTable(Guid Id, string Name, CellRange Range, Immuta
 {
     public ImmutableArray<WorksheetFilterColumn> FilterColumns { get; init; } = [];
     public bool ShowFilterButtons { get; init; } = true;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetSortState? SortState { get; init; }
     [JsonIgnore]
     public int FirstDataRow => Range.Top + 1;
     [JsonIgnore]
@@ -43,7 +45,8 @@ public sealed record SetWorkbookTable(Guid SheetId, WorkbookTable Table) : Docum
         if (previous is not null && (previous.Range.Top != Table.Range.Top || previous.Range.Left != Table.Range.Left ||
             previous.Range.Right != Table.Range.Right))
             throw new InvalidOperationException("现在可以调整表格的行范围。移动表格或更改列范围前请转换为区域。");
-        var tables = previous is null ? sheet.Tables.Add(Table) : sheet.Tables.Replace(previous, Table);
+        var configured = Table with { SortState = WorksheetSorting.ForTable(Table.SortState, Table) };
+        var tables = previous is null ? sheet.Tables.Add(configured) : sheet.Tables.Replace(previous, configured);
         var updated = workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Tables = tables }) };
         WorkbookTables.Validate(updated.Sheets);
         WorkbookNames.Validate(updated.DefinedNames, updated.Sheets);
@@ -98,6 +101,8 @@ internal static partial class WorkbookTables
             range.Count > DocumentValidation.MaximumCells || table.HasTotalsRow && range.Bottom <= range.Top ||
             table.Columns.IsDefaultOrEmpty || table.Columns.Length > MaximumColumns || table.Columns.Length != range.Right - range.Left + 1 ||
             table.Style?.Name is { Length: > 255 } || table.FilterColumns.IsDefault ||
+            table.SortState is { } sort && (!WorksheetSorting.Valid(sort) ||
+                sort.Options.Orientation != WorksheetSortOrientation.Rows || sort.Range != WorksheetSorting.TableData(table)) ||
             !table.FilterColumns.IsEmpty && (!table.ShowFilterButtons || !WorksheetFilters.Valid(new WorksheetFilter(table.FilterRange, table.FilterColumns))))
             return false;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -174,7 +179,10 @@ internal static partial class WorkbookTables
                     end = row;
                 }
                 if (end != table.Range.Bottom)
+                {
                     table = table with { Range = new CellRange(table.Range.Start, new CellAddress(end, table.Range.Right)) };
+                    table = table with { SortState = WorksheetSorting.ForTable(table.SortState, table) };
+                }
             }
             if (table == old) continue;
             sheet = sheet with { Tables = sheet.Tables.SetItem(i, table) };

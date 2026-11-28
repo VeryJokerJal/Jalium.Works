@@ -26,7 +26,7 @@ internal static partial class OpenXmlFormat
             string name = Attr(element, "displayName") ?? Attr(element, "name") ?? "";
             int totalCount = Integer(Attr(element, "totalsRowCount"));
             var columns = ImmutableArray.CreateBuilder<WorkbookTableColumn>();
-            bool lossy = element.Elements().Any(e => e.Name.LocalName is not ("autoFilter" or "tableColumns" or "tableStyleInfo"))
+            bool lossy = element.Elements().Any(e => e.Name.LocalName is not ("autoFilter" or "sortState" or "tableColumns" or "tableStyleInfo"))
                 || element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && !IsSpreadsheetRevisionUid(attribute) &&
                     attribute.Name != MarkupCompatibility + "Ignorable" && attribute.Name.LocalName is not
                     ("id" or "name" or "displayName" or "ref" or "tableType" or "headerRowCount" or "totalsRowCount" or "totalsRowShown" or "published"));
@@ -61,6 +61,15 @@ internal static partial class OpenXmlFormat
                     table = table with { FilterColumns = filter.Columns };
                 else lossy = true;
             }
+            var sort = ReadWorksheetSort(Child(element, "sortState") ?? Child(autoFilter, "sortState"), filterContext,
+                table.FilterRange, tablePart ?? sheetPart, notices);
+            if (sort is not null)
+            {
+                if (WorksheetSorting.TableData(table) is { } data && data.Contains(sort.Range.Start) && data.Contains(sort.Range.End) &&
+                    sort.Options.Orientation == WorksheetSortOrientation.Rows)
+                    table = table with { SortState = WorksheetSorting.ForTable(sort, table) };
+                else lossy = true;
+            }
             if (totalCount is < 0 or > 1 || !WorkbookTables.Valid(table) || merges.Any(merge => merge.Range.Intersects(range)) ||
                 tables.Any(existing => existing.Range.Intersects(range)) || !names.Add(name))
             {
@@ -81,7 +90,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement? WriteTableParts(PackageWriter package, Worksheet sheet, WorkbookCalculation calculation,
-        IReadOnlyDictionary<WorksheetColorFilter, int> differential,
+        IReadOnlyDictionary<WorksheetColorFilter, int> differential, IReadOnlyDictionary<WorksheetColorFilter, int> sortDifferential,
         int sheetIndex, List<(string Id, string Type, string Target)> relationships, ref int nextId)
     {
         var tables = sheet.Tables;
@@ -99,6 +108,7 @@ internal static partial class OpenXmlFormat
                 new XAttribute("id", id), new XAttribute("name", table.Name), new XAttribute("displayName", table.Name),
                 new XAttribute("ref", Range(table.Range)), table.HasTotalsRow ? new XAttribute("totalsRowCount", 1) : new XAttribute("totalsRowShown", 0),
                 table.ShowFilterButtons ? WriteWorksheetFilter(new WorksheetFilter(table.FilterRange, table.FilterColumns), calculation, sheet.Id, differential) : null,
+                WriteWorksheetSort(table.SortState, sortDifferential),
                 new XElement(S + "tableColumns", new XAttribute("count", table.Columns.Length), table.Columns.Select((column, i) =>
                     new XElement(S + "tableColumn", new XAttribute("id", i + 1), new XAttribute("name", column.Title),
                         column.TotalsFunction == WorkbookTableTotalsFunction.None ? null :

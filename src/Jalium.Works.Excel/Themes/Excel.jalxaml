@@ -86,20 +86,6 @@
       </Grid>
     </Border>
   </DataTemplate>
-  <DataTemplate x:Key="Works.SortKey">
-    <Grid Margin="0,3,0,3">
-      <Grid.ColumnDefinitions>
-        <ColumnDefinition Width="*" /><ColumnDefinition Width="46" /><ColumnDefinition Width="68" /><ColumnDefinition Width="28" />
-      </Grid.ColumnDefinitions>
-      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-      <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="31" MaxLength="3" PlaceholderText="A"
-               automation:AutomationProperties.Name="排序列字母" Text="{Binding Column, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-      <sdk:WorkButton Grid.Column="2" Content="{Binding Direction}" Height="31" Margin="5,0,4,0" Command="{Binding DirectionCommand}"
-                        IsCurrent="{Binding Descending}" ToolTip="切换升序或降序" />
-      <sdk:WorkButton Grid.Column="3" Style="{StaticResource Works.IconButton}" Width="27" Height="31" Command="{Binding RemoveCommand}"
-                        Icon="&#xE711;" AccessibleName="移除此排序键" />
-    </Grid>
-  </DataTemplate>
   <DataTemplate x:Key="Works.DefinedName">
     <Grid Margin="2,5,2,5">
       <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
@@ -161,6 +147,64 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <DataTemplate x:Key="Works.AppearanceChoice">
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <Border Width="24" Height="20" CornerRadius="4" Margin="0,0,8,0"
+              BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{Binding Swatch}">
+        <TextBlock Text="{Binding Glyph}" Foreground="{Binding GlyphBrush}" FontWeight="SemiBold"
+                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+      </Border>
+      <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.SortKey">
+    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+            BorderThickness="1" CornerRadius="8" Margin="0,0,0,9" Padding="10,7,10,10">
+      <StackPanel>
+        <DockPanel Margin="0,0,0,6">
+          <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+            <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="27" Padding="0"
+                            Icon="&#xE70E;" Command="{Binding Up}" AccessibleName="提高排序优先级" ToolTip="上移" />
+            <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="27" Padding="0"
+                            Icon="&#xE70D;" Command="{Binding Down}" AccessibleName="降低排序优先级" ToolTip="下移" />
+            <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="27" Padding="0"
+                            Icon="&#xE711;" Command="{Binding Remove}" AccessibleName="移除排序键" ToolTip="移除" />
+          </StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" VerticalAlignment="Center" />
+        </DockPanel>
+        <Grid>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="136" /><ColumnDefinition Width="59" /></Grid.ColumnDefinitions>
+          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                    ItemsSource="{Binding Fields}" SelectedIndex="{Binding FieldIndex, Mode=TwoWay}" Height="34" MinWidth="0"
+                    automation:AutomationProperties.Name="排序字段">
+            <ComboBox.ItemTemplate><DataTemplate><TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" /></DataTemplate></ComboBox.ItemTemplate>
+          </ComboBox>
+          <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Mode, Mode=TwoWay}"
+                    Height="34" MinWidth="0" Margin="6,0,0,0" automation:AutomationProperties.Name="排序依据">
+            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="单元格值" />
+            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="填充颜色" />
+            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="字体颜色" />
+            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="图标" />
+            <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="自定义列表" />
+          </ComboBox>
+          <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.Outline}" Height="34" Margin="6,0,0,0" Padding="3,0"
+                          Content="{Binding Direction}" Command="{Binding ToggleDirection}" AccessibleName="切换排序方向" />
+        </Grid>
+        <StackPanel Visibility="{Binding VisualVisibility}" Margin="0,8,0,0">
+          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                    ItemTemplate="{StaticResource Works.AppearanceChoice}" ItemsSource="{Binding Choices}"
+                    SelectedIndex="{Binding ChoiceIndex, Mode=TwoWay}" Height="36" automation:AutomationProperties.Name="指定优先颜色或图标" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding VisualStatus}" Margin="0,3,0,0" TextWrapping="Wrap" />
+        </StackPanel>
+        <TextBox Style="{StaticResource Works.Field}" Height="68" Margin="0,8,0,0" AcceptsReturn="True" TextWrapping="Wrap"
+                 VerticalContentAlignment="Top" MaxLength="32767" PlaceholderText="每行一项，按顺序输入"
+                 Visibility="{Binding CustomVisibility}" Text="{Binding CustomList, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 automation:AutomationProperties.Name="排序优先列表" />
+        <CheckBox Content="按数值比较数字文本" IsChecked="{Binding TextAsNumber, Mode=TwoWay}" Margin="0,8,0,0"
+                  Visibility="{Binding ValueVisibility}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
   <Style TargetType="{x:Type works:WorksheetChartView}">
     <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
     <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
@@ -214,7 +258,7 @@
               <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                 <sdk:WorkButton Height="30" Padding="8,0" Content="向下填充" Command="{Binding FillCommand}" CommandParameter="Down" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="向右填充" Command="{Binding FillCommand}" CommandParameter="Right" />
-                <sdk:WorkButton Height="30" Padding="8,0" Content="排序" IsCurrent="{Binding SortOpen}" Command="{Binding ToggleSortCommand}" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="排序" IsCurrent="{Binding Sort.IsOpen}" Command="{Binding Sort.Toggle}" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="筛选" IsCurrent="{Binding Filters.IsActive}" Command="{Binding Filters.Toggle}"
                                 AccessibleName="筛选工作表" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="高级筛选" IsCurrent="{Binding Filters.Advanced.Active}"
@@ -981,20 +1025,8 @@
                       <TextBlock Style="{StaticResource Works.GroupLabel}" Text="匹配样式" Margin="0,0,0,4" />
                       <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
                                 ItemsSource="{Binding Filters.VisualChoices}" SelectedIndex="{Binding Filters.VisualChoiceIndex, Mode=TwoWay}"
-                                Height="37" automation:AutomationProperties.Name="筛选颜色或图标">
-                        <ComboBox.ItemTemplate>
-                          <DataTemplate>
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                              <Border Width="24" Height="20" CornerRadius="4" Margin="0,0,8,0"
-                                      BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{Binding Swatch}">
-                                <TextBlock Text="{Binding Glyph}" Foreground="{Binding GlyphBrush}" FontWeight="SemiBold"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                              </Border>
-                              <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            </StackPanel>
-                          </DataTemplate>
-                        </ComboBox.ItemTemplate>
-                      </ComboBox>
+                                ItemTemplate="{StaticResource Works.AppearanceChoice}"
+                                Height="37" automation:AutomationProperties.Name="筛选颜色或图标" />
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Filters.VisualStatus}" TextWrapping="Wrap" Margin="0,7,0,0" />
                     </StackPanel>
                     <StackPanel Visibility="{Binding Filters.DynamicVisibility}">
@@ -1324,34 +1356,64 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="278" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
-                    BorderThickness="1,0,0,0" Visibility="{Binding SortVisibility}">
-              <DockPanel Margin="14,13,14,13" LastChildFill="True">
-                <StackPanel DockPanel.Dock="Top">
-                  <DockPanel LastChildFill="True">
-                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
-                                      Command="{Binding ToggleSortCommand}" AccessibleName="关闭排序设置" />
-                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="排序" FontSize="17" VerticalAlignment="Center" />
-                  </DockPanel>
-                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                          CornerRadius="6" Padding="9,7" Margin="0,7,0,9">
-                    <DockPanel>
-                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="选区" Margin="0,0,9,0" />
-                      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectionRange}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
-                    </DockPanel>
-                  </Border>
-                  <CheckBox Content="首行是标题" IsChecked="{Binding FirstRowIsHeader, Mode=TwoWay}" Margin="0,0,0,8" />
+            <Border DockPanel.Dock="Right" Width="388" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Sort.Visibility}">
+              <DockPanel Margin="15,13,15,14" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,12">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Sort.Toggle}" AccessibleName="关闭排序设置" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="排序记录" FontSize="18" VerticalAlignment="Center" />
+                </DockPanel>
+                <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Sort.Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用排序" Command="{Binding Sort.Apply}"
+                                  Height="36" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                 </StackPanel>
-                <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SortStatus}" TextWrapping="Wrap" Margin="0,0,0,7" />
-                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用排序" Command="{Binding ApplySortCommand}"
-                                    Height="36" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
-                </StackPanel>
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              IsEnabled="{Binding Sort.CanEditSettings}">
                   <StackPanel>
-                    <ItemsControl ItemsSource="{Binding SortKeys}" ItemTemplate="{StaticResource Works.SortKey}" />
-                    <sdk:WorkButton Content="添加排序键" Icon="&#xE710;" Command="{Binding AddSortKeyCommand}" Height="32" Margin="0,6,0,0"
-                                      HorizontalAlignment="Left" />
+                    <DockPanel Margin="0,0,0,5">
+                      <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Sort.Scope}"
+                                 Visibility="{Binding Sort.ScopeVisibility}" Foreground="{DynamicResource Works.Accent}"
+                                 MaxWidth="245" TextTrimming="CharacterEllipsis" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据区域" />
+                    </DockPanel>
+                    <DockPanel LastChildFill="True" Margin="0,0,0,9">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="34" Margin="7,0,0,0"
+                                      Padding="7,0" Content="使用选区" Command="{Binding Sort.UseSelection}" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="45" PlaceholderText="A1:D20"
+                               Text="{Binding Sort.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="排序数据区域" />
+                    </DockPanel>
+                    <Grid Margin="0,0,0,9">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" IsEnabled="{Binding Sort.CanChangeOrientation}"
+                                SelectedIndex="{Binding Sort.OrientationIndex, Mode=TwoWay}" automation:AutomationProperties.Name="记录排列方向">
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按行重排" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按列重排" />
+                      </ComboBox>
+                      <CheckBox Grid.Column="1" VerticalAlignment="Center" Margin="9,0,0,0"
+                                Content="{Binding Sort.HeaderLabel}" IsChecked="{Binding Sort.Header, Mode=TwoWay}"
+                                automation:AutomationProperties.Name="保留标题" />
+                    </Grid>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文字顺序" Margin="0,0,0,5" />
+                    <Grid Margin="0,0,0,8">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Sort.TextOrderIndex, Mode=TwoWay}"
+                                Height="34" automation:AutomationProperties.Name="文字排序规则">
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按字符" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按区域" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="中文拼音" />
+                        <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="中文笔画" />
+                      </ComboBox>
+                      <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" MaxLength="84" Margin="7,0,0,0"
+                               Text="{Binding Sort.CultureName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               Visibility="{Binding Sort.CultureVisibility}" PlaceholderText="zh-CN" automation:AutomationProperties.Name="排序区域设置" />
+                    </Grid>
+                    <CheckBox Content="区分大小写" IsChecked="{Binding Sort.MatchCase, Mode=TwoWay}" Margin="0,0,0,12" />
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,11" />
+                    <ItemsControl ItemsSource="{Binding Sort.Keys}" ItemTemplate="{StaticResource Works.SortKey}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="添加排序键" Icon="&#xE710;" Command="{Binding Sort.Add}"
+                                    Height="32" Padding="10,0" HorizontalAlignment="Left" />
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>
