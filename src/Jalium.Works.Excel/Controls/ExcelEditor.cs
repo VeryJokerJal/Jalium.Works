@@ -40,6 +40,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterDateChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterVisualChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PrintTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageBandTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalRow))]

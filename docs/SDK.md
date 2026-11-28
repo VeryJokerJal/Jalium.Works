@@ -113,6 +113,10 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `WorksheetValueFilter` 可同时包含显式值、空白选项及 `DateGroups`。`ExcelSdk.GetFilterDatesAsync` 读取指定修订及绝对列号中采用日期格式的数据，按指定粒度返回分组。`WorksheetComparisonFilter` 可组合至多两项比较。`WorksheetRankFilter` 按该列数值确定前／后 N 项，也支持百分比。百分比计算的项数向下取整，列含有数值时至少选取一项，边界同值一并保留。
 
+`ExcelSdk.GetFilterVisualsAsync` 返回指定修订和绝对列号中出现的填充色、字体颜色或图标。颜色选择可包含单元格格式和条件格式，表格自动条纹不计入。使用 `WorksheetColorFilter` 的 `null` 颜色匹配无填充或自动字体颜色。`WorksheetIconFilter` 的 `Index` 从零起算，`null` 匹配无图标。当前支持方向箭头、信号灯和状态符号三组。
+
+`WorksheetDynamicFilter` 可匹配过去、当前或下一日期期间，跨年份的月份或季度，以及高于或低于列平均值。日期条件使用计算实例的本地时点和工作簿日期系统，周日为一周的第一天。平均值使用筛选区域该列的全部数值。导入 XLSX 时，原生日期边界帮助识别历史筛选隐藏的行，后续计算按当前日期应用规则。
+
 各范围内的列条件共同决定可见行。`WorkbookCalculation.GetRowVisibility` 提供整个工作表的可见行投影，同一行只要被任一筛选范围排除即隐藏。`SUBTOTAL` 与 PDF 输出使用同一投影。XLSX 与 JWORK 均保存筛选条件。
 
 宿主可在 `CellGrid` 控件模板中通过 `CellSurface.FilterGlyph` 和 `CellSurface.ActiveFilterGlyph` 替换表头的筛选图形。路径坐标以按钮中心为原点。

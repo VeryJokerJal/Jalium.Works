@@ -7,15 +7,21 @@ public sealed partial class WorkbookCalculation
 {
     private readonly Dictionary<Guid, WorksheetRowVisibility> _rowVisibility = [];
     private readonly Dictionary<Guid, WorksheetColumnVisibility> _columnVisibility = [];
-    private readonly Dictionary<(Guid Sheet, CellRange Range, int Column, WorksheetRankFilter Rule), double> _rankThresholds = [];
+    private readonly Dictionary<(Guid Sheet, CellRange Range, int Column, WorksheetFilterCriteria Rule), WorksheetFilterBounds> _filterBounds = [];
+    private readonly IReadOnlyDictionary<WorksheetDynamicFilter, WorksheetFilterBounds>? _importedDynamicBounds;
     private readonly bool _ignoreFilters;
     private WorkbookCalculation? _filterCalculation;
 
-    private WorkbookCalculation(WorkbookDocument source, DateTime evaluationTime) : this(source)
+    private WorkbookCalculation(WorkbookDocument source, DateTime evaluationTime,
+        IReadOnlyDictionary<WorksheetDynamicFilter, WorksheetFilterBounds>? importedDynamicBounds = null) : this(source)
     {
         _evaluationTime = evaluationTime;
         _ignoreFilters = true;
+        _importedDynamicBounds = importedDynamicBounds;
     }
+
+    internal WorkbookCalculation(WorkbookDocument source, IReadOnlyDictionary<WorksheetDynamicFilter, WorksheetFilterBounds> importedDynamicBounds)
+        : this(source) => _importedDynamicBounds = importedDynamicBounds;
 
     public WorksheetRowVisibility GetRowVisibility(Guid sheetId)
         => GetRowVisibility(sheetId, default);
@@ -46,7 +52,7 @@ public sealed partial class WorkbookCalculation
             return _rowVisibility[sheet.Id] = sheet.ManuallyHiddenRows.IsEmpty && collapsed.IsEmpty ? WorksheetRowVisibility.All :
                 new WorksheetRowVisibility([], sheet.ManuallyHiddenRows, true, collapsed);
 
-        var evaluator = _filterCalculation ??= new WorkbookCalculation(SourceWorkbook, _evaluationTime)
+        var evaluator = _filterCalculation ??= new WorkbookCalculation(SourceWorkbook, _evaluationTime, _importedDynamicBounds)
         {
             _goalSeekObservation = _goalSeekObservation,
             _scenarioSpillCandidates = _scenarioSpillCandidates
@@ -56,12 +62,12 @@ public sealed partial class WorkbookCalculation
         return _rowVisibility[sheet.Id] = evaluator.ProjectFilters(sheet, collapsed, token);
     }
 
-    internal double? FilterRankThreshold(Guid sheetId, CellRange range, int column, WorksheetRankFilter rule)
+    internal WorksheetFilterBounds? GetFilterBounds(Guid sheetId, CellRange range, int column, WorksheetFilterCriteria rule)
     {
         lock (_gate)
         {
             _ = GetRowVisibility(sheetId);
-            return _filterCalculation is not null && _filterCalculation._rankThresholds.TryGetValue((sheetId, range, column, rule), out var value)
+            return _filterCalculation is not null && _filterCalculation._filterBounds.TryGetValue((sheetId, range, column, rule), out var value)
                 ? value : null;
         }
     }
@@ -80,10 +86,8 @@ public sealed partial class WorkbookCalculation
                 if (hidden.Contains(row)) continue;
                 foreach (var (column, accept) in columns)
                 {
-                    var (value, style) = FilterCell(sheet, new(row, column));
-                    if (_remaining < 0) return Incomplete();
-                    var result = accept(value, style);
-                    if (result is null) return Incomplete();
+                    var result = accept(new(row, column));
+                    if (_remaining < 0 || result is null) return Incomplete();
                     if (result.Value) continue;
                     hidden.Add(row);
                     break;
@@ -94,7 +98,19 @@ public sealed partial class WorkbookCalculation
 
         WorksheetRowVisibility Incomplete() => new([], sheet.ManuallyHiddenRows, false, collapsed);
 
-        Func<FormulaValue, CellStyle?, bool?> Predicate(CellRange range, WorksheetFilterColumn column)
+        Func<CellAddress, bool?> Predicate(CellRange range, WorksheetFilterColumn column)
+        {
+            if (column.Criteria is WorksheetColorFilter or WorksheetIconFilter)
+                return address => MatchesVisualFilter(FilterAppearance(sheet, address), column.Criteria);
+            var test = ValuePredicate(range, column);
+            return address =>
+            {
+                var (value, style) = FilterCell(sheet, address);
+                return _remaining < 0 ? null : test(value, style);
+            };
+        }
+
+        Func<FormulaValue, CellStyle?, bool?> ValuePredicate(CellRange range, WorksheetFilterColumn column)
         {
             if (column.Criteria is WorksheetValueFilter filterValues)
             {
@@ -113,6 +129,8 @@ public sealed partial class WorkbookCalculation
                 return (value, _) => threshold is { } edge && value.Kind == FormulaValueKind.Number &&
                     (rank.Top ? value.Number >= edge : value.Number <= edge);
             }
+            if (column.Criteria is WorksheetDynamicFilter dynamic)
+                return DynamicFilterPredicate(sheet, range, column.Column, dynamic, token);
 
             var filterComparison = (WorksheetComparisonFilter)column.Criteria;
             var tests = filterComparison.Comparisons.Select(item => Condition.Parse(FormulaValue.String(
@@ -140,20 +158,26 @@ public sealed partial class WorkbookCalculation
 
     private double? RankThreshold(Worksheet sheet, CellRange range, int column, WorksheetRankFilter rank, CancellationToken token)
     {
+        var numbers = FilterNumbers(sheet, range, column, token);
+        if (numbers.Count == 0) return null;
+        numbers.Sort();
+        int count = rank.Percent ? Math.Max(1, numbers.Count * rank.Count / 100) : Math.Min(numbers.Count, rank.Count);
+        double threshold = numbers[rank.Top ? numbers.Count - count : count - 1];
+        _filterBounds[(sheet.Id, range, column, rank)] = new(threshold);
+        return threshold;
+    }
+
+    private List<double> FilterNumbers(Worksheet sheet, CellRange range, int column, CancellationToken token)
+    {
         var numbers = new List<double>();
         for (int row = range.Top + 1; row <= range.Bottom; row++)
         {
             token.ThrowIfCancellationRequested();
             var (value, _) = FilterCell(sheet, new(row, range.Left + column));
-            if (_remaining < 0) return null;
+            if (_remaining < 0) return [];
             if (value.Kind == FormulaValueKind.Number) numbers.Add(value.Number);
         }
-        if (numbers.Count == 0) return null;
-        numbers.Sort();
-        int count = rank.Percent ? Math.Max(1, numbers.Count * rank.Count / 100) : Math.Min(numbers.Count, rank.Count);
-        double threshold = numbers[rank.Top ? numbers.Count - count : count - 1];
-        _rankThresholds[(sheet.Id, range, column, rank)] = threshold;
-        return threshold;
+        return numbers;
     }
 
     /// <summary>Finds date groups represented in a filter column, using the workbook date system and cell formats.</summary>
@@ -191,11 +215,17 @@ public sealed partial class WorkbookCalculation
     private bool TryFilterDate(FormulaValue value, CellStyle? style, out WorksheetFilterDateGroup group)
     {
         group = default;
-        if (value.Kind != FormulaValueKind.Number || style?.NumberFormat is not (CellNumberFormat.Date or CellNumberFormat.DateTime) ||
-            !WorkbookCalendar.TryDateParts(value.Number, DateSystem, out var date)) return false;
+        if (!IsFilterDate(value, style, out var date)) return false;
         int seconds = Math.Clamp((int)Math.Floor((value.Number - Math.Floor(value.Number)) * 86400 + 0.0001), 0, 86399);
         group = new(date.Year, date.Month, date.Day, seconds / 3600, seconds / 60 % 60, seconds % 60);
         return true;
+    }
+
+    private bool IsFilterDate(FormulaValue value, CellStyle? style, out (int Year, int Month, int Day) date)
+    {
+        date = default;
+        return value.Kind == FormulaValueKind.Number && style?.NumberFormat is CellNumberFormat.Date or CellNumberFormat.DateTime &&
+            WorkbookCalendar.TryDateParts(value.Number, DateSystem, out date);
     }
 
     private static WorksheetFilterDateGroup AtLevel(WorksheetFilterDateGroup group, WorksheetFilterDateLevel level) => new(

@@ -10,8 +10,6 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace SparklineXml = "http://schemas.microsoft.com/office/spreadsheetml/2009/9/main";
     private static readonly XNamespace SpreadsheetFormulaXml = "http://schemas.microsoft.com/office/excel/2006/main";
     private static readonly XNamespace SpreadsheetRevision2Xml = "http://schemas.microsoft.com/office/spreadsheetml/2015/revision2";
-    private static readonly string[] SparklineThemeKeys = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
-    private static readonly string[] SparklineDefaultTheme = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"];
 
     private static bool IsSparklineExtension(XElement element) =>
         string.Equals(Attr(element, "uri"), SparklineExtensionUri, StringComparison.OrdinalIgnoreCase) &&
@@ -148,10 +146,10 @@ internal static partial class OpenXmlFormat
             if (group.Element(SparklineXml + name) is not { } node) return fallback;
             string? rgb = Attr(node, "rgb");
             int theme = Integer(Attr(node, "theme"), -1);
-            if (rgb is null && theme >= 0 && theme < SparklineThemeKeys.Length)
+            if (rgb is null && theme >= 0 && theme < WorkbookThemeKeys.Length)
             {
-                var color = Child(scheme, SparklineThemeKeys[theme])?.Elements().FirstOrDefault();
-                rgb = Attr(color, "lastClr") ?? Attr(color, "val") ?? SparklineDefaultTheme[theme];
+                var color = Child(scheme, WorkbookThemeKeys[theme])?.Elements().FirstOrDefault();
+                rgb = Attr(color, "lastClr") ?? Attr(color, "val") ?? WorkbookDefaultTheme[theme];
             }
             int indexed = Integer(Attr(node, "indexed"), -1);
             if (rgb is null && indexed is 0 or 8 or 64) rgb = "000000";

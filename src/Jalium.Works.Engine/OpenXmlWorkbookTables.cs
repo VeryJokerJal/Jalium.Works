@@ -6,7 +6,8 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static ImmutableArray<WorkbookTable> ReadTableParts(PackageReader package, XElement sheet, string sheetPart,
-        int sheetIndex, ImmutableArray<WorksheetMerge> merges, HashSet<string> names, ImmutableArray<CompatibilityNotice>.Builder notices)
+        int sheetIndex, ImmutableArray<WorksheetMerge> merges, HashSet<string> names, FilterImportContext filterContext,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var tables = ImmutableArray.CreateBuilder<WorkbookTable>();
         var seenParts = new HashSet<string>(StringComparer.Ordinal);
@@ -56,7 +57,7 @@ internal static partial class OpenXmlFormat
                 range, columns.ToImmutable(), totalCount == 1, tableStyle) { ShowFilterButtons = autoFilter is not null };
             if (autoFilter is not null)
             {
-                if (TryReadFilter(autoFilter, out var filter) && filter is not null && filter.Range == table.FilterRange)
+                if (TryReadFilter(autoFilter, filterContext, out var filter) && filter is not null && filter.Range == table.FilterRange)
                     table = table with { FilterColumns = filter.Columns };
                 else lossy = true;
             }
@@ -80,6 +81,7 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement? WriteTableParts(PackageWriter package, Worksheet sheet, WorkbookCalculation calculation,
+        IReadOnlyDictionary<WorksheetColorFilter, int> differential,
         int sheetIndex, List<(string Id, string Type, string Target)> relationships, ref int nextId)
     {
         var tables = sheet.Tables;
@@ -96,7 +98,7 @@ internal static partial class OpenXmlFormat
             package.Add($"xl/tables/{filename}", new XElement(S + "table",
                 new XAttribute("id", id), new XAttribute("name", table.Name), new XAttribute("displayName", table.Name),
                 new XAttribute("ref", Range(table.Range)), table.HasTotalsRow ? new XAttribute("totalsRowCount", 1) : new XAttribute("totalsRowShown", 0),
-                table.ShowFilterButtons ? WriteWorksheetFilter(new WorksheetFilter(table.FilterRange, table.FilterColumns), calculation, sheet.Id) : null,
+                table.ShowFilterButtons ? WriteWorksheetFilter(new WorksheetFilter(table.FilterRange, table.FilterColumns), calculation, sheet.Id, differential) : null,
                 new XElement(S + "tableColumns", new XAttribute("count", table.Columns.Length), table.Columns.Select((column, i) =>
                     new XElement(S + "tableColumn", new XAttribute("id", i + 1), new XAttribute("name", column.Title),
                         column.TotalsFunction == WorkbookTableTotalsFunction.None ? null :

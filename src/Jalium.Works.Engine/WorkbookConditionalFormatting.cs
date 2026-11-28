@@ -14,58 +14,64 @@ public sealed partial class WorkbookCalculation
         original = WorkbookPivots.DisplayStyle(sheet, address, original);
         if (sheet.ConditionalFormats.IsEmpty) return new(original, null, null);
         lock (_gate)
+            return ConditionalAppearance(sheet, address, original);
+    }
+
+    private WorksheetCellAppearance ConditionalAppearance(Worksheet sheet, CellAddress address, CellStyle? original)
+    {
+        var key = (sheet.Id, address);
+        if (_formatCache.TryGetValue(key, out var cached)) return cached;
+        if (!_ignoreFilters)
         {
-            var key = (sheetId, address);
-            if (_formatCache.TryGetValue(key, out var cached)) return cached;
             EnsureSpillPlan();
             _remaining = EvaluationBudget;
-            FormulaValue? value = null;
-            string? fill = null, color = null;
-            bool? bold = null, italic = null;
-            WorksheetDataBar? bar = null;
-            WorksheetCellIcon? icon = null;
-            foreach (var rule in sheet.ConditionalFormats)
-            {
-                if (!rule.Areas.Any(area => area.Contains(address)))
-                    continue;
-                var current = value ??= EvaluateCell(sheet, address);
-                switch (rule.Condition)
-                {
-                    case ColorScaleCondition scale:
-                        if (current.Kind != FormulaValueKind.Number || ConditionalScale(sheet, rule, scale, current.Number) is not { } scaled) continue;
-                        fill ??= scaled;
-                        break;
-                    case DataBarCondition bars:
-                        if (current.Kind != FormulaValueKind.Number || ConditionalBar(sheet, rule, bars, current.Number) is not { } drawn) continue;
-                        bar ??= drawn;
-                        break;
-                    case IconSetCondition icons:
-                        if (current.Kind != FormulaValueKind.Number || ConditionalIcon(sheet, rule, icons, current.Number) is not { } drawnIcon) continue;
-                        icon ??= drawnIcon;
-                        break;
-                    default:
-                        if (!ConditionMatches(sheet, address, current, rule)) continue;
-                        break;
-                }
-                fill ??= rule.Format.Fill;
-                color ??= rule.Format.Color;
-                bold ??= rule.Format.Bold;
-                italic ??= rule.Format.Italic;
-                if (rule.StopIfTrue) break;
-            }
-            var style = original;
-            if (fill is not null || color is not null || bold.HasValue || italic.HasValue)
-            {
-                style = (original ?? new CellStyle()) with
-                {
-                    Fill = fill ?? original?.Fill, Color = color ?? original?.Color,
-                    Bold = bold ?? original?.Bold ?? false, Italic = italic ?? original?.Italic ?? false
-                };
-            }
-            var appearance = new WorksheetCellAppearance(style, bar, icon);
-            if (_formatCache.Count < 100_000) _formatCache.Add(key, appearance);
-            return appearance;
         }
+        FormulaValue? value = null;
+        string? fill = null, color = null;
+        bool? bold = null, italic = null;
+        WorksheetDataBar? bar = null;
+        WorksheetCellIcon? icon = null;
+        foreach (var rule in sheet.ConditionalFormats)
+        {
+            if (_ignoreFilters && --_remaining < 0) return default;
+            if (!rule.Areas.Any(area => area.Contains(address))) continue;
+            var current = value ??= _ignoreFilters ? FilterCell(sheet, address).Value : EvaluateCell(sheet, address);
+            switch (rule.Condition)
+            {
+                case ColorScaleCondition scale:
+                    if (current.Kind != FormulaValueKind.Number || ConditionalScale(sheet, rule, scale, current.Number) is not { } scaled) continue;
+                    fill ??= scaled;
+                    break;
+                case DataBarCondition bars:
+                    if (current.Kind != FormulaValueKind.Number || ConditionalBar(sheet, rule, bars, current.Number) is not { } drawn) continue;
+                    bar ??= drawn;
+                    break;
+                case IconSetCondition icons:
+                    if (current.Kind != FormulaValueKind.Number || ConditionalIcon(sheet, rule, icons, current.Number) is not { } drawnIcon) continue;
+                    icon ??= drawnIcon;
+                    break;
+                default:
+                    if (!ConditionMatches(sheet, address, current, rule)) continue;
+                    break;
+            }
+            fill ??= rule.Format.Fill;
+            color ??= rule.Format.Color;
+            bold ??= rule.Format.Bold;
+            italic ??= rule.Format.Italic;
+            if (rule.StopIfTrue) break;
+        }
+        var style = original;
+        if (fill is not null || color is not null || bold.HasValue || italic.HasValue)
+        {
+            style = (original ?? new CellStyle()) with
+            {
+                Fill = fill ?? original?.Fill, Color = color ?? original?.Color,
+                Bold = bold ?? original?.Bold ?? false, Italic = italic ?? original?.Italic ?? false
+            };
+        }
+        var appearance = new WorksheetCellAppearance(style, bar, icon);
+        if (_remaining >= 0 && _formatCache.Count < 100_000) _formatCache.Add(key, appearance);
+        return appearance;
     }
 
     private bool ConditionMatches(Worksheet sheet, CellAddress address, FormulaValue value, WorksheetConditionalFormat rule)
@@ -100,7 +106,7 @@ public sealed partial class WorkbookCalculation
     private bool FormatFormulaMatches(Worksheet sheet, CellAddress address, CellRange firstArea, string formula)
     {
         var shifted = WorkbookReferences.Relocate(formula, address.Row - firstArea.Top, address.Column - firstArea.Left);
-        _remaining = EvaluationBudget;
+        if (!_ignoreFilters) _remaining = EvaluationBudget;
         try
         {
             var result = new FormulaParser(shifted[1..]).Parse().Evaluate(new Evaluation(this, sheet, address));
@@ -116,10 +122,11 @@ public sealed partial class WorkbookCalculation
     {
         var key = (sheet.Id, rule.Id);
         if (_formatStatistics.TryGetValue(key, out var cached)) return cached;
-        _remaining = EvaluationBudget;
+        if (!_ignoreFilters) _remaining = EvaluationBudget;
         var values = new List<FormulaValue>();
         foreach (var address in sheet.Cells.Keys)
         {
+            if (_ignoreFilters && --_remaining < 0) return new(null, null);
             if (!rule.Areas.Any(area => area.Contains(address))) continue;
             var value = EvaluateCell(sheet, address);
             if (_remaining < 0)

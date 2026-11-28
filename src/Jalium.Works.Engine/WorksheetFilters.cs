@@ -11,6 +11,9 @@ public sealed record WorksheetFilterColumn(int Column, WorksheetFilterCriteria C
 [JsonDerivedType(typeof(WorksheetValueFilter), "values")]
 [JsonDerivedType(typeof(WorksheetComparisonFilter), "comparisons")]
 [JsonDerivedType(typeof(WorksheetRankFilter), "rank")]
+[JsonDerivedType(typeof(WorksheetColorFilter), "color")]
+[JsonDerivedType(typeof(WorksheetIconFilter), "icon")]
+[JsonDerivedType(typeof(WorksheetDynamicFilter), "dynamic")]
 public abstract record WorksheetFilterCriteria;
 public sealed record WorksheetValueFilter(ImmutableArray<string> Values, bool IncludeBlank = false) : WorksheetFilterCriteria
 {
@@ -26,6 +29,22 @@ public readonly record struct WorksheetFilterDateGroup(int Year, int? Month = nu
 }
 public enum WorksheetFilterDateLevel { Year, Month, Day, Hour, Minute, Second }
 public sealed record WorksheetRankFilter(int Count, bool Top = true, bool Percent = false) : WorksheetFilterCriteria;
+public enum WorksheetFilterVisualKind { FillColor, FontColor, Icon }
+/// <summary>Matches the resolved fill or font color. Null selects no fill or automatic font color.</summary>
+public sealed record WorksheetColorFilter(WorksheetFilterVisualKind Target, string? Color) : WorksheetFilterCriteria;
+/// <summary>Matches an icon by its zero-based set index. Null selects rows with no icon.</summary>
+public sealed record WorksheetIconFilter(WorksheetIconSet Set, int? Index) : WorksheetFilterCriteria;
+public sealed record WorksheetFilterVisualOptions(ImmutableArray<WorksheetFilterCriteria> Choices, bool IsComplete);
+public sealed record WorksheetDynamicFilter(WorksheetDynamicFilterKind Kind) : WorksheetFilterCriteria;
+public enum WorksheetDynamicFilterKind
+{
+    AboveAverage, BelowAverage, Today, Yesterday, Tomorrow, LastWeek, ThisWeek, NextWeek,
+    LastMonth, ThisMonth, NextMonth, LastQuarter, ThisQuarter, NextQuarter, LastYear, ThisYear, NextYear, YearToDate,
+    Quarter1, Quarter2, Quarter3, Quarter4,
+    January, February, March, April, May, June, July, August, September, October, November, December
+}
+
+internal readonly record struct WorksheetFilterBounds(double Minimum, double? Maximum = null);
 public sealed record WorksheetFilterDateOptions(ImmutableArray<WorksheetFilterDateGroup> Groups, bool IsComplete);
 public sealed record WorksheetComparisonFilter(ImmutableArray<WorksheetFilterComparison> Comparisons, bool MatchAll = false) : WorksheetFilterCriteria;
 public sealed record WorksheetFilterComparison(WorksheetFilterOperator Operator, string Value);
@@ -163,6 +182,9 @@ internal static class WorksheetFilters
     internal static bool HasActive(Worksheet sheet) => sheet.AutoFilter is { Columns.IsEmpty: false } ||
         sheet.Tables.Any(table => !table.FilterColumns.IsEmpty);
 
+    internal static bool UsesVisuals(Worksheet sheet) =>
+        Active(sheet).Any(filter => filter.Columns.Any(column => column.Criteria is WorksheetColorFilter or WorksheetIconFilter));
+
     internal static IEnumerable<WorksheetFilter> Active(Worksheet sheet)
     {
         if (sheet.AutoFilter is { Columns.IsEmpty: false } filter) yield return filter;
@@ -198,6 +220,10 @@ internal static class WorksheetFilters
             comparisons.Comparisons.Length is >= 1 and <= MaximumComparisons &&
             comparisons.Comparisons.All(item => item is not null && Enum.IsDefined(item.Operator) && ValidOperand(item.Value)),
         WorksheetRankFilter rank => rank.Count >= 1 && rank.Count <= (rank.Percent ? 100 : 500),
+        WorksheetColorFilter color => color.Target is WorksheetFilterVisualKind.FillColor or WorksheetFilterVisualKind.FontColor &&
+            WorksheetConditionalFormats.IsColor(color.Color),
+        WorksheetIconFilter icon => Enum.IsDefined(icon.Set) && icon.Index is null or >= 0 and <= 2,
+        WorksheetDynamicFilter dynamic => Enum.IsDefined(dynamic.Kind),
         _ => false
     };
 

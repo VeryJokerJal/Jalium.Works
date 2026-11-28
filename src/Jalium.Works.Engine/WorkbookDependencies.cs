@@ -114,7 +114,8 @@ public sealed partial class WorkbookCalculation
            workbook.Sheets.All(sheet => _sheets.TryGetValue(sheet.Id, out var old) && sheet.Name == old.Name &&
                sheet.Tables.SequenceEqual(old.Tables) && sheet.AutoFilter == old.AutoFilter &&
                sheet.ManuallyHiddenRows.SequenceEqual(old.ManuallyHiddenRows) && sheet.Outline == old.Outline &&
-               sheet.ManuallyHiddenColumns.SequenceEqual(old.ManuallyHiddenColumns));
+               sheet.ManuallyHiddenColumns.SequenceEqual(old.ManuallyHiddenColumns) &&
+               (sheet.ConditionalFormats == old.ConditionalFormats || !WorksheetFilters.UsesVisuals(sheet)));
 
     private IEnumerable<CellKey> ChangedCells(WorkbookDocument workbook, Dictionary<Guid, Worksheet> sheets)
     {

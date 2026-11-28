@@ -156,7 +156,7 @@ public static class WorkbookCalendar
         return value is >= int.MinValue and <= int.MaxValue;
     }
 
-    private static int DateSerial(DateOnly date, WorkbookDateSystem system)
+    internal static int DateSerial(DateOnly date, WorkbookDateSystem system)
         => system == WorkbookDateSystem.Excel1904 ? date.DayNumber - Epoch1904.DayNumber
             : date.DayNumber - Epoch1900.DayNumber + (date >= AfterLeapDay ? 1 : 0);
 }

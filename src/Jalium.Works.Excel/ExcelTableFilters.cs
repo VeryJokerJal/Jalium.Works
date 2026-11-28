@@ -34,4 +34,15 @@ public static partial class ExcelSdk
         return Task.Run(() => new WorkbookCalculation(workbook).GetFilterDates(sheetId, range, absoluteColumn, level,
             maximumGroups, cancellationToken), cancellationToken);
     }
+
+    /// <summary>Finds available filter colors or icons in one column at the requested revision.</summary>
+    public static Task<WorksheetFilterVisualOptions> GetFilterVisualsAsync(WorksSession session, Guid sheetId, CellRange range,
+        int absoluteColumn, WorksheetFilterVisualKind kind, int maximumChoices = 1000, long? revision = null,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var workbook = GetDocument(session, revision);
+        return Task.Run(() => new WorkbookCalculation(workbook).GetFilterVisuals(sheetId, range, absoluteColumn, kind,
+            maximumChoices, cancellationToken), cancellationToken);
+    }
 }

@@ -109,6 +109,6 @@ internal static class WorksheetConditionalFormats
         return true;
     }
 
-    private static bool IsColor(string? color)
+    internal static bool IsColor(string? color)
         => color is null || color.Length == 7 && color[0] == '#' && color.Skip(1).All(char.IsAsciiHexDigit);
 }

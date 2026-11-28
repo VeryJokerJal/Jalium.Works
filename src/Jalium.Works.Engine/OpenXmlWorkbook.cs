@@ -19,10 +19,14 @@ internal static partial class OpenXmlFormat
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
         var stylePart = package.Related(part, "styles");
         var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
-        var styles = ReadCellStyles(styleDocument, stylePart ?? part, notices);
+        var themePart = package.Related(part, "theme");
+        var palette = new WorkbookColors(themePart is null ? null : package.TryXml(themePart), styleDocument);
+        var styles = ReadCellStyles(styleDocument, palette, stylePart ?? part, notices);
         if (styles.Length > 0 && styles[0]?.Locked == false)
             notices.Add(Loss("XLS-DEFAULT-PROTECTION", stylePart ?? part, "默认未锁定样式仅应用于显式单元格，空白位置在保护模式下保持锁定。"));
-        var differential = ReadDifferentialFormats(Child(styleDocument, "dxfs"));
+        var differentialFormats = Child(styleDocument, "dxfs");
+        var differential = ReadDifferentialFormats(differentialFormats, palette);
+        var filterContext = new FilterImportContext(palette, differentialFormats, dateSystem);
         var sharedPart = package.Related(part, "sharedStrings");
         string[] strings = sharedPart is not null && package.TryXml(sharedPart) is { } table
             ? Items(table, "si").Select(SpreadsheetText).ToArray() : [];
@@ -137,7 +141,7 @@ internal static partial class OpenXmlFormat
             var outline = ReadWorksheetOutline(package, sheet, sheetPart, hiddenRows, notices);
             if (!outline.VerifiedManualRows.IsEmpty) explicitManualRows[sheetId] = outline.VerifiedManualRows;
             var merges = ReadMerges(package, Child(sheet, "mergeCells"), sheets.Count, sheetPart, notices);
-            var nativeTables = ReadTableParts(package, sheet, sheetPart, sheets.Count, merges, tableNames, notices);
+            var nativeTables = ReadTableParts(package, sheet, sheetPart, sheets.Count, merges, tableNames, filterContext, notices);
             var legacyArrays = ReadLegacyArrays(package, sheetPart, sheets.Count, cells, legacyRanges, merges, nativeTables,
                 ref totalArrays, ref totalArrayCells, notices);
             string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
@@ -147,7 +151,7 @@ internal static partial class OpenXmlFormat
                 FrozenPane = pane,
                 Protection = ReadWorksheetProtection(Child(sheet, "sheetProtection"), sheetPart, notices),
                 EditableRanges = ReadEditableRanges(Child(sheet, "protectedRanges"), sheetPart, notices),
-                AutoFilter = ReadWorksheetFilter(Child(sheet, "autoFilter"), sheetPart, notices),
+                AutoFilter = ReadWorksheetFilter(Child(sheet, "autoFilter"), filterContext, sheetPart, notices),
                 PrintSettings = ReadWorksheetPrinting(package, sheet, sheetName, printNames[scopes.Count], sheetPart, notices),
                 ManuallyHiddenRows = outline.ManualRows,
                 ManuallyHiddenColumns = outline.ManualColumns,
@@ -162,7 +166,7 @@ internal static partial class OpenXmlFormat
                 DrawingPassthrough = worksheetDrawing.Passthrough,
                 Notes = ReadWorksheetNotes(package, sheet, sheetPart, sheets.Count, noteBudget, notices),
                 DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(),
-                ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"), differential, sheets.Count, sheetPart, notices)
+                ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"), differential, palette, sheets.Count, sheetPart, notices)
             };
             if (!WorksheetFilters.FitsBudget(modeledSheet))
             {
@@ -188,7 +192,8 @@ internal static partial class OpenXmlFormat
             LegacyImplicitIntersection = ReadLegacyFormulaMode(main),
             Protection = ReadWorkbookProtection(Child(main, "workbookProtection"), part, notices)
         };
-        return SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) }, explicitManualRows);
+        return SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) },
+            explicitManualRows, filterContext.DynamicBounds);
     }
 
     private static ImmutableArray<WorkbookDefinedName> ReadDefinedNames(PackageReader package, XElement? source,
@@ -293,11 +298,13 @@ internal static partial class OpenXmlFormat
             "t" => node.Value, "r" => Child(node, "t")?.Value ?? "", _ => ""
         }) ?? []);
 
-    private static CellStyle?[] ReadCellStyles(XElement? source, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
+    private static CellStyle?[] ReadCellStyles(XElement? source, WorkbookColors palette, string part,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         if (source is null)
             return [];
         var fonts = Items(Child(source, "fonts"), "font").ToArray();
+        var defaultColor = Child(fonts.FirstOrDefault(), "color");
         var fills = Items(Child(source, "fills"), "fill").ToArray();
         var inherited = Items(Child(source, "cellStyleXfs"), "xf").ToArray();
         var customFormats = new Dictionary<int, CellNumberFormat>();
@@ -318,6 +325,12 @@ internal static partial class OpenXmlFormat
             int fontIndex = Integer(Attr(xf, "fontId")), fillIndex = Integer(Attr(xf, "fillId")), number = Integer(Attr(xf, "numFmtId"));
             var font = fontIndex >= 0 && fontIndex < fonts.Length ? fonts[fontIndex] : null;
             var fill = fillIndex >= 0 && fillIndex < fills.Length ? Child(fills[fillIndex], "patternFill") : null;
+            var fontColor = Child(font, "color");
+            bool automaticFont = fontColor is null || WorkbookColors.IsAutomatic(fontColor) ||
+                Attr(fontColor, "theme") is not null && XNode.DeepEquals(fontColor, defaultColor);
+            string? fontRgb = automaticFont ? null : palette.Resolve(fontColor);
+            string? pattern = Attr(fill, "patternType");
+            string? fillRgb = pattern == "none" ? null : palette.Resolve(Child(fill, "fgColor"));
             var numeric = number switch
             {
                 2 or 4 => CellNumberFormat.Decimal, 9 or 10 => CellNumberFormat.Percent,
@@ -340,12 +353,11 @@ internal static partial class OpenXmlFormat
                 || alignment is not null && (Attr(alignment, "horizontal") is not (null or "general" or "left" or "center" or "right" or "centerContinuous") ||
                     alignment.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "horizontal"))
                 || font?.Elements().Any(element => element.Name.LocalName is not ("name" or "sz" or "family" or "color" or "scheme" or "charset" or "b" or "i")) == true
-                || (fontIndex > 0 && Child(font, "color") is { } custom && Attr(custom, "rgb") is null)
-                || (fillIndex > 1 && (Attr(fill, "patternType") != "solid" || Attr(Child(fill, "fgColor"), "rgb") is null)))
+                || !automaticFont && fontRgb is null || fillIndex > 1 && pattern != "none" && (pattern != "solid" || fillRgb is null))
                 notices.Add(Loss("XLS-FORMATTING", part, "日期、定制数字格式、主题样式、边框或特殊对齐以受支持的样式呈现。"));
             var protection = ReadCellProtection(xf, inherited);
             var style = new CellStyle(Child(font, "b") is { } bold && Attr(bold, "val") is not ("0" or "false"),
-                HexColor(Attr(Child(font, "color"), "rgb")), HexColor(Attr(Child(fill, "fgColor"), "rgb")),
+                fontRgb, fillRgb,
                 numeric, Child(font, "i") is { } italic && Attr(italic, "val") is not ("0" or "false"))
                 { HorizontalAlignment = horizontal, Locked = protection.Locked, HiddenFormula = protection.Hidden };
             return style == new CellStyle() ? null : style;
@@ -359,6 +371,9 @@ internal static partial class OpenXmlFormat
         var indices = new Dictionary<CellStyle, int> { [styles[0]] = 0 };
         var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats).Where(NeedsDifferentialFormat).Select(rule => rule.Format)
             .Distinct().Select((format, index) => (format, index)).ToDictionary(item => item.format, item => item.index);
+        var filterDifferential = document.Sheets.SelectMany(WorksheetFilters.Active).SelectMany(filter => filter.Columns)
+            .Select(column => column.Criteria).OfType<WorksheetColorFilter>().Distinct()
+            .Select((format, index) => (format, index: index + differential.Count)).ToDictionary(item => item.format, item => item.index);
         var relationship = new List<(string Id, string Type, string Target)>();
         var externalReferences = WriteExternalWorkbookLinks(package, document, relationship);
         var cacheLinks = new List<XElement>();
@@ -468,14 +483,14 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetColumns(columns, columnOutline),
                 new XElement(S + "sheetData", rows),
                 WriteWorksheetProtection(sheet.Protection), WriteEditableRanges(sheet.EditableRanges),
-                WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id), WriteMerges(package, sheet.Merges, i),
+                WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id, filterDifferential), WriteMerges(package, sheet.Merges, i),
                 WriteConditionalFormats(package, sheet.ConditionalFormats, i, differential), WriteValidations(package, sheet.Validations, i),
                 WriteWorksheetPrinting(sheet.PrintSettings),
                 WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
                 WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId),
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
-                WriteTableParts(package, sheet, calculation, i, sheetRelationships, ref tableId),
+                WriteTableParts(package, sheet, calculation, filterDifferential, i, sheetRelationships, ref tableId),
                 WriteWorksheetExtensions(package, sheet, sourceNames, i)),
                 SheetMime + "worksheet+xml");
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
@@ -497,7 +512,8 @@ internal static partial class OpenXmlFormat
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
             WriteWorkbookExtensions(document)));
         package.Relationships(part, relationship.ToArray());
-        package.Add("xl/styles.xml", WriteCellStyles(styles, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
+        package.Add("xl/styles.xml", WriteCellStyles(styles, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
+            filterDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
     }
 
     private static double? ReadRowHeight(XElement? row, string attribute, string part,
@@ -550,7 +566,8 @@ internal static partial class OpenXmlFormat
         _ => value.Text ?? ""
     };
 
-    private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, IReadOnlyList<ConditionalCellFormat> differential)
+    private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, IReadOnlyList<ConditionalCellFormat> differential,
+        IReadOnlyList<WorksheetColorFilter> filterDifferential)
     {
         var dates = new XElement(S + "numFmts");
         foreach (var format in styles.Select(style => style.NumberFormat).Distinct())
@@ -609,7 +626,8 @@ internal static partial class OpenXmlFormat
             new XElement(S + "cellStyleXfs", new XAttribute("count", 1), new XElement(S + "xf", new XAttribute("numFmtId", 0),
                 new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0))),
             formats, new XElement(S + "cellStyles", new XAttribute("count", 1), new XElement(S + "cellStyle",
-                new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))), WriteDifferentialFormats(differential));
+                new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))),
+            WriteDifferentialFormats(differential, filterDifferential));
     }
 
     private static int NumberFormatId(CellNumberFormat format) => format switch

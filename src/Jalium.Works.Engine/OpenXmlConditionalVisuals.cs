@@ -6,7 +6,7 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static WorksheetCondition? ReadConditionalVisual(XElement rule, string type)
+    private static WorksheetCondition? ReadConditionalVisual(XElement rule, string type, WorkbookColors palette)
     {
         if (rule.Elements().FirstOrDefault() is not { } payload || payload.ElementsAfterSelf().Any() ||
             payload.Name != rule.Name.Namespace + type ||
@@ -22,7 +22,7 @@ internal static partial class OpenXmlFormat
         }
         var thresholds = stops.MoveToImmutable();
         var colors = parts.Skip(thresholds.Length).ToArray();
-        if (colors.Any(element => element.Name != rule.Name.Namespace + "color" || !HasOnlyAttributes(element, "rgb")))
+        if (colors.Any(element => element.Name != rule.Name.Namespace + "color"))
             return null;
 
         if (type == "colorScale" && HasOnlyAttributes(payload) && (thresholds.Length is 2 or 3) && colors.Length == thresholds.Length)
@@ -30,25 +30,19 @@ internal static partial class OpenXmlFormat
             var scale = ImmutableArray.CreateBuilder<WorksheetColorStop>(thresholds.Length);
             for (int index = 0; index < thresholds.Length; index++)
             {
-                if (HexColor(Attr(colors[index], "rgb")) is not { } color) return null;
+                if (palette.Resolve(colors[index]) is not { } color) return null;
                 scale.Add(new(thresholds[index], color));
             }
             return new ColorScaleCondition(scale.MoveToImmutable());
         }
         if (type == "dataBar" && thresholds.Length == 2 && colors.Length == 1 &&
-            HasOnlyAttributes(payload, "minLength", "maxLength", "showValue") && HexColor(Attr(colors[0], "rgb")) is { } barColor)
+            HasOnlyAttributes(payload, "minLength", "maxLength", "showValue") && palette.Resolve(colors[0]) is { } barColor)
             return new DataBarCondition(thresholds[0], thresholds[1], barColor,
                 ReadLength("minLength", 10), ReadLength("maxLength", 90), IsEnabled(payload, "showValue"));
         if (type == "iconSet" && thresholds.Length == 3 && colors.Length == 0 &&
             HasOnlyAttributes(payload, "iconSet", "reverse", "showValue"))
         {
-            WorksheetIconSet? icons = Attr(payload, "iconSet") switch
-            {
-                "3Arrows" => WorksheetIconSet.Arrows,
-                null or "3TrafficLights1" => WorksheetIconSet.TrafficLights,
-                "3Symbols" => WorksheetIconSet.Symbols,
-                _ => null
-            };
+            var icons = ReadWorksheetIconSet(Attr(payload, "iconSet") ?? "3TrafficLights1");
             if (icons is { } set)
                 return new IconSetCondition(set, thresholds, Flag(payload, "reverse"), IsEnabled(payload, "showValue"));
         }
@@ -57,6 +51,17 @@ internal static partial class OpenXmlFormat
         int ReadLength(string attribute, int fallback) =>
             Attr(payload, attribute) is { } value ? Integer(value, -1) : fallback;
     }
+
+    private static WorksheetIconSet? ReadWorksheetIconSet(string? token) => token switch
+    {
+        "3Arrows" => WorksheetIconSet.Arrows, "3TrafficLights1" => WorksheetIconSet.TrafficLights,
+        "3Symbols" => WorksheetIconSet.Symbols, _ => null
+    };
+
+    private static string WorksheetIconSetToken(WorksheetIconSet set) => set switch
+    {
+        WorksheetIconSet.Arrows => "3Arrows", WorksheetIconSet.Symbols => "3Symbols", _ => "3TrafficLights1"
+    };
 
     private static WorksheetConditionalThreshold? ReadThreshold(XElement element)
     {
@@ -86,10 +91,7 @@ internal static partial class OpenXmlFormat
                 bar.ShowValue ? null : new XAttribute("showValue", 0),
                 WriteThreshold(bar.Minimum), WriteThreshold(bar.Maximum), WriteVisualColor(bar.Color)),
             IconSetCondition icons => new(S + "iconSet",
-                new XAttribute("iconSet", icons.Set switch
-                {
-                    WorksheetIconSet.Arrows => "3Arrows", WorksheetIconSet.Symbols => "3Symbols", _ => "3TrafficLights1"
-                }),
+                new XAttribute("iconSet", WorksheetIconSetToken(icons.Set)),
                 icons.ShowValue ? null : new XAttribute("showValue", 0), icons.Reverse ? new XAttribute("reverse", 1) : null,
                 icons.Thresholds.Select(WriteThreshold)),
             _ => throw new InvalidOperationException("未知条件图形。")

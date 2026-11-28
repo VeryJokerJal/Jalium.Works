@@ -6,26 +6,30 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static ConditionalCellFormat?[] ReadDifferentialFormats(XElement? parent)
+    private static ConditionalCellFormat?[] ReadDifferentialFormats(XElement? parent, WorkbookColors palette)
         => Items(parent, "dxf").Select(item =>
         {
             var font = Child(item, "font");
             var color = Child(font, "color");
             var pattern = Child(Child(item, "fill"), "patternFill");
-            var fill = Child(pattern, "bgColor") ?? Child(pattern, "fgColor");
+            var foreground = Child(pattern, "fgColor");
+            var background = Child(pattern, "bgColor");
+            var fill = Attr(pattern, "patternType") == "solid" ? foreground ?? background : background ?? foreground;
+            string? fontRgb = palette.Resolve(color), fillRgb = palette.Resolve(fill);
             if (item.Elements().Any(member => member.Name.LocalName is not ("font" or "fill")) ||
                 font?.Elements().Any(member => member.Name.LocalName is not ("color" or "b" or "i")) == true ||
                 Child(item, "fill") is not null && pattern is null || Attr(pattern, "patternType") is not (null or "solid") ||
-                color is not null && HexColor(Attr(color, "rgb")) is null || fill is not null && HexColor(Attr(fill, "rgb")) is null)
+                color is not null && fontRgb is null || fill is not null && fillRgb is null)
                 return null;
-            return new ConditionalCellFormat(HexColor(Attr(fill, "rgb")), HexColor(Attr(color, "rgb")),
+            return new ConditionalCellFormat(fillRgb, fontRgb,
                 FontToggle(Child(font, "b")), FontToggle(Child(font, "i")));
         }).ToArray();
 
     private static bool? FontToggle(XElement? element) => element is null ? null : Attr(element, "val") is not ("0" or "false" or "off");
 
     private static ImmutableArray<WorksheetConditionalFormat> ReadConditionalFormats(PackageReader package, IEnumerable<XElement> blocks,
-        IReadOnlyList<ConditionalCellFormat?> differential, int sheet, string location, ImmutableArray<CompatibilityNotice>.Builder notices)
+        IReadOnlyList<ConditionalCellFormat?> differential, WorkbookColors palette, int sheet, string location,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var rules = new List<(int Priority, WorksheetConditionalFormat Rule)>();
         bool loss = false;
@@ -60,7 +64,7 @@ internal static partial class OpenXmlFormat
                 int index = Integer(styleId, -1);
                 var style = styleId is null ? new ConditionalCellFormat()
                     : index >= 0 && index < differential.Count ? differential[index] : null;
-                var condition = ReadSheetCondition(item);
+                var condition = ReadSheetCondition(item, palette);
                 if (item.Name != block.Name.Namespace + "cfRule" || priority < 1 || style is null || condition is null)
                 {
                     loss = true;
@@ -77,11 +81,11 @@ internal static partial class OpenXmlFormat
         return rules.OrderBy(item => item.Priority).Select(item => item.Rule).ToImmutableArray();
     }
 
-    private static WorksheetCondition? ReadSheetCondition(XElement item)
+    private static WorksheetCondition? ReadSheetCondition(XElement item, WorkbookColors palette)
     {
         string? type = Attr(item, "type");
         if (type is "colorScale" or "dataBar" or "iconSet")
-            return ReadConditionalVisual(item, type);
+            return ReadConditionalVisual(item, type, palette);
         if (item.Elements().Any(child => child.Name != item.Name.Namespace + "formula") ||
             item.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not
                 ("type" or "priority" or "dxfId" or "stopIfTrue" or "operator" or "text" or "rank" or "bottom" or "percent" or "aboveAverage" or "equalAverage" or "stdDev")))
@@ -195,16 +199,16 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static XElement? WriteDifferentialFormats(IReadOnlyList<ConditionalCellFormat> formats)
+    private static XElement? WriteDifferentialFormats(IReadOnlyList<ConditionalCellFormat> formats, IReadOnlyList<WorksheetColorFilter> filterColors)
     {
-        if (formats.Count == 0) return null;
-        return new XElement(S + "dxfs", new XAttribute("count", formats.Count), formats.Select(format =>
+        if (formats.Count == 0 && filterColors.Count == 0) return null;
+        return new XElement(S + "dxfs", new XAttribute("count", formats.Count + filterColors.Count), formats.Select(format =>
         {
             var font = new XElement(S + "font", Toggle("b", format.Bold), Toggle("i", format.Italic),
                 format.Color is { } text ? ColorElement("color", text) : null);
             return new XElement(S + "dxf", font.HasElements ? font : null,
                 format.Fill is { } fill ? new XElement(S + "fill", new XElement(S + "patternFill", ColorElement("bgColor", fill))) : null);
-        }));
+        }), filterColors.Select(WriteColorFilterDifferential));
 
         static XElement? Toggle(string name, bool? flag) => flag is { } value
             ? new XElement(S + name, value ? null : new XAttribute("val", 0)) : null;

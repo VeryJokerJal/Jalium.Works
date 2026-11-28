@@ -60,9 +60,10 @@ public sealed partial class WorkbookCalculation
         List<double> samples = [];
         if (thresholds.Any(stop => stop.Kind != WorksheetThresholdKind.Number))
         {
-            _remaining = EvaluationBudget;
+            if (!_ignoreFilters) _remaining = EvaluationBudget;
             foreach (var address in sheet.Cells.Keys)
             {
+                if (_ignoreFilters && --_remaining < 0) return null;
                 if (!rule.Areas.Any(area => area.Contains(address))) continue;
                 var cell = EvaluateCell(sheet, address);
                 if (_remaining < 0) return _visualLimits[key] = null;
