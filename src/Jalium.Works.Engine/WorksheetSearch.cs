@@ -43,7 +43,8 @@ public static class WorksheetSearch
         bool Matches(CellAddress address, Cell cell)
         {
             if (cell.Input.Contains(query, StringComparison.OrdinalIgnoreCase)) return true;
-            bool formatted = cell.IsFormula || cell.Style?.NumberFormat is CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime;
+            bool formatted = cell.IsFormula || cell.Style is { NumberFormatCode: not null } or { BuiltInNumberFormatId: not null } ||
+                cell.Style?.NumberFormat is CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime;
             return formatted && calculation.Inspect(sheetId, address).DisplayValue.Display(cell.Style, culture: null, calculation.DateSystem)
                 .Contains(query, StringComparison.OrdinalIgnoreCase);
         }

@@ -74,6 +74,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutlineRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PasteTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RangeFillTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NumberFormatTools))]
     public ExcelEditor() : base(DocumentKind.Workbook)
     {
         _tools = new SheetTools(this);
@@ -188,6 +189,7 @@ public partial class ExcelEditor : DocumentPane
         CancelSearch();
         CancelCut();
         _tools.RangeFill.Close();
+        _tools.NumberFormats.Close();
         _tools.SortOpen = false;
         _tools.Protection.Close();
         _tools.Cleanup.Close();
@@ -266,6 +268,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Notes.ResetSheet();
         _tools.SortOpen = false;
         _tools.FreezeOpen = false;
+        _tools.NumberFormats.Close();
         BindGrid(resetView: true);
         _tools.RefreshSheets(_workbook.Sheets, _selectedSheet);
         _tools.Conditions.Refresh();
@@ -357,6 +360,16 @@ public partial class ExcelEditor : DocumentPane
         Execute(new SetWorksheetRowHeight(sheet.Id, grid.Anchor.Row, height));
     }
 
+    private void ApplyColumnWidth()
+    {
+        CommitPendingInput();
+        if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
+        string text = _tools.ColumnWidthText.Trim();
+        double? width = text.Length == 0 ? null :
+            double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out double value) ? value : double.NaN;
+        Execute(new SetWorksheetColumnWidth(sheet.Id, grid.Anchor.Column, width));
+    }
+
     private void EditMerges(string operation)
     {
         if (operation is "Across" or "ResetAcross")
@@ -405,13 +418,16 @@ public partial class ExcelEditor : DocumentPane
             fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
             active is { IsFormula: true } ? PresentFormula(active.Input) :
             active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
+            && active.Style is { NumberFormatCode: null, BuiltInNumberFormatId: null }
             && _calculation is { } calculation && calculation.Value(sheet.Id, grid.Anchor) is { Kind: FormulaValueKind.Number, Number: >= 0 } serial
             ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
         _formulaDirty = false;
         var selected = grid.Selection;
         _tools.PasteSpecial.RefreshTarget();
         _tools.RangeFill.Refresh();
+        _tools.NumberFormats.RefreshSelection();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
+        _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
         bool stale = reading?.ImportedStaleValue is not null;
@@ -469,6 +485,9 @@ public partial class ExcelEditor : DocumentPane
         var previous = sheet.Cells.GetValueOrDefault(address);
         if (kind == CellValueKind.Auto && previous is { IsFormula: true } && content == PresentFormula(previous.Input))
             return;
+        if (kind == CellValueKind.Auto && previous?.Style is { } style &&
+            (style.NumberFormatCode == "@" || style.BuiltInNumberFormatId == 49))
+            kind = CellValueKind.Text;
         if (kind == CellValueKind.Auto && content.StartsWith('=') && !CanonicalFormula(content, out content))
         {
             Report?.Invoke("请输入符合所选语言语法的公式。");
@@ -532,7 +551,7 @@ public partial class ExcelEditor : DocumentPane
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid)
             return;
         var range = grid.Selection;
-        if (range.Count > 20_000)
+        if (range.Count > ExcelSdk.MaximumFormattedCells)
         {
             Report?.Invoke("一次最多可设置 20,000 个单元格的格式。");
             return;
@@ -557,7 +576,7 @@ public partial class ExcelEditor : DocumentPane
                 "Fill" => style with { Fill = existing.Fill is null ? "#E1EFE3" : null },
                 "Across" => style with { HorizontalAlignment = CellHorizontalAlignment.CenterAcross },
                 "ResetAcross" => style with { HorizontalAlignment = CellHorizontalAlignment.General },
-                _ => style with { NumberFormat = Enum.Parse<CellNumberFormat>(mode) }
+                _ => style with { NumberFormat = Enum.Parse<CellNumberFormat>(mode), NumberFormatCode = null, BuiltInNumberFormatId = null }
             };
             edits[address] = cell with { Style = updated };
         }
@@ -799,8 +818,9 @@ public partial class ExcelEditor : DocumentPane
         private bool _managerOpen;
         private bool _freezeOpen, _structureOpen, _formatToolsOpen, _mergeToolsOpen;
         private string _freezeStatus = "未冻结";
-        private string _rowHeightText = "";
+        private string _rowHeightText = "", _columnWidthText = "";
         private (Guid Sheet, int Row, double? Height) _rowHeight;
+        private (Guid Sheet, int Column, double? Width) _columnWidth;
 
         internal SheetTools(ExcelEditor owner)
         {
@@ -826,6 +846,7 @@ public partial class ExcelEditor : DocumentPane
             ArrayFormulas = new ArrayFormulaTools(owner);
             Sparklines = new SparklineTools(owner);
             Drawings = new DrawingTools(owner);
+            NumberFormats = new NumberFormatTools(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); Notes.Close(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure);
             RenameSheetCommand = new(owner.RenameSheet, () => owner.CanEditStructure);
@@ -850,6 +871,8 @@ public partial class ExcelEditor : DocumentPane
             ToggleStructureCommand = new(() => StructureOpen = !StructureOpen, () => owner.CanEdit);
             StructureCommand = new(value => { if (value is string operation) owner.EditStructure(operation); }, _ => owner.CanEdit);
             ApplyRowHeightCommand = new(owner.ApplyRowHeight, () => owner.CanEdit &&
+                (owner.ActiveSheet?.Protection is null or { AllowFormatting: true }));
+            ApplyColumnWidthCommand = new(owner.ApplyColumnWidth, () => owner.CanEdit &&
                 (owner.ActiveSheet?.Protection is null or { AllowFormatting: true }));
         }
 
@@ -886,6 +909,7 @@ public partial class ExcelEditor : DocumentPane
         public ArrayFormulaTools ArrayFormulas { get; }
         public SparklineTools Sparklines { get; }
         public DrawingTools Drawings { get; }
+        public NumberFormatTools NumberFormats { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public WorksCommand RenameSheetCommand { get; }
@@ -910,7 +934,9 @@ public partial class ExcelEditor : DocumentPane
         public WorksCommand ToggleStructureCommand { get; }
         public WorksCommand StructureCommand { get; }
         public WorksCommand ApplyRowHeightCommand { get; }
+        public WorksCommand ApplyColumnWidthCommand { get; }
         public string RowHeightText { get => _rowHeightText; set => Set(ref _rowHeightText, value); }
+        public string ColumnWidthText { get => _columnWidthText; set => Set(ref _columnWidthText, value); }
         public string Address { get => _address; set => Set(ref _address, value); }
         public string Formula { get => _formula; set => Set(ref _formula, value); }
         public string Query
@@ -973,7 +999,12 @@ public partial class ExcelEditor : DocumentPane
         public bool FormatToolsOpen
         {
             get => _formatToolsOpen;
-            set { if (Set(ref _formatToolsOpen, value)) Notify(nameof(FormatToolsVisibility)); }
+            set
+            {
+                if (!Set(ref _formatToolsOpen, value)) return;
+                if (!value) NumberFormats.Close();
+                Notify(nameof(FormatToolsVisibility));
+            }
         }
         public Visibility FormatToolsVisibility => UiState.Visible(FormatToolsOpen);
         public bool MergeToolsOpen
@@ -996,7 +1027,7 @@ public partial class ExcelEditor : DocumentPane
             Sort.RefreshSnapshot();
             ToggleFreezeCommand.Requery(); FreezeCommand.Requery();
             ToggleStructureCommand.Requery(); StructureCommand.Requery();
-            ApplyRowHeightCommand.Requery();
+            ApplyRowHeightCommand.Requery(); ApplyColumnWidthCommand.Requery();
             Names.UpdateCommands();
             Validation.UpdateCommands();
             Conditions.UpdateCommands();
@@ -1021,6 +1052,15 @@ public partial class ExcelEditor : DocumentPane
             if (state == _rowHeight) return;
             _rowHeight = state;
             RowHeightText = height?.ToString("G", CultureInfo.CurrentCulture) ?? "";
+        }
+
+        internal void RefreshColumnWidth(Worksheet sheet, int column)
+        {
+            double? width = sheet.ColumnWidths.TryGetValue(column, out double current) ? current : null;
+            var state = (sheet.Id, column, width);
+            if (state == _columnWidth) return;
+            _columnWidth = state;
+            ColumnWidthText = width?.ToString("G", CultureInfo.CurrentCulture) ?? "";
         }
 
         internal void RefreshSheets(ImmutableArray<Worksheet> sheets, Guid selected)

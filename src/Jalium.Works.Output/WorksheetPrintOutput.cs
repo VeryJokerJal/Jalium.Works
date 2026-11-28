@@ -166,12 +166,14 @@ public static partial class DocumentOutput
             void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1)
             {
                 var color = settings.Monochrome || settings.Draft ? ink : FixedPageColor.Parse(style?.Color, ink);
-                DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, color, overflow, column);
+                DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, color, overflow, column,
+                    suppressFormatColor: settings.Monochrome || settings.Draft);
             }
         }
 
         private void DrawWorksheetPrintValue(WorksheetPageDrawing drawing, WorkbookCalculation calculator, Guid sheetId,
-            CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column)
+            CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column,
+            bool suppressFormatColor = false)
         {
             var value = calculator.Value(sheetId, address);
             var alignment = style?.HorizontalAlignment switch
@@ -181,9 +183,14 @@ public static partial class DocumentOutput
                 CellHorizontalAlignment.Left => ParagraphAlignment.Left,
                 _ => value.Kind == FormulaValueKind.Number ? ParagraphAlignment.Right : ParagraphAlignment.Left
             };
-            string text = value.Display(style, culture, calculator.DateSystem);
+            var presented = value.Present(style, culture, calculator.DateSystem);
+            if (!suppressFormatColor && presented.Color is { } sectionColor)
+                color = FixedPageColor.Parse(calculator.GetCellAppearance(sheetId, address).ConditionalColor ?? sectionColor, color);
             var type = new TextPiece("", null, 9.5f, color, style?.Bold ?? false, style?.Italic ?? false);
             float left = bounds.Left + 4, top = bounds.Top + 3, width = bounds.Width - 8;
+            string text = presented.HasFill
+                ? presented.Fit(width, part => Lines([type with { Text = part }], float.PositiveInfinity, type.Points).First().Width)
+                : presented.Text;
             if (value.Kind != FormulaValueKind.Text || alignment != ParagraphAlignment.Left ||
                 !overflow.CanExtend(column) || text.AsSpan().IndexOfAny('\r', '\n') >= 0)
             {

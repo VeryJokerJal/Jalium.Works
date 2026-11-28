@@ -68,5 +68,6 @@ public sealed record WorksheetCellIcon(WorksheetIconSet Set, int Level, bool Sho
 public readonly record struct WorksheetCellAppearance(CellStyle? Style, WorksheetDataBar? DataBar, WorksheetCellIcon? Icon)
 {
     internal bool SuppressIconValue { get; init; }
+    internal string? ConditionalColor { get; init; }
     public bool ShowValue => !SuppressIconValue && DataBar?.ShowValue != false && Icon?.ShowValue != false;
 }

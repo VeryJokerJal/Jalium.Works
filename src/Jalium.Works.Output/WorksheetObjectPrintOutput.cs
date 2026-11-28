@@ -38,7 +38,7 @@ public static partial class DocumentOutput
             var columns = new AnchoredPrintAxis(layout.ColumnRank(area.Left), layout.ColumnRank(area.Right + 1),
                 settings.RepeatColumns is { } columnTitles ? layout.ColumnRank(columnTitles.First) : 0,
                 settings.RepeatColumns is { } endColumnTitles ? layout.ColumnRank(endColumnTitles.Last + 1) : 0,
-                column => column * WorksheetGridLayout.ColumnWidth * point);
+                column => layout.VisibleColumnPosition(column) * point);
             double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
             if (settings.FitToPages)
             {

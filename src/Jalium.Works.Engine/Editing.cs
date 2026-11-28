@@ -117,6 +117,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DeleteWorksheetSparklines), "deleteWorksheetSparklines")]
 [JsonDerivedType(typeof(SetWorksheetNote), "setWorksheetNote")]
 [JsonDerivedType(typeof(SetWorksheetRowHeight), "setWorksheetRowHeight")]
+[JsonDerivedType(typeof(SetWorksheetColumnWidth), "setWorksheetColumnWidth")]
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
 [JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
 [JsonDerivedType(typeof(RefreshWorksheetPivot), "refreshWorksheetPivot")]
@@ -754,7 +755,7 @@ internal static class DocumentValidation
     {
         if (!address.IsValid || (cell != null && (cell.Input is null || cell.Input.Length > 32_767
             || !Enum.IsDefined(cell.ValueKind) || cell.Style is { } style &&
-            (!Enum.IsDefined(style.NumberFormat) || !Enum.IsDefined(style.HorizontalAlignment))
+            (!Enum.IsDefined(style.NumberFormat) || !Enum.IsDefined(style.HorizontalAlignment) || !WorksheetNumberFormatting.IsValid(style))
             || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
     }

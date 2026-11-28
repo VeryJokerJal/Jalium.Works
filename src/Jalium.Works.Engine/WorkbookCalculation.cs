@@ -26,9 +26,14 @@ public readonly record struct FormulaValue(FormulaValueKind Kind, double Number,
         => Display(style, culture, WorkbookDateSystem.Excel1900);
 
     public string Display(CellStyle? style, CultureInfo? culture, WorkbookDateSystem dateSystem)
+        => Present(style, culture, dateSystem).Text;
+
+    public WorksheetNumberPresentation Present(CellStyle? style, CultureInfo? culture, WorkbookDateSystem dateSystem)
     {
         culture ??= CultureInfo.CurrentCulture;
-        return Kind switch
+        if (WorksheetNumberFormatting.TryPresent(this, style, culture, dateSystem, out var custom))
+            return custom;
+        return new(Kind switch
         {
             FormulaValueKind.Number when style?.NumberFormat is CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime
                 => WorkbookCalendar.Format(Number, style.NumberFormat, dateSystem),
@@ -42,7 +47,7 @@ public readonly record struct FormulaValue(FormulaValueKind Kind, double Number,
             FormulaValueKind.Text or FormulaValueKind.Error => Text ?? "",
             FormulaValueKind.Boolean => Number == 0 ? "FALSE" : "TRUE",
             _ => ""
-        };
+        });
     }
 
     internal static FormulaValue FromCell(Cell cell) => cell.ValueKind switch

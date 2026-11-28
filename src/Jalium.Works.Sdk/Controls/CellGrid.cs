@@ -115,7 +115,7 @@ public partial class CellGrid : Control
     internal int FrozenRows => Math.Min(_rows.CountBefore(Math.Min(_sheet?.FrozenPane.Rows ?? 0, RowLimit)),
         Math.Max(0, RowsThatFit(0, DataHeight, includePartial: false) - 1));
     internal int FrozenColumns => Math.Min(_columns.CountBefore(Math.Min(_sheet?.FrozenPane.Columns ?? 0, ColumnLimit)),
-        Math.Max(0, (_columnStops is null ? UniformVisibleColumns : ColumnsThatFit(0, DataWidth, false)) - 1));
+        Math.Max(0, (!HasVariableColumns ? UniformVisibleColumns : ColumnsThatFit(0, DataWidth, false)) - 1));
     internal double ColumnWidth => WorksheetGridLayout.ColumnWidth * _zoom;
     internal double HeaderHeight => 28 * _zoom;
     internal double RowHeaderWidth => 53 * _zoom;
@@ -607,7 +607,7 @@ public partial class CellGrid : Control
 
     internal double FrozenColumnsWidth => ColumnPosition(FrozenColumns);
 
-    internal int VisibleColumnsIncludingPartial => _columnStops is null
+    internal int VisibleColumnsIncludingPartial => !HasVariableColumns
         ? Math.Max(0, Math.Min(RemainingColumns, (int)Math.Ceiling(DataWidth / ColumnWidth)))
         : FrozenColumns + ColumnsThatFit(_firstColumn, Math.Max(0, DataWidth - FrozenColumnsWidth), true);
 
@@ -670,7 +670,7 @@ public partial class CellGrid : Control
         int rank = Math.Clamp(VisibleRankAt(offset < band ? offset : RowPosition(_firstRow) + offset - band),
             0, Math.Max(0, _visibleRowCount - 1));
         double horizontal = Math.Max(0, point.X - RowHeaderWidth);
-        int column = _columnStops is null
+        int column = !HasVariableColumns
             ? ColumnAtSlot(Math.Clamp((int)Math.Floor(horizontal / ColumnWidth), 0, Math.Max(0, VisibleColumns - 1)))
             : ColumnForRank(ColumnRankAt(horizontal < FrozenColumnsWidth ? horizontal :
                 ColumnPosition(_firstColumn) + horizontal - FrozenColumnsWidth));
@@ -683,16 +683,19 @@ public partial class CellGrid : Control
     private double DataWidth => Math.Max(0, (_surface?.ActualWidth ?? 0) - RowHeaderWidth);
     private int VisibleRows => FrozenRows + Math.Max(1, RowsThatFit(_firstRow, Math.Max(0, DataHeight - FrozenRowsHeight), includePartial: false));
     private int UniformVisibleColumns => _visibleColumnCount == 0 ? 0 : Math.Clamp((int)(DataWidth / ColumnWidth), 1, _visibleColumnCount);
-    private int VisibleColumns => _columnStops is null || _visibleColumnCount == 0 ? UniformVisibleColumns :
+    private bool HasVariableColumns => _columnStops is not null || _layout?.HasVariableColumnWidths == true;
+    private int VisibleColumns => !HasVariableColumns || _visibleColumnCount == 0 ? UniformVisibleColumns :
         FrozenColumns + Math.Max(1, ColumnsThatFit(_firstColumn, Math.Max(0, DataWidth - FrozenColumnsWidth), false));
     private int ScrollableRows => VisibleRows - FrozenRows;
     private int ScrollableColumns => VisibleColumns - FrozenColumns;
 
     private double ColumnPosition(int rank) => _columnStops is { } stops
-        ? stops[Math.Clamp(rank, 0, stops.Length - 1)] * _zoom : rank * ColumnWidth;
+        ? stops[Math.Clamp(rank, 0, stops.Length - 1)] * _zoom
+        : (_layout?.VisibleColumnPosition(rank) ?? rank * WorksheetGridLayout.ColumnWidth) * _zoom;
 
     private int ColumnRankAt(double offset)
     {
+        if (_columnStops is null) return _layout?.VisibleColumnAt(offset / _zoom) ?? 0;
         int index = Array.BinarySearch(_columnStops!, offset / _zoom);
         return index < 0 ? ~index - 1 : index;
     }
@@ -735,7 +738,7 @@ public partial class CellGrid : Control
         }
         int columnRank = _columns.CountBefore(address.Column);
         int column = ScrollTo(columnRank, FrozenColumns, _firstColumn, ScrollableColumns);
-        if (_columnStops is not null && columnRank >= FrozenColumns)
+        if (HasVariableColumns && columnRank >= FrozenColumns)
         {
             double start = ColumnPosition(columnRank + 1) - Math.Max(0, DataWidth - FrozenColumnsWidth);
             int fit = ColumnRankAt(start);
@@ -766,7 +769,7 @@ public partial class CellGrid : Control
         int maximumRow = Math.Max(FrozenRows, Math.Min(_visibleRowCount - 1, lastStart));
         _firstRow = Math.Clamp(_firstRow, FrozenRows, maximumRow);
         int maximumColumn = _visibleColumnCount - ScrollableColumns;
-        if (_columnStops is not null)
+        if (HasVariableColumns)
         {
             double lastOffset = Math.Max(0, ColumnPosition(_visibleColumnCount) - (DataWidth - FrozenColumnsWidth));
             int lastColumn = ColumnRankAt(lastOffset);
@@ -1137,10 +1140,15 @@ public sealed class CellSurface : FrameworkElement
             }
             var reading = calc.Inspect(sheet.Id, address);
             var value = reading.DisplayValue;
-            var text = value.Display(style, culture: null, calc.DateSystem).ReplaceLineEndings(" ");
-            if (text.Length > 200) text = text[..200];
+            var presented = value.Present(style, culture: null, calc.DateSystem);
+            string? color = presented.Color is { } sectionColor
+                ? calc.GetCellAppearance(sheet.Id, address).ConditionalColor ?? sectionColor : style?.Color;
             var foreground = reading.ImportedStaleValue.HasValue ? DocumentSecondary : value.Kind == FormulaValueKind.Error
-                ? ColorBrush("#984A50") : style?.Color is { } color ? ColorBrush(color) : Ink;
+                ? ColorBrush("#984A50") : color is not null ? ColorBrush(color) : Ink;
+            double size = 12.8 * zoom;
+            var text = presented.HasFill ? presented.Fit(rect.Width - 12, MeasureNumber) : presented.Text;
+            text = text.ReplaceLineEndings(" ");
+            if (text.Length > 200) text = text[..(char.IsHighSurrogate(text[199]) ? 199 : 200)];
             if (reading.ImportedStaleValue.HasValue)
                 context.DrawRectangle(StaleCacheIndicator, null, new Rect(rect.Left + 3, rect.Top + 3, 3, 3));
             var alignment = style?.HorizontalAlignment switch
@@ -1149,8 +1157,17 @@ public sealed class CellSurface : FrameworkElement
                 CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => TextAlignment.Center,
                 CellHorizontalAlignment.Right => TextAlignment.Right, _ => value.Kind == FormulaValueKind.Number ? TextAlignment.Right : TextAlignment.Left
             };
-            DrawText(context, text, rect, 12.8 * zoom, foreground, alignment, style?.Bold ?? false, style?.Italic ?? false,
-                clipToCell: grid.ClipCellText);
+            bool custom = style is { NumberFormatCode: not null } or { BuiltInNumberFormatId: not null };
+            DrawText(context, text, rect, size, foreground, alignment, style?.Bold ?? false, style?.Italic ?? false,
+                clipToCell: grid.ClipCellText || custom, overflowHashes: custom && value.Kind == FormulaValueKind.Number);
+
+            double MeasureNumber(string part)
+            {
+                var formatted = new FormattedText(part, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+                    CellTypeface(style?.Bold ?? false, style?.Italic ?? false), size, foreground, 1);
+                TextMeasurement.MeasureText(formatted);
+                return formatted.WidthIncludingTrailingWhitespace;
+            }
         }
     }
 
@@ -1180,15 +1197,14 @@ public sealed class CellSurface : FrameworkElement
     }
 
     private void DrawText(DrawingContext context, string value, Rect rect, double size, Brush brush, TextAlignment alignment,
-        bool bold = false, bool italic = false, bool clipToCell = false)
+        bool bold = false, bool italic = false, bool clipToCell = false, bool overflowHashes = false)
     {
         if (value.Length == 0 || rect.Width <= 12)
             return;
-        var key = new TextKey(value, rect.Width - 12, size, brush, CultureInfo.CurrentCulture, bold, italic, clipToCell);
+        var key = new TextKey(value, rect.Width - 12, size, brush, CultureInfo.CurrentCulture, bold, italic, clipToCell, overflowHashes);
         if (!_textLayouts.TryGetValue(key, out var text))
         {
-            var typeface = new Typeface(new FontFamily("Segoe UI"), italic ? FontStyles.Italic : FontStyles.Normal,
-                bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
+            var typeface = CellTypeface(bold, italic);
             text = clipToCell ? FitCellPreview(key, typeface) : new FormattedText(value, key.Culture, FlowDirection.LeftToRight,
                 typeface, size, brush, 1)
             {
@@ -1207,10 +1223,18 @@ public sealed class CellSurface : FrameworkElement
         if (clipToCell) context.Pop();
     }
 
+    private static Typeface CellTypeface(bool bold, bool italic) => new(new FontFamily("Segoe UI"),
+        italic ? FontStyles.Italic : FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
+
     private static FormattedText FitCellPreview(TextKey key, Typeface typeface)
     {
         var text = Measure(key.Value);
         if (text.WidthIncludingTrailingWhitespace <= key.Width) return text;
+        if (key.OverflowHashes)
+        {
+            double width = Measure("#").Width;
+            return Measure(width <= 0 ? "" : new string('#', (int)Math.Clamp(Math.Floor(key.Width / width), 0, 128)));
+        }
 
         var best = Measure("…");
         if (best.Width > key.Width) return Measure(string.Empty);
@@ -1238,5 +1262,5 @@ public sealed class CellSurface : FrameworkElement
     }
 
     private readonly record struct TextKey(string Value, double Width, double Size, Brush Brush, CultureInfo Culture,
-        bool Bold, bool Italic, bool ClipToCell);
+        bool Bold, bool Italic, bool ClipToCell, bool OverflowHashes);
 }

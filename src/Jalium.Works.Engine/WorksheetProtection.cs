@@ -142,7 +142,7 @@ public static class WorksheetProtectionPolicy
             if (protection.AllowFilter && (command is ClearWorksheetAdvancedFilter ||
                 command is ApplyWorksheetAdvancedFilter advanced && sheet.AdvancedFilter is { IsActive: true } active && advanced.Source == active.Source))
                 continue;
-            if (command is SetWorksheetRowHeight && protection.AllowFormatting) continue;
+            if ((command is SetWorksheetRowHeight or SetWorksheetColumnWidth) && protection.AllowFormatting) continue;
             throw new SpreadsheetProtectionException("工作表已保护，当前操作需要先取消保护。", sheet.Id);
         }
     }

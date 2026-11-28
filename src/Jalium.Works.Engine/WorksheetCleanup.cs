@@ -222,7 +222,8 @@ public static class WorksheetCleanup
         if (DateOnly.TryParseExact(value, "yyyy-MM-dd", culture, DateTimeStyles.None, out var date) &&
             WorkbookCalendar.TryGetSerial(date, default, dateSystem, out double serial))
             return (new Cell(serial.ToString(culture), CellValueKind.Number,
-                (style ?? new CellStyle()) with { NumberFormat = CellNumberFormat.Date }), true, false, "ISO 日期");
+                (style ?? new CellStyle()) with { NumberFormat = CellNumberFormat.Date, NumberFormatCode = null, BuiltInNumberFormatId = null }),
+                true, false, "ISO 日期");
         if (isNumber)
         {
             if (value.Count(char.IsAsciiDigit) > 15) return (text, false, true, "保留超过 15 位的数字");

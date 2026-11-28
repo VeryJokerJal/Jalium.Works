@@ -132,16 +132,17 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
             ? source.ManuallyHiddenColumns.Select(MoveCoordinate).OfType<int>().ToImmutableArray()
             : source.ManuallyHiddenColumns;
         var outline = moveCells ? source.Outline?.Rebase(this) : source.Outline;
-        var heights = moveCells && Axis == WorksheetAxis.Row ? MoveRowHeights(source.RowHeights) : source.RowHeights;
+        var heights = moveCells && Axis == WorksheetAxis.Row ? MoveAxisSizes(source.RowHeights) : source.RowHeights;
+        var widths = moveCells && Axis == WorksheetAxis.Column ? MoveAxisSizes(source.ColumnWidths) : source.ColumnWidths;
         var updated = cells.ToImmutable();
         var revised = ReferenceEquals(updated, source.Cells) && pane == source.FrozenPane && rules == source.Validations &&
             merges == source.Merges && conditional == source.ConditionalFormats && editable == source.EditableRanges &&
             filter == source.AutoFilter && advanced == source.AdvancedFilter && sort == source.SortState && print == source.PrintSettings &&
-            heights == source.RowHeights && outline == source.Outline && hiddenColumns.SequenceEqual(source.ManuallyHiddenColumns) &&
+            heights == source.RowHeights && widths == source.ColumnWidths && outline == source.Outline && hiddenColumns.SequenceEqual(source.ManuallyHiddenColumns) &&
             (hidden == source.ManuallyHiddenRows || hidden.SequenceEqual(source.ManuallyHiddenRows))
             ? source : source with { Cells = updated, FrozenPane = pane, Validations = rules, Merges = merges,
                 ConditionalFormats = conditional, EditableRanges = editable, AutoFilter = filter, AdvancedFilter = advanced, SortState = sort, ManuallyHiddenRows = hidden,
-                PrintSettings = print, RowHeights = heights, ManuallyHiddenColumns = hiddenColumns, Outline = outline };
+                PrintSettings = print, RowHeights = heights, ColumnWidths = widths, ManuallyHiddenColumns = hiddenColumns, Outline = outline };
         var change = this;
         revised = WorkbookCharts.RewriteSources(revised, formula => WorkbookReferences.RewriteStructure(formula, source.Name, edited.Name, change));
         revised = WorkbookSparklines.Rebase(revised, edited.Id, change);
@@ -149,15 +150,15 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
             WorksheetDrawings.Rebase(source, WorkbookCharts.Rebase(source, revised, this), this), this), this) : revised;
     }
 
-    private ImmutableDictionary<int, double> MoveRowHeights(ImmutableDictionary<int, double> heights)
+    private ImmutableDictionary<int, double> MoveAxisSizes(ImmutableDictionary<int, double> sizes)
     {
         int first = Index;
-        if (heights.IsEmpty || heights.Keys.All(row => row < first)) return heights;
+        if (sizes.IsEmpty || sizes.Keys.All(coordinate => coordinate < first)) return sizes;
         var updated = ImmutableDictionary.CreateBuilder<int, double>();
-        foreach (var (row, height) in heights)
+        foreach (var (coordinate, size) in sizes)
         {
-            if (MoveCoordinate(row) is { } adjusted) updated.Add(adjusted, height);
-            else if (Insert) throw new InvalidOperationException("插入会将自定义行高移出工作表边界。");
+            if (MoveCoordinate(coordinate) is { } adjusted) updated.Add(adjusted, size);
+            else if (Insert) throw new InvalidOperationException("插入会将自定义行列尺寸移出工作表边界。");
         }
         return updated.ToImmutable();
     }

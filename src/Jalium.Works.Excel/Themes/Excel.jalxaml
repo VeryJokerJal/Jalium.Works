@@ -523,6 +523,8 @@
                   <sdk:WorkButton Height="32" Padding="8,0" Content="时间" AccessibleName="时钟时间格式"
                                     Command="{Binding FormatCommand}" CommandParameter="Time" />
                   <sdk:WorkButton Height="32" Padding="8,0" Content="日期和时间" Command="{Binding FormatCommand}" CommandParameter="DateTime" />
+                  <sdk:WorkButton Height="32" Padding="8,0" Content="自定义" Command="{Binding NumberFormats.Toggle}"
+                                  IsCurrent="{Binding NumberFormats.IsOpen}" AccessibleName="自定义数字格式" />
                   <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="9,0" />
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作簿日期系统" VerticalAlignment="Center" Margin="0,0,7,0" />
                   <sdk:WorkButton Height="32" Padding="9,0" Content="1900" AccessibleName="使用 1900 日期系统"
@@ -533,6 +535,41 @@
                                     ToolTip="保留原序列号，用 1904 日期系统显示" />
                 </StackPanel>
               </DockPanel>
+            </Border>
+            <Border Margin="13,6,13,6" Padding="12,9" CornerRadius="8" Background="{DynamicResource Works.Rail}"
+                    Visibility="{Binding NumberFormats.PanelVisibility}">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,16,0">
+                  <TextBlock Text="格式代码" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="应用格式" Height="34" Padding="10,0" Margin="6,0,0,0"
+                                    Style="{StaticResource Works.Primary}" Command="{Binding NumberFormats.Apply}" />
+                    <TextBox Height="34" MaxLength="1024" Style="{StaticResource Works.Field}"
+                             Text="{Binding NumberFormats.Code, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="自定义数字格式代码" />
+                  </DockPanel>
+                  <TextBlock Text="请检查格式代码的分段和标记。" Style="{StaticResource Works.SecondaryText}"
+                             Visibility="{Binding NumberFormats.ErrorVisibility}" Margin="0,4,0,0" />
+                  <WrapPanel Margin="0,5,0,0">
+                    <sdk:WorkButton Content="整数" Command="{Binding NumberFormats.UsePreset}" CommandParameter="Whole" Height="28" Padding="8,0" />
+                    <sdk:WorkButton Content="千位分隔" Command="{Binding NumberFormats.UsePreset}" CommandParameter="Grouped" Height="28" Padding="8,0" />
+                    <sdk:WorkButton Content="会计" Command="{Binding NumberFormats.UsePreset}" CommandParameter="Accounting" Height="28" Padding="8,0" />
+                    <sdk:WorkButton Content="分数" Command="{Binding NumberFormats.UsePreset}" CommandParameter="Fraction" Height="28" Padding="8,0" />
+                    <sdk:WorkButton Content="科学计数" Command="{Binding NumberFormats.UsePreset}" CommandParameter="Scientific" Height="28" Padding="8,0" />
+                    <sdk:WorkButton Content="分段" Command="{Binding NumberFormats.UsePreset}" CommandParameter="Sections" Height="28" Padding="8,0" />
+                  </WrapPanel>
+                </StackPanel>
+                <Border Grid.Column="1" Background="{DynamicResource Works.Paper}" Padding="11,7" CornerRadius="6">
+                  <StackPanel>
+                    <TextBlock Text="{Binding NumberFormats.PreviewLabel}" Style="{StaticResource Works.SecondaryText}" />
+                    <TextBlock Text="{Binding NumberFormats.Preview}" Style="{StaticResource Works.SectionTitle}"
+                               Visibility="{Binding NumberFormats.PlainPreviewVisibility}" FontSize="18" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                    <TextBlock Text="{Binding NumberFormats.Preview}" Style="{StaticResource Works.SectionTitle}" Foreground="{Binding NumberFormats.PreviewBrush}"
+                               Visibility="{Binding NumberFormats.ColoredPreviewVisibility}" FontSize="18" Margin="0,6,0,0" TextTrimming="CharacterEllipsis" />
+                  </StackPanel>
+                </Border>
+              </Grid>
             </Border>
             <Border Margin="13,5,13,3" Padding="9,5" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1" CornerRadius="6" Visibility="{Binding Validation.PromptVisibility}">
@@ -576,6 +613,12 @@
                            Text="{Binding RowHeightText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                            automation:AutomationProperties.Name="当前行高度" />
                   <sdk:WorkButton Height="32" Content="设定行高" Margin="6,0,0,0" Command="{Binding ApplyRowHeightCommand}" />
+                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="8,0" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="列宽（字符）" Margin="0,0,6,0" VerticalAlignment="Center" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="32" Width="70" MaxLength="8" PlaceholderText="默认"
+                           Text="{Binding ColumnWidthText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="当前列宽" />
+                  <sdk:WorkButton Height="32" Content="设定列宽" Margin="6,0,0,0" Command="{Binding ApplyColumnWidthCommand}" />
                 </StackPanel>
               </DockPanel>
             </Border>

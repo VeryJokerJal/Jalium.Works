@@ -7,10 +7,11 @@ internal static partial class OpenXmlFormat
 {
     private static readonly string[] WorkbookThemeKeys = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
     private static readonly string[] WorkbookDefaultTheme = ["FFFFFF", "000000", "E7E6E6", "44546A", "4472C4", "ED7D31", "A5A5A5", "FFC000", "5B9BD5", "70AD47", "0563C1", "954F72"];
+    internal static string DefaultIndexedWorkbookColor(int index) => "#" + WorkbookColors.DefaultIndexed[index];
 
     private sealed class WorkbookColors
     {
-        private static readonly string[] DefaultIndexed =
+        internal static readonly string[] DefaultIndexed =
         [
             "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",
             "000000", "FFFFFF", "FF0000", "00FF00", "0000FF", "FFFF00", "FF00FF", "00FFFF",

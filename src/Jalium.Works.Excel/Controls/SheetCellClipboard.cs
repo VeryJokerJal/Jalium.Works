@@ -67,6 +67,7 @@ public partial class ExcelEditor
                     style = style with
                     {
                         NumberFormat = CellNumberFormat.General,
+                        NumberFormatCode = null, BuiltInNumberFormatId = null,
                         HorizontalAlignment = style.HorizontalAlignment == CellHorizontalAlignment.CenterAcross ? CellHorizontalAlignment.Center : style.HorizontalAlignment,
                         Color = WorksClipboard.ValidColor(style.Color) ? style.Color : null,
                         Fill = WorksClipboard.ValidColor(style.Fill) ? style.Fill : null

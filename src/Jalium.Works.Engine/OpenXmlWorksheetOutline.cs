@@ -9,7 +9,7 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace OutlineVisibility = "https://works.jalium.app/worksheet-visibility/1";
 
     private sealed record OutlineReadResult(WorksheetOutline? Outline, ImmutableArray<int> ManualRows,
-        ImmutableArray<int> ManualColumns, ImmutableArray<int> VerifiedManualRows);
+        ImmutableArray<int> ManualColumns, ImmutableArray<int> VerifiedManualRows, ImmutableDictionary<int, double> ColumnWidths);
 
     private static OutlineReadResult ReadWorksheetOutline(PackageReader package, XElement sheet, string part,
         SortedSet<int> hiddenRows, ImmutableArray<CompatibilityNotice>.Builder notices)
@@ -30,6 +30,7 @@ internal static partial class OpenXmlFormat
         var columnLevels = new SortedDictionary<int, int>();
         var columnMarkers = new HashSet<int>();
         var hiddenColumns = new SortedSet<int>();
+        var widths = ImmutableDictionary.CreateBuilder<int, double>();
         foreach (var column in Items(Child(sheet, "cols"), "col"))
         {
             package.CheckCancellation();
@@ -40,17 +41,25 @@ internal static partial class OpenXmlFormat
                 unsupported = true;
                 continue;
             }
-            if (!HasOnlyAttributes(column, "min", "max", "hidden", "outlineLevel", "collapsed"))
+            if (!HasOnlyAttributes(column, "min", "max", "hidden", "outlineLevel", "collapsed", "width", "customWidth"))
                 unsupported = true;
             int level = Level(column);
             bool collapsed = Attr(column, "collapsed") is "1" or "true";
             bool hidden = Attr(column, "hidden") is "1" or "true";
-            if (level == 0 && !collapsed && !hidden) continue;
+            double? width = Attr(column, "width") is { } raw ? Number(raw, double.NaN) : null;
+            if (!WorksheetGridLayout.ValidWidth(width))
+            {
+                unsupported = true;
+                width = null;
+            }
+            hidden |= width == 0;
+            if (level == 0 && !collapsed && !hidden && !width.HasValue) continue;
             for (int index = first; index <= last; index++)
             {
                 if (level != 0) columnLevels[index] = level;
                 if (collapsed) columnMarkers.Add(index);
                 if (hidden) hiddenColumns.Add(index);
+                if (width.HasValue) widths[index] = width.Value;
             }
         }
         var settings = Child(Child(sheet, "sheetPr"), "outlinePr");
@@ -102,7 +111,7 @@ internal static partial class OpenXmlFormat
         }
         if (unsupported)
             notices.Add(Loss("XLS-OUTLINE-DESIGN", part, "无法映射的大纲标记、列宽或列样式需要在源文件中保留。"));
-        return new OutlineReadResult(outline, [.. manualRows], [.. manualColumns], [.. verifiedRows.Distinct().Order()]);
+        return new OutlineReadResult(outline, [.. manualRows], [.. manualColumns], [.. verifiedRows.Distinct().Order()], widths.ToImmutable());
 
         int Level(XElement node)
         {
@@ -169,15 +178,17 @@ internal static partial class OpenXmlFormat
         => outline is null ? null : new(S + "outlinePr", new XAttribute("summaryBelow", outline.SummaryBelow),
             new XAttribute("summaryRight", outline.SummaryRight), new XAttribute("showOutlineSymbols", outline.ShowSymbols));
 
-    private static XElement? WriteWorksheetColumns(WorksheetColumnVisibility visibility, OutlineAxisExport outline)
+    private static XElement? WriteWorksheetColumns(WorksheetColumnVisibility visibility, OutlineAxisExport outline,
+        ImmutableDictionary<int, double> widths)
     {
-        if (visibility.Hidden.IsEmpty && outline.Coordinates.Count == 0) return null;
+        if (visibility.Hidden.IsEmpty && outline.Coordinates.Count == 0 && widths.IsEmpty) return null;
         var columns = new XElement(S + "cols");
         int first = -1, last = -1;
-        (int Level, bool Marker, bool Hidden) previous = default;
-        foreach (int index in visibility.Hidden.Concat(outline.Coordinates).Distinct().Order())
+        (int Level, bool Marker, bool Hidden, double? Width) previous = default;
+        foreach (int index in visibility.Hidden.Concat(outline.Coordinates).Concat(widths.Keys).Distinct().Order())
         {
-            var style = (outline.Level(index), outline.IsSummary(index), !visibility.IsVisible(index));
+            var style = (outline.Level(index), outline.IsSummary(index), !visibility.IsVisible(index),
+                widths.TryGetValue(index, out double width) ? (double?)width : null);
             if (first < 0 || index != last + 1 || previous != style)
             {
                 Flush();
@@ -194,7 +205,9 @@ internal static partial class OpenXmlFormat
             if (first < 0) return;
             columns.Add(new XElement(S + "col", new XAttribute("min", first + 1), new XAttribute("max", last + 1),
                 previous.Level > 0 ? new XAttribute("outlineLevel", previous.Level) : null,
-                previous.Hidden ? new XAttribute("hidden", 1) : null, previous.Marker ? new XAttribute("collapsed", 1) : null));
+                previous.Hidden ? new XAttribute("hidden", 1) : null, previous.Marker ? new XAttribute("collapsed", 1) : null,
+                previous.Width is { } width ? new XAttribute("width", width) : null,
+                previous.Width.HasValue ? new XAttribute("customWidth", 1) : null));
         }
     }
 

@@ -1247,7 +1247,8 @@ public static partial class DocumentOutput
                 var visibility = calculator.GetRowVisibility(sheet.Id);
                 if (!visibility.IsComplete) throw new InvalidDataException($"工作表「{sheet.Name}」的筛选超出计算预算。");
                 var columns = calculator.GetColumnVisibility(sheet.Id);
-                if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue || !columns.Hidden.IsEmpty)
+                if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue ||
+                    !sheet.ColumnWidths.IsEmpty || !columns.Hidden.IsEmpty)
                 {
                     RenderAnchoredWorksheet(target, sheet, calculator, visibility, columns, sheet.PrintSettings ?? DefaultObjectPrint);
                     if (target.LastPage == _pageCount) return;

@@ -684,6 +684,22 @@ Windows 默认模板在同一组部件开启图片拖放。使用自定义模板
 
 `PowerPointSdk.SetReadingOrder` 接收每个对象恰好一次的标识列表，绘制顺序由原对象数组决定。`SetObjectAccessibility` 设置原生替代文字及装饰标记。`GetReadingOrder` 默认跳过装饰对象，编辑工具可包含它们。独立顺序保存在 JWORK 及 PPTX 的 Works 扩展内，供 Jalium 编辑器和 `WorksLayout.GetAccessibilityTree` 使用。桌面画布可用 Alt 加左右方向键按该顺序选择。[阅读顺序示例](../samples/Jalium.Works.Sdk.Headless/SlideAccessibilityExample.cs)
 
+## Excel 数字格式
+
+`ExcelSdk.SetNumberFormat(session, sheetId, selection, code)` 在一次可撤销的编辑中为选区应用原生格式代码。传入 `null` 恢复常规格式。现有数字、文本、公式和其他单元格样式保留。`ExcelSdk.GetCellPresentation(session, sheetId, address, culture)` 可在指定修订中读取相同的显示文字和格式颜色。
+
+```csharp
+var format = """#,##0.00;[Red](#,##0.00);"—";"科目 "@""";
+ExcelSdk.SetNumberFormat(workbook, sheetId, range, format);
+var display = ExcelSdk.GetCellPresentation(workbook, sheetId, address);
+```
+
+数字格式窗格使用 ExcelEditor 的可替换 JALXAML 模板，选择单元格后显示实时预览。网格和固定版式共用分段、条件、颜色、千位与缩放、货币、会计填充、百分比、分数、科学计数和日期时间规则。区域代码可指定货币符号以及日期的月份和星期名称。日期按工作簿的 1900 或 1904 系统解读。[Excel 格式代码](https://support.microsoft.com/en-us/excel/review-guidelines-for-customizing-a-number-format)
+
+XLSX 与 JWORK 保留格式代码。高级区域历法、扩展数字系统和旧式自定义调色板仍有显示限制。会计格式可按可用宽度重复字符，指定字符宽的留白目前以空格近似。无法解析的代码在兼容报告中标记为有限显示，重写 XLSX 时保留原代码或内置编号。[数字格式回归用例](../tests/Jalium.Works.Tests/WorksheetNumberFormattingTests.cs)
+
+行列窗格可设置当前列的宽度。SDK 可提交 `SetWorksheetColumnWidth(sheetId, column, width)` 命令。列索引从零开始，宽度使用 XLSX 的数字字符单位。传入 `null` 可恢复默认宽度。列宽随行列结构编辑移动，网格和固定版式共用列宽数据。
+
 ## 工作簿和工作表编辑保护
 
 `SetWorkbookProtection`、`SetWorksheetProtection` 和 `SetWorksheetEditableRanges` 通过常规事务提交保护规则。文件和命令仅保存校验值。使用 `SpreadsheetProtectionKey.Create` 从宿主短时持有的密码生成校验信息，或传空校验值启用无需密码的保护。Windows 编辑器提供相同操作以及选区锁定。

@@ -172,7 +172,7 @@ internal static partial class OpenXmlFormat
                 Drawings = worksheetDrawing.Drawings,
                 DrawingPassthrough = worksheetDrawing.Passthrough,
                 Notes = ReadWorksheetNotes(package, sheet, sheetPart, sheets.Count, noteBudget, notices),
-                DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(),
+                DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(), ColumnWidths = outline.ColumnWidths,
                 ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"),
                     extensions.FirstOrDefault(IsConditionalFormatExtension)?.Elements().FirstOrDefault(),
                     differential, palette, sheets.Count, sheetPart, notices)
@@ -324,22 +324,22 @@ internal static partial class OpenXmlFormat
         var defaultColor = Child(fonts.FirstOrDefault(), "color");
         var fills = Items(Child(source, "fills"), "fill").ToArray();
         var inherited = Items(Child(source, "cellStyleXfs"), "xf").ToArray();
-        var customFormats = new Dictionary<int, CellNumberFormat>();
+        var customFormats = new Dictionary<int, string>();
+        bool lostNumberFormat = false, limitedNumberFormat = false;
         foreach (var element in Items(Child(source, "numFmts"), "numFmt"))
         {
-            var code = Attr(element, "formatCode")?.Replace("\\-", "-", StringComparison.Ordinal)
-                .Replace("\\ ", " ", StringComparison.Ordinal).ToLowerInvariant();
-            customFormats.TryAdd(Integer(Attr(element, "numFmtId")), code switch
-            {
-                "yyyy-mm-dd" => CellNumberFormat.Date,
-                "hh:mm:ss" => CellNumberFormat.Time,
-                "yyyy-mm-dd hh:mm:ss" => CellNumberFormat.DateTime,
-                _ => CellNumberFormat.General
-            });
+            if (Attr(element, "formatCode") is { } code && WorksheetNumberFormatting.IsStoredCode(code))
+                customFormats.TryAdd(Integer(Attr(element, "numFmtId"), -1), code);
+            else lostNumberFormat = true;
         }
-        return Items(Child(source, "cellXfs"), "xf").Select(xf =>
+        var result = Items(Child(source, "cellXfs"), "xf").Select(xf =>
         {
-            int fontIndex = Integer(Attr(xf, "fontId")), fillIndex = Integer(Attr(xf, "fillId")), number = Integer(Attr(xf, "numFmtId"));
+            int fontIndex = Integer(Attr(xf, "fontId")), fillIndex = Integer(Attr(xf, "fillId"));
+            string? numberAttribute = Attr(xf, "numFmtId");
+            int baseIndex = Integer(Attr(xf, "xfId"), -1);
+            if ((numberAttribute is null || Attr(xf, "applyNumberFormat") is "0" or "false") && baseIndex >= 0 && baseIndex < inherited.Length)
+                numberAttribute = Attr(inherited[baseIndex], "numFmtId");
+            int number = Integer(numberAttribute);
             var font = fontIndex >= 0 && fontIndex < fonts.Length ? fonts[fontIndex] : null;
             var fill = fillIndex >= 0 && fillIndex < fills.Length ? Child(fills[fillIndex], "patternFill") : null;
             var fontColor = Child(font, "color");
@@ -348,16 +348,19 @@ internal static partial class OpenXmlFormat
             string? fontRgb = automaticFont ? null : palette.Resolve(fontColor);
             string? pattern = Attr(fill, "patternType");
             string? fillRgb = pattern == "none" ? null : palette.Resolve(Child(fill, "fgColor"));
-            var numeric = number switch
+            string? rawCode = customFormats.GetValueOrDefault(number);
+            string? builtInCode = rawCode is null ? WorksheetNumberFormatting.BuiltInCode(number) : null;
+            var numeric = (rawCode, number) switch
             {
-                2 or 4 => CellNumberFormat.Decimal, 9 or 10 => CellNumberFormat.Percent,
-                5 or 6 or 7 or 8 or 44 => CellNumberFormat.Currency,
-                14 or 15 or 16 or 17 => CellNumberFormat.Date,
-                18 or 19 or 20 or 21 or 45 or 47 => CellNumberFormat.Time,
-                22 => CellNumberFormat.DateTime,
-                _ => CellNumberFormat.General
+                (null, 4) => CellNumberFormat.Decimal, (null, 10) => CellNumberFormat.Percent, (null, 7) => CellNumberFormat.Currency,
+                _ => WorksheetNumberFormatting.Category(rawCode ?? builtInCode)
             };
-            if (customFormats.TryGetValue(number, out var customFormat)) numeric = customFormat;
+            int? builtIn = rawCode is null && number is > 0 and < 164 and not (4 or 7 or 10) ? number : null;
+            if (rawCode is not null && !WorksheetNumberFormatting.SupportsCode(rawCode) || builtIn is not null && builtInCode is null)
+                limitedNumberFormat = true;
+            if (number >= 164 && rawCode is null) lostNumberFormat = true;
+            if (rawCode is "yyyy-mm-dd" or "hh:mm:ss" or "yyyy-mm-dd hh:mm:ss")
+                rawCode = null;
             var alignment = Child(xf, "alignment");
             var horizontal = Attr(alignment, "horizontal") switch
             {
@@ -365,20 +368,27 @@ internal static partial class OpenXmlFormat
                 "centerContinuous" => CellHorizontalAlignment.CenterAcross,
                 _ => CellHorizontalAlignment.General
             };
-            if (number > 0 && numeric == CellNumberFormat.General || number is >= 14 and <= 22 or 45 or 47
-                || Integer(Attr(xf, "borderId")) > 0
+            if (Integer(Attr(xf, "borderId")) > 0
                 || alignment is not null && (Attr(alignment, "horizontal") is not (null or "general" or "left" or "center" or "right" or "centerContinuous") ||
                     alignment.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "horizontal"))
                 || font?.Elements().Any(element => element.Name.LocalName is not ("name" or "sz" or "family" or "color" or "scheme" or "charset" or "b" or "i")) == true
                 || !automaticFont && fontRgb is null || fillIndex > 1 && pattern != "none" && (pattern != "solid" || fillRgb is null))
-                notices.Add(Loss("XLS-FORMATTING", part, "日期、定制数字格式、主题样式、边框或特殊对齐以受支持的样式呈现。"));
+                notices.Add(Loss("XLS-FORMATTING", part, "主题样式、边框或特殊对齐以受支持的样式呈现。"));
             var protection = ReadCellProtection(xf, inherited);
             var style = new CellStyle(Child(font, "b") is { } bold && Attr(bold, "val") is not ("0" or "false"),
                 fontRgb, fillRgb,
                 numeric, Child(font, "i") is { } italic && Attr(italic, "val") is not ("0" or "false"))
-                { HorizontalAlignment = horizontal, Locked = protection.Locked, HiddenFormula = protection.Hidden };
+            {
+                HorizontalAlignment = horizontal, Locked = protection.Locked, HiddenFormula = protection.Hidden,
+                NumberFormatCode = rawCode, BuiltInNumberFormatId = builtIn
+            };
             return style == new CellStyle() ? null : style;
         }).ToArray();
+        if (limitedNumberFormat)
+            notices.Add(new("XLS-NUMBER-FORMAT-DISPLAY", part, CompatibilityImpact.Limited, "部分数字格式以可读样式显示，格式代码或内置编号随 XLSX 保存。"));
+        if (lostNumberFormat)
+            notices.Add(Loss("XLS-NUMBER-FORMAT-INVALID", part, "缺失或超过格式代码长度限制的数字格式可能无法重写。"));
+        return result;
     }
 
     private static void WriteWorkbook(PackageWriter package, WorkbookDocument document)
@@ -503,7 +513,7 @@ internal static partial class OpenXmlFormat
                         sheet.DefaultRowHeight ?? WorksheetGridLayout.DefaultRowHeightPoints),
                         rowOutline.MaximumLevel > 0 ? new XAttribute("outlineLevelRow", rowOutline.MaximumLevel) : null,
                         columnOutline.MaximumLevel > 0 ? new XAttribute("outlineLevelCol", columnOutline.MaximumLevel) : null) : null,
-                WriteWorksheetColumns(columns, columnOutline),
+                WriteWorksheetColumns(columns, columnOutline, sheet.ColumnWidths),
                 new XElement(S + "sheetData", rows),
                 WriteWorksheetProtection(sheet.Protection), WriteEditableRanges(sheet.EditableRanges),
                 WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id, filterDifferential),
@@ -601,20 +611,8 @@ internal static partial class OpenXmlFormat
     private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, IReadOnlyList<ConditionalCellFormat> differential,
         IReadOnlyList<WorksheetColorFilter> filterDifferential, IReadOnlyList<WorksheetColorFilter> sortDifferential)
     {
-        var dates = new XElement(S + "numFmts");
-        foreach (var format in styles.Select(style => style.NumberFormat).Distinct())
-        {
-            string? code = format switch
-            {
-                CellNumberFormat.Date => "yyyy-mm-dd",
-                CellNumberFormat.Time => "hh:mm:ss",
-                CellNumberFormat.DateTime => "yyyy-mm-dd hh:mm:ss",
-                _ => null
-            };
-            if (code is not null)
-                dates.Add(new XElement(S + "numFmt", new XAttribute("numFmtId", NumberFormatId(format)), new XAttribute("formatCode", code)));
-        }
-        dates.SetAttributeValue("count", dates.Elements().Count());
+        var codes = new Dictionary<string, int>(StringComparer.Ordinal);
+        var numberFormats = new XElement(S + "numFmts");
         var fonts = new XElement(S + "fonts", new XAttribute("count", styles.Count));
         var fills = new XElement(S + "fills",
             new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", "none"))),
@@ -635,7 +633,7 @@ internal static partial class OpenXmlFormat
                 fills.Add(new XElement(S + "fill", new XElement(S + "patternFill", new XAttribute("patternType", "solid"),
                     new XElement(S + "fgColor", new XAttribute("rgb", "FF" + fill[1..])), new XElement(S + "bgColor", new XAttribute("indexed", 64)))));
             }
-            int number = NumberFormatId(style.NumberFormat);
+            int number = NumberFormatId(style);
             var alignment = style.HorizontalAlignment switch
             {
                 CellHorizontalAlignment.Left => "left", CellHorizontalAlignment.Center => "center", CellHorizontalAlignment.Right => "right",
@@ -652,7 +650,8 @@ internal static partial class OpenXmlFormat
                 WriteCellProtection(style)));
         }
         fills.SetAttributeValue("count", fills.Elements().Count());
-        return new XElement(S + "styleSheet", dates.HasElements ? dates : null, fonts, fills,
+        numberFormats.SetAttributeValue("count", codes.Count);
+        return new XElement(S + "styleSheet", numberFormats.HasElements ? numberFormats : null, fonts, fills,
             new XElement(S + "borders", new XAttribute("count", 1), new XElement(S + "border", new XElement(S + "left"),
                 new XElement(S + "right"), new XElement(S + "top"), new XElement(S + "bottom"), new XElement(S + "diagonal"))),
             new XElement(S + "cellStyleXfs", new XAttribute("count", 1), new XElement(S + "xf", new XAttribute("numFmtId", 0),
@@ -660,11 +659,25 @@ internal static partial class OpenXmlFormat
             formats, new XElement(S + "cellStyles", new XAttribute("count", 1), new XElement(S + "cellStyle",
                 new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))),
             WriteDifferentialFormats(differential, filterDifferential, sortDifferential));
-    }
 
-    private static int NumberFormatId(CellNumberFormat format) => format switch
-    {
-        CellNumberFormat.Decimal => 4, CellNumberFormat.Percent => 10, CellNumberFormat.Currency => 7,
-        CellNumberFormat.Date => 164, CellNumberFormat.Time => 165, CellNumberFormat.DateTime => 166, _ => 0
-    };
+        int NumberFormatId(CellStyle style)
+        {
+            if (style.BuiltInNumberFormatId is { } id) return id;
+            string? code = style.NumberFormatCode;
+            if (code is null)
+            {
+                if (style.NumberFormat is CellNumberFormat.General or CellNumberFormat.Decimal or CellNumberFormat.Percent or CellNumberFormat.Currency)
+                    return style.NumberFormat switch
+                    {
+                        CellNumberFormat.Decimal => 4, CellNumberFormat.Percent => 10, CellNumberFormat.Currency => 7, _ => 0
+                    };
+                code = WorksheetNumberFormatting.PresetCode(style.NumberFormat);
+            }
+            if (codes.TryGetValue(code, out int existing)) return existing;
+            int number = 164 + codes.Count;
+            codes.Add(code, number);
+            numberFormats.Add(new XElement(S + "numFmt", new XAttribute("numFmtId", number), new XAttribute("formatCode", code)));
+            return number;
+        }
+    }
 }

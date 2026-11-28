@@ -283,6 +283,7 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
 {
     private readonly ImmutableArray<WorksheetDrawing> _drawings = [];
     private readonly ImmutableArray<WorksheetDrawingPassthrough> _drawingPassthrough = [];
+    private readonly ImmutableDictionary<int, double> _columnWidths = ImmutableDictionary<int, double>.Empty;
     public ImmutableDictionary<CellAddress, WorksheetNote> Notes { get; init; } = ImmutableDictionary<CellAddress, WorksheetNote>.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public FrozenWorksheetPane FrozenPane { get; init; }
@@ -313,6 +314,12 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     public ImmutableArray<WorksheetSparklineGroup> SparklineGroups { get; init; } = [];
     public double? DefaultRowHeight { get; init; }
     public ImmutableDictionary<int, double> RowHeights { get; init; } = ImmutableDictionary<int, double>.Empty;
+    /// <summary>Explicit column widths in the native spreadsheet character units.</summary>
+    public ImmutableDictionary<int, double> ColumnWidths
+    {
+        get => _columnWidths;
+        init => _columnWidths = value ?? ImmutableDictionary<int, double>.Empty;
+    }
     public ImmutableArray<WorksheetConditionalFormat> ConditionalFormats { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetProtection? Protection { get; init; }
@@ -379,6 +386,10 @@ public sealed record CellStyle(
     bool Bold = false, string? Color = null, string? Fill = null,
     CellNumberFormat NumberFormat = CellNumberFormat.General, bool Italic = false)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NumberFormatCode { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BuiltInNumberFormatId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public CellHorizontalAlignment HorizontalAlignment { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

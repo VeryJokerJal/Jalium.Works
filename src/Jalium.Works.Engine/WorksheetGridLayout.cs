@@ -21,6 +21,25 @@ public sealed record SetWorksheetRowHeight(Guid SheetId, int Row, double? Height
     }
 }
 
+/// <summary>Sets the width of a column in XLSX character units. Null restores the default width.</summary>
+public sealed record SetWorksheetColumnWidth(Guid SheetId, int Column, double? Width) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        if (Column is < 0 or >= CellAddress.ColumnCount || Width is not null and not (>= 1 and <= 256))
+            throw new ArgumentException("列号或列宽无效，列宽需为 1–256 个数字字符宽。", nameof(Width));
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        var widths = Width is { } value ? sheet.ColumnWidths.SetItem(Column, value) : sheet.ColumnWidths.Remove(Column);
+        if (ReferenceEquals(widths, sheet.ColumnWidths)) return workbook;
+        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet, sheet with { ColumnWidths = widths }));
+        return workbook with { Sheets = workbook.Sheets.SetItem(index, revised) };
+    }
+}
+
 public enum WorksheetChartAnchorKind { Absolute, OneCell, TwoCell }
 public enum WorksheetChartAnchorBehavior { MoveAndResize, MoveOnly, Fixed }
 public readonly record struct WorksheetChartPosition(long X, long Y);
@@ -38,6 +57,8 @@ public sealed class WorksheetGridLayout
     private readonly double _base;
     private readonly int[] _heights;
     private readonly double[] _adjustment;
+    private readonly int[] _widths;
+    private readonly double[] _columnAdjustment;
 
     public WorksheetGridLayout(Worksheet worksheet, WorksheetRowVisibility? visibility = null, WorksheetColumnVisibility? columns = null)
     {
@@ -53,12 +74,44 @@ public sealed class WorksheetGridLayout
             _heights[index] = _visibility.CountBefore(overrides[index].Key);
             _adjustment[index + 1] = _adjustment[index] + overrides[index].Value / PointsPerPixel - _base;
         }
+        var widthOverrides = worksheet.ColumnWidths.Where(item => _columns.IsVisible(item.Key)).OrderBy(item => item.Key).ToArray();
+        _widths = new int[widthOverrides.Length];
+        _columnAdjustment = new double[widthOverrides.Length + 1];
+        for (int index = 0; index < widthOverrides.Length; index++)
+        {
+            _widths[index] = _columns.CountBefore(widthOverrides[index].Key);
+            _columnAdjustment[index + 1] = _columnAdjustment[index] + WidthInPixels(widthOverrides[index].Value) - ColumnWidth;
+        }
         VisibleRows = _visibility.CountBefore(CellAddress.RowCount);
     }
 
     public int VisibleRows { get; }
     public int VisibleColumns => _columns.CountBefore(CellAddress.ColumnCount);
+    public bool HasVariableColumnWidths => _widths.Length != 0;
     public int ColumnRank(int column) => _columns.CountBefore(column);
+    public double ColumnPosition(int column) => VisibleColumnPosition(ColumnRank(column));
+    public double VisibleColumnPosition(int rank)
+    {
+        int index = Array.BinarySearch(_widths, rank);
+        return rank * ColumnWidth + _columnAdjustment[index >= 0 ? index : ~index];
+    }
+
+    /// <summary>Finds a visible column or the terminal boundary after the last column.</summary>
+    public int VisibleColumnAt(double x)
+    {
+        if (x <= 0) return 0;
+        if (!HasVariableColumnWidths) return (int)Math.Min(VisibleColumns, Math.Floor(x / ColumnWidth));
+        if (x >= VisibleColumnPosition(VisibleColumns)) return VisibleColumns;
+        int left = 0, right = VisibleColumns;
+        while (right - left > 1)
+        {
+            int middle = (left + right) / 2;
+            if (VisibleColumnPosition(middle) <= x) left = middle;
+            else right = middle;
+        }
+        return left;
+    }
+
     public int RowRank(int row) => _visibility.CountBefore(row);
     public double RowPosition(int row) => VisibleRowPosition(RowRank(row));
     public double VisibleRowPosition(int rank)
@@ -95,7 +148,7 @@ public sealed class WorksheetGridLayout
     public CellAddress CellAt(double x, double y)
     {
         int rank = Math.Clamp(VisibleRowAt(y), 0, Math.Max(0, VisibleRows - 1));
-        int col = (int)Math.Clamp(Math.Floor(x / ColumnWidth), 0, Math.Max(0, VisibleColumns - 1));
+        int col = Math.Clamp(VisibleColumnAt(x), 0, Math.Max(0, VisibleColumns - 1));
         return new(VisibleRows == 0 ? 0 : _visibility.RowAt(rank), VisibleColumns == 0 ? 0 : _columns.ColumnAt(col));
     }
 
@@ -117,20 +170,27 @@ public sealed class WorksheetGridLayout
     internal WorksheetChartMarker MarkerAt(double x, double y)
     {
         var cell = CellAt(x, y);
-        return new(cell, Emus(x - ColumnRank(cell.Column) * ColumnWidth), Emus(y - RowPosition(cell.Row)));
+        return new(cell, Emus(x - ColumnPosition(cell.Column)), Emus(y - RowPosition(cell.Row)));
     }
 
     internal (double X, double Y) MarkerPosition(WorksheetChartMarker marker) =>
-        (ColumnRank(marker.Cell.Column) * ColumnWidth + marker.ColumnOffset / EmusPerPixel,
+        (ColumnPosition(marker.Cell.Column) + marker.ColumnOffset / EmusPerPixel,
             RowPosition(marker.Cell.Row) + marker.RowOffset / EmusPerPixel);
 
     internal static long Emus(double value) => (long)Math.Round(Math.Max(0, value) * EmusPerPixel);
     internal static bool ValidHeight(double? height) => height is null or (>= 1 and <= 409);
+    internal static bool ValidWidth(double? width) => width is null or (>= 0 and <= 256);
+
+    // The XLSX width uses the maximum digit width at 96 DPI. Seven pixels is the standard 11-point grid font metric.
+    private static double WidthInPixels(double width)
+        => Math.Max(1, Math.Floor((width + Math.Floor(128d / 7) / 256) * 7));
 
     internal static void Validate(Worksheet sheet)
     {
         if (!ValidHeight(sheet.DefaultRowHeight) || sheet.RowHeights is null || sheet.RowHeights.Count > MaximumRowHeights ||
             sheet.RowHeights.Any(item => item.Key is < 0 or >= CellAddress.RowCount || !ValidHeight(item.Value)))
             throw new InvalidDataException("工作表默认行高或自定义行高无效。");
+        if (sheet.ColumnWidths.Any(item => item.Key is < 0 or >= CellAddress.ColumnCount || !ValidWidth(item.Value)))
+            throw new InvalidDataException("工作表自定义列宽无效。");
     }
 }

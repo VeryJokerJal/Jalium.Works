@@ -101,7 +101,7 @@ public sealed partial class WorkbookCalculation
                 Bold = bold ?? original?.Bold ?? false, Italic = italic ?? original?.Italic ?? false
             };
         }
-        return new WorksheetCellAppearance(style, bar, icon) { SuppressIconValue = suppressIconValue };
+        return new WorksheetCellAppearance(style, bar, icon) { SuppressIconValue = suppressIconValue, ConditionalColor = color };
     }
 
     private static bool NeedsConditionalMetric(WorksheetCondition condition, FormulaValue value) => condition switch
