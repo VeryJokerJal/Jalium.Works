@@ -136,6 +136,9 @@ public static class WorksheetProtectionPolicy
             }
             if (command is SetWorksheetFilter { Filter: { } filter } && protection.AllowFilter && sheet.AutoFilter?.Range == filter.Range)
                 continue;
+            if (command is SetWorkbookTableFilter tableFilter && protection.AllowFilter &&
+                sheet.Tables.Any(table => table.Id == tableFilter.TableId && table.ShowFilterButtons))
+                continue;
             if (command is SetWorksheetRowHeight && protection.AllowFormatting) continue;
             throw new SpreadsheetProtectionException("工作表已保护，当前操作需要先取消保护。", sheet.Id);
         }

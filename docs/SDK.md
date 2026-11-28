@@ -109,7 +109,13 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `SetWorkbookTable` 提交表名、标题、范围、计算列、总计和表样式。`ConvertWorkbookTableToRange` 移除表定义并保留单元格内容和受支持的样式。连续录入扩展表范围并生成新行的计算列。常用列引用、当前行和表区域选择器参与重算，表名或列名变更会改写受支持的引用。
 
-`SetWorksheetFilter` 接受带标题行的区域和列条件。条件列索引从区域左边界开始计数。一个列可使用显式值与空白选项，或至多两项比较。列间同时满足。传入空规则清除筛选。`WorkbookCalculation` 提供可见行投影和受筛选影响的 `SUBTOTAL`。
+`SetWorksheetFilter` 接受带标题行的区域和列条件。`ExcelSdk.GetTableFilter` 查询指定表格的筛选区域及条件。`ExcelSdk.SetTableFilter` 用一次可撤销事务更新该表的筛选条件，传入空数组即可清除。列索引从各筛选区域的左边界开始，以零为起点。表格总计行位于筛选区域之外。
+
+`WorksheetValueFilter` 可同时包含显式值、空白选项及 `DateGroups`。`ExcelSdk.GetFilterDatesAsync` 读取指定修订及绝对列号中采用日期格式的数据，按指定粒度返回分组。`WorksheetComparisonFilter` 可组合至多两项比较。`WorksheetRankFilter` 按该列数值确定前／后 N 项，也支持百分比。百分比计算的项数向下取整，列含有数值时至少选取一项，边界同值一并保留。
+
+各范围内的列条件共同决定可见行。`WorkbookCalculation.GetRowVisibility` 提供整个工作表的可见行投影，同一行只要被任一筛选范围排除即隐藏。`SUBTOTAL` 与 PDF 输出使用同一投影。XLSX 与 JWORK 均保存筛选条件。
+
+宿主可在 `CellGrid` 控件模板中通过 `CellSurface.FilterGlyph` 和 `CellSurface.ActiveFilterGlyph` 替换表头的筛选图形。路径坐标以按钮中心为原点。
 
 `SetTextList` 原子提交列表样式、实例和段落指派。级别从零开始，`TextNumbering.Resolve` 按正文顺序计算标记，包括锚定表格单元格的段落。编号定义支持起始值、重启层、占位符、缩进和段落样式绑定。应用新的实例可重启或自定义起点，重复引用已有实例可继续编号。
 

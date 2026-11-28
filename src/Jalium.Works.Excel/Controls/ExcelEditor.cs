@@ -39,6 +39,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterDateChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PrintTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageBandTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalRow))]
@@ -82,6 +83,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.DragOver -= PictureDragOver;
             _grid.Drop -= PictureDrop;
             _grid.ClearRequested -= Clear;
+            _grid.FilterRequested -= OpenGridFilter;
         }
         if (_formulaBox is not null)
         {
@@ -117,6 +119,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.DragOver += PictureDragOver;
             _grid.Drop += PictureDrop;
             _grid.ClearRequested += Clear;
+            _grid.FilterRequested += OpenGridFilter;
         }
         if (_formulaBox is not null)
         {
@@ -466,6 +469,7 @@ public partial class ExcelEditor : DocumentPane
     }
 
     private void SelectionChanged(object? sender, EventArgs e) => UpdateSelection();
+    private void OpenGridFilter(CellAddress address) => _tools.Filters.OpenAt(address);
     private void FormulaChanged(object sender, TextChangedEventArgs e) => _formulaDirty = _formulaBox?.IsKeyboardFocused == true;
     private void InputCell(object? sender, GridCellEdit e) => SetInput(e.Address, e.Text);
 
@@ -804,11 +808,13 @@ public partial class ExcelEditor : DocumentPane
         _tools.DataConnections.Dispose();
         _tools.GoalSeek.Dispose();
         _tools.Validation.Dispose();
+        _tools.Filters.Dispose();
         if (_grid is not null)
         {
             _grid.DrawingPicker = null;
             _grid.ViewportChanged -= ChartViewportChanged;
             _grid.ViewportChanged -= RefreshNoteMarkers;
+            _grid.FilterRequested -= OpenGridFilter;
         }
         if (_noteMarkers is not null) _noteMarkers.Grid = null;
         _chartOverlay?.Children.Clear();

@@ -26,10 +26,10 @@ internal static partial class OpenXmlFormat
             int totalCount = Integer(Attr(element, "totalsRowCount"));
             var columns = ImmutableArray.CreateBuilder<WorkbookTableColumn>();
             bool lossy = element.Elements().Any(e => e.Name.LocalName is not ("autoFilter" or "tableColumns" or "tableStyleInfo"))
-                || element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not
+                || element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && !IsSpreadsheetRevisionUid(attribute) &&
+                    attribute.Name != MarkupCompatibility + "Ignorable" && attribute.Name.LocalName is not
                     ("id" or "name" or "displayName" or "ref" or "tableType" or "headerRowCount" or "totalsRowCount" or "totalsRowShown" or "published"));
             var autoFilter = Child(element, "autoFilter");
-            lossy |= autoFilter is not null && autoFilter.HasElements;
             foreach (var column in Items(Child(element, "tableColumns"), "tableColumn"))
             {
                 if (columns.Count >= WorkbookTables.MaximumColumns) break;
@@ -37,7 +37,8 @@ internal static partial class OpenXmlFormat
                 var totalFormula = TableFormula(Child(column, "totalsRowFormula"));
                 var totals = ReadTableTotalsFunction(Attr(column, "totalsRowFunction"));
                 lossy |= column.Elements().Any(e => e.Name.LocalName is not ("calculatedColumnFormula" or "totalsRowFormula"))
-                    || column.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not ("id" or "name" or "totalsRowFunction" or "totalsRowLabel"))
+                    || column.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && !IsSpreadsheetRevisionUid(attribute) &&
+                        attribute.Name.LocalName is not ("id" or "name" or "totalsRowFunction" or "totalsRowLabel"))
                     || Child(column, "calculatedColumnFormula")?.HasAttributes == true || Child(column, "totalsRowFormula")?.HasAttributes == true;
                 if (totalFormula is not null) totals = WorkbookTableTotalsFunction.Custom;
                 if (!Enum.IsDefined(totals) || totals == WorkbookTableTotalsFunction.Custom && totalFormula is null)
@@ -52,7 +53,13 @@ internal static partial class OpenXmlFormat
             var tableStyle = new WorkbookTableStyle(Attr(style, "name"), On(style, "showRowStripes"), On(style, "showColumnStripes"),
                 On(style, "showFirstColumn"), On(style, "showLastColumn"));
             var table = new WorkbookTable(package.Identity(TableIdentity(sheetIndex, tables.Count)), name,
-                range, columns.ToImmutable(), totalCount == 1, tableStyle);
+                range, columns.ToImmutable(), totalCount == 1, tableStyle) { ShowFilterButtons = autoFilter is not null };
+            if (autoFilter is not null)
+            {
+                if (TryReadFilter(autoFilter, out var filter) && filter is not null && filter.Range == table.FilterRange)
+                    table = table with { FilterColumns = filter.Columns };
+                else lossy = true;
+            }
             if (totalCount is < 0 or > 1 || !WorkbookTables.Valid(table) || merges.Any(merge => merge.Range.Intersects(range)) ||
                 tables.Any(existing => existing.Range.Intersects(range)) || !names.Add(name))
             {
@@ -72,9 +79,10 @@ internal static partial class OpenXmlFormat
                 "=" + WorkbookReferences.FutureFunctions(value.TrimStart('='), toOpenXml: false) : null;
     }
 
-    private static XElement? WriteTableParts(PackageWriter package, ImmutableArray<WorkbookTable> tables,
+    private static XElement? WriteTableParts(PackageWriter package, Worksheet sheet, WorkbookCalculation calculation,
         int sheetIndex, List<(string Id, string Type, string Target)> relationships, ref int nextId)
     {
+        var tables = sheet.Tables;
         if (tables.IsDefaultOrEmpty) return null;
         var entries = new XElement(S + "tableParts", new XAttribute("count", tables.Length));
         for (int index = 0; index < tables.Length; index++)
@@ -85,11 +93,10 @@ internal static partial class OpenXmlFormat
             string relationId = $"rIdTable{index + 1}";
             package.Identity(TableIdentity(sheetIndex, index), table.Id);
             var style = table.Style ?? new WorkbookTableStyle();
-            var filters = new CellRange(table.Range.Start, new CellAddress(Math.Max(table.Range.Top, table.LastDataRow), table.Range.Right));
             package.Add($"xl/tables/{filename}", new XElement(S + "table",
                 new XAttribute("id", id), new XAttribute("name", table.Name), new XAttribute("displayName", table.Name),
                 new XAttribute("ref", Range(table.Range)), table.HasTotalsRow ? new XAttribute("totalsRowCount", 1) : new XAttribute("totalsRowShown", 0),
-                new XElement(S + "autoFilter", new XAttribute("ref", Range(filters))),
+                table.ShowFilterButtons ? WriteWorksheetFilter(new WorksheetFilter(table.FilterRange, table.FilterColumns), calculation, sheet.Id) : null,
                 new XElement(S + "tableColumns", new XAttribute("count", table.Columns.Length), table.Columns.Select((column, i) =>
                     new XElement(S + "tableColumn", new XAttribute("id", i + 1), new XAttribute("name", column.Title),
                         column.TotalsFunction == WorkbookTableTotalsFunction.None ? null :

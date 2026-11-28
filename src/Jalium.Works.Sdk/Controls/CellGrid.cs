@@ -39,6 +39,7 @@ public class CellGrid : Control
     private int _visibleColumnCount = CellAddress.ColumnCount;
     private CellGridAutomationPeer? _automation;
     private ImmutableHashSet<CellAddress> _validationMarks = [];
+    private ILookup<int, WorksheetFilter>? _filterHeaders;
 
     static CellGrid() => DefaultStyleKeyProperty.OverrideMetadata(typeof(CellGrid), new FrameworkPropertyMetadata(typeof(CellGrid)));
 
@@ -49,6 +50,7 @@ public class CellGrid : Control
     internal event EventHandler? PasteRequested;
     internal event EventHandler? ClearRequested;
     internal event EventHandler? ViewportChanged;
+    internal event Action<CellAddress>? FilterRequested;
     internal bool CanEditCell(CellAddress address) => !_readOnly && _sheet is { } sheet &&
         WorksheetProtectionPolicy.CanWriteCell(sheet, MergeAnchor(address)) &&
         sheet.PivotAt(address) is null &&
@@ -63,6 +65,26 @@ public class CellGrid : Control
     internal Func<Point, bool>? DrawingPicker { get; set; }
     internal bool HasValidationMarks => !_validationMarks.IsEmpty;
     internal bool IsValidationMarked(CellAddress address) => _validationMarks.Contains(address);
+
+    internal bool TryFilterHeader(CellAddress address, out bool active)
+    {
+        active = false;
+        if (_filterHeaders is null) return false;
+        foreach (var filter in _filterHeaders[address.Row])
+        {
+            if (address.Column < filter.Range.Left || address.Column > filter.Range.Right) continue;
+            active = filter.Columns.Any(column => column.Column == address.Column - filter.Range.Left);
+            return true;
+        }
+        return false;
+    }
+
+    internal static Rect FilterButtonBounds(Rect cell)
+    {
+        if (cell.Width < 28 || cell.Height < 14) return Rect.Empty;
+        double size = Math.Min(17, cell.Height - 2);
+        return new Rect(cell.Right - size - 2, cell.Top + (cell.Height - size) / 2, size, size);
+    }
 
     internal void SetValidationMarks(IEnumerable<CellAddress> addresses)
     {
@@ -184,6 +206,13 @@ public class CellGrid : Control
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
         if (changedSheet) _validationMarks = [];
+        bool changedFilters = _sheet?.Tables != sheet?.Tables || _sheet?.AutoFilter != sheet?.AutoFilter;
+        if (changedFilters)
+        {
+            _filterHeaders = sheet is null || FilterRequested is null ? null :
+                sheet.Tables.Where(table => table.ShowFilterButtons).Select(table => new WorksheetFilter(table.FilterRange, table.FilterColumns))
+                    .Concat(sheet.AutoFilter is { } filter ? [filter] : []).ToLookup(filter => filter.Range.Top);
+        }
         bool changedPanes = _sheet?.FrozenPane != sheet?.FrozenPane;
         bool changedMerges = _sheet?.Merges != sheet?.Merges;
         int firstPhysicalRow = RowForRank(_firstRow);
@@ -215,7 +244,7 @@ public class CellGrid : Control
             _firstColumn = split.Columns > 0 ? FrozenColumns : _firstColumn;
         }
         RefreshViewport();
-        if (changedSheet || changedPanes || changedMerges || !_rows.HiddenRows.SequenceEqual(previousVisibility.HiddenRows) ||
+        if (changedSheet || changedPanes || changedMerges || changedFilters || !_rows.HiddenRows.SequenceEqual(previousVisibility.HiddenRows) ||
             !_columns.Hidden.SequenceEqual(previousColumns.Hidden))
             _automation?.InvalidatePeer();
     }
@@ -309,6 +338,13 @@ public class CellGrid : Control
             Select(new CellAddress(address.Row, 0), new CellAddress(address.Row, ColumnLimit - 1), scroll: false);
         else
         {
+            if (FilterRequested is { } openFilter && TryFilterHeader(address, out _) && FilterButtonBounds(BoundsFor(address)).Contains(point))
+            {
+                Select(address, address, scroll: false);
+                openFilter(address);
+                e.Handled = true;
+                return;
+            }
             Select((e.KeyboardModifiers & ModifierKeys.Shift) != 0 ? _anchor : address, address, scroll: false);
             if (e.ClickCount == 2)
                 BeginEditor();
@@ -364,6 +400,13 @@ public class CellGrid : Control
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var active = _edge;
+        if (e.Key == Key.Down && (e.KeyboardModifiers & ModifierKeys.Alt) != 0 && FilterRequested is { } openFilter &&
+            TryFilterHeader(_anchor, out _))
+        {
+            openFilter(_anchor);
+            e.Handled = true;
+            return;
+        }
         if (ctrl)
         {
             switch (e.Key)
@@ -807,6 +850,9 @@ public sealed class CellSurface : FrameworkElement
     public static readonly DependencyProperty PaneDividerProperty = BrushProperty(nameof(PaneDivider), "#899C91");
     public static readonly DependencyProperty StaleCacheIndicatorProperty = BrushProperty(nameof(StaleCacheIndicator), "#A36C27");
     public static readonly DependencyProperty ValidationCircleProperty = BrushProperty(nameof(ValidationCircle), "#B5444B");
+    public static readonly DependencyProperty FilterGlyphProperty = GlyphProperty(nameof(FilterGlyph), "M -3,-1 L 0,2 L 3,-1");
+    public static readonly DependencyProperty ActiveFilterGlyphProperty = GlyphProperty(nameof(ActiveFilterGlyph),
+        "M -4,-3 L 4,-3 L 0,1 L 0,4 M -4,-3 L 0,1");
     public Brush Paper { get => (Brush)GetValue(PaperProperty)!; set => SetValue(PaperProperty, value); }
     public Brush Header { get => (Brush)GetValue(HeaderProperty)!; set => SetValue(HeaderProperty, value); }
     public Brush Line { get => (Brush)GetValue(LineProperty)!; set => SetValue(LineProperty, value); }
@@ -820,9 +866,14 @@ public sealed class CellSurface : FrameworkElement
     public Brush PaneDivider { get => (Brush)GetValue(PaneDividerProperty)!; set => SetValue(PaneDividerProperty, value); }
     public Brush StaleCacheIndicator { get => (Brush)GetValue(StaleCacheIndicatorProperty)!; set => SetValue(StaleCacheIndicatorProperty, value); }
     public Brush ValidationCircle { get => (Brush)GetValue(ValidationCircleProperty)!; set => SetValue(ValidationCircleProperty, value); }
+    public Geometry FilterGlyph { get => (Geometry)GetValue(FilterGlyphProperty)!; set => SetValue(FilterGlyphProperty, value); }
+    public Geometry ActiveFilterGlyph { get => (Geometry)GetValue(ActiveFilterGlyphProperty)!; set => SetValue(ActiveFilterGlyphProperty, value); }
 
     private static DependencyProperty BrushProperty(string name, string value) => DependencyProperty.Register(name, typeof(Brush), typeof(CellSurface),
         new FrameworkPropertyMetadata(UiState.Brush(value), FrameworkPropertyMetadataOptions.AffectsRender));
+
+    private static DependencyProperty GlyphProperty(string name, string path) => DependencyProperty.Register(name, typeof(Geometry), typeof(CellSurface),
+        new FrameworkPropertyMetadata(Geometry.Parse(path), FrameworkPropertyMetadataOptions.AffectsRender));
 
     protected override void OnRender(DrawingContext context)
     {
@@ -885,6 +936,12 @@ public sealed class CellSurface : FrameworkElement
                 if (range.Contains(address) && address != grid.Anchor)
                     context.DrawRectangle(DocumentSelection, null, rect);
                 DrawSparkline(address, rect);
+                var textBounds = rect;
+                if (grid.TryFilterHeader(address, out bool filterActive) && CellGrid.FilterButtonBounds(rect) is { IsEmpty: false } button)
+                {
+                    DrawFilterButton(button, filterActive);
+                    textBounds = new Rect(rect.Left, rect.Top, Math.Max(0, button.Left - rect.Left - 2), rect.Height);
+                }
                 if (cell is null && !calc.IsCalculatedDestination(sheet.Id, address)) continue;
                 double inset = DrawConditionalMarks(appearance, rect);
                 if (!appearance.ShowValue) continue;
@@ -892,8 +949,16 @@ public sealed class CellSurface : FrameworkElement
                     sheet.CenteredAcrossRange(address) is { Count: > 1 } centered)
                     acrossValues.Add((address, style, InsetLeft(grid.VisibleBounds(centered, rows, columns), inset)));
                 else
-                    DrawValue(address, style, InsetLeft(rect, inset));
+                    DrawValue(address, style, InsetLeft(textBounds, inset));
             }
+        }
+
+        void DrawFilterButton(Rect button, bool active)
+        {
+            context.DrawRoundedRectangle(active ? SelectionFill : Header, null, button, 3, 3);
+            context.PushTransform(new TranslateTransform(button.Left + button.Width / 2, button.Top + button.Height / 2));
+            context.DrawGeometry(null, new Pen(active ? SelectionLine : Muted, 1.15), active ? ActiveFilterGlyph : FilterGlyph);
+            context.Pop();
         }
         for (int column = 0; column <= columns; column++)
         {

@@ -153,7 +153,11 @@ public partial class ExcelEditor
             }
             else if (ShowTotals)
                 columns = columns.SetItem(0, columns[0] with { TotalsLabel = "合计" });
-            var proposed = new WorkbookTable(current?.Id ?? Guid.NewGuid(), name, range, columns, ShowTotals, style);
+            var proposed = new WorkbookTable(current?.Id ?? Guid.NewGuid(), name, range, columns, ShowTotals, style)
+            {
+                FilterColumns = current?.FilterColumns ?? [],
+                ShowFilterButtons = current?.ShowFilterButtons ?? true
+            };
             if (current == proposed) { Status = "表格设置已保存。"; return; }
             Status = _owner.Execute(new SetWorkbookTable(sheet.Id, proposed))
                 ? current is null ? "已创建表格。" : "已应用表格设置。"

@@ -7,6 +7,7 @@ public sealed partial class WorkbookCalculation
 {
     private readonly Dictionary<Guid, WorksheetRowVisibility> _rowVisibility = [];
     private readonly Dictionary<Guid, WorksheetColumnVisibility> _columnVisibility = [];
+    private readonly Dictionary<(Guid Sheet, CellRange Range, int Column, WorksheetRankFilter Rule), double> _rankThresholds = [];
     private readonly bool _ignoreFilters;
     private WorkbookCalculation? _filterCalculation;
 
@@ -41,7 +42,7 @@ public sealed partial class WorkbookCalculation
     {
         if (_rowVisibility.TryGetValue(sheet.Id, out var existing)) return existing;
         var collapsed = sheet.Outline?.CollapsedPositions(WorksheetAxis.Row) ?? [];
-        if (_ignoreFilters || sheet.AutoFilter is not { Columns.IsEmpty: false } filter)
+        if (_ignoreFilters || !WorksheetFilters.HasActive(sheet))
             return _rowVisibility[sheet.Id] = sheet.ManuallyHiddenRows.IsEmpty && collapsed.IsEmpty ? WorksheetRowVisibility.All :
                 new WorksheetRowVisibility([], sheet.ManuallyHiddenRows, true, collapsed);
 
@@ -52,48 +53,68 @@ public sealed partial class WorkbookCalculation
         };
         evaluator.EnsureSpillPlan();
         evaluator._remaining = WorksheetFilters.MaximumCriteriaApplications * 4;
-        return _rowVisibility[sheet.Id] = evaluator.ProjectFilter(sheet, filter, collapsed, token);
+        return _rowVisibility[sheet.Id] = evaluator.ProjectFilters(sheet, collapsed, token);
     }
 
-    private WorksheetRowVisibility ProjectFilter(Worksheet sheet, WorksheetFilter filter, ImmutableArray<int> collapsed, CancellationToken token)
+    internal double? FilterRankThreshold(Guid sheetId, CellRange range, int column, WorksheetRankFilter rule)
+    {
+        lock (_gate)
+        {
+            _ = GetRowVisibility(sheetId);
+            return _filterCalculation is not null && _filterCalculation._rankThresholds.TryGetValue((sheetId, range, column, rule), out var value)
+                ? value : null;
+        }
+    }
+
+    private WorksheetRowVisibility ProjectFilters(Worksheet sheet, ImmutableArray<int> collapsed, CancellationToken token)
     {
         var comparison = new Evaluation(this, sheet);
-        var columns = filter.Columns.Select(column => (Column: filter.Range.Left + column.Column, Test: Predicate(column.Criteria))).ToArray();
-        var hidden = ImmutableArray.CreateBuilder<int>();
-        for (int row = filter.Range.Top + 1; row <= filter.Range.Bottom; row++)
+        var hidden = new HashSet<int>();
+        foreach (var filter in WorksheetFilters.Active(sheet))
         {
-            token.ThrowIfCancellationRequested();
-            foreach (var (column, accept) in columns)
+            var columns = filter.Columns.Select(column => (Column: filter.Range.Left + column.Column, Test: Predicate(filter.Range, column))).ToArray();
+            if (_remaining < 0) return Incomplete();
+            for (int row = filter.Range.Top + 1; row <= filter.Range.Bottom; row++)
             {
-                var address = new CellAddress(row, column);
-                var value = EvaluateCell(sheet, address);
-                if (_remaining < 0)
-                    return new WorksheetRowVisibility([], sheet.ManuallyHiddenRows, false, collapsed);
-                var cell = sheet.Cells.GetValueOrDefault(address);
-                if (value.Kind == FormulaValueKind.Error && value.Text is "#NAME?" or "#PARSE!" && cell?.ImportedCache is { } cache)
-                    value = FormulaValue.FromCell(new Cell(cache, cell.ImportedCacheKind ?? CellValueKind.Auto));
-                var result = accept(value, cell?.Style);
-                if (result is null)
-                    return new WorksheetRowVisibility([], sheet.ManuallyHiddenRows, false, collapsed);
-                if (result.Value) continue;
-                hidden.Add(row);
-                break;
+                token.ThrowIfCancellationRequested();
+                if (hidden.Contains(row)) continue;
+                foreach (var (column, accept) in columns)
+                {
+                    var (value, style) = FilterCell(sheet, new(row, column));
+                    if (_remaining < 0) return Incomplete();
+                    var result = accept(value, style);
+                    if (result is null) return Incomplete();
+                    if (result.Value) continue;
+                    hidden.Add(row);
+                    break;
+                }
             }
         }
-        return new WorksheetRowVisibility(hidden.ToImmutable(), sheet.ManuallyHiddenRows, true, collapsed);
+        return new WorksheetRowVisibility([.. hidden.Order()], sheet.ManuallyHiddenRows, true, collapsed);
 
-        Func<FormulaValue, CellStyle?, bool?> Predicate(WorksheetFilterCriteria criteria)
+        WorksheetRowVisibility Incomplete() => new([], sheet.ManuallyHiddenRows, false, collapsed);
+
+        Func<FormulaValue, CellStyle?, bool?> Predicate(CellRange range, WorksheetFilterColumn column)
         {
-            if (criteria is WorksheetValueFilter filterValues)
+            if (column.Criteria is WorksheetValueFilter filterValues)
             {
                 var values = filterValues.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var groups = filterValues.DateGroups.ToHashSet();
+                var levels = filterValues.DateGroups.Select(group => group.Level).Distinct().ToArray();
                 return (value, style) => value.Kind == FormulaValueKind.Blank || value is { Kind: FormulaValueKind.Text, Text.Length: 0 }
                     ? filterValues.IncludeBlank
-                    : values.Contains(value.Display(culture: CultureInfo.InvariantCulture)) ||
-                      style is not null && values.Contains(value.Display(style, CultureInfo.InvariantCulture, DateSystem));
+                    : values.Count > 0 && (values.Contains(value.Display(culture: CultureInfo.InvariantCulture)) ||
+                      style is not null && values.Contains(value.Display(style, CultureInfo.InvariantCulture, DateSystem))) ||
+                      groups.Count > 0 && TryFilterDate(value, style, out var date) && levels.Any(level => groups.Contains(AtLevel(date, level)));
+            }
+            if (column.Criteria is WorksheetRankFilter rank)
+            {
+                var threshold = RankThreshold(sheet, range, column.Column, rank, token);
+                return (value, _) => threshold is { } edge && value.Kind == FormulaValueKind.Number &&
+                    (rank.Top ? value.Number >= edge : value.Number <= edge);
             }
 
-            var filterComparison = (WorksheetComparisonFilter)criteria;
+            var filterComparison = (WorksheetComparisonFilter)column.Criteria;
             var tests = filterComparison.Comparisons.Select(item => Condition.Parse(FormulaValue.String(
                 WorksheetFilterSymbol(item.Operator) + item.Value))).ToArray();
             return (value, _) =>
@@ -108,6 +129,80 @@ public sealed partial class WorkbookCalculation
         }
     }
 
+    private (FormulaValue Value, CellStyle? Style) FilterCell(Worksheet sheet, CellAddress address)
+    {
+        var value = EvaluateCell(sheet, address);
+        var cell = sheet.Cells.GetValueOrDefault(address);
+        if (value.Kind == FormulaValueKind.Error && value.Text is "#NAME?" or "#PARSE!" && cell?.ImportedCache is { } cache)
+            value = FormulaValue.FromCell(new Cell(cache, cell.ImportedCacheKind ?? CellValueKind.Auto));
+        return (value, cell?.Style);
+    }
+
+    private double? RankThreshold(Worksheet sheet, CellRange range, int column, WorksheetRankFilter rank, CancellationToken token)
+    {
+        var numbers = new List<double>();
+        for (int row = range.Top + 1; row <= range.Bottom; row++)
+        {
+            token.ThrowIfCancellationRequested();
+            var (value, _) = FilterCell(sheet, new(row, range.Left + column));
+            if (_remaining < 0) return null;
+            if (value.Kind == FormulaValueKind.Number) numbers.Add(value.Number);
+        }
+        if (numbers.Count == 0) return null;
+        numbers.Sort();
+        int count = rank.Percent ? Math.Max(1, numbers.Count * rank.Count / 100) : Math.Min(numbers.Count, rank.Count);
+        double threshold = numbers[rank.Top ? numbers.Count - count : count - 1];
+        _rankThresholds[(sheet.Id, range, column, rank)] = threshold;
+        return threshold;
+    }
+
+    /// <summary>Finds date groups represented in a filter column, using the workbook date system and cell formats.</summary>
+    public WorksheetFilterDateOptions GetFilterDates(Guid sheetId, CellRange range, int absoluteColumn, WorksheetFilterDateLevel level,
+        int maximumGroups = 1000, CancellationToken cancellationToken = default)
+    {
+        if (!_sheets.TryGetValue(sheetId, out var sheet)) throw new ArgumentException("找不到工作表。", nameof(sheetId));
+        if (!range.Start.IsValid || !range.End.IsValid || absoluteColumn < range.Left || absoluteColumn > range.Right ||
+            !Enum.IsDefined(level) || maximumGroups is < 1 or > WorksheetFilters.MaximumValues)
+            throw new ArgumentOutOfRangeException(nameof(range));
+        if (range.Top == range.Bottom) return new([], true);
+        lock (_gate)
+        {
+            EnsureSpillPlan();
+            _remaining = EvaluationBudget;
+            bool complete = true;
+            var groups = new HashSet<WorksheetFilterDateGroup>();
+            var source = new CellRange(new(range.Top + 1, absoluteColumn), new(range.Bottom, absoluteColumn));
+            foreach (var address in RangeAddresses(sheet, source))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                var (value, style) = FilterCell(sheet, address);
+                if (_remaining < 0) { complete = false; break; }
+                if (!TryFilterDate(value, style, out var date) || level >= WorksheetFilterDateLevel.Day && date.Day == 0) continue;
+                var group = AtLevel(date, level);
+                if (groups.Contains(group)) continue;
+                if (groups.Count == maximumGroups) { complete = false; break; }
+                groups.Add(group);
+            }
+            return new([.. groups.OrderBy(group => group.Year).ThenBy(group => group.Month).ThenBy(group => group.Day)
+                .ThenBy(group => group.Hour).ThenBy(group => group.Minute).ThenBy(group => group.Second)], complete);
+        }
+    }
+
+    private bool TryFilterDate(FormulaValue value, CellStyle? style, out WorksheetFilterDateGroup group)
+    {
+        group = default;
+        if (value.Kind != FormulaValueKind.Number || style?.NumberFormat is not (CellNumberFormat.Date or CellNumberFormat.DateTime) ||
+            !WorkbookCalendar.TryDateParts(value.Number, DateSystem, out var date)) return false;
+        int seconds = Math.Clamp((int)Math.Floor((value.Number - Math.Floor(value.Number)) * 86400 + 0.0001), 0, 86399);
+        group = new(date.Year, date.Month, date.Day, seconds / 3600, seconds / 60 % 60, seconds % 60);
+        return true;
+    }
+
+    private static WorksheetFilterDateGroup AtLevel(WorksheetFilterDateGroup group, WorksheetFilterDateLevel level) => new(
+        group.Year, level >= WorksheetFilterDateLevel.Month ? group.Month : null, level >= WorksheetFilterDateLevel.Day ? group.Day : null,
+        level >= WorksheetFilterDateLevel.Hour ? group.Hour : null, level >= WorksheetFilterDateLevel.Minute ? group.Minute : null,
+        level >= WorksheetFilterDateLevel.Second ? group.Second : null);
+
     private static string WorksheetFilterSymbol(WorksheetFilterOperator operation) => operation switch
     {
         WorksheetFilterOperator.Equal => "=",
@@ -121,7 +216,7 @@ public sealed partial class WorkbookCalculation
     private IEnumerable<FormulaValue> SubtotalValues(Worksheet sheet, CellRange range, bool excludeManual)
     {
         TrackRange(sheet.Id, range);
-        if (sheet.AutoFilter is { Columns.IsEmpty: false } && _trace is { } trace) trace.Filter = true;
+        if (WorksheetFilters.HasActive(sheet) && _trace is { } trace) trace.Filter = true;
         var visibility = GetRowVisibility(sheet);
         if (!visibility.IsComplete || range.Count > RangeBudget)
         {

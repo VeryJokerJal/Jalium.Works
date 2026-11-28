@@ -12,12 +12,18 @@ internal static partial class OpenXmlFormat
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         if (node is null) return null;
-        if (Attr(node, "ref") is { } reference && ParseCellRange(reference, out var range) &&
-            HasOnlyAttributes(node, "ref") && TryReadFilterColumns(node, range, out var filter))
-            return filter;
+        if (TryReadFilter(node, out var filter)) return filter;
 
         notices.Add(Loss("XLS-AUTOFILTER", location, "此筛选的范围或条件超出支持范围。原文件保留筛选设置和已隐藏行。"));
         return null;
+    }
+
+    private static bool TryReadFilter(XElement node, out WorksheetFilter? filter)
+    {
+        filter = null;
+        return Attr(node, "ref") is { } reference && ParseCellRange(reference, out var range) &&
+            node.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == "ref" || IsSpreadsheetRevisionUid(attribute)) &&
+            TryReadFilterColumns(node, range, out filter);
     }
 
     private static bool TryReadFilterColumns(XElement parent, CellRange range, out WorksheetFilter? filter)
@@ -52,16 +58,28 @@ internal static partial class OpenXmlFormat
             Attr(node, "calendarType") is null or "none" or "gregorian")
         {
             var values = ImmutableArray.CreateBuilder<string>();
+            var dates = ImmutableArray.CreateBuilder<WorksheetFilterDateGroup>();
             foreach (var child in node.Elements())
             {
-                if (child.Name != node.Name.Namespace + "filter" || child.HasElements ||
-                    Attr(child, "val") is not { } value || !HasOnlyAttributes(child, "val") ||
-                    values.Count == WorksheetFilters.MaximumValues)
-                    return null;
-                values.Add(value);
+                if (child.Name.Namespace != node.Name.Namespace || child.HasElements ||
+                    values.Count + dates.Count >= WorksheetFilters.MaximumValues) return null;
+                if (child.Name.LocalName == "filter" && Attr(child, "val") is { } value && HasOnlyAttributes(child, "val"))
+                    values.Add(value);
+                else if (child.Name.LocalName == "dateGroupItem" && ReadFilterDate(child) is { } group)
+                    dates.Add(group);
+                else return null;
             }
             return new WorksheetValueFilter(values.Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray(),
-                Attr(node, "blank") is "1" or "true");
+                Attr(node, "blank") is "1" or "true") { DateGroups = [.. dates.Distinct()] };
+        }
+        if (node.Name.LocalName == "top10")
+        {
+            if (node.HasElements || !HasOnlyAttributes(node, "top", "percent", "val", "filterVal") ||
+                !double.TryParse(Attr(node, "val"), NumberStyles.Float, CultureInfo.InvariantCulture, out double count) ||
+                count is < 1 or > 500 || count != Math.Truncate(count) ||
+                Attr(node, "top") is not (null or "0" or "1" or "false" or "true") ||
+                Attr(node, "percent") is not (null or "0" or "1" or "false" or "true")) return null;
+            return new WorksheetRankFilter((int)count, Attr(node, "top") is not ("0" or "false"), Attr(node, "percent") is "1" or "true");
         }
         if (node.Name.LocalName != "customFilters" || !HasOnlyAttributes(node, "and"))
             return null;
@@ -88,22 +106,49 @@ internal static partial class OpenXmlFormat
         return new WorksheetComparisonFilter(comparisons.ToImmutable(), Attr(node, "and") is "1" or "true");
     }
 
+    private static WorksheetFilterDateGroup? ReadFilterDate(XElement element)
+    {
+        if (!HasOnlyAttributes(element, "year", "month", "day", "hour", "minute", "second", "dateTimeGrouping") ||
+            Part("year") is not { } year) return null;
+        var group = new WorksheetFilterDateGroup(year, Part("month"), Part("day"), Part("hour"), Part("minute"), Part("second"));
+        if (Attr(element, "dateTimeGrouping") != DateLevelToken(group.Level) ||
+            (int)group.Level != element.Attributes().Count(attribute => !attribute.IsNamespaceDeclaration &&
+                attribute.Name.LocalName is not ("year" or "dateTimeGrouping"))) return null;
+        return group;
+
+        int? Part(string name) => int.TryParse(Attr(element, name), NumberStyles.None, CultureInfo.InvariantCulture, out int value) ? value : null;
+    }
+
+    private static string DateLevelToken(WorksheetFilterDateLevel level) => level.ToString().ToLowerInvariant();
+
+    private static bool IsSpreadsheetRevisionUid(XAttribute attribute) => attribute.Name.LocalName == "uid" &&
+        attribute.Name.NamespaceName is "http://schemas.microsoft.com/office/spreadsheetml/2014/revision" or
+            "http://schemas.microsoft.com/office/spreadsheetml/2016/revision3";
+
     private static bool HasOnlyAttributes(XElement element, params string[] names) =>
         element.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
             attribute.Name.Namespace == XNamespace.None && names.Contains(attribute.Name.LocalName, StringComparer.Ordinal));
 
-    private static XElement? WriteWorksheetFilter(WorksheetFilter? filter)
+    private static XElement? WriteWorksheetFilter(WorksheetFilter? filter, WorkbookCalculation calculation, Guid sheetId)
     {
         if (filter is null) return null;
         return new XElement(S + "autoFilter", new XAttribute("ref", FilterRangeText(filter.Range)),
             filter.Columns.OrderBy(column => column.Column).Select(column => new XElement(S + "filterColumn",
-                new XAttribute("colId", column.Column), WriteFilterCriteria(column.Criteria))));
+                new XAttribute("colId", column.Column), WriteFilterCriteria(column.Criteria, column.Criteria is WorksheetRankFilter rank
+                    ? calculation.FilterRankThreshold(sheetId, filter.Range, column.Column, rank) : null))));
     }
 
-    private static XElement WriteFilterCriteria(WorksheetFilterCriteria criteria) => criteria switch
+    private static XElement WriteFilterCriteria(WorksheetFilterCriteria criteria, double? threshold) => criteria switch
     {
         WorksheetValueFilter values => new XElement(S + "filters", values.IncludeBlank ? new XAttribute("blank", 1) : null,
-            values.Values.Select(value => new XElement(S + "filter", new XAttribute("val", value)))),
+            values.Values.Select(value => new XElement(S + "filter", new XAttribute("val", value))),
+            values.DateGroups.Select(date => new XElement(S + "dateGroupItem", new XAttribute("year", date.Year),
+                date.Month is { } month ? new XAttribute("month", month) : null, date.Day is { } day ? new XAttribute("day", day) : null,
+                date.Hour is { } hour ? new XAttribute("hour", hour) : null, date.Minute is { } minute ? new XAttribute("minute", minute) : null,
+                date.Second is { } second ? new XAttribute("second", second) : null, new XAttribute("dateTimeGrouping", DateLevelToken(date.Level))))),
+        WorksheetRankFilter rank => new XElement(S + "top10", new XAttribute("top", rank.Top ? 1 : 0),
+            new XAttribute("percent", rank.Percent ? 1 : 0), new XAttribute("val", rank.Count),
+            threshold is { } edge ? new XAttribute("filterVal", edge) : null),
         WorksheetComparisonFilter comparisons => new XElement(S + "customFilters", comparisons.MatchAll ? new XAttribute("and", 1) : null,
             comparisons.Comparisons.Select(item => new XElement(S + "customFilter",
                 new XAttribute("operator", item.Operator switch
@@ -153,14 +198,14 @@ internal static partial class OpenXmlFormat
 
     private static WorkbookDocument SeparateFilteredRows(WorkbookDocument workbook, Dictionary<Guid, ImmutableArray<int>> verifiedManualRows)
     {
-        if (!workbook.Sheets.Any(sheet => sheet.AutoFilter is { Columns.IsEmpty: false } && !sheet.ManuallyHiddenRows.IsEmpty))
+        if (!workbook.Sheets.Any(sheet => WorksheetFilters.HasActive(sheet) && !sheet.ManuallyHiddenRows.IsEmpty))
             return workbook;
         var calculation = new WorkbookCalculation(workbook);
         var sheets = workbook.Sheets;
         for (int i = 0; i < sheets.Length; i++)
         {
             var sheet = sheets[i];
-            if (sheet.AutoFilter is not { Columns.IsEmpty: false } || sheet.ManuallyHiddenRows.IsEmpty) continue;
+            if (!WorksheetFilters.HasActive(sheet) || sheet.ManuallyHiddenRows.IsEmpty) continue;
             var visibility = calculation.GetRowVisibility(sheet.Id);
             if (!visibility.IsComplete || visibility.FilteredRows.IsEmpty) continue;
             var explicitRows = verifiedManualRows.GetValueOrDefault(sheet.Id, []);

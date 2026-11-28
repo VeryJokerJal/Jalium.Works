@@ -1,6 +1,8 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Jalium.UI;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
@@ -10,19 +12,26 @@ public partial class ExcelEditor
     {
         private readonly ExcelEditor _owner;
         private Guid _sheetId;
+        private Guid? _tableId;
+        private ImmutableArray<WorkbookTable> _tables = [];
         private WorksheetFilter? _applied;
+        private readonly LatestUiRequest _dateRequest = new();
+        private string[] _scopes = ["工作表区域"];
+        private FilterDateChoice[] _dateChoices = [];
+        private readonly HashSet<WorksheetFilterDateGroup> _selectedDates = [];
         private bool _open, _active, _includeBlank, _secondEnabled, _matchAll = true;
-        private int _mode, _firstOperator, _secondOperator;
+        private int _mode, _firstOperator, _secondOperator, _dateLevel = 1, _rankDirection, _rankUnit;
         private string _range = "", _column = "", _values = "", _first = "", _second = "", _status = "", _summary = "";
+        private string _rankCount = "10", _dateStatus = "";
 
         internal FilterTools(ExcelEditor owner)
         {
             _owner = owner;
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
-            UseSelection = new(CaptureSelection, () => owner._grid is not null);
+            UseSelection = new(CaptureSelection, () => owner._grid is not null && _tableId is null);
             Apply = new(ApplyFilter, () => owner.CanEdit);
             RemoveColumn = new(ClearColumn, () => owner.CanEdit && _applied is { Columns.IsEmpty: false });
-            Clear = new(ClearFilter, () => owner.CanEdit && _applied is not null);
+            Clear = new(ClearFilter, () => owner.CanEdit && _applied is not null && (_tableId is null || !_applied.Columns.IsEmpty));
         }
 
         public WorksCommand Toggle { get; }
@@ -34,9 +43,29 @@ public partial class ExcelEditor
         public bool IsActive { get => _active; private set => Set(ref _active, value); }
         public Visibility Visibility => UiState.Visible(IsOpen);
         public bool CanWrite => _owner.CanEdit;
+        public string[] Scopes => _scopes;
+        public int ScopeIndex
+        {
+            get => _tableId is { } id ? DocumentValidation.FindIndex(_tables, table => table.Id == id) + 1 : 0;
+            set
+            {
+                if (value < 0 || value > _tables.Length) return;
+                Guid? id = value == 0 ? null : _tables[value - 1].Id;
+                if (id == _tableId) return;
+                _tableId = id;
+                Notify(nameof(ScopeIndex));
+                Refresh(forceScope: true);
+            }
+        }
+        public bool FixedRange => _tableId is not null;
+        public Visibility UseSelectionVisibility => UiState.Visible(!FixedRange);
         public string Summary { get => _summary; private set => Set(ref _summary, value); }
         public string Status { get => _status; private set => Set(ref _status, value); }
-        public string Range { get => _range; set { if (Set(ref _range, value)) Status = ""; } }
+        public string Range
+        {
+            get => _range;
+            set { if (Set(ref _range, value)) { Status = ""; RequestDates(); } }
+        }
         public string Column
         {
             get => _column;
@@ -46,6 +75,8 @@ public partial class ExcelEditor
                 Status = "";
                 if (TryColumn(value, out int column))
                     LoadColumn(column);
+                else
+                    RequestDates();
             }
         }
         public int Mode
@@ -56,11 +87,26 @@ public partial class ExcelEditor
                 if (!Set(ref _mode, value)) return;
                 Notify(nameof(ValuesVisibility));
                 Notify(nameof(ComparisonVisibility));
+                Notify(nameof(DateVisibility)); Notify(nameof(RankVisibility));
                 Status = "";
+                if (value == 2) RequestDates();
+                else _dateRequest.Cancel();
             }
         }
         public Visibility ValuesVisibility => UiState.Visible(Mode == 0);
         public Visibility ComparisonVisibility => UiState.Visible(Mode == 1);
+        public Visibility DateVisibility => UiState.Visible(Mode == 2);
+        public Visibility RankVisibility => UiState.Visible(Mode == 3);
+        public FilterDateChoice[] DateChoices => _dateChoices;
+        public string DateStatus => _dateStatus;
+        public int DateLevel
+        {
+            get => _dateLevel;
+            set { if (value is >= 0 and <= 5 && Set(ref _dateLevel, value)) RequestDates(); }
+        }
+        public int RankDirection { get => _rankDirection; set => Set(ref _rankDirection, value); }
+        public int RankUnit { get => _rankUnit; set => Set(ref _rankUnit, value); }
+        public string RankCount { get => _rankCount; set => Set(ref _rankCount, value); }
         public string Values { get => _values; set { if (Set(ref _values, value)) Status = ""; } }
         public bool IncludeBlank { get => _includeBlank; set => Set(ref _includeBlank, value); }
         public int FirstOperator { get => _firstOperator; set => Set(ref _firstOperator, value); }
@@ -75,7 +121,12 @@ public partial class ExcelEditor
         }
         public Visibility SecondVisibility => UiState.Visible(SecondEnabled);
 
-        internal void Close() => IsOpen = false;
+        internal void Close()
+        {
+            IsOpen = false;
+            _dateRequest.Cancel();
+        }
+        internal void Dispose() => _dateRequest.Dispose();
 
         internal void UpdateCommands()
         {
@@ -85,17 +136,36 @@ public partial class ExcelEditor
             RemoveColumn.Requery();
             Clear.Requery();
             Notify(nameof(CanWrite));
+            Notify(nameof(FixedRange)); Notify(nameof(UseSelectionVisibility));
         }
 
-        internal void Refresh()
+        internal void Refresh(bool forceScope = false)
         {
             if (_owner.ActiveSheet is not { } sheet) return;
-            var filter = sheet.AutoFilter;
             bool changedSheet = _sheetId != sheet.Id;
-            bool changedFilter = !ReferenceEquals(_applied, filter);
+            int oldIndex = ScopeIndex;
+            _tables = sheet.Tables;
+            if (changedSheet)
+                _tableId = TableAt(_owner._grid?.Anchor)?.Id;
+            if (_tableId is { } id && !_tables.Any(table => table.Id == id))
+            {
+                _tableId = null;
+                forceScope = true;
+            }
+            string[] scopes = ["工作表区域", .. _tables.Select(table => table.Name)];
+            if (!_scopes.SequenceEqual(scopes))
+            {
+                _scopes = scopes;
+                Notify(nameof(Scopes));
+                Notify(nameof(ScopeIndex));
+            }
+            else if (oldIndex != ScopeIndex) Notify(nameof(ScopeIndex));
+
+            var filter = CurrentFilter(sheet);
+            bool changedFilter = !WorksheetFilters.Equal(_applied, filter);
             _sheetId = sheet.Id;
             _applied = filter;
-            if (IsOpen && (changedSheet || changedFilter))
+            if (IsOpen && (changedSheet || changedFilter || forceScope))
             {
                 if (filter is null)
                 {
@@ -104,16 +174,28 @@ public partial class ExcelEditor
                 else
                 {
                     Range = filter.Range.ToString();
-                    if (changedSheet || !TryColumn(Column, out int column) || column < filter.Range.Left || column > filter.Range.Right)
-                        Column = CellAddress.ColumnLabel(filter.Columns.IsEmpty ? filter.Range.Left : filter.Range.Left + filter.Columns[0].Column);
+                    if (changedSheet || forceScope || !TryColumn(Column, out int column) || column < filter.Range.Left || column > filter.Range.Right)
+                    {
+                        int preferred = _owner._grid is { } grid && grid.Anchor.Column >= filter.Range.Left && grid.Anchor.Column <= filter.Range.Right
+                            ? grid.Anchor.Column : filter.Range.Left;
+                        Column = CellAddress.ColumnLabel(preferred);
+                    }
                     if (TryColumn(Column, out column))
                         LoadColumn(column);
                 }
             }
-            IsActive = filter is { Columns.IsEmpty: false };
+            else if (IsOpen && Mode == 2) RequestDates();
+            IsActive = WorksheetFilters.HasActive(sheet);
             Summary = Describe(sheet, filter);
             UpdateCommands();
         }
+
+        private WorkbookTable? TableAt(CellAddress? address) => address is { } cell
+            ? _tables.FirstOrDefault(table => table.Range.Contains(cell)) : null;
+
+        private WorksheetFilter? CurrentFilter(Worksheet sheet) =>
+            _tableId is { } id && _tables.FirstOrDefault(table => table.Id == id) is { } table
+                ? new WorksheetFilter(table.FilterRange, table.FilterColumns) : sheet.AutoFilter;
 
         private string Describe(Worksheet sheet, WorksheetFilter? filter)
         {
@@ -121,16 +203,24 @@ public partial class ExcelEditor
             var projection = _owner._calculation?.GetRowVisibility(sheet.Id) ?? WorksheetRowVisibility.All;
             if (!projection.IsComplete) return "筛选超出计算预算";
             int rows = filter.Range.Bottom - filter.Range.Top;
-            if (filter.Columns.IsEmpty) return $"{rows:N0} 行数据 · 无筛选条件";
             var columns = string.Join("、", filter.Columns.OrderBy(column => column.Column).Take(8)
                 .Select(column => CellAddress.ColumnLabel(filter.Range.Left + column.Column)));
             if (filter.Columns.Length > 8) columns += "…";
-            return $"{rows - projection.FilteredRows.Length:N0} / {rows:N0} 行符合条件 · {columns} 列";
+            int visible = projection.CountBefore(filter.Range.Bottom + 1) - projection.CountBefore(filter.Range.Top + 1);
+            return filter.Columns.IsEmpty ? $"{visible:N0} / {rows:N0} 行可见" : $"{visible:N0} / {rows:N0} 行可见 · {columns} 列";
         }
 
         private void TogglePanel()
         {
             if (IsOpen) { Close(); return; }
+            OpenAt(_owner._grid?.Anchor, selectColumn: false);
+        }
+
+        internal void OpenAt(CellAddress address) => OpenAt(address, selectColumn: true);
+
+        private void OpenAt(CellAddress? address, bool selectColumn)
+        {
+            if (_owner.ActiveSheet is not { } sheet) return;
             _owner._tools.SortOpen = false;
             _owner._tools.Names.Close();
             _owner._tools.Validation.Close();
@@ -144,15 +234,16 @@ public partial class ExcelEditor
             _owner._tools.Audit.Close();
             _owner._tools.Outline.Close();
             IsOpen = true;
-            Refresh();
-            if (_applied is { } filter)
+            _tables = sheet.Tables;
+            _tableId = selectColumn && address is { } cell ? _tables.FirstOrDefault(table =>
+                table.ShowFilterButtons && table.FilterRange.Top == cell.Row && table.FilterRange.Contains(cell))?.Id : TableAt(address)?.Id;
+            Notify(nameof(ScopeIndex));
+            Refresh(forceScope: true);
+            if (selectColumn && address is { } target)
             {
-                Range = filter.Range.ToString();
-                int first = filter.Columns.IsEmpty ? filter.Range.Left : filter.Range.Left + filter.Columns[0].Column;
-                Column = CellAddress.ColumnLabel(first);
-                LoadColumn(first);
+                Column = CellAddress.ColumnLabel(target.Column);
+                LoadColumn(target.Column);
             }
-            else CaptureSelection();
         }
 
         private void CaptureSelection()
@@ -171,7 +262,15 @@ public partial class ExcelEditor
         {
             var criteria = _applied is { } filter && TryRange(Range, out var area) && filter.Range == area
                 ? filter.Columns.FirstOrDefault(item => filter.Range.Left + item.Column == column)?.Criteria : null;
-            Mode = criteria is WorksheetComparisonFilter ? 1 : 0;
+            _selectedDates.Clear();
+            if (criteria is WorksheetValueFilter grouped)
+                _selectedDates.UnionWith(grouped.DateGroups);
+            var rank = criteria as WorksheetRankFilter;
+            RankCount = (rank?.Count ?? 10).ToString(CultureInfo.CurrentCulture);
+            RankDirection = rank?.Top == false ? 1 : 0;
+            RankUnit = rank?.Percent == true ? 1 : 0;
+            Mode = criteria switch { WorksheetComparisonFilter => 1, WorksheetValueFilter { DateGroups.IsEmpty: false } => 2,
+                WorksheetRankFilter => 3, _ => 0 };
             Values = criteria is WorksheetValueFilter values ? string.Join(Environment.NewLine, values.Values) : "";
             IncludeBlank = criteria is WorksheetValueFilter { IncludeBlank: true };
             var comparisons = (criteria as WorksheetComparisonFilter)?.Comparisons ?? [];
@@ -181,6 +280,7 @@ public partial class ExcelEditor
             Second = SecondEnabled ? comparisons[1].Value : "";
             SecondOperator = SecondEnabled ? (int)comparisons[1].Operator : (int)WorksheetFilterOperator.Equal;
             MatchAll = criteria is not WorksheetComparisonFilter { MatchAll: false };
+            if (Mode == 2) RequestDates();
         }
 
         private void ApplyFilter()
@@ -199,16 +299,28 @@ public partial class ExcelEditor
             }
 
             WorksheetFilterCriteria criteria;
-            if (Mode == 0)
+            if (Mode is 0 or 2)
             {
                 var values = Values.ReplaceLineEndings("\n").Split('\n', StringSplitOptions.RemoveEmptyEntries)
                     .Distinct(StringComparer.OrdinalIgnoreCase).ToImmutableArray();
-                if (values.IsEmpty && !IncludeBlank)
+                var dates = Mode == 2 ? _selectedDates.OrderBy(date => date.Year).ThenBy(date => date.Month).ThenBy(date => date.Day)
+                    .ThenBy(date => date.Hour).ThenBy(date => date.Minute).ThenBy(date => date.Second).ToImmutableArray() : [];
+                if (values.IsEmpty && dates.IsEmpty && !IncludeBlank)
                 {
-                    Status = "请输入匹配值或勾选空白单元格。";
+                    Status = Mode == 2 ? "请选择一个或多个日期分组。" : "请输入匹配值或勾选空白单元格。";
                     return;
                 }
-                criteria = new WorksheetValueFilter(values, IncludeBlank);
+                criteria = new WorksheetValueFilter(values, IncludeBlank) { DateGroups = dates };
+            }
+            else if (Mode == 3)
+            {
+                int maximum = RankUnit == 1 ? 100 : 500;
+                if (!int.TryParse(RankCount, CultureInfo.CurrentCulture, out int count) || count < 1 || count > maximum)
+                {
+                    Status = $"请输入 1 至 {maximum} 的整数。";
+                    return;
+                }
+                criteria = new WorksheetRankFilter(count, Top: RankDirection == 0, Percent: RankUnit == 1);
             }
             else
             {
@@ -218,25 +330,70 @@ public partial class ExcelEditor
                 criteria = new WorksheetComparisonFilter(rules, MatchAll);
             }
             int column = absolute - range.Left;
-            var columns = sheet.AutoFilter is { } existing && existing.Range == range
+            var columns = CurrentFilter(sheet) is { } existing && existing.Range == range
                 ? existing.Columns.Where(item => item.Column != column) : [];
             var result = new WorksheetFilter(range, columns.Append(new WorksheetFilterColumn(column, criteria))
                 .OrderBy(item => item.Column).ToImmutableArray());
-            if (_owner.Execute(new SetWorksheetFilter(sheet.Id, result))) Refresh();
+            ApplyToScope(sheet, result);
         }
 
         private void ClearColumn()
         {
             _owner.CommitPendingInput();
-            if (_owner.ActiveSheet is not { AutoFilter: { } filter } sheet || !TryColumn(Column, out int absolute)) return;
+            if (_owner.ActiveSheet is not { } sheet || CurrentFilter(sheet) is not { } filter || !TryColumn(Column, out int absolute)) return;
             var columns = filter.Columns.Where(item => filter.Range.Left + item.Column != absolute).ToImmutableArray();
-            if (_owner.Execute(new SetWorksheetFilter(sheet.Id, filter with { Columns = columns }))) Refresh();
+            ApplyToScope(sheet, filter with { Columns = columns });
         }
 
         private void ClearFilter()
         {
             _owner.CommitPendingInput();
-            if (_owner.ActiveSheet is { } sheet && _owner.Execute(new SetWorksheetFilter(sheet.Id, null))) Refresh();
+            if (_owner.ActiveSheet is { } sheet) ApplyToScope(sheet, null);
+        }
+
+        private void ApplyToScope(Worksheet sheet, WorksheetFilter? filter)
+        {
+            DocumentEdit edit = _tableId is { } table
+                ? new SetWorkbookTableFilter(sheet.Id, table, filter?.Columns ?? [])
+                : new SetWorksheetFilter(sheet.Id, filter);
+            if (_owner.Execute(edit)) Refresh();
+        }
+
+        private void RequestDates()
+        {
+            _dateRequest.Cancel();
+            if (!IsOpen || Mode != 2) return;
+            Set(ref _dateChoices, [], nameof(DateChoices));
+            if (_owner._workbook is { } workbook && _owner.ActiveSheet is { } sheet &&
+                TryRange(Range, out var range) && TryColumn(Column, out int column) && column >= range.Left && column <= range.Right)
+                _ = LoadDatesAsync(workbook, sheet.Id, range, column, (WorksheetFilterDateLevel)DateLevel);
+            else
+                Set(ref _dateStatus, "请输入筛选区域内的列。", nameof(DateStatus));
+        }
+
+        private async Task LoadDatesAsync(WorkbookDocument workbook, Guid sheet, CellRange range, int column, WorksheetFilterDateLevel level)
+        {
+            using var request = _dateRequest.Begin();
+            if (request is null) return;
+            Set(ref _dateStatus, "正在读取日期…", nameof(DateStatus));
+            try
+            {
+                var options = await Task.Run(() => new WorkbookCalculation(workbook).GetFilterDates(sheet, range, column, level,
+                    cancellationToken: request.Token), request.Token).ConfigureAwait(false);
+                await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+                {
+                    if (_owner._workbook != workbook || !IsOpen || Mode != 2) return;
+                    var groups = options.Groups.Concat(_selectedDates).Distinct().ToArray();
+                    Set(ref _dateChoices, groups.Select(group => new FilterDateChoice(group, _selectedDates)).ToArray(), nameof(DateChoices));
+                    Set(ref _dateStatus, groups.Length == 0 ? "此列没有采用日期格式的数据。" :
+                        options.IsComplete ? "" : "已列出前 1,000 个不同日期分组。", nameof(DateStatus));
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                await UiState.PublishAsync(_owner.Dispatcher, request, () => Set(ref _dateStatus, error.Message, nameof(DateStatus))).ConfigureAwait(false);
+            }
         }
 
         private static bool TryColumn(string value, out int column)
@@ -258,6 +415,27 @@ public partial class ExcelEditor
             range = new CellRange(new CellAddress(Math.Min(first.Row, last.Row), Math.Min(first.Column, last.Column)),
                 new CellAddress(Math.Max(first.Row, last.Row), Math.Max(first.Column, last.Column)));
             return true;
+        }
+    }
+
+    private sealed class FilterDateChoice(WorksheetFilterDateGroup group, HashSet<WorksheetFilterDateGroup> selected) : Bindable
+    {
+        public string Label => group.Level switch
+        {
+            WorksheetFilterDateLevel.Year => $"{group.Year} 年",
+            WorksheetFilterDateLevel.Month => $"{group.Year}.{group.Month:00}",
+            WorksheetFilterDateLevel.Day => $"{group.Year}.{group.Month:00}.{group.Day:00}",
+            WorksheetFilterDateLevel.Hour => $"{group.Year}.{group.Month:00}.{group.Day:00} {group.Hour:00} 时",
+            WorksheetFilterDateLevel.Minute => $"{group.Year}.{group.Month:00}.{group.Day:00} {group.Hour:00}:{group.Minute:00}",
+            _ => $"{group.Year}.{group.Month:00}.{group.Day:00} {group.Hour:00}:{group.Minute:00}:{group.Second:00}"
+        };
+        public bool IsSelected
+        {
+            get => selected.Contains(group);
+            set
+            {
+                if (value ? selected.Add(group) : selected.Remove(group)) Notify(nameof(IsSelected));
+            }
         }
     }
 }

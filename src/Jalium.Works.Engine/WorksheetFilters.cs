@@ -10,8 +10,23 @@ public sealed record WorksheetFilterColumn(int Column, WorksheetFilterCriteria C
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(WorksheetValueFilter), "values")]
 [JsonDerivedType(typeof(WorksheetComparisonFilter), "comparisons")]
+[JsonDerivedType(typeof(WorksheetRankFilter), "rank")]
 public abstract record WorksheetFilterCriteria;
-public sealed record WorksheetValueFilter(ImmutableArray<string> Values, bool IncludeBlank = false) : WorksheetFilterCriteria;
+public sealed record WorksheetValueFilter(ImmutableArray<string> Values, bool IncludeBlank = false) : WorksheetFilterCriteria
+{
+    public ImmutableArray<WorksheetFilterDateGroup> DateGroups { get; init; } = [];
+}
+public readonly record struct WorksheetFilterDateGroup(int Year, int? Month = null, int? Day = null, int? Hour = null,
+    int? Minute = null, int? Second = null)
+{
+    [JsonIgnore]
+    public WorksheetFilterDateLevel Level => Second.HasValue ? WorksheetFilterDateLevel.Second : Minute.HasValue ? WorksheetFilterDateLevel.Minute :
+        Hour.HasValue ? WorksheetFilterDateLevel.Hour : Day.HasValue ? WorksheetFilterDateLevel.Day :
+        Month.HasValue ? WorksheetFilterDateLevel.Month : WorksheetFilterDateLevel.Year;
+}
+public enum WorksheetFilterDateLevel { Year, Month, Day, Hour, Minute, Second }
+public sealed record WorksheetRankFilter(int Count, bool Top = true, bool Percent = false) : WorksheetFilterCriteria;
+public sealed record WorksheetFilterDateOptions(ImmutableArray<WorksheetFilterDateGroup> Groups, bool IsComplete);
 public sealed record WorksheetComparisonFilter(ImmutableArray<WorksheetFilterComparison> Comparisons, bool MatchAll = false) : WorksheetFilterCriteria;
 public sealed record WorksheetFilterComparison(WorksheetFilterOperator Operator, string Value);
 public enum WorksheetFilterOperator { Equal, NotEqual, Less, LessOrEqual, Greater, GreaterOrEqual }
@@ -27,8 +42,34 @@ public sealed record SetWorksheetFilter(Guid SheetId, WorksheetFilter? Filter) :
         int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
         WorksheetFilters.Validate(Filter, sheet.ManuallyHiddenRows);
+        WorksheetFilters.CheckBudget(sheet with { AutoFilter = Filter });
         return WorksheetFilters.Equal(sheet.AutoFilter, Filter) ? workbook :
             workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { AutoFilter = Filter }) };
+    }
+}
+
+/// <summary>Sets the filter conditions owned by a structured table. Empty columns clear its conditions.</summary>
+public sealed record SetWorkbookTableFilter(Guid SheetId, Guid TableId, ImmutableArray<WorksheetFilterColumn> Columns) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId, TableId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        int tableIndex = DocumentValidation.IndexOf(sheet.Tables, table => table.Id == TableId);
+        var table = sheet.Tables[tableIndex];
+        var next = new WorksheetFilter(table.FilterRange, Columns);
+        WorksheetFilters.Validate(next, []);
+        if (WorksheetFilters.Equal(new WorksheetFilter(table.FilterRange, table.FilterColumns), next)) return workbook;
+        var replacement = sheet with
+        {
+            Tables = sheet.Tables.SetItem(tableIndex, table with { FilterColumns = Columns,
+                ShowFilterButtons = table.ShowFilterButtons || !Columns.IsEmpty })
+        };
+        WorksheetFilters.CheckBudget(replacement);
+        return workbook with { Sheets = workbook.Sheets.SetItem(index, replacement) };
     }
 }
 
@@ -119,25 +160,59 @@ internal static class WorksheetFilters
     internal const int MaximumComparisons = 2;
     internal const int MaximumCriteriaApplications = 2_000_000;
 
+    internal static bool HasActive(Worksheet sheet) => sheet.AutoFilter is { Columns.IsEmpty: false } ||
+        sheet.Tables.Any(table => !table.FilterColumns.IsEmpty);
+
+    internal static IEnumerable<WorksheetFilter> Active(Worksheet sheet)
+    {
+        if (sheet.AutoFilter is { Columns.IsEmpty: false } filter) yield return filter;
+        foreach (var table in sheet.Tables)
+            if (!table.FilterColumns.IsEmpty) yield return new(table.FilterRange, table.FilterColumns);
+    }
+
+    internal static void CheckBudget(Worksheet sheet)
+    {
+        if (!FitsBudget(sheet))
+            throw new InvalidDataException("筛选条件超出工作表计算预算。");
+    }
+
+    internal static bool FitsBudget(Worksheet sheet) => Active(sheet).Sum(filter => Cost(filter)) <= MaximumCriteriaApplications;
+
+    private static long Cost(WorksheetFilter filter) => (long)(filter.Range.Bottom - filter.Range.Top) * filter.Columns.Length;
+
     internal static bool Fits(WorksheetFilter filter)
     {
         var range = filter.Range;
         return range.Start.IsValid && range.End.IsValid && !filter.Columns.IsDefault &&
-            (long)(range.Bottom - range.Top) * filter.Columns.Length <= MaximumCriteriaApplications;
+            Cost(filter) <= MaximumCriteriaApplications;
     }
 
     internal static bool Valid(WorksheetFilterColumn column) => column.Criteria switch
     {
-        WorksheetValueFilter values => !values.Values.IsDefault && values.Values.Length <= MaximumValues &&
-            (values.IncludeBlank || !values.Values.IsEmpty) && values.Values.All(ValidOperand) &&
-            values.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() == values.Values.Length,
+        WorksheetValueFilter values => !values.Values.IsDefault && !values.DateGroups.IsDefault &&
+            values.Values.Length + (long)values.DateGroups.Length <= MaximumValues &&
+            (values.IncludeBlank || !values.Values.IsEmpty || !values.DateGroups.IsEmpty) && values.Values.All(ValidOperand) &&
+            values.Values.Distinct(StringComparer.OrdinalIgnoreCase).Count() == values.Values.Length &&
+            values.DateGroups.All(ValidDate) && values.DateGroups.Distinct().Count() == values.DateGroups.Length,
         WorksheetComparisonFilter comparisons => !comparisons.Comparisons.IsDefault &&
             comparisons.Comparisons.Length is >= 1 and <= MaximumComparisons &&
             comparisons.Comparisons.All(item => item is not null && Enum.IsDefined(item.Operator) && ValidOperand(item.Value)),
+        WorksheetRankFilter rank => rank.Count >= 1 && rank.Count <= (rank.Percent ? 100 : 500),
         _ => false
     };
 
     private static bool ValidOperand(string value) => value is { Length: <= 32_767 };
+
+    private static bool ValidDate(WorksheetFilterDateGroup date)
+    {
+        if (date.Year is < 1 or > 9999) return false;
+        if (date.Month is not { } month) return date.Day is null && date.Hour is null && date.Minute is null && date.Second is null;
+        if (month is < 1 or > 12) return false;
+        if (date.Day is not { } day) return date.Hour is null && date.Minute is null && date.Second is null;
+        int days = date.Year == 1900 && month == 2 ? 29 : DateTime.DaysInMonth(date.Year, month);
+        return day >= 1 && day <= days && (date.Hour is >= 0 and <= 23 || date.Hour is null && date.Minute is null) &&
+            (date.Minute is >= 0 and <= 59 || date.Minute is null && date.Second is null) && date.Second is null or >= 0 and <= 59;
+    }
 
     internal static void Validate(WorksheetFilter? filter, ImmutableArray<int> manuallyHidden)
     {
@@ -152,13 +227,19 @@ internal static class WorksheetFilters
         }
 
         if (filter is null) return;
-        if (!Fits(filter))
+        if (!Valid(filter))
             throw new InvalidDataException("工作表筛选范围无效或超出计算预算。");
+    }
+
+    internal static bool Valid(WorksheetFilter filter)
+    {
+        if (!Fits(filter)) return false;
         var seen = new HashSet<int>();
         foreach (var column in filter.Columns)
             if (column is null || column.Column < 0 || column.Column > filter.Range.Right - filter.Range.Left ||
                 !seen.Add(column.Column) || !Valid(column))
-                throw new InvalidDataException("工作表筛选列或条件无效。");
+                return false;
+        return true;
     }
 
     internal static bool Equal(WorksheetFilter? first, WorksheetFilter? second)
@@ -170,9 +251,10 @@ internal static class WorksheetFilters
             (pair.First.Criteria, pair.Second.Criteria) switch
             {
                 (WorksheetValueFilter a, WorksheetValueFilter b) => a.IncludeBlank == b.IncludeBlank &&
-                    a.Values.SequenceEqual(b.Values, StringComparer.OrdinalIgnoreCase),
+                    a.Values.SequenceEqual(b.Values, StringComparer.OrdinalIgnoreCase) && a.DateGroups.SequenceEqual(b.DateGroups),
                 (WorksheetComparisonFilter a, WorksheetComparisonFilter b) => a.MatchAll == b.MatchAll &&
                     a.Comparisons.SequenceEqual(b.Comparisons),
+                (WorksheetRankFilter a, WorksheetRankFilter b) => a == b,
                 _ => false
             });
     }

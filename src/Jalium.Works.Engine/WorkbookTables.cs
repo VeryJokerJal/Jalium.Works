@@ -15,10 +15,14 @@ public sealed record WorkbookTableStyle(string? Name = "TableStyleMedium2", bool
 public sealed record WorkbookTable(Guid Id, string Name, CellRange Range, ImmutableArray<WorkbookTableColumn> Columns,
     bool HasTotalsRow = false, WorkbookTableStyle? Style = null)
 {
+    public ImmutableArray<WorksheetFilterColumn> FilterColumns { get; init; } = [];
+    public bool ShowFilterButtons { get; init; } = true;
     [JsonIgnore]
     public int FirstDataRow => Range.Top + 1;
     [JsonIgnore]
     public int LastDataRow => Range.Bottom - (HasTotalsRow ? 1 : 0);
+    [JsonIgnore]
+    public CellRange FilterRange => new(Range.Start, new(LastDataRow, Range.Right));
 }
 
 public sealed record SetWorkbookTable(Guid SheetId, WorkbookTable Table) : DocumentEdit
@@ -93,7 +97,8 @@ internal static partial class WorkbookTables
             !range.Start.IsValid || !range.End.IsValid || range.Start.Row != range.Top || range.Start.Column != range.Left ||
             range.Count > DocumentValidation.MaximumCells || table.HasTotalsRow && range.Bottom <= range.Top ||
             table.Columns.IsDefaultOrEmpty || table.Columns.Length > MaximumColumns || table.Columns.Length != range.Right - range.Left + 1 ||
-            table.Style?.Name is { Length: > 255 })
+            table.Style?.Name is { Length: > 255 } || table.FilterColumns.IsDefault ||
+            !table.FilterColumns.IsEmpty && (!table.ShowFilterButtons || !WorksheetFilters.Valid(new WorksheetFilter(table.FilterRange, table.FilterColumns))))
             return false;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var column in table.Columns)
@@ -126,6 +131,7 @@ internal static partial class WorkbookTables
                     sheet.Tables.Take(index).Any(other => table.Range.Intersects(other.Range)))
                     throw new InvalidDataException("结构化表格的名称、列定义或范围无效，或与其他表格或合并区域重叠。");
             }
+            WorksheetFilters.CheckBudget(sheet);
         }
     }
 

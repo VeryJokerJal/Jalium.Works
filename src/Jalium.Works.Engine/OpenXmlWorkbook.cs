@@ -142,7 +142,7 @@ internal static partial class OpenXmlFormat
                 ref totalArrays, ref totalArrayCells, notices);
             string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
             var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices);
-            sheets.Add(new Worksheet(sheetId, sheetName, cells.ToImmutable())
+            var modeledSheet = new Worksheet(sheetId, sheetName, cells.ToImmutable())
             {
                 FrozenPane = pane,
                 Protection = ReadWorksheetProtection(Child(sheet, "sheetProtection"), sheetPart, notices),
@@ -163,7 +163,14 @@ internal static partial class OpenXmlFormat
                 Notes = ReadWorksheetNotes(package, sheet, sheetPart, sheets.Count, noteBudget, notices),
                 DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(),
                 ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"), differential, sheets.Count, sheetPart, notices)
-            });
+            };
+            if (!WorksheetFilters.FitsBudget(modeledSheet))
+            {
+                notices.Add(Loss("XLS-AUTOFILTER", sheetPart, "表格和工作表筛选的合计范围超出计算预算。原文件保留筛选设置。"));
+                modeledSheet = modeledSheet with { AutoFilter = null,
+                    Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
+            }
+            sheets.Add(modeledSheet);
             scopes.Add(sheetId);
             sheetParts.Add(sheetPart);
             sparklineExtensions.Add(extensions.FirstOrDefault(IsSparklineExtension)?.Elements().FirstOrDefault() is { } groups
@@ -461,14 +468,14 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetColumns(columns, columnOutline),
                 new XElement(S + "sheetData", rows),
                 WriteWorksheetProtection(sheet.Protection), WriteEditableRanges(sheet.EditableRanges),
-                WriteWorksheetFilter(sheet.AutoFilter), WriteMerges(package, sheet.Merges, i),
+                WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id), WriteMerges(package, sheet.Merges, i),
                 WriteConditionalFormats(package, sheet.ConditionalFormats, i, differential), WriteValidations(package, sheet.Validations, i),
                 WriteWorksheetPrinting(sheet.PrintSettings),
                 WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
                 WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId),
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
-                WriteTableParts(package, sheet.Tables, i, sheetRelationships, ref tableId),
+                WriteTableParts(package, sheet, calculation, i, sheetRelationships, ref tableId),
                 WriteWorksheetExtensions(package, sheet, sourceNames, i)),
                 SheetMime + "worksheet+xml");
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
