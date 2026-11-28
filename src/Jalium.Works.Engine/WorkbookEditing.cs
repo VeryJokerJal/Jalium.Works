@@ -239,8 +239,9 @@ public static partial class WorkbookReferences
                 if (changed != formula.Formula)
                     rules = rules.SetItem(index, rule with { Condition = formula with { Formula = changed } });
             }
-            var revised = ReferenceEquals(sheet.Cells, updated) && rules == sheet.ConditionalFormats
-                ? sheet : sheet with { Cells = updated, ConditionalFormats = rules };
+            var validations = sheet.Validations.Select(rule => WorksheetValidationRules.Rewrite(rule, formula => Rename(formula, from, to))).ToImmutableArray();
+            var revised = ReferenceEquals(sheet.Cells, updated) && rules == sheet.ConditionalFormats && validations.SequenceEqual(sheet.Validations)
+                ? sheet : sheet with { Cells = updated, ConditionalFormats = rules, Validations = validations };
             return WorkbookCharts.RewriteSources(revised, formula => Rename(formula, from, to));
         }).ToImmutableArray();
 
@@ -265,6 +266,9 @@ public static partial class WorkbookReferences
         }
         return false;
     }
+
+    internal static bool HasSheetQualifier(string? formula) => formula is not null && formula.Contains('!') &&
+        Scan(formula).Any(token => token.Text == "!");
 
     private static string Rename(string formula, string from, string? to)
     {

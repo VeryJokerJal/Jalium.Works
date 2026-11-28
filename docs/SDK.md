@@ -87,7 +87,11 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。同名的本地定义优先，跨表使用本地定义时需要加工作表前缀。支持常量、公式和绝对地址的连续区域，并随 XLSX 和 JWORK 保存。相对命名公式保留表达式，重新计算、跨簿引用和多区域定义待完善。[Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
 
-`SetWorksheetValidation` 与 `DeleteWorksheetValidation` 配置或移除 `WorksheetValidation`。规则范围在同一工作表内互不重叠，行列结构编辑会同步调整范围。整数、小数、日期、时间和文本长度可使用数值比较，列表可给出显式的允许值。日期和时间边界使用工作簿序列号。使用启用了错误反馈的阻止型规则时，无效的输入、填充或粘贴使整批命令保持原修订，并返回带单元格地址的 `CELL_VALIDATION_FAILED`。XLSX 和 JWORK 会保存选择显示、空白、提示及错误设置。警告和信息级别可往返，其确认交互待实施。
+`SetWorksheetValidation` 与 `DeleteWorksheetValidation` 配置或移除 `WorksheetValidation`。同一工作表中的规则区域互不重叠。`FirstFormula` 与 `SecondFormula` 接受以 `=` 开始的规范公式，也可沿用数值边界。日期和时间的数值边界使用工作簿序列号。自定义规则从应用区域的左上角平移相对引用，计算为真时通过验证。插删行列同步调整区域与引用。
+
+`ExcelSdk.GetValidationList` 返回显式列表或对一行、一列、命名区域及受支持的表格或溢出引用求值后的选项。XLSX 会写入直接跨表引用所用的原生扩展。JWORK 和 XLSX 均保存公式、输入提示及错误级别。 [Excel 数据验证](https://support.microsoft.com/en-us/excel/more-on-data-validation)
+
+`ExcelSdk.PreviewDataValidation` 对一批候选输入返回已启用的验证消息，当前修订可供调用方显式确认。停止型规则阻止整批写入并返回 `CELL_VALIDATION_FAILED`。桌面直接输入和粘贴时，警告与信息级别允许返回修改或确认写入。确认后的写入可一次撤销。`AuditDataValidationAsync` 按原始地址返回已有及计算生成的无效数据，包含关闭消息提示的规则。圈释是当前表格视图中的标记，默认最多呈现 1,024 个结果。 [圈释无效数据](https://support.microsoft.com/en-gb/excel/display-or-hide-circles-around-invalid-data)
 
 `WorkbookDocument.DateSystem` 保存工作簿的 1900 或 1904 日期系统。`SetWorkbookDateSystem` 保留底层序列号，随后按新系统计算和显示。`WorkbookCalendar.TryGetSerial` 和 `TryParseInput` 可用于构造日期时间单元格。`TryConvertSerial` 保留两套系统都能表示的日期及小数部分。直接构造 `WorkbookCalculation` 时可传入 `TimeProvider`，同一计算快照中的 `TODAY` 和 `NOW` 使用同一取样时间。
 

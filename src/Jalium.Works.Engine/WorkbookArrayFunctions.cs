@@ -8,6 +8,7 @@ public sealed partial class WorkbookCalculation
             "TAKE" or "DROP" or "HSTACK" or "VSTACK" or "TOROW" or "TOCOL" or "MAP" or "SCAN" or "TRANSPOSE" or "MMULT";
 
         internal override bool MayReturnArray => IsArrayFunction || IsNamedCall || Name is "LET" or "REDUCE" ||
+            IsInformationFunction && Arguments.Count == 1 && (Arguments[0].MayReturnArray || Arguments[0] is RangeExpression or StructuredTableReference) ||
             Name is "IF" or "IFERROR" && Arguments.Any(argument => argument.MayReturnArray);
 
         internal override ArrayResult EvaluateArray(Evaluation context)
@@ -19,6 +20,12 @@ public sealed partial class WorkbookCalculation
             if (IsNamedCall) return InvokeNamed(context);
             if (IsArrayFunction) return DynamicFunction(context);
             if (!MayReturnArray && !context.FixedArray) return base.EvaluateArray(context);
+            if (IsInformationFunction && Arguments.Count == 1)
+            {
+                var input = Arguments[0].EvaluateArray(context);
+                return input.Values is null ? ArrayResult.One(InformationValue(input.First)) :
+                    NewArray(context, input.Rows, input.Columns, (row, column) => InformationValue(input.At(row, column)));
+            }
             if (Name == "IF" && Arguments.Count is 2 or 3)
             {
                 var test = context.FixedArray || Arguments[0].MayReturnArray ? Arguments[0].EvaluateArray(context) :

@@ -206,6 +206,11 @@ internal static partial class WorkbookTables
                 string formula = Rewrite(condition.Formula, local && previous.Range.Contains(leading), leading);
                 return formula == condition.Formula ? rule : rule with { Condition = condition with { Formula = formula } };
             }).ToImmutableArray();
+            var validations = sheet.Validations.Select(rule =>
+            {
+                var leading = new CellAddress(rule.Range.Top, rule.Range.Left);
+                return WorksheetValidationRules.Rewrite(rule, formula => Rewrite(formula, local && previous.Range.Contains(leading), leading));
+            }).ToImmutableArray();
             var tables = sheet.Tables.Select(table =>
             {
                 bool self = table.Id == previous.Id;
@@ -222,8 +227,9 @@ internal static partial class WorkbookTables
                 return columns.SequenceEqual(table.Columns) ? table : table with { Columns = columns };
             }).ToImmutableArray();
             var next = cells.ToImmutable();
-            var revised = !ReferenceEquals(next, sheet.Cells) || !rules.SequenceEqual(sheet.ConditionalFormats) || !tables.SequenceEqual(sheet.Tables)
-                ? sheet with { Cells = next, ConditionalFormats = rules, Tables = tables } : sheet;
+            var revised = !ReferenceEquals(next, sheet.Cells) || !rules.SequenceEqual(sheet.ConditionalFormats) ||
+                !validations.SequenceEqual(sheet.Validations) || !tables.SequenceEqual(sheet.Tables)
+                ? sheet with { Cells = next, ConditionalFormats = rules, Validations = validations, Tables = tables } : sheet;
             revised = WorkbookCharts.RewriteSources(revised, formula => Rewrite(formula, false, null));
             if (!ReferenceEquals(revised, sheet)) sheets = sheets.SetItem(sheetIndex, revised);
         }

@@ -338,6 +338,23 @@
                          automation:AutomationProperties.Name="{Binding Validation.InputPrompt}"
                          TextWrapping="Wrap" MaxHeight="58" TextTrimming="CharacterEllipsis" />
             </Border>
+            <Border Margin="13,5,13,4" Padding="10,7" Background="{DynamicResource Works.WarnTint}"
+                    BorderBrush="{DynamicResource Works.Warn}" BorderThickness="1" CornerRadius="6" Visibility="{Binding Validation.ReviewVisibility}">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                  <sdk:WorkButton Content="返回修改" Command="{Binding Validation.CancelReview}" Height="32" Padding="9,0"
+                                  AccessibleName="取消待确认的工作表输入" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="仍然写入" Command="{Binding Validation.AcceptReview}"
+                                  Visibility="{Binding Validation.AcceptReviewVisibility}" Height="32" Padding="10,0" Margin="5,0,0,0"
+                                  AccessibleName="接受数据验证警告并写入" />
+                </StackPanel>
+                <StackPanel>
+                  <TextBlock Text="{Binding Validation.ReviewTitle}" FontWeight="SemiBold" Foreground="{DynamicResource Works.Warn}" />
+                  <TextBlock Text="{Binding Validation.ReviewDetails}" Foreground="{DynamicResource Works.Ink}" TextWrapping="Wrap" MaxHeight="45"
+                             TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
             <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding StructureVisibility}">
               <DockPanel LastChildFill="False">
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
@@ -607,6 +624,7 @@
                     <TextBlock Style="{StaticResource Works.SectionTitle}" Text="可选值" FontSize="17" VerticalAlignment="Center" />
                   </DockPanel>
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.ActiveCell}" Margin="0,0,0,2" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.ChoiceStatus}" TextWrapping="Wrap" />
                 </StackPanel>
                 <sdk:WorkButton DockPanel.Dock="Bottom" Style="{StaticResource Works.Primary}" Content="应用选择"
                                   Command="{Binding Validation.ApplyChoice}" Height="35" Margin="0,9,0,0"
@@ -630,11 +648,16 @@
                   <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                           CornerRadius="6" Padding="9,7" Margin="0,7,0,10">
                     <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="26" Padding="6,0" Margin="5,-3,-4,-3" Content="圈释无效值"
+                                      Command="{Binding Validation.ToggleCircles}" IsCurrent="{Binding Validation.CirclesVisible}"
+                                      AccessibleName="圈释或清除工作表无效数据" />
                       <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="应用区域" Margin="0,0,9,0" />
                       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Validation.Range}" FontWeight="SemiBold"
                                  TextTrimming="CharacterEllipsis" />
                     </DockPanel>
                   </Border>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.CircleStatus}" TextWrapping="Wrap"
+                             Margin="0,-3,0,8" Visibility="{Binding Validation.CircleStatusVisibility}" />
                 </StackPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,9,0,0">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Validation.Status}" TextWrapping="Wrap" Margin="0,0,0,5" />
@@ -657,6 +680,8 @@
                       <ComboBoxItem Content="值列表" Style="{StaticResource Works.ValidationOption}" />
                       <ComboBoxItem Content="日期" Style="{StaticResource Works.ValidationOption}" />
                       <ComboBoxItem Content="时间" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="自定义公式" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="任意值" Style="{StaticResource Works.ValidationOption}" />
                     </ComboBox>
                     <StackPanel Visibility="{Binding Validation.NumbersVisibility}">
                       <TextBlock Style="{StaticResource Works.GroupLabel}" Text="比较方式" Margin="0,0,0,4" />
@@ -675,37 +700,67 @@
                       <DockPanel Margin="0,0,0,10">
                         <StackPanel DockPanel.Dock="Right" Width="129" Margin="7,0,0,0" Visibility="{Binding Validation.SecondVisibility}">
                           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="上限" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="48"
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="8193"
                                    Text="{Binding Validation.Second, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    PlaceholderText="{Binding Validation.ComparisonHint}"
                                    automation:AutomationProperties.Name="验证第二比较值" />
                         </StackPanel>
                         <StackPanel>
                           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Validation.FirstLabel}" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="48"
+                          <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="8193"
                                    Text="{Binding Validation.First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    PlaceholderText="{Binding Validation.ComparisonHint}"
                                    automation:AutomationProperties.Name="验证第一比较值" />
                         </StackPanel>
                       </DockPanel>
                     </StackPanel>
+                    <StackPanel Visibility="{Binding Validation.CustomVisibility}" Margin="0,0,0,8">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="通过条件" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" FontFamily="Consolas" MaxLength="8193"
+                               PlaceholderText="=AND(B2&gt;0,B2&lt;$D$1)"
+                               Text="{Binding Validation.CustomFormula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="数据验证自定义公式" />
+                    </StackPanel>
                     <StackPanel Visibility="{Binding Validation.ListVisibility}">
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="可选值" Margin="0,0,0,4" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="列表来源" Margin="0,0,0,4" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                SelectedIndex="{Binding Validation.ListSourceIndex, Mode=TwoWay}" Height="35" Margin="0,0,0,6"
+                                automation:AutomationProperties.Name="数据验证列表来源类型">
+                        <ComboBoxItem Content="手动输入" Style="{StaticResource Works.ValidationOption}" />
+                        <ComboBoxItem Content="单元格范围或名称" Style="{StaticResource Works.ValidationOption}" />
+                      </ComboBox>
                       <TextBox Style="{StaticResource Works.Field}" Height="84" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="510"
-                               PlaceholderText="每行输入一个值" Padding="9,6" VerticalContentAlignment="Top"
+                               PlaceholderText="每行输入一个值" Padding="9,6" VerticalContentAlignment="Top" Visibility="{Binding Validation.ChoicesVisibility}"
                                Text="{Binding Validation.ChoiceText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                automation:AutomationProperties.Name="数据验证可选列表" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" FontFamily="Consolas" MaxLength="8193"
+                               PlaceholderText="=$H$2:$H$8 或 =状态列表" Visibility="{Binding Validation.SourceVisibility}"
+                               Text="{Binding Validation.SourceFormula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="数据验证列表来源公式" />
                       <CheckBox Content="显示选择值按钮" IsChecked="{Binding Validation.ShowDropDown, Mode=TwoWay}" Margin="0,5,0,2" />
                     </StackPanel>
                     <CheckBox Content="允许空白" IsChecked="{Binding Validation.AllowBlank, Mode=TwoWay}" Margin="0,0,0,9" />
                     <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,10" />
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选中时的提示" Margin="0,0,0,4" />
+                    <CheckBox Content="选中时显示提示" IsChecked="{Binding Validation.ShowPrompt, Mode=TwoWay}" Margin="0,0,0,5" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="32" Margin="0,0,0,5"
+                             Text="{Binding Validation.PromptTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="提示标题"
+                             automation:AutomationProperties.Name="数据验证输入提示标题" />
                     <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,9"
-                             Text="{Binding Validation.Prompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="可选"
+                             Text="{Binding Validation.Prompt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="提示内容"
                              automation:AutomationProperties.Name="数据验证输入提示" />
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="无效时的消息" Margin="0,0,0,4" />
+                    <CheckBox Content="输入无效时显示消息" IsChecked="{Binding Validation.ShowError, Mode=TwoWay}" Margin="0,0,0,5" />
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                              SelectedIndex="{Binding Validation.AlertIndex, Mode=TwoWay}" Height="35" Margin="0,0,0,5"
+                              automation:AutomationProperties.Name="数据验证错误级别">
+                      <ComboBoxItem Content="停止" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="警告" Style="{StaticResource Works.ValidationOption}" />
+                      <ComboBoxItem Content="信息" Style="{StaticResource Works.ValidationOption}" />
+                    </ComboBox>
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="32" Margin="0,0,0,5"
+                             Text="{Binding Validation.ErrorTitle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="消息标题"
+                             automation:AutomationProperties.Name="数据验证错误标题" />
                     <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="225"
-                             Text="{Binding Validation.Error, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="可选"
+                             Text="{Binding Validation.Error, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" PlaceholderText="消息内容"
                              automation:AutomationProperties.Name="数据验证错误消息" />
                   </StackPanel>
                 </ScrollViewer>

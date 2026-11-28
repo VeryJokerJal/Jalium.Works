@@ -269,7 +269,7 @@
                                 Ink="{DynamicResource Works.DocumentInk}" Muted="{DynamicResource Works.Secondary}"
                                 DocumentSecondary="{DynamicResource Works.DocumentSecondary}" DocumentSelection="{DynamicResource Works.DocumentSelection}"
                                 SelectionFill="{DynamicResource Works.Selection}" SelectionLine="{DynamicResource Works.DocumentFocus}"
-                                PaneDivider="{DynamicResource Works.Secondary}" />
+                                PaneDivider="{DynamicResource Works.Secondary}" ValidationCircle="{DynamicResource Works.Red}" />
             <Canvas>
               <TextBox x:Name="PART_InlineEditor" Style="{StaticResource Works.Field}" Visibility="Collapsed" CornerRadius="1"
                        BorderThickness="2" BorderBrush="{DynamicResource Works.Accent}" Padding="4,0" automation:AutomationProperties.Name="编辑单元格" />

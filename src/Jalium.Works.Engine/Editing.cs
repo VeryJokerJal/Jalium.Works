@@ -219,10 +219,11 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
 {
     public override ImmutableArray<Guid> Targets => [SheetId];
 
-    internal override OfficeDocument Apply(OfficeDocument document)
+    internal override OfficeDocument Apply(OfficeDocument document) => document is WorkbookDocument workbook
+        ? ApplyTo(workbook) : throw new InvalidOperationException("当前文档不是工作簿。");
+
+    internal WorkbookDocument ApplyTo(WorkbookDocument workbook, ICollection<WorksheetValidationIssue>? validationPreview = null)
     {
-        if (document is not WorkbookDocument workbook)
-            throw new InvalidOperationException("当前文档不是工作簿。");
         var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
         var cells = sheet.Cells.ToBuilder();
@@ -249,7 +250,7 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
         WorksheetMerges.CheckEdits(sheet, effective);
         candidate = WorkbookTables.OnCellChanges(workbook, candidate, index, effective, out var generated);
         WorksheetProtectionPolicy.CheckGeneratedChanges(sheet, candidate.Sheets[index], generated);
-        WorksheetValidationRules.CheckEdits(candidate, sheet, generated is null ? effective : effective.SetItems(generated));
+        WorksheetValidationRules.CheckEdits(candidate, sheet, generated is null ? effective : effective.SetItems(generated), validationPreview);
         if (generated is null) WorkbookCellEdits.Record(workbook, candidate, SheetId, effective);
         return candidate;
     }

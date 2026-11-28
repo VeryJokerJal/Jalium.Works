@@ -132,6 +132,7 @@ internal sealed class CellGridAutomationPeer(CellGrid grid) : FrameworkElementAu
             var descriptions = new List<string>(3);
             if (merge is not null) descriptions.Add($"合并区域 {merge.Range}");
             if (annotated) descriptions.Add("含备注");
+            if (owner.IsValidationMarked(address)) descriptions.Add("未通过数据验证");
             if (owner.Calculation?.CalculateSparkline(sheetId, address) is { } chart)
             {
                 string kind = chart.Group.Kind switch

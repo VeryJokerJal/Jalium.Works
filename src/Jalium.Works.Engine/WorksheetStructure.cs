@@ -117,7 +117,7 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
             if (destination != address || !ReferenceEquals(cell, item)) cells[destination] = cell;
         }
         var pane = moveCells ? MovePane(source.FrozenPane) : source.FrozenPane;
-        var rules = moveCells ? MoveValidationRanges(source.Validations) : source.Validations;
+        var rules = RewriteValidations(source, edited, moveCells);
         var merges = moveCells ? MoveMergedRanges(source.Merges) : source.Merges;
         var conditional = RewriteConditionalFormats(source, edited, moveCells);
         var editable = moveCells ? MoveEditableRanges(source.EditableRanges) : source.EditableRanges;
@@ -195,14 +195,26 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         return result;
     }
 
-    private ImmutableArray<WorksheetValidation> MoveValidationRanges(ImmutableArray<WorksheetValidation> existing)
+    private ImmutableArray<WorksheetValidation> RewriteValidations(Worksheet source, Worksheet edited, bool move)
     {
+        var existing = source.Validations;
         if (existing.IsEmpty) return existing;
         var rules = ImmutableArray.CreateBuilder<WorksheetValidation>(existing.Length);
+        var change = this;
         foreach (var rule in existing)
         {
-            if (MoveCellRange(rule.Range) is { } range)
-                rules.Add(range == rule.Range ? rule : rule with { Range = range });
+            CellRange? range = move ? MoveCellRange(rule.Range) : rule.Range;
+            if (range is not { } next) continue;
+            int origin = Axis == WorksheetAxis.Row ? rule.Range.Top : rule.Range.Left;
+            int delta = move && !Insert && origin >= Index && origin < End ? End - origin : 0;
+            var rewritten = WorksheetValidationRules.Rewrite(rule, formula =>
+            {
+                if (delta != 0)
+                    formula = WorkbookReferences.Relocate(formula, change.Axis == WorksheetAxis.Row ? delta : 0,
+                        change.Axis == WorksheetAxis.Column ? delta : 0);
+                return WorkbookReferences.RewriteStructure(formula, source.Name, edited.Name, change);
+            });
+            rules.Add(next == rule.Range ? rewritten : rewritten with { Range = next });
         }
         return rules.SequenceEqual(existing) ? existing : rules.ToImmutable();
     }

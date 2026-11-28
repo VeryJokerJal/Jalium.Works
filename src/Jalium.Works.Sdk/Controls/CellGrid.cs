@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Automation.Peers;
@@ -37,6 +38,7 @@ public class CellGrid : Control
     private int _visibleRowCount = CellAddress.RowCount;
     private int _visibleColumnCount = CellAddress.ColumnCount;
     private CellGridAutomationPeer? _automation;
+    private ImmutableHashSet<CellAddress> _validationMarks = [];
 
     static CellGrid() => DefaultStyleKeyProperty.OverrideMetadata(typeof(CellGrid), new FrameworkPropertyMetadata(typeof(CellGrid)));
 
@@ -59,6 +61,17 @@ public class CellGrid : Control
     internal bool ClipCellText { get; private set; }
     internal Func<string, string>? FormulaPresenter { get; set; }
     internal Func<Point, bool>? DrawingPicker { get; set; }
+    internal bool HasValidationMarks => !_validationMarks.IsEmpty;
+    internal bool IsValidationMarked(CellAddress address) => _validationMarks.Contains(address);
+
+    internal void SetValidationMarks(IEnumerable<CellAddress> addresses)
+    {
+        var marks = addresses.ToImmutableHashSet();
+        if (_validationMarks.SetEquals(marks)) return;
+        _validationMarks = marks;
+        _surface?.InvalidateVisual();
+        _automation?.InvalidatePeer();
+    }
 
     internal void RefreshFormulaPresentation()
     {
@@ -170,6 +183,7 @@ public class CellGrid : Control
         IReadOnlyList<double>? columnWidths = null, bool clipCellText = false)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
+        if (changedSheet) _validationMarks = [];
         bool changedPanes = _sheet?.FrozenPane != sheet?.FrozenPane;
         bool changedMerges = _sheet?.Merges != sheet?.Merges;
         int firstPhysicalRow = RowForRank(_firstRow);
@@ -792,6 +806,7 @@ public sealed class CellSurface : FrameworkElement
     public static readonly DependencyProperty SelectionLineProperty = BrushProperty(nameof(SelectionLine), "#226349");
     public static readonly DependencyProperty PaneDividerProperty = BrushProperty(nameof(PaneDivider), "#899C91");
     public static readonly DependencyProperty StaleCacheIndicatorProperty = BrushProperty(nameof(StaleCacheIndicator), "#A36C27");
+    public static readonly DependencyProperty ValidationCircleProperty = BrushProperty(nameof(ValidationCircle), "#B5444B");
     public Brush Paper { get => (Brush)GetValue(PaperProperty)!; set => SetValue(PaperProperty, value); }
     public Brush Header { get => (Brush)GetValue(HeaderProperty)!; set => SetValue(HeaderProperty, value); }
     public Brush Line { get => (Brush)GetValue(LineProperty)!; set => SetValue(LineProperty, value); }
@@ -804,6 +819,7 @@ public sealed class CellSurface : FrameworkElement
     public Brush SelectionLine { get => (Brush)GetValue(SelectionLineProperty)!; set => SetValue(SelectionLineProperty, value); }
     public Brush PaneDivider { get => (Brush)GetValue(PaneDividerProperty)!; set => SetValue(PaneDividerProperty, value); }
     public Brush StaleCacheIndicator { get => (Brush)GetValue(StaleCacheIndicatorProperty)!; set => SetValue(StaleCacheIndicatorProperty, value); }
+    public Brush ValidationCircle { get => (Brush)GetValue(ValidationCircleProperty)!; set => SetValue(ValidationCircleProperty, value); }
 
     private static DependencyProperty BrushProperty(string name, string value) => DependencyProperty.Register(name, typeof(Brush), typeof(CellSurface),
         new FrameworkPropertyMetadata(UiState.Brush(value), FrameworkPropertyMetadataOptions.AffectsRender));
@@ -826,6 +842,7 @@ public sealed class CellSurface : FrameworkElement
         var headerLine = new Pen(HeaderLine, 1);
         var ink = new Pen(SelectionLine, 1.6);
         var acrossValues = new List<(CellAddress Address, CellStyle? Style, Rect Bounds)>();
+        List<Rect>? validationMarks = grid.HasValidationMarks ? [] : null;
         var rowLabels = new int[rows];
         var columnLabels = new int[columns];
         var merges = new List<(WorksheetMerge Merge, Rect Bounds)>();
@@ -859,6 +876,7 @@ public sealed class CellSurface : FrameworkElement
                 var address = new CellAddress(row, columnLabels[c]);
                 if (IsMerged(address)) continue;
                 var rect = new Rect(grid.ColumnLeftAtSlot(c), y, grid.ColumnWidthAtSlot(c), rowHeight);
+                if (validationMarks is not null && grid.IsValidationMarked(address)) validationMarks.Add(rect);
                 var cell = sheet.Cells.GetValueOrDefault(address);
                 var appearance = calc.GetCellAppearance(sheet.Id, address);
                 var style = appearance.Style;
@@ -896,6 +914,7 @@ public sealed class CellSurface : FrameworkElement
         foreach (var (merge, rectangle) in merges)
         {
             var cell = sheet.Cells.GetValueOrDefault(merge.Anchor);
+            if (validationMarks is not null && grid.IsValidationMarked(merge.Anchor)) validationMarks.Add(rectangle);
             var appearance = calc.GetCellAppearance(sheet.Id, merge.Anchor);
             var style = appearance.Style;
             var fill = style?.Fill is { } color ? ColorBrush(color) : Paper;
@@ -917,6 +936,17 @@ public sealed class CellSurface : FrameworkElement
         }
         foreach (var (address, style, bounds) in acrossValues)
             DrawValue(address, style, bounds);
+        if (validationMarks is { Count: > 0 })
+        {
+            var marker = new Pen(ValidationCircle, 1.4);
+            foreach (var bounds in validationMarks)
+                if (bounds.Width > 8 && bounds.Height > 8)
+                {
+                    var ring = new Rect(bounds.X + 1.5, bounds.Y + 1.5, bounds.Width - 3, bounds.Height - 3);
+                    double radius = Math.Min(6, Math.Min(ring.Width, ring.Height) / 2);
+                    context.DrawRoundedRectangle(null, marker, ring, radius, radius);
+                }
+        }
         var arrayRange = sheet.ArrayFormulaAt(grid.Anchor)?.Range ?? calc.SpillAt(sheet.Id, grid.Anchor)?.Range;
         if (arrayRange is { } spillRange)
         {

@@ -146,6 +146,7 @@ public partial class ExcelEditor : DocumentPane
         if (reset)
             _selectedSheet = book.Sheets[0].Id;
         BindGrid(reset);
+        _tools.Validation.RefreshRevision(snapshot);
         _tools.RefreshSheets(book.Sheets, _selectedSheet);
         _tools.Names.Refresh();
         _tools.Conditions.Refresh();
@@ -175,6 +176,8 @@ public partial class ExcelEditor : DocumentPane
         _tools.Audit.Reset();
         _tools.ExternalLinks.Close();
         _tools.DataConnections.Close();
+        _tools.Validation.ResetValidationCircles();
+        _tools.Validation.DismissReview(restoreFocus: false);
         _calculation = null;
         _tools.RefreshCommands();
     }
@@ -482,7 +485,7 @@ public partial class ExcelEditor : DocumentPane
         if (previous is not null && previous.Input == content && (kind == CellValueKind.Auto || previous.ValueKind == kind))
             return;
         var cell = CellFromText(sheet, address, previous, content, kind);
-        Execute(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(address, cell)));
+        SubmitValidatedInput(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(address, cell)));
         UpdateSelection();
     }
 
@@ -696,12 +699,11 @@ public partial class ExcelEditor : DocumentPane
             if (!CanEdit || !ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) ||
                 ActiveSheet?.Id != preview.SheetId || !drop && grid.Anchor != preview.Range.Start)
                 throw new InvalidOperationException("粘贴位置已更改。请选择目标单元格后重试。");
-            var result = session.Execute(EditCommand.Create(preview.Snapshot, preview.ToEdit(choice, acceptChanges: true), "Desktop"));
-            if (result.Changed)
+            SubmitValidatedInput(preview.ToEdit(choice, acceptChanges: true), () =>
             {
                 grid.Select(preview.Range.Start, preview.Range.End, scroll: false);
                 SetStatus($"已粘贴到工作表 · {preview.Range}");
-            }
+            }, preview.Snapshot);
         }
         finally { _reviewingClipboard = false; }
     }
@@ -736,8 +738,9 @@ public partial class ExcelEditor : DocumentPane
                 bottom = Math.Max(bottom, address.Row);
                 right = Math.Max(right, address.Column);
             }
-            if (Execute(new SetCells(sheet.Id, edits.ToImmutable())))
-                grid.Select(grid.Anchor, new CellAddress(bottom, right), scroll: false);
+            var anchor = grid.Anchor;
+            SubmitValidatedInput(new SetCells(sheet.Id, edits.ToImmutable()),
+                () => grid.Select(anchor, new CellAddress(bottom, right), scroll: false));
         }
         catch (InvalidDataException error) { Report?.Invoke(error.Message); }
     }
@@ -800,6 +803,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.ExternalLinks.Dispose();
         _tools.DataConnections.Dispose();
         _tools.GoalSeek.Dispose();
+        _tools.Validation.Dispose();
         if (_grid is not null)
         {
             _grid.DrawingPicker = null;

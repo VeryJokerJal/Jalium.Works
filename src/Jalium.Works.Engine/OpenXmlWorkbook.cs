@@ -59,7 +59,8 @@ internal static partial class OpenXmlFormat
             var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
             if (sheet.Elements().Any(el => el.Name.LocalName is not
                 ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
-                || extensions.Any(element => !IsSparklineExtension(element)) || extensions.Count(IsSparklineExtension) > 1
+                || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element)) ||
+                extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1
                 || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr")) || !HasOnlyAttributes(properties, "filterMode"))
                 || Items(Child(sheet, "sheetData"), "row").Any(row => row.Attributes().Any(at => at.Name.LocalName is not ("r" or "spans" or "hidden" or "ht" or "customHeight" or "outlineLevel" or "collapsed")))
                 || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol")
@@ -151,7 +152,8 @@ internal static partial class OpenXmlFormat
                 ManuallyHiddenRows = outline.ManualRows,
                 ManuallyHiddenColumns = outline.ManualColumns,
                 Outline = outline.Outline,
-                Validations = ReadValidations(package, Child(sheet, "dataValidations"), sheets.Count, sheetPart, notices),
+                Validations = ReadValidations(package, Child(sheet, "dataValidations"),
+                    extensions.FirstOrDefault(IsValidationExtension)?.Elements().FirstOrDefault(), sheets.Count, sheetPart, notices),
                 Merges = merges,
                 Tables = nativeTables,
                 ArrayFormulas = legacyArrays,
@@ -467,7 +469,7 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
                 WriteTableParts(package, sheet.Tables, i, sheetRelationships, ref tableId),
-                WriteSparklines(package, sheet, sourceNames, i)),
+                WriteWorksheetExtensions(package, sheet, sourceNames, i)),
                 SheetMime + "worksheet+xml");
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
         }

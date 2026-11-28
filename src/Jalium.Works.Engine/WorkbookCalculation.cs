@@ -525,6 +525,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (IsFinancialFunction) return Financial(context);
             if (IsStatisticsFunction) return Statistics(context);
             if (IsNormalDistributionFunction) return NormalDistribution(context);
+            if (IsInformationFunction) return Information(context);
             return Name switch
             {
                 "LAMBDA" => CreateLambda(context).First,
@@ -573,6 +574,31 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             context.ClearHandledAuditErrors();
             return Arguments[1].Evaluate(context);
         }
+
+        private bool IsInformationFunction => Name is "ISBLANK" or "ISERR" or "ISERROR" or "ISLOGICAL" or "ISNA" or
+            "ISNONTEXT" or "ISNUMBER" or "ISTEXT";
+
+        private FormulaValue Information(Evaluation context)
+        {
+            if (Arguments.Count != 1) return FormulaValue.Error("#VALUE!");
+            var value = Arguments[0].Evaluate(context);
+            var result = InformationValue(value);
+            if (value.Kind == FormulaValueKind.Error && result.Kind != FormulaValueKind.Error) context.ClearHandledAuditErrors();
+            return result;
+        }
+
+        private FormulaValue InformationValue(FormulaValue value) =>
+            value is { Kind: FormulaValueKind.Error, Text: "#LIMIT!" or "#CYCLE!" } ? value : FormulaValue.Boolean(Name switch
+            {
+                "ISBLANK" => value.Kind == FormulaValueKind.Blank,
+                "ISERR" => value.Kind == FormulaValueKind.Error && value.Text != "#N/A",
+                "ISERROR" => value.Kind == FormulaValueKind.Error,
+                "ISLOGICAL" => value.Kind == FormulaValueKind.Boolean,
+                "ISNA" => value.Kind == FormulaValueKind.Error && value.Text == "#N/A",
+                "ISNONTEXT" => value.Kind != FormulaValueKind.Text,
+                "ISNUMBER" => value.Kind == FormulaValueKind.Number,
+                _ => value.Kind == FormulaValueKind.Text
+            });
 
         private IEnumerable<(FormulaValue Value, bool IsReference)> Values(Evaluation context, int start = 0)
         {

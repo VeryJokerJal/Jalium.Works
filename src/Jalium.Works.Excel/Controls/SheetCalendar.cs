@@ -22,7 +22,9 @@ public partial class ExcelEditor
 
         var format = style?.NumberFormat ?? CellNumberFormat.General;
         var rule = sheet.Validations.FirstOrDefault(item => item.Range.Contains(address));
-        if (rule is { Kind: WorksheetValidationKind.List } && rule.Choices.Contains(text, StringComparer.OrdinalIgnoreCase))
+        if (rule is { Kind: WorksheetValidationKind.List } && (rule.Choices.Contains(text, StringComparer.OrdinalIgnoreCase) ||
+            rule.FirstFormula is not null && _calculation?.GetValidationList(sheet.Id, address).Values.Any(choice =>
+                choice.Kind == FormulaValueKind.Text && string.Equals(choice.Text, text, StringComparison.OrdinalIgnoreCase)) == true))
             return new Cell(text, CellValueKind.Text, style);
         if (text.StartsWith('='))
         {

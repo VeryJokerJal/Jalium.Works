@@ -6,46 +6,58 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static ImmutableArray<WorksheetValidation> ReadValidations(PackageReader package, XElement? parent,
+    private const string ValidationExtensionUri = "{CCE6A557-97BC-4b89-ADB6-D9C93CAAB3DF}";
+
+    private static bool IsValidationExtension(XElement element) =>
+        string.Equals(Attr(element, "uri"), ValidationExtensionUri, StringComparison.OrdinalIgnoreCase) &&
+        element.Elements().Take(2).ToArray() is [var rules] && rules.Name == SparklineXml + "dataValidations";
+
+    private static ImmutableArray<WorksheetValidation> ReadValidations(PackageReader package, XElement? parent, XElement? extension,
         int sheetIndex, string location, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
-        if (parent is null) return [];
         var rules = ImmutableArray.CreateBuilder<WorksheetValidation>();
-        bool loss = parent.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "count") ||
-            parent.Elements().Any(element => element.Name != parent.Name.Namespace + "dataValidation");
-        foreach (var element in Items(parent, "dataValidation"))
+        bool loss = false;
+        Read(parent, extended: false);
+        Read(extension, extended: true);
+        if (loss)
+            notices.Add(Loss("XLS-VALIDATION", location, "部分数据验证使用当前版本无法转换的条件或范围。请保留原文件。"));
+        return rules.ToImmutable();
+
+        void Read(XElement? group, bool extended)
         {
-            package.CheckCancellation();
-            var ranges = (Attr(element, "sqref") ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            var prototype = ReadValidation(element);
-            if (prototype is null || ranges.Length == 0)
+            if (group is null) return;
+            if (group.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "count") ||
+                group.Elements().Any(element => element.Name != group.Name.Namespace + "dataValidation")) loss = true;
+            foreach (var element in group.Elements(group.Name.Namespace + "dataValidation"))
             {
-                loss = true;
-                continue;
-            }
-            foreach (var text in ranges)
-            {
-                if (rules.Count >= WorksheetValidationRules.MaximumRules)
-                {
-                    loss = true;
-                    break;
-                }
-                if (!ParseCellRange(text, out var range) || rules.Any(prior => prior.Range.Intersects(range)))
+                package.CheckCancellation();
+                string? addresses = extended ? element.Element(SpreadsheetFormulaXml + "sqref")?.Value : Attr(element, "sqref");
+                var ranges = (addresses ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                var prototype = ReadValidation(element, extended);
+                if (prototype is null || ranges.Length == 0 || !ParseCellRange(ranges[0], out var origin))
                 {
                     loss = true;
                     continue;
                 }
-                var rule = prototype with { Id = package.Identity(ValidationKey(sheetIndex, rules.Count)), Range = range };
-                if (WorksheetValidationRules.Valid(rule)) rules.Add(rule);
-                else loss = true;
+                foreach (var text in ranges)
+                {
+                    if (rules.Count >= WorksheetValidationRules.MaximumRules) { loss = true; return; }
+                    if (!ParseCellRange(text, out var range) || rules.Any(prior => prior.Range.Intersects(range)))
+                    {
+                        loss = true;
+                        continue;
+                    }
+                    var rule = WorksheetValidationRules.Rewrite(prototype,
+                        formula => WorkbookReferences.Relocate(formula, range.Top - origin.Top, range.Left - origin.Left))
+                        with { Id = package.Identity(ValidationKey(sheetIndex, rules.Count)), Range = range };
+                    if (WorksheetValidationRules.Valid(rule)) rules.Add(rule);
+                    else loss = true;
+                }
             }
         }
-        if (loss)
-            notices.Add(Loss("XLS-VALIDATION", location, "部分数据验证使用当前版本无法转换的条件或范围。请保留原文件。"));
-        return rules.ToImmutable();
     }
 
-    private static WorksheetValidation? ReadValidation(XElement element)
+    private static WorksheetValidation? ReadValidation(XElement element, bool extended)
     {
         var kind = Attr(element, "type") switch
         {
@@ -55,6 +67,8 @@ internal static partial class OpenXmlFormat
             "list" => WorksheetValidationKind.List,
             "date" => WorksheetValidationKind.Date,
             "time" => WorksheetValidationKind.Time,
+            "custom" => WorksheetValidationKind.Custom,
+            null or "none" => WorksheetValidationKind.Any,
             _ => (WorksheetValidationKind?)null
         };
         var comparison = ReadComparison(Attr(element, "operator"));
@@ -65,36 +79,41 @@ internal static partial class OpenXmlFormat
             "information" => WorksheetValidationAlert.Information,
             _ => (WorksheetValidationAlert?)null
         };
-        if (kind is null || alert is null || (comparison is null && kind != WorksheetValidationKind.List) ||
+        bool compares = kind is not (WorksheetValidationKind.List or WorksheetValidationKind.Custom or WorksheetValidationKind.Any);
+        if (kind is null || alert is null || compares && comparison is null ||
             Attr(element, "imeMode") is not (null or "noControl") ||
             element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && !IsValidationAttribute(attribute)) ||
-            element.Elements().Any(child => child.Name.Namespace != element.Name.Namespace ||
-                child.Name.LocalName is not ("formula1" or "formula2")))
+            element.Elements().Any(child => !IsValidationChild(child, element.Name.Namespace, extended)) ||
+            element.Elements().GroupBy(child => child.Name).Any(group => group.Count() > 1))
             return null;
-        string? first = Child(element, "formula1")?.Value.Trim(), second = Child(element, "formula2")?.Value.Trim();
+        string? first = ReadFormula("formula1"), second = ReadFormula("formula2");
         var choices = ImmutableArray<string>.Empty;
         double? low = null, high = null;
+        string? firstFormula = null, secondFormula = null;
         if (kind == WorksheetValidationKind.List)
         {
-            if (first is not { Length: >= 3 and <= 257 } || first[0] != '"' || first[^1] != '"' || second is not null)
-                return null;
-            choices = first[1..^1].Split(',').ToImmutableArray();
+            if (first is { Length: >= 2 } && first[0] == '"' && first[^1] == '"')
+                choices = first[1..^1].Split(',').ToImmutableArray();
+            else firstFormula = NormalizeFormula(first);
+            if (second is not null) return null;
+        }
+        else if (compares)
+        {
+            if (double.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out double minimum)) low = minimum;
+            else firstFormula = NormalizeFormula(first);
+            if (double.TryParse(second, NumberStyles.Float, CultureInfo.InvariantCulture, out double maximum)) high = maximum;
+            else secondFormula = NormalizeFormula(second);
         }
         else
         {
-            if (!double.TryParse(first, NumberStyles.Float, CultureInfo.InvariantCulture, out double minimum))
-                return null;
-            low = minimum;
-            if (second is not null)
-            {
-                if (!double.TryParse(second, NumberStyles.Float, CultureInfo.InvariantCulture, out double maximum)) return null;
-                high = maximum;
-            }
+            if (kind == WorksheetValidationKind.Any && first is not null || second is not null) return null;
+            firstFormula = NormalizeFormula(first);
         }
         return new WorksheetValidation(Guid.Empty, default, kind.Value,
-            kind == WorksheetValidationKind.List ? WorksheetValidationOperator.Between : comparison!.Value, low, high)
+            compares ? comparison!.Value : WorksheetValidationOperator.Between, low, high)
         {
             Choices = choices,
+            FirstFormula = firstFormula, SecondFormula = secondFormula,
             AllowBlank = Enabled("allowBlank"),
             Alert = alert.Value,
             ShowError = Enabled("showErrorMessage"),
@@ -105,6 +124,19 @@ internal static partial class OpenXmlFormat
         };
 
         bool Enabled(string name) => Attr(element, name) is "1" or "true";
+        string? ReadFormula(string name) => element.Element(element.Name.Namespace + name)?.Value.Trim();
+    }
+
+    private static string? NormalizeFormula(string? value) => string.IsNullOrWhiteSpace(value) ? null :
+        "=" + WorkbookReferences.FutureFunctions(value.TrimStart('='), toOpenXml: false);
+
+    private static bool IsValidationChild(XElement child, XNamespace ns, bool extended)
+    {
+        if (extended && child.Name == SpreadsheetFormulaXml + "sqref") return !child.HasElements;
+        if (child.Name.Namespace != ns || child.Name.LocalName is not ("formula1" or "formula2")) return false;
+        return extended
+            ? child.Elements().Take(2).ToArray() is [var formula] && formula.Name == SpreadsheetFormulaXml + "f" && !formula.HasElements
+            : !child.HasElements;
     }
 
     private static bool IsValidationAttribute(XAttribute attribute)
@@ -130,13 +162,18 @@ internal static partial class OpenXmlFormat
         return true;
     }
 
-    private static XElement? WriteValidations(PackageWriter package, ImmutableArray<WorksheetValidation> rules, int sheetIndex)
+    private static XElement? WriteValidations(PackageWriter package, ImmutableArray<WorksheetValidation> rules, int sheetIndex, bool extended = false)
     {
         if (rules.IsDefaultOrEmpty) return null;
-        return new XElement(S + "dataValidations", new XAttribute("count", rules.Length), rules.Select((rule, index) =>
+        var selected = rules.Where(rule => NeedsExtendedValidation(rule) == extended).ToArray();
+        if (selected.Length == 0) return null;
+        XNamespace ns = extended ? SparklineXml : S;
+        int offset = extended ? rules.Length - selected.Length : 0;
+        return new XElement(ns + "dataValidations", new XAttribute("count", selected.Length),
+            extended ? new XAttribute(XNamespace.Xmlns + "xm", SpreadsheetFormulaXml) : null, selected.Select((rule, index) =>
         {
-            package.Identity(ValidationKey(sheetIndex, index), rule.Id);
-            var definition = new XElement(S + "dataValidation",
+            package.Identity(ValidationKey(sheetIndex, index + offset), rule.Id);
+            var definition = new XElement(ns + "dataValidation",
                 new XAttribute("type", rule.Kind switch
                 {
                     WorksheetValidationKind.Whole => "whole",
@@ -144,9 +181,11 @@ internal static partial class OpenXmlFormat
                     WorksheetValidationKind.TextLength => "textLength",
                     WorksheetValidationKind.Date => "date",
                     WorksheetValidationKind.Time => "time",
+                    WorksheetValidationKind.Custom => "custom",
+                    WorksheetValidationKind.Any => "none",
                     _ => "list"
                 }),
-                new XAttribute("sqref", rule.Range.ToString()),
+                extended ? null : new XAttribute("sqref", rule.Range.ToString()),
                 new XAttribute("allowBlank", rule.AllowBlank ? 1 : 0),
                 new XAttribute("showErrorMessage", rule.ShowError ? 1 : 0),
                 new XAttribute("showInputMessage", rule.ShowPrompt ? 1 : 0),
@@ -159,19 +198,38 @@ internal static partial class OpenXmlFormat
                 rule.Prompt is { } prompt ? new XAttribute("prompt", prompt) : null,
                 rule.ErrorTitle is { } errorTitle ? new XAttribute("errorTitle", errorTitle) : null,
                 rule.Error is { } error ? new XAttribute("error", error) : null);
-            if (rule.Kind == WorksheetValidationKind.List)
-            {
-                definition.Add(new XElement(S + "formula1", "\"" + string.Join(',', rule.Choices) + "\""));
-            }
-            else
-            {
+            if (rule.Kind is not (WorksheetValidationKind.List or WorksheetValidationKind.Custom or WorksheetValidationKind.Any))
                 definition.SetAttributeValue("operator", ComparisonToken(rule.Operator));
-                definition.Add(new XElement(S + "formula1", rule.First!.Value.ToString("R", CultureInfo.InvariantCulture)));
-                if (rule.Second is { } upper)
-                    definition.Add(new XElement(S + "formula2", upper.ToString("R", CultureInfo.InvariantCulture)));
-            }
+            string? first = rule.Kind == WorksheetValidationKind.List && rule.FirstFormula is null
+                ? "\"" + string.Join(',', rule.Choices) + "\"" : OutputFormula(rule.FirstFormula, rule.First);
+            WriteFormula("formula1", first);
+            WriteFormula("formula2", OutputFormula(rule.SecondFormula, rule.Second));
+            if (extended) definition.Add(new XElement(SpreadsheetFormulaXml + "sqref", rule.Range.ToString()));
             return definition;
+
+            void WriteFormula(string name, string? value)
+            {
+                if (value is not null) definition.Add(new XElement(ns + name,
+                    extended ? new XElement(SpreadsheetFormulaXml + "f", value) : value));
+            }
         }));
+    }
+
+    private static string? OutputFormula(string? formula, double? literal) => formula is not null
+        ? WorkbookReferences.FutureFunctions(formula[1..], toOpenXml: true) : literal?.ToString("R", CultureInfo.InvariantCulture);
+
+    private static bool NeedsExtendedValidation(WorksheetValidation rule) =>
+        WorkbookReferences.HasSheetQualifier(rule.FirstFormula) || WorkbookReferences.HasSheetQualifier(rule.SecondFormula);
+
+    private static XElement? WriteWorksheetExtensions(PackageWriter package, Worksheet sheet, IReadOnlyDictionary<Guid, string> sourceNames,
+        int sheetIndex)
+    {
+        var extensions = WriteSparklines(package, sheet, sourceNames, sheetIndex);
+        if (WriteValidations(package, sheet.Validations, sheetIndex, extended: true) is not { } group) return extensions;
+        extensions ??= new XElement(S + "extLst");
+        extensions.Add(new XElement(S + "ext", new XAttribute("uri", ValidationExtensionUri),
+            new XAttribute(XNamespace.Xmlns + "x14", SparklineXml), group));
+        return extensions;
     }
 
     private static string ValidationKey(int sheet, int index) => $"sheet:{sheet}:validation:{index}";
