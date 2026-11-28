@@ -716,13 +716,17 @@ public partial class WordEditor : DocumentPane
         paragraph.LineHeight = spacing?.Rule is TextLineSpacingRule.AtLeast or TextLineSpacingRule.Exact
             ? spacing.Value * DipsPerPoint : double.NaN;
         paragraph.LineStackingStrategy = spacing?.Rule == TextLineSpacingRule.Exact ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
-        List<string> css = [FormattableString.Invariant($"tab-size: {(tabWidth ?? TextParagraphLayout.StandardTabWidth) * DipsPerPoint}px")];
+        List<string> css =
+        [
+            "white-space: pre-wrap",
+            FormattableString.Invariant($"tab-size: {(tabWidth ?? TextParagraphLayout.StandardTabWidth) * DipsPerPoint}px")
+        ];
         if (first != 0)
             css.Add(FormattableString.Invariant($"text-indent: {Math.Abs(first) * DipsPerPoint}px{(first < 0 ? " hanging" : "")}"));
         if (spacing is { Rule: TextLineSpacingRule.Multiple })
             css.Add(FormattableString.Invariant($"line-height: {spacing.Value}"));
         if (marker is not null)
-            css.Add("word-break: break-all; white-space: pre-wrap");
+            css.Add("word-break: break-all");
         Css.SetStyle(paragraph, string.Join("; ", css));
     }
 
