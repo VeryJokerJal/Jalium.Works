@@ -15,10 +15,21 @@ public static partial class DocumentOutput
                 float left = bounds.Left + padding, height = bounds.Height * .63f;
                 float top = bounds.Top + (bounds.Height - height) / 2;
                 if (bar.End > bar.Start)
-                    drawing.Fill(FixedPageRect.Create(left + width * (float)bar.Start, top, width * (float)(bar.End - bar.Start), height),
-                        PrintColor(bar.Color));
+                {
+                    var range = FixedPageRect.Create(left + width * (float)bar.Start, top, width * (float)(bar.End - bar.Start), height);
+                    uint fill = PrintColor(bar.Color);
+                    if (bar.Gradient)
+                    {
+                        uint background = appearance.Style?.Fill is { } cellFill ? PrintColor(cellFill) : FixedPageColor.White;
+                        uint fade = FixedPageColor.Interpolate(background, fill, WorksheetDataBar.GradientEndOpacity / 255d);
+                        drawing.HorizontalGradient(range, bar.OriginAtEnd ? fade : fill, bar.OriginAtEnd ? fill : fade);
+                    }
+                    else drawing.Fill(range, fill);
+                    if (bar.BorderColor is { } edge)
+                        drawing.Stroke(range, PrintColor(edge), Math.Min(.65f, Math.Min(range.Width, range.Height) / 2));
+                }
                 if (bar.Axis is { } axis)
-                    drawing.Fill(FixedPageRect.Create(left + width * (float)axis - .28f, top, .56f, height), FixedPageColor.Rgb(98, 114, 106));
+                    drawing.Fill(FixedPageRect.Create(left + width * (float)axis - .32f, top, .64f, height), PrintColor(bar.AxisColor));
             }
             if (appearance.Icon is not { } icon) return 0;
             float iconWidth = Math.Min(bounds.Width, 16.5f);

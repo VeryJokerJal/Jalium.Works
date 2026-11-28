@@ -214,6 +214,20 @@ internal sealed class NativePdfPage
         _commands.Append("re f\n");
     }
 
+    internal void FillHorizontalGradient(NativePdfRect bounds, uint left, uint right)
+    {
+        NativePdfSyntax.ValidateRectangle(bounds);
+        _owner.RegisterAlpha(255);
+        int resource = _owner.RegisterHorizontalGradient(left, right);
+        Save();
+        _commands.Append("/G255 gs\n");
+        foreach (double value in new[] { bounds.Left, bounds.Top, bounds.Width, bounds.Height })
+            _commands.Append(NativePdfSyntax.Number(value)).Append(' ');
+        _commands.Append("re W n\n").Append(NativePdfSyntax.Number(bounds.Width)).Append(" 0 0 1 ")
+            .Append(NativePdfSyntax.Number(bounds.Left)).Append(" 0 cm\n/Sh").Append(resource).Append(" sh\n");
+        Restore();
+    }
+
     internal void DrawImage(NativePdfImage image, NativePdfRect bounds, byte opacity = 255)
     {
         ArgumentNullException.ThrowIfNull(image);

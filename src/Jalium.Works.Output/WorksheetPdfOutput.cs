@@ -137,6 +137,17 @@ public static partial class DocumentOutput
                 }
             }
 
+            internal override void HorizontalGradient(FixedPageRect bounds, uint left, uint right)
+            {
+                if (raster is not null)
+                    raster.Image(GradientSamples(left, right), new(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+                else
+                {
+                    Charge();
+                    native!.Page.FillHorizontalGradient(new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), left, right);
+                }
+            }
+
             internal override void Stroke(FixedPageRect bounds, uint color, float thickness) => DrawPath(RectanglePath(bounds), color, thickness);
 
             internal override void Line(Vector2 first, Vector2 last, uint color, float thickness) =>

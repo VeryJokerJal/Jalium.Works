@@ -38,4 +38,15 @@ internal static class FixedPageColor
 
     internal static NativePdfColor Pdf(uint argb) =>
         new((byte)(argb >> 16), (byte)(argb >> 8), (byte)argb, (byte)(argb >> 24));
+
+    internal static uint Interpolate(uint first, uint last, double amount)
+    {
+        return Rgb(Component(16), Component(8), Component(0), Component(24));
+
+        byte Component(int shift)
+        {
+            int start = (byte)(first >> shift), end = (byte)(last >> shift);
+            return (byte)Math.Round(start + (end - start) * amount);
+        }
+    }
 }

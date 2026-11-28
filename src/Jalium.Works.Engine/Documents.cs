@@ -272,6 +272,9 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     public ImmutableDictionary<CellAddress, WorksheetNote> Notes { get; init; } = ImmutableDictionary<CellAddress, WorksheetNote>.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public FrozenWorksheetPane FrozenPane { get; init; }
+    /// <summary>The worksheet's saved reading direction, also used by context-directed data bars.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RightToLeft { get; init; }
     public ImmutableArray<WorksheetValidation> Validations { get; init; } = [];
     public ImmutableArray<WorksheetMerge> Merges { get; init; } = [];
     public ImmutableArray<WorkbookTable> Tables { get; init; } = [];

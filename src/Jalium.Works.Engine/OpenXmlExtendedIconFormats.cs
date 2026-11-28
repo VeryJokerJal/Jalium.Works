@@ -20,18 +20,26 @@ internal static partial class OpenXmlFormat
             item.Elements().Take(2).ToArray() is [var payload] && payload.Name == SparklineXml + "iconSet"
                 ? ReadIconSet(payload, extended: true) : null;
 
-    private static XElement? WriteExtendedIconRules(ImmutableArray<WorksheetConditionalFormat> rules)
+    private static string ConditionalFormatIdentifier(Guid id) => id.ToString("B").ToUpperInvariant();
+
+    private static XElement? WriteExtendedConditionalFormats(ImmutableArray<WorksheetConditionalFormat> rules)
     {
-        var items = new XElement(SparklineXml + "conditionalFormattings", new XAttribute(XNamespace.Xmlns + "xm", SpreadsheetFormulaXml));
+        var items = new XElement(SparklineXml + "conditionalFormattings");
         for (int index = 0; index < rules.Length; index++)
         {
             var rule = rules[index];
-            if (rule.Condition is not IconSetCondition { NeedsExtendedXlsx: true } icons) continue;
-            items.Add(new XElement(SparklineXml + "conditionalFormatting",
-                new XElement(SparklineXml + "cfRule", new XAttribute("type", "iconSet"), new XAttribute("priority", index + 1),
-                    new XAttribute("id", rule.Id.ToString("B").ToUpperInvariant()),
-                    rule.StopIfTrue ? new XAttribute("stopIfTrue", 1) : null, WriteIconSet(icons, extended: true)),
-                new XElement(SpreadsheetFormulaXml + "sqref", string.Join(' ', rule.Areas))));
+            var extended = rule.Condition switch
+            {
+                IconSetCondition { NeedsExtendedXlsx: true } icons =>
+                    new XElement(SparklineXml + "cfRule", new XAttribute("type", "iconSet"), new XAttribute("priority", index + 1),
+                        new XAttribute("id", ConditionalFormatIdentifier(rule.Id)),
+                        rule.StopIfTrue ? new XAttribute("stopIfTrue", 1) : null, WriteIconSet(icons, extended: true)),
+                DataBarCondition { Options: { } options } bars => WriteExtendedDataBar(rule.Id, bars, options),
+                _ => null
+            };
+            if (extended is not null)
+                items.Add(new XElement(SparklineXml + "conditionalFormatting", new XAttribute(XNamespace.Xmlns + "xm", SpreadsheetFormulaXml),
+                    extended, new XElement(SpreadsheetFormulaXml + "sqref", string.Join(' ', rule.Areas))));
         }
         return items.HasElements ? new XElement(S + "ext", new XAttribute("uri", ConditionalFormatExtensionUri),
             new XAttribute(XNamespace.Xmlns + "x14", SparklineXml), items) : null;

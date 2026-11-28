@@ -214,7 +214,7 @@ public sealed partial class WorkbookCalculation
         {
             if (sheet.Tables.Any(table => table.Columns.Any(column =>
                     HasAffectedQualifier(column.CalculatedFormula) || HasAffectedQualifier(column.TotalsFormula))) ||
-                sheet.ConditionalFormats.Any(rule => rule.Condition is FormulaCondition condition && HasAffectedQualifier(condition.Formula)) ||
+                sheet.ConditionalFormats.Any(rule => WorksheetConditionalFormats.HasFormula(rule.Condition, HasAffectedQualifier)) ||
                 sheet.Charts.Any(chart => chart.Series.Any(series =>
                     HasAffectedQualifier(series.Values.Formula) || HasAffectedQualifier(series.Categories?.Formula) ||
                     HasAffectedQualifier(series.NameSource?.Formula))))

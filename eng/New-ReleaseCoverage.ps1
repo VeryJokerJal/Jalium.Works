@@ -86,7 +86,8 @@ if ($VerifyCorpus -or $RequireCompleteMatrix) {
     $result = Get-Content -LiteralPath $corpusReportPath -Raw | ConvertFrom-Json
     $cliName = [IO.Path]::GetFileName($CliPath)
     $recorded = $result.candidate.files | Where-Object name -eq $cliName
-    if ($result.candidate.productVersion -ne $ReleaseVersion.ToString() -or $recorded.sha256 -ne (Get-FileHash -LiteralPath $CliPath).Hash -or
+    $candidateVersion = ($result.candidate.productVersion -split '\+', 2)[0]
+    if ($candidateVersion -ne $ReleaseVersion.ToString() -or $recorded.sha256 -ne (Get-FileHash -LiteralPath $CliPath).Hash -or
         $result.matrix.sha256 -ne (Get-FileHash -LiteralPath $requirements).Hash -or
         $result.manifestSha256 -ne (Get-FileHash -LiteralPath (Join-Path $PSScriptRoot 'compatibility/corpus.json')).Hash -or
         $result.caseCount -ne ($result.passedCases + $result.failedCases)) {

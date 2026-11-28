@@ -169,11 +169,19 @@ public partial class ExcelEditor
             thresholds.Add(_firstBoundary);
             foreach (var band in IconBands.Skip(1))
             {
-                if (!ParseNumber(band.Value, out double value)) return null;
                 var kind = band.KindIndex switch
                 {
-                    1 => WorksheetThresholdKind.Percent, 2 => WorksheetThresholdKind.Percentile, _ => WorksheetThresholdKind.Number
+                    1 => WorksheetThresholdKind.Percent, 2 => WorksheetThresholdKind.Percentile, 3 => WorksheetThresholdKind.Formula,
+                    _ => WorksheetThresholdKind.Number
                 };
+                if (kind == WorksheetThresholdKind.Formula)
+                {
+                    string formula = band.Value.Trim();
+                    if (!WorksheetConditionalFormats.ValidThresholdFormula(formula)) return null;
+                    thresholds.Add(new WorksheetConditionalThreshold(kind, Inclusive: band.ComparisonIndex == 0) { Formula = formula });
+                    continue;
+                }
+                if (!ParseNumber(band.Value, out double value)) return null;
                 if (kind != WorksheetThresholdKind.Number && (value is < 0 or > 100)) return null;
                 var previous = thresholds[^1];
                 if (previous.Kind == kind && previous.Value > value) return null;
@@ -247,8 +255,11 @@ public partial class ExcelEditor
                 Custom = custom;
                 if (threshold.Kind == WorksheetThresholdKind.Maximum)
                     threshold = threshold with { Kind = WorksheetThresholdKind.Percent, Value = 100 };
-                _value = threshold.Value.ToString("G", CultureInfo.CurrentCulture);
-                _kind = threshold.Kind switch { WorksheetThresholdKind.Percent => 1, WorksheetThresholdKind.Percentile => 2, _ => 0 };
+                _value = threshold.Formula ?? threshold.Value.ToString("G", CultureInfo.CurrentCulture);
+                _kind = threshold.Kind switch
+                {
+                    WorksheetThresholdKind.Percent => 1, WorksheetThresholdKind.Percentile => 2, WorksheetThresholdKind.Formula => 3, _ => 0
+                };
                 _comparison = threshold.Inclusive ? 0 : 1;
                 Edit = new(() => tools.BeginIconReplacement(this), () => tools.CanWrite && tools.CustomIconMode);
                 ToggleComparison = new(() => { _comparison = 1 - _comparison; Notify(nameof(ComparisonLabel)); }, () => tools.CanWrite);
@@ -259,7 +270,7 @@ public partial class ExcelEditor
             public WorksCommand Edit { get; }
             public WorksCommand ToggleComparison { get; }
             public string Value { get => _value; set => Set(ref _value, value); }
-            public int KindIndex { get => _kind; set { if (value is >= 0 and <= 2) Set(ref _kind, value); } }
+            public int KindIndex { get => _kind; set { if (value is >= 0 and <= 3) Set(ref _kind, value); } }
             internal int ComparisonIndex => _comparison;
             public string ComparisonLabel => _comparison == 0 ? "≥" : ">";
             public Visibility EditVisibility => UiState.Visible(_tools.CustomIconMode);

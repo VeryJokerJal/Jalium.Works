@@ -32,63 +32,106 @@ internal static partial class OpenXmlFormat
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var rules = new List<(int Priority, WorksheetConditionalFormat Rule)>();
+        var supplements = new Dictionary<Guid, (XElement Rule, ImmutableArray<CellRange> Areas)>();
+        var standalone = new List<(XElement Rule, ImmutableArray<CellRange> Areas)>();
         bool loss = false;
-        foreach (var (block, extension) in blocks.Select(block => (block, false)).Concat(
-                     (extended?.Elements() ?? []).Select(block => (block, true))))
+        foreach (var (item, ranges) in ReadBlocks(extended?.Elements() ?? [], extension: true))
         {
-            package.CheckCancellation();
-            if (extension && (block.Name != SparklineXml + "conditionalFormatting" ||
-                block.Elements(SpreadsheetFormulaXml + "sqref").Take(2).Count() != 1))
+            if (item.Name != SparklineXml + "cfRule")
             {
                 loss = true;
                 continue;
             }
-            string? reference = extension ? block.Element(SpreadsheetFormulaXml + "sqref")?.Value : Attr(block, "sqref");
-            var addresses = (reference ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
-            if (addresses.Length is < 1 or > WorksheetConditionalFormats.MaximumAreas || Flag(block, "pivot"))
+            if (standalone.Count + supplements.Count >= WorksheetConditionalFormats.MaximumRules)
             {
                 loss = true;
-                continue;
+                break;
             }
-            var areas = ImmutableArray.CreateBuilder<CellRange>();
-            foreach (string address in addresses)
-                if (ParseCellRange(address, out var area)) areas.Add(area);
-            if (areas.Count != addresses.Length)
+            if (Attr(item, "type") == "dataBar" && Attr(item, "priority") is null)
             {
-                loss = true;
-                continue;
+                if (!Guid.TryParse(Attr(item, "id"), out var id) || id == Guid.Empty || !supplements.TryAdd(id, (item, ranges)))
+                    loss = true;
             }
-            var ranges = areas.ToImmutable();
-            foreach (var item in block.Elements())
+            else standalone.Add((item, ranges));
+        }
+        foreach (var (item, ranges) in ReadBlocks(blocks, extension: false))
+        {
+            if (rules.Count == WorksheetConditionalFormats.MaximumRules) { loss = true; break; }
+            WorksheetCondition? condition = null;
+            if (IsLinkedDataBar(item, out var id))
             {
-                if (extension && item.Name == SpreadsheetFormulaXml + "sqref") continue;
-                package.CheckCancellation();
-                if (rules.Count >= WorksheetConditionalFormats.MaximumRules)
+                if (supplements.Remove(id, out var peer) && peer.Areas.Length == ranges.Length && peer.Areas.All(ranges.Contains))
+                    condition = ReadExtendedDataBar(peer.Rule, item.Elements().First(), palette);
+                if (condition is null)
                 {
                     loss = true;
-                    break;
+                    condition = ReadConditionalVisual(item, "dataBar", palette, linkedDataBar: true);
                 }
-                int priority = Integer(Attr(item, "priority"), -1);
-                string? styleId = Attr(item, "dxfId");
-                int index = Integer(styleId, -1);
-                var style = styleId is null ? new ConditionalCellFormat()
-                    : index >= 0 && index < differential.Count ? differential[index] : null;
-                var condition = extension ? ReadExtendedIconRule(item) : ReadSheetCondition(item, palette);
-                if (item.Name != block.Name.Namespace + "cfRule" || priority < 1 || style is null || condition is null)
+            }
+            else condition = ReadSheetCondition(item, palette);
+            AddRule(item, ranges, condition);
+        }
+        foreach (var (item, ranges) in standalone)
+        {
+            if (rules.Count == WorksheetConditionalFormats.MaximumRules) { loss = true; break; }
+            AddRule(item, ranges, Attr(item, "type") == "dataBar"
+                ? ReadExtendedDataBar(item, null, palette) : ReadExtendedIconRule(item));
+        }
+        if (loss || supplements.Count != 0 || rules.Select(item => item.Priority).Distinct().Count() != rules.Count)
+            notices.Add(Loss("XLS-CONDITIONAL", location, "部分条件格式使用当前版本无法转换的样式、条件或范围。请保留原文件。"));
+        return rules.OrderBy(item => item.Priority).Select((item, index) =>
+            item.Rule with { Id = package.Identity(ConditionalKey(sheet, index)) }).ToImmutableArray();
+
+        void AddRule(XElement item, ImmutableArray<CellRange> ranges, WorksheetCondition? condition)
+        {
+            int priority = Integer(Attr(item, "priority"), -1), index = Integer(Attr(item, "dxfId"), -1);
+            var style = Attr(item, "dxfId") is null ? new ConditionalCellFormat()
+                : index >= 0 && index < differential.Count ? differential[index] : null;
+            if (priority >= 1 && style is not null && condition is not null)
+            {
+                var rule = new WorksheetConditionalFormat(package.Identity(ConditionalKey(sheet, rules.Count)), ranges, condition,
+                    style, Flag(item, "stopIfTrue"));
+                if (WorksheetConditionalFormats.IsValid(rule))
+                {
+                    rules.Add((priority, rule));
+                    return;
+                }
+            }
+            loss = true;
+        }
+
+        IEnumerable<(XElement Rule, ImmutableArray<CellRange> Areas)> ReadBlocks(IEnumerable<XElement> source, bool extension)
+        {
+            foreach (var block in source)
+            {
+                package.CheckCancellation();
+                if (extension && (block.Name != SparklineXml + "conditionalFormatting" ||
+                    block.Elements(SpreadsheetFormulaXml + "sqref").Take(2).Count() != 1) || Flag(block, "pivot"))
                 {
                     loss = true;
                     continue;
                 }
-                var rule = new WorksheetConditionalFormat(package.Identity(ConditionalKey(sheet, rules.Count)), ranges, condition,
-                    style, Flag(item, "stopIfTrue"));
-                if (WorksheetConditionalFormats.IsValid(rule)) rules.Add((priority, rule));
-                else loss = true;
+                string? reference = extension ? block.Element(SpreadsheetFormulaXml + "sqref")?.Value : Attr(block, "sqref");
+                var addresses = (reference ?? "").Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+                if (addresses.Length is < 1 or > WorksheetConditionalFormats.MaximumAreas)
+                {
+                    loss = true;
+                    continue;
+                }
+                var areas = ImmutableArray.CreateBuilder<CellRange>(addresses.Length);
+                foreach (string address in addresses)
+                    if (ParseCellRange(address, out var area)) areas.Add(area);
+                if (areas.Count != addresses.Length) { loss = true; continue; }
+                var ranges = areas.MoveToImmutable();
+                foreach (var item in block.Elements())
+                {
+                    if (extension && item.Name == SpreadsheetFormulaXml + "sqref") continue;
+                    package.CheckCancellation();
+                    if (item.Name == block.Name.Namespace + "cfRule") yield return (item, ranges);
+                    else loss = true;
+                }
             }
         }
-        if (loss || rules.Select(item => item.Priority).Distinct().Count() != rules.Count)
-            notices.Add(Loss("XLS-CONDITIONAL", location, "部分条件格式使用当前版本无法转换的样式、条件或范围。请保留原文件。"));
-        return rules.OrderBy(item => item.Priority).Select((item, index) =>
-            item.Rule with { Id = package.Identity(ConditionalKey(sheet, index)) }).ToImmutableArray();
     }
 
     private static WorksheetCondition? ReadSheetCondition(XElement item, WorkbookColors palette)
@@ -148,6 +191,7 @@ internal static partial class OpenXmlFormat
                 rule.StopIfTrue ? new XAttribute("stopIfTrue", 1) : null);
             var origin = rule.Areas[0];
             WriteCondition(data, rule.Condition, new CellAddress(origin.Top, origin.Left));
+            if (rule.Condition is DataBarCondition { Options: not null }) data.Add(WriteDataBarLink(rule.Id));
             yield return new XElement(S + "conditionalFormatting", new XAttribute("sqref", string.Join(' ', rule.Areas)), data);
         }
     }

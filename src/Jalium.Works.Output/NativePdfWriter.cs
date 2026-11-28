@@ -14,6 +14,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     private readonly List<NativePdfPage> _pages = [];
     private readonly Dictionary<NativePdfFont, NativePdfFontUse> _fonts = [];
     private readonly Dictionary<NativePdfImage, int> _images = [];
+    private readonly Dictionary<(uint Left, uint Right), int> _horizontalGradients = [];
     private readonly List<(double Width, double Height, string Contents)> _taggedForms = [];
     private readonly SortedSet<byte> _alphas = [];
     private readonly SortedDictionary<string, (int Page, double X, double Y)> _destinations = new(StringComparer.Ordinal);
@@ -57,6 +58,15 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     }
 
     internal void RegisterAlpha(byte alpha) => _alphas.Add(alpha);
+
+    internal int RegisterHorizontalGradient(uint left, uint right)
+    {
+        var pair = (left, right);
+        if (_horizontalGradients.TryGetValue(pair, out int resource)) return resource;
+        resource = _horizontalGradients.Count + 1;
+        _horizontalGradients.Add(pair, resource);
+        return resource;
+    }
 
     internal int RegisterTaggedForm(double width, double height, string contents)
     {
@@ -176,6 +186,17 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
             pdf.Object(id, $"<< /Type /ExtGState /CA {opacity} /ca {opacity} >>");
             resources.Append("/G").Append(alpha).Append(' ').Append(id).Append(" 0 R ");
         }
+        if (_horizontalGradients.Count != 0)
+        {
+            resources.Append(">> /Shading << ");
+            foreach (var ((left, right), resource) in _horizontalGradients)
+            {
+                int id = pdf.Reserve();
+                pdf.Object(id, "<< /ShadingType 2 /ColorSpace /DeviceRGB /Coords [0 0 1 0] /Extend [true true] " +
+                    $"/Function << /FunctionType 2 /Domain [0 1] /C0 [{Components(left)}] /C1 [{Components(right)}] /N 1 >> >>");
+                resources.Append("/Sh").Append(resource).Append(' ').Append(id).Append(" 0 R ");
+            }
+        }
         resources.Append(">> /XObject << ");
         foreach (var (image, name) in _images)
             resources.Append("/I").Append(name).Append(' ').Append(WriteImage(pdf, image, archival)).Append(" 0 R ");
@@ -193,6 +214,12 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
             }
         }
         pdf.Object(shared, resources.Append(">> >>").ToString());
+
+        static string Components(uint color)
+        {
+            var rgb = FixedPageColor.Pdf(color);
+            return $"{Number(rgb.Red / 255d)} {Number(rgb.Green / 255d)} {Number(rgb.Blue / 255d)}";
+        }
     }
 
     private static int WriteImage(NativePdfObjects pdf, NativePdfImage image, bool archival)

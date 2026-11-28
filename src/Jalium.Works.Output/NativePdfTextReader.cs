@@ -125,9 +125,11 @@ internal sealed partial class NativePdfStructure
         var fontsByName = new Dictionary<string, NativePdfTextFont>(StringComparer.Ordinal);
         var objectsByName = new Dictionary<string, NativePdfTextForm?>(StringComparer.Ordinal);
         var verifiedPaint = new HashSet<string>(StringComparer.Ordinal);
+        Dictionary<string, NativePdfValueRange>? shading = null;
+        var verifiedShading = new HashSet<string>(StringComparer.Ordinal);
         Dictionary<string, NativePdfValueRange>? properties = null;
         var propertiesByName = new Dictionary<string, ReadOnlyMemory<byte>>(StringComparer.Ordinal);
-        return new(Font, ResolveObject, VerifyPaint, MarkedProperties);
+        return new(Font, ResolveObject, VerifyPaint, VerifyShading, MarkedProperties);
 
         NativePdfTextFont Font(string name)
         {
@@ -258,6 +260,16 @@ internal sealed partial class NativePdfStructure
                 if (!supported || !cursor.AtEnd) throw Invalid();
             }
             verifiedPaint.Add(name);
+        }
+
+        void VerifyShading(string name)
+        {
+            if (verifiedShading.Contains(name)) return;
+            shading ??= ReadResourceGroup(resources, "Shading");
+            var fields = ReadDictionary(Required(shading, name));
+            if (ReadInteger(Required(fields, "ShadingType")) is < 1 or > 7 || !fields.ContainsKey("ColorSpace"))
+                throw Invalid();
+            verifiedShading.Add(name);
         }
 
         ReadOnlyMemory<byte> MarkedProperties(string name)

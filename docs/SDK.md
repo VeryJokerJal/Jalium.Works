@@ -107,7 +107,11 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `SetWorksheetConditionalFormats` 按从高到低的顺序原子更新工作表规则。`WorksheetConditionalFormat` 包含适用区域、类型化条件、覆盖样式和 `StopIfTrue`。计算结果的 `DisplayStyle` 提供实际显示样式，底层单元格样式和值保持独立。XLSX 和 JWORK 保留优先级、区域及规则标识。
 
-`WorksheetIconSets.All` 提供 20 组图标，`LevelCount` 与 `DefaultThresholds` 提供对应档数与百分比阈值。`IconSetCondition.CustomIcons` 从低到高指定每档的图标集与零基索引，`null` 隐藏该档图标。内置图标顺序可反转，自定义档位按指定顺序显示。可选择数值、百分比和百分位阈值，`Inclusive` 决定边界是否进入该档。`GetCellAppearance` 返回经过规则计算的实际图标及数值可见性。
+`WorksheetIconSets.All` 提供 20 组图标，`LevelCount` 与 `DefaultThresholds` 提供对应档数与百分比阈值。`IconSetCondition.CustomIcons` 从低到高指定每档的图标集与零基索引，`null` 隐藏该档图标。内置图标顺序可反转，自定义档位按指定顺序显示。`Inclusive` 决定边界是否进入该档。`GetCellAppearance` 返回经过规则计算的实际图标及数值可见性。
+
+`DataBarCondition.Options` 接受 `WorksheetDataBarOptions`，可指定渐变、方向、零轴位置和各部分的 `#RRGGBB` 颜色。`BorderColor` 为 `null` 时隐藏边框，负值填充和边框颜色为 `null` 时沿用对应的正值颜色。数据条的 `AutomaticMinimum` 和 `AutomaticMaximum` 将零纳入上下界。`Minimum`、`Maximum` 使用实测极值。数值、百分比、百分位和公式可用于手动阈值。公式写入 `WorksheetConditionalThreshold.Formula`，以等号开头并使用绝对单元格地址，计算结果须为数字。
+
+`GetCellAppearance` 的 `DataBar` 包含单元格内归一化的起止位置、零轴、颜色和渐变方向，供自定义宿主与固定页面使用。原有 `DataBarCondition` 构造方式仍可读取，`Options` 为空时沿用原来的样式。XLSX 通过标准规则与同标识的扩展信息保存完整设置。[XLSX 数据条规范](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/88c5ca0a-3a34-4fad-8c91-fdb4550d3fe1)
 
 `SetWorkbookTable` 提交表名、标题、范围、计算列、总计和表样式。`ConvertWorkbookTableToRange` 移除表定义并保留单元格内容和受支持的样式。连续录入扩展表范围并生成新行的计算列。常用列引用、当前行和表区域选择器参与重算，表名或列名变更会改写受支持的引用。
 

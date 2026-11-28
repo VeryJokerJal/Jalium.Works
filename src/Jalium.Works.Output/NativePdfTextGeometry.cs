@@ -13,7 +13,8 @@ internal readonly record struct NativePdfTextGlyph(string Value, NativePdfTextPo
 internal sealed record NativePdfTextSearchPage(NativePdfPageMetadata Frame, IEnumerable<NativePdfTextGlyph> Glyphs);
 
 internal sealed record NativePdfTextResources(Func<string, NativePdfTextFont> Font,
-    Func<string, NativePdfTextForm?> XObject, Action<string> VerifyPaint, Func<string, ReadOnlyMemory<byte>> MarkedProperties);
+    Func<string, NativePdfTextForm?> XObject, Action<string> VerifyPaint, Action<string> VerifyShading,
+    Func<string, ReadOnlyMemory<byte>> MarkedProperties);
 
 internal sealed record NativePdfTextForm(NativePdfReference Reference, byte[] Content, NativePdfBox Bounds,
     NativePdfTextMatrix Matrix, NativePdfTextResources? Resources);

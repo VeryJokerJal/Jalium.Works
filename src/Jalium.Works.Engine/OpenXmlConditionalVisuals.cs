@@ -6,9 +6,9 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private static WorksheetCondition? ReadConditionalVisual(XElement rule, string type, WorkbookColors palette)
+    private static WorksheetCondition? ReadConditionalVisual(XElement rule, string type, WorkbookColors palette, bool linkedDataBar = false)
     {
-        if (rule.Elements().FirstOrDefault() is not { } payload || payload.ElementsAfterSelf().Any() ||
+        if (rule.Elements().FirstOrDefault() is not { } payload || !linkedDataBar && payload.ElementsAfterSelf().Any() ||
             payload.Name != rule.Name.Namespace + type ||
             !HasOnlyAttributes(rule, "type", "priority", "dxfId", "stopIfTrue"))
             return null;
@@ -93,11 +93,17 @@ internal static partial class OpenXmlFormat
         WorksheetThresholdKind? kind = Attr(element, "type") switch
         {
             "min" => WorksheetThresholdKind.Minimum, "max" => WorksheetThresholdKind.Maximum,
+            "autoMin" when extended => WorksheetThresholdKind.AutomaticMinimum,
+            "autoMax" when extended => WorksheetThresholdKind.AutomaticMaximum,
             "num" => WorksheetThresholdKind.Number, "percent" => WorksheetThresholdKind.Percent,
-            "percentile" => WorksheetThresholdKind.Percentile, _ => null
+            "percentile" => WorksheetThresholdKind.Percentile, "formula" => WorksheetThresholdKind.Formula, _ => null
         };
-        if (kind is WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum)
+        if (kind is WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum or
+            WorksheetThresholdKind.AutomaticMinimum or WorksheetThresholdKind.AutomaticMaximum)
             return new(kind.Value, Inclusive: IsEnabled(element, "gte"));
+        if (kind == WorksheetThresholdKind.Formula && !string.IsNullOrEmpty(value))
+            return new WorksheetConditionalThreshold(kind.Value, Inclusive: IsEnabled(element, "gte"))
+                { Formula = "=" + WorkbookReferences.FutureFunctions(value.TrimStart('='), toOpenXml: false) };
         return kind is { } selected &&
             double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double limit)
             ? new(selected, limit, IsEnabled(element, "gte")) : null;
@@ -109,11 +115,7 @@ internal static partial class OpenXmlFormat
         {
             ColorScaleCondition scale => new(S + "colorScale",
                 scale.Stops.Select(stop => WriteThreshold(stop.Threshold)), scale.Stops.Select(stop => WriteVisualColor(stop.Color))),
-            DataBarCondition bar => new(S + "dataBar",
-                bar.MinimumLength == 10 ? null : new XAttribute("minLength", bar.MinimumLength),
-                bar.MaximumLength == 90 ? null : new XAttribute("maxLength", bar.MaximumLength),
-                bar.ShowValue ? null : new XAttribute("showValue", 0),
-                WriteThreshold(bar.Minimum), WriteThreshold(bar.Maximum), WriteVisualColor(bar.Color)),
+            DataBarCondition bar => WriteClassicDataBar(bar),
             IconSetCondition icons => WriteIconSet(icons, extended: false),
             _ => throw new InvalidOperationException("未知条件图形。")
         };
@@ -141,12 +143,20 @@ internal static partial class OpenXmlFormat
     private static XElement WriteThreshold(WorksheetConditionalThreshold threshold, bool extended = false)
     {
         XNamespace ns = extended ? SparklineXml : S;
-        string? value = threshold.Kind is WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum
-            ? null : threshold.Value.ToString("R", CultureInfo.InvariantCulture);
+        string? value = threshold.Kind switch
+        {
+            WorksheetThresholdKind.Minimum or WorksheetThresholdKind.Maximum or
+                WorksheetThresholdKind.AutomaticMinimum or WorksheetThresholdKind.AutomaticMaximum => null,
+            WorksheetThresholdKind.Formula => WorkbookReferences.FutureFunctions(threshold.Formula![1..], toOpenXml: true),
+            _ => threshold.Value.ToString("R", CultureInfo.InvariantCulture)
+        };
         return new XElement(ns + "cfvo", new XAttribute("type", threshold.Kind switch
         {
             WorksheetThresholdKind.Minimum => "min", WorksheetThresholdKind.Maximum => "max",
-            WorksheetThresholdKind.Number => "num", WorksheetThresholdKind.Percent => "percent", _ => "percentile"
+            WorksheetThresholdKind.AutomaticMinimum => extended ? "autoMin" : "min",
+            WorksheetThresholdKind.AutomaticMaximum => extended ? "autoMax" : "max",
+            WorksheetThresholdKind.Number => "num", WorksheetThresholdKind.Percent => "percent",
+            WorksheetThresholdKind.Formula => "formula", _ => "percentile"
         }),
         !extended && value is not null ? new XAttribute("val", value) : null, threshold.Inclusive ? null : new XAttribute("gte", 0),
         extended && value is not null ? new XElement(SpreadsheetFormulaXml + "f", value) : null);

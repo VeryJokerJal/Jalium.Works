@@ -231,10 +231,10 @@ internal static partial class OpenXmlFormat
             extensions.Add(new XElement(S + "ext", new XAttribute("uri", ValidationExtensionUri),
                 new XAttribute(XNamespace.Xmlns + "x14", SparklineXml), group));
         }
-        if (WriteExtendedIconRules(sheet.ConditionalFormats) is { } icons)
+        if (WriteExtendedConditionalFormats(sheet.ConditionalFormats) is { } conditions)
         {
             extensions ??= new XElement(S + "extLst");
-            extensions.Add(icons);
+            extensions.Add(conditions);
         }
         return extensions;
     }

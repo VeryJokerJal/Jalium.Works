@@ -1059,12 +1059,18 @@ public sealed class CellSurface : FrameworkElement
                 double left = bounds.Left + padding, height = bounds.Height * .63;
                 double top = bounds.Top + (bounds.Height - height) / 2;
                 if (bar.End > bar.Start)
-                    context.DrawRectangle(ColorBrush(bar.Color), null,
-                        new Rect(left + field * bar.Start, top, field * (bar.End - bar.Start), height));
+                {
+                    double barWidth = field * (bar.End - bar.Start);
+                    var outline = bar.BorderColor is { } stroke
+                        ? new Pen(ColorBrush(stroke), Math.Min(.85 * zoom, Math.Min(barWidth, height) / 2)) : null;
+                    context.DrawRectangle(WorksheetDataBarBrushes.Fill(bar, ColorBrush(bar.Color)), outline,
+                        new Rect(left + field * bar.Start, top, barWidth, height));
+                }
                 if (bar.Axis is { } axis)
                 {
                     double x = left + field * axis;
-                    context.DrawLine(new Pen(DocumentSecondary, .75), new Point(x, top), new Point(x, top + height));
+                    context.DrawLine(new Pen(ColorBrush(bar.AxisColor), .8 * zoom) { DashStyle = DashStyles.Dash },
+                        new Point(x, top), new Point(x, top + height));
                 }
             }
             if (appearance.Icon is not { } icon) return 0;

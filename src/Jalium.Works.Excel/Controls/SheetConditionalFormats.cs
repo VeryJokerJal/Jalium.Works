@@ -59,7 +59,7 @@ public partial class ExcelEditor
         private bool _open, _refreshing, _stop, _percent, _inclusive;
         private string _first = "", _second = "", _text = "", _rank = "10", _status = "";
         private ConditionalCellFormat _format = Palette("Sage");
-        private string _lowLimit = "", _highLimit = "", _barColor = "#529783";
+        private string _lowLimit = "", _highLimit = "";
         private bool _showVisualValue = true;
 
         internal ConditionalTools(ExcelEditor owner)
@@ -94,16 +94,14 @@ public partial class ExcelEditor
             {
                 if (value is not string name) return;
                 var palette = Palette(name);
-                if (_kind == ConditionalKind.DataBar)
-                    _barColor = palette.Color ?? "#529783";
-                else
-                    _format = _format with { Fill = palette.Fill, Color = palette.Color };
+                _format = _format with { Fill = palette.Fill, Color = palette.Color };
                 Notify(nameof(PreviewFill));
                 Notify(nameof(PreviewInk));
             }, _ => CanWrite);
         }
 
         public ObservableCollection<ConditionalRow> Rows { get; } = [];
+        public ConditionalDataBars DataBars { get; } = new();
         public WorksCommand Toggle { get; }
         public WorksCommand New { get; }
         public WorksCommand Save { get; }
@@ -120,17 +118,18 @@ public partial class ExcelEditor
         public Visibility TextModeVisibility => UiState.Visible(_kind == ConditionalKind.Text);
         public Visibility RankVisibility => UiState.Visible(_kind is ConditionalKind.Top or ConditionalKind.Bottom);
         public Visibility AverageVisibility => UiState.Visible(_kind is ConditionalKind.Above or ConditionalKind.Below);
-        public Visibility BoundsVisibility => UiState.Visible(_kind is ConditionalKind.ColorScale or ConditionalKind.DataBar);
+        public Visibility BoundsVisibility => UiState.Visible(_kind == ConditionalKind.ColorScale);
+        public Visibility DataBarVisibility => UiState.Visible(_kind == ConditionalKind.DataBar);
         public Visibility IconsVisibility => UiState.Visible(_kind == ConditionalKind.IconSet);
-        public Visibility GraphicValueVisibility => UiState.Visible(_kind is ConditionalKind.DataBar or ConditionalKind.IconSet);
-        public Visibility PaletteVisibility => UiState.Visible(_kind != ConditionalKind.ColorScale && _kind != ConditionalKind.IconSet);
+        public Visibility GraphicValueVisibility => UiState.Visible(_kind == ConditionalKind.IconSet);
+        public Visibility PaletteVisibility => UiState.Visible(_kind is not (ConditionalKind.ColorScale or ConditionalKind.IconSet or ConditionalKind.DataBar));
         public Visibility SecondVisibility => UiState.Visible(_comparison is WorksheetValidationOperator.Between or WorksheetValidationOperator.NotBetween);
         public bool CanWrite => _owner.CanEdit && (_draft.HasValue || Selected is not null);
         public string Scope => Selected?.Scope ?? _draft?.ToString() ?? "";
         public string TextLabel => _kind == ConditionalKind.Formula ? "公式" : "匹配文字";
         public string TextHint => _kind == ConditionalKind.Formula ? "=A1>100" : "";
-        public Brush? PreviewFill => (_kind == ConditionalKind.DataBar ? _barColor : _format.Fill) is { } color ? UiState.Brush(color) : null;
-        public Brush PreviewInk => UiState.Brush(_kind == ConditionalKind.DataBar ? "#FFFFFF" : _format.Color ?? "#172922");
+        public Brush? PreviewFill => _format.Fill is { } color ? UiState.Brush(color) : null;
+        public Brush PreviewInk => UiState.Brush(_format.Color ?? "#172922");
         public string First { get => _first; set => Set(ref _first, value); }
         public string Second { get => _second; set => Set(ref _second, value); }
         public string Text { get => _text; set => Set(ref _text, value); }
@@ -152,7 +151,7 @@ public partial class ExcelEditor
                 if (_kind != ConditionalKind.IconSet) CloseIconReplacement();
                 Notify(nameof(NumberVisibility)); Notify(nameof(TextVisibility)); Notify(nameof(TextModeVisibility));
                 Notify(nameof(RankVisibility)); Notify(nameof(AverageVisibility)); Notify(nameof(TextLabel)); Notify(nameof(TextHint));
-                Notify(nameof(BoundsVisibility)); Notify(nameof(IconsVisibility)); Notify(nameof(GraphicValueVisibility));
+                Notify(nameof(BoundsVisibility)); Notify(nameof(DataBarVisibility)); Notify(nameof(IconsVisibility)); Notify(nameof(GraphicValueVisibility));
                 Notify(nameof(PaletteVisibility)); Notify(nameof(PreviewFill)); Notify(nameof(PreviewInk));
             }
         }
@@ -248,14 +247,13 @@ public partial class ExcelEditor
             var limits = condition switch
             {
                 ColorScaleCondition scale => (scale.Stops[0].Threshold, scale.Stops[^1].Threshold),
-                DataBarCondition bar => (bar.Minimum, bar.Maximum),
                 _ => (new WorksheetConditionalThreshold(WorksheetThresholdKind.Minimum), new(WorksheetThresholdKind.Maximum))
             };
             LowLimit = TextLimit(limits.Item1);
             HighLimit = TextLimit(limits.Item2);
             ShowVisualValue = condition switch { DataBarCondition bar => bar.ShowValue, IconSetCondition icons => icons.ShowValue, _ => true };
             LoadIconSettings(condition as IconSetCondition);
-            _barColor = (condition as DataBarCondition)?.Color ?? "#529783";
+            DataBars.Load(condition as DataBarCondition, _owner.ActiveSheet?.RightToLeft == true);
             Status = "";
             Notify(nameof(PreviewFill)); Notify(nameof(PreviewInk));
             UpdateCommands();
@@ -275,7 +273,9 @@ public partial class ExcelEditor
             var existing = Selected?.Rule;
             if (BuildCondition() is not { } condition)
             {
-                Status = "请检查规则的比较值、阈值、排名或公式。";
+                Status = _kind == ConditionalKind.DataBar
+                    ? "请检查阈值、颜色和条长范围。公式中的单元格地址须使用绝对引用。"
+                    : "请检查规则的比较值、阈值、排名或公式。";
                 return;
             }
             ImmutableArray<CellRange> areas = existing?.Areas ?? [_draft!.Value];
@@ -292,7 +292,9 @@ public partial class ExcelEditor
 
         private WorksheetCondition? BuildCondition()
         {
-            if (_kind is ConditionalKind.ColorScale or ConditionalKind.DataBar)
+            if (_kind == ConditionalKind.DataBar)
+                return DataBars.Build(ShowVisualValue);
+            if (_kind == ConditionalKind.ColorScale)
                 return BuildColorRule();
             if (_kind == ConditionalKind.IconSet)
                 return BuildIcons();
@@ -317,15 +319,6 @@ public partial class ExcelEditor
 
         private WorksheetCondition? BuildColorRule()
         {
-            if (_kind == ConditionalKind.DataBar)
-            {
-                var bar = _sourceVisual as DataBarCondition ??
-                    new DataBarCondition(new(WorksheetThresholdKind.Minimum), new(WorksheetThresholdKind.Maximum), _barColor);
-                var first = ReadLimit(LowLimit, bar.Minimum, WorksheetThresholdKind.Minimum);
-                var last = ReadLimit(HighLimit, bar.Maximum, WorksheetThresholdKind.Maximum);
-                if (first is null || last is null || IsReversed(first.Value, last.Value)) return null;
-                return bar with { Minimum = first.Value, Maximum = last.Value, Color = _barColor, ShowValue = ShowVisualValue };
-            }
             var scale = _sourceVisual as ColorScaleCondition ?? new ColorScaleCondition(
                 [new(new(WorksheetThresholdKind.Minimum), "#F0B9B8"), new(new(WorksheetThresholdKind.Percentile, 50), "#F5E2A9"),
                  new(new(WorksheetThresholdKind.Maximum), "#9ACBA9")]);
@@ -340,7 +333,10 @@ public partial class ExcelEditor
         private static WorksheetConditionalThreshold? ReadLimit(string text, WorksheetConditionalThreshold existing, WorksheetThresholdKind automatic)
         {
             if (string.IsNullOrWhiteSpace(text))
-                return existing.Kind == WorksheetThresholdKind.Number ? new(automatic) : existing;
+                return existing.Kind is WorksheetThresholdKind.Number or WorksheetThresholdKind.Formula ? new(automatic) : existing;
+            if (text.TrimStart().StartsWith('='))
+                return WorksheetConditionalFormats.ValidThresholdFormula(text.Trim())
+                    ? new WorksheetConditionalThreshold(WorksheetThresholdKind.Formula) { Formula = text.Trim() } : null;
             return ParseNumber(text, out double number) ? new(WorksheetThresholdKind.Number, number) : null;
         }
 
@@ -348,7 +344,7 @@ public partial class ExcelEditor
             low.Kind == WorksheetThresholdKind.Number && high.Kind == WorksheetThresholdKind.Number && low.Value > high.Value;
 
         private static string TextLimit(WorksheetConditionalThreshold threshold) => threshold.Kind == WorksheetThresholdKind.Number
-            ? threshold.Value.ToString("G", CultureInfo.CurrentCulture) : "";
+            ? threshold.Value.ToString("G", CultureInfo.CurrentCulture) : threshold.Formula ?? "";
 
         private void Remove()
         {
@@ -368,7 +364,7 @@ public partial class ExcelEditor
                 Status = "已更新规则顺序。";
         }
 
-        private static bool ParseNumber(string text, out double number)
+        internal static bool ParseNumber(string text, out double number)
             => (double.TryParse(text, NumberStyles.Float, CultureInfo.CurrentCulture, out number) ||
                 double.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out number)) && double.IsFinite(number);
 

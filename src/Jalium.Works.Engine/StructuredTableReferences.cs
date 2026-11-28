@@ -201,10 +201,10 @@ internal static partial class WorkbookTables
             }
             var rules = sheet.ConditionalFormats.Select(rule =>
             {
-                if (rule.Condition is not FormulaCondition condition) return rule;
                 var leading = rule.Areas[0].Start;
-                string formula = Rewrite(condition.Formula, local && previous.Range.Contains(leading), leading);
-                return formula == condition.Formula ? rule : rule with { Condition = condition with { Formula = formula } };
+                var condition = WorksheetConditionalFormats.RewriteFormulas(rule.Condition,
+                    formula => Rewrite(formula, local && previous.Range.Contains(leading), leading));
+                return condition == rule.Condition ? rule : rule with { Condition = condition };
             }).ToImmutableArray();
             var validations = sheet.Validations.Select(rule =>
             {

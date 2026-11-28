@@ -235,10 +235,10 @@ public static partial class WorkbookReferences
             var rules = sheet.ConditionalFormats;
             for (int index = 0; index < rules.Length; index++)
             {
-                if (rules[index] is not { Condition: FormulaCondition formula } rule || !formula.Formula.Contains('!')) continue;
-                string changed = Rename(formula.Formula, from, to);
-                if (changed != formula.Formula)
-                    rules = rules.SetItem(index, rule with { Condition = formula with { Formula = changed } });
+                var rule = rules[index];
+                var condition = WorksheetConditionalFormats.RewriteFormulas(rule.Condition,
+                    formula => formula.Contains('!') ? Rename(formula, from, to) : formula);
+                if (condition != rule.Condition) rules = rules.SetItem(index, rule with { Condition = condition });
             }
             var validations = sheet.Validations.Select(rule => WorksheetValidationRules.Rewrite(rule, formula => Rename(formula, from, to))).ToImmutableArray();
             var revised = ReferenceEquals(sheet.Cells, updated) && rules == sheet.ConditionalFormats && validations.SequenceEqual(sheet.Validations)

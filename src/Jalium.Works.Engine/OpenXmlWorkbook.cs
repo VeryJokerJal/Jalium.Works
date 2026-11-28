@@ -72,7 +72,7 @@ internal static partial class OpenXmlFormat
                 || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol")
                 || Attr(item, "state") is "hidden" or "veryHidden")
                 notices.Add(Loss("XLS-SHEET-DESIGN", sheetPart, "列宽、筛选、绘图或隐藏状态的高级设置需要在源文件中保留。"));
-            var pane = ReadFrozenPane(sheet, sheetPart, notices);
+            var pane = ReadFrozenPane(sheet, sheetPart, notices, out bool rightToLeft);
             var dynamicCaches = ReadDynamicArrayCaches(package, sheet, dynamicMetadata.CellIndexes, callableNames);
             var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
             var legacyRanges = new List<CellRange>();
@@ -153,6 +153,7 @@ internal static partial class OpenXmlFormat
             var modeledSheet = new Worksheet(sheetId, sheetName, cells.ToImmutable())
             {
                 FrozenPane = pane,
+                RightToLeft = rightToLeft,
                 Protection = ReadWorksheetProtection(Child(sheet, "sheetProtection"), sheetPart, notices),
                 EditableRanges = ReadEditableRanges(Child(sheet, "protectedRanges"), sheetPart, notices),
                 AutoFilter = modeledFilter,
@@ -279,12 +280,15 @@ internal static partial class OpenXmlFormat
         };
     }
 
-    private static FrozenWorksheetPane ReadFrozenPane(XElement sheet, string location, ImmutableArray<CompatibilityNotice>.Builder notices)
+    private static FrozenWorksheetPane ReadFrozenPane(XElement sheet, string location, ImmutableArray<CompatibilityNotice>.Builder notices,
+        out bool rightToLeft)
     {
         var views = Items(Child(sheet, "sheetViews"), "sheetView").ToArray();
         if (views.Length > 1)
             notices.Add(Loss("XLS-VIEW-LAYOUT", location, "保留首个工作表视图的冻结位置。额外视图随原文件保留。"));
-        var pane = Child(views.FirstOrDefault(), "pane");
+        var view = views.FirstOrDefault();
+        rightToLeft = view is not null && Flag(view, "rightToLeft");
+        var pane = Child(view, "pane");
         if (pane is null) return default;
         if (Attr(pane, "state") is "frozen" or "frozenSplit" &&
             TryPaneAxis(Attr(pane, "ySplit"), CellAddress.RowCount, out int rows) &&
@@ -492,7 +496,7 @@ internal static partial class OpenXmlFormat
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
                 WriteWorksheetProperties(sheet.PrintSettings, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty, sheet.Outline),
-                WriteFrozenPane(sheet.FrozenPane),
+                WriteWorksheetView(sheet.FrozenPane, sheet.RightToLeft),
                 sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty ||
                     rowOutline.MaximumLevel > 0 || columnOutline.MaximumLevel > 0
                     ? new XElement(S + "sheetFormatPr", new XAttribute("defaultRowHeight",
@@ -526,7 +530,8 @@ internal static partial class OpenXmlFormat
                 ? new XElement(S + "workbookPr", document.DateSystem == WorkbookDateSystem.Excel1904 ? new XAttribute("date1904", 1) : null,
                     externalReferences is null ? null : new XAttribute("updateLinks", "never")) : null,
             WriteWorkbookProtection(document.Protection),
-            document.Sheets.Any(sheet => sheet.FrozenPane.IsActive) ? new XElement(S + "bookViews", new XElement(S + "workbookView")) : null, sheetList,
+            document.Sheets.Any(sheet => sheet.FrozenPane.IsActive || sheet.RightToLeft)
+                ? new XElement(S + "bookViews", new XElement(S + "workbookView")) : null, sheetList,
             externalReferences, WriteDefinedNames(package, document),
             new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
@@ -569,17 +574,21 @@ internal static partial class OpenXmlFormat
             QualifiedRange(document, item.Address))), document.Sheets.SelectMany(WriteWorksheetPrintNames));
     }
 
-    private static XElement? WriteFrozenPane(FrozenWorksheetPane pane)
+    private static XElement? WriteWorksheetView(FrozenWorksheetPane pane, bool rightToLeft)
     {
-        if (!pane.IsActive) return null;
+        if (!pane.IsActive && !rightToLeft) return null;
+        var view = new XElement(S + "sheetView", new XAttribute("workbookViewId", 0),
+            rightToLeft ? new XAttribute("rightToLeft", 1) : null);
+        if (!pane.IsActive) return new XElement(S + "sheetViews", view);
         string active = pane.Rows == 0 ? "topRight" : pane.Columns == 0 ? "bottomLeft" : "bottomRight";
         string origin = new CellAddress(pane.Rows, pane.Columns).ToString();
-        return new XElement(S + "sheetViews", new XElement(S + "sheetView", new XAttribute("workbookViewId", 0),
+        view.Add(
             new XElement(S + "pane", pane.Columns == 0 ? null : new XAttribute("xSplit", pane.Columns),
                 pane.Rows == 0 ? null : new XAttribute("ySplit", pane.Rows),
                 new XAttribute("topLeftCell", origin),
                 new XAttribute("activePane", active), new XAttribute("state", "frozen")),
-            new XElement(S + "selection", new XAttribute("pane", active), new XAttribute("activeCell", origin), new XAttribute("sqref", origin))));
+            new XElement(S + "selection", new XAttribute("pane", active), new XAttribute("activeCell", origin), new XAttribute("sqref", origin)));
+        return new XElement(S + "sheetViews", view);
     }
 
     private static string SpreadsheetValue(FormulaValue value) => value.Kind switch

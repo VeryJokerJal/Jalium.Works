@@ -83,8 +83,12 @@ internal static class WorksheetConditionalFormats
             ColorScaleCondition scale => !scale.Stops.IsDefault && scale.Stops.Length is 2 or 3 &&
                 ThresholdsValid(scale.Stops.Select(stop => stop.Threshold).ToArray()) &&
                 scale.Stops.All(stop => stop.Color is not null && IsColor(stop.Color)),
-            DataBarCondition bar => ThresholdsValid([bar.Minimum, bar.Maximum]) && bar.Color is not null && IsColor(bar.Color) &&
-                bar.MinimumLength is >= 0 and <= 100 && bar.MaximumLength is >= 0 and <= 100 && bar.MinimumLength <= bar.MaximumLength,
+            DataBarCondition bar => ThresholdsValid([bar.Minimum, bar.Maximum], allowAutomatic: bar.Options is not null) &&
+                bar.Color is not null && IsColor(bar.Color) &&
+                bar.MinimumLength is >= 0 and <= 100 && bar.MaximumLength is >= 0 and <= 100 && bar.MinimumLength <= bar.MaximumLength &&
+                (bar.Options is not { } settings || Enum.IsDefined(settings.Direction) && Enum.IsDefined(settings.AxisPosition) &&
+                    IsColor(settings.NegativeFillColor) && IsColor(settings.BorderColor) && IsColor(settings.NegativeBorderColor) &&
+                    (settings.NegativeBorderColor is null || settings.BorderColor is not null) && settings.AxisColor is not null && IsColor(settings.AxisColor)),
             IconSetCondition icons => Enum.IsDefined(icons.Set) && !icons.Thresholds.IsDefault &&
                 icons.Thresholds.Length == WorksheetIconSets.LevelCount(icons.Set) && ThresholdsValid(icons.Thresholds) &&
                 (!icons.NeedsExtendedXlsx || rule.Format == new ConditionalCellFormat()) &&
@@ -94,23 +98,75 @@ internal static class WorksheetConditionalFormats
         };
     }
 
-    private static bool ThresholdsValid(IReadOnlyList<WorksheetConditionalThreshold> thresholds)
+    internal static bool ValidThresholdFormula(string? formula) =>
+        formula is { Length: >= 2 and <= 8193 } && formula.StartsWith('=') && !WorkbookReferences.UsesRelativeAddresses(formula);
+
+    private static bool ThresholdsValid(IReadOnlyList<WorksheetConditionalThreshold> thresholds, bool allowAutomatic = false)
     {
         for (int index = 0; index < thresholds.Count; index++)
         {
             var threshold = thresholds[index];
-            if (!double.IsFinite(threshold.Value) || (threshold.Kind switch
+            if (!double.IsFinite(threshold.Value) || threshold.Kind != WorksheetThresholdKind.Formula && threshold.Formula is not null ||
+                (threshold.Kind switch
             {
                 WorksheetThresholdKind.Minimum => index != 0 || threshold.Value != 0,
                 WorksheetThresholdKind.Maximum => index != thresholds.Count - 1 || threshold.Value != 0,
+                WorksheetThresholdKind.AutomaticMinimum => !allowAutomatic || index != 0 || threshold.Value != 0,
+                WorksheetThresholdKind.AutomaticMaximum => !allowAutomatic || index != thresholds.Count - 1 || threshold.Value != 0,
                 WorksheetThresholdKind.Number => false,
                 WorksheetThresholdKind.Percent or WorksheetThresholdKind.Percentile => threshold.Value is < 0 or > 100,
+                WorksheetThresholdKind.Formula => threshold.Value != 0 || !ValidThresholdFormula(threshold.Formula),
                 _ => true
             }) || index > 0 && threshold.Kind == thresholds[index - 1].Kind && threshold.Value < thresholds[index - 1].Value)
                 return false;
         }
         return true;
     }
+
+    internal static WorksheetCondition RewriteFormulas(WorksheetCondition condition, Func<string, string> rewrite)
+    {
+        switch (condition)
+        {
+            case FormulaCondition expression:
+                string formula = rewrite(expression.Formula);
+                return formula == expression.Formula ? expression : expression with { Formula = formula };
+            case DataBarCondition bar:
+                var low = RewriteThreshold(bar.Minimum);
+                var high = RewriteThreshold(bar.Maximum);
+                return low == bar.Minimum && high == bar.Maximum ? bar : bar with { Minimum = low, Maximum = high };
+            case ColorScaleCondition scale:
+                var stops = scale.Stops;
+                for (int index = 0; index < stops.Length; index++)
+                {
+                    var stop = stops[index];
+                    var threshold = RewriteThreshold(stop.Threshold);
+                    if (threshold != stop.Threshold) stops = stops.SetItem(index, stop with { Threshold = threshold });
+                }
+                return stops == scale.Stops ? scale : scale with { Stops = stops };
+            case IconSetCondition icons:
+                var boundaries = icons.Thresholds;
+                for (int index = 0; index < boundaries.Length; index++)
+                {
+                    var threshold = RewriteThreshold(boundaries[index]);
+                    if (threshold != boundaries[index]) boundaries = boundaries.SetItem(index, threshold);
+                }
+                return boundaries == icons.Thresholds ? icons : icons with { Thresholds = boundaries };
+            default:
+                return condition;
+        }
+
+        WorksheetConditionalThreshold RewriteThreshold(WorksheetConditionalThreshold threshold)
+            => threshold.Formula is { } text ? threshold with { Formula = rewrite(text) } : threshold;
+    }
+
+    internal static bool HasFormula(WorksheetCondition condition, Func<string?, bool> matches) => condition switch
+    {
+        FormulaCondition expression => matches(expression.Formula),
+        DataBarCondition bar => matches(bar.Minimum.Formula) || matches(bar.Maximum.Formula),
+        ColorScaleCondition scale => scale.Stops.Any(stop => matches(stop.Threshold.Formula)),
+        IconSetCondition icons => icons.Thresholds.Any(boundary => matches(boundary.Formula)),
+        _ => false
+    };
 
     internal static bool IsColor(string? color)
         => color is null || color.Length == 7 && color[0] == '#' && color.Skip(1).All(char.IsAsciiHexDigit);

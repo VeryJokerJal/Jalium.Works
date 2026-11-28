@@ -29,6 +29,8 @@ public static partial class DocumentOutput
             }
 
             internal override void Fill(FixedPageRect bounds, uint color) => canvas.DrawRect(bounds, new(color));
+            internal override void HorizontalGradient(FixedPageRect bounds, uint left, uint right) =>
+                canvas.DrawImage(GradientSamples(left, right), bounds, 255);
             internal override void Stroke(FixedPageRect bounds, uint color, float thickness) =>
                 canvas.DrawRect(bounds, new(color, thickness));
 

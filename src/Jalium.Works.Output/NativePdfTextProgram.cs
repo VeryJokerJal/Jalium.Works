@@ -254,6 +254,11 @@ internal sealed class NativePdfTextProgram(byte[] bytes, NativePdfReadBudget bud
             case "d":
                 ReadDashPattern();
                 break;
+            case "sh":
+                RequireCount(1);
+                _resources.VerifyShading(Name(0));
+                if (recordPageEvidence) PathCount++;
+                break;
             case "Do":
                 RequireCount(1);
                 var form = _resources.XObject(Name(0));

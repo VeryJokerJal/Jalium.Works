@@ -280,18 +280,15 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
     {
         var existing = source.ConditionalFormats;
         if (existing.IsEmpty) return existing;
+        var change = this;
+        string RewriteFormula(string formula) => WorkbookReferences.RewriteStructure(formula, source.Name, edited.Name, change);
         var rewritten = ImmutableArray.CreateBuilder<WorksheetConditionalFormat>(existing.Length);
         foreach (var rule in existing)
         {
             var areas = moveAreas ? rule.Areas.Select(MoveCellRange).Where(area => area.HasValue)
                 .Select(area => area.GetValueOrDefault()).ToImmutableArray() : rule.Areas;
             if (areas.IsEmpty) continue;
-            var condition = rule.Condition;
-            if (condition is FormulaCondition expression)
-            {
-                string formula = WorkbookReferences.RewriteStructure(expression.Formula, source.Name, edited.Name, this);
-                if (formula != expression.Formula) condition = new FormulaCondition(formula);
-            }
+            var condition = WorksheetConditionalFormats.RewriteFormulas(rule.Condition, RewriteFormula);
             rewritten.Add(condition == rule.Condition && areas.SequenceEqual(rule.Areas) ? rule : rule with { Areas = areas, Condition = condition });
         }
         return rewritten.SequenceEqual(existing) ? existing : rewritten.ToImmutable();

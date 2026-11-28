@@ -195,16 +195,43 @@
             <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="32" Padding="4,0"
                             Content="{Binding ComparisonLabel}" Command="{Binding ToggleComparison}"
                             AccessibleName="切换阈值比较符" ToolTip="切换 ≥ 或 &gt;" />
-            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" Margin="5,0" MaxLength="32"
+            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" Margin="5,0" MaxLength="8193"
                      Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="{Binding BoundaryName}" />
             <ComboBox Grid.Column="2" Style="{StaticResource Works.ValidationSelect}" Height="32" MinWidth="0"
                       SelectedIndex="{Binding KindIndex, Mode=TwoWay}" automation:AutomationProperties.Name="阈值类型">
-              <ComboBoxItem Content="数值" /><ComboBoxItem Content="百分比" /><ComboBoxItem Content="百分位" />
+              <ComboBoxItem Content="数值" /><ComboBoxItem Content="百分比" /><ComboBoxItem Content="百分位" /><ComboBoxItem Content="公式" />
             </ComboBox>
           </Grid>
         </Grid>
       </DockPanel>
     </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.DataBarThreshold">
+    <StackPanel>
+      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Label}" Margin="0,0,0,4" />
+      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                Height="34" MinWidth="0" ItemsSource="{Binding Choices}" SelectedIndex="{Binding Choice, Mode=TwoWay}"
+                automation:AutomationProperties.Name="{Binding Label}" />
+      <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,4,0,0" MaxLength="8193"
+               Visibility="{Binding ValueVisibility}" PlaceholderText="{Binding Prompt}"
+               Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               automation:AutomationProperties.Name="{Binding Prompt}" />
+    </StackPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.DataBarColor">
+    <sdk:WorkButton Style="{StaticResource Works.Outline}" Command="{Binding Edit}" IsCurrent="{Binding IsCurrent}"
+                    Visibility="{Binding Visibility}" Width="47" Height="46" Margin="0,0,5,3" Padding="3,4"
+                    AccessibleName="{Binding Name}" ToolTip="{Binding Name}">
+      <StackPanel>
+        <Border Height="11" Width="25" CornerRadius="3" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}"
+                Background="{Binding Brush}" HorizontalAlignment="Center" Margin="0,0,0,3" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Label}" HorizontalAlignment="Center" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.DataBarColorPreset">
+    <sdk:WorkButton Style="{StaticResource Works.Outline}" Background="{Binding Brush}" Command="{Binding Pick}"
+                    Width="26" Height="24" Padding="0" Margin="0,0,5,0" AccessibleName="{Binding Name}" ToolTip="{Binding Name}" />
   </DataTemplate>
   <DataTemplate x:Key="Works.SortKey">
     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
@@ -676,6 +703,132 @@
                                    Text="{Binding Conditions.HighLimit, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="条件图形固定上限" />
                         </Grid>
+                        <StackPanel Visibility="{Binding Conditions.DataBarVisibility}">
+                          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                                  BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,1,0,6">
+                            <StackPanel>
+                              <DockPanel Margin="0,0,0,5">
+                                <CheckBox DockPanel.Dock="Right" Content="显示数值" FontSize="12"
+                                          IsChecked="{Binding Conditions.ShowVisualValue, Mode=TwoWay}" />
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="数据条预览" VerticalAlignment="Center"
+                                           Foreground="{DynamicResource Works.Accent}" />
+                              </DockPanel>
+                              <Grid Height="54">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="36" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="18" /><RowDefinition Height="18" /><RowDefinition Height="18" /></Grid.RowDefinitions>
+                                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="−40" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="1" Style="{StaticResource Works.SecondaryText}" Text="0" VerticalAlignment="Center" />
+                                <TextBlock Grid.Row="2" Style="{StaticResource Works.SecondaryText}" Text="90" VerticalAlignment="Center" />
+                                <Border Grid.Column="1" Grid.RowSpan="3" Background="{DynamicResource Works.Selection}"
+                                        BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="4" />
+                                <Image Grid.Column="1" Grid.RowSpan="3" Source="{Binding Conditions.DataBars.Preview}" Stretch="Fill"
+                                       Margin="6,0" IsHitTestVisible="False" />
+                              </Grid>
+                            </StackPanel>
+                          </Border>
+                          <Grid Margin="0,0,0,7">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" /><ColumnDefinition Width="5" /><ColumnDefinition Width="*" />
+                              <ColumnDefinition Width="5" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="29" Content="外观"
+                                            HorizontalContentAlignment="Center" IsCurrent="{Binding Conditions.DataBars.AppearanceCurrent}"
+                                            Command="{Binding Conditions.DataBars.ShowAppearance}" />
+                            <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.Outline}" Height="29" Content="阈值与长度"
+                                            HorizontalContentAlignment="Center" IsCurrent="{Binding Conditions.DataBars.LimitsCurrent}"
+                                            Command="{Binding Conditions.DataBars.ShowLimits}" />
+                            <sdk:WorkButton Grid.Column="4" Style="{StaticResource Works.Outline}" Height="29" Content="配色"
+                                            HorizontalContentAlignment="Center" IsCurrent="{Binding Conditions.DataBars.ColorsCurrent}"
+                                            Command="{Binding Conditions.DataBars.ShowColors}" />
+                          </Grid>
+                          <StackPanel Visibility="{Binding Conditions.DataBars.AppearanceVisibility}">
+                            <Grid Margin="0,0,0,6">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="9" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <StackPanel>
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="填充" Margin="0,0,0,4" />
+                                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" MinWidth="0"
+                                          SelectedIndex="{Binding Conditions.DataBars.FillIndex, Mode=TwoWay}" automation:AutomationProperties.Name="数据条填充">
+                                  <ComboBoxItem Content="纯色" Style="{StaticResource Works.ValidationOption}" />
+                                  <ComboBoxItem Content="渐变" Style="{StaticResource Works.ValidationOption}" />
+                                </ComboBox>
+                              </StackPanel>
+                              <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="方向" Margin="0,0,0,4" />
+                                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" MinWidth="0"
+                                          SelectedIndex="{Binding Conditions.DataBars.DirectionIndex, Mode=TwoWay}" automation:AutomationProperties.Name="数据条方向">
+                                  <ComboBoxItem Content="随工作表" Style="{StaticResource Works.ValidationOption}" />
+                                  <ComboBoxItem Content="从左至右" Style="{StaticResource Works.ValidationOption}" />
+                                  <ComboBoxItem Content="从右至左" Style="{StaticResource Works.ValidationOption}" />
+                                </ComboBox>
+                              </StackPanel>
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="9" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <StackPanel>
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="零轴" Margin="0,0,0,4" />
+                                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" MinWidth="0"
+                                          SelectedIndex="{Binding Conditions.DataBars.AxisIndex, Mode=TwoWay}" automation:AutomationProperties.Name="数据条零轴">
+                                  <ComboBoxItem Content="自动" Style="{StaticResource Works.ValidationOption}" />
+                                  <ComboBoxItem Content="单元格居中" Style="{StaticResource Works.ValidationOption}" />
+                                  <ComboBoxItem Content="无零轴" Style="{StaticResource Works.ValidationOption}" />
+                                </ComboBox>
+                              </StackPanel>
+                              <CheckBox Grid.Column="2" Content="显示边框" Margin="0,16,0,1" VerticalAlignment="Center"
+                                        IsChecked="{Binding Conditions.DataBars.BorderEnabled, Mode=TwoWay}" />
+                            </Grid>
+                          </StackPanel>
+                          <StackPanel Visibility="{Binding Conditions.DataBars.ColorsVisibility}">
+                            <ItemsControl ItemsSource="{Binding Conditions.DataBars.Colors}" ItemTemplate="{StaticResource Works.DataBarColor}">
+                              <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            </ItemsControl>
+                            <Border Visibility="{Binding Conditions.DataBars.ColorEditorVisibility}"
+                                    Background="{DynamicResource Works.Selection}" BorderBrush="{DynamicResource Works.Line}"
+                                    BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,3,0,7">
+                              <StackPanel>
+                                <DockPanel Margin="0,0,0,4">
+                                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="27" Height="27"
+                                                  Icon="&#xE711;" Command="{Binding Conditions.DataBars.CloseColor}" AccessibleName="收起颜色选择" />
+                                  <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                             Text="{Binding Conditions.DataBars.EditingColor.Name}" />
+                                </DockPanel>
+                                <CheckBox Content="{Binding Conditions.DataBars.EditingColor.ShareLabel}" Margin="0,0,0,5"
+                                          Visibility="{Binding Conditions.DataBars.EditingColor.ShareVisibility}"
+                                          IsChecked="{Binding Conditions.DataBars.EditingColor.UsePositive, Mode=TwoWay}" />
+                                <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="7" Margin="0,0,0,7" PlaceholderText="#RRGGBB"
+                                         IsEnabled="{Binding Conditions.DataBars.EditingColor.CanEdit}"
+                                         Text="{Binding Conditions.DataBars.EditingColor.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         automation:AutomationProperties.Name="数据条颜色十六进制值" />
+                                <ItemsControl ItemsSource="{Binding Conditions.DataBars.Presets}" ItemTemplate="{StaticResource Works.DataBarColorPreset}">
+                                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                                </ItemsControl>
+                              </StackPanel>
+                            </Border>
+                          </StackPanel>
+                          <StackPanel Visibility="{Binding Conditions.DataBars.LimitsVisibility}">
+                            <Grid Margin="0,0,0,10">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="9" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <ContentControl Content="{Binding Conditions.DataBars.Lower}" ContentTemplate="{StaticResource Works.DataBarThreshold}"
+                                              HorizontalContentAlignment="Stretch" />
+                              <ContentControl Grid.Column="2" Content="{Binding Conditions.DataBars.Upper}" ContentTemplate="{StaticResource Works.DataBarThreshold}"
+                                              HorizontalContentAlignment="Stretch" />
+                            </Grid>
+                            <Grid Margin="0,0,0,6">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="9" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <StackPanel>
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="最短条长（%）" Margin="0,0,0,4" />
+                                <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="3"
+                                         Text="{Binding Conditions.DataBars.MinimumLength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         automation:AutomationProperties.Name="最短数据条百分比" />
+                              </StackPanel>
+                              <StackPanel Grid.Column="2">
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="最长条长（%）" Margin="0,0,0,4" />
+                                <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="3"
+                                         Text="{Binding Conditions.DataBars.MaximumLength, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                         automation:AutomationProperties.Name="最长数据条百分比" />
+                              </StackPanel>
+                            </Grid>
+                          </StackPanel>
+                        </StackPanel>
                         <StackPanel Visibility="{Binding Conditions.IconsVisibility}">
                           <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图标集" Margin="0,0,0,5" />
                           <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
