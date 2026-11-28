@@ -66,7 +66,8 @@ public sealed class WordReferencesPanel : Control
         private ReferenceRow? _selected;
         private bool _draftOpen, _refreshing;
         private ReferenceTab _tab;
-        private int _objectIndex = -1, _kind = 1, _headingKind, _issueCount;
+        private WordHeadingReferenceKind _headingKind;
+        private int _objectIndex = -1, _kind = 1, _issueCount;
         private string _draft = "", _status = "";
 
         internal ReferenceModel(WordReferencesPanel owner)
@@ -93,10 +94,14 @@ public sealed class WordReferencesPanel : Control
                 () => CanModify && _draftOpen && ObjectIndex >= 0 && ObjectIndex < _objects.Length);
             Insert = new(() => Request(new(WordReferenceActionKind.InsertReference, CaptionId: Selected!.Id, ReferenceKind: (WordCrossReferenceKind)Kind)),
                 () => CanModify && !_draftOpen && Selected?.Caption is not null && Kind is >= 0 and <= 2);
+            ChooseHeadingKind = new(value =>
+            {
+                if (value is string name && Enum.TryParse<WordHeadingReferenceKind>(name, out var kind)) SetHeadingKind(kind);
+            }, value => CanModify && (value is "Text" or "Page" || value is "Number" && CanReferenceHeadingNumber));
             InsertHeading = new(() => Request(new(WordReferenceActionKind.InsertHeadingReference, ParagraphId: Selected!.Id)
-                { HeadingKind = (WordHeadingReferenceKind)HeadingKind }),
-                () => CanModify && Selected?.Heading is not null && HeadingKind is >= 0 and <= 2 &&
-                    (HeadingKind != (int)WordHeadingReferenceKind.Number || CanReferenceHeadingNumber));
+                { HeadingKind = _headingKind }),
+                () => CanModify && Selected?.Heading is not null &&
+                    (_headingKind != WordHeadingReferenceKind.Number || CanReferenceHeadingNumber));
             Move = new(() => Request(new(WordReferenceActionKind.MoveCaption, CaptionId: Selected!.Id)),
                 () => CanModify && !_draftOpen && Selected?.Caption?.ObjectId is not null);
             Delete = new(() => Request(new(WordReferenceActionKind.DeleteCaption, CaptionId: Selected!.Id)),
@@ -119,6 +124,7 @@ public sealed class WordReferencesPanel : Control
         public WorksCommand CancelDraft { get; }
         public WorksCommand Add { get; }
         public WorksCommand Insert { get; }
+        public WorksCommand ChooseHeadingKind { get; }
         public WorksCommand InsertHeading { get; }
         public WorksCommand Move { get; }
         public WorksCommand Delete { get; }
@@ -147,8 +153,10 @@ public sealed class WordReferencesPanel : Control
         public Visibility StatusVisibility => UiState.Visible(Status.Length > 0);
         public int ObjectIndex { get => _objectIndex; set { if (Set(ref _objectIndex, value)) Add.Requery(); } }
         public int Kind { get => _kind; set { if (Set(ref _kind, value)) Insert.Requery(); } }
-        public int HeadingKind { get => _headingKind; set { if (Set(ref _headingKind, value)) InsertHeading.Requery(); } }
-        public bool CanReferenceHeadingNumber => Selected?.Heading?.Number is not null;
+        public bool HeadingTextActive => _headingKind == WordHeadingReferenceKind.Text;
+        public bool HeadingNumberActive => _headingKind == WordHeadingReferenceKind.Number;
+        public bool HeadingPageActive => _headingKind == WordHeadingReferenceKind.Page;
+        private bool CanReferenceHeadingNumber => Selected?.Heading?.Number is not null;
         public string Draft { get => _draft; set => Set(ref _draft, value); }
         public string Status
         {
@@ -215,7 +223,7 @@ public sealed class WordReferencesPanel : Control
         internal void Reset()
         {
             _tab = ReferenceTab.Captions;
-            HeadingKind = (int)WordHeadingReferenceKind.Text;
+            SetHeadingKind(WordHeadingReferenceKind.Text);
             EndDraft();
             Refresh();
         }
@@ -229,15 +237,24 @@ public sealed class WordReferencesPanel : Control
 
         internal void Requery()
         {
-            New.Requery(); Add.Requery(); Insert.Requery(); InsertHeading.Requery(); Move.Requery(); Delete.Requery(); Locate.Requery(); Update.Requery();
+            New.Requery(); Add.Requery(); Insert.Requery(); ChooseHeadingKind.Requery(); InsertHeading.Requery();
+            Move.Requery(); Delete.Requery(); Locate.Requery(); Update.Requery();
             Notify(nameof(CanModify)); Notify(nameof(DraftVisibility)); Notify(nameof(SelectedCaptionVisibility));
-            Notify(nameof(SelectedHeadingVisibility)); Notify(nameof(CanReferenceHeadingNumber)); Notify(nameof(SelectedIssueVisibility));
+            Notify(nameof(SelectedHeadingVisibility)); Notify(nameof(SelectedIssueVisibility));
         }
 
         private void EnsureHeadingKind()
         {
-            if (HeadingsActive && HeadingKind == (int)WordHeadingReferenceKind.Number && !CanReferenceHeadingNumber)
-                HeadingKind = (int)WordHeadingReferenceKind.Text;
+            if (HeadingsActive && HeadingNumberActive && !CanReferenceHeadingNumber)
+                SetHeadingKind(WordHeadingReferenceKind.Text);
+        }
+
+        private void SetHeadingKind(WordHeadingReferenceKind kind)
+        {
+            if (_headingKind == kind) return;
+            _headingKind = kind;
+            Notify(nameof(HeadingTextActive)); Notify(nameof(HeadingNumberActive)); Notify(nameof(HeadingPageActive));
+            InsertHeading.Requery();
         }
 
         private void Request(WordReferenceAction action) => _owner.ActionRequested?.Invoke(_owner, action);
