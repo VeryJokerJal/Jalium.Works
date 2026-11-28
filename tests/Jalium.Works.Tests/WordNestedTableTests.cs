@@ -262,6 +262,110 @@ public sealed class WordNestedTableTests
         }
     }
 
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    public async Task NestedRowPaginationHonorsTheSettingAtThePhysicalColumn(int depth, bool oversized)
+    {
+        var introduction = new[] { "Context", "Scope", "Owner", "Revision", "Period" }.Select(Paragraph).ToImmutableArray();
+        var owner = Cell("Outer caption");
+        var root = new TextTable(Guid.NewGuid(), introduction[^1].Id, [220], [Row(false, owner) with { KeepTogether = false }]);
+        var tables = new List<TextTable> { root };
+        for (int level = 1; level < depth; level++)
+        {
+            var cell = Cell($"Group {level}");
+            tables.Add(new(Guid.NewGuid(), owner.Paragraphs[0].Id, [200 - level * 12], [Row(false, cell) with { KeepTogether = false }])
+            { ParentCellId = owner.Id });
+            owner = cell;
+        }
+        string[] labels = Enumerable.Range(1, oversized ? 29 : 7).Select(index => $"Entry{index:000}").ToArray();
+        var row = Row(false, new TextTableCell(Guid.NewGuid(), labels.Select(Paragraph).ToImmutableArray()));
+        var nested = new TextTable(Guid.NewGuid(), owner.Paragraphs[0].Id, [145], [row]) { ParentCellId = owner.Id };
+        tables.Add(nested);
+        var document = new TextDocument(Guid.NewGuid(), introduction, new(320, depth == 1 ? 244 : 276, 24, 24, 24, 24))
+        { Tables = [.. tables] };
+        await using var word = WordSdk.FromDocument(document);
+
+        await Verify(null, oversized ? 1 : 2, oversized);
+        await Verify(false, 1, multiplePages: true);
+        await Verify(true, 2, oversized);
+
+        async Task Verify(bool? keepTogether, int firstPage, bool multiplePages)
+        {
+            WordSdk.SetTableRowKeepTogether(word, nested.Id, 0, 0, keepTogether);
+            var pdf = await DocumentOutput.RenderPdfAsync(word.GetSnapshot(), "Nested row pagination");
+            var bytes = ImmutableArray.Create(pdf.Bytes);
+            int previous = firstPage;
+            for (int index = 0; index < labels.Length; index++)
+            {
+                var hit = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, labels[index]));
+                Assert.Equal(1, hit.Count);
+                Assert.InRange(hit.PageNumber, previous, pdf.PageCount);
+                if (index == 0) Assert.Equal(firstPage, hit.PageNumber);
+                previous = hit.PageNumber;
+            }
+            Assert.Equal(multiplePages, previous > firstPage);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task KeptNestedRowAndFootnoteUseTheNewPageWhenHeadersWouldSplitThem(bool reopenDocx)
+    {
+        var anchor = Paragraph("Inventory");
+        var owner = TextTableCell.Create();
+        var root = new TextTable(Guid.NewGuid(), anchor.Id, [225],
+            [
+                Row(true, Cell("Warehouse")),
+                Row(true, Cell("Inventory date")),
+                Row(false, owner) with { KeepTogether = false }
+            ]);
+        var container = TextTableCell.Create();
+        var bridge = new TextTable(Guid.NewGuid(), null, [180], [Row(false, container) with { KeepTogether = false }])
+        { ParentCellId = owner.Id };
+        var entries = Enumerable.Range(1, 10).Select(index => Paragraph($"Reserved{index:000}")).ToImmutableArray();
+        var nested = new TextTable(Guid.NewGuid(), null, [155],
+            [
+                Row(true, Cell("Stock code")),
+                Row(false, Cell("EarlierEntry")),
+                Row(false, new TextTableCell(Guid.NewGuid(), entries)) with { KeepTogether = true }
+            ])
+        { ParentCellId = container.Id };
+        var note = new TextNote(Guid.NewGuid(), TextNoteKind.Footnote, entries[^1].Id, 0, "Count checked");
+        var document = new TextDocument(Guid.NewGuid(), [anchor], new(320, 256, 24, 24, 24, 24))
+        {
+            Tables = [root, bridge, nested],
+            Notes = [note]
+        };
+        if (reopenDocx)
+        {
+            using var input = new MemoryStream();
+            await using var source = WordSdk.FromDocument(document);
+            await source.SaveCopyAsync(input, Format.Docx);
+            input.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(input, new("nested-row-note.docx"));
+            Assert.True(WordSdk.GetTable(reopened, nested.Id).Rows[2].KeepTogether);
+            document = WordSdk.GetDocument(reopened);
+        }
+        var pdf = await DocumentOutput.RenderPdfAsync(new(0, document), "Inventory with footnote");
+        var bytes = ImmutableArray.Create(pdf.Bytes);
+        Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(bytes, "EarlierEntry")).PageNumber);
+        double bodyBottom = 0;
+        foreach (var entry in entries)
+        {
+            var match = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, entry.Text));
+            Assert.Equal(1, match.Count);
+            Assert.True(match.PageNumber == 2, $"{entry.Text} is on page {match.PageNumber}.");
+            bodyBottom = Math.Max(bodyBottom, match.Occurrences.SelectMany(occurrence => occurrence.Bounds).Max(box => box.Y + box.Height));
+        }
+        var noteMatch = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, note.Body));
+        Assert.Equal(2, noteMatch.PageNumber);
+        Assert.Equal(1, noteMatch.Count);
+        Assert.All(Assert.Single(noteMatch.Occurrences).Bounds, box => Assert.True(box.Y > bodyBottom));
+    }
+
     [Fact]
     public async Task AnOversizedInnerRowFlowsThroughTheOuterCellAndRetainsNotes()
     {

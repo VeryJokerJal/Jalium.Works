@@ -65,13 +65,18 @@ public static partial class DocumentOutput
             }
 
             internal bool Reserve(IEnumerable<Guid> references, float bodyEnd, float pageTop, float pageBottom, float width, bool firstBody,
-                bool commit = true)
+                bool commit = true) => Reserve(references, bodyEnd, pageTop, pageBottom, width, firstBody, out _, commit);
+
+            internal bool Reserve(IEnumerable<Guid> references, float bodyEnd, float pageTop, float pageBottom, float width, bool firstBody,
+                out float maximumBodyEnd, bool commit = true)
             {
+                maximumBodyEnd = pageBottom;
                 var fresh = references.Distinct().Where(id => definitions[id].Note.Kind == TextNoteKind.Footnote && !_scheduled.Contains(id))
                     .Select(id => new PendingNote(id, renderer.NoteContent(definitions[id], width, document.PunctuationCompression)))
                     .ToArray();
                 if (fresh.Length == 0) return true;
                 float minimum = fresh.Sum(item => item.Lines[0].Height);
+                maximumBodyEnd = pageBottom - SeparatorHeight - _used - minimum;
                 float space = Math.Min(pageBottom - bodyEnd, (pageBottom - pageTop) * .43f) - SeparatorHeight - _used;
                 if (minimum > space && firstBody)
                     space = Math.Min(pageBottom - bodyEnd - SeparatorHeight - _used, minimum);

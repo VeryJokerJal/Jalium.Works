@@ -54,8 +54,7 @@ public static partial class DocumentOutput
     {
         internal ImmutableArray<WordInlineTableLayout> LayoutInlineTables(TextDocument document, double availableWidth)
         {
-            var context = new WordParagraphContext(document, TextNotes.Resolve(document).ToLookup(entry => entry.Note.ParagraphId),
-                continuousTables: true);
+            var context = new WordParagraphContext(document, TextNotes.Resolve(document).ToLookup(entry => entry.Note.ParagraphId));
             var sections = document.GetSectionLayouts();
             var result = ImmutableArray.CreateBuilder<WordInlineTableLayout>();
             int section = 0;
@@ -82,8 +81,9 @@ public static partial class DocumentOutput
                     var edges = WordTableEdges(context, table, grid, width, height);
                     var bands = ImmutableArray.CreateBuilder<WordInlineTableBand>();
                     float top = 0;
-                    foreach (var band in MeasureContinuousTable(context, table, grid, edges, height))
+                    foreach (var group in MeasureWordTableGroups(context, table, grid, edges, height))
                     {
+                        var band = CompleteTableBand(table.Id, group);
                         var drawing = new FixedPageRecording(token);
                         var cells = ImmutableArray.CreateBuilder<WordInlineTableCell>();
                         RecordBand(band, drawing, cells, 0, 0);
@@ -110,9 +110,8 @@ public static partial class DocumentOutput
                     try
                     {
                         float textX = left + cell.LeftPadding, textY = top + slice.TextOffset;
-                        for (int index = slice.Start; index < slice.End; index++)
+                        foreach (var item in slice.Items)
                         {
-                            var item = cell.Items[index];
                             if (item.Band is { } child) RecordBand(child, canvas, hits, textX, textY);
                             else if (item.Line is { } line) DrawWordParagraphFragment(canvas, line, textX, textY, cell.TextWidth, line.Ascent);
                             textY += item.Height;
