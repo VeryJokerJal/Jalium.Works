@@ -21,7 +21,7 @@ public partial class ExcelEditor
                 if (IsOpen) { Close(); owner.Activate(); return; }
                 owner.CommitPendingInput();
                 owner._tools.SortOpen = false;
-                owner._tools.ManagerOpen = false;
+                owner._tools.Management.Close();
                 owner._tools.Names.Close();
                 owner._tools.Validation.Close();
                 owner._tools.Filters.Close();

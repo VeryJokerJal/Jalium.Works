@@ -86,6 +86,9 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
             throw new InvalidOperationException("工作簿必须保留至少一张工作表。");
         var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var removed = workbook.Sheets[index];
+        var remaining = workbook.Sheets.RemoveAt(index);
+        if (!remaining.Any(sheet => sheet.IsVisible))
+            throw new InvalidOperationException("工作簿必须保留一张可见工作表。");
         if (workbook.Sheets.Any(sheet => sheet.Id != SheetId &&
             sheet.PivotTables.Any(pivot => pivot.Definition.Source.SheetId == SheetId)))
             throw new WorksheetPivotException("其他工作表的数据透视表仍在使用此源工作表。");
@@ -93,7 +96,7 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
             sheet.SparklineGroups.Any(group => group.Members.Any(member => member.SourceSheetId == SheetId))))
             throw new InvalidDataException("其他工作表的迷你图仍在使用此源工作表。请先删除或调整迷你图。");
         return workbook with {
-            Sheets = WorkbookReferences.RewriteSheets(workbook.Sheets.RemoveAt(index), removed.Name, null)
+            Sheets = WorkbookReferences.RewriteSheets(remaining, removed.Name, null)
                 .Select(sheet => WorksheetAdvancedFilters.WithoutSheet(sheet, SheetId)).ToImmutableArray(),
             DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, removed, null),
             DataConnections = workbook.DataConnections.RemoveAll(item => item.Definition.WorksheetId == SheetId)
@@ -274,31 +277,41 @@ public static partial class WorkbookReferences
     }
 
     internal static ImmutableArray<Worksheet> RewriteSheets(ImmutableArray<Worksheet> sheets, string from, string? to) =>
-        sheets.Select(sheet =>
+        [.. sheets.Select(sheet => RewriteWorksheetFormulas(sheet, formula => Rename(formula, from, to)))];
+
+    internal static Worksheet RewriteWorksheetFormulas(Worksheet sheet, Func<string, string> rewrite)
+    {
+        var cells = sheet.Cells.ToBuilder();
+        foreach (var (address, cell) in sheet.Cells)
         {
-            var cells = sheet.Cells.ToBuilder();
-            foreach (var (address, cell) in sheet.Cells)
-            {
-                if (!cell.IsFormula || !cell.Input.Contains('!'))
-                    continue;
-                string next = Rename(cell.Input, from, to);
-                if (next != cell.Input)
-                    cells[address] = cell with { Input = next, ImportedCache = null, ImportedCacheKind = null };
-            }
-            var updated = cells.ToImmutable();
-            var rules = sheet.ConditionalFormats;
-            for (int index = 0; index < rules.Length; index++)
-            {
-                var rule = rules[index];
-                var condition = WorksheetConditionalFormats.RewriteFormulas(rule.Condition,
-                    formula => formula.Contains('!') ? Rename(formula, from, to) : formula);
-                if (condition != rule.Condition) rules = rules.SetItem(index, rule with { Condition = condition });
-            }
-            var validations = sheet.Validations.Select(rule => WorksheetValidationRules.Rewrite(rule, formula => Rename(formula, from, to))).ToImmutableArray();
-            var revised = ReferenceEquals(sheet.Cells, updated) && rules == sheet.ConditionalFormats && validations.SequenceEqual(sheet.Validations)
-                ? sheet : sheet with { Cells = updated, ConditionalFormats = rules, Validations = validations };
-            return WorkbookCharts.RewriteSources(revised, formula => Rename(formula, from, to));
+            if (!cell.IsFormula) continue;
+            string next = rewrite(cell.Input);
+            if (next != cell.Input)
+                cells[address] = cell with { Input = next, ImportedCache = null, ImportedCacheKind = null };
+        }
+        var updated = cells.ToImmutable();
+        var rules = sheet.ConditionalFormats.Select(rule =>
+        {
+            var condition = WorksheetConditionalFormats.RewriteFormulas(rule.Condition, rewrite);
+            return condition == rule.Condition ? rule : rule with { Condition = condition };
         }).ToImmutableArray();
+        var validations = sheet.Validations.Select(rule => WorksheetValidationRules.Rewrite(rule, rewrite)).ToImmutableArray();
+        var tables = sheet.Tables.Select(table =>
+        {
+            var columns = table.Columns.Select(column => column with
+            {
+                CalculatedFormula = column.CalculatedFormula is { } data ? rewrite(data) : null,
+                TotalsFormula = column.TotalsFormula is { } totals ? rewrite(totals) : null
+            }).ToImmutableArray();
+            return columns.SequenceEqual(table.Columns) ? table : table with { Columns = columns };
+        }).ToImmutableArray();
+        var revised = updated == sheet.Cells && rules.SequenceEqual(sheet.ConditionalFormats) && validations.SequenceEqual(sheet.Validations) &&
+            tables.SequenceEqual(sheet.Tables) ? sheet : sheet with
+        {
+            Cells = updated, ConditionalFormats = rules, Validations = validations, Tables = tables
+        };
+        return WorkbookCharts.RewriteSources(revised, rewrite);
+    }
 
     internal static ImmutableArray<WorkbookDefinedName> RewriteNameFormulas(ImmutableArray<WorkbookDefinedName> names, Worksheet sheet, string? replacement)
         => names.Where(name => replacement is not null || name.WorksheetId != sheet.Id)
@@ -325,8 +338,9 @@ public static partial class WorkbookReferences
     internal static bool HasSheetQualifier(string? formula) => formula is not null && formula.Contains('!') &&
         Scan(formula).Any(token => token.Text == "!");
 
-    private static string Rename(string formula, string from, string? to)
+    internal static string Rename(string formula, string from, string? to)
     {
+        if (!formula.Contains('!')) return formula;
         var tokens = Scan(formula);
         var result = new StringBuilder(formula.Length);
         int position = 0;

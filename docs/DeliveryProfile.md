@@ -67,6 +67,8 @@ Excel 的查找侧栏及无窗口 SDK 支持跨工作表搜索显示值、源公
 
 Excel 审阅窗格可发布线程、回复、插入工作簿内的提及、解决和重新打开。行列编辑、排序和同簿移动会更新批注锚点。XLSX 保存原生线程及参与者部件，并为旧版应用生成对应备注占位。转换预览显示作者、时间和正文，并报告回复层级、状态及提及关联的损失。 [Excel 线程批注接口](SDK.md#excel-线程批注) · [XLSX 线程批注格式](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/e0fb917a-1107-409a-852f-13b47aea70dc)
 
+工作表管理支持同簿复制、移动、重命名、普通隐藏和恢复，以及标签颜色。复制为表格、图表、数据透视表和批注建立独立标识，并保留打印设置。预览会显示冲突名称及新增局部作用域。XLSX 导入保留普通隐藏和 `veryHidden` 状态，标签的主题色和索引色按源调色板解析。默认查找及整簿打印从可见工作表取数据。 [工作表管理接口](SDK.md#excel-工作表管理) · [Excel 隐藏状态](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/how-to-retrieve-a-list-of-the-hidden-worksheets-in-a-spreadsheet)
+
 数据验证覆盖整数、小数、日期、时间、文本长度、显式或引用列表、自定义公式、输入提示及停止、警告、信息三种级别。直接输入和粘贴使用相同的候选数据检查。停止型规则拒绝整批更改，警告和信息等待桌面确认。圈释标记已有及计算生成的无效值，标记随数据修订刷新。XLSX 保存普通规则和直接跨表引用所用的扩展规则，插删行列会更新区域和公式引用。已用 Microsoft Excel 16.0.20625 复核原生规则及计算结果。 [数据验证接口](SDK.md#无窗口计算和导出)
 
 1900 和 1904 日期系统随 XLSX 与 JWORK 保存，日期、时间和组合格式用于网格、SDK 计算结果及 PDF。两套系统各有 36 项 Excel 对照结果，包含序列 59、60、61、负序列、午夜进位和日期时间函数。更改桌面日期系统或跨簿粘贴日期常量时保留底层序列号，公式按目标日期系统计算。SDK 提供显式序列互转。 [Excel 日期系统](https://support.microsoft.com/en-us/excel/date-systems-in-excel)

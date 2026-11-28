@@ -6,6 +6,7 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Controls.Platform;
 using Jalium.UI.Input;
+using Jalium.UI.Media;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -38,6 +39,10 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortKeyRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SortTools.SortFieldChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetTab))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ManagementTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ManagedSheetRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetColorChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SheetCopyNameRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DefinedNameTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DefinedNameRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ValidationTools))]
@@ -172,11 +177,21 @@ public partial class ExcelEditor : DocumentPane
     {
         if (snapshot.Document is not WorkbookDocument book)
             return;
+        var previous = _workbook;
         _workbook = book;
         _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
-        bool reset = !book.Sheets.Any(view => view.Id == _selectedSheet);
+        bool reset = !book.Sheets.Any(view => view.Id == _selectedSheet && view.IsVisible);
         if (reset)
-            _selectedSheet = book.Sheets[0].Id;
+        {
+            int formerIndex = previous?.Id == book.Id ? DocumentValidation.FindIndex(previous.Sheets, sheet => sheet.Id == _selectedSheet) : 0;
+            if (formerIndex >= 0 && previous?.Id == book.Id && _grid is { } grid)
+                _views[_selectedSheet] = grid.Capture();
+            _selectedSheet = (book.Sheets.Skip(Math.Max(0, formerIndex)).FirstOrDefault(sheet => sheet.IsVisible) ??
+                book.Sheets.Last(sheet => sheet.IsVisible)).Id;
+            _tools.Charts.ResetSheet();
+            _tools.Drawings.Reset();
+            _tools.Notes.ResetSheet();
+        }
         BindGrid(reset);
         _tools.Validation.RefreshRevision(snapshot);
         _tools.RefreshSheets(book.Sheets, _selectedSheet);
@@ -198,6 +213,7 @@ public partial class ExcelEditor : DocumentPane
     protected override void SessionChanged()
     {
         _tools.Search.Close(restoreFocus: false);
+        _tools.Management.Close();
         CancelCut();
         _tools.RangeFill.Close();
         _tools.NumberFormats.Close();
@@ -242,7 +258,7 @@ public partial class ExcelEditor : DocumentPane
         _formulaDirty = false;
     }
 
-    private Worksheet? ActiveSheet => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet);
+    private Worksheet? ActiveSheet => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet && sheet.IsVisible);
     private bool CanEdit => Session is { IsReadOnly: false };
     private bool CanEditStructure => CanEdit && _workbook?.Protection?.LockStructure != true;
 
@@ -264,7 +280,7 @@ public partial class ExcelEditor : DocumentPane
 
     private void SelectSheet(Guid sheet, bool fromSearch = false)
     {
-        if (sheet == _selectedSheet || _workbook?.Sheets.All(item => item.Id != sheet) != false)
+        if (sheet == _selectedSheet || _workbook?.Sheets.Any(item => item.Id == sheet && item.IsVisible) != true)
             return;
         CommitPendingInput();
         if (_grid is not null)
@@ -293,29 +309,11 @@ public partial class ExcelEditor : DocumentPane
 
     private void AddSheet()
     {
-        if (_workbook is null || !CanEdit)
+        if (_workbook is null || !CanEditStructure || !TryCommitPendingInput())
             return;
-        CommitPendingInput();
-        int index = 1;
-        while (_workbook.Sheets.Any(item => string.Equals(item.Name, $"Sheet{index}", StringComparison.OrdinalIgnoreCase)))
-            index++;
-        var sheet = Worksheet.Create($"Sheet{index}");
+        var sheet = Worksheet.Create(WorksheetManagement.UnusedSheetName(_workbook.Sheets));
         if (Execute(new AddWorksheet(sheet)))
             SelectSheet(sheet.Id);
-    }
-
-    private void RenameSheet()
-    {
-        CommitPendingInput();
-        if (CanEdit && ActiveSheet is { } sheet)
-            Execute(new RenameWorksheet(sheet.Id, _tools.SheetName.Trim()));
-    }
-
-    private void RemoveSheet()
-    {
-        CommitPendingInput();
-        if (CanEdit && ActiveSheet is { } sheet)
-            Execute(new DeleteWorksheet(sheet.Id));
     }
 
     private void Fill(string mode)
@@ -777,8 +775,6 @@ public partial class ExcelEditor : DocumentPane
     {
         private readonly ExcelEditor _owner;
         private string _address = "A1", _formula = "", _toolbar = "Home";
-        private string _sheetName = "";
-        private bool _managerOpen;
         private bool _freezeOpen, _structureOpen, _formatToolsOpen, _mergeToolsOpen;
         private string _freezeStatus = "未冻结";
         private string _rowHeightText = "", _columnWidthText = "";
@@ -789,6 +785,7 @@ public partial class ExcelEditor : DocumentPane
         {
             _owner = owner;
             Search = new(owner);
+            Management = new(owner);
             FindCommand = new(owner.Find, () => owner.ActiveSheet is not null);
             ToolbarCommand = new(value =>
             {
@@ -821,10 +818,7 @@ public partial class ExcelEditor : DocumentPane
             Drawings = new DrawingTools(owner);
             NumberFormats = new NumberFormatTools(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
-            AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure);
-            RenameSheetCommand = new(owner.RenameSheet, () => owner.CanEditStructure);
-            RemoveSheetCommand = new(owner.RemoveSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length > 1);
-            ManageSheetCommand = new(() => ManagerOpen = !ManagerOpen);
+            AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
             CopyCommand = new(() => { owner.CopySelection(); }, () => owner._grid is not null && owner.ActiveSheet is not null);
             CutCommand = new(() => owner.Cut(null, EventArgs.Empty), () => owner.CanEdit && owner._grid is not null && owner.ActiveSheet is not null);
@@ -883,12 +877,10 @@ public partial class ExcelEditor : DocumentPane
         public NumberFormatTools NumberFormats { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
-        public WorksCommand RenameSheetCommand { get; }
-        public WorksCommand RemoveSheetCommand { get; }
+        public ManagementTools Management { get; }
         public WorksCommand PasteCommand { get; }
         public WorksCommand CopyCommand { get; }
         public WorksCommand CutCommand { get; }
-        public WorksCommand ManageSheetCommand { get; }
         public WorksCommand FillCommand { get; }
         public WorksCommand EditCommand { get; }
         public WorksCommand GoToAddressCommand { get; }
@@ -922,20 +914,6 @@ public partial class ExcelEditor : DocumentPane
         public string ColumnWidthText { get => _columnWidthText; set => Set(ref _columnWidthText, value); }
         public string Address { get => _address; set => Set(ref _address, value); }
         public string Formula { get => _formula; set => Set(ref _formula, value); }
-        public string SheetName { get => _sheetName; set => Set(ref _sheetName, value); }
-        public bool ManagerOpen
-        {
-            get => _managerOpen;
-            set
-            {
-                if (Set(ref _managerOpen, value))
-                {
-                    Notify(nameof(ManagerVisibility));
-                    if (value) SheetName = _owner.ActiveSheet?.Name ?? "";
-                }
-            }
-        }
-        public Visibility ManagerVisibility => UiState.Visible(_managerOpen);
         internal bool SortOpen { get => Sort.IsOpen; set => Sort.IsOpen = value; }
 
         public bool FreezeOpen
@@ -979,7 +957,7 @@ public partial class ExcelEditor : DocumentPane
             PasteSpecial.Requery();
             RangeFill.Requery();
             ToggleMergeTools.Requery(); EditMergeCommand.Requery();
-            RenameSheetCommand.Requery(); RemoveSheetCommand.Requery(); FillCommand.Requery();
+            FillCommand.Requery();
             Sort.RefreshSnapshot();
             ToggleFreezeCommand.Requery(); FreezeCommand.Requery();
             ToggleStructureCommand.Requery(); StructureCommand.Requery();
@@ -1028,20 +1006,20 @@ public partial class ExcelEditor : DocumentPane
 
         internal void RefreshSheets(ImmutableArray<Worksheet> sheets, Guid selected)
         {
-            if (!Sheets.Select(tab => tab.Id).SequenceEqual(sheets.Select(sheet => sheet.Id)))
+            var visible = sheets.Where(sheet => sheet.IsVisible).ToArray();
+            if (!Sheets.Select(tab => tab.Id).SequenceEqual(visible.Select(sheet => sheet.Id)))
             {
                 Sheets.Clear();
-                foreach (var sheet in sheets)
+                foreach (var sheet in visible)
                     Sheets.Add(new SheetTab(sheet.Id, sheet.Name, () => _owner.SelectSheet(sheet.Id)));
             }
             for (int i = 0; i < Sheets.Count; i++)
             {
                 var tab = Sheets[i];
-                tab.Name = sheets[i].Name;
-                tab.IsCurrent = tab.Id == selected;
+                tab.Refresh(visible[i], selected);
             }
             var sheetModel = sheets.FirstOrDefault(sheet => sheet.Id == selected);
-            SheetName = sheetModel?.Name ?? "";
+            Management.Refresh(sheets, selected);
             FreezeStatus = sheetModel?.FrozenPane is { IsActive: true } pane ? $"已冻结 {pane.Rows} 行 · {pane.Columns} 列" : "未冻结";
             Notify(nameof(Calendar1900));
             Notify(nameof(Calendar1904));
@@ -1053,9 +1031,22 @@ public partial class ExcelEditor : DocumentPane
     {
         private bool _current;
         private string _name = name;
+        private string? _tabColor;
+        private Brush? _accent;
         public Guid Id { get; } = id;
         public string Name { get => _name; set => Set(ref _name, value); }
         public WorksCommand SelectCommand { get; } = new(select);
         public bool IsCurrent { get => _current; set => Set(ref _current, value); }
+        public Brush? Accent => _accent;
+
+        internal void Refresh(Worksheet sheet, Guid selected)
+        {
+            Name = sheet.Name;
+            IsCurrent = Id == selected;
+            if (_tabColor == sheet.TabColor) return;
+            _tabColor = sheet.TabColor;
+            _accent = _tabColor is { } color ? UiState.Brush(color) : null;
+            Notify(nameof(Accent));
+        }
     }
 }

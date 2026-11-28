@@ -702,6 +702,21 @@ Windows 默认模板在同一组部件开启图片拖放。使用自定义模板
 
 `PowerPointSdk.SetReadingOrder` 接收每个对象恰好一次的标识列表，绘制顺序由原对象数组决定。`SetObjectAccessibility` 设置原生替代文字及装饰标记。`GetReadingOrder` 默认跳过装饰对象，编辑工具可包含它们。独立顺序保存在 JWORK 及 PPTX 的 Works 扩展内，供 Jalium 编辑器和 `WorksLayout.GetAccessibilityTree` 使用。桌面画布可用 Alt 加左右方向键按该顺序选择。[阅读顺序示例](../samples/Jalium.Works.Sdk.Headless/SlideAccessibilityExample.cs)
 
+## Excel 工作表管理
+
+`GetDocument(session).Sheets` 提供工作表的保存顺序、`Visibility` 与 `TabColor`。`AddWorksheet`、`RenameWorksheet`、`DeleteWorksheet` 和 `MoveWorksheet` 都提交可撤销的结构编辑。移动接受目标工作表标识，省略目标会移到末尾。至少一张工作表必须可见，工作簿结构保护会阻止这些修改。
+
+`PreviewCopyWorksheet` 预览同簿复制，用工作表标识指定来源和插入位置。默认复制到原表之后。`Result` 包含新表标识、名称、位置和名称调整。复制会重新绑定副本中的表格引用、显式自引用、局部名称、指向原表的工作簿名称和图表源。其它工作表的引用继续指向原来的目标。`ApplyWorksheetCopy` 按预览修订原子提交，可以用相同幂等键重试。 [Excel 工作表复制](https://learn.microsoft.com/en-us/office/vba/api/Excel.Worksheet.Copy)
+
+```csharp
+var preview = ExcelSdk.PreviewCopyWorksheet(session, sourceId, requestedName: "预算复核");
+var retryKey = Guid.NewGuid();
+ExcelSdk.ApplyWorksheetCopy(session, preview, retryKey);
+ExcelSdk.SetWorksheetTabColor(session, preview.Result.SheetId, "#7761B2");
+```
+
+`SetWorksheetVisibility` 接受 `Visible`、`Hidden` 和 `VeryHidden`。桌面管理器可恢复普通隐藏的工作表。XLSX 和 JWORK 保存两种隐藏状态，保留副本的打印设置与标签颜色。以 `null` 设置标签颜色可恢复默认样式。
+
 ## Excel 查找与替换
 
 `ExcelSdk.FindMatchesAsync` 按工作表、单元格和线程内的消息顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式、传统备注及线程批注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)

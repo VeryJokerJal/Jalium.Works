@@ -29,7 +29,7 @@ public static partial class ExcelSdk
             foreach (var sheet in book.Sheets)
             {
                 token.ThrowIfCancellationRequested();
-                if (options.SheetId is { } selected && sheet.Id != selected) continue;
+                if (options.SheetId is { } selected && sheet.Id != selected || options.VisibleOnly && !sheet.IsVisible) continue;
                 var scan = Addresses(sheet);
                 sources.Add((sheet, scan.Addresses, scan.Count));
                 total += scan.Count;
@@ -47,7 +47,7 @@ public static partial class ExcelSdk
                 foreach (var address in addresses)
                 {
                     token.ThrowIfCancellationRequested();
-                    bool visible = rows.IsVisible(address.Row) && columns.IsVisible(address.Column);
+                    bool visible = sheet.IsVisible && rows.IsVisible(address.Row) && columns.IsVisible(address.Column);
                     if ((!options.VisibleOnly || visible) && (options.Selection is null || options.Selection.Value.Contains(address)))
                     {
                         if (options.Target == ExcelSearchTarget.ThreadedComments)

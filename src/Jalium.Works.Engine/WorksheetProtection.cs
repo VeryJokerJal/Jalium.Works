@@ -113,10 +113,14 @@ public static class WorksheetProtectionPolicy
 
     internal static void CheckCommand(WorkbookDocument workbook, DocumentEdit command)
     {
-        if (workbook.Protection is { LockStructure: true } && command is AddWorksheet or RenameWorksheet or DeleteWorksheet)
-            throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
+        if (command is AddWorksheet or RenameWorksheet or DeleteWorksheet or MoveWorksheet or CopyWorksheet or SetWorksheetVisibility or SetWorksheetTabColor)
+        {
+            if (workbook.Protection is { LockStructure: true })
+                throw new SpreadsheetProtectionException("工作簿结构已保护。请先取消工作簿保护。");
+            return;
+        }
         if (command is EditBatch or SetCells or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
-            SetFrozenPane or SetWorksheetPrintSettings or AddWorksheet or RenameWorksheet or DeleteWorksheet or ApplyWorksheetAdvancedFilter { CopyTo: not null })
+            SetFrozenPane or SetWorksheetPrintSettings or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
 
         var targets = command.Targets;

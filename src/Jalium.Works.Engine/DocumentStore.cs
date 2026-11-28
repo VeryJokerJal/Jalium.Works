@@ -299,36 +299,39 @@ public static partial class DocumentStore
                 "缺少可读取数据源的图表将用当前缓存重建为内嵌数据副本。原文件仍保留原链接。"));
         if (document is WorkbookDocument workbook && format is DocumentFormat.Csv or DocumentFormat.Tsv)
         {
+            var firstVisible = workbook.Sheets.First(sheet => sheet.IsVisible);
             if (workbook.Sheets.Length > 1)
-                notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张工作表。"));
-            if (workbook.Sheets[0].FrozenPane.IsActive)
-                notices.Add(new("EXPORT-PANES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留冻结位置。"));
-            if (workbook.Protection is not null || workbook.Sheets[0].Protection is not null || !workbook.Sheets[0].EditableRanges.IsEmpty)
-                notices.Add(new("EXPORT-PROTECTION", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作簿和单元格的编辑保护。"));
-            if (!workbook.Sheets[0].Tables.IsEmpty)
-                notices.Add(new("EXPORT-TABLES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本会保留结构化表格的单元格数据。表名、计算列和样式随源工作簿保留。"));
-            if (!workbook.Sheets[0].Merges.IsEmpty || !workbook.Sheets[0].Validations.IsEmpty || !workbook.Sheets[0].ConditionalFormats.IsEmpty)
-                notices.Add(new("EXPORT-REGIONS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留合并区域、数据验证或条件格式。"));
-            if (workbook.Sheets[0].AutoFilter is not null || workbook.Sheets[0].AdvancedFilter is not null || !workbook.Sheets[0].ManuallyHiddenRows.IsEmpty ||
-                !workbook.Sheets[0].ManuallyHiddenColumns.IsEmpty || workbook.Sheets[0].Outline is { Groups.IsEmpty: false })
-                notices.Add(new("EXPORT-FILTER", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本包含各行列的数据。筛选、大纲和隐藏状态随源工作簿保留。"));
-            if (workbook.Sheets[0].SortState is not null || workbook.Sheets[0].Tables.Any(table => table.SortState is not null))
-                notices.Add(new("EXPORT-SORT", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本按当前顺序导出，排序设置随源工作簿保留。"));
+                notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张可见工作表。"));
+            if (firstVisible.TabColor is not null)
+                notices.Add(new("EXPORT-SHEET-COLOR", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表标签颜色。"));
+            if (firstVisible.FrozenPane.IsActive)
+                notices.Add(new("EXPORT-PANES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留冻结位置。"));
+            if (workbook.Protection is not null || firstVisible.Protection is not null || !firstVisible.EditableRanges.IsEmpty)
+                notices.Add(new("EXPORT-PROTECTION", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作簿和单元格的编辑保护。"));
+            if (!firstVisible.Tables.IsEmpty)
+                notices.Add(new("EXPORT-TABLES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本会保留结构化表格的单元格数据。表名、计算列和样式随源工作簿保留。"));
+            if (!firstVisible.Merges.IsEmpty || !firstVisible.Validations.IsEmpty || !firstVisible.ConditionalFormats.IsEmpty)
+                notices.Add(new("EXPORT-REGIONS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留合并区域、数据验证或条件格式。"));
+            if (firstVisible.AutoFilter is not null || firstVisible.AdvancedFilter is not null || !firstVisible.ManuallyHiddenRows.IsEmpty ||
+                !firstVisible.ManuallyHiddenColumns.IsEmpty || firstVisible.Outline is { Groups.IsEmpty: false })
+                notices.Add(new("EXPORT-FILTER", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本包含各行列的数据。筛选、大纲和隐藏状态随源工作簿保留。"));
+            if (firstVisible.SortState is not null || firstVisible.Tables.Any(table => table.SortState is not null))
+                notices.Add(new("EXPORT-SORT", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本按当前顺序导出，排序设置随源工作簿保留。"));
             if (workbook.Sheets.Any(sheet => !sheet.Charts.IsEmpty))
-                notices.Add(new("EXPORT-CHARTS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本保存单元格数据。图表、系列引用和缓存随工作簿保留。"));
+                notices.Add(new("EXPORT-CHARTS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本保存单元格数据。图表、系列引用和缓存随工作簿保留。"));
             if (workbook.Sheets.Any(sheet => !sheet.Drawings.IsEmpty || !sheet.DrawingPassthrough.IsEmpty))
-                notices.Add(new("EXPORT-XLS-DRAWINGS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表图片、形状和文本框。"));
-            if (!workbook.Sheets[0].Notes.IsEmpty)
-                notices.Add(new("EXPORT-XLS-NOTES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留单元格备注。"));
-            if (!workbook.Sheets[0].CommentThreads.IsEmpty)
-                notices.Add(new("EXPORT-XLS-THREADS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留线程批注、回复和提及。"));
-            if (workbook.Sheets[0].PrintSettings is not null)
-                notices.Add(new("EXPORT-PRINT-SETUP", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留页面设置。"));
-            if (workbook.Sheets[0].Cells.Values.Any(cell => cell.IsFormula || cell.Style != null))
-                notices.Add(new("EXPORT-CELLS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本保存计算结果，无法保留公式和格式。"));
-            if (workbook.Sheets[0].Cells.Values.Any(cell => !cell.IsFormula && FormulaValue.FromCell(cell) is { Kind: FormulaValueKind.Text, Text: { Length: > 0 } value }
+                notices.Add(new("EXPORT-XLS-DRAWINGS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表图片、形状和文本框。"));
+            if (!firstVisible.Notes.IsEmpty)
+                notices.Add(new("EXPORT-XLS-NOTES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留单元格备注。"));
+            if (!firstVisible.CommentThreads.IsEmpty)
+                notices.Add(new("EXPORT-XLS-THREADS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留线程批注、回复和提及。"));
+            if (firstVisible.PrintSettings is not null)
+                notices.Add(new("EXPORT-PRINT-SETUP", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留页面设置。"));
+            if (firstVisible.Cells.Values.Any(cell => cell.IsFormula || cell.Style != null))
+                notices.Add(new("EXPORT-CELLS", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本保存计算结果，无法保留公式和格式。"));
+            if (firstVisible.Cells.Values.Any(cell => !cell.IsFormula && FormulaValue.FromCell(cell) is { Kind: FormulaValueKind.Text, Text: { Length: > 0 } value }
                 && DelimitedText.PotentialFormula(value)))
-                notices.Add(new("EXPORT-FORMULATEXT", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "可能被其他程序当作公式的文字会添加前导单引号。"));
+                notices.Add(new("EXPORT-FORMULATEXT", firstVisible.Name, CompatibilityImpact.PotentialLoss, "可能被其他程序当作公式的文字会添加前导单引号。"));
         }
         return new SavePreview(format, notices.ToImmutable());
     }
@@ -618,7 +621,7 @@ public static class DelimitedText
 
     internal static string Write(WorkbookDocument workbook, char separator, CancellationToken token)
     {
-        var sheet = workbook.Sheets[0];
+        var sheet = workbook.Sheets.First(item => item.IsVisible);
         if (sheet.Cells.IsEmpty)
             return "";
         var calculation = new WorkbookCalculation(workbook);

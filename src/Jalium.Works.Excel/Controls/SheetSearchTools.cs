@@ -30,6 +30,7 @@ public partial class ExcelEditor
         if (ActiveSheet is null || Session is null || !TryCommitPendingInput() || _tools.Validation.AcceptReviewVisibility == Visibility.Visible) return;
         CancelCut();
         _tools.RangeFill.Close();
+        _tools.Management.Close();
         _tools.Search.Open(replace);
         _searchBox?.Focus();
         _searchBox?.SelectAll();
@@ -288,6 +289,11 @@ public partial class ExcelEditor
 
         private void Navigate(ExcelSearchMatch match)
         {
+            if (_owner._workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == match.SheetId) is { IsVisible: false })
+            {
+                Status = "匹配项位于隐藏工作表。";
+                return;
+            }
             if (match.Comment is { } comment)
             {
                 if (!_owner._tools.Comments.CanReveal(match.SheetId, match.Address))

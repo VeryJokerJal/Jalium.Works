@@ -1244,6 +1244,7 @@ public static partial class DocumentOutput
             const float width = (float)pageWidth, x = 35, y = 77, rowHeight = 19.25f, cellWidth = 91.5f;
             foreach (var sheet in workbook.Sheets)
             {
+                if (!sheet.IsVisible) continue;
                 var visibility = calculator.GetRowVisibility(sheet.Id);
                 if (!visibility.IsComplete) throw new InvalidDataException($"工作表「{sheet.Name}」的筛选超出计算预算。");
                 var columns = calculator.GetColumnVisibility(sheet.Id);

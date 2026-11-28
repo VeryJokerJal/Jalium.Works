@@ -145,11 +145,13 @@ internal static partial class OpenXmlFormat
         return ranges.Count != 0;
     }
 
-    private static XElement? WriteWorksheetProperties(WorksheetPrintSettings? settings, bool filtered, WorksheetOutline? outline) =>
-        !filtered && settings is not { FitToPages: true } && outline is null ? null : new XElement(S + "sheetPr",
+    private static XElement? WriteWorksheetProperties(Worksheet sheet, bool filtered) =>
+        !filtered && sheet.PrintSettings is not { FitToPages: true } && sheet.Outline is null && sheet.TabColor is null
+            ? null : new XElement(S + "sheetPr",
             filtered ? new XAttribute("filterMode", 1) : null,
-            WriteWorksheetOutlineProperties(outline),
-            settings is { FitToPages: true } ? new XElement(S + "pageSetUpPr", new XAttribute("fitToPage", 1)) : null);
+            sheet.TabColor is { } color ? new XElement(S + "tabColor", new XAttribute("rgb", "FF" + color[1..].ToUpperInvariant())) : null,
+            WriteWorksheetOutlineProperties(sheet.Outline),
+            sheet.PrintSettings is { FitToPages: true } ? new XElement(S + "pageSetUpPr", new XAttribute("fitToPage", 1)) : null);
 
     private static IEnumerable<XElement> WriteWorksheetPrinting(WorksheetPrintSettings? settings)
     {

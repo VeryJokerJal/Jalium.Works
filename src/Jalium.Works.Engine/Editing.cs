@@ -87,6 +87,10 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(RemoveWorkbookDataConnection), "removeWorkbookDataConnection")]
 [JsonDerivedType(typeof(AddWorksheet), "addWorksheet")]
 [JsonDerivedType(typeof(RenameWorksheet), "renameWorksheet")]
+[JsonDerivedType(typeof(MoveWorksheet), "moveWorksheet")]
+[JsonDerivedType(typeof(CopyWorksheet), "copyWorksheet")]
+[JsonDerivedType(typeof(SetWorksheetVisibility), "setWorksheetVisibility")]
+[JsonDerivedType(typeof(SetWorksheetTabColor), "setWorksheetTabColor")]
 [JsonDerivedType(typeof(DeleteWorksheet), "deleteWorksheet")]
 [JsonDerivedType(typeof(FillRange), "fillRange")]
 [JsonDerivedType(typeof(AutoFillWorksheetRange), "autoFillWorksheetRange")]
@@ -755,16 +759,17 @@ internal static class DocumentValidation
 
     internal static void Sheets(ImmutableArray<Worksheet> sheets)
     {
-        if (sheets.IsDefaultOrEmpty || sheets.Length > 255)
+        if (sheets.IsDefaultOrEmpty || sheets.Length > WorksheetManagement.MaximumSheets)
             throw new InvalidDataException("工作表数量超出支持范围。");
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<Guid>();
         foreach (var sheet in sheets)
         {
             if (sheet is null || sheet.Id == Guid.Empty || !ids.Add(sheet.Id)
-                || string.IsNullOrWhiteSpace(sheet.Name) || sheet.Name.Length > 31 || !names.Add(sheet.Name)
-                || sheet.Name.IndexOfAny([':', '\\', '/', '?', '*', '[', ']']) >= 0 || sheet.Name.StartsWith('\'') || sheet.Name.EndsWith('\''))
+                || !WorksheetManagement.ValidName(sheet.Name) || !names.Add(sheet.Name))
                 throw new InvalidDataException("工作表名称或标识无效。");
+            if (!Enum.IsDefined(sheet.Visibility) || !WorksheetManagement.ValidTabColor(sheet.TabColor))
+                throw new InvalidDataException("工作表可见状态或标签颜色无效。");
             if (sheet.Cells is null || sheet.Cells.Count > MaximumCells)
                 throw new InvalidDataException("工作表超出单元格预算。");
             if (!sheet.FrozenPane.IsValid)
@@ -783,6 +788,8 @@ internal static class DocumentValidation
             foreach (var (address, cell) in sheet.Cells)
                 Cell(address, cell ?? throw new InvalidDataException("单元格为空。"));
         }
+        if (!sheets.Any(sheet => sheet.IsVisible))
+            throw new InvalidDataException("工作簿必须保留一张可见工作表。");
         foreach (var sheet in sheets)
             if (sheet.AdvancedFilter is { } advanced && !WorksheetAdvancedFilters.Valid(sheet, advanced, ids))
                 throw new InvalidDataException("高级筛选的数据区域、条件或隐藏行无效。");

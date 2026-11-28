@@ -140,8 +140,38 @@
     </sdk:WorkButton>
   </DataTemplate>
   <DataTemplate x:Key="Works.SheetTab">
-    <sdk:WorkButton Content="{Binding Name}" IsCurrent="{Binding IsCurrent}" Command="{Binding SelectCommand}"
-                      CornerRadius="6,6,0,0" Height="32" Margin="0,4,3,0" Padding="13,0" />
+    <sdk:WorkButton IsCurrent="{Binding IsCurrent}" Command="{Binding SelectCommand}" AccessibleName="{Binding Name}"
+                    CornerRadius="6,6,0,0" Height="32" Margin="0,4,3,0" Padding="11,0">
+      <Grid Height="31">
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="2,0,2,2" />
+        <Border Height="2" CornerRadius="1" Background="{Binding Accent}" VerticalAlignment="Bottom" Margin="0,0,0,2" />
+      </Grid>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.ManagedSheet">
+    <DockPanel LastChildFill="True" Margin="0,2" MinHeight="28" automation:AutomationProperties.Name="{Binding AccessibleLabel}">
+      <Border DockPanel.Dock="Right" Background="{DynamicResource Works.Paper}" CornerRadius="5" Padding="7,3"
+              Visibility="{Binding HiddenVisibility}" VerticalAlignment="Center" Margin="8,0,0,0">
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="已隐藏" FontSize="11" />
+      </Border>
+      <Border DockPanel.Dock="Left" Width="4" Height="20" Background="{Binding Swatch}" Margin="2,0,9,0"
+              CornerRadius="2" VerticalAlignment="Center" />
+      <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+    </DockPanel>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.SheetColorChoice">
+    <sdk:WorkButton Width="29" Height="31" CornerRadius="7" Padding="4" Margin="0,0,4,0"
+                    Command="{Binding Command}" CommandParameter="{Binding}" AccessibleName="{Binding Label}" ToolTip="{Binding Label}">
+      <Border CornerRadius="6" Background="{Binding Swatch}" Width="17" Height="17" />
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.SheetCopyName">
+    <Border Padding="8,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.GroupLabel}" FontSize="11" Text="{Binding Kind}" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" TextWrapping="Wrap" Margin="0,3,0,0" />
+      </StackPanel>
+    </Border>
   </DataTemplate>
   <DataTemplate x:Key="Works.CleanupSample">
     <Border Padding="0,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
@@ -466,7 +496,7 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="冻结" IsCurrent="{Binding FreezeOpen}" Command="{Binding ToggleFreezeCommand}" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="行列" IsCurrent="{Binding StructureOpen}" Command="{Binding ToggleStructureCommand}"
                                     AccessibleName="编辑工作表行列" />
-                    <sdk:WorkButton Height="30" Padding="8,0" Content="管理工作表" IsCurrent="{Binding ManagerOpen}" Command="{Binding ManageSheetCommand}" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="管理工作表" IsCurrent="{Binding Management.IsOpen}" Command="{Binding Management.Toggle}" />
                   </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding DataTools}">
@@ -756,17 +786,84 @@
                 </StackPanel>
               </DockPanel>
             </Border>
-            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding ManagerVisibility}">
-              <StackPanel Orientation="Horizontal">
-                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="工作表名称" VerticalAlignment="Center" Margin="0,0,8,0" />
-                <TextBox Width="190" Height="32" Style="{StaticResource Works.Field}" Text="{Binding SheetName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         MaxLength="31" automation:AutomationProperties.Name="工作表名称" />
-                <sdk:WorkButton Height="32" Content="应用名称" Command="{Binding RenameSheetCommand}" />
-                <sdk:WorkButton Height="32" Content="删除当前工作表" Command="{Binding RemoveSheetCommand}" />
-              </StackPanel>
-            </Border>
           </StackPanel>
           <DockPanel Grid.Row="3" LastChildFill="True">
+            <Border DockPanel.Dock="Left" Width="332" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="0,0,1,0" Visibility="{Binding Management.Visibility}">
+              <Grid Margin="16,13,15,12">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+                <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="33" Height="33" Icon="&#xE711;"
+                                  Command="{Binding Management.Toggle}" AccessibleName="关闭工作表管理" ToolTip="关闭" />
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="工作表管理" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Management.Count}" Margin="1,4,0,0" />
+                  </StackPanel>
+                </DockPanel>
+                <Grid Grid.Row="1">
+                  <ListBox ItemsSource="{Binding Management.Rows}" SelectedItem="{Binding Management.Selected, Mode=TwoWay}"
+                           ItemTemplate="{StaticResource Works.ManagedSheet}" ItemContainerStyle="{StaticResource Works.ExcelSearchItem}"
+                           Visibility="{Binding Management.ListVisibility}" Background="Transparent" BorderThickness="0"
+                           ScrollViewer.HorizontalScrollBarVisibility="Disabled" automation:AutomationProperties.Name="工作表列表">
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                  </ListBox>
+                  <Grid Visibility="{Binding Management.CopyVisibility}">
+                    <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
+                    <StackPanel Margin="0,0,0,8">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="副本名称" Margin="0,0,0,4" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="31"
+                               Text="{Binding Management.CopyName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="副本名称" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Management.CopyPosition}" TextWrapping="Wrap" Margin="0,8,0,0" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Management.NativeDrawings}" TextWrapping="Wrap"
+                                 Visibility="{Binding Management.NativeDrawingsVisibility}" Margin="0,4,0,0" />
+                    </StackPanel>
+                    <ListBox Grid.Row="1" ItemsSource="{Binding Management.NameChanges}" ItemTemplate="{StaticResource Works.SheetCopyName}"
+                             Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled" automation:AutomationProperties.Name="复制后的名称与作用域">
+                      <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                    </ListBox>
+                  </Grid>
+                </Grid>
+                <StackPanel Grid.Row="2" Margin="0,6,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Management.Status}" TextWrapping="Wrap"
+                             Visibility="{Binding Management.StatusVisibility}" Margin="1,0,0,7" />
+                  <StackPanel Visibility="{Binding Management.ListVisibility}">
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,9" />
+                    <DockPanel LastChildFill="True" Margin="0,0,0,7">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="33" Content="重命名" Command="{Binding Management.Rename}" Margin="5,0,0,0" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="31" Text="{Binding Management.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding Management.IsReadOnly}" automation:AutomationProperties.Name="工作表名称" />
+                    </DockPanel>
+                    <DockPanel LastChildFill="False" Margin="0,0,0,7">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="31" Content="清除颜色" Command="{Binding Management.ClearColor}" FontSize="11" />
+                      <ItemsControl ItemsSource="{Binding Management.Colors}" ItemTemplate="{StaticResource Works.SheetColorChoice}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      </ItemsControl>
+                    </DockPanel>
+                    <Grid Margin="0,0,0,7">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <sdk:WorkButton Height="31" Content="前移" Icon="&#xE76B;" Command="{Binding Management.MoveEarlier}"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="0,0,3,0" />
+                      <sdk:WorkButton Grid.Column="1" Height="31" Content="后移" Icon="&#xE76C;" Command="{Binding Management.MoveLater}"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" Margin="3,0,0,0" />
+                    </Grid>
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="34" Content="删除" Command="{Binding Management.Remove}" Margin="4,0,0,0" />
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="34" Content="{Binding Management.VisibilityAction}"
+                                      Command="{Binding Management.ChangeVisibility}" Margin="5,0,0,0" />
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Content="复制工作表" Command="{Binding Management.PreviewCopy}"
+                                      HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </DockPanel>
+                  </StackPanel>
+                  <DockPanel Visibility="{Binding Management.CopyVisibility}" LastChildFill="True" Margin="0,4,0,0">
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="34" Content="取消" Padding="14,0" Command="{Binding Management.CancelCopy}" Margin="6,0,0,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Content="创建副本" Command="{Binding Management.ApplyCopy}"
+                                    HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+              </Grid>
+            </Border>
             <Border x:Name="PART_ExcelSearchPane" DockPanel.Dock="Left" Width="353" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Visibility="{Binding Search.Visibility}" ClipToBounds="True">
               <Grid Margin="18,15,18,14">
@@ -3313,6 +3410,8 @@
             <DockPanel LastChildFill="True" Margin="8,0,7,0">
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Command="{Binding AddSheetCommand}" Width="32" Height="30"
                                 Margin="0,2,5,0" Icon="&#xE710;" automation:AutomationProperties.Name="新建工作表" ToolTip="新建工作表" />
+              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Command="{Binding Management.Toggle}" Width="31" Height="30"
+                              Margin="0,2,7,0" Icon="&#xE8FD;" IsCurrent="{Binding Management.IsOpen}" AccessibleName="管理工作表" ToolTip="管理工作表" />
               <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <ItemsControl ItemsSource="{Binding Sheets}" ItemTemplate="{StaticResource Works.SheetTab}">
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>

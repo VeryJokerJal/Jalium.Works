@@ -69,10 +69,9 @@ internal static partial class OpenXmlFormat
                 || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) && !IsConditionalFormatExtension(element)) ||
                 extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1 ||
                 extensions.Count(IsConditionalFormatExtension) > 1
-                || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr")) || !HasOnlyAttributes(properties, "filterMode"))
+                || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr" or "tabColor")) || !HasOnlyAttributes(properties, "filterMode"))
                 || Items(Child(sheet, "sheetData"), "row").Any(row => row.Attributes().Any(at => at.Name.LocalName is not ("r" or "spans" or "hidden" or "ht" or "customHeight" or "outlineLevel" or "collapsed")))
-                || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol")
-                || Attr(item, "state") is "hidden" or "veryHidden")
+                || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol"))
                 notices.Add(Loss("XLS-SHEET-DESIGN", sheetPart, "列宽、筛选、绘图或隐藏状态的高级设置需要在源文件中保留。"));
             var pane = ReadFrozenPane(sheet, sheetPart, notices, out bool rightToLeft);
             var dynamicCaches = ReadDynamicArrayCaches(package, sheet, dynamicMetadata.CellIndexes, callableNames);
@@ -153,8 +152,16 @@ internal static partial class OpenXmlFormat
             var nativeFilter = Child(sheet, "autoFilter");
             var modeledFilter = ReadWorksheetFilter(nativeFilter, filterContext, sheetPart, notices);
             var annotations = ReadWorksheetAnnotations(package, sheet, sheetPart, sheets.Count, commentPeople, noteBudget, commentBudget, notices);
+            string? state = Attr(item, "state");
+            var tab = Child(Child(sheet, "sheetPr"), "tabColor");
+            string? tabColor = palette.Resolve(tab);
+            if (state is not (null or "visible" or "hidden" or "veryHidden") ||
+                tab is not null && tabColor is null && !WorkbookColors.IsAutomatic(tab))
+                notices.Add(Loss("XLS-SHEET-TAB", sheetPart, "部分工作表标签颜色或可见状态无法读取。"));
             var modeledSheet = new Worksheet(sheetId, sheetName, cells.ToImmutable())
             {
+                Visibility = state switch { "hidden" => WorksheetVisibility.Hidden, "veryHidden" => WorksheetVisibility.VeryHidden, _ => WorksheetVisibility.Visible },
+                TabColor = tabColor,
                 FrozenPane = pane,
                 RightToLeft = rightToLeft,
                 Protection = ReadWorksheetProtection(Child(sheet, "sheetProtection"), sheetPart, notices),
@@ -210,8 +217,14 @@ internal static partial class OpenXmlFormat
         var advancedNames = new HashSet<XElement>();
         workbook = ReadAdvancedFilters(package, workbook, nativeNames, scopes, advancedFilterMarks, explicitManualRows, advancedNames, notices);
         workbook = workbook with { DefinedNames = ReadDefinedNames(package, nativeNames, scopes, advancedNames, part, notices) };
-        return SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) },
+        workbook = SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) },
             explicitManualRows, filterContext.DynamicBounds);
+        if (workbook.Sheets.Any(sheet => sheet.IsVisible)) return workbook;
+        if (workbook.Sheets.Length >= WorksheetManagement.MaximumSheets)
+            throw new NotSupportedException("工作簿没有可见工作表，且已达到工作表容量。");
+        notices.Add(Loss("XLS-NO-VISIBLE-WORKSHEET", part, "可读取的工作表均已隐藏。已加入一张空表供预览，原文件保留原有工作表。"));
+        var empty = Worksheet.Create(WorksheetManagement.UnusedSheetName(workbook.Sheets)) with { Id = package.Identity("compat:visible-sheet") };
+        return workbook with { Sheets = workbook.Sheets.Add(empty) };
     }
 
     private static ImmutableArray<WorkbookDefinedName> ReadDefinedNames(PackageReader package, XElement? source,
@@ -424,7 +437,13 @@ internal static partial class OpenXmlFormat
             package.Identity($"sheet:{i}", sheet.Id);
             string relationshipId = $"rId{i + 1}", filename = $"worksheets/sheet{i + 1}.xml";
             relationship.Add((relationshipId, "worksheet", filename));
-            sheetList.Add(new XElement(S + "sheet", new XAttribute("name", sheet.Name), new XAttribute("sheetId", i + 1), new XAttribute(R + "id", relationshipId)));
+            sheetList.Add(new XElement(S + "sheet", new XAttribute("name", sheet.Name), new XAttribute("sheetId", i + 1),
+                sheet.Visibility switch
+                {
+                    WorksheetVisibility.Hidden => new XAttribute("state", "hidden"),
+                    WorksheetVisibility.VeryHidden => new XAttribute("state", "veryHidden"),
+                    _ => null
+                }, new XAttribute(R + "id", relationshipId)));
             var visibility = calculation.GetRowVisibility(sheet.Id);
             var columns = calculation.GetColumnVisibility(sheet.Id);
             var rowOutline = new OutlineAxisExport(sheet.Outline, WorksheetAxis.Row);
@@ -509,7 +528,7 @@ internal static partial class OpenXmlFormat
             WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
-                WriteWorksheetProperties(sheet.PrintSettings, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty, sheet.Outline),
+                WriteWorksheetProperties(sheet, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty),
                 WriteWorksheetView(sheet.FrozenPane, sheet.RightToLeft),
                 sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty ||
                     rowOutline.MaximumLevel > 0 || columnOutline.MaximumLevel > 0
@@ -541,13 +560,14 @@ internal static partial class OpenXmlFormat
             relationship.Add(("rIdMetadata", "sheetMetadata", "metadata.xml"));
             package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
         }
+        int firstVisible = DocumentValidation.FindIndex(document.Sheets, sheet => sheet.IsVisible);
         package.Main(part, SheetMime + "sheet.main+xml", new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
             document.DateSystem == WorkbookDateSystem.Excel1904 || externalReferences is not null
                 ? new XElement(S + "workbookPr", document.DateSystem == WorkbookDateSystem.Excel1904 ? new XAttribute("date1904", 1) : null,
                     externalReferences is null ? null : new XAttribute("updateLinks", "never")) : null,
             WriteWorkbookProtection(document.Protection),
-            document.Sheets.Any(sheet => sheet.FrozenPane.IsActive || sheet.RightToLeft)
-                ? new XElement(S + "bookViews", new XElement(S + "workbookView")) : null, sheetList,
+            firstVisible > 0 || document.Sheets.Any(sheet => sheet.FrozenPane.IsActive || sheet.RightToLeft)
+                ? new XElement(S + "bookViews", new XElement(S + "workbookView", new XAttribute("activeTab", firstVisible))) : null, sheetList,
             externalReferences, WriteDefinedNames(package, document),
             new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
