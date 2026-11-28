@@ -27,6 +27,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     public WordTextCanvas()
     {
         TextChanged += (_, _) => InvalidatePictures();
+        RequestBringIntoView += BringCaretIntoView;
         Loaded += (_, _) => { BindScrollViewer(); RequestInlineTableLayout(); };
         SizeChanged += (_, args) =>
         {
@@ -279,6 +280,14 @@ public sealed partial class WordTextCanvas : RichTextBox
         var viewport = transform.TransformBounds(new Rect(scroll.BorderThickness.Left, scroll.BorderThickness.Top,
             scroll.ViewportWidth, scroll.ViewportHeight));
         return Rect.Intersect(bounds, viewport);
+    }
+
+    private void BringCaretIntoView(object sender, RequestBringIntoViewEventArgs args)
+    {
+        if (TableParagraphId is null || !ReferenceEquals(args.TargetObject, this) || args.TargetRect != new Rect(RenderSize)) return;
+        args.Handled = true;
+        if (CaretPosition?.GetCharacterRect(LogicalDirection.Forward) is { IsEmpty: false } caret && !VisibleViewport().IntersectsWith(caret))
+            BringIntoView(caret);
     }
 
     private void BindScrollViewer()

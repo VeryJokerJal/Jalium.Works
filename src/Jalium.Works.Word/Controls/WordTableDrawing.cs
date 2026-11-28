@@ -10,25 +10,45 @@ namespace Jalium.Works.Word;
 internal sealed class WordTableDrawingCache
 {
     private const int VisibleBandCache = 48, GlyphCache = 4_096;
-    private readonly Dictionary<WordInlineTableBand, DrawingGroup> _bands = new(ReferenceEqualityComparer.Instance);
+    private const long RasterCacheBudget = 24_000_000;
+    private readonly Dictionary<WordInlineTableBand, BandDrawing> _bands = new(ReferenceEqualityComparer.Instance);
     private readonly Queue<WordInlineTableBand> _order = new();
     private readonly Dictionary<(ManagedOpenTypeFace, ushort), FixedPathSegment[]> _glyphs = [];
     private readonly Dictionary<DecodedRaster, BitmapImage> _images = new(ReferenceEqualityComparer.Instance);
     private readonly Dictionary<uint, Brush> _brushes = [];
+    private long _rasterBytes;
 
-    internal DrawingGroup Get(WordInlineTableBand band)
+    internal DrawingGroup Get(WordInlineTableBand band, double width)
     {
-        if (_bands.TryGetValue(band, out var drawing)) return drawing;
-        drawing = new DrawingGroup();
-        band.Drawing.Replay(new TableDrawing(this, drawing), CancellationToken.None);
-        if (_bands.Count == VisibleBandCache) _bands.Remove(_order.Dequeue());
-        _bands.Add(band, drawing);
+        if (_bands.TryGetValue(band, out var existing)) return existing.Drawing;
+        var drawing = new DrawingGroup();
+        BitmapImage? bitmap = null;
+        int bytes = 0;
+        // At text sizes the Linux vector backend can leave gaps along intersecting glyph contours.
+        if (OperatingSystem.IsLinux() && DocumentOutput.RasterizeWordInlineTableBand(band, width) is { } pixels)
+        {
+            bitmap = ToBitmap(pixels);
+            drawing.Children.Add(new ImageDrawing(bitmap, new Rect(0, 0, width, band.Height)));
+            bytes = pixels.Pixels.Length;
+        }
+        else band.Drawing.Replay(new TableDrawing(this, drawing), CancellationToken.None);
+        while (_bands.Count == VisibleBandCache || _rasterBytes + bytes > RasterCacheBudget)
+        {
+            var oldest = _order.Dequeue();
+            if (!_bands.Remove(oldest, out var removed)) continue;
+            removed.Bitmap?.Dispose();
+            _rasterBytes -= removed.Bytes;
+        }
+        _bands.Add(band, new(drawing, bitmap, bytes));
+        _rasterBytes += bytes;
         _order.Enqueue(band);
         return drawing;
     }
 
     internal void Clear()
     {
+        foreach (var band in _bands.Values) band.Bitmap?.Dispose();
+        _rasterBytes = 0;
         _bands.Clear();
         _order.Clear();
         _glyphs.Clear();
@@ -50,12 +70,16 @@ internal sealed class WordTableDrawingCache
     {
         if (!_images.TryGetValue(image, out var bitmap))
         {
-            bitmap = BitmapImage.FromDecodedImage(new DecodedImage(image.Pixels, image.Width, image.Height,
-                image.Width * 4, NativePixelFormat.Rgba8));
+            bitmap = ToBitmap(image);
             _images.Add(image, bitmap);
         }
         return bitmap;
     }
+
+    private static BitmapImage ToBitmap(DecodedRaster image) => BitmapImage.FromDecodedImage(new DecodedImage(
+        image.Pixels, image.Width, image.Height, image.Width * 4, NativePixelFormat.Rgba8));
+
+    private sealed record BandDrawing(DrawingGroup Drawing, BitmapImage? Bitmap, int Bytes);
 
     private Brush ColorBrush(uint argb)
     {

@@ -1,0 +1,394 @@
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Input;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Word;
+
+public partial class WordEditor
+{
+    private void BindSearch()
+    {
+        if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
+        _searchPane = GetTemplateChild("PART_SearchPane") as FrameworkElement;
+        if (_searchPane is not null) _searchPane.PreviewKeyDown += SearchKeyDown;
+        _searchBox = GetTemplateChild("PART_SearchText") as TextBox;
+        _searchResults = GetTemplateChild("PART_SearchResults") as ListBox;
+    }
+
+    private FrameworkElement? _searchPane;
+    private ListBox? _searchResults;
+
+    private void SearchKeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) _tools.Search.Close();
+        else if (e.Key == Key.Enter && _searchBox?.IsKeyboardFocusWithin == true) _tools.Search.Step(e.IsShiftDown ? -1 : 1);
+        else return;
+        e.Handled = true;
+    }
+
+    private WordSearchSelection? CaptureSearchSelection(TextDocument document)
+    {
+        var editor = _inlineCellDraft is null ? _editor : _inlineCellEditor;
+        if (editor?.Selection is not { IsEmpty: false } selection) return null;
+        var start = Point(selection.Start);
+        var end = Point(selection.End);
+        return start is not null && end is not null && start != end ? new(start, end) : null;
+
+        TextRangePoint? Point(Jalium.UI.Documents.TextPointer pointer)
+        {
+            if (pointer.Paragraph is not { } paragraph) return null;
+            var model = _inlineCellDraft is { } draft
+                ? draft.Projected.TryGetValue(paragraph, out var cell) ? cell.Model : null
+                : _paragraphMap.TryGetValue(paragraph, out var identity) ? document.Paragraphs.FirstOrDefault(item => item.Id == identity.Id) : null;
+            if (model is null) return null;
+            int visual = Math.Max(0, paragraph.ContentStart.GetOffsetToPosition(pointer) - ListPrefixLength(paragraph));
+            return new(model.Id, TextOffset(model.Runs, visual));
+        }
+    }
+
+    private void RevealSearchMatch(WordSearchMatch match)
+    {
+        var location = match.Location;
+        if (location.Story == WordSearchStory.Body && location.ParagraphId is { } id)
+        {
+            NavigateTo(id, match.Start, match.Text.Length, keepSearch: true);
+            return;
+        }
+        if (location.Story == WordSearchStory.TableCell && location.TableId is { } table && location.CellId is { } cell &&
+            _editor is WordTextCanvas canvas && canvas.LocateInlineCell(table, cell) is { } placement && TryCommitInlineCell())
+        {
+            SelectBodyCell(placement.Cell);
+            canvas.BringIntoView(placement.Bounds);
+            return;
+        }
+        if (location.ParagraphId is { } anchor) NavigateTo(anchor, location.AnchorOffset, 0, keepSearch: true);
+    }
+
+    private sealed record SearchRow(WordSearchMatch Match, WordReplacement? Replacement)
+    {
+        public string Label => Match.Location.Label;
+        public string Excerpt => Display(Match.Before + Match.Text + Match.After);
+        public Visibility PreviewVisibility => UiState.Visible(Replacement is not null);
+        public string Outcome => Replacement is not { } item ? "" : item.BlockedReason ??
+            (item.WillChange ? item.Replacement.Length == 0 ? "移除这段文字" : $"换成  {Display(item.Replacement)}" : "文字相同");
+
+        private static string Display(string text)
+        {
+            if (text.Length > 180) text = text[..(char.IsHighSurrogate(text[179]) ? 179 : 180)] + "…";
+            return text.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+        }
+    }
+
+    private sealed class SearchTools : Bindable
+    {
+        private readonly WordEditor _owner;
+        private readonly LatestUiRequest _latest = new();
+        private string _query = "", _replacement = "", _status = "";
+        private WordSearchPattern _pattern;
+        private WordSearchScope _scope = WordSearchScope.All;
+        private WordSearchSelection? _selection;
+        private long _selectionRevision = -1, _revision = -1;
+        private bool _open, _showOptions, _showReplace, _busy, _matchCase, _wholeWord, _ignoreWidth, _selectionOnly, _bold, _italic, _underline;
+        private bool _updatingRows, _applying;
+        private SearchRow? _selected;
+        private SearchRow[] _rows = [];
+        private WordReplacePreview? _preview;
+        private int _total, _pendingStep;
+
+        internal SearchTools(WordEditor owner)
+        {
+            _owner = owner;
+            Dismiss = new(() => Close());
+            ShowFind = new(() => SetReplace(false));
+            ShowReplace = new(() => SetReplace(true), () => owner.CanEdit);
+            ToggleOptions = new(() => ShowOptions(!_showOptions));
+            Previous = new(() => Step(-1), () => Rows.Length > 0);
+            Next = new(() => Step(1), () => Rows.Length > 0);
+            UsePattern = new(value =>
+            {
+                if (value is not string name || !Enum.TryParse(name, out WordSearchPattern pattern) || pattern == _pattern) return;
+                _pattern = pattern;
+                Notify(nameof(TextPattern)); Notify(nameof(WildcardPattern)); Notify(nameof(RegexPattern)); Notify(nameof(QueryHint));
+                Changed();
+            });
+            Preview = new(() => { ShowOptions(false); _ = SearchAsync(preview: true); }, () => owner.CanEdit && HasQuery && !_busy);
+            Confirm = new(() => { if (_preview is { } preview) Apply(preview); }, () => owner.CanEdit && _preview?.ChangeCount > 0 && !_busy);
+            ConfirmSelected = new(() => _ = SearchAsync(preview: true, only: Selected?.Match),
+                () => owner.CanEdit && !_busy && Selected?.Replacement is { WillChange: true });
+            Clear = new(() => { Query = ""; owner._searchBox?.Focus(); }, () => Query.Length > 0);
+        }
+
+        public WorksCommand Dismiss { get; }
+        public WorksCommand ShowFind { get; }
+        public WorksCommand ShowReplace { get; }
+        public WorksCommand ToggleOptions { get; }
+        public WorksCommand UsePattern { get; }
+        public WorksCommand Previous { get; }
+        public WorksCommand Next { get; }
+        public WorksCommand Preview { get; }
+        public WorksCommand Confirm { get; }
+        public WorksCommand ConfirmSelected { get; }
+        public WorksCommand Clear { get; }
+        public SearchRow[] Rows { get => _rows; private set => Set(ref _rows, value); }
+        public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Changed(); } }
+        public string Replacement { get => _replacement; set { if (Set(ref _replacement, value ?? "") && (_preview is not null || _busy)) Changed(); } }
+        public string QueryHint => _pattern == WordSearchPattern.Wildcard ? "输入文字、* 或 ?" : _pattern == WordSearchPattern.RegularExpression ? "输入正则表达式" : "搜索文档内容";
+        public IReadOnlyList<string> Scopes { get; } = ["整个文档", "正文与表格", "当前选区", "页眉与页脚", "脚注与尾注", "批注", "文本框与艺术字"];
+        public int ScopeIndex
+        {
+            get => _selectionOnly ? 2 : _scope switch
+            {
+                WordSearchScope.All => 0, WordSearchScope.PageBands => 3, WordSearchScope.Notes => 4,
+                WordSearchScope.Comments => 5, WordSearchScope.Shapes => 6, _ => 1
+            };
+            set
+            {
+                if (value < 0 || value >= Scopes.Count || ScopeIndex == value) return;
+                _selectionOnly = value == 2;
+                _scope = value switch
+                {
+                    1 or 2 => WordSearchScope.Body | WordSearchScope.Tables, 3 => WordSearchScope.PageBands, 4 => WordSearchScope.Notes,
+                    5 => WordSearchScope.Comments, 6 => WordSearchScope.Shapes, _ => WordSearchScope.All
+                };
+                Notify();
+                Changed();
+            }
+        }
+        public bool MatchCase { get => _matchCase; set { if (Set(ref _matchCase, value)) Changed(); } }
+        public bool WholeWord { get => _wholeWord; set { if (Set(ref _wholeWord, value)) Changed(); } }
+        public bool IgnoreWidth { get => _ignoreWidth; set { if (Set(ref _ignoreWidth, value)) Changed(); } }
+        public bool Bold { get => _bold; set { if (Set(ref _bold, value)) Changed(); } }
+        public bool Italic { get => _italic; set { if (Set(ref _italic, value)) Changed(); } }
+        public bool Underline { get => _underline; set { if (Set(ref _underline, value)) Changed(); } }
+        public bool TextPattern => _pattern == WordSearchPattern.Text;
+        public bool WildcardPattern => _pattern == WordSearchPattern.Wildcard;
+        public bool RegexPattern => _pattern == WordSearchPattern.RegularExpression;
+        public bool OptionsCurrent => _showOptions;
+        public bool FindCurrent => !_showReplace;
+        public bool ReplaceCurrent => _showReplace;
+        public bool IsOpen => _open;
+        public Visibility Visibility => UiState.Visible(_open && !_owner.IsPageViewOpen);
+        public Visibility OptionsVisibility => UiState.Visible(_showOptions);
+        public Visibility ReplacementVisibility => UiState.Visible(_showReplace);
+        public Visibility ConfirmVisibility => UiState.Visible(_preview is not null);
+        public Visibility PreviewVisibility => UiState.Visible(_preview is null);
+        public Visibility ResultsVisibility => UiState.Visible(!_showOptions && Rows.Length > 0);
+        public Visibility EmptyVisibility => UiState.Visible(!_showOptions && Rows.Length == 0);
+        public Visibility CountVisibility => UiState.Visible(HasQuery);
+        public string CountLabel => _busy ? "正在查找…" : $"{_total:N0} 处匹配";
+        public string Status { get => _status; private set => Set(ref _status, value); }
+        public string EmptyTitle => _busy ? "正在查找" : HasQuery ? "暂无结果" : "查找文档内容";
+        public string EmptyDetail => HasQuery ? "可以调整关键词或查找范围。" : "输入关键词，或在查找选项中指定文字格式。";
+        public string ConfirmLabel => $"替换 {_preview?.ChangeCount ?? 0:N0} 处";
+        private bool HasQuery => Query.Length > 0 || Bold || Italic || Underline;
+
+        public SearchRow? Selected
+        {
+            get => _selected;
+            set
+            {
+                if (!Set(ref _selected, value)) return;
+                ConfirmSelected.Requery();
+                if (_updatingRows || value is null || _owner.Session?.Snapshot.Revision != _revision) return;
+                _owner.RevealSearchMatch(value.Match);
+            }
+        }
+
+        internal void Open(WordSearchSelection? selection, long revision)
+        {
+            _selection = selection;
+            _selectionRevision = revision;
+            if (!_open)
+            {
+                _open = true;
+                Notify(nameof(IsOpen));
+                Notify(nameof(Visibility));
+                Changed();
+            }
+            else if (_selectionOnly) Changed();
+        }
+
+        internal void Close(bool restoreFocus = true)
+        {
+            if (!_open) return;
+            _open = false;
+            _latest.Cancel();
+            ClearResults();
+            Notify(nameof(IsOpen));
+            Notify(nameof(Visibility));
+            if (restoreFocus) _owner.Activate();
+        }
+
+        internal void RefreshMode()
+        {
+            Notify(nameof(Visibility));
+            if (_owner.IsPageViewOpen) _latest.Cancel();
+            else if (_open) Changed();
+        }
+
+        internal void Refresh(long revision)
+        {
+            if (!_open || _applying || revision == _revision) return;
+            Changed();
+        }
+
+        internal void Requery()
+        {
+            ShowReplace.Requery(); Previous.Requery(); Next.Requery(); Preview.Requery(); Confirm.Requery(); ConfirmSelected.Requery(); Clear.Requery();
+        }
+
+        internal void Dispose() => _latest.Dispose();
+
+        internal void Step(int direction)
+        {
+            if (Rows.Length == 0)
+            {
+                if (_busy) _pendingStep = direction;
+                return;
+            }
+            ShowOptions(false);
+            int index = Selected is null ? (direction < 0 ? 0 : -1) : Array.IndexOf(Rows, Selected);
+            Selected = Rows[(index + direction + Rows.Length) % Rows.Length];
+            _owner._searchResults?.ScrollIntoView(Selected);
+        }
+
+        private void ShowOptions(bool open)
+        {
+            if (_showOptions == open) return;
+            _showOptions = open;
+            Notify(nameof(OptionsVisibility)); Notify(nameof(OptionsCurrent));
+            Notify(nameof(ResultsVisibility)); Notify(nameof(EmptyVisibility));
+        }
+
+        private void SetReplace(bool replace)
+        {
+            if (_showReplace == replace) return;
+            _showReplace = replace;
+            Notify(nameof(ReplacementVisibility)); Notify(nameof(FindCurrent)); Notify(nameof(ReplaceCurrent));
+            if (_preview is not null || _busy) Changed();
+            _owner._searchBox?.Focus();
+        }
+
+        private void Changed()
+        {
+            _latest.Cancel();
+            ClearResults();
+            Status = "";
+            if (_open && !_owner.IsPageViewOpen && HasQuery) _ = SearchAsync(preview: false, delay: true);
+        }
+
+        private async Task SearchAsync(bool preview, bool delay = false, WordSearchMatch? only = null, string? completed = null)
+        {
+            if (_owner.Session is not { } session || !HasQuery) return;
+            if (_selectionOnly && (_selection is null || session.Snapshot.Revision != _selectionRevision))
+            {
+                Status = "请先在正文或表格中选择文字，再按 Ctrl+F。";
+                return;
+            }
+            var snapshot = session.Snapshot;
+            _revision = snapshot.Revision;
+            var options = new WordSearchOptions(Query, _pattern, _scope, MatchCase, WholeWord, IgnoreWidth,
+                Bold || Italic || Underline ? new(Bold ? true : null, Italic ? true : null, Underline ? true : null) : null,
+                _selectionOnly ? _selection : null);
+            string replacement = Replacement;
+            using var request = _latest.Begin();
+            if (request is null) return;
+            _busy = true;
+            if (preview) Status = "正在准备替换预览…";
+            Update();
+            try
+            {
+                if (delay) await Task.Delay(130, request.Token).ConfigureAwait(false);
+                SearchRow[] rows;
+                int total;
+                WordReplacePreview? plan = null;
+                if (preview)
+                {
+                    plan = await Task.Run(() => WordSdk.PreviewReplace(snapshot, options, replacement, "Desktop", request.Token, only), request.Token).ConfigureAwait(false);
+                    total = plan.Replacements.Length;
+                    rows = plan.Replacements.Select(item => new SearchRow(item.Match, item)).ToArray();
+                }
+                else
+                {
+                    var found = await Task.Run(() => WordSdk.Find(snapshot, options, request.Token), request.Token).ConfigureAwait(false);
+                    total = found.Matches.Length;
+                    rows = found.Matches.Select(item => new SearchRow(item, null)).ToArray();
+                }
+                await UiState.PublishAsync(_owner.Dispatcher, request, () =>
+                {
+                    if (!_open || !ReferenceEquals(_owner.Session, session) || session.Snapshot.Revision != snapshot.Revision) return;
+                    if (only is not null && plan is { ChangeCount: > 0 })
+                    {
+                        Apply(plan);
+                        return;
+                    }
+                    _preview = plan;
+                    _total = total;
+                    _updatingRows = true;
+                    try { Selected = null; Rows = rows; }
+                    finally { _updatingRows = false; }
+                    int direction = _pendingStep;
+                    _pendingStep = 0;
+                    if (direction != 0 && rows.Length > 0) Step(direction);
+                    string summary = plan is null ? "" : $"可替换 {plan.ChangeCount:N0} 处" +
+                        (total > plan.ChangeCount ? $" · 跳过 {total - plan.ChangeCount:N0} 处" : "");
+                    Status = completed ?? summary;
+                }).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException)
+            {
+                await UiState.PublishAsync(_owner.Dispatcher, request, () => Status = error.Message).ConfigureAwait(false);
+            }
+            finally
+            {
+                await UiState.PublishAsync(_owner.Dispatcher, request, () => { _busy = false; Update(); }).ConfigureAwait(false);
+            }
+        }
+
+        private void Apply(WordReplacePreview preview)
+        {
+            if (preview.Edit is not { } edit || _owner.Session is not { } session || !_owner.TryCommitPendingInput()) return;
+            try
+            {
+                var snapshot = session.Snapshot;
+                preview.RequireCurrent(snapshot);
+                _applying = true;
+                _owner._typingGroup = Guid.Empty;
+                session.Execute(EditCommand.Create(snapshot, edit, "Desktop"));
+                ClearResults();
+                Status = $"已替换 {preview.ChangeCount:N0} 处。可按 Ctrl+Z 撤销。";
+                _revision = session.Snapshot.Revision;
+                if (!_selectionOnly) _ = SearchAsync(preview: false, completed: Status);
+            }
+            catch (Exception error) when (error is InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException)
+            {
+                ClearResults();
+                Status = error.Message;
+            }
+            finally { _applying = false; }
+        }
+
+        private void ClearResults()
+        {
+            Selected = null;
+            Rows = [];
+            _preview = null;
+            _busy = false;
+            _total = 0;
+            _pendingStep = 0;
+            Update();
+        }
+
+        private void Update()
+        {
+            Notify(nameof(ResultsVisibility)); Notify(nameof(EmptyVisibility)); Notify(nameof(CountLabel));
+            Notify(nameof(CountVisibility));
+            Notify(nameof(PreviewVisibility)); Notify(nameof(ConfirmVisibility)); Notify(nameof(ConfirmLabel));
+            Notify(nameof(EmptyTitle)); Notify(nameof(EmptyDetail));
+            Requery();
+        }
+    }
+}

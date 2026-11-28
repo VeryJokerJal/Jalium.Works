@@ -243,7 +243,7 @@ public sealed partial class WordTextCanvas
                     context.PushTransform(new MatrixTransform(new Matrix(DipsPerPoint, 0, 0, DipsPerPoint, InlineTableLeft, top)));
                     try
                     {
-                        context.DrawDrawing(_inlineTableDrawings.Get(band));
+                        context.DrawDrawing(_inlineTableDrawings.Get(band, table.Width));
                         if (_selectedInlineCell is { } selected)
                             foreach (var cell in band.Cells)
                                 if (cell.TableId == selected.Table && cell.Address == selected.Address)

@@ -84,7 +84,7 @@ public partial class WorksWindow : Window
     {
         if (e.Handled)
             return;
-        var modifiers = Keyboard.Modifiers;
+        var modifiers = e.KeyboardModifiers;
         if ((modifiers & ModifierKeys.Control) == 0)
             return;
         bool shift = (modifiers & ModifierKeys.Shift) != 0;

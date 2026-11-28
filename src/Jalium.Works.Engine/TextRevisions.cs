@@ -267,7 +267,7 @@ internal static class TextRevisions
         return result;
     }
 
-    private static void EnsureSafe(TextDocument document, TextParagraph paragraph, int start, int end, Guid? except = null,
+    internal static void EnsureSafe(TextDocument document, TextParagraph paragraph, int start, int end, Guid? except = null,
         bool protectStructure = true)
     {
         bool Overlaps(int at, int length) => at < end && start < at + length;

@@ -9,7 +9,8 @@ internal readonly record struct TextCacheChange(int Start, int OldLength, int Ne
 
 internal static class TextFieldCacheAnchors
 {
-    internal static TextDocument Rebase(TextDocument document, IReadOnlyDictionary<Guid, List<TextCacheChange>> changes)
+    internal static TextDocument Rebase(TextDocument document, IReadOnlyDictionary<Guid, List<TextCacheChange>> changes,
+        bool detachConsumedComments = false)
     {
         if (changes.Count == 0) return document;
         return document with
@@ -31,6 +32,8 @@ internal static class TextFieldCacheAnchors
                 var anchor = thread.Anchor;
                 if (!anchor.CanLocate || !changes.TryGetValue(anchor.ParagraphId, out var ranges)) return thread;
                 int start = Point(anchor.ParagraphId, anchor.Start);
+                if (detachConsumedComments && ConsumesQuote(anchor, ranges))
+                    return thread with { Anchor = anchor with { Start = start, Length = 0, State = TextCommentAnchorState.TextRemoved } };
                 int end = Point(anchor.ParagraphId, anchor.Start + anchor.Length, end: true);
                 bool edited = ranges.Any(change => change.Start < anchor.Start + anchor.Length && change.End > anchor.Start);
                 return thread with { Anchor = anchor with { Start = start, Length = Math.Max(0, end - start),
@@ -49,6 +52,20 @@ internal static class TextFieldCacheAnchors
             }
             return offset;
         }
+    }
+
+    private static bool ConsumesQuote(TextCommentAnchor anchor, List<TextCacheChange> ranges)
+    {
+        if (anchor.Length == 0) return false;
+        int covered = anchor.Start;
+        for (int index = ranges.Count - 1; index >= 0; index--)
+        {
+            var change = ranges[index];
+            if (change.Start > covered) return false;
+            covered = Math.Max(covered, change.End);
+            if (covered >= anchor.Start + anchor.Length) return true;
+        }
+        return false;
     }
 
     private static ImmutableArray<T> Map<T>(ImmutableArray<T> values, Func<T, T> replace) =>

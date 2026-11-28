@@ -56,6 +56,21 @@ public sealed record ReplyToTextComment(Guid ThreadId, TextCommentMessage Messag
     }
 }
 
+/// <summary>Replaces a comment's text while retaining its identity, author, and thread position.</summary>
+public sealed record SetTextCommentBody(Guid ThreadId, Guid MessageId, string OriginalBody, string Body,
+    ImmutableArray<TextCommentMention> Mentions) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [ThreadId, MessageId];
+    internal override OfficeDocument Apply(OfficeDocument document) => TextComments.Update(document, ThreadId, thread =>
+    {
+        int index = DocumentValidation.FindIndex(thread.Messages, message => message.Id == MessageId);
+        if (index < 0 || thread.Messages[index].Body != OriginalBody)
+            throw new EditConflictException("该批注已修改，请重新查找。");
+        var message = thread.Messages[index] with { Body = Body, Mentions = Mentions };
+        return thread with { Messages = thread.Messages.SetItem(index, message) };
+    });
+}
+
 public sealed record SetTextCommentResolved(Guid ThreadId, TextCommentStatus Status) : DocumentEdit
 {
     public override ImmutableArray<Guid> Targets => [ThreadId];

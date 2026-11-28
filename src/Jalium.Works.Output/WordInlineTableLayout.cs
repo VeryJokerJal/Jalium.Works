@@ -50,8 +50,30 @@ public static partial class DocumentOutput
         return renderer.LayoutInlineTables(document, width);
     }
 
+    internal static DecodedRaster? RasterizeWordInlineTableBand(WordInlineTableBand band, double width) =>
+        PageRenderer.RasterizeInlineTableBand(band, width);
+
     private sealed partial class PageRenderer
     {
+        internal static DecodedRaster? RasterizeInlineTableBand(WordInlineTableBand band, double width)
+        {
+            const int maximumPixels = 1_000_000;
+            if (width <= 0 || band.Height <= 0) return null;
+            double dpi = Math.Clamp(72 * Math.Sqrt(maximumPixels * .95 / (width * band.Height)), 96, 192);
+            var receipt = PngPageWriter.Prepare(0, new(Dpi: dpi, Background: PngBackground.Transparent), width, band.Height);
+            if ((long)receipt.PixelWidth * receipt.PixelHeight > maximumPixels) return null;
+            try
+            {
+                using var raster = new ManagedPageRaster(receipt, width, band.Height, 0, CancellationToken.None);
+                band.Drawing.Replay(new RasterPageCanvas(raster), CancellationToken.None);
+                raster.VerifyState();
+                var surface = new FixedRasterSurface(receipt.PixelWidth, receipt.PixelHeight);
+                raster.DrawTile(surface, default, CancellationToken.None);
+                return new(receipt.PixelWidth, receipt.PixelHeight, surface.Pixels.ToArray(), true);
+            }
+            catch (ManagedWordFontUnavailableException) { return null; }
+        }
+
         internal ImmutableArray<WordInlineTableLayout> LayoutInlineTables(TextDocument document, double availableWidth)
         {
             var context = new WordParagraphContext(document, TextNotes.Resolve(document).ToLookup(entry => entry.Note.ParagraphId));

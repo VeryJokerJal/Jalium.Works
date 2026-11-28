@@ -16,6 +16,9 @@ namespace Jalium.Works.Word;
 [TemplatePart(Name = "PART_CellEditorLayer", Type = typeof(Canvas))]
 [TemplatePart(Name = "PART_CellEditor", Type = typeof(WordTextCanvas))]
 [TemplatePart(Name = "PART_ParagraphRuler", Type = typeof(WordParagraphRuler))]
+[TemplatePart(Name = "PART_SearchPane", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_SearchText", Type = typeof(TextBox))]
+[TemplatePart(Name = "PART_SearchResults", Type = typeof(ListBox))]
 public partial class WordEditor : DocumentPane
 {
     private const double DipsPerPoint = 96.0 / 72.0;
@@ -48,6 +51,8 @@ public partial class WordEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ContentControlTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailMergeTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     public WordEditor() : base(DocumentKind.Text)
     {
         _tools = new TextTools(this);
@@ -110,7 +115,7 @@ public partial class WordEditor : DocumentPane
         _editor = GetTemplateChild("PART_Text") as RichTextBox;
         _pageView = GetTemplateChild("PART_PageView") as WordPageView;
         _paper = GetTemplateChild("PART_Paper") as Border;
-        _searchBox = GetTemplateChild("PART_SearchText") as TextBox;
+        BindSearch();
         _tables = GetTemplateChild("PART_Tables") as WordTables;
         _displayed = null;
         if (!ReferenceEquals(previousPageView, _pageView))
@@ -151,6 +156,7 @@ public partial class WordEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        _tools.Search.Close(restoreFocus: false);
         SwitchInlineCellSession();
         CloseComments();
         CloseProofing();
@@ -178,6 +184,7 @@ public partial class WordEditor : DocumentPane
     {
         if (snapshot.Document is not TextDocument document)
             return;
+        _tools.Search.Refresh(snapshot.Revision);
         RefreshChapterState(document);
         UpdateOutline(snapshot);
         RefreshComments(document);
@@ -297,15 +304,18 @@ public partial class WordEditor : DocumentPane
     {
         if (IsPageViewOpen) _pageView?.Focus();
         else if (_inlineCellDraft is not null) _inlineCellEditor?.Focus();
-        else if (!_tools.SearchVisible)
+        else if (!_tools.Search.IsOpen)
             _editor?.Focus();
     }
 
     public override void Find()
     {
-        if (!TryCommitInlineCell()) return;
+        if (Session?.Snapshot.Document is not TextDocument document) return;
+        var selection = CaptureSearchSelection(document);
+        if (!TryCommitPendingInput()) return;
         ClosePageView(restoreFocus: false);
-        _tools.SearchVisible = true;
+        CloseOutline();
+        _tools.Search.Open(selection, Session.Snapshot.Revision);
         _searchBox?.Focus();
         _searchBox?.SelectAll();
     }
@@ -341,7 +351,7 @@ public partial class WordEditor : DocumentPane
         _tools.Refresh();
         if (restoreFocus)
         {
-            if (_tools.SearchVisible) _searchBox?.Focus();
+            if (_tools.Search.IsOpen) _searchBox?.Focus();
             else Activate();
         }
     }
@@ -815,77 +825,6 @@ public partial class WordEditor : DocumentPane
         Execute(new SetPageSetup(page));
     }
 
-    private void FindText(bool replace)
-    {
-        if (_editor is null || string.IsNullOrEmpty(_tools.Query))
-            return;
-        RevealAllChapters();
-        var query = _tools.Query;
-        var doc = _editor.Document;
-        var offset = _editor.Selection.End.DocumentOffset;
-        var hit = doc.Blocks.OfType<Paragraph>().SelectMany(para => Search(para, query)).ToList();
-        if (hit.Count == 0)
-        {
-            _tools.SearchStatus = "没有匹配项";
-            return;
-        }
-        var selected = _editor.Selection;
-        if (replace && CanEdit && string.Equals(selected.Text, query, StringComparison.OrdinalIgnoreCase))
-        {
-            _projecting = true;
-            try { selected.Text = _tools.Replacement; }
-            finally { _projecting = false; }
-            _typingGroup = Guid.Empty;
-            Transfer();
-            _tools.SearchStatus = "已替换 1 处";
-            return;
-        }
-        var next = hit.FirstOrDefault(pair => pair.Start.DocumentOffset >= offset);
-        if (next.Start is null)
-            next = hit[0];
-        _editor.Selection.Select(next.Start, next.End);
-        _editor.CaretPosition = next.End;
-        _editor.InvalidateVisual();
-        _tools.SearchStatus = $"{hit.Count} 处匹配";
-    }
-
-    private void ReplaceAll()
-    {
-        var query = _tools.Query;
-        if (_editor is null || !CanEdit || query.Length == 0)
-            return;
-        RevealAllChapters();
-        int count = 0;
-        _projecting = true;
-        try
-        {
-            foreach (var paragraph in _editor.Document.Blocks.OfType<Paragraph>().ToArray())
-            {
-                foreach (var (start, end) in Search(paragraph, query).Reverse())
-                {
-                    new TextRange(start, end).Text = _tools.Replacement;
-                    count++;
-                }
-            }
-        }
-        finally { _projecting = false; }
-        _typingGroup = Guid.Empty;
-        Transfer();
-        _tools.SearchStatus = $"已替换 {count} 处";
-    }
-
-    private static IEnumerable<(TextPointer Start, TextPointer End)> Search(Paragraph paragraph, string query)
-    {
-        var runs = ReadInlines(paragraph.Inlines).ToImmutableArray();
-        var content = string.Concat(runs.Select(run => run.Text));
-        for (int start = 0; (start = content.IndexOf(query, start, StringComparison.OrdinalIgnoreCase)) >= 0; start += query.Length)
-        {
-            int first = RichTextOffset(runs, start, afterPicture: true), last = RichTextOffset(runs, start + query.Length, afterPicture: false);
-            if (last - first == query.Length && GetBodyPosition(paragraph, first) is { } a && GetBodyPosition(paragraph, last) is { } b)
-                yield return (a, b);
-        }
-    }
-
     private static TextAlignment ToAlignment(ParagraphAlignment alignment) => alignment switch
     {
         ParagraphAlignment.Center => TextAlignment.Center, ParagraphAlignment.Right => TextAlignment.Right,
@@ -926,6 +865,7 @@ public partial class WordEditor : DocumentPane
         _tools.Equations.Dispose();
         _tools.MailMerge.Dispose();
         _tools.Figures.Dispose();
+        _tools.Search.Dispose();
         if (_pageView is not null)
         {
             _pageView.Dismissed -= DismissPageView;
@@ -942,12 +882,21 @@ public partial class WordEditor : DocumentPane
     private sealed class TextTools : Bindable
     {
         private readonly WordEditor _owner;
-        private bool _visible, _listToolsVisible;
-        private string _query = "", _replacement = "", _status = "", _paper = "A4 · 纵向";
+        private bool _listToolsVisible;
+        private string _paper = "A4 · 纵向", _toolbarTab = "Home";
 
         internal TextTools(WordEditor owner)
         {
             _owner = owner;
+            Search = new(owner);
+            SearchCommand = new(owner.Find, () => owner.Session is not null);
+            ToolbarTabCommand = new(value =>
+            {
+                if (value is not ("Home" or "Insert" or "Layout" or "Review") || !Set(ref _toolbarTab, (string)value)) return;
+                Notify(nameof(HomeCurrent)); Notify(nameof(InsertCurrent)); Notify(nameof(LayoutCurrent)); Notify(nameof(ReviewCurrent));
+                Notify(nameof(HomeTools)); Notify(nameof(InsertTools)); Notify(nameof(LayoutTools)); Notify(nameof(ReviewTools));
+                Notify(nameof(ListToolsVisibility));
+            });
             Pictures = new PictureTools(owner);
             Figures = new FigureTools(owner);
             Navigation = new NavigationTools(owner);
@@ -989,10 +938,6 @@ public partial class WordEditor : DocumentPane
             {
                 if (!PageBands.IsOpen || PageBands.Close()) TablesVisible = !TablesVisible;
             });
-            NextCommand = new(() => owner.FindText(false));
-            ReplaceCommand = new(() => owner.FindText(true), () => owner.CanEdit);
-            ReplaceAllCommand = new(owner.ReplaceAll, () => owner.CanEdit);
-            DismissCommand = new(() => { SearchVisible = false; owner.Activate(); });
         }
 
         public WorksCommand FormatCommand { get; }
@@ -1012,7 +957,7 @@ public partial class WordEditor : DocumentPane
         internal void RefreshMode()
         {
             Notify(nameof(EditingVisibility));
-            Notify(nameof(SearchVisibility));
+            Search.RefreshMode();
             Notify(nameof(ListToolsVisibility));
         }
         public Visibility EditingVisibility => UiState.Visible(!_owner.IsPageViewOpen);
@@ -1021,7 +966,18 @@ public partial class WordEditor : DocumentPane
             get => _listToolsVisible;
             private set { if (Set(ref _listToolsVisible, value)) Notify(nameof(ListToolsVisibility)); }
         }
-        public Visibility ListToolsVisibility => UiState.Visible(ListToolsVisible && !_owner.IsPageViewOpen);
+        public Visibility ListToolsVisibility => UiState.Visible(ListToolsVisible && HomeCurrent && !_owner.IsPageViewOpen);
+        public SearchTools Search { get; }
+        public WorksCommand SearchCommand { get; }
+        public WorksCommand ToolbarTabCommand { get; }
+        public bool HomeCurrent => _toolbarTab == "Home";
+        public bool InsertCurrent => _toolbarTab == "Insert";
+        public bool LayoutCurrent => _toolbarTab == "Layout";
+        public bool ReviewCurrent => _toolbarTab == "Review";
+        public Visibility HomeTools => UiState.Visible(HomeCurrent);
+        public Visibility InsertTools => UiState.Visible(InsertCurrent);
+        public Visibility LayoutTools => UiState.Visible(LayoutCurrent);
+        public Visibility ReviewTools => UiState.Visible(ReviewCurrent);
         public HeaderFooterTools PageBands { get; }
         public NavigationTools Navigation { get; }
         public PictureTools Pictures { get; }
@@ -1034,16 +990,6 @@ public partial class WordEditor : DocumentPane
         public WorksCommand PaperCommand { get; }
         public WorksCommand InsertTableCommand { get; }
         public WorksCommand ToggleTablesCommand { get; }
-        public WorksCommand NextCommand { get; }
-        public WorksCommand ReplaceCommand { get; }
-        public WorksCommand ReplaceAllCommand { get; }
-        public WorksCommand DismissCommand { get; }
-        public bool SearchVisible
-        {
-            get => _visible;
-            set { if (Set(ref _visible, value)) Notify(nameof(SearchVisibility)); }
-        }
-        public Visibility SearchVisibility => UiState.Visible(_visible && !_owner.IsPageViewOpen);
         private bool _tablesVisible;
         public bool TablesVisible
         {
@@ -1068,9 +1014,6 @@ public partial class WordEditor : DocumentPane
             }
         }
         public Visibility TableVisibility => UiState.Visible(TablesVisible);
-        public string Query { get => _query; set { if (Set(ref _query, value)) SearchStatus = ""; } }
-        public string Replacement { get => _replacement; set => Set(ref _replacement, value); }
-        public string SearchStatus { get => _status; set => Set(ref _status, value); }
         public string PaperLabel { get => _paper; private set => Set(ref _paper, value); }
         internal void SetPage(PageSetup page)
         {
@@ -1080,7 +1023,9 @@ public partial class WordEditor : DocumentPane
         }
         internal void Refresh()
         {
-            FormatCommand.Requery(); ListCommand.Requery(); PaperCommand.Requery(); InsertTableCommand.Requery(); ReplaceCommand.Requery(); ReplaceAllCommand.Requery();
+            FormatCommand.Requery(); ListCommand.Requery(); PaperCommand.Requery(); InsertTableCommand.Requery();
+            SearchCommand.Requery();
+            Search.Requery();
             OpenPageViewCommand.Requery();
             ToggleOutlineCommand.Requery();
             ToggleCommentsCommand.Requery();

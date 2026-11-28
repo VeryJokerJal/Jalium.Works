@@ -50,6 +50,7 @@ public partial class WordEditor
             return;
         }
         if (_outline is null || Session is not { } session) return;
+        _tools.Search.Close(restoreFocus: false);
         OutlineVisibility = Visibility.Visible;
         if (session.Snapshot.Document is TextDocument document) RefreshChapterState(document);
         UpdateOutline(session.Snapshot);

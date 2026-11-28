@@ -154,7 +154,8 @@ internal static class TextEditingProtectionPolicy
 
     internal static void CheckCommand(TextDocument document, DocumentEdit edit)
     {
-        if (document.EditingProtection is not { IsActive: true } protection || edit is EditBatch or SetTextEditingProtection or ApplyTextProofingSuggestion) return;
+        if (document.EditingProtection is not { IsActive: true } protection ||
+            edit is EditBatch or SetTextEditingProtection or ApplyTextProofingSuggestion or ReplaceTextRanges) return;
         if (edit is AddTextComment or ReplyToTextComment or SetTextCommentResolved or ReanchorTextComment)
         {
             if (protection.Mode is TextEditingMode.None or TextEditingMode.Comments or TextEditingMode.TrackedChanges) return;

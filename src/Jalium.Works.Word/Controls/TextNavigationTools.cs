@@ -72,7 +72,7 @@ public partial class WordEditor
         return first >= 0 && last >= first && last <= text.Length ? new NavigationRange(model.Id, first, last - first, text) : null;
     }
 
-    private bool NavigateTo(Guid paragraphId, int start, int length)
+    private bool NavigateTo(Guid paragraphId, int start, int length, bool keepSearch = false)
     {
         RevealChapterParagraph(paragraphId);
         if (_editor is not { } editor) return false;
@@ -85,8 +85,11 @@ public partial class WordEditor
         int right = length == 0 ? left : RichTextOffset(runs, start + length, afterPicture: false);
         if (GetBodyPosition(target, left) is not { } first || GetBodyPosition(target, right) is not { } last)
             return false;
-        _tools.SearchVisible = false;
-        editor.Focus();
+        if (!keepSearch)
+        {
+            _tools.Search.Close(restoreFocus: false);
+            editor.Focus();
+        }
         editor.Selection.Select(first, last);
         editor.CaretPosition = first;
         var bounds = first.GetCharacterRect(LogicalDirection.Forward);

@@ -55,6 +55,24 @@ Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTe
 
 `WordSdk.ProofreadAsync` 返回带文档、修订、段落和字符范围的建议。宿主可用 `IWordProofingProvider` 提供拼写、语法、自动更正、同义词和语言检测。建议通过 `WordSdk.AcceptProofingSuggestion` 进入可撤销的文档编辑，校验当前修订和原文，维护现有批注锚点。Word 默认提供有限的离线规则；宿主可通过字典流接口读取和保存个人词典。
 
+## Word 查找与替换
+
+`WordSdk.Find` 返回精确的源文本、UTF-16 偏移、上下文和段落、单元格或附属内容的稳定标识。`WordSearchOptions.Scope` 可组合正文、表格、页眉页脚、脚注尾注、批注、文本框和艺术字。`Selection` 可限定一个或连续多个段落和单元格。`Format` 筛选文字的有效粗体、斜体或下划线，可单独使用，也可和关键词组合。
+
+```csharp
+using Jalium.Works.Word;
+
+await using var session = await WordSdk.OpenAsync("review.docx");
+var options = new WordSearchOptions("草稿", Scope: WordSearchScope.Body | WordSearchScope.Tables);
+var preview = WordSdk.PreviewReplace(session, options, "终稿");
+foreach (var row in preview.Replacements)
+    Console.WriteLine($"{row.Match.Location.Label}  {row.Match.Text}  {row.BlockedReason ?? row.Replacement}");
+
+WordSdk.ApplyReplace(session, preview);
+```
+
+普通文字、`*` 与 `?` 通配符和 .NET 正则表达式都使用字面替换。开启全半角匹配时，正则针对已折叠的英文字符、空格和片假名编写，返回的匹配仍是源文本。每个匹配位于一个段落或附属内容的文字片段内。批量操作可同时更新多处段落和多个表格。域、结构化对象和受限制的文字会在预览中标明原因。文档修订变化会使预览失效，成功的批量替换对应一个撤销步骤。
+
 ## JWORK 保留原件的模式升级
 
 `WorksSdk.PreviewNativeMigrationAsync` 返回文件的包模式、模型模式和输入摘要。`UpgradeNativeAsync` 复核原件后在新的目标路径原子生成升级副本。旧包可正常读取。保存编辑过的旧包时，用 `WorksSession.PreviewSave(path).RequiresNewDestination` 判断是否需要新路径。未知包版本、未知模型字段和重复 JSON 成员会返回诊断，保护原内容。

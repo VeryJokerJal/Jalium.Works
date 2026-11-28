@@ -20,6 +20,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(EditBatch), "batch")]
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
+[JsonDerivedType(typeof(ReplaceTextRanges), "replaceTextRanges")]
+[JsonDerivedType(typeof(SetTextCommentBody), "setTextCommentBody")]
 [JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
 [JsonDerivedType(typeof(SetTextParagraphStyleAssignment), "setTextParagraphStyleAssignment")]
 [JsonDerivedType(typeof(SetTextCharacterStyle), "setTextCharacterStyle")]
@@ -146,7 +148,8 @@ public abstract record DocumentEdit
         if (document is WorkbookDocument workbook) WorksheetProtectionPolicy.CheckCommand(workbook, this);
         if (document is TextDocument text) TextEditingProtectionPolicy.CheckCommand(text, this);
         var result = Apply(document);
-        if (document is TextDocument previous && result is TextDocument current && this is not (EditBatch or ApplyTextProofingSuggestion))
+        if (document is TextDocument previous && result is TextDocument current &&
+            this is not (EditBatch or ApplyTextProofingSuggestion or ReplaceTextRanges))
         {
             if (current.Figures == previous.Figures && TextFigures.Reanchor(previous, current.Paragraphs) is { } figures && figures != current.Figures)
                 current = current with { Figures = figures };
