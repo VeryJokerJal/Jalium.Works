@@ -26,8 +26,9 @@ internal static partial class OpenXmlFormat
         string? glossary = controls.ReadGlossary();
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
         var numbering = new WordNumberingReader(package, part, notices);
-        var styles = ReadWordStyles(package, part, notices);
+        var styles = ReadWordStyles(package, part, notices, out var tableStyles);
         var styleIds = styles?.ParagraphStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
+        var tableStyleIds = tableStyles?.Styles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
         var elements = body.Elements().ToArray();
         int tableIndex = 0;
@@ -59,7 +60,7 @@ internal static partial class OpenXmlFormat
             }
             else if (element.Name.LocalName == "tbl" && ReadTable(element, package, $"table:{tableIndex}",
                          paragraphs.Count == 0 ? null : paragraphs[^1].Id, null, 1, tables,
-                         part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds))
+                         part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds))
                 tableIndex++;
             else if (element.Name.LocalName != "sectPr")
             {
@@ -120,6 +121,7 @@ internal static partial class OpenXmlFormat
             Proofing = ReadWordDefaultProofing(package, part),
             Styles = styles,
             Tables = tables.ToImmutable(),
+            TableStyles = tableStyles,
             ListStyles = numbering.Styles,
             Lists = numbering.Lists,
             Assets = pictures.Assets,
@@ -225,7 +227,8 @@ internal static partial class OpenXmlFormat
     private static bool ReadTable(XElement node, PackageReader package, string tableKey, Guid? anchor, Guid? parentCell, int depth,
         ImmutableArray<TextTable>.Builder tables, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures, WordNumberingReader numbering,
-        WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls, HashSet<string>? styleIds)
+        WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls, HashSet<string>? styleIds,
+        HashSet<string>? tableStyleIds)
     {
         if (depth > TextTableHierarchy.MaximumDepth || tables.Count + depth > TextTableHierarchy.MaximumTables)
             throw new InvalidDataException("表格数量或嵌套层数超出容量。");
@@ -243,7 +246,9 @@ internal static partial class OpenXmlFormat
         int insertAt = tables.Count;
         var tableProperties = Child(node, "tblPr");
         bool unsupportedLayout = !package.UsesWorksIdentities &&
-            tableProperties?.Elements().Any(item => item.Name.LocalName is not ("tblW" or "tblLayout" or "tblCellMar")) == true;
+            tableProperties?.Elements().Any(item => item.Name.LocalName is not ("tblW" or "tblLayout" or "tblCellMar" or
+                "tblStyle" or "tblLook" or "shd" or "tblStyleRowBandSize" or "tblStyleColBandSize")) == true;
+        var design = ReadWordTableDesign(tableProperties, tableStyleIds, ref unsupportedLayout);
         var tableMargins = ReadWordTableMargins(Child(tableProperties, "tblCellMar"), ref unsupportedLayout);
         var layout = ReadWordTableLayout(Child(tableProperties, "tblLayout"), ref unsupportedLayout);
         var preferredWidth = ReadWordTableWidth(Child(tableProperties, "tblW"), ref unsupportedLayout);
@@ -281,7 +286,7 @@ internal static partial class OpenXmlFormat
                 {
                     if (block.Name.LocalName == "p") AddParagraph(block);
                     else if (ReadTable(block, package, NestedWordTableKey(key, childIndex), text.Count == 0 ? null : text[^1].Id, cellId, depth + 1,
-                        tables, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds)) childIndex++;
+                        tables, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds)) childIndex++;
                     else
                     {
                         unsupportedLayout = true;
@@ -293,7 +298,7 @@ internal static partial class OpenXmlFormat
                 if (!package.UsesWorksIdentities)
                     unsupportedLayout |= properties?.Elements().Any(item => item.Name.LocalName is not
                         ("tcW" or "gridSpan" or "vMerge" or "shd" or "tcMar" or "vAlign")) == true;
-                var model = new TextTableCell(cellId, text.ToImmutable(), span, HexColor(Attr(Child(properties, "shd"), "fill")))
+                var model = new TextTableCell(cellId, text.ToImmutable(), span, ReadWordTableFill(Child(properties, "shd"), ref unsupportedLayout))
                 {
                     Margins = ReadWordTableMargins(Child(properties, "tcMar"), ref unsupportedLayout),
                     PreferredWidth = ReadWordTableWidth(Child(properties, "tcW"), ref unsupportedLayout),
@@ -381,6 +386,7 @@ internal static partial class OpenXmlFormat
             VerticalMerges = vertical.Select(item => item.Range).Where(range => range.Bottom > range.Top).ToImmutableArray(),
             CellMargins = tableMargins,
             PreferredWidth = preferredWidth,
+            Design = design,
             Layout = layout
         });
         return true;
@@ -652,6 +658,7 @@ internal static partial class OpenXmlFormat
         package.Relationships(part, relationships, navigation.Relationships);
         if (document.Styles is not null) package.Identity(StyleSheetIdentityKey, StyleSheetMarker);
         var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing, document.Styles);
+        styles.Add(WriteWordTableStyles(document.TableStyles));
         styles.Add(notes.Styles());
         package.Add("word/styles.xml", styles, "application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml");
 
@@ -741,11 +748,14 @@ internal static partial class OpenXmlFormat
         package.Identity(key, table.Id);
         bool isFixed = table.Layout == TextTableLayout.Fixed;
         var properties = new XElement(W + "tblPr",
+            table.Design?.StyleId is { } style ? StyleProperty("tblStyle", style) : null,
+            WriteWordBandSizes(table.Design?.RowBandSize, table.Design?.ColumnBandSize),
             WriteWordTableWidth("tblW", table.PreferredWidth, isFixed ? table.ColumnWidths.Sum() : null),
             new XElement(W + "tblBorders", new[] { "top", "left", "bottom", "right", "insideH", "insideV" }.Select(edge =>
                 new XElement(W + edge, new XAttribute(W + "val", "single"), new XAttribute(W + "sz", 4), new XAttribute(W + "color", "C7D6CB")))),
+            WriteWordTableFill(table.Design?.Fill),
             new XElement(W + "tblLayout", new XAttribute(W + "type", isFixed ? "fixed" : "autofit")),
-            WriteWordTableMargins("tblCellMar", table.CellMargins));
+            WriteWordTableMargins("tblCellMar", table.CellMargins), WriteWordTableLook(table.Design?.Look));
         var grid = new XElement(W + "tblGrid", table.ColumnWidths.Select(width => new XElement(W + "gridCol", new XAttribute(W + "w", Twips(width)))));
         var slots = new TextTableGrid(table);
         var rows = table.Rows.Select((row, rowIndex) =>
@@ -769,7 +779,7 @@ internal static partial class OpenXmlFormat
                             cell.ColumnSpan != 1 ? new XElement(W + "gridSpan", new XAttribute(W + "val", cell.ColumnSpan)) : null,
                             slot.Range.Top != slot.Range.Bottom
                                 ? new XElement(W + "vMerge", slot.IsOwner ? new XAttribute(W + "val", "restart") : null) : null,
-                            cell.Fill is { } color ? new XElement(W + "shd", new XAttribute(W + "val", "clear"), new XAttribute(W + "fill", ColorValue(color))) : null,
+                            WriteWordTableFill(cell.Fill),
                             WriteWordTableMargins("tcMar", cell.Margins),
                             cell.VerticalAlignment != TextTableVerticalAlignment.Top ? new XElement(W + "vAlign",
                                 new XAttribute(W + "val", cell.VerticalAlignment == TextTableVerticalAlignment.Center ? "center" : "bottom")) : null),

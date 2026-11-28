@@ -1056,15 +1056,16 @@ public static partial class DocumentOutput
             internal TextDocument Document { get; } = document;
             internal TextTableHierarchy Tables { get; } = new(document.Tables);
             internal TextStyleResolver Styles { get; } = new(document.Styles);
+            internal TextTableStyleResolver TableStyles { get; } = new(document.TableStyles);
             internal ImmutableDictionary<Guid, TextListMarker> Numbering { get; } = TextNumbering.Resolve(document);
             internal ILookup<Guid, TextNoteEntry> Notes { get; } = notes;
         }
 
         private IEnumerable<ParagraphLine> LayoutWordParagraph(WordParagraphContext context, TextParagraph paragraph,
             float available, float size, bool bold, float pictureHeight, TextDocumentGrid? characterGrid = null,
-            Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true)
+            Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true, TextStyleProperties? tableStyle = null)
         {
-            var style = context.Styles.ForParagraph(paragraph);
+            var style = context.Styles.ForParagraph(paragraph, tableStyle);
             size = (float?)style.PointSize ?? size;
             bold = style.Bold ?? bold;
             var alignment = TextStyleResolver.Alignment(paragraph, style);

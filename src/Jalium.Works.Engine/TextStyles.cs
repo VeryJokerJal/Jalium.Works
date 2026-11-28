@@ -84,27 +84,37 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
         (paragraph.Role != ParagraphRole.Body && _styles?.ContainsKey(IdFor(paragraph.Role)) == true
             ? IdFor(paragraph.Role) : sheet?.DefaultStyleId);
 
-    internal TextStyleProperties ForParagraph(TextParagraph paragraph)
+    internal TextStyleProperties ForParagraph(TextParagraph paragraph, TextStyleProperties? tableStyle = null)
     {
         string? id = StyleFor(paragraph);
-        return id is not null ? Resolve(id) : sheet?.Defaults ?? Inherited;
+        if (tableStyle is null) return id is not null ? Resolve(id) : sheet?.Defaults ?? Inherited;
+        var baseline = Cascade(sheet?.Defaults ?? Inherited, tableStyle);
+        return id is not null ? Resolve(id, baseline, null) : baseline;
     }
 
-    internal TextStyleProperties Resolve(string id)
+    internal TextStyleProperties Resolve(string id) => Resolve(id, sheet?.Defaults ?? Inherited, _resolved);
+
+    private TextStyleProperties Resolve(string id, TextStyleProperties baseline, Dictionary<string, TextStyleProperties>? cache)
     {
-        if (_styles is null || !_styles.TryGetValue(id, out var style)) return sheet?.Defaults ?? Inherited;
-        if (_resolved.TryGetValue(id, out var cached)) return cached;
-        var properties = style.Properties;
-        var parent = style.BasedOn is { } basedOn ? Resolve(basedOn) : sheet?.Defaults ?? Inherited;
-        if (properties is null) return _resolved[id] = parent;
-        return _resolved[id] = new(
+        if (_styles is null || !_styles.TryGetValue(id, out var style)) return baseline;
+        if (cache?.TryGetValue(id, out var cached) == true) return cached;
+        var parent = style.BasedOn is { } basedOn ? Resolve(basedOn, baseline, cache) : baseline;
+        var resolved = Cascade(parent, style.Properties, toggle: true);
+        if (cache is not null) cache[id] = resolved;
+        return resolved;
+    }
+
+    internal static TextStyleProperties Cascade(TextStyleProperties parent, TextStyleProperties? properties, bool toggle = false)
+    {
+        if (properties is null) return parent;
+        return new(
             properties.Font ?? parent.Font, properties.PointSize ?? parent.PointSize, properties.Color ?? parent.Color,
-            Toggle(parent.Bold, properties.Bold), Toggle(parent.Italic, properties.Italic),
+            Flag(parent.Bold, properties.Bold), Flag(parent.Italic, properties.Italic),
             properties.Underline ?? parent.Underline, properties.Alignment ?? parent.Alignment,
             properties.SpaceBefore ?? parent.SpaceBefore, properties.SpaceAfter ?? parent.SpaceAfter,
             properties.OutlineLevel ?? parent.OutlineLevel);
 
-        static bool? Toggle(bool? inherited, bool? value) => value == true ? inherited != true : inherited;
+        bool? Flag(bool? inherited, bool? value) => toggle ? value == true ? inherited != true : inherited : value ?? inherited;
     }
 
     internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style) =>

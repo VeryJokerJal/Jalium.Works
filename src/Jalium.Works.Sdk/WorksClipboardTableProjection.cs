@@ -7,7 +7,7 @@ namespace Jalium.Works.Sdk;
 public static partial class WorksClipboard
 {
     internal static WorksTableClipboard ProjectTable(TextTable table, IReadOnlyDictionary<Guid, RasterAsset> sourceAssets,
-        TextStyleSheet? sourceStyles = null, TextTableHierarchy? hierarchy = null)
+        TextStyleSheet? sourceStyles = null, TextTableHierarchy? hierarchy = null, TextTableStyleSheet? sourceTableStyles = null)
     {
         if ((long)table.Rows.Length * table.ColumnWidths.Length > WorksClipboard.MaximumTableCells)
             throw new InvalidDataException("一次最多可复制 20,000 个表格单元格。");
@@ -15,16 +15,20 @@ public static partial class WorksClipboard
         var notices = ImmutableArray.CreateBuilder<WorksPasteNotice>();
         var assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
         var styles = new TextStyleResolver(sourceStyles);
+        var appearance = table.Design is not null || sourceTableStyles?.DefaultStyleId is not null
+            ? new TextTableStyleResolver(sourceTableStyles).ForTable(table) : null;
+        var grid = new TextTableGrid(table);
         bool mixed = false, typography = false, special = false, floating = false, colors = false, nested = false;
         var rows = ImmutableArray.CreateBuilder<WorksTableClipboardRow>(table.Rows.Length);
-        foreach (var row in table.Rows)
+        for (int rowIndex = 0; rowIndex < table.Rows.Length; rowIndex++)
         {
+            var row = table.Rows[rowIndex];
             var cells = ImmutableArray.CreateBuilder<WorksTableClipboardCell>();
             int used = 0;
-            foreach (var cell in row.Cells)
+            foreach (var slot in grid.Row(rowIndex))
             {
-                cells.Add(CopyCell(cell, row.Header));
-                used += cell.ColumnSpan;
+                cells.Add(CopyCell(slot.Cell, row.Header, appearance?.Resolve(slot)));
+                used += slot.Cell.ColumnSpan;
             }
             for (; used < table.ColumnWidths.Length; used++)
                 cells.Add(new("", 1, null, []));
@@ -43,12 +47,13 @@ public static partial class WorksClipboard
         WorksClipboard.Validate(result);
         return result;
 
-        WorksTableClipboardCell CopyCell(TextTableCell cell, bool header)
+        WorksTableClipboardCell CopyCell(TextTableCell cell, bool header, TextTableCellAppearance? tableStyle)
         {
             var text = new StringBuilder();
             var pictures = ImmutableArray.CreateBuilder<TextPicture>();
             CellStyle? chosen = null;
-            string? fill = ReadColor(cell.Fill);
+            string? shading = tableStyle?.Fill ?? cell.Fill;
+            string? fill = shading == TextTableStyleResolver.AutoFill ? null : ReadColor(shading);
             bool containsTables = hierarchy?.Children(cell.Id).Any() == true;
             nested |= containsTables;
             bool first = true;
@@ -56,7 +61,8 @@ public static partial class WorksClipboard
             {
                 if (!first) text.Append('\n');
                 first = false;
-                var style = styles.ForParagraph(paragraph);
+                var style = styles.ForParagraph(paragraph, cell.Paragraphs.Contains(paragraph) ? tableStyle?.Text : null);
+                if (tableStyle is not null) style = style with { Bold = style.Bold ?? header };
                 var alignment = TextStyleResolver.Alignment(paragraph, style);
                 var horizontal = alignment switch
                 {
@@ -85,7 +91,7 @@ public static partial class WorksClipboard
                     if (literal.Length == 0) continue;
                     var effective = TextStyleResolver.EffectiveRun(run.Format, style);
                     typography |= effective.Font is not null || effective.PointSize.HasValue || effective.Underline;
-                    var next = new CellStyle(effective.Bold || header, ReadColor(effective.Color), fill, Italic: effective.Italic)
+                    var next = new CellStyle(effective.Bold || tableStyle is null && header, ReadColor(effective.Color), fill, Italic: effective.Italic)
                         { HorizontalAlignment = horizontal };
                     if (chosen is null) chosen = next;
                     else mixed |= chosen != next;

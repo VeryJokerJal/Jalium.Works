@@ -65,7 +65,7 @@ internal static class WordTablePagination
         return margins is { IsEmpty: true } ? null : margins;
     }
 
-    private static TextTable UpdateCells(TextTable table, CellRange selection, Func<TextTableCell, TextTableCell> change)
+    internal static TextTable UpdateCells(TextTable table, CellRange selection, Func<TextTableCell, TextTableCell> change)
     {
         if (selection.Top < 0 || selection.Left < 0 || selection.Bottom >= table.Rows.Length || selection.Right >= table.ColumnWidths.Length)
             throw new ArgumentOutOfRangeException(nameof(selection), "请选择表格内的单元格。");

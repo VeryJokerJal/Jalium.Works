@@ -107,6 +107,7 @@ public static partial class DocumentOutput
             double? requested = PreferredTableWidth(table, available, intrinsic);
             double preferredReference = Math.Min(available, requested ?? available);
             var constraints = new TableColumnDemand[columns, columns];
+            var tableStyle = context.TableStyles.ForTable(table);
             foreach (var slot in grid.Owners())
             {
                 token.ThrowIfCancellationRequested();
@@ -114,9 +115,10 @@ public static partial class DocumentOutput
                 var margins = TextTableMargins.Resolve(slot.Cell.Margins, row.CellMargins, table.CellMargins);
                 double padding = Math.Min(available, margins.Left.GetValueOrDefault() + margins.Right.GetValueOrDefault());
                 float pictureHeight = Math.Max(1, bodyHeight - (float)(margins.Top.GetValueOrDefault() + margins.Bottom.GetValueOrDefault()) - 24);
+                var style = tableStyle.Resolve(slot).Text;
                 double narrow = 1, natural = 1, atomic = 1;
                 foreach (var paragraph in slot.Cell.Paragraphs)
-                    foreach (var line in LayoutWordParagraph(context, paragraph, float.PositiveInfinity, 10.75f, row.Header, pictureHeight))
+                    foreach (var line in LayoutWordParagraph(context, paragraph, float.PositiveInfinity, 10.75f, row.Header, pictureHeight, tableStyle: style))
                     {
                         double label = line.Label is { } marker ? line.MarkerX + marker.Width : 0;
                         narrow = Math.Max(narrow, Math.Max(label, line.Indent + MeasureWordTableUnbroken(line.Body)));

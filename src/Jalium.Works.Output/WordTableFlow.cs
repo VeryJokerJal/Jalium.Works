@@ -21,6 +21,7 @@ public static partial class DocumentOutput
         {
             var rows = new List<WordTableRowFlow>();
             var owners = new Dictionary<(int Row, int Column), WordTableCellFlow>();
+            var tableStyle = context.TableStyles.ForTable(table);
             int last = Math.Max(first, headerRows - 1);
             for (int index = first; index <= last; index++)
             {
@@ -37,9 +38,11 @@ public static partial class DocumentOutput
                     var (top, bottom) = FitTablePadding(margins.Top!.Value, margins.Bottom!.Value, bodyHeight - 34);
                     float innerHeight = Math.Max(1, bodyHeight - top - bottom);
                     float innerWidth = Math.Max(1, width - left - right);
-                    var items = WordTableCellItems(context, slot.Cell, model.Header, innerWidth, innerHeight).ToArray();
-                    var cell = new WordTableCellFlow(slot.Cell.Id, slot.Range, x, width, FixedPageColor.Parse(slot.Cell.Fill,
-                        model.Header ? 0xffe6efe7 : FixedPageColor.White), items, left, right, top, bottom, slot.Cell.VerticalAlignment);
+                    var appearance = tableStyle.Resolve(slot);
+                    var items = WordTableCellItems(context, slot.Cell, model.Header, innerWidth, innerHeight, appearance.Text).ToArray();
+                    uint fill = appearance.Fill == TextTableStyleResolver.AutoFill ? 0 : FixedPageColor.Parse(appearance.Fill, FixedPageColor.White);
+                    var cell = new WordTableCellFlow(slot.Cell.Id, slot.Range, x, width, fill, items,
+                        left, right, top, bottom, slot.Cell.VerticalAlignment);
                     owners.Add(key, cell);
                     return cell;
                 }).ToArray());
@@ -68,12 +71,12 @@ public static partial class DocumentOutput
         }
 
         private IEnumerable<WordTableItem> WordTableCellItems(WordParagraphContext context, TextTableCell cell, bool header,
-            float width, float height)
+            float width, float height, TextStyleProperties? style)
         {
             foreach (var child in NestedAfter(null)) yield return new(null, child);
             foreach (var paragraph in cell.Paragraphs)
             {
-                foreach (var line in LayoutWordParagraph(context, paragraph, width, 10.75f, header, Math.Max(1, height - 24)))
+                foreach (var line in LayoutWordParagraph(context, paragraph, width, 10.75f, header, Math.Max(1, height - 24), tableStyle: style))
                     yield return new(line, null);
                 foreach (var child in NestedAfter(paragraph.Id)) yield return new(null, child);
             }

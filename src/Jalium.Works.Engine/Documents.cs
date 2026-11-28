@@ -107,6 +107,8 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     public TextEditingProtection? EditingProtection { get; init; }
     public ImmutableArray<TextEditableRange> EditableRanges { get; init; } = [];
     public ImmutableArray<TextTable> Tables { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableStyleSheet? TableStyles { get; init; }
     public ImmutableArray<TextListStyle> ListStyles { get; init; } = [];
     public ImmutableArray<TextListInstance> Lists { get; init; } = [];
     public ImmutableDictionary<Guid, RasterAsset> Assets { get; init; } = ImmutableDictionary<Guid, RasterAsset>.Empty;
@@ -182,6 +184,9 @@ public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<d
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextTableMargins? CellMargins { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableDesign? Design { get; init; }
 
     [JsonIgnore]
     public int RepeatingHeaderRowCount => Rows.TakeWhile(row => row.Header).Count();

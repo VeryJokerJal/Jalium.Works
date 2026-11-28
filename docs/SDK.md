@@ -407,6 +407,21 @@ DOCX 使用 `gridSpan` 和 `vMerge` 保存矩形区域。JWORK 保留结构与�
 
 `SetTableDefaultCellMargins` 设置整张表的默认内边距，`SetTableCellMargins` 设置选区内的内边距，单位为磅。四边各自读取单元格设置、DOCX 行级默认值、表格默认值，最后使用 5 磅。`null` 继承，`0` 表示零边距。`SetTableCellVerticalAlignment` 支持靠上、居中和靠下。合并区域中的地址定位到首格。DOCX 和 JWORK 保存这些属性，固定页面预览、PDF 和 PNG 使用相同的分页设置。桌面表格窗格在「布局」中提供表头、行跨页、对齐和选区内边距。 [WordprocessingML 单元格边距](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1) · [分页和导出回归用例](../tests/Jalium.Works.Tests/WordTablePaginationTests.cs)
 
+### 命名样式与底纹
+
+`GetTableStyles` 读取文档的样式表。`SetTableStyle` 定义或更新 `TextTableStyle`，可通过 `BasedOn` 继承基样式，按整表、带状行列、首末行列和四角指定底纹及文字格式。`ApplyTableStyle` 将命名样式应用到表格。`ApplyTableStylePreset` 可在一次可撤销的编辑中定义并应用林青、海蓝或暖岩。
+
+```csharp
+WordSdk.ApplyTableStylePreset(word, tableId, WordTableStylePreset.Harbor);
+WordSdk.SetTableLook(word, tableId, TextTableLook.FirstRow | TextTableLook.LastRow | TextTableLook.BandedRows);
+WordSdk.SetTableBandSizes(word, tableId, rows: 2, columns: null);
+WordSdk.SetTableCellShading(word, tableId, new(new(1, 1), new(2, 2)), "#E6EFF6");
+```
+
+`SetTableBandSizes` 采用与 Word 兼容的 0 至 3。正数表示每组包含的行数或列数，`0` 关闭该方向的交替底纹，`null` 沿用样式带宽。单元格地址从零开始，选区包含两端。`SetTableShading` 设置整表背景，`SetTableCellShading` 设置选区内的直接底纹，`null` 恢复继承，`"auto"` 清除填充。`InspectTableCellStyle` 返回单元格的实际底纹及继承的文字格式。单元格直接底纹和直接文字格式优先于样式。
+
+桌面表格窗格的「样式」提供预设和行列开关。固定页面和复制表格沿用解析后的底纹与文字格式。DOCX 和 JWORK 往返保留受支持的样式。复杂边框及图案底纹会触发兼容告知，带有显式 RGB 后备色的主题底纹按该颜色读取。 [Word 的行带宽规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/77519f5b-08b3-4547-9f5d-0c4d87854220) · [样式与导出回归用例](../tests/Jalium.Works.Tests/WordTableStyleTests.cs)
+
 ## 跨应用粘贴
 
 `WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。矩形合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。

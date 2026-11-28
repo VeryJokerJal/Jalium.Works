@@ -16,6 +16,8 @@ public partial class WordEditor
     private readonly ConditionalWeakTable<DocumentSession, InlineCellDraft> _unsubmittedCellDrafts = new();
     private Canvas? _inlineCellLayer;
     private WordTextCanvas? _inlineCellEditor;
+    private Brush? _inlineCellBackground;
+    private Brush? _inlineCellCaret;
     private WordInlineTableCell? _selectedBodyCell;
     private InlineCellDraft? _inlineCellDraft;
     private bool _committingInlineCell;
@@ -25,6 +27,8 @@ public partial class WordEditor
         _inlineCellLayer = GetTemplateChild("PART_CellEditorLayer") as Canvas;
         _inlineCellEditor = GetTemplateChild("PART_CellEditor") as WordTextCanvas;
         if (_inlineCellEditor is not { } editor || _inlineCellLayer is null) return;
+        _inlineCellBackground = editor.Background;
+        _inlineCellCaret = editor.CaretBrush;
         editor.PreviewKeyDown += InlineCellEditorKey;
         editor.TextChanged += InlineCellEdited;
         editor.LostFocus += InlineCellLostFocus;
@@ -51,6 +55,8 @@ public partial class WordEditor
         }
         _inlineCellEditor = null;
         _inlineCellLayer = null;
+        _inlineCellBackground = null;
+        _inlineCellCaret = null;
     }
 
     private void SwitchInlineCellSession()
@@ -154,6 +160,9 @@ public partial class WordEditor
         var draft = new InlineCellDraft(session, cell, slot.Cell, flow, document.Assets, ViewStatus);
         editor.SetPictureAssets(document.Assets);
         var styles = new TextStyleResolver(document.Styles);
+        var tableStyle = new TextTableStyleResolver(document.TableStyles).ForTable(table).Resolve(slot);
+        draft.Shading = tableStyle.Fill is { } fill && fill != TextTableStyleResolver.AutoFill ? UiState.Brush(fill) : null;
+        draft.Caret = tableStyle.Text?.Color is { } color ? UiState.Brush(color) : null;
         var numbering = TextNumbering.Resolve(document);
         var margins = TextTableMargins.Resolve(slot.Cell.Margins, table.Rows[slot.Row].CellMargins, table.CellMargins);
         var padding = new Thickness(margins.Left!.Value * DipsPerPoint, margins.Top!.Value * DipsPerPoint,
@@ -163,7 +172,7 @@ public partial class WordEditor
         double width = Math.Max(1, placement.Bounds.Width - fitted.Left - fitted.Right - editor.BorderThickness.Left - editor.BorderThickness.Right);
         foreach (var model in slot.Cell.Paragraphs)
         {
-            var style = styles.ForParagraph(model);
+            var style = styles.ForParagraph(model, tableStyle.Text);
             var marker = numbering.GetValueOrDefault(model.Id);
             var paragraph = new Paragraph { TextAlignment = ToAlignment(TextStyleResolver.Alignment(model, style)) };
             ApplyRole(paragraph, model.Role, marker, style);
@@ -211,6 +220,8 @@ public partial class WordEditor
     {
         // The document session owns undo, including formatting and paragraph identities.
         editor.IsUndoEnabled = false;
+        editor.SetCurrentValue(Control.BackgroundProperty, draft.Shading ?? _inlineCellBackground);
+        editor.SetCurrentValue(RichTextBox.CaretBrushProperty, draft.Caret ?? _inlineCellCaret);
         editor.SetPictureAssets(draft.Assets);
         editor.SetEquationPresence(draft.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Equation is not null)));
         editor.SetControlPresence(draft.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.ContentControl is not null)));
@@ -405,6 +416,8 @@ public partial class WordEditor
         if (_inlineCellEditor is { } editor)
         {
             editor.Visibility = Visibility.Collapsed;
+            editor.SetCurrentValue(Control.BackgroundProperty, _inlineCellBackground);
+            editor.SetCurrentValue(RichTextBox.CaretBrushProperty, _inlineCellCaret);
             editor.SetPictureAssets(null);
             editor.SetInlineTableDocument(null);
             editor.TableParagraphId = null;
@@ -447,6 +460,8 @@ public partial class WordEditor
         internal IReadOnlyDictionary<Guid, RasterAsset> Assets { get; } = assets;
         internal string PreviousStatus { get; } = previousStatus;
         internal TextDocument? NestedPreview { get; set; }
+        internal Brush? Shading { get; set; }
+        internal Brush? Caret { get; set; }
         internal Dictionary<Paragraph, InlineCellParagraph> Projected { get; set; } = [];
         internal ImmutableArray<TextParagraph> Paragraphs { get; set; } = original.Paragraphs;
         internal Thickness Padding { get; set; }

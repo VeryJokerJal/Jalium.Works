@@ -18,7 +18,7 @@ public static partial class WordSdk
         var document = StyleDocument(session, revision);
         var paragraph = TextProofing.Find(document, paragraphId);
         var resolver = new TextStyleResolver(document.Styles ?? TextStyleResolver.BuiltIn);
-        var style = resolver.ForParagraph(paragraph);
+        var style = ResolveParagraphStyle(document, paragraph, resolver);
         return new(resolver.StyleFor(paragraph), style, TextStyleResolver.Alignment(paragraph, style),
             paragraph.OutlineLevel ?? style.OutlineLevel);
     }
@@ -30,7 +30,7 @@ public static partial class WordSdk
         var paragraph = TextProofing.Find(document, paragraphId);
         if ((uint)runIndex >= (uint)paragraph.Runs.Length) throw new ArgumentOutOfRangeException(nameof(runIndex));
         var styles = new TextStyleResolver(document.Styles ?? TextStyleResolver.BuiltIn);
-        return TextStyleResolver.EffectiveRun(paragraph.Runs[runIndex].Format, styles.ForParagraph(paragraph));
+        return TextStyleResolver.EffectiveRun(paragraph.Runs[runIndex].Format, ResolveParagraphStyle(document, paragraph, styles));
     }
 
     /// <summary>Creates or updates a style. Descendants are resolved from the new definition.</summary>
@@ -52,6 +52,21 @@ public static partial class WordSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         return session.GetSnapshot(revision).Document as TextDocument ??
-            throw new ArgumentException("仅文字文档支持段落样式。", nameof(session));
+            throw new ArgumentException("样式操作需要正文会话。", nameof(session));
+    }
+
+    private static TextStyleProperties ResolveParagraphStyle(TextDocument document, TextParagraph paragraph, TextStyleResolver styles)
+    {
+        if (document.Paragraphs.Contains(paragraph)) return styles.ForParagraph(paragraph);
+        var tableStyles = new TextTableStyleResolver(document.TableStyles);
+        foreach (var table in document.Tables)
+            foreach (var slot in new TextTableGrid(table).Owners())
+                if (slot.Cell.Paragraphs.Contains(paragraph))
+                {
+                    var selected = tableStyles.ForTable(table).Resolve(slot);
+                    var resolved = styles.ForParagraph(paragraph, selected.Text);
+                    return resolved with { Bold = resolved.Bold ?? table.Rows[slot.Row].Header };
+                }
+        return styles.ForParagraph(paragraph);
     }
 }

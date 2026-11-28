@@ -13,6 +13,6 @@ public static partial class WordSdk
     {
         var table = document.Tables.FirstOrDefault(item => item.Id == tableId) ??
             throw new ArgumentException("找不到要复制的 Word 表格。", nameof(tableId));
-        return WorksClipboard.ProjectTable(table, document.Assets, document.Styles, new TextTableHierarchy(document.Tables));
+        return WorksClipboard.ProjectTable(table, document.Assets, document.Styles, new TextTableHierarchy(document.Tables), document.TableStyles);
     }
 }

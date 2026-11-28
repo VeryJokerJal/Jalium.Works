@@ -22,6 +22,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
 [JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
 [JsonDerivedType(typeof(SetTextParagraphStyleAssignment), "setTextParagraphStyleAssignment")]
+[JsonDerivedType(typeof(SetTextTableStyle), "setTextTableStyle")]
 [JsonDerivedType(typeof(SetTextList), "setTextList")]
 [JsonDerivedType(typeof(SetParagraphNavigation), "setParagraphNavigation")]
 [JsonDerivedType(typeof(AddTextComment), "addTextComment")]
@@ -177,6 +178,7 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
         }
         DocumentValidation.TextBody(paragraphs, tables, assets);
         TextStyleResolver.ValidateAssignments(text.Styles, paragraphs, tables);
+        TextTableStyleResolver.ValidateAssignments(text.TableStyles, tables);
         TextContentControls.CheckLocks(text, paragraphs, tables);
         TextNumbering.Validate(text with { Paragraphs = paragraphs, Tables = tables });
         if (text.Paragraphs.SequenceEqual(paragraphs) && text.Tables.SequenceEqual(tables)) return text;
@@ -493,6 +495,7 @@ internal static class DocumentValidation
                 Assets(text.Assets);
                 TextBody(text.Paragraphs, text.Tables, text.Assets);
                 TextStyleResolver.Validate(text);
+                TextTableStyleResolver.Validate(text);
                 TextContentControls.ValidateItems(text.CustomXmlItems);
                 if (text.NativeGlossaryXml is not null) TextContentControls.ReadNative(text.NativeGlossaryXml, "glossaryDocument");
                 TextNumbering.Validate(text);

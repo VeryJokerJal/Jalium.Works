@@ -1918,6 +1918,28 @@
   <DataTemplate x:Key="Works.WordTableTab">
     <sdk:WorkButton Content="{Binding Name}" IsCurrent="{Binding IsCurrent}" Command="{Binding SelectCommand}" Height="29" Margin="0,0,3,0" />
   </DataTemplate>
+  <DataTemplate x:Key="Works.WordTableStyleChoice">
+    <sdk:WorkButton Width="82" Height="65" Margin="0,0,4,0" Padding="6,6" Command="{Binding SelectCommand}"
+                    IsCurrent="{Binding IsCurrent}" AccessibleName="{Binding Name}" ToolTip="{Binding Name}">
+      <StackPanel Width="66">
+        <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="4" ClipToBounds="True">
+          <Grid Height="26">
+            <Grid.RowDefinitions><RowDefinition Height="10" /><RowDefinition /><RowDefinition /></Grid.RowDefinitions>
+            <Border Background="{Binding HeaderBrush}" />
+            <Border Grid.Row="1" Background="{Binding BandBrush}" />
+            <Border Grid.Row="2" Background="{Binding BodyBrush}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" />
+            <Border Grid.RowSpan="3" Width="1" Background="{DynamicResource Works.Line}" HorizontalAlignment="Center" />
+          </Grid>
+        </Border>
+        <TextBlock Text="{Binding Name}" Foreground="{DynamicResource Works.Ink}" FontSize="12"
+                   TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" Margin="0,4,0,0" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.WordTableLookOption">
+    <sdk:WorkButton Height="27" Margin="0,0,2,2" Padding="7,0" Content="{Binding Label}" AccessibleName="{Binding Label}"
+                    Command="{Binding Command}" IsCurrent="{Binding IsCurrent}" />
+  </DataTemplate>
   <Style TargetType="{x:Type works:WordTables}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordTables}">
@@ -1940,6 +1962,8 @@
               <StackPanel>
                 <DockPanel>
                   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <sdk:WorkButton Height="30" Content="样式" Command="{Binding Styles.ToggleCommand}" IsCurrent="{Binding Styles.IsOpen}"
+                                    AccessibleName="表格样式和底纹" />
                     <sdk:WorkButton Height="30" Content="布局" Command="{Binding LayoutCommand}" IsCurrent="{Binding LayoutOpen}"
                                     AccessibleName="表格分页和单元格布局" />
                     <sdk:WorkButton Height="30" Content="复制表格" Command="{Binding CopyCommand}" AccessibleName="复制正文表格" />
@@ -2033,6 +2057,36 @@
                                  automation:AutomationProperties.Name="单元格下内边距，单位为磅" />
                       </StackPanel>
                     </Grid>
+                  </StackPanel>
+                </Border>
+                <Border x:Name="PART_TableStylePanel" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="7" Padding="9" Margin="0,6,0,3" Visibility="{Binding Styles.Visibility}">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="表格样式" FontSize="13" Margin="0,0,0,4" />
+                    <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                      <ItemsControl ItemsSource="{Binding Styles.Choices}" ItemTemplate="{StaticResource Works.WordTableStyleChoice}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                      </ItemsControl>
+                    </ScrollViewer>
+                    <ItemsControl Margin="0,4,0,4" ItemsSource="{Binding Styles.Options}" ItemTemplate="{StaticResource Works.WordTableLookOption}">
+                      <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    </ItemsControl>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,7,0,0">
+                      <WrapPanel>
+                        <Border Background="{Binding Styles.Swatch}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                                Width="17" Height="17" CornerRadius="4" VerticalAlignment="Center" Margin="0,0,6,0" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选区底纹" Margin="0,0,8,0" VerticalAlignment="Center" />
+                        <TextBox Width="80" Height="28" MaxLength="7" Style="{StaticResource Works.Field}" PlaceholderText="#RRGGBB"
+                                 IsReadOnly="{Binding Styles.ReadOnly}" Text="{Binding Styles.FillText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="选区底纹 RGB 颜色" />
+                        <sdk:WorkButton Height="28" Margin="3,0,0,0" Padding="6,0" Content="应用" Command="{Binding Styles.ApplyFillCommand}"
+                                        AccessibleName="应用选区底纹颜色" />
+                        <sdk:WorkButton Height="28" Padding="6,0" Content="继承" Command="{Binding Styles.InheritFillCommand}"
+                                        AccessibleName="继承表格样式底纹" />
+                        <sdk:WorkButton Height="28" Padding="6,0" Content="透明" Command="{Binding Styles.ClearFillCommand}"
+                                        AccessibleName="清除选区底纹" />
+                      </WrapPanel>
+                    </Border>
                   </StackPanel>
                 </Border>
                 <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,5,0,0" Padding="4,4,0,0">

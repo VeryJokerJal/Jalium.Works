@@ -9,7 +9,7 @@ using Jalium.Works.Output;
 
 namespace Jalium.Works.Word;
 
-public sealed class WordTables : Control
+public sealed partial class WordTables : Control
 {
     private readonly TableModel _model;
     private WordEditor? _editor;
@@ -24,6 +24,9 @@ public sealed class WordTables : Control
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableTab))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableStyleTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableStyleChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableLookOption))]
     public WordTables()
     {
         _model = new TableModel(this);
@@ -99,7 +102,7 @@ public sealed class WordTables : Control
                 _model.Tabs.Add(new TableTab(id, $"表格 {i + 1}", () => Select(id)));
             }
         }
-        if (!ReferenceEquals(old, Current))
+        if (!ReferenceEquals(old, Current) || previousDocument?.TableStyles != document.TableStyles || previousDocument?.Styles != document.Styles)
             RefreshGrid(reset: old?.Id != _selected);
         else if (!ReferenceEquals(previousDocument, document) && Current is { } table && _grid is { } grid)
             RequestColumnWidths(document, table, grid);
@@ -154,16 +157,22 @@ public sealed class WordTables : Control
         }
         var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
         var merges = ImmutableArray.CreateBuilder<WorksheetMerge>();
+        var tableStyle = new TextTableStyleResolver(_document?.TableStyles).ForTable(table);
+        var paragraphStyles = new TextStyleResolver(_document?.Styles);
         foreach (var slot in new TextTableGrid(table).Owners())
         {
             bool header = table.Rows[slot.Row].Header;
             var cell = slot.Cell;
-            var ink = cell.Paragraphs.SelectMany(paragraph => paragraph.Runs).FirstOrDefault(run => run.Text.Length > 0)?.Format;
-            var color = ink?.Color;
+            var look = tableStyle.Resolve(slot);
+            var paragraph = cell.Paragraphs.FirstOrDefault(para => para.Runs.Any(run => run.Text.Length > 0)) ?? cell.Paragraphs[0];
+            var inherited = paragraphStyles.ForParagraph(paragraph, look.Text);
+            var direct = paragraph.Runs.FirstOrDefault(run => run.Text.Length > 0)?.Format ?? new TextFormat();
+            var ink = TextStyleResolver.EffectiveRun(direct, inherited with { Bold = inherited.Bold ?? header });
+            var color = ink.Color;
             if (color?.Length != 7) color = null;
             cells[slot.Range.Start] = new(WordTableStructure.CellText(cell), CellValueKind.Text,
-                new(Bold: header || ink?.Bold == true, Color: color, Fill: cell.Fill ?? (header ? "#E5EDE4" : null),
-                    Italic: ink?.Italic == true));
+                new(Bold: ink.Bold, Color: color, Fill: look.Fill == TextTableStyleResolver.AutoFill ? null : look.Fill,
+                    Italic: ink.Italic));
             if (slot.Range.Count > 1) merges.Add(new(slot.Cell.Id, slot.Range));
         }
         var sheet = new Worksheet(table.Id, "Table", cells.ToImmutable()) { Merges = merges.ToImmutable() };
@@ -409,6 +418,7 @@ public sealed class WordTables : Control
         internal TableModel(WordTables owner)
         {
             _owner = owner;
+            Styles = new(owner, () => LayoutOpen = false);
             CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
             MergeCommand = new(owner.MergeCells, () => owner.CanMerge);
             SplitCommand = new(owner.SplitCell, () => owner.CanSplit);
@@ -435,6 +445,7 @@ public sealed class WordTables : Control
         public ObservableCollection<TableTab> ChildTabs { get; } = [];
         public WorksCommand InsertChildCommand { get; }
         public WorksCommand ParentCommand { get; }
+        public TableStyleTools Styles { get; }
         public string TablePath => _owner.TablePath();
         public Visibility ParentVisibility => UiState.Visible(_owner.ContainingCell is not null);
         public Visibility ChildrenVisibility => UiState.Visible(ChildTabs.Count != 0);
@@ -464,7 +475,13 @@ public sealed class WordTables : Control
         public bool LayoutOpen
         {
             get => _layoutOpen;
-            private set { if (Set(ref _layoutOpen, value)) { RefreshLayout(); Notify(nameof(LayoutVisibility)); } }
+            private set
+            {
+                if (!Set(ref _layoutOpen, value)) return;
+                if (value) Styles.Close();
+                RefreshLayout();
+                Notify(nameof(LayoutVisibility));
+            }
         }
         public Visibility LayoutVisibility => UiState.Visible(LayoutOpen);
         private bool CanApply => _owner.CanEdit && _owner.Current is not null && _owner._grid is not null;
@@ -528,6 +545,7 @@ public sealed class WordTables : Control
             CopyCommand.Requery(); MergeCommand.Requery(); SplitCommand.Requery(); AddRowCommand.Requery(); RemoveRowCommand.Requery();
             AddColumnCommand.Requery(); RemoveColumnCommand.Requery(); RemoveTableCommand.Requery();
             LayoutCommand.Requery();
+            Styles.Refresh();
             if (LayoutOpen) RefreshLayout();
         }
 

@@ -379,6 +379,13 @@ public partial class WordEditor : DocumentPane
         => Session?.Snapshot.Document is TextDocument doc && Execute(new ReplaceParagraphs(doc.Paragraphs, tables,
             RevisionAuthor: CurrentRevisionAuthor, RevisionTime: DateTimeOffset.UtcNow));
 
+    internal bool ApplyTableStylePreset(Guid tableId, WordTableStylePreset preset)
+    {
+        if (!TryCommitPendingInput() || Session?.Snapshot.Document is not TextDocument document ||
+            document.Tables.FirstOrDefault(table => table.Id == tableId) is not { } table) return false;
+        return Execute(WordTableStyling.ApplyPreset(document, table, preset, CurrentRevisionAuthor));
+    }
+
     private bool OpenInlineTableCell(WordInlineTableCell cell)
     {
         if (_tables is not { } tables || IsPageViewOpen || _tools.PageBands.IsOpen && !_tools.PageBands.Close()) return false;

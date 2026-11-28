@@ -9,21 +9,26 @@ internal static partial class OpenXmlFormat
     private static readonly Guid StyleSheetMarker = new("7f1e9d39-de7b-4a98-a49c-60f20dcbbaca");
 
     private static TextStyleSheet? ReadWordStyles(PackageReader package, string part,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
+        ImmutableArray<CompatibilityNotice>.Builder notices, out TextTableStyleSheet? tableStyles)
     {
-        if (package.Related(part, "styles") is not { } path || package.TryXml(path) is not { } root ||
-            package.UsesWorksIdentities && package.Identity(StyleSheetIdentityKey) != StyleSheetMarker)
+        tableStyles = null;
+        if (package.Related(part, "styles") is not { } path || package.TryXml(path) is not { } root)
+            return null;
+        tableStyles = ReadWordTableStyles(package, root, path, notices);
+        if (package.UsesWorksIdentities && package.Identity(StyleSheetIdentityKey) != StyleSheetMarker)
             return null;
         bool unsupported = root.Elements().Any(child => child.Name.LocalName is not ("style" or "docDefaults" or "latentStyles"));
         var defaults = Child(root, "docDefaults");
-        var defaultFormat = ReadProperties(Child(Child(defaults, "rPrDefault"), "rPr"), Child(Child(defaults, "pPrDefault"), "pPr"));
+        var defaultFormat = ReadWordStyleProperties(Child(Child(defaults, "rPrDefault"), "rPr"), Child(Child(defaults, "pPrDefault"), "pPr"), ref unsupported);
         var styles = new Dictionary<string, TextParagraphStyle>(StringComparer.Ordinal);
         string? defaultStyle = null;
         foreach (var definition in Items(root, "style"))
         {
             package.CheckCancellation();
             string? id = Attr(definition, "styleId");
-            if (Attr(definition, "type") != "paragraph")
+            string? kind = Attr(definition, "type");
+            if (kind == "table") continue;
+            if (kind != "paragraph")
             {
                 if (!package.UsesWorksIdentities || id is not ("Hyperlink" or "FootnoteReference" or "EndnoteReference" or "DefaultParagraphFont"))
                     unsupported = true;
@@ -35,7 +40,7 @@ internal static partial class OpenXmlFormat
                 continue;
             }
             string? name = Attr(Child(definition, "name"), "val");
-            var format = ReadProperties(Child(definition, "rPr"), Child(definition, "pPr"));
+            var format = ReadWordStyleProperties(Child(definition, "rPr"), Child(definition, "pPr"), ref unsupported);
             if (definition.Elements().Any(child => child.Name.LocalName is not
                 ("name" or "basedOn" or "next" or "qFormat" or "uiPriority" or "semiHidden" or "unhideWhenUsed" or "pPr" or "rPr")))
                 unsupported = true;
@@ -57,40 +62,41 @@ internal static partial class OpenXmlFormat
             }
         }
         if (unsupported)
-            notices.Add(Loss("DOC-STYLESET", path, "部分样式元数据、主题、链接或表格样式以原文件保留。编辑副本保存受支持的段落样式。"));
+            notices.Add(Loss("DOC-STYLESET", path, "部分样式元数据、主题或链接样式以原文件保留。编辑副本保存受支持的样式。"));
         if (styles.Count == 0 && defaultFormat is null) return null;
         return new([.. styles.Values], defaultStyle, defaultFormat);
 
-        TextStyleProperties? ReadProperties(XElement? run, XElement? paragraph)
-        {
-            if (run?.Elements().Any(child => child.Name.LocalName is not
-                    ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof")) == true ||
-                paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "spacing" or "outlineLvl")) == true)
-                unsupported = true;
-            var fonts = Child(run, "rFonts");
-            string? font = Attr(fonts, "ascii") ?? Attr(fonts, "hAnsi") ?? Attr(fonts, "eastAsia") ?? Attr(fonts, "cs");
-            if (fonts?.Attributes().Any(attribute => attribute.Name.LocalName.EndsWith("Theme", StringComparison.OrdinalIgnoreCase) ||
-                (attribute.Name.LocalName is "ascii" or "hAnsi" or "eastAsia" or "cs") && attribute.Value != font) == true ||
-                Child(run, "color")?.Attributes().Any(attribute => attribute.Name.LocalName.StartsWith("theme", StringComparison.OrdinalIgnoreCase)) == true)
-                unsupported = true;
-            if (font is not null && !TextStyleResolver.ValidName(font)) { unsupported = true; font = null; }
-            var format = ReadWordRunFormat(run);
-            var spacing = Child(paragraph, "spacing");
-            if (spacing?.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not ("before" or "after")) == true)
-                unsupported = true;
-            var properties = new TextStyleProperties(font, format.PointSize, format.Color,
-                StyleFlag(run, "b"), StyleFlag(run, "i"), StyleFlag(run, "u"),
-                ReadWordAlignment(Attr(Child(paragraph, "jc"), "val")),
-                ReadSpace("before"), ReadSpace("after"), ReadWordOutline(Attr(Child(paragraph, "outlineLvl"), "val")));
-            return properties == new TextStyleProperties() ? null : properties;
+    }
 
-            double? ReadSpace(string name)
-            {
-                if (Attr(spacing, name) is not { } source) return null;
-                if (OptionalInt(source) is >= 0 and <= 31680 and var value) return value / 20d;
-                unsupported = true;
-                return null;
-            }
+    private static TextStyleProperties? ReadWordStyleProperties(XElement? run, XElement? paragraph, ref bool unsupported)
+    {
+        if (run?.Elements().Any(child => child.Name.LocalName is not
+                ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof")) == true ||
+            paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "spacing" or "outlineLvl")) == true)
+            unsupported = true;
+        var fonts = Child(run, "rFonts");
+        string? font = Attr(fonts, "ascii") ?? Attr(fonts, "hAnsi") ?? Attr(fonts, "eastAsia") ?? Attr(fonts, "cs");
+        if (fonts?.Attributes().Any(attribute => attribute.Name.LocalName.EndsWith("Theme", StringComparison.OrdinalIgnoreCase) ||
+            (attribute.Name.LocalName is "ascii" or "hAnsi" or "eastAsia" or "cs") && attribute.Value != font) == true ||
+            Child(run, "color")?.Attributes().Any(attribute => attribute.Name.LocalName.StartsWith("theme", StringComparison.OrdinalIgnoreCase)) == true)
+            unsupported = true;
+        if (font is not null && !TextStyleResolver.ValidName(font)) { unsupported = true; font = null; }
+        var format = ReadWordRunFormat(run);
+        var spacing = Child(paragraph, "spacing");
+        if (spacing?.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not ("before" or "after")) == true)
+            unsupported = true;
+        var properties = new TextStyleProperties(font, format.PointSize, format.Color,
+            StyleFlag(run, "b"), StyleFlag(run, "i"), StyleFlag(run, "u"),
+            ReadWordAlignment(Attr(Child(paragraph, "jc"), "val")),
+            ReadSpace(spacing, "before", ref unsupported), ReadSpace(spacing, "after", ref unsupported), ReadWordOutline(Attr(Child(paragraph, "outlineLvl"), "val")));
+        return properties == new TextStyleProperties() ? null : properties;
+
+        static double? ReadSpace(XElement? spacing, string name, ref bool unsupported)
+        {
+            if (Attr(spacing, name) is not { } source) return null;
+            if (OptionalInt(source) is >= 0 and <= 31680 and var value) return value / 20d;
+            unsupported = true;
+            return null;
         }
     }
 
