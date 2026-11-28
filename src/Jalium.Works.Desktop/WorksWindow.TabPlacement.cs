@@ -1,0 +1,147 @@
+using System.Runtime.InteropServices;
+using Jalium.UI;
+using Jalium.UI.Controls;
+
+namespace Jalium.Works.Desktop;
+
+public partial class WorksWindow
+{
+    internal void PlaceDetachedWindow(WorksWindow source, Point? windowPosition)
+    {
+        var drop = windowPosition ?? new Point(185, 78);
+        var minimum = new Size(MinWidth, MinHeight);
+        var preferred = new Size(Math.Max(MinWidth, Math.Min(1160, source.ActualWidth * .86)),
+            Math.Max(MinHeight, Math.Min(820, source.ActualHeight * .88)));
+
+        if (OperatingSystem.IsWindows())
+        {
+            var anchor = source.PointToScreen(drop);
+            uint dpi = GetDpiForSystem();
+            double initialScale = dpi > 0 ? dpi / 96.0 : 1;
+            var workArea = GetWindowsWorkArea(anchor, initialScale);
+            PlaceWithin(workArea, anchor, preferred, minimum, initialScale);
+            SourceInitialized += AlignAfterMonitorDpiIsKnown;
+            return;
+
+            void AlignAfterMonitorDpiIsKnown(object? sender, EventArgs args)
+            {
+                SourceInitialized -= AlignAfterMonitorDpiIsKnown;
+                if (DpiScale > 0 && DpiScale != initialScale)
+                    PlaceWithin(workArea, anchor, preferred, minimum, DpiScale);
+            }
+        }
+
+        if (OperatingSystem.IsLinux() && GetPlatform() == LinuxX11)
+        {
+            var anchor = new Point(
+                ((double.IsFinite(source.Left) ? source.Left : 0) + drop.X) * source.DpiScale,
+                ((double.IsFinite(source.Top) ? source.Top : 0) + drop.Y) * source.DpiScale);
+            var workArea = GetX11WorkArea(anchor);
+            double scale = GetPlatformDpiScale();
+            if (!workArea.IsEmpty && scale > 0)
+            {
+                PlaceWithin(workArea, anchor, preferred, minimum, scale);
+                return;
+            }
+        }
+
+        // On Wayland the compositor places top-level windows.
+        Width = preferred.Width;
+        Height = preferred.Height;
+    }
+
+    private void PlaceWithin(Rect area, Point anchor, Size preferred, Size minimum, double scale)
+    {
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        double availableWidth = area.Width / scale;
+        double availableHeight = area.Height / scale;
+        MinWidth = Math.Min(minimum.Width, availableWidth);
+        MinHeight = Math.Min(minimum.Height, availableHeight);
+        Width = Math.Min(preferred.Width, availableWidth);
+        Height = Math.Min(preferred.Height, availableHeight);
+        double left = area.Left / scale;
+        double top = area.Top / scale;
+        Left = Math.Clamp(anchor.X / scale - 108, left, left + (availableWidth - Width));
+        Top = Math.Clamp(anchor.Y / scale - 35, top, top + (availableHeight - Height));
+    }
+
+    private static Rect GetWindowsWorkArea(Point anchor, double scale)
+    {
+        var monitor = MonitorFromPoint(new ScreenPoint { X = (int)anchor.X, Y = (int)anchor.Y }, MonitorDefaultToNearest);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor != 0 && GetMonitorInfo(monitor, ref info) != 0)
+        {
+            var area = info.WorkArea;
+            return new Rect(area.Left, area.Top, area.Right - area.Left, area.Bottom - area.Top);
+        }
+        var fallback = SystemParameters.WorkArea;
+        return new Rect(fallback.X * scale, fallback.Y * scale, fallback.Width * scale, fallback.Height * scale);
+    }
+
+    private static Rect GetX11WorkArea(Point anchor)
+    {
+        // Monitor bounds use screen pixels, matching the native window creation coordinates.
+        var fallback = Rect.Empty;
+        int count = GetPlatformMonitorCount();
+        for (int index = 0; index < count; index++)
+        {
+            if (GetPlatformMonitorInfo(index, out var monitor) != 0 || monitor.WorkWidth <= 0 || monitor.WorkHeight <= 0)
+                continue;
+
+            var workArea = new Rect(monitor.WorkX, monitor.WorkY, monitor.WorkWidth, monitor.WorkHeight);
+            if (new Rect(monitor.X, monitor.Y, monitor.Width, monitor.Height).Contains(anchor))
+                return workArea;
+            if (fallback.IsEmpty || monitor.IsPrimary != 0)
+                fallback = workArea;
+        }
+        return fallback;
+    }
+
+    private const uint MonitorDefaultToNearest = 2;
+    private const int LinuxX11 = 2;
+    private const string PlatformLibrary = "jalium.native.platform";
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetDpiForSystem();
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromPoint(ScreenPoint point, uint flags);
+
+    [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
+    private static partial int GetMonitorInfo(nint monitor, ref MonitorInfo info);
+
+    [LibraryImport(PlatformLibrary, EntryPoint = "jalium_platform_get_current")]
+    private static partial int GetPlatform();
+
+    [LibraryImport(PlatformLibrary, EntryPoint = "jalium_platform_get_system_dpi_scale")]
+    private static partial float GetPlatformDpiScale();
+
+    [LibraryImport(PlatformLibrary, EntryPoint = "jalium_platform_get_monitor_count")]
+    private static partial int GetPlatformMonitorCount();
+
+    [LibraryImport(PlatformLibrary, EntryPoint = "jalium_platform_get_monitor_info")]
+    private static partial int GetPlatformMonitorInfo(int index, out PlatformMonitor info);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenPoint { internal int X, Y; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ScreenRect { internal int Left, Top, Right, Bottom; }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct MonitorInfo
+    {
+        internal int Size;
+        internal ScreenRect Screen, WorkArea;
+        internal uint Flags;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PlatformMonitor
+    {
+        internal int X, Y, Width, Height;
+        internal int WorkX, WorkY, WorkWidth, WorkHeight;
+        internal float Scale;
+        internal int RefreshRate, IsPrimary;
+    }
+}

@@ -20,7 +20,7 @@ internal sealed partial class WorkspaceModel
         return PersistAsync();
     }
 
-    internal Task DetachTabAsync(DocumentTab tab, Point? screenPosition)
+    internal Task DetachTabAsync(DocumentTab tab, Point? windowPosition)
     {
         if (!CanMoveTab(tab) || !tab.Editor.TryCommitPendingInput())
             return Task.CompletedTask;
@@ -32,7 +32,7 @@ internal sealed partial class WorkspaceModel
         var target = destination.Model;
         try
         {
-            destination.PlaceDetachedWindow(_window, screenPosition);
+            destination.PlaceDetachedWindow(_window, windowPosition);
             RemoveTab(tab);
             tab.TransferTo(target);
             target.Tabs.Add(tab);
@@ -40,6 +40,8 @@ internal sealed partial class WorkspaceModel
             destination.Show();
             destination.Activate();
             tab.Editor.Activate();
+            _window.RequestFullInvalidation();
+            _window.InvalidateWindow();
         }
         catch
         {

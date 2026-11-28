@@ -42,17 +42,6 @@ public partial class WorksWindow : Window
     internal WorkspaceModel Model => _model;
     internal bool IsClosingWorkspace => _closing || _approvedClose;
 
-    internal void PlaceDetachedWindow(WorksWindow source, Point? screenPosition)
-    {
-        double scale = source.DpiScale;
-        var anchor = screenPosition ?? source.PointToScreen(new Point(185, 78));
-        WindowStartupLocation = WindowStartupLocation.Manual;
-        Width = Math.Max(MinWidth, Math.Min(1160, source.ActualWidth * .86));
-        Height = Math.Max(MinHeight, Math.Min(820, source.ActualHeight * .88));
-        Left = anchor.X / scale - 108;
-        Top = anchor.Y / scale - 35;
-    }
-
     internal void CloseFailedTransfer()
     {
         _approvedClose = true;

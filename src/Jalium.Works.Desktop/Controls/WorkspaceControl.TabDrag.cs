@@ -99,11 +99,11 @@ public partial class WorkspaceControl
 
         var position = e.GetPosition(this);
         UpdateTabDrag(drag, position);
-        Point? screen = drag.Detach ? PointToScreen(position) : null;
+        Point? windowPosition = drag.Detach ? e.GetPosition(drag.Model.Window) : null;
         CancelTabDrag();
         e.Handled = true;
         _ = drag.Model.Run(() => drag.Detach
-            ? drag.Model.DetachTabAsync(drag.Tab, screen)
+            ? drag.Model.DetachTabAsync(drag.Tab, windowPosition)
             : drag.Model.ReorderTabAsync(drag.Tab, drag.Index));
     }
 
