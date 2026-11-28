@@ -35,6 +35,40 @@ public static partial class DocumentOutput
         private void LocateEndnote(WordAnchorLocator? anchors, NoteLine note, float x, float top, float width, int page, int label)
             => DrawNoteBody(null, anchors, note, x, top, width, page, label);
 
+        private void DrawWordParagraphFragment(FixedPageCanvas canvas, ParagraphLine line, float x, float y, float width,
+            float baselineOffset, PdfWordTagPlan? tags = null)
+        {
+            if (line.Label is { } marker)
+                DrawFragment(marker, x + line.MarkerX, y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
+            var body = line.PlaceBody(x, y, width, baselineOffset);
+            DrawFragment(line.Body, body.Left, body.Top, body.Width, line.Alignment, label: false);
+
+            void DrawFragment(TextLine fragment, float left, float top, float measure, ParagraphAlignment alignment, bool label)
+            {
+                if (tags is null || !fragment.Spans.Any(span => span.Picture is not null || !string.IsNullOrWhiteSpace(span.Text)))
+                {
+                    DrawLine(canvas, fragment, left, top, measure, alignment);
+                    return;
+                }
+                tags.Record(_pageCount, line.ParagraphId, label);
+                canvas.BeginTag();
+                try { DrawLine(canvas, fragment, left, top, measure, alignment); }
+                finally { canvas.EndTag(); }
+            }
+        }
+
+        private static void BeginWordTableCell(FixedPageCanvas canvas, float x, float y, float width, float height, uint fill,
+            bool top, bool bottom)
+        {
+            var bounds = FixedPageRect.Create(x, y, width, height);
+            Fill(canvas, bounds, fill);
+            if (top && bottom) Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
+            else canvas.DrawPath(WordTableBorderPath(x, y, width, height, top, bottom), null,
+                new(WordTableBorder, WordTableBorderWidth, SlideSvgLineCap.Butt, SlideSvgLineJoin.Miter, 4));
+            canvas.Save();
+            canvas.ClipRect(bounds);
+        }
+
         private sealed class FixedWordDrawing(PageRenderer renderer, PageTarget target) : IWordCompatibilityDrawing
         {
             private FixedPageCanvas? _output;
@@ -80,25 +114,8 @@ public static partial class DocumentOutput
 
             public void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null)
             {
-                if (_body is not { } canvas) return;
-                float baselineOffset = ascent ?? line.Ascent;
-                if (line.Label is { } marker)
-                    DrawFragment(marker, x + line.MarkerX, y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
-                var body = line.PlaceBody(x, y, width, baselineOffset);
-                DrawFragment(line.Body, body.Left, body.Top, body.Width, line.Alignment, label: false);
-
-                void DrawFragment(TextLine fragment, float leftEdge, float topEdge, float measure, ParagraphAlignment alignment, bool label)
-                {
-                    if (_repeatedHeader || renderer.WordTags is not { } tags || !fragment.Spans.Any(span => span.Picture is not null || !string.IsNullOrWhiteSpace(span.Text)))
-                    {
-                        renderer.DrawLine(canvas, fragment, leftEdge, topEdge, measure, alignment);
-                        return;
-                    }
-                    tags.Record(renderer._pageCount, line.ParagraphId, label);
-                    canvas.BeginTag();
-                    try { renderer.DrawLine(canvas, fragment, leftEdge, topEdge, measure, alignment); }
-                    finally { canvas.EndTag(); }
-                }
+                if (_body is { } canvas) renderer.DrawWordParagraphFragment(canvas, line, x, y, width, ascent ?? line.Ascent,
+                    _repeatedHeader ? null : renderer.WordTags);
             }
 
             public void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment)
@@ -115,14 +132,7 @@ public static partial class DocumentOutput
 
             public void BeginTableCell(float x, float y, float width, float height, uint fill, bool top, bool bottom)
             {
-                if (_body is not { } canvas) return;
-                var bounds = FixedPageRect.Create(x, y, width, height);
-                Fill(canvas, bounds, fill);
-                if (top && bottom) Stroke(canvas, bounds, WordTableBorder, WordTableBorderWidth);
-                else canvas.DrawPath(WordTableBorderPath(x, y, width, height, top, bottom), null,
-                    new(WordTableBorder, WordTableBorderWidth, SlideSvgLineCap.Butt, SlideSvgLineJoin.Miter, 4));
-                canvas.Save();
-                canvas.ClipRect(bounds);
+                if (_body is { } canvas) BeginWordTableCell(canvas, x, y, width, height, fill, top, bottom);
             }
 
             public void BeginTableHeaderRepeat()

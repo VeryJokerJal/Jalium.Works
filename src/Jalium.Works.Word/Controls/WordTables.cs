@@ -116,6 +116,33 @@ public sealed class WordTables : Control
         UpdateToolbar();
     }
 
+    internal bool FocusInlineCell(WordInlineTableCell target)
+    {
+        Commit();
+        if (_document?.Tables.FirstOrDefault(table => table.Id == target.TableId) is not { } table) return false;
+        var shape = new TextTableGrid(table);
+        var address = target.Address;
+        if (address.Row >= table.Rows.Length || address.Column >= table.ColumnWidths.Length || shape.Resolve(address).Cell.Id != target.CellId)
+        {
+            var owner = shape.Owners().FirstOrDefault(slot => slot.Cell.Id == target.CellId);
+            if (owner.Cell is null) return false;
+            address = owner.Range.Start;
+        }
+
+        Select(target.TableId);
+        if (_grid is null) ApplyTemplate();
+        if (_grid is not { } grid) return false;
+        grid.Select(address, address, scroll: true);
+        _editor?.TrackInlineTableSelection(table.Id, grid.Anchor);
+        if (!grid.Focus())
+            Dispatcher.BeginInvoke(() =>
+            {
+                if (ReferenceEquals(_grid, grid) && IsVisible && Current?.Id == target.TableId && grid.Anchor == address)
+                    grid.Focus();
+            });
+        return true;
+    }
+
     private void RefreshGrid(bool reset)
     {
         if (_grid is null)
@@ -197,7 +224,12 @@ public sealed class WordTables : Control
         _model.Refresh();
     }
 
-    private void SelectionChanged(object? sender, EventArgs e) => _model.Refresh();
+    private void SelectionChanged(object? sender, EventArgs e)
+    {
+        _model.Refresh();
+        if (_grid is { } grid && Current is { } table)
+            _editor?.TrackInlineTableSelection(table.Id, grid.Anchor);
+    }
 
     private long SelectedCellCount => _grid?.Selection.Count ?? 0;
     private long ActiveMergeCount => _grid is { Sheet: { } sheet } grid ? sheet.MergeAt(grid.Anchor)?.Range.Count ?? 1 : 0;

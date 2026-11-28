@@ -38,7 +38,7 @@ public static partial class DocumentOutput
                     float innerHeight = Math.Max(1, bodyHeight - top - bottom);
                     float innerWidth = Math.Max(1, width - left - right);
                     var items = WordTableCellItems(context, slot.Cell, model.Header, innerWidth, innerHeight).ToArray();
-                    var cell = new WordTableCellFlow(slot.Range, x, width, FixedPageColor.Parse(slot.Cell.Fill,
+                    var cell = new WordTableCellFlow(slot.Cell.Id, slot.Range, x, width, FixedPageColor.Parse(slot.Cell.Fill,
                         model.Header ? 0xffe6efe7 : FixedPageColor.White), items, left, right, top, bottom, slot.Cell.VerticalAlignment);
                     owners.Add(key, cell);
                     return cell;
@@ -85,6 +85,11 @@ public static partial class DocumentOutput
         {
             var grid = new TextTableGrid(table);
             var edges = WordTableEdges(context, table, grid, width, height);
+            if (context.ContinuousTables)
+            {
+                foreach (var band in MeasureContinuousTable(context, table, grid, edges, height)) yield return band;
+                yield break;
+            }
             int headerRows = table.RepeatingHeaderRowCount;
             bool capture = headerRows > 0 && headerRows < table.Rows.Length &&
                 !table.VerticalMerges.Any(range => range.Top < headerRows && range.Bottom >= headerRows);
@@ -144,6 +149,17 @@ public static partial class DocumentOutput
                 headHeight += band.Height;
                 if (next == headerRows) repeat = new(table.Id, headHeight, header.ToArray());
                 return band;
+            }
+        }
+
+        private IEnumerable<WordNestedBand> MeasureContinuousTable(WordParagraphContext context, TextTable table, TextTableGrid grid,
+            float[] edges, float height)
+        {
+            for (int first = 0; first < table.Rows.Length;)
+            {
+                var group = MeasureWordTableGroup(context, table, grid, edges, first, height);
+                yield return CompleteTableBand(table.Id, group, first);
+                first += group.Length;
             }
         }
 

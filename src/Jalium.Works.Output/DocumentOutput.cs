@@ -1052,13 +1052,14 @@ public static partial class DocumentOutput
             }
         }
 
-        private sealed class WordParagraphContext(TextDocument document, ILookup<Guid, TextNoteEntry> notes)
+        private sealed class WordParagraphContext(TextDocument document, ILookup<Guid, TextNoteEntry> notes, bool continuousTables = false)
         {
             internal TextDocument Document { get; } = document;
             internal TextTableHierarchy Tables { get; } = new(document.Tables);
             internal TextStyleResolver Styles { get; } = new(document.Styles);
             internal ImmutableDictionary<Guid, TextListMarker> Numbering { get; } = TextNumbering.Resolve(document);
             internal ILookup<Guid, TextNoteEntry> Notes { get; } = notes;
+            internal bool ContinuousTables { get; } = continuousTables;
         }
 
         private IEnumerable<ParagraphLine> LayoutWordParagraph(WordParagraphContext context, TextParagraph paragraph,
@@ -1115,9 +1116,10 @@ public static partial class DocumentOutput
         private readonly record struct WordTableCellSlice(WordTableCellFlow Cell, int Start, int End, float TextOffset,
             float LeadingSpace, bool TopEdge, bool BottomEdge, float? Height = null, WordNestedBand? NestedHeader = null);
 
-        private sealed class WordTableCellFlow(CellRange range, float x, float width, uint fill, WordTableItem[] items,
+        private sealed class WordTableCellFlow(Guid cellId, CellRange range, float x, float width, uint fill, WordTableItem[] items,
             float leftPadding, float rightPadding, float topPadding, float bottomPadding, TextTableVerticalAlignment alignment)
         {
+            internal Guid CellId { get; } = cellId;
             internal CellRange Range { get; } = range;
             internal float X { get; } = x;
             internal float Width { get; } = width;

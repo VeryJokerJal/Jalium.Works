@@ -8,7 +8,7 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Word;
 
-/// <summary>Renders the raster previews carried by the Word editor's text positions.</summary>
+/// <summary>Renders document objects at the Word editor's text positions.</summary>
 public sealed partial class WordTextCanvas : RichTextBox
 {
     private const double DipsPerPoint = 96d / 72d;
@@ -27,10 +27,16 @@ public sealed partial class WordTextCanvas : RichTextBox
     public WordTextCanvas()
     {
         TextChanged += (_, _) => InvalidatePictures();
-        Loaded += (_, _) => BindScrollViewer();
+        Loaded += (_, _) => { BindScrollViewer(); RequestInlineTableLayout(); };
+        SizeChanged += (_, args) =>
+        {
+            _inlineTableTops.Clear();
+            if (args.WidthChanged) RequestInlineTableLayout();
+        };
         Unloaded += (_, _) =>
         {
             SetScrollViewer(null);
+            ReleaseInlineTables();
             _images.Dispose();
             ClearEquationPreviews();
             _crops.Clear();
@@ -54,6 +60,7 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     internal void InvalidatePictures()
     {
+        _inlineTableTops.Clear();
         _positionsDirty = true;
         _frameRegion = Rect.Empty;
         InvalidateVisual();
@@ -95,11 +102,14 @@ public sealed partial class WordTextCanvas : RichTextBox
     protected override void OnPostRender(DrawingContext drawingContext)
     {
         base.OnPostRender(drawingContext);
-        if (!_hasEquations && !_hasControls && (_assets is null || _assets.Count == 0) || RenderSize.Width <= 0 || RenderSize.Height <= 0)
+        bool hasMarkers = _hasEquations || _hasControls || _assets?.Count > 0;
+        if (_inlineTableSlots.Count == 0 && !hasMarkers || RenderSize.Width <= 0 || RenderSize.Height <= 0)
             return;
-        if (_positionsDirty) IndexPictures();
         var viewport = VisibleViewport();
         if (viewport.IsEmpty || viewport.Width <= 0 || viewport.Height <= 0) return;
+        DrawInlineTables(drawingContext, viewport);
+        if (!hasMarkers) return;
+        if (_positionsDirty) IndexPictures();
         DrawEquationMarkers(drawingContext, viewport);
         DrawControlMarkers(drawingContext, viewport);
         if (_positions.Count == 0)

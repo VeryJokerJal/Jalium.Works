@@ -9,6 +9,7 @@ using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.UI.Styling;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.Word;
 
@@ -74,7 +75,14 @@ public partial class WordEditor : DocumentPane
         }
         if (_editor is not null)
         {
-            if (_editor is WordTextCanvas previousCanvas) previousCanvas.SetPictureAssets(null);
+            if (_editor is WordTextCanvas previousCanvas)
+            {
+                previousCanvas.SetPictureAssets(null);
+                previousCanvas.SetInlineTableDocument(null);
+                previousCanvas.TableParagraphId = null;
+                previousCanvas.OpenInlineTableCell = null;
+                previousCanvas.InlineTableError = null;
+            }
             _editor.TextChanged -= Edited;
             _editor.SelectionChanged -= StyleSelectionChanged;
             _editor.PreviewKeyDown -= HandleFormatShortcut;
@@ -112,6 +120,12 @@ public partial class WordEditor : DocumentPane
         else SetPageViewOpen(false);
         if (_editor is not null)
         {
+            if (_editor is WordTextCanvas canvas)
+            {
+                canvas.TableParagraphId = paragraph => _paragraphMap.TryGetValue(paragraph, out var info) ? info.Id : null;
+                canvas.OpenInlineTableCell = OpenInlineTableCell;
+                canvas.InlineTableError = message => Report?.Invoke(message);
+            }
             _editor.TextChanged += Edited;
             _editor.SelectionChanged += StyleSelectionChanged;
             _editor.PreviewKeyDown += HandleFormatShortcut;
@@ -143,7 +157,11 @@ public partial class WordEditor : DocumentPane
         _tools.Figures.Reset();
         ResetChapters();
         ClosePageView(restoreFocus: false);
-        if (Session is null && _editor is WordTextCanvas canvas) canvas.SetPictureAssets(null);
+        if (_editor is WordTextCanvas canvas)
+        {
+            canvas.SetInlineTableDocument(null);
+            if (Session is null) canvas.SetPictureAssets(null);
+        }
         _tools.Refresh();
     }
 
@@ -176,7 +194,8 @@ public partial class WordEditor : DocumentPane
         _tools.Figures.Refresh(snapshot);
         RefreshStyleInspector(document);
         _tables?.Update(this, document);
-        if (_displayed is null && document.Tables.Length != 0 && !_tools.PageBands.IsOpen && ReferencesVisibility != Visibility.Visible)
+        if (_editor is not null and not WordTextCanvas && _displayed is null && document.Tables.Length != 0 &&
+            !_tools.PageBands.IsOpen && ReferencesVisibility != Visibility.Visible)
             _tools.TablesVisible = true;
         var tableParagraphs = document.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs);
         int characters = document.Paragraphs.Concat(tableParagraphs).Sum(paragraph => paragraph.Runs.Sum(run => run.Text.Length));
@@ -199,6 +218,7 @@ public partial class WordEditor : DocumentPane
             current.Styles == document.Styles || _applyingEdit)
         {
             _displayed = document;
+            canvas?.SetInlineTableDocument(document);
             return;
         }
         _typingGroup = Guid.Empty;
@@ -248,6 +268,7 @@ public partial class WordEditor : DocumentPane
             else
                 _editor.Selection.Select(currentPosition, currentPosition);
             _displayed = document;
+            canvas?.SetInlineTableDocument(document);
         }
         finally { _projecting = false; }
     }
@@ -348,6 +369,19 @@ public partial class WordEditor : DocumentPane
         => Session?.Snapshot.Document is TextDocument doc && Execute(new ReplaceParagraphs(doc.Paragraphs, tables,
             RevisionAuthor: CurrentRevisionAuthor, RevisionTime: DateTimeOffset.UtcNow));
 
+    private bool OpenInlineTableCell(WordInlineTableCell cell)
+    {
+        if (_tables is not { } tables || IsPageViewOpen || _tools.PageBands.IsOpen && !_tools.PageBands.Close()) return false;
+        _tools.TablesVisible = true;
+        return _tools.TablesVisible && tables.FocusInlineCell(cell);
+    }
+
+    internal void TrackInlineTableSelection(Guid table, CellAddress address)
+    {
+        if (_tools.TablesVisible && _editor is WordTextCanvas canvas)
+            canvas.SetInlineTableSelection((table, address));
+    }
+
     private void HandleFormatShortcut(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && CanEdit)
@@ -381,7 +415,7 @@ public partial class WordEditor : DocumentPane
 
     private void Edited(object sender, TextChangedEventArgs e)
     {
-        if (_projecting || _applyingEdit || !CanEdit)
+        if (_projecting || _applyingEdit || !CanEdit || _editor is WordTextCanvas { UpdatingInlineTableSpacing: true })
             return;
         long now = Environment.TickCount64;
         if (_typingGroup == Guid.Empty || now - _lastTypingTime > 850)
@@ -942,6 +976,8 @@ public partial class WordEditor : DocumentPane
                     MailMerge.Close();
                     _owner.CloseReferences();
                 }
+                else if (_owner._editor is WordTextCanvas canvas)
+                    canvas.SetInlineTableSelection(null);
                 Notify(nameof(TableVisibility));
             }
         }
