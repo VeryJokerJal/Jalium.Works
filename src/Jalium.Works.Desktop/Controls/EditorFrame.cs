@@ -17,10 +17,11 @@ public class EditorFrame : ContentControl
 
 internal sealed class DocumentTab : Bindable, IDisposable
 {
-    private readonly WorkspaceModel _workspace;
+    private WorkspaceModel _workspace;
     private bool _current;
     private bool _leading;
     private bool _busy;
+    private bool _dragging;
     private string _title;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DocumentTab))]
@@ -45,7 +46,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         if (Editor is WordEditor word)
         {
             workspace.BindProofingDictionary(word);
-            word.PersonalProofingWordAdded += workspace.AddPersonalProofingWord;
+            word.PersonalProofingWordAdded += OnProofingWordAdded;
         }
         if (Editor is PdfReader reader)
         {
@@ -54,18 +55,18 @@ internal sealed class DocumentTab : Bindable, IDisposable
         }
         Frame = new EditorFrame { Content = Editor, DataContext = this };
 
-        HomeCommand = workspace.HomeCommand;
-        SelectCommand = new(() => workspace.SelectTab(this));
-        CloseCommand = new(() => _ = workspace.Run(() => workspace.CloseTabAsync(this)), () => !Busy);
-        SaveCommand = new(() => _ = workspace.Run(() => workspace.SaveAsync(this)), () => !Busy);
-        SaveAsCommand = new(() => _ = workspace.Run(() => workspace.SaveAsync(this, true)), () => !Busy);
+        HomeCommand = new(() => _workspace.GoHome());
+        SelectCommand = new(() => _workspace.SelectTab(this));
+        CloseCommand = new(() => _ = _workspace.Run(() => _workspace.CloseTabAsync(this)), () => !Busy);
+        SaveCommand = new(() => _ = _workspace.Run(() => _workspace.SaveAsync(this)), () => !Busy);
+        SaveAsCommand = new(() => _ = _workspace.Run(() => _workspace.SaveAsync(this, true)), () => !Busy);
         UndoCommand = new(Undo, () => Session.CanUndo && !Busy);
         RedoCommand = new(Redo, () => Session.CanRedo && !Busy);
         FindCommand = new(Editor.Find);
-        ExportCommand = new(() => _ = workspace.Run(() => workspace.ExportAsync(this)), () => !Busy);
-        ValidatePdfCommand = new(() => _ = workspace.Run(() => workspace.ValidatePdfAsync(this)), () => !Busy);
-        PreviewCommand = new(() => _ = workspace.Run(() => workspace.PreviewAsync(this)), () => !Busy);
-        NoticesCommand = new(() => _ = workspace.Run(() => workspace.ShowNoticesAsync(this)));
+        ExportCommand = new(() => _ = _workspace.Run(() => _workspace.ExportAsync(this)), () => !Busy);
+        ValidatePdfCommand = new(() => _ = _workspace.Run(() => _workspace.ValidatePdfAsync(this)), () => !Busy);
+        PreviewCommand = new(() => _ = _workspace.Run(() => _workspace.PreviewAsync(this)), () => !Busy);
+        NoticesCommand = new(() => _ = _workspace.Run(() => _workspace.ShowNoticesAsync(this)));
         ZoomOutCommand = new(() => ChangeZoom(-0.1), () => Editor.Zoom > 0.5);
         ZoomInCommand = new(() => ChangeZoom(0.1), () => Editor.Zoom < 2.0);
         ZoomResetCommand = new(() => Editor.Zoom = 1);
@@ -75,12 +76,14 @@ internal sealed class DocumentTab : Bindable, IDisposable
     }
 
     public DocumentSession Session { get; }
+    internal WorkspaceModel Workspace => _workspace;
     public DocumentKind Kind { get; }
     internal DocumentOutput.PresentationPageCache? PresentationPages { get; }
     public DocumentPane Editor { get; }
     public EditorFrame Frame { get; }
     public string Title => _title;
     public bool IsLeading { get => _leading; internal set => Set(ref _leading, value); }
+    public bool IsDragging { get => _dragging; internal set => Set(ref _dragging, value); }
     public bool IsUncreated => !Session.IsReadOnly && Session.Path is null;
     public bool IsModifiedFile => !Session.IsReadOnly && Session.Path is not null && Session.IsDirty;
     public bool HasPendingStorage => IsUncreated || IsModifiedFile;
@@ -118,6 +121,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
                 return;
             Notify(nameof(FileStatus));
             Requery();
+            _workspace.DetachTabCommand.Requery();
         }
     }
 
@@ -136,6 +140,12 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public WorksCommand ZoomOutCommand { get; }
     public WorksCommand ZoomInCommand { get; }
     public WorksCommand ZoomResetCommand { get; }
+
+    internal void TransferTo(WorkspaceModel workspace)
+    {
+        _workspace = workspace;
+        Editor.Report = workspace.Inform;
+    }
 
     internal void UpdateTitle(string title)
     {
@@ -158,6 +168,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     }
 
     private void OnViewState(object? sender, EventArgs e) => Notify(nameof(PageStatus));
+    private void OnProofingWordAdded(object? sender, TextProofingTerm term) => _workspace.AddPersonalProofingWord(sender, term);
     private void OpenPdfCopy(object? sender, string path) => _ = _workspace.Run(() => _workspace.OpenPathAsync(path));
     private void OnZoomChanged(object? sender, EventArgs e)
     {
@@ -191,7 +202,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Session.Changed -= OnSessionChanged;
         Editor.StatusChanged -= OnViewState;
         Editor.ZoomChanged -= OnZoomChanged;
-        if (Editor is WordEditor word) word.PersonalProofingWordAdded -= _workspace.AddPersonalProofingWord;
+        if (Editor is WordEditor word) word.PersonalProofingWordAdded -= OnProofingWordAdded;
         if (Editor is PdfReader reader)
         {
             reader.PageCopySaved -= OpenPdfCopy;

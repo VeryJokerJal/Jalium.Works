@@ -14,17 +14,18 @@ public partial class WorksWindow : Window
     private bool _approvedClose;
     private bool _closing;
 
-    public WorksWindow()
+    public WorksWindow() : this(new WorkspaceGroup(), restoreWorkspace: true) { }
+
+    internal WorksWindow(WorkspaceGroup group, bool restoreWorkspace = false)
     {
         InitializeComponent();
-        _model = new WorkspaceModel(this);
+        _model = new WorkspaceModel(this, group);
         DataContext = _model;
         if (Workspace is null)
             throw new InvalidOperationException("工作区窗口布局缺少 Workspace。");
-        Workspace.DragRequested += (_, _) => DragMove();
-        Workspace.MaximizeRequested += (_, _) => ToggleMaximize();
-        StateChanged += (_, _) => _model.WindowStateChanged();
-        Shown += InitializeWorkspace;
+        if (restoreWorkspace) Shown += InitializeWorkspace;
+        else _model.InitializeDetachedWindow();
+        Deactivated += (_, _) => Workspace.CancelTabDrag();
         Closing += OnClosing;
         SystemParameters.StaticPropertyChanged += SystemAppearanceChanged;
         Closed += (_, _) =>
@@ -36,6 +37,39 @@ public partial class WorksWindow : Window
         AllowDrop = true;
         DragOver += FileDragOver;
         Drop += FileDrop;
+    }
+
+    internal WorkspaceModel Model => _model;
+    internal bool IsClosingWorkspace => _closing || _approvedClose;
+
+    internal void PlaceDetachedWindow(WorksWindow source, Point? screenPosition)
+    {
+        double scale = source.DpiScale;
+        var anchor = screenPosition ?? source.PointToScreen(new Point(185, 78));
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Width = Math.Max(MinWidth, Math.Min(1160, source.ActualWidth * .86));
+        Height = Math.Max(MinHeight, Math.Min(820, source.ActualHeight * .88));
+        Left = anchor.X / scale - 108;
+        Top = anchor.Y / scale - 35;
+    }
+
+    internal void CloseFailedTransfer()
+    {
+        _approvedClose = true;
+        Close();
+    }
+
+    internal Task<ContentDialogResult> ShowContentDialogAsync(ContentDialog dialog)
+    {
+        if (!IsActive) Activate();
+        if (Application.Current is not { } application || ReferenceEquals(application.MainWindow, this))
+            return dialog.ShowAsync();
+
+        // Jalium's popup host falls back to MainWindow on platforms without a native active-window handle.
+        var previous = application.MainWindow;
+        application.MainWindow = this;
+        try { return dialog.ShowAsync(); }
+        finally { application.MainWindow = previous; }
     }
 
     private async void InitializeWorkspace(object? sender, EventArgs e)
@@ -52,6 +86,7 @@ public partial class WorksWindow : Window
         if (_closing)
             return;
         _closing = true;
+        Workspace?.CancelTabDrag();
         try
         {
             if (await _model.CanCloseWindowAsync())
@@ -67,7 +102,6 @@ public partial class WorksWindow : Window
         finally { _closing = false; }
     }
 
-    internal void ToggleMaximize() => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
     internal void RevealTab(DocumentTab tab) => Workspace?.RevealTab(tab);
 
     internal bool ApplyAppearance(WorksAppearanceMode mode, bool reduceMotion)
@@ -86,7 +120,7 @@ public partial class WorksWindow : Window
     {
         if (e.Handled)
             return;
-        if (e.Key == Key.Escape && _model.DismissTabMenu())
+        if (e.Key == Key.Escape && (Workspace?.CancelTabDrag() == true || _model.DismissTabMenu()))
         {
             e.Handled = true;
             return;
@@ -108,8 +142,12 @@ public partial class WorksWindow : Window
             case Key.H when _model.ActiveTab?.Editor is ExcelEditor excel: excel.FindAndReplace(); break;
             case Key.F or Key.K:
                 _model.GoHome();
-                if (Workspace is { } workspace)
-                    Dispatcher.BeginInvoke(workspace.FocusSearch);
+                if (WorkspaceSearch is { } search)
+                    Dispatcher.BeginInvoke(() =>
+                    {
+                        search.Focus();
+                        search.SelectAll();
+                    });
                 break;
             case Key.Z when _model.ActiveTab is { } undo:
                 if (shift) undo.Redo(); else undo.Undo();

@@ -1,9 +1,29 @@
 <Window xmlns="http://schemas.jalium.ui/2024"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:local="clr-namespace:Jalium.Works.Desktop"
+        xmlns:widgets="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+        xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
+        xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed"
         x:Class="Jalium.Works.Desktop.WorksWindow"
         Title="Jalium Works" Width="1392" Height="920" MinWidth="990" MinHeight="660"
-        WindowStartupLocation="CenterScreen" WindowStyle="None" TitleBarStyle="Native" ResizeMode="CanResize"
-        IsShowTitleBar="False" Background="{DynamicResource Works.Paper}" FontFamily="Segoe UI">
+        WindowStartupLocation="CenterScreen" Background="{DynamicResource Works.Paper}" FontFamily="Segoe UI">
+  <Window.LeftWindowCommands>
+    <Grid Width="360" Height="26" VerticalAlignment="Center" Visibility="{Binding LibraryVisibility}">
+      <TextBox x:Name="WorkspaceSearch" Style="{StaticResource Works.Field}" Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               PlaceholderText="搜索工作区" Padding="32,1,48,1" Background="{DynamicResource Works.Paper}" automation:AutomationProperties.Name="搜索工作区" />
+      <widgets:WorkGlyph Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left" FontSize="13"
+                         Foreground="{DynamicResource Works.Secondary}" IsHitTestVisible="False" />
+      <Border CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Padding="4,1"
+              VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,7,0" IsHitTestVisible="False">
+        <TextBlock Text="Ctrl K" FontSize="10" Foreground="{DynamicResource Works.Muted}" />
+      </Border>
+    </Grid>
+  </Window.LeftWindowCommands>
+  <Window.RightWindowCommands>
+    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+      <mail:TaskReminderCenter StoragePath="{Binding ReminderStoragePath}" OpenTaskCommand="{Binding OpenTaskCommand}" />
+      <mail:CalendarReminderCenter StoragePath="{Binding ReminderStoragePath}" OpenCommand="{Binding OpenCalendarReminderCommand}" />
+    </StackPanel>
+  </Window.RightWindowCommands>
   <local:WorkspaceControl x:Name="Workspace" />
 </Window>

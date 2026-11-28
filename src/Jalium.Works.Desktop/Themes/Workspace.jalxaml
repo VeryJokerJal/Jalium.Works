@@ -2,20 +2,16 @@
                     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
                     xmlns:works="clr-namespace:Jalium.Works.Desktop"
                     xmlns:widgets="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
-                    xmlns:mail="clr-namespace:Jalium.Works.Mail;assembly=Jalium.Works.Mail"
                     xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
 
   <Style x:Key="Works.DocumentTabButton" TargetType="{x:Type widgets:WorkButton}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type widgets:WorkButton}">
-        <Grid Background="Transparent">
+        <Grid x:Name="TabFace" Background="Transparent">
           <Path x:Name="TabPlate" Margin="1" Stretch="Fill" StrokeThickness="1.2" IsHitTestVisible="False"
                 Fill="{DynamicResource Works.TabSurface}" Stroke="{DynamicResource Works.TabEdge}"
                 Data="M 9,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 3,41 Q 0,41 1,35 L 6,6 Q 7,1 9,1 Z" />
-          <Path x:Name="OuterDash" Margin="3,2.5" Stretch="Fill" StrokeThickness="1.15" StrokeDashArray="4,2.5"
-                Stroke="{DynamicResource Works.TabPending}" Visibility="Collapsed" IsHitTestVisible="False"
-                Data="M 9,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 3,41 Q 0,41 1,35 L 6,6 Q 7,1 9,1 Z" />
-          <Path x:Name="InnerDash" Margin="6,5.5" Stretch="Fill" StrokeThickness="1.15" StrokeDashArray="4,2.5"
+          <Path x:Name="PendingOutline" Margin="3,2.5" Stretch="Fill" StrokeThickness="1.15" StrokeDashArray="4,2.5"
                 Stroke="{DynamicResource Works.TabPending}" Visibility="Collapsed" IsHitTestVisible="False"
                 Data="M 9,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 3,41 Q 0,41 1,35 L 6,6 Q 7,1 9,1 Z" />
           <DockPanel Margin="21,0,61,0" LastChildFill="True" ClipToBounds="True" IsHitTestVisible="False">
@@ -28,28 +24,29 @@
         <ControlTemplate.Triggers>
           <DataTrigger Binding="{Binding IsLeading}" Value="True">
             <Setter TargetName="TabPlate" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
-            <Setter TargetName="OuterDash" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
-            <Setter TargetName="InnerDash" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
+            <Setter TargetName="PendingOutline" Property="Data" Value="M 4,1 L 92,1 Q 94,1 96,6 L 100,19 Q 101,21 100,24 L 96,37 Q 94,41 92,41 L 4,41 Q 0,41 0,33 L 0,9 Q 0,1 4,1 Z" />
           </DataTrigger>
           <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="TabPlate" Property="Fill" Value="{DynamicResource Works.TabHover}" /></Trigger>
           <Trigger Property="IsCurrent" Value="True">
             <Setter TargetName="TabPlate" Property="Fill" Value="{DynamicResource Works.TabActive}" />
             <Setter TargetName="TabPlate" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
-            <Setter TargetName="OuterDash" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
-            <Setter TargetName="InnerDash" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
+            <Setter TargetName="PendingOutline" Property="Stroke" Value="{DynamicResource Works.TabActiveEdge}" />
             <Setter TargetName="TabIcon" Property="Foreground" Value="{DynamicResource Works.TabActiveInk}" />
             <Setter TargetName="TabTitle" Property="Foreground" Value="{DynamicResource Works.TabActiveInk}" />
           </Trigger>
           <DataTrigger Binding="{Binding HasPendingStorage}" Value="True">
             <Setter TargetName="TabPlate" Property="Stroke" Value="Transparent" />
-            <Setter TargetName="OuterDash" Property="Visibility" Value="Visible" />
+            <Setter TargetName="PendingOutline" Property="Visibility" Value="Visible" />
           </DataTrigger>
           <DataTrigger Binding="{Binding IsModifiedFile}" Value="True">
-            <Setter TargetName="InnerDash" Property="Visibility" Value="Visible" />
+            <Setter TargetName="PendingOutline" Property="StrokeDashArray" Value="8,3.5" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding IsDragging}" Value="True">
+            <Setter TargetName="TabFace" Property="Opacity" Value="0.46" />
           </DataTrigger>
           <Trigger Property="IsKeyboardFocused" Value="True">
             <Setter TargetName="TabPlate" Property="StrokeThickness" Value="2" />
-            <Setter TargetName="OuterDash" Property="StrokeThickness" Value="2" />
+            <Setter TargetName="PendingOutline" Property="StrokeThickness" Value="2" />
           </Trigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
@@ -84,6 +81,7 @@
             <Setter TargetName="CloseIcon" Property="Opacity" Value="1" />
           </Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="CloseTarget" Property="Opacity" Value="0.4" /></Trigger>
+          <DataTrigger Binding="{Binding IsDragging}" Value="True"><Setter TargetName="CloseTarget" Property="Opacity" Value="0.46" /></DataTrigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
@@ -120,55 +118,12 @@
       <ControlTemplate TargetType="{x:Type works:WorkspaceControl}">
         <Grid Background="{TemplateBinding Background}">
           <Grid.RowDefinitions>
-            <RowDefinition Height="51" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
           </Grid.RowDefinitions>
 
-          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
-            <Grid>
-              <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="218" />
-                <ColumnDefinition Width="*" />
-                <ColumnDefinition Width="Auto" />
-              </Grid.ColumnDefinitions>
-              <Border x:Name="PART_DragSurface" Grid.ColumnSpan="3" Background="Transparent" />
-              <widgets:WorkButton Command="{Binding HomeCommand}" HorizontalAlignment="Left" Margin="15,0,0,0" Padding="7,0,10,0"
-                                automation:AutomationProperties.Name="Jalium Works 主页" ToolTip="返回主页">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                  <Border Width="27" Height="27" Background="{DynamicResource Works.DarkInk}" CornerRadius="7">
-                    <Path Data="M 2,11 L 8,6 L 15,8 L 9,13 Z M 2,7 L 8,2 L 15,4 L 9,9 Z M 2,15 L 8,10 L 15,12 L 9,17 Z"
-                          Fill="{DynamicResource Works.AccentBright}" Width="16" Height="18" VerticalAlignment="Center" HorizontalAlignment="Center" Stretch="Uniform" />
-                  </Border>
-                  <TextBlock Text="Jalium Works" FontSize="16" FontWeight="SemiBold" Foreground="{DynamicResource Works.Ink}" VerticalAlignment="Center" Margin="10,0,0,1" />
-                </StackPanel>
-              </widgets:WorkButton>
-
-              <Grid Grid.Column="1" Width="360" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding LibraryVisibility}">
-                <TextBox x:Name="PART_Search" Style="{StaticResource Works.Field}" Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                         PlaceholderText="搜索工作区" Padding="32,3,48,3" Background="{DynamicResource Works.Paper}" automation:AutomationProperties.Name="搜索工作区" />
-                <widgets:WorkGlyph Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left" FontSize="13"
-                           Foreground="{DynamicResource Works.Secondary}" IsHitTestVisible="False" />
-                <Border CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Padding="4,1"
-                        VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,7,0" IsHitTestVisible="False">
-                  <TextBlock Text="Ctrl K" FontSize="10" Foreground="{DynamicResource Works.Muted}" />
-                </Border>
-              </Grid>
-              <TextBlock Grid.Column="1" Style="{StaticResource Works.SecondaryText}" Text="{Binding CurrentWindowTitle}"
-                         HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding TitleVisibility}"
-                         MaxWidth="550" TextTrimming="CharacterEllipsis" IsHitTestVisible="False" />
-
-              <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top" Margin="0,1,1,0">
-                <widgets:WorkButton Style="{StaticResource Works.Caption}" Icon="&#xE921;" Command="{Binding MinimizeCommand}" automation:AutomationProperties.Name="最小化" ToolTip="最小化" />
-                <widgets:WorkButton Style="{StaticResource Works.Caption}" Icon="{Binding MaximizeIcon}" Command="{Binding MaximizeCommand}"
-                                  automation:AutomationProperties.Name="最大化或还原" ToolTip="最大化或还原" />
-                <widgets:WorkButton Style="{StaticResource Works.Caption}" Icon="&#xE8BB;" Command="{Binding ExitCommand}" automation:AutomationProperties.Name="关闭窗口" ToolTip="关闭窗口" />
-              </StackPanel>
-            </Grid>
-          </Border>
-
-          <Border Grid.Row="1" Background="{DynamicResource Works.TabRail}" BorderBrush="{DynamicResource Works.TabEdge}" BorderThickness="1"
+          <Border Background="{DynamicResource Works.TabRail}" BorderBrush="{DynamicResource Works.TabEdge}" BorderThickness="1"
                   CornerRadius="12" Margin="12,6" Padding="6,4" Visibility="{Binding TabVisibility}">
             <DockPanel LastChildFill="True">
               <widgets:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.TabAction}" Command="{Binding HomeCommand}"
@@ -181,7 +136,7 @@
                 <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE712;" Command="{Binding TabMenuCommand}" CommandParameter="More"
                                     IsCurrent="{Binding MoreTabMenuOpen}" AccessibleName="更多文档操作" ToolTip="更多文档操作" />
               </StackPanel>
-              <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <ScrollViewer x:Name="PART_TabScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <widgets:WorkItemsControl x:Name="PART_OpenTabs" ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}"
                                           automation:AutomationProperties.Name="已打开文档">
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -190,7 +145,7 @@
             </DockPanel>
           </Border>
 
-          <DockPanel Grid.Row="2" LastChildFill="True">
+          <DockPanel Grid.Row="1" LastChildFill="True">
             <Border DockPanel.Dock="Left" Width="218" Background="{DynamicResource Works.Rail}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0" Visibility="{Binding LibraryVisibility}">
               <DockPanel Margin="15,24,15,16" LastChildFill="True">
@@ -276,14 +231,14 @@
             <ContentPresenter Content="{Binding CurrentContent}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
           </DockPanel>
 
-          <Border Grid.Row="3" Visibility="{Binding NotificationVisibility}" Background="{DynamicResource Works.DarkInk}" Padding="18,5,12,5">
+          <Border Grid.Row="2" Visibility="{Binding NotificationVisibility}" Background="{DynamicResource Works.DarkInk}" Padding="18,5,12,5">
             <DockPanel LastChildFill="True">
               <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Accent="White"
                                 Command="{Binding DismissCommand}" automation:AutomationProperties.Name="关闭通知" />
               <TextBlock Text="{Binding Notification}" Foreground="White" FontSize="13" VerticalAlignment="Center" TextWrapping="Wrap" />
             </DockPanel>
           </Border>
-          <Grid Grid.Row="2" Grid.RowSpan="2" Visibility="{Binding TabMenuVisibility}">
+          <Grid Grid.Row="1" Grid.RowSpan="2" Visibility="{Binding TabMenuVisibility}">
             <widgets:WorkButton Focusable="False" IsTabStop="False" Command="{Binding DismissTabMenuCommand}">
               <widgets:WorkButton.Template>
                 <ControlTemplate TargetType="{x:Type widgets:WorkButton}"><Border Background="Transparent" /></ControlTemplate>
@@ -300,6 +255,8 @@
                 </StackPanel>
                 <StackPanel Visibility="{Binding MoreTabMenuVisibility}">
                   <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE838;" Content="打开文件" Command="{Binding OpenCommand}" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8A7;" Content="将当前标签移到新窗口"
+                                      Command="{Binding DetachTabCommand}" />
                   <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="4,5" />
                   <ScrollViewer MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <widgets:WorkItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.OpenDocumentMenuRow}" />
@@ -308,9 +265,23 @@
               </Grid>
             </Border>
           </Grid>
-          <mail:CalendarReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}"
-                                       OpenCommand="{Binding OpenCalendarReminderCommand}" />
-          <mail:TaskReminderCenter Grid.RowSpan="4" StoragePath="{Binding CalendarStoragePath}" OpenTaskCommand="{Binding OpenTaskCommand}" />
+          <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
+            <Border x:Name="PART_TabDragPreview" MaxWidth="287" Padding="12,8" Visibility="Collapsed"
+                    CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Works.TabActiveEdge}"
+                    Background="{DynamicResource Works.TabActive}">
+              <DockPanel LastChildFill="True">
+                <widgets:WorkGlyph DockPanel.Dock="Left" FontSize="17" Margin="0,0,8,0" Text="{Binding Icon}"
+                                   Foreground="{DynamicResource Works.TabActiveInk}" />
+                <TextBlock x:Name="PART_TabDetachHint" DockPanel.Dock="Right" Text="新窗口" FontSize="11"
+                           Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
+                           Foreground="{DynamicResource Works.TabActiveInk}" />
+                <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" MaxWidth="202" FontSize="13"
+                           FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabActiveInk}" />
+              </DockPanel>
+            </Border>
+            <Border x:Name="PART_TabDropMarker" Width="4" Height="8" CornerRadius="2"
+                    Background="{DynamicResource Works.TabActive}" Visibility="Collapsed" />
+          </Canvas>
         </Grid>
       </ControlTemplate>
     </Setter>

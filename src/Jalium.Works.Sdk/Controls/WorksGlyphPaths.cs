@@ -67,6 +67,7 @@ internal static class WorksGlyphPaths
         ['\uE838'] = Outline("M3 18 V6 Q3 4 5 4 H9 L11 7 H18 Q20 7 20 9 V10 M3 18 L6 10 H22 L19 18 Q18.5 20 17 20 H5 Q3 20 3 18 Z"), // Open folder
         ['\uE898'] = Outline("M7 9 L12 4 L17 9 M12 4 V16 M3 16 V20 H21 V16"), // Upload
         ['\uE8A5'] = Outline("M7 3 H15 L20 8 V19 Q20 21 18 21 H7 Q5 21 5 19 V5 Q5 3 7 3 Z M14 3 V9 H20 M8.5 13 H16.5 M8.5 16.5 H15"), // Document
+        ['\uE8A7'] = Outline("M11 5 H5 Q4 5 4 6 V19 Q4 20 5 20 H18 Q19 20 19 19 V13 M13 4 H20 V11 M20 4 L11 13"), // Open in a new window
         ['\uE8A9'] = Outline("M4 5 H10 V10 H4 Z M14 5 H20 V10 H14 Z M4 14 H10 V19 H4 Z M14 14 H20 V19 H14 Z"), // All files
         ['\uE8B7'] = Outline("M5 5 H9 L11 8 H19 Q21 8 21 10 V18 Q21 20 19 20 H5 Q3 20 3 18 V7 Q3 5 5 5 Z"), // Folder
         ['\uE8BB'] = Outline("M6 6 L18 18 M18 6 L6 18"), // Close
