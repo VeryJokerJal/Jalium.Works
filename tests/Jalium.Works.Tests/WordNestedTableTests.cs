@@ -184,6 +184,84 @@ public sealed class WordNestedTableTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task DeepTableHeadersFollowTheBodyAcrossPhysicalPages(bool twoColumns)
+    {
+        var (document, root) = Example();
+        var owner = root.Rows[1].Cells[0];
+        var shipment = Cell("Shipment");
+        var bridge = new TextTable(Guid.NewGuid(), owner.Paragraphs[0].Id, [130], [Row(true, Cell("Shipments")), Row(false, shipment)])
+        { ParentCellId = owner.Id };
+        var records = Cell("Records");
+        var section = new TextTable(Guid.NewGuid(), shipment.Paragraphs[0].Id, [120],
+            [Row(true, Cell("SectionKey", "#D3EAF5")), Row(false, records)]) { ParentCellId = shipment.Id };
+        var items = Enumerable.Range(1, twoColumns ? 42 : 21).Select(index => $"Record{index:000}").ToArray();
+        var details = new TextTable(Guid.NewGuid(), records.Paragraphs[0].Id, [110],
+            [Row(true, Cell("RecordKey", "#F4DDA3")), .. items.Select(text => Row(false, Cell(text)))])
+        { ParentCellId = records.Id };
+        document = document with
+        {
+            Page = document.Page with { Height = 244, Width = twoColumns ? 630 : document.Page.Width },
+            Columns = twoColumns ? new(2, 18) : null,
+            Tables = [root, bridge, section, details]
+        };
+        var snapshot = new DocumentSnapshot(0, document);
+        var pdf = await DocumentOutput.RenderPdfAsync(snapshot, "Deep records");
+        var bytes = ImmutableArray.Create(pdf.Bytes);
+        var sectionHeading = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, "SectionKey"));
+        var recordHeading = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, "RecordKey"));
+        Assert.Equal(1, sectionHeading.Count);
+        Assert.Equal(1, recordHeading.Count);
+
+        var bodyPages = new SortedSet<int>();
+        foreach (string item in items)
+        {
+            var match = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, item));
+            Assert.Equal(1, match.Count);
+            bodyPages.Add(match.PageNumber);
+        }
+        int[] continuations = bodyPages.Where(page => page > Math.Max(sectionHeading.PageNumber, recordHeading.PageNumber)).ToArray();
+        Assert.True(continuations.Length >= 2);
+        foreach (int page in continuations)
+        {
+            using var png = new MemoryStream();
+            await DocumentOutput.RenderPagePngAsync(snapshot, png, new PngPageOptions(PageNumber: page, Dpi: 72));
+            var raster = RasterAssetDecoder.Decode(RasterAsset.Read(png.ToArray()));
+            Assert.True(HasColor(raster, [211, 234, 245, 255]), $"Section header is missing on page {page}.");
+            Assert.True(HasColor(raster, [244, 221, 163, 255]), $"Record header is missing on page {page}.");
+            if (twoColumns)
+            {
+                Assert.False(HasColor(raster, [211, 234, 245, 255], raster.Width / 2));
+                Assert.False(HasColor(raster, [244, 221, 163, 255], raster.Width / 2));
+            }
+        }
+
+        if (!twoColumns && PdfValidationOptions.FromEnvironment() is { } validator)
+        {
+            var directory = Directory.CreateTempSubdirectory("works-deep-table-");
+            try
+            {
+                string path = Path.Combine(directory.FullName, "nested.pdf");
+                var result = await DocumentOutput.ExportTaggedPdfAsync(snapshot, "Deep records", path, "en-US", validator);
+                Assert.True(result.Validation.IsCompliant, string.Join('\n', result.Validation.Failures.Select(failure => failure.Description)));
+                var tagged = ImmutableArray.Create(await File.ReadAllBytesAsync(path));
+                Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(tagged, "SectionKey")).Count);
+                Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(tagged, "RecordKey")).Count);
+            }
+            finally { directory.Delete(recursive: true); }
+        }
+
+        static bool HasColor(DecodedRaster image, ReadOnlySpan<byte> color, int startX = 0)
+        {
+            for (int y = 0; y < image.Height; y++)
+                for (int x = startX; x < image.Width; x++)
+                    if (image.Pixels.AsSpan((y * image.Width + x) * 4, 4).SequenceEqual(color)) return true;
+            return false;
+        }
+    }
+
     [Fact]
     public async Task AnOversizedInnerRowFlowsThroughTheOuterCellAndRetainsNotes()
     {
@@ -200,6 +278,52 @@ public sealed class WordNestedTableTests
         foreach (var paragraph in paragraphs)
             Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(bytes, paragraph.Text)).Count);
         Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(bytes, "Inner audit note")).Count);
+    }
+
+    [Fact]
+    public async Task DeepCellAndFootnoteStayCompleteWhenTheContainingRowsMerge()
+    {
+        var (document, root) = Example();
+        root = root with
+        {
+            Rows = root.Rows.Add(Row(false, Cell("EndMarker"), TextTableCell.Create())),
+            VerticalMerges = [new(new(1, 1), new(2, 1))]
+        };
+        var owner = root.Rows[1].Cells[0];
+        var shipment = Cell("Shipment");
+        var bridge = new TextTable(Guid.NewGuid(), owner.Paragraphs[0].Id, [130], [Row(false, shipment)])
+        { ParentCellId = owner.Id };
+        var records = Cell("Records");
+        var section = new TextTable(Guid.NewGuid(), shipment.Paragraphs[0].Id, [120],
+            [Row(true, Cell("SectionKey")), Row(false, records)]) { ParentCellId = shipment.Id };
+        var items = Enumerable.Range(1, 27).Select(index => Paragraph($"Line{index:000}")).ToImmutableArray();
+        var details = new TextTable(Guid.NewGuid(), records.Paragraphs[0].Id, [110],
+            [Row(true, Cell("RecordKey")), Row(false, new TextTableCell(Guid.NewGuid(), items)) with { KeepTogether = true }])
+        { ParentCellId = records.Id };
+        var note = new TextNote(Guid.NewGuid(), TextNoteKind.Footnote, items[10].Id, 0, "Deep audit note");
+        var snapshot = new DocumentSnapshot(0, document with
+        {
+            Page = document.Page with { Height = 244 }, Tables = [root, bridge, section, details], Notes = [note]
+        });
+        var pdf = await DocumentOutput.RenderPdfAsync(snapshot, "Nested merge with footnote");
+        Assert.True(pdf.PageCount > 2);
+        var bytes = ImmutableArray.Create(pdf.Bytes);
+        int previous = 1, referencePage = 0;
+        foreach (var item in items)
+        {
+            var match = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, item.Text));
+            Assert.Equal(1, match.Count);
+            Assert.InRange(match.PageNumber, previous, pdf.PageCount);
+            if (item.Id == note.ParagraphId) referencePage = match.PageNumber;
+            previous = match.PageNumber;
+        }
+        var noteMatch = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, note.Body));
+        Assert.Equal(1, noteMatch.Count);
+        Assert.Equal(referencePage, noteMatch.PageNumber);
+        var endMarker = Assert.Single(await DocumentOutput.FindPdfAsync(bytes, "EndMarker"));
+        Assert.Equal(1, endMarker.Count);
+        Assert.InRange(endMarker.PageNumber, previous, pdf.PageCount);
+        Assert.Equal(1, Assert.Single(await DocumentOutput.FindPdfAsync(bytes, "Tracked")).Count);
     }
 
     [Fact]

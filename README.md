@@ -43,7 +43,7 @@ Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制�
 
 Word 的列表、表格、脚注、公式、页面装饰及图片环绕使用同一套固定版式布局。工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。 [渲染与第三方依赖](docs/ThirdParty.md)
 
-`Jalium.Works.Output` 的运行时依赖为 .NET 和仓库内的 `Jalium.Works.Engine`。独立 CLI 使用相同的依赖边界。Output 自行完成固定版式绘制、图片解码和 PDF 写入，并解析 PDF 文字与字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。发布检查核对 NuGet 依赖、包内动态库及程序集引用。 [PDF 支持范围](docs/ThirdParty.md)
+`Jalium.Works.Output` 的运行时仅使用 .NET 和仓库内的 `Jalium.Works.Engine`。独立 CLI 使用相同的依赖边界。Output 自行完成固定版式绘制、图片解码和 PDF 写入，并解析 PDF 文字与字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。发布检查核对 NuGet 依赖、包内动态库及程序集引用。 [PDF 支持范围](docs/ThirdParty.md)
 
 ## 从源码运行
 
@@ -81,6 +81,16 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。
 
 ### 无窗口导出
+
+后台转换服务可以直接引用 `Jalium.Works.Output`。NuGet 会一并还原同仓库的 `Jalium.Works.Engine`。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+
+var session = await DocumentStore.OpenAsync("report.docx");
+await DocumentOutput.ExportPdfAsync(session.Snapshot, "Report", "report.pdf", overwrite: false);
+```
 
 引用 `Jalium.Works.Word` 后，可以在后台把 DOCX 生成 PDF。
 

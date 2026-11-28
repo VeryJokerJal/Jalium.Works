@@ -17,7 +17,7 @@ public static partial class DocumentOutput
         }
 
         private WordTableRowFlow[] MeasureWordTableGroup(WordParagraphContext context, TextTable table, TextTableGrid grid,
-            float[] edges, int first, float bodyHeight)
+            float[] edges, int first, float bodyHeight, float ancestorHeaderSpace = 0)
         {
             var rows = new List<WordTableRowFlow>();
             var owners = new Dictionary<(int Row, int Column), WordTableCellFlow>();
@@ -37,7 +37,7 @@ public static partial class DocumentOutput
                     var (top, bottom) = FitTablePadding(margins.Top!.Value, margins.Bottom!.Value, bodyHeight - 34);
                     float innerHeight = Math.Max(1, bodyHeight - top - bottom);
                     float innerWidth = Math.Max(1, width - left - right);
-                    var items = WordTableCellItems(context, slot.Cell, model.Header, innerWidth, innerHeight).ToArray();
+                    var items = WordTableCellItems(context, slot.Cell, model.Header, innerWidth, innerHeight, ancestorHeaderSpace).ToArray();
                     var cell = new WordTableCellFlow(slot.Cell.Id, slot.Range, x, width, FixedPageColor.Parse(slot.Cell.Fill,
                         model.Header ? 0xffe6efe7 : FixedPageColor.White), items, left, right, top, bottom, slot.Cell.VerticalAlignment);
                     owners.Add(key, cell);
@@ -67,7 +67,8 @@ public static partial class DocumentOutput
             }
         }
 
-        private IEnumerable<WordTableItem> WordTableCellItems(WordParagraphContext context, TextTableCell cell, bool header, float width, float height)
+        private IEnumerable<WordTableItem> WordTableCellItems(WordParagraphContext context, TextTableCell cell, bool header,
+            float width, float height, float ancestorHeaderSpace)
         {
             foreach (var band in NestedAfter(null)) yield return new(null, band);
             foreach (var paragraph in cell.Paragraphs)
@@ -78,10 +79,11 @@ public static partial class DocumentOutput
             }
 
             IEnumerable<WordNestedBand> NestedAfter(Guid? anchor) => context.Tables.At(cell.Id, anchor).SelectMany(child =>
-                MeasureNestedTable(context, child, width, height));
+                MeasureNestedTable(context, child, width, height, ancestorHeaderSpace));
         }
 
-        private IEnumerable<WordNestedBand> MeasureNestedTable(WordParagraphContext context, TextTable table, float width, float height)
+        private IEnumerable<WordNestedBand> MeasureNestedTable(WordParagraphContext context, TextTable table,
+            float width, float height, float ancestorHeaderSpace)
         {
             var grid = new TextTableGrid(table);
             var edges = WordTableEdges(context, table, grid, width, height);
@@ -98,7 +100,8 @@ public static partial class DocumentOutput
             float headHeight = 0;
             for (int first = 0; first < table.Rows.Length;)
             {
-                var group = MeasureWordTableGroup(context, table, grid, edges, first, height);
+                float headerSpace = ancestorHeaderSpace + (repeat?.Height ?? 0);
+                var group = MeasureWordTableGroup(context, table, grid, edges, first, height, headerSpace);
                 bool hasNotes = group.SelectMany(row => row.Cells).Any(cell => cell.Items.Any(item => item.NoteIds().Any()));
                 float usable = hasNotes ? height * .65f : height;
                 float ideal = group.Sum(row => row.Height);
@@ -119,7 +122,20 @@ public static partial class DocumentOutput
                         do
                         {
                             var slices = new WordTableCellSlice[parts.Length];
-                            var planned = PlanWordTableRow(parts, slices, row, remaining, usable, segment, 0, repeatNestedHeaders: false);
+                            // A measured slice can start a physical page later. Leave room for that page's headers in its fit.
+                            float bodyLimit = height - headerSpace;
+                            float headerAllowance = 0;
+                            foreach (var cell in parts)
+                            {
+                                float capacity = bodyLimit - cell.TopPadding - cell.LeadingSpace;
+                                if (cell.Range.Bottom == row) capacity -= cell.BottomPadding;
+                                if (PlaceContinuedTable(cell, cell.Offset, capacity) is { } continued)
+                                    headerAllowance = Math.Max(headerAllowance, continued.Height - cell.Items[cell.Offset].Height);
+                            }
+                            float preferred = Math.Min(usable, bodyLimit - headerAllowance);
+                            var planned = PlanWordTableRow(parts, slices, row, remaining, preferred, segment, 0, repeatNestedHeaders: false);
+                            if (!planned.Progresses && preferred < usable)
+                                planned = PlanWordTableRow(parts, slices, row, remaining, usable, segment, 0, repeatNestedHeaders: false);
                             if (!planned.Progresses && usable < height)
                                 planned = PlanWordTableRow(parts, slices, row, remaining, height, segment, 0, repeatNestedHeaders: false);
                             if (!planned.Progresses)
@@ -196,26 +212,56 @@ public static partial class DocumentOutput
                 float capacity = Math.Max(0, (last ? available : nominal) - topPad - bottomPad);
                 float gap = Math.Min(cell.LeadingSpace, capacity);
                 int end = cell.Offset;
-                var header = repeatNestedHeaders && cell.Page != page ? NestedRepeat(cell, capacity - gap) : null;
-                float used = gap + (header?.Height ?? 0);
+                var continued = repeatNestedHeaders && cell.Page != page ? PlaceContinuedTable(cell, end, capacity - gap) : null;
+                float used = gap;
+                if (continued is not null)
+                {
+                    used += continued.Height;
+                    end++;
+                }
                 while (end < cell.Items.Length && used + cell.Items[end].Height <= capacity + TableFitTolerance)
                     used += cell.Items[end++].Height;
                 waiting |= last && end < cell.Items.Length;
                 progress |= end > cell.Offset || gap > TableFitTolerance;
                 height = Math.Max(height, topPad + used + bottomPad);
-                slices[index] = new(cell, cell.Offset, end, topPad + gap, gap, topEdge, last, NestedHeader: header);
+                slices[index] = new(cell, cell.Offset, end, topPad + gap, gap, topEdge, last, ContinuedTable: continued);
             }
             spills |= waiting;
             if (spills)
                 for (int index = 0; index < slices.Length; index++) slices[index] = slices[index] with { BottomEdge = true };
             return (Math.Min(available, height), spills, progress || !waiting && nominal > TableFitTolerance);
+        }
 
-            static WordNestedBand? NestedRepeat(WordTableCellFlow cell, float capacity)
+        private static WordNestedBand? PlaceContinuedTable(WordTableCellFlow cell, int start, float capacity)
+        {
+            if (start == 0 || start >= cell.Items.Length || cell.Items[start].Band is not { } band ||
+                cell.Items[start - 1].Band?.Table != band.Table || capacity - band.Height <= TableFitTolerance) return null;
+
+            float extra = capacity - band.Height;
+            WordNestedBand? header = band.RepeatedHeader is { } repeated && repeated.Height <= extra + TableFitTolerance ? repeated : null;
+            float headerHeight = header?.Height ?? 0;
+            var rows = band.Rows;
+            float rowGrowth = 0;
+            // A partial band holds one row. Complete bands start with new cells, so their descendants cannot be continuations.
+            if (rows.Length == 1 && extra - headerHeight > TableFitTolerance)
             {
-                if (cell.Offset == 0 || cell.Offset >= cell.Items.Length || cell.Items[cell.Offset].Band is not { RepeatedHeader: { } header } next ||
-                    cell.Items[cell.Offset - 1].Band?.Table != next.Table || header.Height + next.Height > capacity + TableFitTolerance) return null;
-                return header;
+                var row = rows[0];
+                WordTableCellSlice[]? expanded = null;
+                for (int index = 0; index < row.Cells.Length; index++)
+                {
+                    var slice = row.Cells[index];
+                    if (slice.Start == slice.End) continue;
+                    float original = slice.Cell.Items[slice.Start].Height;
+                    var nested = PlaceContinuedTable(slice.Cell, slice.Start, original + extra - headerHeight);
+                    if (nested is null) continue;
+                    expanded ??= (WordTableCellSlice[])row.Cells.Clone();
+                    expanded[index] = slice with { ContinuedTable = nested };
+                    rowGrowth = Math.Max(rowGrowth, nested.Height - original);
+                }
+                if (expanded is not null) rows = [row with { Height = row.Height + rowGrowth, Cells = expanded }];
             }
+            if (header is null && rowGrowth == 0) return null;
+            return band with { Height = band.Height + headerHeight + rowGrowth, Rows = rows, PageHeader = header };
         }
 
         private static (float Before, float After) FitTablePadding(double before, double after, float available)
@@ -233,7 +279,8 @@ public static partial class DocumentOutput
                     .SelectMany(item => item.NoteIds());
         }
 
-        private sealed record WordNestedBand(Guid Table, float Height, WordTableBandRow[] Rows, WordNestedBand? RepeatedHeader = null);
+        private sealed record WordNestedBand(Guid Table, float Height, WordTableBandRow[] Rows, WordNestedBand? RepeatedHeader = null,
+            WordNestedBand? PageHeader = null);
         private readonly record struct WordTableBandRow(float Offset, float Height, WordTableCellSlice[] Cells);
     }
 }

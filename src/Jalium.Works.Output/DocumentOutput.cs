@@ -815,7 +815,8 @@ public static partial class DocumentOutput
                     if (rowIndex >= groupStart + group.Length)
                     {
                         groupStart = rowIndex;
-                        group = MeasureWordTableGroup(paragraphLayout, table, grid, edges, rowIndex, bottom - top);
+                        float headerSpace = rowIndex >= headerRows && header.Count == headerRows ? headerHeight : 0;
+                        group = MeasureWordTableGroup(paragraphLayout, table, grid, edges, rowIndex, bottom - top, headerSpace);
                     }
                     var row = group[rowIndex - groupStart];
                     var parts = row.Cells;
@@ -999,17 +1000,14 @@ public static partial class DocumentOutput
                         {
                             float textY = y + slice.TextOffset;
                             float textX = x + cell.LeftPadding;
-                            if (slice.NestedHeader is { } nestedHeader)
-                            {
-                                if (!DrawNestedHeader(nestedHeader, textX, textY, repeated)) return false;
-                                textY += nestedHeader.Height;
-                            }
                             for (int index = slice.Start; index < slice.End; index++)
                             {
                                 var item = cell.Items[index];
                                 if (item.Band is { } band)
                                 {
+                                    if (index == slice.Start && slice.ContinuedTable is { } continued) band = continued;
                                     if (!DrawBand(band, textX, textY, repeated)) return false;
+                                    textY += band.Height;
                                 }
                                 else if (item.Line is { } line)
                                 {
@@ -1021,8 +1019,8 @@ public static partial class DocumentOutput
                                         if (nativeOutput.Failed) return false;
                                     }
                                     drawing?.DrawParagraphLine(line, textX, textY, cell.TextWidth);
+                                    textY += line.Height;
                                 }
-                                textY += item.Height;
                             }
                         }
                         finally { drawing?.EndClip(); }
@@ -1032,6 +1030,11 @@ public static partial class DocumentOutput
 
                 bool DrawBand(WordNestedBand band, float x, float y, bool repeated)
                 {
+                    if (band.PageHeader is { } header)
+                    {
+                        if (!DrawNestedHeader(header, x, y, repeated)) return false;
+                        y += header.Height;
+                    }
                     foreach (var row in band.Rows)
                         if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated)) return false;
                     return true;
@@ -1114,7 +1117,7 @@ public static partial class DocumentOutput
         }
 
         private readonly record struct WordTableCellSlice(WordTableCellFlow Cell, int Start, int End, float TextOffset,
-            float LeadingSpace, bool TopEdge, bool BottomEdge, float? Height = null, WordNestedBand? NestedHeader = null);
+            float LeadingSpace, bool TopEdge, bool BottomEdge, float? Height = null, WordNestedBand? ContinuedTable = null);
 
         private sealed class WordTableCellFlow(Guid cellId, CellRange range, float x, float width, uint fill, WordTableItem[] items,
             float leftPadding, float rightPadding, float topPadding, float bottomPadding, TextTableVerticalAlignment alignment)
