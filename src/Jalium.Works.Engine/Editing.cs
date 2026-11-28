@@ -96,6 +96,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetMerge), "setWorksheetMerge")]
 [JsonDerivedType(typeof(DeleteWorksheetMerge), "deleteWorksheetMerge")]
 [JsonDerivedType(typeof(SetWorksheetConditionalFormats), "setWorksheetConditionalFormats")]
+[JsonDerivedType(typeof(CopyWorksheetConditionalFormats), "copyWorksheetConditionalFormats")]
 [JsonDerivedType(typeof(SetWorksheetFilter), "setWorksheetFilter")]
 [JsonDerivedType(typeof(SetWorkbookTableFilter), "setWorkbookTableFilter")]
 [JsonDerivedType(typeof(ApplyWorksheetAdvancedFilter), "applyWorksheetAdvancedFilter")]

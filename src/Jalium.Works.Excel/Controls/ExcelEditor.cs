@@ -38,6 +38,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DefinedNameRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ValidationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalCopyTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterTools))]
@@ -406,6 +407,7 @@ public partial class ExcelEditor : DocumentPane
         bool externalStale = reading is { ExternalSources.IsEmpty: false } observation &&
             observation.ExternalSources.Any(source => source.State != WorkbookExternalLinkState.Verified);
         _tools.Validation.Refresh(sheet, grid.Anchor, selected);
+        _tools.Conditions.CopyRules.Requery();
         _tools.Tables.Refresh(sheet, grid.Anchor, selected);
         _tools.Pivots.Sync(sheet, grid.Anchor, selected);
         _tools.ArrayFormulas.Sync(sheet, grid.Anchor, selected);

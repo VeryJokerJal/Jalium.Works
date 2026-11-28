@@ -9,7 +9,15 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private enum ConditionalKind { Number, Text, Duplicate, Unique, Top, Bottom, Above, Below, Formula, ColorScale, DataBar, IconSet }
+    private enum ConditionalKind { Number, Text, Duplicate, Unique, Top, Bottom, Above, Below, Formula, ColorScale, DataBar, IconSet, Date }
+
+    private static string DatePeriodName(WorksheetDatePeriod period) => period switch
+    {
+        WorksheetDatePeriod.Yesterday => "昨天", WorksheetDatePeriod.Today => "今天", WorksheetDatePeriod.Tomorrow => "明天",
+        WorksheetDatePeriod.LastSevenDays => "过去七天（含今天）",
+        WorksheetDatePeriod.LastWeek => "上周", WorksheetDatePeriod.ThisWeek => "本周", WorksheetDatePeriod.NextWeek => "下周",
+        WorksheetDatePeriod.LastMonth => "上个月", WorksheetDatePeriod.ThisMonth => "本月", _ => "下个月"
+    };
 
     private sealed record ConditionalRow(WorksheetConditionalFormat Rule)
     {
@@ -20,6 +28,7 @@ public partial class ExcelEditor
                 ? $"数值 · {ComparisonName(number.Operator)} {number.First:G} / {second:G}"
                 : $"数值 · {ComparisonName(number.Operator)} {number.First:G}",
             CellTextCondition text => $"文本 · {text.Text}",
+            DatePeriodCondition date => $"日期 · {DatePeriodName(date.Period)}",
             DuplicateValueCondition duplicate => duplicate.Duplicates ? "重复值" : "唯一值",
             RankedValueCondition rank => $"{(rank.Bottom ? "末尾" : "前")} {rank.Rank}{(rank.Percent ? "%" : " 项")}",
             AverageValueCondition average => average.Below ? "低于平均值" : "高于平均值",
@@ -55,16 +64,19 @@ public partial class ExcelEditor
         private ConditionalKind _kind;
         private WorksheetCondition? _sourceVisual;
         private WorksheetValidationOperator _comparison = WorksheetValidationOperator.Greater;
+        private WorksheetDatePeriod _datePeriod = WorksheetDatePeriod.Today;
         private int _textMode;
         private bool _open, _refreshing, _stop, _percent, _inclusive;
         private string _first = "", _second = "", _text = "", _rank = "10", _status = "";
         private ConditionalCellFormat _format = Palette("Sage");
         private string _lowLimit = "", _highLimit = "";
+        private string _scopeInput = "";
         private bool _showVisualValue = true;
 
         internal ConditionalTools(ExcelEditor owner)
         {
             _owner = owner;
+            CopyRules = new(owner, UpdateCommands);
             InitializeIconTools();
             Toggle = new(() =>
             {
@@ -102,6 +114,8 @@ public partial class ExcelEditor
 
         public ObservableCollection<ConditionalRow> Rows { get; } = [];
         public ConditionalDataBars DataBars { get; } = new();
+        public ConditionalCopyTools CopyRules { get; }
+        public string[] DatePeriods { get; } = [.. Enum.GetValues<WorksheetDatePeriod>().Select(DatePeriodName)];
         public WorksCommand Toggle { get; }
         public WorksCommand New { get; }
         public WorksCommand Save { get; }
@@ -112,10 +126,11 @@ public partial class ExcelEditor
         public bool IsOpen => _open;
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility EmptyVisibility => UiState.Visible(Rows.Count == 0);
-        public Visibility FormVisibility => UiState.Visible(_draft.HasValue || Selected is not null);
+        public Visibility FormVisibility => UiState.Visible(!CopyRules.IsOpen && (_draft.HasValue || Selected is not null));
         public Visibility NumberVisibility => UiState.Visible(_kind == ConditionalKind.Number);
         public Visibility TextVisibility => UiState.Visible(_kind is ConditionalKind.Text or ConditionalKind.Formula);
         public Visibility TextModeVisibility => UiState.Visible(_kind == ConditionalKind.Text);
+        public Visibility DateVisibility => UiState.Visible(_kind == ConditionalKind.Date);
         public Visibility RankVisibility => UiState.Visible(_kind is ConditionalKind.Top or ConditionalKind.Bottom);
         public Visibility AverageVisibility => UiState.Visible(_kind is ConditionalKind.Above or ConditionalKind.Below);
         public Visibility BoundsVisibility => UiState.Visible(_kind == ConditionalKind.ColorScale);
@@ -125,7 +140,7 @@ public partial class ExcelEditor
         public Visibility PaletteVisibility => UiState.Visible(_kind is not (ConditionalKind.ColorScale or ConditionalKind.IconSet or ConditionalKind.DataBar));
         public Visibility SecondVisibility => UiState.Visible(_comparison is WorksheetValidationOperator.Between or WorksheetValidationOperator.NotBetween);
         public bool CanWrite => _owner.CanEdit && (_draft.HasValue || Selected is not null);
-        public string Scope => Selected?.Scope ?? _draft?.ToString() ?? "";
+        public string ScopeInput { get => _scopeInput; set => Set(ref _scopeInput, value); }
         public string TextLabel => _kind == ConditionalKind.Formula ? "公式" : "匹配文字";
         public string TextHint => _kind == ConditionalKind.Formula ? "=A1>100" : "";
         public Brush? PreviewFill => _format.Fill is { } color ? UiState.Brush(color) : null;
@@ -149,7 +164,7 @@ public partial class ExcelEditor
             {
                 if (!Enum.IsDefined((ConditionalKind)value) || !Set(ref _kind, (ConditionalKind)value)) return;
                 if (_kind != ConditionalKind.IconSet) CloseIconReplacement();
-                Notify(nameof(NumberVisibility)); Notify(nameof(TextVisibility)); Notify(nameof(TextModeVisibility));
+                Notify(nameof(NumberVisibility)); Notify(nameof(TextVisibility)); Notify(nameof(TextModeVisibility)); Notify(nameof(DateVisibility));
                 Notify(nameof(RankVisibility)); Notify(nameof(AverageVisibility)); Notify(nameof(TextLabel)); Notify(nameof(TextHint));
                 Notify(nameof(BoundsVisibility)); Notify(nameof(DataBarVisibility)); Notify(nameof(IconsVisibility)); Notify(nameof(GraphicValueVisibility));
                 Notify(nameof(PaletteVisibility)); Notify(nameof(PreviewFill)); Notify(nameof(PreviewInk));
@@ -172,6 +187,15 @@ public partial class ExcelEditor
             set { if (Enum.IsDefined((CellTextConditionMode)value)) Set(ref _textMode, value); }
         }
 
+        public int DatePeriodIndex
+        {
+            get => (int)_datePeriod;
+            set
+            {
+                if (Enum.IsDefined((WorksheetDatePeriod)value)) Set(ref _datePeriod, (WorksheetDatePeriod)value);
+            }
+        }
+
         public ConditionalRow? Selected
         {
             get => _selected;
@@ -185,6 +209,7 @@ public partial class ExcelEditor
 
         internal void Close()
         {
+            CopyRules.Close();
             CloseIconReplacement();
             if (Set(ref _open, false, nameof(IsOpen))) Notify(nameof(Visibility));
         }
@@ -213,6 +238,7 @@ public partial class ExcelEditor
 
         private void Start()
         {
+            CopyRules.Close();
             _owner.CommitPendingInput();
             Selected = null;
             _draft = _owner.CanEdit ? _owner._grid?.Selection : null;
@@ -226,6 +252,7 @@ public partial class ExcelEditor
             KindIndex = (int)(condition switch
             {
                 CellTextCondition => ConditionalKind.Text, FormulaCondition => ConditionalKind.Formula,
+                DatePeriodCondition => ConditionalKind.Date,
                 DuplicateValueCondition duplicate => duplicate.Duplicates ? ConditionalKind.Duplicate : ConditionalKind.Unique,
                 RankedValueCondition rank => rank.Bottom ? ConditionalKind.Bottom : ConditionalKind.Top,
                 AverageValueCondition average => average.Below ? ConditionalKind.Below : ConditionalKind.Above,
@@ -238,6 +265,8 @@ public partial class ExcelEditor
             First = number?.First.ToString("G", CultureInfo.CurrentCulture) ?? "";
             Second = number?.Second?.ToString("G", CultureInfo.CurrentCulture) ?? "";
             TextModeIndex = (int)((condition as CellTextCondition)?.Mode ?? CellTextConditionMode.Contains);
+            DatePeriodIndex = (int)((condition as DatePeriodCondition)?.Period ?? WorksheetDatePeriod.Today);
+            ScopeInput = rule is not null ? string.Join(", ", rule.Areas) : _draft?.ToString() ?? "";
             Text = condition switch { CellTextCondition text => text.Text, FormulaCondition formula => formula.Formula, _ => "" };
             Rank = ((condition as RankedValueCondition)?.Rank ?? 10).ToString(CultureInfo.CurrentCulture);
             Percent = condition is RankedValueCondition { Percent: true };
@@ -261,10 +290,11 @@ public partial class ExcelEditor
 
         internal void UpdateCommands()
         {
-            Notify(nameof(FormVisibility)); Notify(nameof(CanWrite)); Notify(nameof(Scope));
+            Notify(nameof(FormVisibility)); Notify(nameof(CanWrite));
             Toggle.Requery(); New.Requery(); Save.Requery(); Delete.Requery();
             RaisePriority.Requery(); LowerPriority.Requery(); ChoosePalette.Requery();
             RefreshIconPreviews();
+            CopyRules.Requery();
         }
 
         private void Commit()
@@ -278,7 +308,13 @@ public partial class ExcelEditor
                     : "请检查规则的比较值、阈值、排名或公式。";
                 return;
             }
-            ImmutableArray<CellRange> areas = existing?.Areas ?? [_draft!.Value];
+            var areas = ReadAreas();
+            if (areas.IsEmpty)
+            {
+                Status = "请输入有效且互不重叠的应用区域，可用逗号分隔。";
+                return;
+            }
+            if (existing is not null && existing.Areas.SequenceEqual(areas)) areas = existing.Areas;
             var format = condition is DataBarCondition or ColorScaleCondition or IconSetCondition
                 ? _sourceVisual is null ? new ConditionalCellFormat() : _format : _format;
             var rule = new WorksheetConditionalFormat(existing?.Id ?? Guid.NewGuid(), areas, condition, format, StopIfTrue);
@@ -308,6 +344,7 @@ public partial class ExcelEditor
             return _kind switch
             {
                 ConditionalKind.Text when Text.Length is >= 1 and <= 255 => new CellTextCondition(Text, (CellTextConditionMode)TextModeIndex),
+                ConditionalKind.Date => new DatePeriodCondition(_datePeriod),
                 ConditionalKind.Formula when Text.Trim() is { Length: >= 2 } expression && expression.StartsWith('=') => new FormulaCondition(expression),
                 ConditionalKind.Duplicate or ConditionalKind.Unique => new DuplicateValueCondition(_kind == ConditionalKind.Duplicate),
                 ConditionalKind.Top or ConditionalKind.Bottom when int.TryParse(Rank, out int rank) && rank >= 1 && rank <= (Percent ? 100 : 1000) =>
@@ -315,6 +352,20 @@ public partial class ExcelEditor
                 ConditionalKind.Above or ConditionalKind.Below => new AverageValueCondition(_kind == ConditionalKind.Below, Inclusive),
                 _ => null
             };
+        }
+
+        private ImmutableArray<CellRange> ReadAreas()
+        {
+            string[] scopes = ScopeInput.Split([' ', '\t', '\n', '\r', ',', '，'], StringSplitOptions.RemoveEmptyEntries);
+            if (scopes.Length is < 1 or > WorksheetConditionalFormats.MaximumAreas) return [];
+            var areas = ImmutableArray.CreateBuilder<CellRange>(scopes.Length);
+            foreach (var scope in scopes)
+            {
+                if (!WorksheetPrintSettings.TryParseArea(scope, out var area) || areas.Any(earlier => earlier.Intersects(area)))
+                    return [];
+                areas.Add(area);
+            }
+            return areas.MoveToImmutable();
         }
 
         private WorksheetCondition? BuildColorRule()

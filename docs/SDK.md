@@ -107,6 +107,12 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `SetWorksheetConditionalFormats` 按从高到低的顺序原子更新工作表规则。`WorksheetConditionalFormat` 包含适用区域、类型化条件、覆盖样式和 `StopIfTrue`。计算结果的 `DisplayStyle` 提供实际显示样式，底层单元格样式和值保持独立。XLSX 和 JWORK 保留优先级、区域及规则标识。
 
+`ExcelSdk.GetConditionalFormats` 按指定修订返回工作表的规则优先级顺序。`DatePeriodCondition` 提供十个 Excel 相对日期预设，按计算快照的本地日历日和工作簿日期系统判定。可使用数值日期、带时分的日期和可解析的日期文本。过去七天包含当天，周日为每周首日。
+
+`CopyWorksheetConditionalFormats` 接受来源工作表和连续区域、目标工作表与起始单元格。`PreviewConditionalFormatCopy` 返回目标范围和受影响规则的数量。使用相同的命令与基线修订调用 `CopyConditionalFormats` 可一次提交和撤销。复制规则按原有相对顺序插入目标的最高优先级，公式按新范围首格平移相对引用。目标范围内原有规则会替换，范围外规则与单元格内容保留。重试使用同一 `CopyId`。来源选区没有规则时，目标规则保留。
+
+`WorkbookCalculation.WithDocument` 复用与改单元格无关的条件样式和统计结果。参考点、范围和跨表计算参与失效判断。`DependencyStatistics` 报告复用和失效的样式项数以及复用的统计项数。日期进入新的一天时，依赖当天日期的规则会重新计算。
+
 `WorksheetIconSets.All` 提供 20 组图标，`LevelCount` 与 `DefaultThresholds` 提供对应档数与百分比阈值。`IconSetCondition.CustomIcons` 从低到高指定每档的图标集与零基索引，`null` 隐藏该档图标。内置图标顺序可反转，自定义档位按指定顺序显示。`Inclusive` 决定边界是否进入该档。`GetCellAppearance` 返回经过规则计算的实际图标及数值可见性。
 
 `DataBarCondition.Options` 接受 `WorksheetDataBarOptions`，可指定渐变、方向、零轴位置和各部分的 `#RRGGBB` 颜色。`BorderColor` 为 `null` 时隐藏边框，负值填充和边框颜色为 `null` 时沿用对应的正值颜色。数据条的 `AutomaticMinimum` 和 `AutomaticMaximum` 将零纳入上下界。`Minimum`、`Maximum` 使用实测极值。数值、百分比、百分位和公式可用于手动阈值。公式写入 `WorksheetConditionalThreshold.Formula`，以等号开头并使用绝对单元格地址，计算结果须为数字。

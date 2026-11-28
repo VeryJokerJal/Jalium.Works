@@ -6,6 +6,7 @@ namespace Jalium.Works.Engine;
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "$condition")]
 [JsonDerivedType(typeof(CellValueCondition), "value")]
 [JsonDerivedType(typeof(CellTextCondition), "text")]
+[JsonDerivedType(typeof(DatePeriodCondition), "datePeriod")]
 [JsonDerivedType(typeof(DuplicateValueCondition), "uniqueness")]
 [JsonDerivedType(typeof(RankedValueCondition), "rank")]
 [JsonDerivedType(typeof(AverageValueCondition), "average")]
@@ -18,6 +19,10 @@ public abstract record WorksheetCondition;
 public sealed record CellValueCondition(WorksheetValidationOperator Operator, double First, double? Second = null) : WorksheetCondition;
 public enum CellTextConditionMode { Contains, NotContains, BeginsWith, EndsWith }
 public sealed record CellTextCondition(string Text, CellTextConditionMode Mode = CellTextConditionMode.Contains) : WorksheetCondition;
+public enum WorksheetDatePeriod { Yesterday, Today, Tomorrow, LastSevenDays, LastWeek, ThisWeek, NextWeek, LastMonth, ThisMonth, NextMonth }
+
+/// <summary>Matches dates relative to the calculation's local calendar date.</summary>
+public sealed record DatePeriodCondition(WorksheetDatePeriod Period) : WorksheetCondition;
 public sealed record DuplicateValueCondition(bool Duplicates = true) : WorksheetCondition;
 public sealed record RankedValueCondition(int Rank, bool Bottom = false, bool Percent = false) : WorksheetCondition;
 public sealed record AverageValueCondition(bool Below = false, bool Inclusive = false) : WorksheetCondition;
@@ -77,6 +82,7 @@ internal static class WorksheetConditionalFormats
                 (value.Operator is WorksheetValidationOperator.Between or WorksheetValidationOperator.NotBetween
                     ? value.Second is { } second && double.IsFinite(second) && value.First <= second : value.Second is null),
             CellTextCondition text => Enum.IsDefined(text.Mode) && text.Text is { Length: >= 1 and <= 255 } && !text.Text.Any(char.IsControl),
+            DatePeriodCondition date => Enum.IsDefined(date.Period),
             RankedValueCondition rank => rank.Rank >= 1 && rank.Rank <= (rank.Percent ? 100 : 1000),
             DuplicateValueCondition or AverageValueCondition => true,
             FormulaCondition formula => formula.Formula is { Length: >= 2 and <= 8193 } && formula.Formula.StartsWith('='),

@@ -5,7 +5,13 @@ using RangeKey = (System.Guid Sheet, Jalium.Works.Engine.CellRange Range);
 namespace Jalium.Works.Engine;
 
 public readonly record struct WorkbookCalculationStatistics(int EvaluatedFormulas, int CachedFormulas,
-    int ReusedFormulas, int InvalidatedFormulas, int CellDependencies, int RangeDependencies);
+    int ReusedFormulas, int InvalidatedFormulas, int CellDependencies, int RangeDependencies)
+{
+    public int CachedConditionalAppearances { get; init; }
+    public int ReusedConditionalAppearances { get; init; }
+    public int InvalidatedConditionalAppearances { get; init; }
+    public int ReusedConditionalMetrics { get; init; }
+}
 
 public sealed partial class WorkbookCalculation
 {
@@ -31,7 +37,13 @@ public sealed partial class WorkbookCalculation
         get
         {
             lock (_gate)
-                return new(_evaluatedFormulas, _cache.Count, _reusedFormulas, _invalidatedFormulas, _pointCount, _rangeCount);
+                return new(_evaluatedFormulas, _cache.Count, _reusedFormulas, _invalidatedFormulas, _pointCount, _rangeCount)
+                {
+                    CachedConditionalAppearances = _formatCache.Count,
+                    ReusedConditionalAppearances = _reusedConditionalAppearances,
+                    InvalidatedConditionalAppearances = _invalidatedConditionalAppearances,
+                    ReusedConditionalMetrics = _reusedConditionalMetrics
+                };
         }
     }
 
@@ -42,17 +54,20 @@ public sealed partial class WorkbookCalculation
         var next = new WorkbookCalculation(workbook, _timeProvider);
         lock (_gate)
         {
-            if (_cache.IsEmpty) return next;
+            bool trackConditional = _formatCache.Count != 0 || _formatStatistics.Count != 0 || _visualLimits.Count != 0;
+            if (_cache.IsEmpty && !trackConditional) return next;
             if (Candidates(SourceWorkbook).Length != 0 || Candidates(workbook).Length != 0 ||
                 SourceWorkbook.Sheets.Any(sheet => !sheet.ArrayFormulas.IsEmpty) || workbook.Sheets.Any(sheet => !sheet.ArrayFormulas.IsEmpty) ||
                 workbook.LegacyImplicitIntersection != SourceWorkbook.LegacyImplicitIntersection)
             {
                 next._invalidatedFormulas = _cache.Count;
+                next._invalidatedConditionalAppearances = _formatCache.Count;
                 return next;
             }
             if (!ReferenceEquals(SourceWorkbook, workbook) && !SameFormulaStructure(workbook))
             {
                 next._invalidatedFormulas = _cache.Count;
+                next._invalidatedConditionalAppearances = _formatCache.Count;
                 return next;
             }
 
@@ -63,22 +78,25 @@ public sealed partial class WorkbookCalculation
                 foreach (var key in _clockDependents) AddFormula(key);
                 foreach (var key in _filterDependents) AddFormula(key);
             }
-            bool changed = false;
+            HashSet<CellKey>? changed = trackConditional ? [] : null;
+            bool cellsChanged = false;
             if (!ReferenceEquals(SourceWorkbook, workbook))
             {
                 foreach (var key in ChangedCells(workbook, next._sheets))
                 {
-                    changed = true;
+                    cellsChanged = true;
+                    changed?.Add(key);
                     if (_cache.ContainsKey(key)) AddFormula(key);
                     AddDependents(key);
                 }
             }
-            if (changed)
+            if (cellsChanged)
                 foreach (var key in _filterDependents) AddFormula(key);
             while (pending.TryDequeue(out var key)) AddDependents(key);
 
             next._invalidatedFormulas = dirty.Count;
             next._reusedFormulas = _cache.Count - dirty.Count;
+            if (changed is not null) ReuseConditions(next, changed, dirty);
             if (next._reusedFormulas == 0) return next;
             next._cache = _cache;
             next._cellDependents = _cellDependents;

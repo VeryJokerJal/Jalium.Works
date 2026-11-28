@@ -141,7 +141,7 @@ internal static partial class OpenXmlFormat
             return ReadConditionalVisual(item, type, palette);
         if (item.Elements().Any(child => child.Name != item.Name.Namespace + "formula") ||
             item.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not
-                ("type" or "priority" or "dxfId" or "stopIfTrue" or "operator" or "text" or "rank" or "bottom" or "percent" or "aboveAverage" or "equalAverage" or "stdDev")))
+                ("type" or "priority" or "dxfId" or "stopIfTrue" or "operator" or "text" or "timePeriod" or "rank" or "bottom" or "percent" or "aboveAverage" or "equalAverage" or "stdDev")))
             return null;
         var arguments = Items(item, "formula").Select(formula => formula.Value).ToArray();
         if (type == "cellIs")
@@ -166,6 +166,8 @@ internal static partial class OpenXmlFormat
             }) : null;
         if (type == "expression" && arguments.Length == 1 && arguments[0].Length > 0)
             return new FormulaCondition("=" + WorkbookReferences.FutureFunctions(arguments[0].TrimStart('='), toOpenXml: false));
+        if (type == "timePeriod" && arguments.Length <= 1)
+            return ReadDatePeriod(Attr(item, "timePeriod")) is { } period ? new DatePeriodCondition(period) : null;
         if (arguments.Length != 0) return null;
         return type switch
         {
@@ -236,6 +238,9 @@ internal static partial class OpenXmlFormat
             case FormulaCondition formula:
                 data.SetAttributeValue("type", "expression");
                 data.Add(new XElement(S + "formula", WorkbookReferences.FutureFunctions(formula.Formula[1..], toOpenXml: true)));
+                break;
+            case DatePeriodCondition date:
+                WriteDatePeriod(data, date.Period, origin);
                 break;
             case DuplicateValueCondition duplicate:
                 data.SetAttributeValue("type", duplicate.Duplicates ? "duplicateValues" : "uniqueValues");

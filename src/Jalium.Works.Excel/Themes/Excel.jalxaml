@@ -601,8 +601,12 @@
                                       Command="{Binding Conditions.LowerPriority}" AccessibleName="降低规则优先级" ToolTip="降低规则优先级" />
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE70E;"
                                       Command="{Binding Conditions.RaisePriority}" AccessibleName="提高规则优先级" ToolTip="提高规则优先级" />
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="从选区新建规则" Height="32" Padding="8,0"
-                                    Icon="&#xE710;" Command="{Binding Conditions.New}" HorizontalAlignment="Left" />
+                    <StackPanel Orientation="Horizontal">
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="从选区新建规则" Height="32" Padding="8,0"
+                                      Icon="&#xE710;" Command="{Binding Conditions.New}" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制选区规则" Height="32" Padding="8,0" Margin="5,0,0,0"
+                                      Command="{Binding Conditions.CopyRules.Open}" />
+                    </StackPanel>
                   </DockPanel>
                 </StackPanel>
                 <Grid Grid.Row="1" MaxHeight="120" MinHeight="31">
@@ -614,12 +618,50 @@
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding Conditions.EmptyVisibility}" Margin="5,5,0,0"
                              Text="此工作表暂无条件格式。" IsHitTestVisible="False" VerticalAlignment="Top" />
                 </Grid>
+                <Border Grid.Row="2" Margin="0,8,0,0" Padding="0,9,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}"
+                        Visibility="{Binding Conditions.CopyRules.Visibility}">
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                      <DockPanel Margin="0,0,0,9">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="28" Height="28" Icon="&#xE711;"
+                                        Command="{Binding Conditions.CopyRules.Cancel}" AccessibleName="关闭规则复制" />
+                        <TextBlock Style="{StaticResource Works.SectionTitle}" Text="复制条件格式" FontSize="15" VerticalAlignment="Center" />
+                      </DockPanel>
+                      <Border Background="{DynamicResource Works.Selection}" BorderBrush="{DynamicResource Works.Line}"
+                              BorderThickness="1" CornerRadius="8" Padding="9,7" Margin="0,0,0,10">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="来源" Margin="0,0,0,3" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Conditions.CopyRules.Source}" FontWeight="SemiBold"
+                                     TextTrimming="CharacterEllipsis" ToolTip="{Binding Conditions.CopyRules.Source}" />
+                        </StackPanel>
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="目标工作表" Margin="0,0,0,4" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                ItemsSource="{Binding Conditions.CopyRules.Sheets}" SelectedIndex="{Binding Conditions.CopyRules.DestinationIndex, Mode=TwoWay}"
+                                Height="35" Margin="0,0,0,9" automation:AutomationProperties.Name="复制规则目标工作表" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="目标起始单元格" Margin="0,0,0,4" />
+                      <DockPanel Margin="0,0,0,10">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="使用活动单元格"
+                                        Command="{Binding Conditions.CopyRules.UseActiveCell}" Height="34" Padding="7,0" Margin="6,0,0,0" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="14" PlaceholderText="例如 E3"
+                                 Text="{Binding Conditions.CopyRules.Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="复制规则目标起始单元格" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Conditions.CopyRules.Status}" TextWrapping="Wrap" Margin="0,0,0,11" />
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="粘贴条件规则" Height="35"
+                                      Command="{Binding Conditions.CopyRules.Apply}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    </StackPanel>
+                  </ScrollViewer>
+                </Border>
                 <Border Grid.Row="2" Margin="0,7,0,0" Padding="0,9,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}"
                         Visibility="{Binding Conditions.FormVisibility}">
                   <DockPanel>
                     <DockPanel DockPanel.Dock="Top" Margin="0,0,0,7">
-                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="应用区域" Margin="0,0,7,0" />
-                      <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Conditions.Scope}" TextTrimming="CharacterEllipsis" />
+                      <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="应用区域"
+                                 VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="2048" IsEnabled="{Binding Conditions.CanWrite}"
+                               PlaceholderText="A1:B5, D1:D5" Text="{Binding Conditions.ScopeInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="条件规则应用区域" />
                     </DockPanel>
                     <StackPanel DockPanel.Dock="Bottom" Margin="0,7,0,0">
                       <CheckBox Content="命中后停止应用下一条规则" IsEnabled="{Binding Conditions.CanWrite}"
@@ -649,6 +691,7 @@
                           <ComboBoxItem Content="色阶" Style="{StaticResource Works.ValidationOption}" />
                           <ComboBoxItem Content="数据条" Style="{StaticResource Works.ValidationOption}" />
                           <ComboBoxItem Content="图标集" Style="{StaticResource Works.ValidationOption}" />
+                          <ComboBoxItem Content="日期范围" Style="{StaticResource Works.ValidationOption}" />
                         </ComboBox>
                         <StackPanel Visibility="{Binding Conditions.NumberVisibility}">
                           <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Conditions.ComparisonIndex, Mode=TwoWay}"
@@ -685,6 +728,12 @@
                           <TextBox Height="34" Style="{StaticResource Works.Field}" MaxLength="8193" PlaceholderText="{Binding Conditions.TextHint}"
                                    Text="{Binding Conditions.Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="条件格式文本或公式" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Conditions.DateVisibility}" Margin="0,0,0,9">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="日期范围" Margin="0,0,0,4" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                    ItemsSource="{Binding Conditions.DatePeriods}" SelectedIndex="{Binding Conditions.DatePeriodIndex, Mode=TwoWay}"
+                                    Height="35" automation:AutomationProperties.Name="条件格式的相对日期范围" />
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Visibility="{Binding Conditions.RankVisibility}" Margin="0,0,0,7">
                           <TextBox Height="34" Width="78" Margin="0,0,9,0" MaxLength="4" Style="{StaticResource Works.Field}"

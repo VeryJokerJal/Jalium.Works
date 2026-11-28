@@ -1,9 +1,12 @@
+using System.Globalization;
+
 namespace Jalium.Works.Engine;
 
 public sealed partial class WorkbookCalculation
 {
-    private readonly Dictionary<(Guid Sheet, CellAddress Address), WorksheetCellAppearance> _formatCache = [];
-    private readonly Dictionary<(Guid Sheet, Guid Rule), ConditionalStatistics> _formatStatistics = [];
+    private readonly Dictionary<(Guid Sheet, CellAddress Address), ConditionalAppearanceEntry> _formatCache = [];
+    private readonly Dictionary<(Guid Sheet, Guid Rule), ConditionalMetric<ConditionalStatistics>> _formatStatistics = [];
+    private readonly Dictionary<WorksheetDatePeriod, WorksheetFilterBounds> _datePeriods = [];
 
     public CellStyle? DisplayStyle(Guid sheetId, CellAddress address) => GetCellAppearance(sheetId, address).Style;
 
@@ -20,12 +23,33 @@ public sealed partial class WorkbookCalculation
     private WorksheetCellAppearance ConditionalAppearance(Worksheet sheet, CellAddress address, CellStyle? original)
     {
         var key = (sheet.Id, address);
-        if (_formatCache.TryGetValue(key, out var cached)) return cached;
+        if (_formatCache.TryGetValue(key, out var cached)) return cached.Appearance;
         if (!_ignoreFilters)
         {
             EnsureSpillPlan();
             _remaining = EvaluationBudget;
         }
+        var previous = _trace;
+        var trace = !_ignoreFilters && _formatCache.Count < 100_000 ? new FormulaTrace() : null;
+        if (trace is not null) _trace = trace;
+        try
+        {
+            var appearance = EvaluateConditionalAppearance(sheet, address, original, out var metrics, out bool dateSensitive);
+            if (_remaining >= 0 && _formatCache.Count < 100_000)
+            {
+                var tracked = RetainConditionalTrace(trace, metrics?.Count ?? 0);
+                _formatCache.Add(key, new(appearance, tracked, tracked is null ? [] : metrics?.ToArray() ?? [], dateSensitive));
+            }
+            return appearance;
+        }
+        finally { _trace = previous; }
+    }
+
+    private WorksheetCellAppearance EvaluateConditionalAppearance(Worksheet sheet, CellAddress address, CellStyle? original,
+        out List<Guid>? metrics, out bool dateSensitive)
+    {
+        metrics = null;
+        dateSensitive = false;
         FormulaValue? value = null;
         string? fill = null, color = null;
         bool? bold = null, italic = null;
@@ -37,6 +61,8 @@ public sealed partial class WorkbookCalculation
             if (_ignoreFilters && --_remaining < 0) return default;
             if (!rule.Areas.Any(area => area.Contains(address))) continue;
             var current = value ??= _ignoreFilters ? FilterCell(sheet, address).Value : EvaluateCell(sheet, address);
+            if (NeedsConditionalMetric(rule.Condition, current)) (metrics ??= []).Add(rule.Id);
+            dateSensitive |= rule.Condition is DatePeriodCondition;
             switch (rule.Condition)
             {
                 case ColorScaleCondition scale:
@@ -75,10 +101,16 @@ public sealed partial class WorkbookCalculation
                 Bold = bold ?? original?.Bold ?? false, Italic = italic ?? original?.Italic ?? false
             };
         }
-        var appearance = new WorksheetCellAppearance(style, bar, icon) { SuppressIconValue = suppressIconValue };
-        if (_remaining >= 0 && _formatCache.Count < 100_000) _formatCache.Add(key, appearance);
-        return appearance;
+        return new WorksheetCellAppearance(style, bar, icon) { SuppressIconValue = suppressIconValue };
     }
+
+    private static bool NeedsConditionalMetric(WorksheetCondition condition, FormulaValue value) => condition switch
+    {
+        DuplicateValueCondition => CountedValue(value),
+        RankedValueCondition or AverageValueCondition or ColorScaleCondition or DataBarCondition or IconSetCondition =>
+            value.Kind == FormulaValueKind.Number,
+        _ => false
+    };
 
     private bool ConditionMatches(Worksheet sheet, CellAddress address, FormulaValue value, WorksheetConditionalFormat rule)
         => rule.Condition switch
@@ -86,6 +118,7 @@ public sealed partial class WorkbookCalculation
             CellValueCondition number => value.Kind == FormulaValueKind.Number &&
                 WorksheetNumberComparison.Matches(value.Number, number.Operator, number.First, number.Second),
             CellTextCondition text => TextMatches(value, text),
+            DatePeriodCondition date => DateMatches(value, date.Period),
             DuplicateValueCondition duplicate => CountedValue(value) &&
                 (Statistics(sheet, rule).Counts?.GetValueOrDefault(Bucket(value)) is { } count && count > 0 &&
                     (duplicate.Duplicates ? count > 1 : count == 1)),
@@ -96,6 +129,35 @@ public sealed partial class WorkbookCalculation
             FormulaCondition formula => FormatFormulaMatches(sheet, address, rule.Areas[0], formula.Formula),
             _ => false
         };
+
+    private bool DateMatches(FormulaValue value, WorksheetDatePeriod period)
+    {
+        if (value.Kind is not (FormulaValueKind.Number or FormulaValueKind.Text) ||
+            !value.TryNumber(out double serial) &&
+            !(value.Text is { } input && WorkbookCalendar.TryParseInput(input, CellNumberFormat.DateTime,
+                DateSystem, CultureInfo.InvariantCulture, out serial)) ||
+            !WorkbookCalendar.IsDateSerial(serial, DateSystem))
+            return false;
+        if (!_datePeriods.TryGetValue(period, out var bounds))
+        {
+            bounds = RelativeDateBounds(period switch
+            {
+                WorksheetDatePeriod.Yesterday => WorksheetDynamicFilterKind.Yesterday,
+                WorksheetDatePeriod.Tomorrow => WorksheetDynamicFilterKind.Tomorrow,
+                WorksheetDatePeriod.LastWeek => WorksheetDynamicFilterKind.LastWeek,
+                WorksheetDatePeriod.ThisWeek => WorksheetDynamicFilterKind.ThisWeek,
+                WorksheetDatePeriod.NextWeek => WorksheetDynamicFilterKind.NextWeek,
+                WorksheetDatePeriod.LastMonth => WorksheetDynamicFilterKind.LastMonth,
+                WorksheetDatePeriod.ThisMonth => WorksheetDynamicFilterKind.ThisMonth,
+                WorksheetDatePeriod.NextMonth => WorksheetDynamicFilterKind.NextMonth,
+                _ => WorksheetDynamicFilterKind.Today
+            });
+            if (period == WorksheetDatePeriod.LastSevenDays)
+                bounds = bounds with { Minimum = bounds.Minimum - 6 };
+            _datePeriods.Add(period, bounds);
+        }
+        return serial >= bounds.Minimum && serial < bounds.Maximum;
+    }
 
     private static bool TextMatches(FormulaValue value, CellTextCondition condition)
     {
@@ -124,19 +186,20 @@ public sealed partial class WorkbookCalculation
         }
     }
 
-    private ConditionalStatistics Statistics(Worksheet sheet, WorksheetConditionalFormat rule)
+    private ConditionalStatistics Statistics(Worksheet sheet, WorksheetConditionalFormat rule) =>
+        ReadConditionalMetric(_formatStatistics, sheet, rule, static (book, data, condition) => book.CalculateConditionalStatistics(data, condition));
+
+    private ConditionalStatistics CalculateConditionalStatistics(Worksheet sheet, WorksheetConditionalFormat rule)
     {
-        var key = (sheet.Id, rule.Id);
-        if (_formatStatistics.TryGetValue(key, out var cached)) return cached;
         if (!_ignoreFilters) _remaining = EvaluationBudget;
         var values = new List<FormulaValue>();
-        foreach (var address in sheet.Cells.Keys)
+        foreach (var address in ConditionalSampleAddresses(sheet))
         {
             if (_ignoreFilters && --_remaining < 0) return new(null, null);
             if (!rule.Areas.Any(area => area.Contains(address))) continue;
-            var value = EvaluateCell(sheet, address);
+            var value = EvaluateCell(sheet, address, track: false);
             if (_remaining < 0)
-                return _formatStatistics[key] = new(null, null);
+                return new(null, null);
             if (CountedValue(value)) values.Add(value);
         }
         if (rule.Condition is DuplicateValueCondition)
@@ -147,7 +210,7 @@ public sealed partial class WorkbookCalculation
                 var bucket = Bucket(value);
                 counts[bucket] = counts.GetValueOrDefault(bucket) + 1;
             }
-            return _formatStatistics[key] = new(null, counts);
+            return new(null, counts);
         }
         var numbers = values.Where(value => value.Kind == FormulaValueKind.Number).Select(value => value.Number).ToArray();
         double? threshold = null;
@@ -162,8 +225,11 @@ public sealed partial class WorkbookCalculation
             else
                 threshold = numbers.Sum(number => number / numbers.Length);
         }
-        return _formatStatistics[key] = new(threshold, null);
+        return new(threshold, null);
     }
+
+    private IEnumerable<CellAddress> ConditionalSampleAddresses(Worksheet sheet) =>
+        sheet.Cells.Keys.Concat(CalculatedDestinations(sheet.Id).Where(address => !sheet.Cells.ContainsKey(address)));
 
     private static bool CountedValue(FormulaValue value) => value.Kind is FormulaValueKind.Boolean or FormulaValueKind.Number ||
         value.Kind == FormulaValueKind.Text && value.Text is { Length: > 0 };

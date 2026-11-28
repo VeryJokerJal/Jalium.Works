@@ -4,7 +4,7 @@ namespace Jalium.Works.Engine;
 
 public sealed partial class WorkbookCalculation
 {
-    private readonly Dictionary<(Guid Sheet, Guid Rule), double[]?> _visualLimits = [];
+    private readonly Dictionary<(Guid Sheet, Guid Rule), ConditionalMetric<double[]?>> _visualLimits = [];
 
     private string? ConditionalScale(Worksheet sheet, WorksheetConditionalFormat rule, ColorScaleCondition scale, double value)
     {
@@ -78,10 +78,11 @@ public sealed partial class WorkbookCalculation
         return (icon is { } drawn ? new(drawn.Set, drawn.Index, icons.ShowValue) : null, icons.ShowValue);
     }
 
-    private double[]? ResolveThresholds(Worksheet sheet, WorksheetConditionalFormat rule)
+    private double[]? ResolveThresholds(Worksheet sheet, WorksheetConditionalFormat rule) =>
+        ReadConditionalMetric(_visualLimits, sheet, rule, static (book, data, condition) => book.CalculateVisualLimits(data, condition));
+
+    private double[]? CalculateVisualLimits(Worksheet sheet, WorksheetConditionalFormat rule)
     {
-        var key = (sheet.Id, rule.Id);
-        if (_visualLimits.TryGetValue(key, out var existing)) return existing;
         WorksheetConditionalThreshold[] thresholds = rule.Condition switch
         {
             ColorScaleCondition scale => scale.Stops.Select(stop => stop.Threshold).ToArray(),
@@ -93,16 +94,15 @@ public sealed partial class WorkbookCalculation
         if (!_ignoreFilters) _remaining = EvaluationBudget;
         if (thresholds.Any(stop => stop.Kind is not (WorksheetThresholdKind.Number or WorksheetThresholdKind.Formula)))
         {
-            var addresses = sheet.Cells.Keys.Concat(CalculatedDestinations(sheet.Id).Where(address => !sheet.Cells.ContainsKey(address)));
-            foreach (var address in addresses)
+            foreach (var address in ConditionalSampleAddresses(sheet))
             {
                 if (_ignoreFilters && --_remaining < 0) return null;
                 if (!rule.Areas.Any(area => area.Contains(address))) continue;
-                var cell = EvaluateCell(sheet, address);
-                if (_remaining < 0) return _visualLimits[key] = null;
+                var cell = EvaluateCell(sheet, address, track: false);
+                if (_remaining < 0) return null;
                 if (cell.Kind == FormulaValueKind.Number) samples.Add(cell.Number);
             }
-            if (samples.Count == 0) return _visualLimits[key] = null;
+            if (samples.Count == 0) return null;
             samples.Sort();
         }
         var limits = new double[thresholds.Length];
@@ -122,9 +122,9 @@ public sealed partial class WorkbookCalculation
                 _ => double.NaN
             };
             if (!double.IsFinite(limits[index]) || index > 0 && limits[index - 1] > limits[index])
-                return _visualLimits[key] = null;
+                return null;
         }
-        return _visualLimits[key] = limits;
+        return limits;
     }
 
     private double ThresholdFormula(Worksheet sheet, CellAddress anchor, string formula)
