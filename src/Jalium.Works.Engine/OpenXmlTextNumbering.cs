@@ -124,8 +124,7 @@ internal static partial class OpenXmlFormat
                 return null;
             }
             var ind = Child(properties, "ind");
-            var (textIndent, hanging) = ReadIndent(ind);
-            if (Child(properties, "tabs") is { } tabs && !OnlyNumberTab(tabs, textIndent ?? definition.TextIndent)) Warn();
+            var (textIndent, hanging) = ReadIndent(ind, validateLevel: false);
             return new(list.Id, index, textIndent, hanging, style);
         }
 
@@ -192,10 +191,10 @@ internal static partial class OpenXmlFormat
                 Child(node, "isLgl") is { } legal && Attr(legal, "val") is not ("0" or "false" or "off"));
         }
 
-        private (double? TextIndent, double? HangingIndent) ReadIndent(XElement? indent)
+        private (double? TextIndent, double? HangingIndent) ReadIndent(XElement? indent, bool validateLevel = true)
         {
-            if (indent?.Attributes().Any(item => !item.IsNamespaceDeclaration && item.Name.LocalName is not ("left" or "start" or "hanging")) == true)
-                Warn();
+            if (validateLevel && indent?.Attributes().Any(item => !item.IsNamespaceDeclaration && item.Name.LocalName is not ("left" or "start" or "hanging")) == true)
+                if (validateLevel) Warn();
             return (Measure(Attr(indent, "start") ?? Attr(indent, "left")), Measure(Attr(indent, "hanging")));
 
             double? Measure(string? value)
@@ -278,8 +277,6 @@ internal static partial class OpenXmlFormat
 
         internal XElement? WriteNumbering(TextListAssignment? value) => value is null ? null :
             new(W + "numPr", Property("ilvl", value.Level), Property("numId", _listIds[value.ListId]));
-
-        internal static XElement? WriteIndent(TextListAssignment? value) => value is null ? null : Indent(value.TextIndent, value.HangingIndent);
 
         internal IEnumerable<XElement> WriteAdditionalStyles(TextStyleSheet? sheet)
         {

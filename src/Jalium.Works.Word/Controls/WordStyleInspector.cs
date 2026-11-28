@@ -259,8 +259,8 @@ public sealed class WordStyleInspector : Control
             Size = Show(format?.PointSize);
             Color = format?.Color ?? "";
             ColorOrigin = Array.FindIndex(ThemeColors, item => item.Role == format?.ThemeColor?.Slot) + 1;
-            SpaceBefore = Show(format?.SpaceBefore);
-            SpaceAfter = Show(format?.SpaceAfter);
+            SpaceBefore = Show(format?.ParagraphLayout?.SpaceBefore ?? format?.SpaceBefore);
+            SpaceAfter = Show(format?.ParagraphLayout?.SpaceAfter ?? format?.SpaceAfter);
             AlignmentIndex = format?.Alignment is { } alignment ? (int)alignment + 1 : 0;
             UnderlineIndex = FormatIndex(format?.Underline);
             BoldIndex = FormatIndex(format?.Bold);
@@ -296,11 +296,16 @@ public sealed class WordStyleInspector : Control
             else font = old?.Font;
             var color = ColorOrigin > 0 ? ThemeColors[ColorOrigin - 1].Role : null;
             var themeColor = color is null ? null : color == old?.ThemeColor?.Slot ? old?.ThemeColor : new TextThemeColor(color);
+            var paragraphLayout = old?.ParagraphLayout is { } layout ? layout with { SpaceBefore = null, SpaceAfter = null } : null;
             var props = new TextStyleProperties(font, points, Blank(Color)?.ToUpperInvariant(),
                 FormatFlag(BoldIndex), FormatFlag(ItalicIndex), FormatFlag(UnderlineIndex),
                 IsParagraph && AlignmentIndex is >= 1 and <= 4 ? (ParagraphAlignment)(AlignmentIndex - 1) : null,
                 IsParagraph ? before : null, IsParagraph ? after : null, old?.OutlineLevel)
-            { Fonts = scriptFonts, ThemeColor = themeColor };
+            {
+                Fonts = scriptFonts, ThemeColor = themeColor,
+                Pagination = old?.Pagination,
+                ParagraphLayout = paragraphLayout == TextParagraphLayout.Empty ? null : paragraphLayout
+            };
             string name = Name.Trim();
             if (!TextStyleResolver.ValidName(name) || !TextStyleResolver.ValidProperties(props))
             {

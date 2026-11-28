@@ -15,10 +15,18 @@ public static partial class DocumentOutput
         private IEnumerable<TextLine> WordLines(IEnumerable<TextPiece> input, float limit, float defaultPoints,
             float pictureHeight = float.PositiveInfinity, Func<float>? lineWidth = null, bool measureFloating = false,
             ParagraphAlignment alignment = ParagraphAlignment.Left, TextTypography? typography = null,
-            TextPunctuationCompression? punctuationCompression = null, TextDocumentGrid? characterGrid = null)
+            TextPunctuationCompression? punctuationCompression = null, TextDocumentGrid? characterGrid = null,
+            WordTabLayout? tabs = null)
         {
             var pieces = input as IReadOnlyList<TextPiece> ?? input.ToArray();
             bool chineseLayout = pieces.Any(piece => piece.Text.EnumerateRunes().Any(IsChineseLayoutCharacter));
+            if (tabs is not null && pieces.Any(piece => piece.Text.Contains('\t')))
+            {
+                foreach (var line in ComplexLines(pieces, limit, defaultPoints, pictureHeight, lineWidth, measureFloating,
+                    chineseLayout, typography, punctuationCompression, characterGrid, tabs))
+                    yield return line;
+                yield break;
+            }
             if (!chineseLayout)
             {
                 foreach (var line in Lines(pieces, limit, defaultPoints, pictureHeight, lineWidth, measureFloating, characterGrid))

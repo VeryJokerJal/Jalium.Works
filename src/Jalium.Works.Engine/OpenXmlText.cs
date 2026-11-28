@@ -120,6 +120,7 @@ internal static partial class OpenXmlFormat
         {
             Proofing = ReadWordDefaultProofing(package, part),
             Styles = styles,
+            DefaultTabWidth = ReadWordDefaultTabWidth(settings, part, notices),
             Tables = tables.ToImmutable(),
             TableStyles = tableStyles,
             ListStyles = numbering.Styles,
@@ -433,11 +434,13 @@ internal static partial class OpenXmlFormat
         var role = TextStyleResolver.RoleFor(nativeStyleId);
         var alignment = ReadWordAlignment(Attr(Child(properties, "jc"), "val"));
         var list = numbering.Read(properties);
-        if (properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
+        bool unsupportedLayout = false;
+        var layout = ReadWordParagraphLayout(properties, ref unsupportedLayout);
+        if (unsupportedLayout || properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
             && !IsWordPaginationProperty(item.Name.LocalName)
+            && !IsWordParagraphLayout(item.Name.LocalName)
             && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof"))
-            && !(sectionAtParagraph && item.Name.LocalName == "sectPr")
-            && !(list is not null && item.Name.LocalName is "ind" or "tabs")) == true
+            && !(sectionAtParagraph && item.Name.LocalName == "sectPr")) == true
             || paragraph.Elements().Any(item => !IsMathObject(item) && FigureChoice(item) is null && item.Name.LocalName is not ("pPr" or "r" or "proofErr" or "hyperlink" or "bookmarkStart" or "bookmarkEnd" or "fldSimple" or
                 "commentRangeStart" or "commentRangeEnd" or "permStart" or "permEnd" or "ins" or "del" or "moveFrom" or "moveTo" or "sdt" or
                 "moveFromRangeStart" or "moveFromRangeEnd" or "moveToRangeStart" or "moveToRangeEnd")))
@@ -595,6 +598,7 @@ internal static partial class OpenXmlFormat
             Numbering = list,
             Typography = typography == new TextTypography() ? null : typography,
             Pagination = ReadWordPagination(properties),
+            Layout = layout,
             SuppressLineNumbering = ParagraphFlag("suppressLineNumbers") == true,
             Fields = fields.Complete(),
             OutlineLevel = outlineLevel,
@@ -630,7 +634,8 @@ internal static partial class OpenXmlFormat
         }
         WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PunctuationCompression,
             document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
-            notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings), theme);
+            notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings),
+            theme, document.DefaultTabWidth);
         int sectionIndex = 0;
         int tableIndex = 0;
         foreach (var table in tableGroups.At(null, null))
@@ -724,11 +729,13 @@ internal static partial class OpenXmlFormat
         var properties = new XElement(W + "pPr", numbering.WriteParagraphStyle(paragraph), WriteWordPagination(paragraph.Pagination),
             numbering.WriteNumbering(paragraph.Numbering),
             paragraph.SuppressLineNumbering ? new XElement(W + "suppressLineNumbers") : null,
+            WriteWordTabs(paragraph.Layout),
             ParagraphFlag("kinsoku", paragraph.Typography?.UseKinsoku),
             ParagraphFlag("autoSpaceDE", paragraph.Typography?.SpaceLatin),
             ParagraphFlag("autoSpaceDN", paragraph.Typography?.SpaceDigits),
             ParagraphFlag("snapToGrid", paragraph.Typography?.SnapToGrid),
-            WordNumberingWriter.WriteIndent(paragraph.Numbering));
+            WriteWordSpacing(paragraph.Layout),
+            WriteWordParagraphIndent(paragraph.Layout, paragraph.Numbering));
         if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left)
             properties.Add(WriteWordStyleAlignment(paragraph.Alignment));
         if (paragraph.OutlineLevel is { } level)

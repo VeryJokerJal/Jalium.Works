@@ -38,10 +38,26 @@ public static partial class DocumentOutput
         private void DrawWordParagraphFragment(FixedPageCanvas canvas, ParagraphLine line, float x, float y, float width,
             float baselineOffset, PdfWordTagPlan? tags = null)
         {
-            if (line.Label is { } marker)
-                DrawFragment(marker, x + line.MarkerX, y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
-            var body = line.PlaceBody(x, y, width, baselineOffset);
-            DrawFragment(line.Body, body.Left, body.Top, body.Width, line.Alignment, label: false);
+            if (line.ClipLineBox)
+            {
+                canvas.Save();
+                canvas.ClipRect(new(x + Math.Min(0, line.Indent), y + line.Before,
+                    x + width - Math.Min(0, line.RightIndent), y + line.Before + line.LineHeight));
+            }
+            try
+            {
+                foreach (var position in line.BarPositions)
+                    if (position >= Math.Min(0, line.Indent) && position <= width - Math.Min(0, line.RightIndent))
+                        Fill(canvas, FixedPageRect.Create(x + position - .3f, y + line.Before, .6f, line.LineHeight), 0xff4d5f55);
+                if (line.Label is { } marker)
+                    DrawFragment(marker, x + line.MarkerX, y + baselineOffset - marker.Ascent, marker.Width, ParagraphAlignment.Left, label: true);
+                var body = line.PlaceBody(x, y, width, baselineOffset);
+                DrawFragment(line.Body, body.Left, body.Top, body.Width, line.Alignment, label: false);
+            }
+            finally
+            {
+                if (line.ClipLineBox) canvas.Restore();
+            }
 
             void DrawFragment(TextLine fragment, float left, float top, float measure, ParagraphAlignment alignment, bool label)
             {

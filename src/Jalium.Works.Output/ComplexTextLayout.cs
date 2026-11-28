@@ -24,9 +24,10 @@ public static partial class DocumentOutput
 
         private IEnumerable<TextLine> ComplexLines(IReadOnlyList<TextPiece> pieces, float width, float defaultPoints,
             float pictureHeight, Func<float>? lineWidth, bool measureFloating, bool chineseLayout = false,
-            TextTypography? typography = null, TextPunctuationCompression? compression = null, TextDocumentGrid? characterGrid = null)
+            TextTypography? typography = null, TextPunctuationCompression? compression = null, TextDocumentGrid? characterGrid = null,
+            WordTabLayout? tabs = null)
         {
-            foreach (var paragraph in ComplexParagraphs(pieces))
+            foreach (var paragraph in ComplexParagraphs(pieces, tabs is not null))
             {
                 var bidi = UnicodeBidi.Open(paragraph.Text);
                 var clusters = ShapeClusters(paragraph, bidi?.Levels);
@@ -63,7 +64,13 @@ public static partial class DocumentOutput
                             var fitted = equation.Fit(width, pictureHeight);
                             clusters[end] = cluster = cluster with { Span = cluster.Span with { Equation = fitted, Width = fitted.Width } };
                         }
-                        advance += cluster.Span.Advance(0) + (end > start && spacing is not null ? spacing[end].GapBefore : 0);
+                        float gap = end > start && spacing is not null ? spacing[end].GapBefore : 0;
+                        if (tabs is not null && cluster.Span.Text == "\t")
+                            clusters[end] = cluster = cluster with
+                            {
+                                Span = SetWordTab(cluster.Span, tabs, clusters, spacing, end, advance + gap, width, pictureHeight)
+                            };
+                        advance += cluster.Span.Advance(0) + gap;
                         if (end > start && advance > width) break;
                         end++;
                         if (end == clusters.Count) break;
@@ -80,14 +87,18 @@ public static partial class DocumentOutput
                         while (visibleEnd > start + 1 && clusters[visibleEnd - 1].Span.Text == " ") visibleEnd--;
                     int sourceEnd = clusters[end - 1].Span.SourceEnd;
                     if (end == clusters.Count) sourceEnd = Math.Max(sourceEnd, paragraph.HardBreakEnd);
-                    yield return BuildComplexLine(clusters, spacing, bidi, start, visibleEnd, defaultPoints, end == clusters.Count)
-                        with { SourceEnd = sourceEnd };
+                    var line = BuildComplexLine(clusters, spacing, bidi, start, visibleEnd, defaultPoints, end == clusters.Count);
+                    yield return line with
+                    {
+                        SourceEnd = sourceEnd,
+                        JustificationSlots = line.Spans.Any(span => span.Text == "\t") ? 0 : line.JustificationSlots
+                    };
                     start = end;
                 }
             }
         }
 
-        private IEnumerable<ComplexParagraph> ComplexParagraphs(IReadOnlyList<TextPiece> pieces)
+        private IEnumerable<ComplexParagraph> ComplexParagraphs(IReadOnlyList<TextPiece> pieces, bool preserveTabs)
         {
             var inputs = new List<ComplexInput>();
             var text = new StringBuilder();
@@ -120,8 +131,8 @@ public static partial class DocumentOutput
                         text.Clear();
                         continue;
                     }
-                    if (element == "\t") element = "    ";
-                    var font = Font(piece, element, shaping: true);
+                    if (element == "\t" && !preserveTabs) element = "    ";
+                    var font = Font(piece, element == "\t" ? " " : element, shaping: true);
                     inputs.Add(new(text.Length, element.Length, new GlyphPiece(element, 0, font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid), ScriptGroup(element)));
                     text.Append(element);
@@ -138,9 +149,9 @@ public static partial class DocumentOutput
             {
                 if ((start & 4095) == 0) token.ThrowIfCancellationRequested();
                 var source = parts[start];
-                if (source.Span.NoteId.HasValue || source.Span.Font is not { } font)
+                if (source.Span.Text == "\t" || source.Span.NoteId.HasValue || source.Span.Font is not { } font)
                 {
-                    result.Add(new(source.Start, source.Length, source.Span with { Width = fontWidth(source.Span) }, null));
+                    result.Add(new(source.Start, source.Length, source.Span with { Width = source.Span.Text == "\t" ? 0 : fontWidth(source.Span) }, null));
                     start++;
                     continue;
                 }
@@ -149,7 +160,7 @@ public static partial class DocumentOutput
                 while (finish < parts.Count)
                 {
                     var next = parts[finish];
-                    if (next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color || next.Span.Underline != source.Span.Underline ||
+                    if (next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color || next.Span.Underline != source.Span.Underline ||
                         next.Span.SnapToGrid != source.Span.SnapToGrid ||
                         (levels?[next.Start] ?? 0) != level || script != 0 && next.Script != 0 && next.Script != script)
                         break;
@@ -492,6 +503,11 @@ public static partial class DocumentOutput
                 var cluster = line.Clusters[index];
                 var span = cluster.Span;
                 float x = left + offsets[index];
+                if (span.Text == "\t")
+                {
+                    foreach (var mark in WordTabMarks(span, x, baseline)) Fill(canvas, mark, span.Color);
+                    continue;
+                }
                 if (span.Picture is { } picture)
                 {
                     DrawTextPicture(canvas, x, baseline - (float)picture.Frame.Height, picture);

@@ -62,13 +62,14 @@ public static partial class DocumentOutput
                 _ => (11.5f, false, 0, 6)
             };
             var style = context.Styles.ForParagraph(paragraph);
+            var layout = TextStyleResolver.Layout(paragraph, style);
             var pagination = TextStyleResolver.Pagination(paragraph, style);
             float points = (float?)style.PointSize ?? appearance.Points;
             bool bold = style.Bold ?? appearance.Bold;
             var fragments = WordFlowFragments(ParagraphPieces(paragraph, context.Document.Assets, points,
                 bold, style, context.Styles, measureFloating: true, notes: context.Notes[paragraph.Id]));
-            return new(paragraph, pagination, points, bold, (float?)style.SpaceBefore ?? appearance.Above,
-                (float?)style.SpaceAfter ?? appearance.Below, [.. fragments]);
+            return new(paragraph, pagination, points, bold, (float?)layout.SpaceBefore ?? appearance.Above,
+                (float?)layout.SpaceAfter ?? appearance.Below, [.. fragments]);
         }
 
         private IEnumerable<ParagraphLine> WordBodyLines(WordParagraphContext context, WordParagraphFlow flow, WordBodyArea area,
@@ -130,7 +131,8 @@ public static partial class DocumentOutput
 
             WordBodyRow Place(WordBodyLine[] lines, float height, float ascent)
             {
-                var placement = GetWordLinePlacement(area.Grid, flow.Paragraph.Typography, area.Top, position, height, ascent);
+                var grid = lines[0].Line.Leading?.Rule == TextLineSpacingRule.Exact ? null : area.Grid;
+                var placement = GetWordLinePlacement(grid, flow.Paragraph.Typography, area.Top, position, height, ascent);
                 if (atFullColumnStart && placement.Top > position && placement.Top + height > area.Bottom)
                     placement = new(position, height);
                 return new(lines, position, placement.Top, height, ascent, position + placement.Advance);

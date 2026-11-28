@@ -178,9 +178,13 @@ public static partial class DocumentOutput
                     var span = line.Spans[index];
                     float spanLeft = offsets is null ? left : left + offsets[index];
                     var shaped = complex?.Clusters[index].Glyphs;
-                    bool recorded = span.Picture is { } picture
-                        ? RecordPicture(picture, spanLeft, baseline - (float)picture.Frame.Height, clip, marks)
-                        : span.Text.Length == 0 || RecordSpan(span, spanLeft, baseline, clip, marks, shaped);
+                    bool recorded;
+                    if (span.Text == "\t")
+                        recorded = WordTabMarks(span, spanLeft, baseline).All(mark => RecordRectangle(mark, span.Color, clip, marks));
+                    else
+                        recorded = span.Picture is { } picture
+                            ? RecordPicture(picture, spanLeft, baseline - (float)picture.Frame.Height, clip, marks)
+                            : span.Text.Length == 0 || RecordSpan(span, spanLeft, baseline, clip, marks, shaped);
                     if (!recorded)
                     {
                         Failed = true;
@@ -190,6 +194,19 @@ public static partial class DocumentOutput
                 }
                 if (marks.Count != 0) _lines.Add(new(bounds, marks));
             }
+
+            public void DrawTabBar(float x, float top, float bottom)
+            {
+                if (Failed || Receipt is null || bottom <= top) return;
+                var rectangle = FixedPageRect.Create(x - .3f, top, .6f, bottom - top);
+                var marks = new List<RasterMark>();
+                if (!RecordRectangle(rectangle, 0xff4d5f55, _paper, marks)) Failed = true;
+                else if (marks.Count > 0) _lines.Add(new(new(0, 0, _pageWidth, _pageHeight), marks));
+            }
+
+            private bool RecordRectangle(FixedPageRect rect, uint color, RasterClip clip, List<RasterMark> marks) =>
+                RecordPath(Rectangle, Matrix3x2.CreateScale(rect.Width, rect.Height) *
+                    Matrix3x2.CreateTranslation(rect.Left, rect.Top), color, clip, marks);
 
             private bool RecordPicture(InlinePicture picture, float x, float y, RasterClip clip, List<RasterMark> marks)
             {

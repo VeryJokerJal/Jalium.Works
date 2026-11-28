@@ -22,7 +22,14 @@ public partial class WordEditor
         internal SectionTools(WordEditor owner)
         {
             _owner = owner;
-            Toggle = new(TogglePane, () => _owner.Session is not null);
+            Toggle = new(() => TogglePane(paragraph: false), () => _owner.Session is not null);
+            ToggleParagraphLayout = new(() => TogglePane(paragraph: true), () => _owner.Session is not null);
+            ClosePane = new(Close, () => IsOpen);
+            SelectParagraphLayoutTab = new(value => SelectFormatTab(value is "Tabs"));
+            ApplyParagraphLayout = new(() => ApplyFormat(reset: false), () => CanSetParagraphLayout);
+            ResetParagraphLayout = new(() => ApplyFormat(reset: true), () => CanSetParagraphLayout);
+            StoreParagraphTab = new(() => ChangeTab(remove: false), () => CanSetParagraphLayout);
+            RemoveParagraphTab = new(() => ChangeTab(remove: true), () => CanSetParagraphLayout && FormatTabIndex >= 0);
             Previous = new(() => Select(_index - 1), () => _index > 0);
             Next = new(() => Select(_index + 1), () => _index < _document?.SectionBreaks.Length);
             FollowCaret = new(SelectCaretSection, () => _document is not null);
@@ -59,7 +66,16 @@ public partial class WordEditor
         public WorksCommand InsertColumnBreak { get; }
         public WorksCommand PreviewColumns { get; }
 
-        public bool IsOpen { get => _isOpen; private set { if (Set(ref _isOpen, value)) Notify(nameof(Visibility)); } }
+        public bool IsOpen
+        {
+            get => _isOpen;
+            private set
+            {
+                if (!Set(ref _isOpen, value)) return;
+                Notify(nameof(Visibility));
+                NotifyPaneMode();
+            }
+        }
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility BreakVisibility => UiState.Visible(_anchor is not null);
         public bool IsReadOnly => !_owner.CanEdit;
@@ -111,6 +127,8 @@ public partial class WordEditor
             Notify(nameof(IsReadOnly));
             Notify(nameof(IsEditable));
             Toggle.Requery();
+            ToggleParagraphLayout.Requery();
+            ClosePane.Requery();
             Previous.Requery();
             Next.Requery();
             FollowCaret.Requery();
@@ -125,14 +143,20 @@ public partial class WordEditor
             InsertColumnBreak.Requery();
             InsertPageBreak.Requery();
             RefreshPagination();
+            RefreshParagraphLayout();
+            Notify(nameof(CanSetParagraphLayout));
+            ApplyParagraphLayout.Requery();
+            ResetParagraphLayout.Requery();
+            StoreParagraphTab.Requery();
+            RemoveParagraphTab.Requery();
             PreviewColumns.Requery();
             ApplyTypography.Requery();
             ParagraphTypography.Requery();
         }
 
-        private void TogglePane()
+        private void TogglePane(bool paragraph)
         {
-            if (IsOpen) { Close(); return; }
+            if (IsOpen && _paragraphMode == paragraph) { Close(); return; }
             var tools = _owner._tools;
             if (!tools.PageBands.Close() || !tools.Pictures.Close()) return;
             tools.TablesVisible = false;
@@ -141,8 +165,21 @@ public partial class WordEditor
             tools.Protection.Close();
             tools.MailMerge.Close();
             _owner.CloseReferences();
+            _paragraphMode = paragraph;
             IsOpen = true;
+            NotifyPaneMode();
             SelectCaretSection();
+            RefreshParagraphLayout(reload: true);
+        }
+
+        private void NotifyPaneMode()
+        {
+            Notify(nameof(PaneTitle));
+            Notify(nameof(ParagraphLayoutOpen));
+            Notify(nameof(SectionLayoutOpen));
+            Notify(nameof(ParagraphLayoutVisibility));
+            Notify(nameof(SectionLayoutVisibility));
+            ClosePane.Requery();
         }
 
         private void Select(int index, bool refresh = false)

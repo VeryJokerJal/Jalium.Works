@@ -153,6 +153,23 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `WordSdk.SetSectionTypography` 设置首节或指定节的行号和文档网格。`WordSdk.SetParagraphGrid` 设置段落是否跳过行号及是否贴合网格。行号可按页、按节或连续计数，固定页面使用行网格及受支持的东亚字符网格。[Word 行号与网格示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
 
+### Word 段落格式
+
+`WordSdk.SetParagraphLayout` 可对正文或表格段落提交可撤销的缩进、间距、行距、对齐和制表位。缩进、间距及制表位置使用磅，负的首行缩进形成悬挂缩进。行距支持自然行高的倍数、最小值和固定值。`GetEffectiveParagraphLayout` 解析段落、表格及命名样式，并返回生效的缩进和制表位。`SetDefaultTabWidth` 设置文档的自动制表间距。
+
+```csharp
+var snapshot = session.GetSnapshot();
+var paragraph = WordSdk.GetDocument(session, snapshot.Revision).Paragraphs[0];
+WordSdk.SetParagraphLayout(session, paragraph.Id,
+    new TextParagraphLayout(LeftIndent: 32, FirstLineIndent: -14,
+        LineSpacing: new(TextLineSpacingRule.Exact, 22))
+    {
+        Tabs = [new TextTabStop(160, TextTabAlignment.Decimal, TextTabLeader.Dot)]
+    }, expectedRevision: snapshot.Revision);
+```
+
+各数值设为 `null` 时沿用样式。遇到同一位置的制表位，直接设置覆盖继承值，`TextTabAlignment.Clear` 清除该位置的继承设置。DOCX 使用原生缩进、段距、行距和制表位，JWORK 保留直接值及继承关系。 [WordprocessingML 行距](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.spacingbetweenlines) · [原生制表位](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tabstop)
+
 ### Word 段落分页
 
 `WordSdk.GetEffectiveParagraphPagination` 读取指定修订中生效的正文段落分页规则。`SetParagraphPagination` 更新可撤销的本地覆盖。`TextParagraphPagination` 中每个 `null` 属性各自沿用基样式、当前样式或文档默认值，显式 `false` 关闭对应的继承规则。传入整个 `null` 可清除本地覆盖。

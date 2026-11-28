@@ -19,6 +19,8 @@ public sealed record TextStyleProperties(string? Font = null, double? PointSize 
     public TextThemeColor? ThemeColor { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextParagraphPagination? Pagination { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphLayout? ParagraphLayout { get; init; }
 }
 
 public sealed record TextParagraphStyle(string Id, string Name, string? BasedOn = null, TextStyleProperties? Properties = null)
@@ -123,7 +125,8 @@ public sealed record SetTextCharacterStyle(TextCharacterStyle Style) : DocumentE
             var combined = run with
             {
                 Alignment = paragraph?.Alignment, SpaceBefore = paragraph?.SpaceBefore,
-                SpaceAfter = paragraph?.SpaceAfter, OutlineLevel = paragraph?.OutlineLevel, Pagination = paragraph?.Pagination
+                SpaceAfter = paragraph?.SpaceAfter, OutlineLevel = paragraph?.OutlineLevel, Pagination = paragraph?.Pagination,
+                ParagraphLayout = paragraph?.ParagraphLayout
             };
             updated = updated with { ParagraphStyles = sheet.ParagraphStyles.SetItem(linkedIndex, linked with
                 { Properties = combined == new TextStyleProperties() ? null : combined }) };
@@ -191,16 +194,20 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
     internal static TextStyleProperties Cascade(TextStyleProperties parent, TextStyleProperties? properties, bool toggle = false)
     {
         if (properties is null) return parent;
+        double? before = properties.ParagraphLayout?.SpaceBefore ?? properties.SpaceBefore ?? parent.ParagraphLayout?.SpaceBefore ?? parent.SpaceBefore;
+        double? after = properties.ParagraphLayout?.SpaceAfter ?? properties.SpaceAfter ?? parent.ParagraphLayout?.SpaceAfter ?? parent.SpaceAfter;
+        var layout = properties.ParagraphLayout?.Overlay(parent.ParagraphLayout) ?? parent.ParagraphLayout;
         return new(
             properties.Font ?? parent.Font, properties.PointSize ?? parent.PointSize, properties.Color ?? parent.Color,
             Flag(parent.Bold, properties.Bold), Flag(parent.Italic, properties.Italic),
             properties.Underline ?? parent.Underline, properties.Alignment ?? parent.Alignment,
-            properties.SpaceBefore ?? parent.SpaceBefore, properties.SpaceAfter ?? parent.SpaceAfter,
+            before, after,
             properties.OutlineLevel ?? parent.OutlineLevel)
         {
             ThemeColor = properties.ThemeColor ?? (properties.Color is null ? parent.ThemeColor : null),
             Fonts = properties.Font is not null ? properties.Fonts : properties.Fonts?.Overlay(parent.Fonts) ?? parent.Fonts,
-            Pagination = properties.Pagination?.Overlay(parent.Pagination) ?? parent.Pagination
+            Pagination = properties.Pagination?.Overlay(parent.Pagination) ?? parent.Pagination,
+            ParagraphLayout = layout is not null ? layout with { SpaceBefore = null, SpaceAfter = null } : null
         };
 
         bool? Flag(bool? inherited, bool? value) => toggle ? value == true ? inherited != true : inherited : value ?? inherited;
@@ -208,6 +215,14 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
 
     internal static TextParagraphPagination Pagination(TextParagraph paragraph, TextStyleProperties style) =>
         paragraph.Pagination?.Overlay(style.Pagination) ?? style.Pagination ?? TextParagraphPagination.Empty;
+
+    internal static TextParagraphLayout Layout(TextParagraph paragraph, TextStyleProperties style)
+    {
+        var inherited = style.ParagraphLayout ?? TextParagraphLayout.Empty;
+        if (style.SpaceBefore is not null || style.SpaceAfter is not null)
+            inherited = inherited with { SpaceBefore = inherited.SpaceBefore ?? style.SpaceBefore, SpaceAfter = inherited.SpaceAfter ?? style.SpaceAfter };
+        return paragraph.Layout?.Overlay(inherited) ?? inherited;
+    }
 
     internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style) =>
         paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left
@@ -294,7 +309,7 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
         foreach (var style in sheet.CharacterStyles)
             if (style is null || !ValidId(style.Id) || !ValidName(style.Name) || !ValidProperties(style.Properties) ||
                 style.Properties is { } properties && (properties.Alignment is not null || properties.OutlineLevel is not null ||
-                    properties.SpaceBefore is not null || properties.SpaceAfter is not null) ||
+                    properties.SpaceBefore is not null || properties.SpaceAfter is not null || properties.ParagraphLayout is not null) ||
                 names.ContainsKey(style.Id) || !characters.TryAdd(style.Id, style)) Invalid();
         if (sheet.DefaultCharacterStyleId is { } characterDefault && !characters.ContainsKey(characterDefault)) Invalid();
         var links = new HashSet<string>(StringComparer.Ordinal);
@@ -355,7 +370,8 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
         (format.PointSize is not { } size || double.IsFinite(size) && size is >= 1 and <= 400) &&
         (format.Color is null || ValidColor(format.Color)) && format.Fonts?.IsValid != false && format.ThemeColor?.IsValid != false &&
         (format.Alignment is not { } alignment || Enum.IsDefined(alignment)) &&
-        Spacing(format.SpaceBefore) && Spacing(format.SpaceAfter) && format.OutlineLevel is null or >= 0 and <= 9;
+        Spacing(format.SpaceBefore) && Spacing(format.SpaceAfter) && format.ParagraphLayout?.IsValid != false &&
+        format.OutlineLevel is null or >= 0 and <= 9;
 
     private static bool Spacing(double? value) => value is null || double.IsFinite(value.Value) && value.Value is >= 0 and <= 1_584;
 

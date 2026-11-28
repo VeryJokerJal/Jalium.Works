@@ -85,6 +85,7 @@ public partial class WordEditor
     {
         if (_projecting) return;
         _tools.Sections.RefreshPagination();
+        _tools.Sections.RefreshParagraphLayout();
         if (StylesVisibility == Visibility.Visible && Session?.Snapshot.Document is TextDocument document)
             RefreshStyleInspector(document);
     }

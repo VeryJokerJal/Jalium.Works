@@ -15,6 +15,7 @@ namespace Jalium.Works.Word;
 
 [TemplatePart(Name = "PART_CellEditorLayer", Type = typeof(Canvas))]
 [TemplatePart(Name = "PART_CellEditor", Type = typeof(WordTextCanvas))]
+[TemplatePart(Name = "PART_ParagraphRuler", Type = typeof(WordParagraphRuler))]
 public partial class WordEditor : DocumentPane
 {
     private const double DipsPerPoint = 96.0 / 72.0;
@@ -105,6 +106,7 @@ public partial class WordEditor : DocumentPane
         BindNotes();
         BindReferences();
         BindStyleInspector();
+        BindParagraphRuler();
         _editor = GetTemplateChild("PART_Text") as RichTextBox;
         _pageView = GetTemplateChild("PART_PageView") as WordPageView;
         _paper = GetTemplateChild("PART_Paper") as Border;
@@ -222,7 +224,7 @@ public partial class WordEditor : DocumentPane
         }
         if (_displayed is { } current && current.Paragraphs == document.Paragraphs && current.Tables == document.Tables &&
             current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles &&
-            current.Styles == document.Styles || _applyingEdit)
+            current.Styles == document.Styles && current.DefaultTabWidth == document.DefaultTabWidth || _applyingEdit)
         {
             _displayed = document;
             canvas?.SetInlineTableDocument(document);
@@ -251,7 +253,7 @@ public partial class WordEditor : DocumentPane
                 var alignment = TextStyleResolver.Alignment(model, style);
                 var para = new Paragraph { TextAlignment = ToAlignment(alignment) };
                 var marker = markers.GetValueOrDefault(model.Id);
-                ApplyRole(para, model.Role, marker, style);
+                ApplyRole(para, model.Role, marker, style, TextStyleResolver.Layout(model, style), document.DefaultTabWidth);
                 _paragraphMap.Add(para, new ParagraphInfo(model.Id, model.Role, model.Numbering, marker)
                 {
                     ProjectedAlignment = alignment
@@ -279,6 +281,7 @@ public partial class WordEditor : DocumentPane
         }
         finally { _projecting = false; }
         _tools.Sections.RefreshPagination();
+        _tools.Sections.RefreshParagraphLayout();
     }
 
     protected override void OnZoomChanged()
@@ -481,7 +484,7 @@ public partial class WordEditor : DocumentPane
                 && previous.Runs.SequenceEqual(runs) ? previous :
                 new TextParagraph(model.Id, runs, model.Role, alignment)
                 {
-                    Numbering = model.Numbering, Typography = previous?.Typography, Pagination = previous?.Pagination,
+                    Numbering = model.Numbering, Typography = previous?.Typography, Pagination = previous?.Pagination, Layout = previous?.Layout,
                     Proofing = previous?.Proofing,
                     StyleId = previous?.Role == model.Role ? previous.StyleId : null,
                     ExplicitAlignment = explicitlyLeft,
@@ -682,7 +685,8 @@ public partial class WordEditor : DocumentPane
         return run;
     }
 
-    private static void ApplyRole(Paragraph paragraph, ParagraphRole role, TextListMarker? marker = null, TextStyleProperties? style = null)
+    private static void ApplyRole(Paragraph paragraph, ParagraphRole role, TextListMarker? marker = null, TextStyleProperties? style = null,
+        TextParagraphLayout? layout = null, double? tabWidth = null)
     {
         (double size, bool bold, double top, double bottom) = role switch
         {
@@ -703,13 +707,23 @@ public partial class WordEditor : DocumentPane
         if (style?.Color is { } color) paragraph.Foreground = UiState.Brush(color);
         else if (role == ParagraphRole.Caption) paragraph.Foreground = UiState.Brush("#4A5E56");
         else paragraph.ClearValue(TextElement.ForegroundProperty);
-        double indent = marker is null ? 0 : Math.Max(0, marker.TextIndent - marker.HangingIndent) * DipsPerPoint;
-        paragraph.Margin = new Thickness(indent, style?.SpaceBefore * DipsPerPoint ?? top, 0, style?.SpaceAfter * DipsPerPoint ?? bottom);
+        double normal = layout?.LeftIndent ?? marker?.TextIndent ?? 0;
+        double first = layout?.FirstLineIndent ?? -(marker?.HangingIndent ?? 0);
+        double left = (normal + Math.Min(0, first)) * DipsPerPoint;
+        paragraph.Margin = new Thickness(left, layout?.SpaceBefore * DipsPerPoint ?? style?.SpaceBefore * DipsPerPoint ?? top,
+            (layout?.RightIndent ?? 0) * DipsPerPoint, layout?.SpaceAfter * DipsPerPoint ?? style?.SpaceAfter * DipsPerPoint ?? bottom);
+        var spacing = layout?.LineSpacing;
+        paragraph.LineHeight = spacing?.Rule is TextLineSpacingRule.AtLeast or TextLineSpacingRule.Exact
+            ? spacing.Value * DipsPerPoint : double.NaN;
+        paragraph.LineStackingStrategy = spacing?.Rule == TextLineSpacingRule.Exact ? LineStackingStrategy.BlockLineHeight : LineStackingStrategy.MaxHeight;
+        List<string> css = [FormattableString.Invariant($"tab-size: {(tabWidth ?? TextParagraphLayout.StandardTabWidth) * DipsPerPoint}px")];
+        if (first != 0)
+            css.Add(FormattableString.Invariant($"text-indent: {Math.Abs(first) * DipsPerPoint}px{(first < 0 ? " hanging" : "")}"));
+        if (spacing is { Rule: TextLineSpacingRule.Multiple })
+            css.Add(FormattableString.Invariant($"line-height: {spacing.Value}"));
         if (marker is not null)
-        {
-            double hanging = Math.Min(marker.TextIndent, marker.HangingIndent) * DipsPerPoint;
-            Css.SetStyle(paragraph, FormattableString.Invariant($"text-indent: {hanging}px hanging; word-break: break-all; white-space: pre-wrap"));
-        }
+            css.Add("word-break: break-all; white-space: pre-wrap");
+        Css.SetStyle(paragraph, string.Join("; ", css));
     }
 
     private void Format(string setting)
@@ -737,7 +751,9 @@ public partial class WordEditor : DocumentPane
                 if (info.Role != role && info.Numbering is { ParagraphStyleId: not null } numbering)
                     info.Numbering = numbering with { ParagraphStyleId = null };
                 info.Role = role;
-                ApplyRole(para, role, info.Marker);
+                var document = Session?.Snapshot.Document as TextDocument;
+                var model = document?.Paragraphs.FirstOrDefault(item => item.Id == info.Id);
+                ApplyRole(para, role, info.Marker, layout: model?.Layout, tabWidth: document?.DefaultTabWidth);
             }
             else if (Enum.TryParse<ParagraphAlignment>(setting, out var alignment) && para is not null)
             {

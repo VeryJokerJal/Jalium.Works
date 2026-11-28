@@ -77,8 +77,22 @@ public static partial class DocumentOutput
             foreach (var child in NestedAfter(null)) yield return new(null, child);
             foreach (var paragraph in cell.Paragraphs)
             {
-                foreach (var line in LayoutWordParagraph(context, paragraph, width, 10.75f, header, Math.Max(1, height - 24), tableStyle: style))
-                    yield return new(line, null);
+                var format = TextStyleResolver.Layout(paragraph, context.Styles.ForParagraph(paragraph, style));
+                using (var lines = LayoutWordParagraph(context, paragraph, width, 10.75f, header, Math.Max(1, height - 24), tableStyle: style).GetEnumerator())
+                {
+                    bool first = true, more = lines.MoveNext();
+                    while (more)
+                    {
+                        var line = lines.Current;
+                        more = lines.MoveNext();
+                        yield return new(line with
+                        {
+                            Before = first ? (float)(format.SpaceBefore ?? 0) : 0,
+                            After = more ? 0 : (float)(format.SpaceAfter ?? 0)
+                        }, null);
+                        first = false;
+                    }
+                }
                 foreach (var child in NestedAfter(paragraph.Id)) yield return new(null, child);
             }
 

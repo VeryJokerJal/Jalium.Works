@@ -175,7 +175,7 @@ public partial class WordEditor
             var style = styles.ForParagraph(model, tableStyle.Text);
             var marker = numbering.GetValueOrDefault(model.Id);
             var paragraph = new Paragraph { TextAlignment = ToAlignment(TextStyleResolver.Alignment(model, style)) };
-            ApplyRole(paragraph, model.Role, marker, style);
+            ApplyRole(paragraph, model.Role, marker, style, TextStyleResolver.Layout(model, style), document.DefaultTabWidth);
             paragraph.FontSize = (style.PointSize ?? 10.75) * DipsPerPoint;
             paragraph.FontWeight = (style.Bold ?? table.Rows[slot.Row].Header) ? FontWeights.Bold : FontWeights.Normal;
             paragraph.Margin = new Thickness(paragraph.Margin.Left, 0, 0, 0);

@@ -107,27 +107,21 @@ internal static partial class OpenXmlFormat
     {
         if (run?.Elements().Any(child => child.Name.LocalName is not
                 ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof")) == true ||
-            paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "spacing" or "outlineLvl") &&
-                !IsWordPaginationProperty(child.Name.LocalName)) == true)
+            paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "outlineLvl") &&
+                !IsWordPaginationProperty(child.Name.LocalName) && !IsWordParagraphLayout(child.Name.LocalName)) == true)
             unsupported = true;
         var format = ReadWordRunFormat(run);
-        var spacing = Child(paragraph, "spacing");
-        if (spacing?.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.LocalName is not ("before" or "after")) == true)
-            unsupported = true;
+        var layout = ReadWordParagraphLayout(paragraph, ref unsupported);
+        var geometry = layout is null ? null : layout with { SpaceBefore = null, SpaceAfter = null };
         var properties = new TextStyleProperties(format.Font, format.PointSize, format.Color,
             StyleFlag(run, "b"), StyleFlag(run, "i"), StyleFlag(run, "u"),
             ReadWordAlignment(Attr(Child(paragraph, "jc"), "val")),
-            ReadSpace(spacing, "before", ref unsupported), ReadSpace(spacing, "after", ref unsupported), ReadWordOutline(Attr(Child(paragraph, "outlineLvl"), "val")))
-        { Fonts = format.Fonts, ThemeColor = format.ThemeColor, Pagination = ReadWordPagination(paragraph) };
-        return properties == new TextStyleProperties() ? null : properties;
-
-        static double? ReadSpace(XElement? spacing, string name, ref bool unsupported)
+            layout?.SpaceBefore, layout?.SpaceAfter, ReadWordOutline(Attr(Child(paragraph, "outlineLvl"), "val")))
         {
-            if (Attr(spacing, name) is not { } source) return null;
-            if (OptionalInt(source) is >= 0 and <= 31680 and var value) return value / 20d;
-            unsupported = true;
-            return null;
-        }
+            Fonts = format.Fonts, ThemeColor = format.ThemeColor, Pagination = ReadWordPagination(paragraph),
+            ParagraphLayout = geometry == TextParagraphLayout.Empty ? null : geometry
+        };
+        return properties == new TextStyleProperties() ? null : properties;
     }
 
     private static ParagraphAlignment? ReadWordAlignment(string? value) => value switch
@@ -171,10 +165,8 @@ internal static partial class OpenXmlFormat
     private static XElement? WriteStyleParagraphFormat(TextStyleProperties? format)
     {
         if (format is null) return null;
-        var space = new XElement(W + "spacing",
-            format.SpaceBefore is { } before ? new XAttribute(W + "before", (int)Math.Round(before * 20)) : null,
-            format.SpaceAfter is { } after ? new XAttribute(W + "after", (int)Math.Round(after * 20)) : null);
-        var result = new XElement(W + "pPr", WriteWordPagination(format.Pagination), space.HasAttributes ? space : null,
+        var result = new XElement(W + "pPr", WriteWordPagination(format.Pagination), WriteWordTabs(format.ParagraphLayout),
+            WriteWordSpacing(format.ParagraphLayout, format.SpaceBefore, format.SpaceAfter), WriteWordParagraphIndent(format.ParagraphLayout),
             WriteWordStyleAlignment(format.Alignment), WriteWordStyleOutline(format.OutlineLevel));
         return result.HasElements ? result : null;
     }

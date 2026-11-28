@@ -351,20 +351,23 @@ public static partial class DocumentOutput
             var figures = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
             var sectionEnds = document.SectionBreaks.Select(section => section.AfterParagraphId).ToHashSet();
             int keepGroupEnd = -1;
+            float pendingSpace = 0;
             for (int index = 0; index < document.Paragraphs.Length; index++)
             {
                 token.ThrowIfCancellationRequested();
                 var paragraph = document.Paragraphs[index];
                 var flow = PrepareWordParagraph(paragraphLayout, paragraph);
                 if (flow.Pagination.PageBreakBefore == true &&
-                    (columnIndex > 0 || columnTop > top || position > top || occupiedEnd > top) &&
-                    !NextPage())
-                    return pageNumber;
+                    (columnIndex > 0 || columnTop > top || position > top || occupiedEnd > top))
+                {
+                    pendingSpace = 0;
+                    if (!NextPage()) return pageNumber;
+                }
 
                 bool firstFragment = true;
                 foreach (var fragment in flow.Fragments)
                 {
-                    float above = firstFragment ? flow.Above : 0;
+                    float above = firstFragment ? Math.Max(pendingSpace, flow.Above) : 0;
                     if (fragment.BreakAfter == WordFlowBreak.None && flow.Pagination.KeepWithNext == true && index >= keepGroupEnd &&
                         !KeepWithFollowing(index, flow, fragment, firstFragment, above))
                         return pageNumber;
@@ -378,10 +381,16 @@ public static partial class DocumentOutput
                     })) return pageNumber;
                     if (!fragment.Pieces.IsEmpty) firstFragment = false;
                 }
-                position += flow.Below;
-                if (sectionIndex < document.SectionBreaks.Length && document.SectionBreaks[sectionIndex].AfterParagraphId == paragraph.Id && !StartSection())
-                    return pageNumber;
-                foreach (var table in tables.At(null, paragraph.Id))
+                pendingSpace = flow.Below;
+                bool sectionEnd = sectionIndex < document.SectionBreaks.Length && document.SectionBreaks[sectionIndex].AfterParagraphId == paragraph.Id;
+                var followingTables = tables.At(null, paragraph.Id);
+                if (sectionEnd || followingTables.Any())
+                {
+                    position += pendingSpace;
+                    pendingSpace = 0;
+                }
+                if (sectionEnd && !StartSection()) return pageNumber;
+                foreach (var table in followingTables)
                     if (!RenderTable(table))
                         return pageNumber;
             }
@@ -530,12 +539,13 @@ public static partial class DocumentOutput
                     var notes = new HashSet<Guid>();
                     var area = CurrentBodyArea();
                     float y = position;
+                    float previousSpace = 0;
                     for (int slot = index; slot <= end; slot++)
                     {
                         var flow = slot == index ? first : PrepareWordParagraph(paragraphLayout, document.Paragraphs[slot]);
                         var part = slot == index ? fragment : flow.Fragments[0];
                         bool firstPart = slot != index || firstFragment;
-                        y += slot == index ? above : flow.Above;
+                        y += slot == index ? above : Math.Max(previousSpace, flow.Above);
                         preview = PlanFloats(preview, flow, part, firstPart, y);
                         var layout = MeasureWordBodyRows(paragraphLayout, flow, area, part.Pieces, y, firstPart, preview, false);
                         var (rows, complete) = PlanBodyRows(layout, flow.Pagination, y, freshColumn: false, startsFragment: true, notes);
@@ -543,8 +553,9 @@ public static partial class DocumentOutput
                             flow.Pagination.KeepWithNext == true ? tables.At(null, flow.Paragraph.Id).FirstOrDefault() : null;
                         if (rows.Count == 0 || !complete && (slot < end || table is not null)) return false;
                         notes.UnionWith(rows.SelectMany(row => row.Notes));
-                        y = rows[^1].End + flow.Below;
-                        if (table is not null) return FitsTableStart(table, y, notes);
+                        y = rows[^1].End;
+                        previousSpace = flow.Below;
+                        if (table is not null) return FitsTableStart(table, y + previousSpace, notes);
                     }
                     return true;
                 }
@@ -576,10 +587,12 @@ public static partial class DocumentOutput
             void DrawBodyLine(ParagraphLine line, float x, float available, float y, float? ascent = null)
             {
                 LocateLine(line, y);
+                float clipLeft = Math.Max(0, x + Math.Min(0, line.Indent));
+                float clipRight = Math.Min((float)setup.Width, x + available - Math.Min(0, line.RightIndent));
                 if (nativeOutput is not null)
-                    DrawNativeParagraphLine(line, x, y, available, ascent ?? line.Ascent, new(x, columnTop, x + available, BodyBottom()));
+                    DrawNativeParagraphLine(line, x, y, available, ascent ?? line.Ascent, new(clipLeft, columnTop, clipRight, BodyBottom()));
                 if (drawing?.IsDrawing != true) return;
-                drawing.BeginClip(x, columnTop, x + available, BodyBottom());
+                drawing.BeginClip(clipLeft, columnTop, clipRight, BodyBottom());
                 drawing.DrawParagraphLine(line, x, y, available, ascent);
                 drawing.EndClip();
             }
@@ -587,6 +600,11 @@ public static partial class DocumentOutput
             void DrawNativeParagraphLine(ParagraphLine line, float x, float y, float width, float ascent, FixedPageRect clip)
             {
                 if (nativeOutput is null) return;
+                if (line.ClipLineBox)
+                    clip = clip with { Top = Math.Max(clip.Top, y + line.Before), Bottom = Math.Min(clip.Bottom, y + line.Before + line.LineHeight) };
+                foreach (var bar in line.BarPositions)
+                    if (x + bar >= clip.Left && x + bar <= clip.Right)
+                        nativeOutput.DrawTabBar(x + bar, Math.Max(clip.Top, y + line.Before), Math.Min(clip.Bottom, y + line.Height - line.After));
                 if (line.Label is { } marker)
                 {
                     foreach (var span in marker.Spans)
@@ -1120,35 +1138,55 @@ public static partial class DocumentOutput
                 alignment = ParagraphAlignment.Center;
             TextLine? label = null;
             bool separateMarker = false;
-            float indent = 0, markerX = 0;
-            if (context.Numbering.TryGetValue(paragraph.Id, out var marker))
+            var layout = TextStyleResolver.Layout(paragraph, style);
+            var marker = context.Numbering.GetValueOrDefault(paragraph.Id);
+            float subsequentIndent = (float)(layout.LeftIndent ?? marker?.TextIndent ?? 0);
+            float firstIndent = subsequentIndent + (float)(layout.FirstLineIndent ?? -(marker?.HangingIndent ?? 0));
+            float right = (float)(layout.RightIndent ?? 0);
+            float markerX = firstIndent;
+            if (marker is not null)
             {
-                indent = (float)marker.TextIndent;
-                markerX = Math.Max(0, indent - (float)marker.HangingIndent);
                 if (firstFragment && marker.Text.Length > 0)
                 {
                     label = Lines([new TextPiece(marker.Text, marker.Font, size, 0xff2d3e36, bold)],
                         float.PositiveInfinity, size).First();
                     separateMarker = marker.Suffix != TextListSuffix.None;
-                    markerX = Math.Max(0, markerX - (marker.Alignment switch
+                    markerX -= marker.Alignment switch
                     {
                         TextListAlignment.Center => label.Width / 2, TextListAlignment.Right => label.Width, _ => 0
-                    }));
+                    };
+                    if (layout.LeftIndent is null && layout.FirstLineIndent is null) markerX = Math.Max(0, markerX);
                     float gap = marker.Suffix == TextListSuffix.None ? 0 : size * .32f;
-                    indent = marker.Suffix == TextListSuffix.Tab
-                        ? Math.Max(indent, markerX + label.Width + gap) : markerX + label.Width + gap;
+                    firstIndent = marker.Suffix == TextListSuffix.Tab
+                        ? Math.Max(subsequentIndent, markerX + label.Width + gap) : markerX + label.Width + gap;
                 }
-                indent = Math.Clamp(indent, 0, Math.Max(0, available - 1));
+                else
+                    firstIndent = subsequentIndent;
             }
+            float indent = firstFragment ? firstIndent : subsequentIndent;
+            bool firstLine = firstFragment;
+            var tabs = new WordTabLayout(layout.Tabs, (float)(context.Document.DefaultTabWidth ?? TextParagraphLayout.StandardTabWidth),
+                WordDecimalSymbol(paragraph.Proofing?.Language ?? context.Document.Proofing?.DefaultLanguage), () => indent);
+            var bars = layout.Tabs.Where(tab => tab.Alignment == TextTabAlignment.Bar).Select(tab => (float)tab.Position).ToImmutableArray();
+            bool variableWidth = lineWidth is not null || firstFragment && firstIndent != subsequentIndent;
             foreach (var body in WordLines(pieces?.Where(piece => piece.Picture?.Model.Anchor is null) ??
                 ParagraphPieces(paragraph, context.Document.Assets, size, bold, style, context.Styles, notes: context.Notes[paragraph.Id]),
-                Math.Max(1, available - indent), size, pictureHeight,
-                lineWidth is null ? null : () => Math.Max(1, lineWidth() - indent), alignment: alignment,
+                Math.Max(1, available - indent - right), size, pictureHeight,
+                variableWidth ? MeasureWidth : null, alignment: alignment,
                 typography: paragraph.Typography, punctuationCompression: context.Document.PunctuationCompression,
-                characterGrid: characterGrid))
+                characterGrid: characterGrid, tabs: tabs))
             {
-                yield return new(body, alignment, indent, label, markerX, paragraph.Id, separateMarker);
+                yield return new(body, alignment, indent, label, markerX, paragraph.Id, separateMarker,
+                    right, layout.LineSpacing, Bars: bars);
                 label = null;
+            }
+
+            float MeasureWidth()
+            {
+                float full = lineWidth?.Invoke() ?? available;
+                indent = firstLine ? firstIndent : subsequentIndent;
+                firstLine = false;
+                return Math.Max(1, full - indent - right);
             }
         }
 
@@ -1790,7 +1828,8 @@ public static partial class DocumentOutput
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
             TextContentControl? ContentControl = null);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
-            float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null, InlineEquation? Equation = null)
+            float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
+            InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }
@@ -1802,14 +1841,27 @@ public static partial class DocumentOutput
                 alignment == ParagraphAlignment.Justify && !EndsParagraph && JustificationSlots > 0 ? free / JustificationSlots : 0;
         }
         private readonly record struct ParagraphLine(TextLine Body, ParagraphAlignment Alignment, float Indent, TextLine? Label,
-            float MarkerX, Guid ParagraphId, bool SeparateMarker = false)
+            float MarkerX, Guid ParagraphId, bool SeparateMarker = false, float RightIndent = 0, TextLineSpacing? Leading = null,
+            float Before = 0, float After = 0, ImmutableArray<float> Bars = default)
         {
-            internal float Ascent => Math.Max(Body.Ascent, Label?.Ascent ?? 0);
-            internal float Height => Label is { } label
-                ? Ascent + Math.Max(Body.Height - Body.Ascent, label.Height - label.Ascent)
+            private float NaturalAscent => Math.Max(Body.Ascent, Label?.Ascent ?? 0);
+            private float NaturalHeight => Label is { } label
+                ? NaturalAscent + Math.Max(Body.Height - Body.Ascent, label.Height - label.Ascent)
                 : Body.Height;
+            internal float LineHeight => Leading switch
+            {
+                { Rule: TextLineSpacingRule.Exact, Value: var points } => (float)points,
+                { Rule: TextLineSpacingRule.AtLeast, Value: var points } => Math.Max(NaturalHeight, (float)points),
+                { Rule: TextLineSpacingRule.Multiple, Value: var multiple } => NaturalHeight * (float)multiple,
+                _ => NaturalHeight
+            };
+            internal bool ClipLineBox => Leading?.Rule == TextLineSpacingRule.Exact || LineHeight < NaturalHeight;
+            internal float Ascent => Before + NaturalAscent * Math.Min(1, LineHeight / NaturalHeight) +
+                Math.Max(0, (LineHeight - NaturalHeight) / 2);
+            internal float Height => Before + LineHeight + After;
+            internal ImmutableArray<float> BarPositions => Bars.IsDefault ? [] : Bars;
             internal (float Left, float Top, float Width) PlaceBody(float x, float y, float width, float ascent) =>
-                (x + Indent, y + ascent - Body.Ascent, Math.Max(1, width - Indent));
+                (x + Indent, y + ascent - Body.Ascent, Math.Max(1, width - Indent - RightIndent));
         }
     }
 }

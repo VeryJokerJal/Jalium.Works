@@ -123,8 +123,8 @@ public static partial class DocumentOutput
                     foreach (var line in LayoutWordParagraph(context, paragraph, float.PositiveInfinity, 10.75f, row.Header, pictureHeight, tableStyle: style))
                     {
                         double label = line.Label is { } marker ? line.MarkerX + marker.Width : 0;
-                        narrow = Math.Max(narrow, Math.Max(label, line.Indent + MeasureWordTableUnbroken(line.Body)));
-                        natural = Math.Max(natural, Math.Max(label, line.Indent + line.Body.Width));
+                        narrow = Math.Max(narrow, Math.Max(label, line.Indent + line.RightIndent + MeasureWordTableUnbroken(line.Body)));
+                        natural = Math.Max(natural, Math.Max(label, line.Indent + line.RightIndent + line.Body.Width));
                         foreach (var piece in line.Body.Spans)
                             atomic = Math.Max(atomic, Math.Min(piece.Width, (piece.Font?.Size ?? 12) * 1.4));
                     }

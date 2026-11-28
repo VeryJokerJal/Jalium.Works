@@ -174,17 +174,18 @@ internal static partial class OpenXmlFormat
 
     private static void WriteTextSettings(PackageWriter package, List<(string Id, string Type, string Target)> relationships,
         bool evenPages, TextPunctuationCompression? compression, bool trackRevisions, bool displayBackground,
-        TextEditingProtection? protection, XElement? footnotes, XElement? endnotes, TextTheme? theme)
+        TextEditingProtection? protection, XElement? footnotes, XElement? endnotes, TextTheme? theme, double? defaultTabWidth)
     {
         var themeSettings = WriteWordThemeSettings(theme).ToArray();
         if (!evenPages && compression is null && !trackRevisions && !displayBackground && protection is null && footnotes is null &&
-            endnotes is null && themeSettings.Length == 0) return;
+            endnotes is null && themeSettings.Length == 0 && defaultTabWidth is null) return;
         relationships.Add(("rIdSettings", "settings", "settings.xml"));
         package.Add("word/settings.xml", new XElement(W + "settings",
             displayBackground ? new XElement(W + "displayBackgroundShape") : null,
             trackRevisions ? new XElement(W + "trackRevisions") : null,
             WriteWordEditingProtection(protection),
             evenPages ? new XElement(W + "evenAndOddHeaders") : null,
+            defaultTabWidth is { } interval ? new XElement(W + "defaultTabStop", TwipAttribute("val", interval)) : null,
             compression is null ? null : new XElement(W + "characterSpacingControl", new XAttribute(W + "val", compression switch
             {
                 TextPunctuationCompression.None => "doNotCompress",

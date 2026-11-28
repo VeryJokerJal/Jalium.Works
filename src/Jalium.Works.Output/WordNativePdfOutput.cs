@@ -138,6 +138,7 @@ public static partial class DocumentOutput
             void BeginTableHeaderRepeat() { }
             void EndTableHeaderRepeat() { }
             void DrawFloatingPictures(FloatingWordPage floating);
+            void DrawTabBar(float x, float top, float bottom);
             void DrawLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment,
                 float clipLeft, float clipTop, float clipWidth, float clipBottom);
         }
@@ -233,6 +234,12 @@ public static partial class DocumentOutput
             public void BeginTableHeaderRepeat() => _repeatedHeader = true;
             public void EndTableHeaderRepeat() => _repeatedHeader = false;
 
+            public void DrawTabBar(float x, float top, float bottom)
+            {
+                if (!Failed && bottom > top)
+                    Page.FillRectangle(new(x - .3f, top, .6f, bottom - top), FixedPageColor.Pdf(0xff4d5f55));
+            }
+
             public void DrawLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment,
                 float clipLeft, float clipTop, float clipWidth, float clipBottom) =>
                 DrawLine(line, x, y, width, alignment, clipLeft, clipTop, clipWidth, clipBottom,
@@ -264,7 +271,7 @@ public static partial class DocumentOutput
                         Failed = true;
                         return;
                     }
-                    if (span.Picture is not null)
+                    if (span.Picture is not null || span.Text == "\t")
                         spans.Add(new(span, null, 0, spanLeft, [], false, false, null));
                     else if (span.Text.Length != 0)
                     {
@@ -288,6 +295,9 @@ public static partial class DocumentOutput
                     {
                         if (span.Span.Picture is { } picture)
                             drawPicture!(picture, span.Left, baseline - (float)picture.Frame.Height);
+                        else if (span.Span.Text == "\t")
+                            foreach (var mark in WordTabMarks(span.Span, span.Left, baseline))
+                                page.FillRectangle(new(mark.Left, mark.Top, mark.Width, mark.Height), FixedPageColor.Pdf(span.Span.Color));
                         else DrawSpan(page, span, baseline, includeSpaces);
                     }
                 }

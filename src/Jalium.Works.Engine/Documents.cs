@@ -77,6 +77,8 @@ public sealed record TextParagraph(
     public TextTypography? Typography { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextParagraphPagination? Pagination { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphLayout? Layout { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SuppressLineNumbering { get; init; }
     /// <summary>Optional explicit outline level. Zero denotes body text. Null uses the paragraph role.</summary>
@@ -101,6 +103,8 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextStyleSheet? Styles { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? DefaultTabWidth { get; init; }
     public ImmutableArray<TextCommentThread> CommentThreads { get; init; } = [];
     private readonly ImmutableArray<TextFigure> _figures = [];
     public ImmutableArray<TextFigure> Figures { get => _figures; init => _figures = value.IsDefault ? [] : value; }

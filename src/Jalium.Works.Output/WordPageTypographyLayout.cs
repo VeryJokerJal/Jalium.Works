@@ -25,7 +25,7 @@ public static partial class DocumentOutput
         private static GlyphPiece ApplyCharacterGrid(GlyphPiece glyph, TextDocumentGrid? grid)
         {
             if (grid is null or { Mode: TextDocumentGridMode.Lines } || glyph.SnapToGrid == false || glyph.Picture is not null ||
-                glyph.NoteId.HasValue || glyph.Text.Length == 0)
+                glyph.NoteId.HasValue || glyph.Text.Length == 0 || glyph.Text == "\t")
                 return glyph;
             float advance = glyph.Width;
             if (grid.Mode == TextDocumentGridMode.LinesAndCharacters)

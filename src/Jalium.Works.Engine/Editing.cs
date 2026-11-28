@@ -58,6 +58,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextSectionTypography), "setTextSectionTypography")]
 [JsonDerivedType(typeof(SetTextParagraphGrid), "setTextParagraphGrid")]
 [JsonDerivedType(typeof(SetTextParagraphPagination), "setTextParagraphPagination")]
+[JsonDerivedType(typeof(SetTextParagraphLayout), "setTextParagraphLayout")]
+[JsonDerivedType(typeof(SetTextDefaultTabWidth), "setTextDefaultTabWidth")]
 [JsonDerivedType(typeof(SetParagraphEquation), "setParagraphEquation")]
 [JsonDerivedType(typeof(DeleteParagraphEquation), "deleteParagraphEquation")]
 [JsonDerivedType(typeof(InsertDisplayEquation), "insertDisplayEquation")]
@@ -534,6 +536,8 @@ internal static class DocumentValidation
             case TextDocument text:
                 if (text.PunctuationCompression is { } compression && !Enum.IsDefined(compression))
                     throw new InvalidDataException("文档的标点压缩设置无效。");
+                if (text.DefaultTabWidth is { } tabWidth && !TextParagraphLayout.ValidDefaultTab(tabWidth))
+                    throw new InvalidDataException("默认制表位间距无效。");
                 Assets(text.Assets);
                 TextBody(text.Paragraphs, text.Tables, text.Assets);
                 TextStyleResolver.Validate(text);
@@ -670,6 +674,7 @@ internal static class DocumentValidation
                     if (length > MaximumParagraphCharacters)
                         throw new InvalidDataException("文档超出文字容量。");
                 }
+                if (paragraph.Layout?.IsValid == false) throw new InvalidDataException("段落的缩进、间距或制表位无效。");
                 TextProofing.Validate(paragraph.Proofing);
                 TextNavigation.Validate(paragraph, ids, bookmarkNames);
                 TextFields.Validate(paragraph, ids);
