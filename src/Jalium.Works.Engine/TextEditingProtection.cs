@@ -202,7 +202,7 @@ internal static class TextEditingProtectionPolicy
         if (ReferenceEquals(before, after)) return after;
         if (edit is ReplaceParagraphs && before.EditingProtection is { IsActive: true } protection)
             CheckProjection(before, after, protection);
-        if (edit is SetTextEditableRanges || before.EditableRanges.IsEmpty ||
+        if (edit is SetTextEditableRanges or RefreshTextTableFormulas || before.EditableRanges.IsEmpty ||
             before.Paragraphs == after.Paragraphs && before.Tables == after.Tables) return after;
 
         var old = ParagraphMap(before);

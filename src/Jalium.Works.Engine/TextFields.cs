@@ -89,6 +89,61 @@ internal static class TextFields
         ResultFields = [.. field.ResultFields.Select(child => Shift(child, delta))]
     };
 
+    internal static bool OverlapsInlineObject(TextParagraph paragraph, TextField field)
+    {
+        int offset = 0, end = field.Start + field.Length;
+        foreach (var run in paragraph.Runs)
+        {
+            int next = offset + run.Text.Length;
+            if (offset >= end) break;
+            if (run.Picture is not null && offset >= field.Start ||
+                (run.Equation is not null || run.ContentControl is not null) && next > field.Start) return true;
+            offset = next;
+        }
+        return false;
+    }
+
+    internal static TextParagraph ReplaceResult(TextParagraph paragraph, TextField field, string result, bool textChanged)
+    {
+        var body = textChanged ? TextNavigation.ReplaceRunsAt(paragraph, ReplaceRuns(paragraph, field.Start, field.Start + field.Length, result),
+            field.Start, field.Start + field.Length, result.Length) : paragraph;
+        var replacement = field with
+        {
+            Length = result.Length, Definition = field.Definition with { Dirty = false, HasResult = true }, ResultFields = []
+        };
+        int index = paragraph.Fields.IndexOf(field);
+        int delta = result.Length - field.Length;
+        return body with
+        {
+            Fields = [.. paragraph.Fields.Take(index), replacement, .. paragraph.Fields.Skip(index + 1).Select(item => Shift(item, delta))]
+        };
+    }
+
+    internal static ImmutableArray<TextRun> ReplaceRuns(TextParagraph paragraph, int start, int end, string value)
+    {
+        var runs = ImmutableArray.CreateBuilder<TextRun>();
+        int offset = 0;
+        bool inserted = false;
+        TextFormat? lastFormat = null;
+        foreach (var run in paragraph.Runs)
+        {
+            if (run.Picture is not null) { runs.Add(run); continue; }
+            int next = offset + run.Text.Length;
+            if (offset < start) runs.Add(run with { Text = run.Text[..Math.Min(start - offset, run.Text.Length)] });
+            if (!inserted && (start < next || start == offset))
+            {
+                if (value.Length > 0) runs.Add(new(value, run.Format));
+                inserted = true;
+            }
+            if (next > end) runs.Add(run with { Text = run.Text[Math.Max(0, end - offset)..] });
+            offset = next;
+            lastFormat = run.Format;
+        }
+        if (!inserted && value.Length > 0) runs.Add(new(value, lastFormat ?? new TextFormat()));
+        if (runs.Count == 0) runs.Add(new(""));
+        return runs.ToImmutable();
+    }
+
     [System.Diagnostics.CodeAnalysis.DoesNotReturn]
     private static void Fail() => throw new InvalidDataException("文字域范围、嵌套结构或代码无效。");
 }

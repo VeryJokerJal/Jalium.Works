@@ -151,7 +151,7 @@ public partial class WordEditor
             _ => throw new InvalidOperationException("无法处理当前题注操作。")
         };
 
-        async Task<(ReplaceParagraphs? Edit, Guid? FocusParagraph, int Changed)> PrepareRefreshAsync()
+        async Task<(DocumentEdit? Edit, Guid? FocusParagraph, int Changed)> PrepareRefreshAsync()
         {
             var planned = await WordSdk.PrepareFieldCommandAsync(snapshot, false, request.Token).ConfigureAwait(false);
             return (planned.Edit, null, planned.Changed);

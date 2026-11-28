@@ -30,6 +30,7 @@ public sealed partial class WordTables : Control
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableBorderTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableSortTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableSortKeyEditor))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableFormulaTools))]
     public WordTables()
     {
         _model = new TableModel(this);
@@ -424,6 +425,7 @@ public sealed partial class WordTables : Control
             Styles = new(owner, CloseBordersAndLayout);
             Borders = new(owner, CloseStylesAndLayout);
             Sorting = new(owner, OpenSorting);
+            Formulas = new(owner, OpenFormulas);
             CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
             MergeCommand = new(owner.MergeCells, () => owner.CanMerge);
             SplitCommand = new(owner.SplitCell, () => owner.CanSplit);
@@ -453,6 +455,7 @@ public sealed partial class WordTables : Control
         public TableStyleTools Styles { get; }
         public TableBorderTools Borders { get; }
         public TableSortTools Sorting { get; }
+        public TableFormulaTools Formulas { get; }
         public string TablePath => _owner.TablePath();
         public Visibility ParentVisibility => UiState.Visible(_owner.ContainingCell is not null);
         public Visibility ChildrenVisibility => UiState.Visible(ChildTabs.Count != 0);
@@ -490,6 +493,7 @@ public sealed partial class WordTables : Control
                     Styles.Close();
                     Borders.Close();
                     Sorting.Close();
+                    Formulas.Close();
                 }
                 RefreshLayout();
                 Notify(nameof(LayoutVisibility));
@@ -560,6 +564,7 @@ public sealed partial class WordTables : Control
             Styles.Refresh();
             Borders.Refresh();
             Sorting.Refresh();
+            Formulas.Refresh();
             if (LayoutOpen) RefreshLayout();
         }
 
@@ -567,6 +572,7 @@ public sealed partial class WordTables : Control
         {
             Borders.Close();
             Sorting.Close();
+            Formulas.Close();
             LayoutOpen = false;
         }
 
@@ -574,6 +580,7 @@ public sealed partial class WordTables : Control
         {
             Styles.Close();
             Sorting.Close();
+            Formulas.Close();
             LayoutOpen = false;
         }
 
@@ -581,6 +588,15 @@ public sealed partial class WordTables : Control
         {
             Styles.Close();
             Borders.Close();
+            Formulas.Close();
+            LayoutOpen = false;
+        }
+
+        private void OpenFormulas()
+        {
+            Styles.Close();
+            Borders.Close();
+            Sorting.Close();
             LayoutOpen = false;
         }
 

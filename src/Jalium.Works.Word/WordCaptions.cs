@@ -66,14 +66,15 @@ public static partial class WordSdk
 
     internal sealed record StructureEdit(DocumentSnapshot Snapshot, Guid? FocusParagraph);
 
-    internal static async Task<(ReplaceParagraphs? Edit, Guid? FocusParagraph, int Changed)> PrepareStructureEditAsync(
+    internal static async Task<(DocumentEdit? Edit, Guid? FocusParagraph, int Changed)> PrepareStructureEditAsync(
         DocumentSnapshot source, Func<DocumentSnapshot, StructureEdit> prepare, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
         var draft = prepare(source);
         if (ReferenceEquals(draft.Snapshot.Document, source.Document)) return (null, draft.FocusParagraph, 0);
         var result = await RecalculateFieldsAsync(draft.Snapshot, DateTimeOffset.Now, token, referencesOnly: true).ConfigureAwait(false);
-        return (FieldEdit(source, result), draft.FocusParagraph, result.ChangedFields);
+        var (edit, changed) = FieldEdit(source, result, token);
+        return (edit, draft.FocusParagraph, changed);
     }
 
     internal static ImmutableArray<WordCaptionObject> CaptionObjects(TextDocument document)
@@ -189,7 +190,7 @@ public static partial class WordSdk
             : BookmarkName(label ? ImportedLabelBookmark : ImportedCaptionBookmark, caption.Id);
         if (!anchor.Bookmarks.Any(bookmark => bookmark.Name.Equals(bookmarkName, StringComparison.OrdinalIgnoreCase)))
             paragraphs = paragraphs.SetItem(targetIndex, anchor with { Bookmarks = anchor.Bookmarks.Add(new(Guid.NewGuid(), bookmarkName, 0, length)) });
-        insertion = TextNavigation.ReplaceRunsAt(insertion, ReplaceRange(insertion, offset, offset, "…"), offset, offset, 1, preserveFields: true);
+        insertion = TextNavigation.ReplaceRunsAt(insertion, TextFields.ReplaceRuns(insertion, offset, offset, "…"), offset, offset, 1, preserveFields: true);
         string fieldType = kind == WordCrossReferenceKind.Page ? "PAGEREF" : "REF";
         var field = new TextField(Guid.NewGuid(), offset, 1, new($" {fieldType} {bookmarkName} \\h ", Dirty: true));
         paragraphs = paragraphs.SetItem(insertionIndex, insertion with { Fields = [.. insertion.Fields.Add(field).OrderBy(item => item.Start)] });
@@ -381,7 +382,7 @@ public static partial class WordSdk
             foreach (var field in paragraph.Fields)
             {
                 if (WordFieldCode.Parse(field.Definition) is not { Kind: WordFieldKind.Sequence } code ||
-                    ContainsPicture(paragraph, field)) continue;
+                    TextFields.OverlapsInlineObject(paragraph, field)) continue;
                 string name = code.Target!.ToUpperInvariant();
                 int number = numbers.GetValueOrDefault(name);
                 if (code.RestartHeading is > 0 and var restart)

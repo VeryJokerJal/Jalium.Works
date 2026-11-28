@@ -50,7 +50,7 @@ public static partial class WordSdk
                 Arguments = [new(prefix.Length, new(Guid.NewGuid(), 0, placeholder.Length, plain), placeholder)]
             };
         }
-        var runs = ReplaceRange(paragraph, offset, offset, placeholder);
+        var runs = TextFields.ReplaceRuns(paragraph, offset, offset, placeholder);
         var updated = TextNavigation.ReplaceRunsAt(paragraph, runs, offset, offset, placeholder.Length, preserveFields: true);
         updated = updated with
         {

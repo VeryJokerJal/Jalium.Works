@@ -63,26 +63,33 @@ public static partial class WordSdk
         return source with { Document = inserted };
     }
 
-    internal static async Task<(ReplaceParagraphs? Edit, int Changed)> PrepareFieldCommandAsync(DocumentSnapshot source, bool insert,
+    internal static async Task<(DocumentEdit? Edit, int Changed)> PrepareFieldCommandAsync(DocumentSnapshot source, bool insert,
         CancellationToken token)
     {
         var result = await RecalculateFieldsAsync(insert ? InsertContents(source, "目录") : source,
             DateTimeOffset.Now, token).ConfigureAwait(false);
-        return (FieldEdit(source, result), result.ChangedFields);
+        return FieldEdit(source, result, token);
     }
 
-    private static ReplaceParagraphs? FieldEdit(DocumentSnapshot source, FieldCalculation result) =>
-        ReferenceEquals(source.Document, result.Document) ? null :
-        new ReplaceParagraphs(result.Document.Paragraphs, result.Document.Tables, UseSuppliedPictures: true, UseSuppliedFields: true,
-            UseSuppliedNavigation: true);
+    private static (DocumentEdit? Edit, int Changed) FieldEdit(DocumentSnapshot source, FieldCalculation result, CancellationToken token)
+    {
+        var tableFields = new HashSet<Guid>();
+        TextTableFormulaCalculation.Refresh(result.Document, token, tableFields);
+        DocumentEdit? edit = ReferenceEquals(source.Document, result.Document)
+            ? tableFields.Count == 0 ? null : new RefreshTextTableFormulas()
+            : new ReplaceParagraphs(result.Document.Paragraphs, result.Document.Tables, UseSuppliedPictures: true,
+                UseSuppliedFields: true, UseSuppliedNavigation: true);
+        return (edit, result.ChangedFields + tableFields.Count);
+    }
 
     private static WordFieldUpdate CommitFields(WorksSession session, DocumentSnapshot source, FieldCalculation result, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (FieldEdit(source, result) is not { } edit) return new(source.Revision, source.Revision, 0);
+        var (edit, changed) = FieldEdit(source, result, token);
+        if (edit is null) return new(source.Revision, source.Revision, 0);
         var receipt = session.ApplyCommands(new ApplyRequest(session.DocumentId, source.Revision, Guid.NewGuid(), "word.fields",
             [edit]));
-        return new(source.Revision, receipt.Revision, result.ChangedFields);
+        return new(source.Revision, receipt.Revision, changed);
     }
 
     private static async Task<FieldCalculation> RecalculateFieldsAsync(DocumentSnapshot source, DateTimeOffset time, CancellationToken token,
@@ -100,7 +107,7 @@ public static partial class WordSdk
                 .Select(field => (Paragraph: paragraph, Field: field, Code: WordFieldCode.Parse(field.Definition))))
                 .Where(item => item.Code is { Kind: not WordFieldKind.ContentsMark } code &&
                     (!referencesOnly || code.Kind is WordFieldKind.Sequence or WordFieldKind.Reference or WordFieldKind.PageReference) &&
-                    !ContainsPicture(item.Paragraph, item.Field)).ToArray();
+                    !TextFields.OverlapsInlineObject(item.Paragraph, item.Field)).ToArray();
             if (candidates.Length == 0) return new(current, changed.Count);
             var bookmarks = ReferenceTargets(current, paragraphs);
             var sequences = ResolveSequences(paragraphs, current.Styles);
@@ -240,54 +247,8 @@ public static partial class WordSdk
         if (unchangedText && field.Definition.HasResult && !field.Definition.Dirty && field.ResultFields.IsEmpty &&
             paragraph.Links.SequenceEqual(keepLinks.Concat(valueLinks).OrderBy(link => link.Start))) return paragraph;
 
-        var replacement = field with
-        {
-            Length = value.Text.Length, Definition = field.Definition with { Dirty = false, HasResult = true }, ResultFields = []
-        };
-        var body = paragraph with { Links = keepLinks };
-        if (!unchangedText) body = TextNavigation.ReplaceRunsAt(body, ReplaceRange(paragraph, start, end, value.Text), start, end, value.Text.Length);
-        var combined = body.Links.Concat(valueLinks).OrderBy(link => link.Start).ToImmutableArray();
-        int index = paragraph.Fields.IndexOf(field);
-        int delta = replacement.Length - field.Length;
-        return body with
-        {
-            Fields = [.. paragraph.Fields.Take(index), replacement, .. paragraph.Fields.Skip(index + 1).Select(item => TextFields.Shift(item, delta))],
-            Links = combined
-        };
-    }
-
-    private static ImmutableArray<TextRun> ReplaceRange(TextParagraph paragraph, int start, int end, string value)
-    {
-        var runs = ImmutableArray.CreateBuilder<TextRun>();
-        int offset = 0;
-        bool inserted = false;
-        foreach (var run in paragraph.Runs)
-        {
-            if (run.Picture is not null) { runs.Add(run); continue; }
-            int next = offset + run.Text.Length;
-            if (offset < start) runs.Add(run with { Text = run.Text[..Math.Min(start - offset, run.Text.Length)] });
-            if (!inserted && start <= next)
-            {
-                if (value.Length > 0) runs.Add(new(value, run.Format));
-                inserted = true;
-            }
-            if (next > end) runs.Add(run with { Text = run.Text[Math.Max(0, end - offset)..] });
-            offset = next;
-        }
-        if (!inserted && value.Length > 0) runs.Add(new(value));
-        if (runs.Count == 0) runs.Add(new(""));
-        return runs.ToImmutable();
-    }
-
-    private static bool ContainsPicture(TextParagraph paragraph, TextField field)
-    {
-        int offset = 0;
-        foreach (var run in paragraph.Runs)
-        {
-            if (run.Picture is not null && offset >= field.Start && offset < field.Start + field.Length) return true;
-            offset += run.Text.Length;
-        }
-        return false;
+        var body = TextFields.ReplaceResult(paragraph with { Links = keepLinks }, field, value.Text, !unchangedText);
+        return body with { Links = [.. body.Links.Concat(valueLinks).OrderBy(link => link.Start)] };
     }
 
     private static IEnumerable<TextField> VisibleFields(ImmutableArray<TextField> fields)

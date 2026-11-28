@@ -23,6 +23,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
 [JsonDerivedType(typeof(SetTextParagraphStyleAssignment), "setTextParagraphStyleAssignment")]
 [JsonDerivedType(typeof(SetTextTableStyle), "setTextTableStyle")]
+[JsonDerivedType(typeof(SetTextTableFormula), "setTextTableFormula")]
+[JsonDerivedType(typeof(RefreshTextTableFormulas), "refreshTextTableFormulas")]
 [JsonDerivedType(typeof(SetTextList), "setTextList")]
 [JsonDerivedType(typeof(SetParagraphNavigation), "setParagraphNavigation")]
 [JsonDerivedType(typeof(AddTextComment), "addTextComment")]
@@ -328,9 +330,14 @@ public sealed class DocumentSession
 
     internal DocumentSession(OfficeDocument document, string? path = null, SourceFile? source = null,
         ImmutableArray<CompatibilityNotice> notices = default, bool readOnly = false, long revision = 0,
-        bool recovered = false, string? displayName = null)
+        bool recovered = false, string? displayName = null, CancellationToken cancellationToken = default)
     {
         DocumentValidation.Validate(document);
+        if (source?.Format == DocumentFormat.Docx && document is TextDocument text)
+        {
+            document = TextTableFormulaCalculation.Refresh(text, cancellationToken);
+            if (!ReferenceEquals(text, document)) source = source with { Original = document };
+        }
         _snapshot = new DocumentSnapshot(revision, document);
         _savedDocument = (path is null && source is null) || recovered ? null : document;
         _path = path;
@@ -373,6 +380,10 @@ public sealed class DocumentSession
             TextProofing.ValidateRevision(_snapshot, command.Edit);
             var before = _snapshot.Document;
             var after = command.Edit.ApplyChecked(before);
+            if (command.Edit is not RefreshTextTableFormulas && before is TextDocument oldText && after is TextDocument newText &&
+                (oldText.Tables != newText.Tables || oldText.Paragraphs != newText.Paragraphs || oldText.Proofing != newText.Proofing ||
+                    oldText.EditingProtection != newText.EditingProtection || oldText.Revisions != newText.Revisions))
+                after = TextTableFormulaCalculation.Refresh(newText);
             bool changed = !ReferenceEquals(before, after);
             var targets = changed ? command.Edit.Targets : [];
             if (changed)

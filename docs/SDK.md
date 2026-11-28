@@ -454,6 +454,22 @@ WordSdk.SortTable(word, tableId, sort);
 
 桌面「排序」面板可选择整表或所选行、保留表头及排序语言。启用保留表头时，已有重复表头保持原位，普通表格保留第一行。排序是一次可撤销编辑，DOCX、JWORK 和导出共享排序后的行序。 [Microsoft Word 表格排序](https://support.microsoft.com/en-us/word/sort-the-contents-of-a-table) · [排序与往返回归用例](../tests/Jalium.Works.Tests/WordTableSortTests.cs)
 
+### 表格公式域
+
+`WordSdk.SetTableFormula` 在空单元格或仅含一个可编辑公式的单元格中写入原生 `=` 域。SDK 的单元格位置从零开始，公式中的 `A1` 与 `R1C1` 均从 1 开始。选择合并范围内的任一坐标时，操作应用于左上单元格。桌面表格窗格的「公式」提供相同操作及上方、左侧求和快捷项。
+
+```csharp
+var target = new CellAddress(5, 2);
+WordSdk.SetTableFormula(word, tableId, target, "=SUM(C2:C5)", "#,##0.00");
+var formulas = WordSdk.GetTableFormulas(word, tableId);
+WordSdk.UpdateTableFormulas(word);
+WordSdk.RemoveTableFormula(word, tableId, target);
+```
+
+可使用算术和比较、`SUM`、`AVERAGE`、`COUNT`、`IF`、`ROUND` 等函数，引用 A1 或绝对 R1C1 单元格、区域、书签或其他带书签的表格。方向参数从相邻单元格开始读取连续数值。显式区域可跨过空格和文字，合并单元格在同一区域内只计一次。其他公式引用数字格式化后的单元格值。小数和参数分隔符按文档语言解析，也可使用小数点和逗号。
+
+数据编辑、排序和公式重算作为同一事务提交。`UpdateTableFormulas` 更新活动文档中的公式，编辑器的「更新域」也会刷新这些公式。`RemoveTableFormula` 留下当前的结果文字。DOCX 与 JWORK 分别保存原生代码和显示缓存，导出使用显示结果。锁定域、带嵌套指令的域及高级格式保留原始代码与结果。 [Word 公式与引用](https://support.microsoft.com/en-us/word/use-a-formula-in-a-word-table) · [表格公式回归用例](../tests/Jalium.Works.Tests/WordTableFormulaTests.cs)
+
 ## 跨应用粘贴
 
 `WordSdk.CopyTable(word, tableId)` 复制正文表格。用 `ExcelSdk.PreviewPasteTable(excel, sheetId, address, table)` 查看目标范围、将覆盖的单元格和样式差异，再调用 `ExcelSdk.PasteTable`。文字以字面量写入，前导零和以 `=` 开头的文字照常保留。矩形合并、PNG/JPEG 图片、裁剪、旋转和替代文字可随 XLSX 保存。保留源格式时使用支持的字色、填充、粗斜体和对齐。匹配目标格式时沿用目标单元格样式。列宽两种方式均沿用目标工作表。

@@ -72,7 +72,8 @@ public static partial class DocumentStore
             cancellationToken.ThrowIfCancellationRequested();
             var (document, format, notices, foreign) = Read(bytes, fullPath, cancellationToken, out int? nativeVersion);
             bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
-            return new DocumentSession(document, fullPath, new SourceFile(format, Digest(bytes), document, foreign, NativeVersion: nativeVersion), notices, readOnly);
+            return new DocumentSession(document, fullPath, new SourceFile(format, Digest(bytes), document, foreign, NativeVersion: nativeVersion),
+                notices, readOnly, cancellationToken: cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -100,7 +101,7 @@ public static partial class DocumentStore
             var detached = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(bytes);
             return new DocumentSession(document, source: new SourceFile(format, Digest(bytes), document, foreign, detached, nativeVersion),
                 notices: notices, readOnly: readOnly || document.Kind == DocumentKind.Pdf,
-                displayName: Path.GetFileNameWithoutExtension(fileNameHint));
+                displayName: Path.GetFileNameWithoutExtension(fileNameHint), cancellationToken: cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
     }
 

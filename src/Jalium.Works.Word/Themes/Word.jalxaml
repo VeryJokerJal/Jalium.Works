@@ -1971,6 +1971,8 @@
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding GridVisibility}">
                   <sdk:WorkButton Height="27" Padding="8,0" Content="排序" Command="{Binding Sorting.ToggleCommand}"
                                   IsCurrent="{Binding Sorting.IsOpen}" AccessibleName="表格排序设置" />
+                  <sdk:WorkButton Height="27" Padding="8,0" Content="公式" Command="{Binding Formulas.ToggleCommand}"
+                                  IsCurrent="{Binding Formulas.IsOpen}" AccessibleName="编辑表格公式" />
                   <sdk:WorkButton Height="27" Padding="8,0" Content="复制表格" Command="{Binding CopyCommand}"
                                   AccessibleName="复制正文表格" />
                 </StackPanel>
@@ -2172,6 +2174,50 @@
                                  PlaceholderText="系统语言" MaxLength="40" ToolTip="输入语言标签，例如 zh-CN"
                                  Text="{Binding Sorting.Locale, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                  IsEnabled="{Binding Sorting.CanConfigure}" automation:AutomationProperties.Name="排序语言标签" />
+                      </WrapPanel>
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="7" Padding="10" Margin="0,6,0,4" Visibility="{Binding Formulas.Visibility}">
+                  <StackPanel>
+                    <DockPanel Margin="0,0,0,5">
+                      <TextBlock DockPanel.Dock="Right" Text="{Binding Formulas.Address}" Style="{StaticResource Works.SecondaryText}"
+                                 FontFamily="Consolas" VerticalAlignment="Center" />
+                      <TextBlock Text="单元格公式" Style="{StaticResource Works.SectionTitle}" FontSize="13" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" FontFamily="Consolas" FontSize="14" MaxLength="8188"
+                             PlaceholderText="=SUM(A2:A6)" IsEnabled="{Binding Formulas.CanAuthor}"
+                             Text="{Binding Formulas.Formula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="表格公式" />
+                    <WrapPanel Margin="0,5,0,4">
+                      <sdk:WorkButton Height="28" Padding="7,0" Content="上方求和" Command="{Binding Formulas.SumAboveCommand}" />
+                      <sdk:WorkButton Height="28" Padding="7,0" Content="左侧求和" Command="{Binding Formulas.SumLeftCommand}" />
+                    </WrapPanel>
+                    <DockPanel Margin="0,1,0,6">
+                      <TextBlock Text="数字格式" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,8,0" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="30" FontFamily="Consolas" MaxLength="128" PlaceholderText="常规 · #,##0.00"
+                               Text="{Binding Formulas.NumberPicture, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsEnabled="{Binding Formulas.CanAuthor}" automation:AutomationProperties.Name="表格公式数字格式" />
+                    </DockPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="4" Padding="8,5" Margin="0,0,0,6" Visibility="{Binding Formulas.ResultVisibility}">
+                      <DockPanel>
+                        <TextBlock Text="当前结果" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                        <TextBlock Text="{Binding Formulas.Result}" FontFamily="Consolas" FontSize="14" TextAlignment="Right"
+                                   Foreground="{DynamicResource Works.Ink}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Formulas.Result}" />
+                      </DockPanel>
+                    </Border>
+                    <TextBlock Text="{Binding Formulas.Hint}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap"
+                               Margin="0,0,0,6" Visibility="{Binding Formulas.HintVisibility}" />
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="31" Padding="9,0" Content="应用公式"
+                                      Style="{StaticResource Works.Primary}" Command="{Binding Formulas.ApplyCommand}" />
+                      <WrapPanel>
+                        <sdk:WorkButton Height="31" Padding="7,0" Content="更新全部" Command="{Binding Formulas.UpdateCommand}"
+                                        AccessibleName="更新文档内的所有表格公式" />
+                        <sdk:WorkButton Height="31" Padding="7,0" Content="保留结果" Command="{Binding Formulas.RemoveCommand}"
+                                        AccessibleName="移除公式并保留结果" ToolTip="移除公式域，保留当前显示值" />
                       </WrapPanel>
                     </DockPanel>
                   </StackPanel>
