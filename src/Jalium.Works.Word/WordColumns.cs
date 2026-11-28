@@ -24,9 +24,6 @@ public static partial class WordSdk
         if (snapshot.Document is not TextDocument document || !document.Paragraphs.Any(paragraph => paragraph.Id == paragraphId))
             throw new ArgumentException("分栏符需要正文段落。", nameof(paragraphId));
         return session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "word.columns",
-            [CreateColumnBreakEdit(paragraphId, offset, author)]));
+            [CreateBreakEdit(paragraphId, offset, 0, TextColumnLayout.Break, author)]));
     }
-
-    internal static ReviseText CreateColumnBreakEdit(Guid paragraphId, int offset, string author) =>
-        new(paragraphId, offset, 0, [new TextRun(TextColumnLayout.Break.ToString())], author, DateTimeOffset.UtcNow, Guid.NewGuid());
 }

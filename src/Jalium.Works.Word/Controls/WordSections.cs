@@ -35,7 +35,10 @@ public partial class WordEditor
             EditBands = new(() => _owner._tools.PageBands.Open(_anchor), () => _document is not null);
             ColumnPreset = new(value => { if (value is string preset) ApplyColumnPreset(preset); }, _ => _owner.CanEdit);
             ApplyColumns = new(ApplyColumnSettings, () => _owner.CanEdit);
-            InsertColumnBreak = new(_owner.InsertColumnBreakAtCaret, () => _owner.CanEdit);
+            InsertColumnBreak = new(() => _owner.InsertBreakAtCaret(TextColumnLayout.Break), () => _owner.CanEdit);
+            InsertPageBreak = new(() => _owner.InsertBreakAtCaret(TextParagraphPagination.PageBreak), () => _owner.CanEdit);
+            ChangePagination = new(value => { if (value is string option) ApplyPagination(option); }, _ => _canAdjustPagination);
+            ResetPagination = new(() => ApplyPagination(null), () => _canResetPagination);
             PreviewColumns = new(_owner.OpenPageView, () => _owner._pageView is not null && _owner.Session is not null && !_owner.IsPageViewOpen);
             ApplyTypography = new(ApplyTypographySettings, () => _owner.CanEdit);
             ParagraphTypography = new(value => { if (value is string option) ApplyParagraphTypography(option); }, _ => _owner.CanEdit);
@@ -120,6 +123,8 @@ public partial class WordEditor
             ColumnPreset.Requery();
             ApplyColumns.Requery();
             InsertColumnBreak.Requery();
+            InsertPageBreak.Requery();
+            RefreshPagination();
             PreviewColumns.Requery();
             ApplyTypography.Requery();
             ParagraphTypography.Requery();

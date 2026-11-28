@@ -81,9 +81,11 @@ public partial class WordEditor
         panel.HasTextSelection = _editor is { } editor && RichPasteSelection(editor, document) is { } selection && selection.Start != selection.End;
     }
 
-    private void StyleSelectionChanged(object? sender, EventArgs e)
+    private void BodySelectionChanged(object? sender, EventArgs e)
     {
-        if (!_projecting && StylesVisibility == Visibility.Visible && Session?.Snapshot.Document is TextDocument document)
+        if (_projecting) return;
+        _tools.Sections.RefreshPagination();
+        if (StylesVisibility == Visibility.Visible && Session?.Snapshot.Document is TextDocument document)
             RefreshStyleInspector(document);
     }
 

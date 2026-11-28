@@ -146,15 +146,15 @@ internal static partial class OpenXmlFormat
                 {
                     var format = Child(run, "rPr");
                     if (UnsupportedWordRunFormat(format) || Child(format, "rPrChange") is not null || run.Elements().Any(node =>
-                            node.Name.LocalName is not ("rPr" or "t" or "delText" or "tab" or "br" or "cr" or "noBreakHyphen")))
+                            node.Name.LocalName is not ("rPr" or "t" or "delText" or "tab" or "br" or "cr" or "noBreakHyphen" or "lastRenderedPageBreak")))
                     {
                         owner.Loss();
                         return;
                     }
                     string text = string.Concat(run.Elements().Select(node => node.Name.LocalName switch
                     {
-                        "t" or "delText" => node.Value, "tab" => "\t", "br" when Attr(node, "type") == "column" => TextColumnLayout.Break.ToString(),
-                        "br" or "cr" => "\n", "noBreakHyphen" => "‑", _ => ""
+                        "t" or "delText" => node.Value, "tab" => "\t", "br" => ReadWordBreak(node).ToString(),
+                        "cr" => "\n", "noBreakHyphen" => "‑", _ => ""
                     }));
                     if (text.Length > 0) runs.Add(new(text, ReadWordRunFormat(format)));
                 }

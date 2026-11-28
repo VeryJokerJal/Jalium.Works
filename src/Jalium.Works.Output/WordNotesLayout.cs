@@ -46,6 +46,7 @@ public static partial class DocumentOutput
             private readonly Queue<PendingNote> _pending = new();
             private readonly List<NoteLine> _page = [];
             private readonly HashSet<Guid> _scheduled = [];
+            private readonly Dictionary<(Guid Note, float Width), TextLine[]> _measured = [];
             private float _used;
 
             internal bool HasContinuation => _pending.Count > 0;
@@ -55,6 +56,7 @@ public static partial class DocumentOutput
             internal void Start(float bodyHeight, bool continuationOnly)
             {
                 _page.Clear();
+                _measured.Clear();
                 _used = 0;
                 float capacity = Math.Max(0, bodyHeight * (continuationOnly ? .88f : .39f) - SeparatorHeight);
                 while (_pending.TryPeek(out var current))
@@ -72,7 +74,7 @@ public static partial class DocumentOutput
             {
                 maximumBodyEnd = pageBottom;
                 var fresh = references.Distinct().Where(id => definitions[id].Note.Kind == TextNoteKind.Footnote && !_scheduled.Contains(id))
-                    .Select(id => new PendingNote(id, renderer.NoteContent(definitions[id], width, document.PunctuationCompression)))
+                    .Select(id => new PendingNote(id, Measure(id, width)))
                     .ToArray();
                 if (fresh.Length == 0) return true;
                 float minimum = fresh.Sum(item => item.Lines[0].Height);
@@ -91,6 +93,12 @@ public static partial class DocumentOutput
                     _scheduled.Add(item.Id);
                 }
                 return true;
+            }
+
+            private TextLine[] Measure(Guid id, float width)
+            {
+                if (_measured.TryGetValue((id, width), out var lines)) return lines;
+                return _measured[(id, width)] = renderer.NoteContent(definitions[id], width, document.PunctuationCompression);
             }
 
             internal void Draw(FixedPageCanvas? canvas, WordAnchorLocator? anchors, float x, float bottom, float width, int page, int label)

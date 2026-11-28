@@ -25,6 +25,13 @@ public static partial class DocumentOutput
             internal bool HasWrap { get; private set; }
             private readonly List<(float Start, float End)> _obstacles = [];
 
+            internal FloatingWordPage Copy()
+            {
+                var copy = new FloatingWordPage { HasWrap = HasWrap };
+                copy.Objects.AddRange(Objects);
+                return copy;
+            }
+
             internal IOrderedEnumerable<WordFloatingObject> InPaintOrder(bool behind) =>
                 Objects.Where(item => (item.Anchor.Wrap == TextPictureWrap.BehindText) == behind)
                     .OrderBy(item => item.Anchor.ZOrder);

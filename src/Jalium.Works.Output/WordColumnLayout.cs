@@ -7,7 +7,9 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private readonly record struct WordColumnFragment(ImmutableArray<TextPiece> Pieces, bool BreakAfter);
+        private enum WordFlowBreak { None, Column, Page }
+        private readonly record struct WordFlowFragment(ImmutableArray<TextPiece> Pieces, WordFlowBreak BreakAfter);
+        private static readonly char[] WordFlowBreaks = [TextColumnLayout.Break, TextParagraphPagination.PageBreak];
 
         // Text, note references and images consume separate cursor positions, even when they share a document offset.
         private sealed class WordColumnCursor
@@ -61,23 +63,24 @@ public static partial class DocumentOutput
             private readonly record struct Segment(TextPiece Piece, int Start, int End, bool Marker);
         }
 
-        private static IEnumerable<WordColumnFragment> WordColumnFragments(IEnumerable<TextPiece> pieces)
+        private static IEnumerable<WordFlowFragment> WordFlowFragments(IEnumerable<TextPiece> pieces)
         {
             var current = ImmutableArray.CreateBuilder<TextPiece>();
             foreach (var piece in pieces)
             {
-                if (piece.NoteId is not null || !piece.Text.Contains(TextColumnLayout.Break))
+                int offset = piece.NoteId is not null ? -1 : piece.Text.IndexOfAny(WordFlowBreaks);
+                if (offset < 0)
                 {
                     current.Add(piece);
                     continue;
                 }
 
                 int start = 0;
-                for (int offset = piece.Text.IndexOf(TextColumnLayout.Break); offset >= 0;
-                    offset = piece.Text.IndexOf(TextColumnLayout.Break, start))
+                for (; offset >= 0; offset = piece.Text.IndexOfAny(WordFlowBreaks, start))
                 {
                     if (offset > start) current.Add(Slice(start, offset));
-                    yield return new(current.ToImmutable(), BreakAfter: true);
+                    yield return new(current.ToImmutable(), piece.Text[offset] == TextParagraphPagination.PageBreak
+                        ? WordFlowBreak.Page : WordFlowBreak.Column);
                     current.Clear();
                     start = offset + 1;
                 }
@@ -89,7 +92,7 @@ public static partial class DocumentOutput
                     SourceStart = piece.SourceStart < 0 ? -1 : piece.SourceStart + start
                 };
             }
-            yield return new(current.ToImmutable(), BreakAfter: false);
+            yield return new(current.ToImmutable(), WordFlowBreak.None);
         }
     }
 }

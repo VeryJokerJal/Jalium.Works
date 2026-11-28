@@ -57,6 +57,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextSectionColumns), "setTextSectionColumns")]
 [JsonDerivedType(typeof(SetTextSectionTypography), "setTextSectionTypography")]
 [JsonDerivedType(typeof(SetTextParagraphGrid), "setTextParagraphGrid")]
+[JsonDerivedType(typeof(SetTextParagraphPagination), "setTextParagraphPagination")]
 [JsonDerivedType(typeof(SetParagraphEquation), "setParagraphEquation")]
 [JsonDerivedType(typeof(DeleteParagraphEquation), "deleteParagraphEquation")]
 [JsonDerivedType(typeof(InsertDisplayEquation), "insertDisplayEquation")]

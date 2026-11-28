@@ -369,7 +369,7 @@ internal static class TextRevisions
         !value.Any(char.IsControl) && XmlString(value);
 
     private static bool IsTextRun(TextRun? run) => run is { Picture: null, Equation: null, ContentControl: null, Text: not null, Format: not null } &&
-        XmlString(run.Text.Replace(TextColumnLayout.Break, '\n')) &&
+        XmlString(run.Text.Replace(TextColumnLayout.Break, '\n').Replace(TextParagraphPagination.PageBreak, '\n')) &&
         (run.Format.PointSize is null || run.Format.PointSize is >= 1 and <= 400);
 
     private static bool XmlString(string text)

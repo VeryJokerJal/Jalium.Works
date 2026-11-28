@@ -16,8 +16,8 @@ public partial class WordEditor
         "ProjectedPicture", typeof(TextPicture), typeof(WordEditor), new PropertyMetadata(null));
     private static readonly DependencyProperty LiteralPictureCharacterProperty = DependencyProperty.RegisterAttached(
         "LiteralPictureCharacter", typeof(bool), typeof(WordEditor), new PropertyMetadata(false));
-    private static readonly DependencyProperty ColumnBreakMarkerProperty = DependencyProperty.RegisterAttached(
-        "ColumnBreakMarker", typeof(bool), typeof(WordEditor), new PropertyMetadata(false));
+    private static readonly DependencyProperty FlowBreakMarkerProperty = DependencyProperty.RegisterAttached(
+        "FlowBreakMarker", typeof(char), typeof(WordEditor), new PropertyMetadata('\n'));
 
     private Inline PresentInline(TextRun run, WordTextCanvas? canvas, double width)
     {
@@ -50,7 +50,7 @@ public partial class WordEditor
     private IEnumerable<Inline> ProjectRun(TextRun run, WordTextCanvas? canvas, double width, TextFormat? effective = null)
     {
         if (run.ContentControl is not null || run.Equation is not null || run.Picture is not null ||
-            !run.Text.Contains(PictureReplacement) && !run.Text.Contains(TextColumnLayout.Break))
+            !run.Text.Contains(PictureReplacement) && !run.Text.Contains(TextColumnLayout.Break) && !run.Text.Contains(TextParagraphPagination.PageBreak))
         {
             yield return effective is not null ? PresentRun(run, effective) : PresentInline(run, canvas, width);
             yield break;
@@ -60,13 +60,13 @@ public partial class WordEditor
         for (int marker = 0; marker < run.Text.Length; marker++)
         {
             char character = run.Text[marker];
-            if (character is not (PictureReplacement or TextColumnLayout.Break)) continue;
+            if (character is not (PictureReplacement or TextColumnLayout.Break or TextParagraphPagination.PageBreak)) continue;
             if (marker > start) yield return PresentRun(run with { Text = run.Text[start..marker] }, effective);
-            if (character == TextColumnLayout.Break)
+            if (character != PictureReplacement)
             {
                 var line = new LineBreak();
-                line.SetValue(ColumnBreakMarkerProperty, true);
-                AutomationProperties.SetName(line, "分栏符");
+                line.SetValue(FlowBreakMarkerProperty, character);
+                AutomationProperties.SetName(line, character == TextParagraphPagination.PageBreak ? "分页符" : "分栏符");
                 yield return line;
             }
             else

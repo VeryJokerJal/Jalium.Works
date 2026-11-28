@@ -84,7 +84,8 @@ public static partial class DocumentOutput
             {
                 string source = elements.GetTextElement();
                 int end = piece.SourceStart < 0 ? -1 : piece.SourceStart + elements.ElementIndex + source.Length;
-                string value = source[0] is '\r' or '\n' or '\f' or '\u0085' or '\u2028' or '\u2029' ? "\n" : source;
+                string value = source[0] is '\r' or '\n' or TextColumnLayout.Break or TextParagraphPagination.PageBreak or '\u0085' or '\u2028' or '\u2029'
+                    ? "\n" : source;
                 yield return (value, end);
             }
         }

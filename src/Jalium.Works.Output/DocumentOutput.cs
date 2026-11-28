@@ -349,37 +349,36 @@ public static partial class DocumentOutput
             float position = top;
             var tables = paragraphLayout.Tables;
             var figures = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
-            var styles = paragraphLayout.Styles;
-            foreach (var table in tables.At(null, null))
-                if (!RenderTable(table))
-                    return pageNumber;
-            foreach (var paragraph in document.Paragraphs)
+            var sectionEnds = document.SectionBreaks.Select(section => section.AfterParagraphId).ToHashSet();
+            int keepGroupEnd = -1;
+            for (int index = 0; index < document.Paragraphs.Length; index++)
             {
                 token.ThrowIfCancellationRequested();
-                (float Size, bool Bold, float Above, float Below) appearance = paragraph.Role switch
-                {
-                    ParagraphRole.Title => (29f, true, 0f, 15f),
-                    ParagraphRole.Heading => (18f, true, 9f, 7f),
-                    ParagraphRole.Subheading => (14f, true, 6f, 5f),
-                    ParagraphRole.Caption => (10f, false, 2f, 6.5f),
-                    _ => (11.5f, false, 0f, 6f)
-                };
-                var style = styles.ForParagraph(paragraph);
-                appearance.Size = (float?)style.PointSize ?? appearance.Size;
-                appearance.Bold = style.Bold ?? appearance.Bold;
-                appearance.Above = (float?)style.SpaceBefore ?? appearance.Above;
-                appearance.Below = (float?)style.SpaceAfter ?? appearance.Below;
+                var paragraph = document.Paragraphs[index];
+                var flow = PrepareWordParagraph(paragraphLayout, paragraph);
+                if (flow.Pagination.PageBreakBefore == true &&
+                    (columnIndex > 0 || columnTop > top || position > top || occupiedEnd > top) &&
+                    !NextPage())
+                    return pageNumber;
+
                 bool firstFragment = true;
-                foreach (var fragment in WordColumnFragments(ParagraphPieces(paragraph, document.Assets, appearance.Size,
-                    appearance.Bold, style, styles, measureFloating: true, notes: paragraphNotes[paragraph.Id])))
+                foreach (var fragment in flow.Fragments)
                 {
-                    float above = firstFragment ? appearance.Above : 0;
-                    if (!RenderFragment(paragraph, fragment, appearance.Size, appearance.Bold, above, firstFragment)) return pageNumber;
-                    if (nativeOutput?.Failed == true) return pageNumber;
-                    if (fragment.BreakAfter && !NextBodyColumn()) return pageNumber;
+                    float above = firstFragment ? flow.Above : 0;
+                    if (fragment.BreakAfter == WordFlowBreak.None && flow.Pagination.KeepWithNext == true && index >= keepGroupEnd &&
+                        !KeepWithFollowing(index, flow, fragment, firstFragment, above))
+                        return pageNumber;
+                    if (!RenderFragment(flow, fragment, firstFragment, above) || nativeOutput?.Failed == true)
+                        return pageNumber;
+                    if (!(fragment.BreakAfter switch
+                    {
+                        WordFlowBreak.Column => NextBodyColumn(),
+                        WordFlowBreak.Page => NextPage(),
+                        _ => true
+                    })) return pageNumber;
                     if (!fragment.Pieces.IsEmpty) firstFragment = false;
                 }
-                position += appearance.Below;
+                position += flow.Below;
                 if (sectionIndex < document.SectionBreaks.Length && document.SectionBreaks[sectionIndex].AfterParagraphId == paragraph.Id && !StartSection())
                     return pageNumber;
                 foreach (var table in tables.At(null, paragraph.Id))
@@ -390,148 +389,188 @@ public static partial class DocumentOutput
             RenderEndnotes();
             return pageNumber;
 
-            bool RenderFragment(TextParagraph paragraph, WordColumnFragment fragment, float size, bool bold, float above, bool firstFragment)
+            WordBodyArea CurrentBodyArea() => new(left, width, columnTop, BodyBottom(), Math.Max(1, bottom - top - 32),
+                layouts[sectionIndex].DocumentGrid);
+
+            FloatingWordPage? PlanFloats(FloatingWordPage? page, WordParagraphFlow flow, WordFlowFragment fragment,
+                bool firstFragment, float start)
             {
-                if (fragment.BreakAfter && fragment.Pieces.IsEmpty) return true;
-                position += above;
-                bool placeFigures = firstFragment && figures.Contains(paragraph.Id);
-                if (floating is not null && (placeFigures || fragment.Pieces.Any(piece => piece.Picture?.Model.Anchor is not null)))
-                {
-                    if (position + size * 1.5f > BodyBottom() && position > columnTop + above && !NextBodyColumn()) return false;
-                    PlaceWordPictures(floating, document, paragraph, setup, left, width, position, size, fragment.Pieces,
-                        layouts[sectionIndex].DocumentGrid, columnTop);
-                    if (placeFigures) PlaceWordFigures(floating, figures[paragraph.Id], setup, pageNumber, left, width, position);
-                }
-                if (floating is { HasWrap: true })
-                    return RenderWrappedParagraph(floating, paragraph, size, bold, above, fragment, firstFragment);
-
-                if (columns.Any(column => column.Width != columns[0].Width))
-                    return RenderUnequalColumns(paragraph, fragment, size, bold, above, firstFragment);
-
-                foreach (var line in LayoutParagraph(paragraph, width, size, bold, Math.Max(1, bottom - top - 32),
-                    pieces: fragment.Pieces, firstFragment: firstFragment))
-                {
-                    if (!FitLine([line], paragraph, line.Height, line.Ascent, above, out var placement)) return false;
-                    DrawBodyLineNumber(paragraph, placement.Top + line.Ascent);
-                    DrawBodyLine(line, left, width, placement.Top);
-                    position += placement.Advance;
-                    RecordBodyEnd();
-                }
-                return true;
+                bool placeFigures = firstFragment && figures.Contains(flow.Paragraph.Id);
+                if (page is null || !placeFigures && !fragment.Pieces.Any(piece => piece.Picture?.Model.Anchor is not null))
+                    return page;
+                var planned = page.Copy();
+                PlaceWordPictures(planned, document, flow.Paragraph, setup, left, width, start, flow.Points, fragment.Pieces,
+                    layouts[sectionIndex].DocumentGrid, columnTop);
+                if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, left, width, start);
+                return planned;
             }
 
-            bool RenderUnequalColumns(TextParagraph paragraph, WordColumnFragment fragment, float size, bool bold, float above, bool firstFragment)
+            bool RenderFragment(WordParagraphFlow flow, WordFlowFragment fragment, bool firstFragment, float above)
             {
+                if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
                 var cursor = new WordColumnCursor(fragment.Pieces.Where(piece => piece.Picture?.Model.Anchor is null));
-                float pictureHeight = Math.Max(1, bottom - top - 32);
+                bool started = false, anchorsPending = true;
+                bool sameWidth = columns.All(column => column.Width == columns[0].Width);
+                using var measured = sameWidth ? new WordBodyLineBuffer() : null;
                 while (true)
                 {
-                    bool reflow = false;
-                    using var lines = LayoutParagraph(paragraph, width, size, bold, pictureHeight, pieces: cursor.Remaining(),
-                        firstFragment: firstFragment).GetEnumerator();
-                    while (lines.MoveNext())
+                    token.ThrowIfCancellationRequested();
+                    var area = CurrentBodyArea();
+                    float start = position + (started ? 0 : above);
+                    bool freshColumn = position <= columnTop && columnTop == top;
+                    var planned = anchorsPending ? PlanFloats(floating, flow, fragment, firstFragment, start) : floating;
+                    var pieces = cursor.Remaining();
+                    var cached = planned is not { HasWrap: true }
+                        ? measured?.Read(() => WordBodyLines(paragraphLayout, flow, area, pieces.ToArray(), firstFragment)) : null;
+                    var layout = MeasureWordBodyRows(paragraphLayout, flow, area, pieces, start, firstFragment, planned,
+                        freshColumn, cached);
+                    var (rows, complete) = PlanBodyRows(layout, flow.Pagination, start, freshColumn, !started);
+                    if (rows.Count == 0)
                     {
-                        var line = lines.Current;
-                        float measured = width;
-                        if (!FitLine([line], paragraph, line.Height, line.Ascent, above, out var placement, commitNotes: false)) return false;
-                        if (width != measured)
+                        if (freshColumn && columnIndex == 0 && pageNotes?.OnPage != true)
                         {
-                            // Keep the entire unconsumed line when the target column offers a different measure.
-                            reflow = true;
-                            break;
+                            if (planned is not { HasWrap: true })
+                                throw new InvalidDataException("本页正文与对应脚注无法同时排下；请增大可印区域或缩短同一行的注释引用。");
+                            // A wrapping object can occupy a whole column. Keep its anchor on that page and advance.
+                            floating = planned;
+                            anchorsPending = false;
                         }
-                        if (!Reserve(References(line), placement.Advance, position <= columnTop + above))
-                            throw new InvalidDataException("无法保留正文的脚注位置。");
-                        DrawBodyLineNumber(paragraph, placement.Top + line.Ascent);
-                        DrawBodyLine(line with { Body = line.Body with { SourceEnd = cursor.SourceOffset(line.Body.SourceEnd) } }, left, width, placement.Top);
-                        cursor.Advance(line.Body.SourceEnd);
-                        firstFragment = false;
-                        position += placement.Advance;
+                        if (!NextBodyColumn()) return false;
+                        continue;
+                    }
+
+                    if (!ReserveBodyNotes(rows.SelectMany(row => row.Notes), rows[^1].End, freshColumn, commit: true))
+                        throw new InvalidDataException("无法保留正文的脚注位置。");
+                    floating = planned;
+                    anchorsPending = false;
+                    foreach (var row in rows)
+                    {
+                        DrawBodyLineNumber(flow.Paragraph, row.Top + row.Ascent);
+                        foreach (var part in row.Lines)
+                        {
+                            var line = part.Line;
+                            line = line with { Body = line.Body with { SourceEnd = cursor.SourceOffset(line.Body.SourceEnd) } };
+                            DrawBodyLine(line, part.Region.Left, part.Region.Width, row.Top, row.Ascent);
+                        }
+                        cursor.Advance(row.Lines.Max(part => part.Line.Body.SourceEnd));
+                        position = row.End;
                         RecordBodyEnd();
                     }
-                    if (!reflow) return true;
+                    if (complete) return true;
+                    if (cached is not null) measured!.Advance(rows.Count);
+                    firstFragment = false;
+                    started = true;
+                    if (!NextBodyColumn()) return false;
                 }
             }
 
-            IEnumerable<ParagraphLine> LayoutParagraph(TextParagraph paragraph, float available, float size, bool bold, float pictureHeight,
-                Func<float>? lineWidth = null, IEnumerable<TextPiece>? pieces = null, bool firstFragment = true, bool gridEnabled = true) =>
-                LayoutWordParagraph(paragraphLayout, paragraph, available, size, bold, pictureHeight,
-                    gridEnabled ? layouts[sectionIndex].DocumentGrid : null, lineWidth, pieces, firstFragment);
-
-            bool RenderWrappedParagraph(FloatingWordPage page, TextParagraph paragraph, float points, bool bold, float above,
-                WordColumnFragment fragment, bool firstFragment)
+            (List<WordBodyRow> Rows, bool Complete) PlanBodyRows(IEnumerable<WordBodyRow> layout, TextParagraphPagination rules,
+                float start, bool freshColumn, bool startsFragment, HashSet<Guid>? inheritedNotes = null)
             {
-                float pictureHeight = Math.Max(1, bottom - top - 32);
-                float largestFont = points;
-                float tallestPicture = 0;
-                foreach (var piece in fragment.Pieces)
+                var rows = new List<WordBodyRow>();
+                HashSet<Guid>? notes = pageNotes is null ? null : inheritedNotes is null ? [] : [.. inheritedNotes];
+                using var remaining = layout.GetEnumerator();
+                while (remaining.MoveNext())
                 {
-                    largestFont = Math.Max(largestFont, piece.Points);
-                    if (piece.Picture?.Model is { Anchor: null } picture)
-                        tallestPicture = Math.Max(tallestPicture, (float)picture.Layout(width, pictureHeight).Height);
-                }
-                float lineHeight = Math.Max(largestFont * 1.55f + 1, tallestPicture + largestFont * .55f + 1);
-                var regions = new List<WordLineRegion>(2);
-                var parts = new List<(ParagraphLine Line, WordLineRegion Region)>(2);
-                var cursor = columns.Length > 1
-                    ? new WordColumnCursor(fragment.Pieces.Where(piece => piece.Picture?.Model.Anchor is null)) : null;
-                while (true)
-                {
-                    bool reflow = false;
-                    foreach (var line in LayoutParagraph(paragraph, width, points, bold, pictureHeight, NextFragmentWidth,
-                        cursor?.Remaining() ?? fragment.Pieces, firstFragment))
+                    token.ThrowIfCancellationRequested();
+                    var row = remaining.Current;
+                    bool tooTall = freshColumn && rows.Count == 0 && row.Start == start && pageNotes?.OnPage != true &&
+                        row.Height > bottom - start;
+                    if (notes is not null) notes.UnionWith(row.Notes);
+                    if ((row.Top + row.Height <= BodyBottom() || tooTall) &&
+                        (notes is null || ReserveBodyNotes(notes, row.End, freshColumn, commit: false)))
                     {
-                        parts.Add((line, regions[parts.Count]));
-                        if (parts.Count < regions.Count && !line.Body.EndsParagraph) continue;
-
-                        float ascent = parts.Max(part => part.Line.Ascent);
-                        float height = ascent + parts.Max(part => part.Line.Height - part.Line.Ascent);
-                        var previousRegion = (pageNumber, columnIndex);
-                        if (!FitLine(parts.Select(part => part.Line), paragraph, height, ascent, above, out var placement,
-                            commitNotes: cursor is null)) return false;
-                        if (cursor is not null)
-                        {
-                            if (previousRegion != (pageNumber, columnIndex))
-                            {
-                                reflow = true;
-                                parts.Clear();
-                                break;
-                            }
-                            if (!Reserve(parts.SelectMany(part => References(part.Line)), placement.Advance, position <= columnTop + above))
-                                throw new InvalidDataException("无法保留正文的脚注位置。");
-                        }
-                        DrawBodyLineNumber(paragraph, placement.Top + ascent);
-                        if (previousRegion != (pageNumber, columnIndex)) DrawBodyLine(JoinFragments(parts), left, width, placement.Top);
-                        else
-                            foreach (var (part, region) in parts)
-                            {
-                                var positioned = cursor is null ? part : part with { Body = part.Body with { SourceEnd = cursor.SourceOffset(part.Body.SourceEnd) } };
-                                DrawBodyLine(positioned, region.Left, region.Width, placement.Top, ascent);
-                            }
-                        cursor?.Advance(parts.Max(part => part.Line.Body.SourceEnd));
-                        firstFragment = false;
-                        position += placement.Advance;
-                        RecordBodyEnd();
-                        parts.Clear();
+                        rows.Add(row);
+                        continue;
                     }
-                    if (!reflow) return true;
+
+                    if (!freshColumn && startsFragment && rules.KeepTogether == true) rows.Clear();
+                    if (rules.WidowControl != false && rows.Count > 0)
+                    {
+                        if (!freshColumn && rows.Count == 1) rows.Clear();
+                        else if (!remaining.MoveNext())
+                        {
+                            if (rows.Count >= 3) rows.RemoveAt(rows.Count - 1);
+                            else if (!freshColumn) rows.Clear();
+                        }
+                    }
+                    return (rows, false);
+                }
+                return (rows, true);
+            }
+
+            bool ReserveBodyNotes(IEnumerable<Guid> references, float end, bool first, bool commit) =>
+                pageNotes?.Reserve(references, Math.Max(end, occupiedEnd), top, bottom, pageWidth, first, commit) != false;
+
+            bool KeepWithFollowing(int index, WordParagraphFlow first, WordFlowFragment fragment, bool firstFragment, float above)
+            {
+                bool hasTable = !sectionEnds.Contains(first.Paragraph.Id) && tables.At(null, first.Paragraph.Id).Any();
+                int end = index;
+                while (end + 1 < document.Paragraphs.Length && !sectionEnds.Contains(document.Paragraphs[end].Id) &&
+                    !tables.At(null, document.Paragraphs[end].Id).Any())
+                {
+                    token.ThrowIfCancellationRequested();
+                    var next = document.Paragraphs[end + 1];
+                    var rules = TextStyleResolver.Pagination(next, paragraphLayout.Styles.ForParagraph(next));
+                    string? firstText = next.Runs.FirstOrDefault(run => run.Text.Length > 0)?.Text;
+                    if (rules.PageBreakBefore == true || firstText is { Length: > 0 } &&
+                        firstText[0] is TextColumnLayout.Break or TextParagraphPagination.PageBreak)
+                        break;
+                    end++;
+                    if (rules.KeepWithNext != true || next.Runs.Any(run => run.Text.IndexOfAny(WordFlowBreaks) >= 0)) break;
+                }
+                keepGroupEnd = end;
+                if (end == index && !hasTable || position <= columnTop && columnTop == top)
+                    return true;
+                return FitsGroup() || NextBodyColumn();
+
+                bool FitsGroup()
+                {
+                    var preview = floating;
+                    var notes = new HashSet<Guid>();
+                    var area = CurrentBodyArea();
+                    float y = position;
+                    for (int slot = index; slot <= end; slot++)
+                    {
+                        var flow = slot == index ? first : PrepareWordParagraph(paragraphLayout, document.Paragraphs[slot]);
+                        var part = slot == index ? fragment : flow.Fragments[0];
+                        bool firstPart = slot != index || firstFragment;
+                        y += slot == index ? above : flow.Above;
+                        preview = PlanFloats(preview, flow, part, firstPart, y);
+                        var layout = MeasureWordBodyRows(paragraphLayout, flow, area, part.Pieces, y, firstPart, preview, false);
+                        var (rows, complete) = PlanBodyRows(layout, flow.Pagination, y, freshColumn: false, startsFragment: true, notes);
+                        var table = slot == end && !sectionEnds.Contains(flow.Paragraph.Id) && part.BreakAfter == WordFlowBreak.None &&
+                            flow.Pagination.KeepWithNext == true ? tables.At(null, flow.Paragraph.Id).FirstOrDefault() : null;
+                        if (rows.Count == 0 || !complete && (slot < end || table is not null)) return false;
+                        notes.UnionWith(rows.SelectMany(row => row.Notes));
+                        y = rows[^1].End + flow.Below;
+                        if (table is not null) return FitsTableStart(table, y, notes);
+                    }
+                    return true;
+                }
+            }
+
+            bool FitsTableStart(TextTable table, float y, HashSet<Guid> notes)
+            {
+                var grid = new TextTableGrid(table);
+                var edges = WordTableEdges(paragraphLayout, table, grid, columns.Min(column => column.Width), bottom - top);
+                int headers = RepeatableWordTableRows(table, grid);
+                var group = new WordTableGroup(0, MeasureWordTableGroup(paragraphLayout, table, grid, edges, 0, bottom - top, headers));
+                y += 6;
+                float available = BodyBottom() - y;
+                if (WholeWordTableHeaderFits(group, headers, bottom - top))
+                {
+                    if (group.Height > available + TableFitTolerance) return false;
+                    notes.UnionWith(CompleteTableBand(table.Id, group).Rows.SelectMany(row => WordTableNotes(row.Cells)));
+                    return ReserveBodyNotes(notes, y + group.Height, first: false, commit: false);
                 }
 
-                float NextFragmentWidth()
-                {
-                    if (parts.Count == 0) position = page.FindRegions(left, width, position, BodyBottom(), lineHeight, regions);
-                    return regions[parts.Count].Width;
-                }
-
-                ParagraphLine JoinFragments(List<(ParagraphLine Line, WordLineRegion Region)> fragments)
-                {
-                    if (fragments.Count == 1) return fragments[0].Line;
-                    var bodies = fragments.Select(fragment => fragment.Line.Body).ToArray();
-                    if (bodies.All(body => body.Complex is not null))
-                        return fragments[0].Line with { Body = JoinComplexLines(bodies, points) };
-                    var glyphs = fragments.SelectMany(fragment => fragment.Line.Body.Spans);
-                    return fragments[0].Line with { Body = BuildLine(glyphs, points, fragments[^1].Line.Body.EndsParagraph) };
-                }
+                var row = group.Rows[0];
+                var room = new WordTableRoom(available, bottom - top, pageNumber, columnIndex, AtStart: false, HeaderSpace: 0);
+                var plan = PlanWordTableRow(row, null, row.Height, false, room, out _);
+                if (plan is null) return false;
+                notes.UnionWith(WordTableNotes(plan.Cells));
+                return ReserveBodyNotes(notes, y + plan.Height, first: false, commit: false);
             }
 
             void DrawBodyLine(ParagraphLine line, float x, float available, float y, float? ascent = null)
@@ -592,33 +631,12 @@ public static partial class DocumentOutput
 
             float BodyBottom() => bottom - (pageNotes?.Height ?? 0);
 
-            bool Reserve(IEnumerable<Guid> ids, float height, bool first, bool commit = true) =>
-                pageNotes?.Reserve(ids, Math.Max(position + height, occupiedEnd), top, bottom, pageWidth, first, commit) != false;
-
             void RecordBodyEnd()
             {
                 bandEnd = Math.Max(bandEnd, position);
                 occupiedEnd = Math.Max(occupiedEnd, position);
             }
 
-            bool FitLine(IEnumerable<ParagraphLine> lines, TextParagraph paragraph, float height, float ascent,
-                float above, out WordLinePlacement placement, bool commitNotes = true)
-            {
-                var ids = pageNotes is null ? [] : lines.SelectMany(References).ToArray();
-                while (true)
-                {
-                    placement = GetWordLinePlacement(layouts[sectionIndex].DocumentGrid, paragraph.Typography, columnTop, position, height, ascent);
-                    bool first = position <= columnTop + above;
-                    bool atFullColumnTop = first && columnTop == top;
-                    float limit = BodyBottom();
-                    if (atFullColumnTop && placement.Top > position && placement.Top + height > limit)
-                        placement = new(position, height);
-                    if ((atFullColumnTop || placement.Top + height <= limit) && Reserve(ids, placement.Advance, first, commitNotes)) return true;
-                    if (atFullColumnTop && columnIndex == 0 && pageNotes?.OnPage != true)
-                        throw new InvalidDataException("本页正文与对应脚注无法同时排下；请增大可印区域或缩短同一行的注释引用。");
-                    if (!NextBodyColumn()) return false;
-                }
-            }
 
             bool NextPage()
             {
@@ -828,7 +846,8 @@ public static partial class DocumentOutput
                             if ((group.Rows.Length > 1 || keepHeader) && group.Height <= available + fitTolerance)
                             {
                                 var band = CompleteTableBand(table.Id, group);
-                                if (Reserve(band.Rows.SelectMany(bandRow => WordTableNotes(bandRow.Cells)), band.Height, AtColumnStart()))
+                                if (ReserveBodyNotes(band.Rows.SelectMany(bandRow => WordTableNotes(bandRow.Cells)),
+                                    position + band.Height, AtColumnStart(), commit: true))
                                 {
                                     if (!DrawWholeGroup(band, group.First)) return false;
                                     rowIndex += group.Rows.Length - 1;

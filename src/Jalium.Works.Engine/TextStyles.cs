@@ -17,6 +17,8 @@ public sealed record TextStyleProperties(string? Font = null, double? PointSize 
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextThemeColor? ThemeColor { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphPagination? Pagination { get; init; }
 }
 
 public sealed record TextParagraphStyle(string Id, string Name, string? BasedOn = null, TextStyleProperties? Properties = null)
@@ -121,7 +123,7 @@ public sealed record SetTextCharacterStyle(TextCharacterStyle Style) : DocumentE
             var combined = run with
             {
                 Alignment = paragraph?.Alignment, SpaceBefore = paragraph?.SpaceBefore,
-                SpaceAfter = paragraph?.SpaceAfter, OutlineLevel = paragraph?.OutlineLevel
+                SpaceAfter = paragraph?.SpaceAfter, OutlineLevel = paragraph?.OutlineLevel, Pagination = paragraph?.Pagination
             };
             updated = updated with { ParagraphStyles = sheet.ParagraphStyles.SetItem(linkedIndex, linked with
                 { Properties = combined == new TextStyleProperties() ? null : combined }) };
@@ -143,6 +145,7 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
     ], "Normal");
 
     private static readonly TextStyleProperties Inherited = new();
+    private static readonly TextStyleProperties LegacyHeading = new() { Pagination = new(KeepWithNext: true) };
     private static readonly TextStyleProperties LinkAppearance = new(Color: "#315F9D", Underline: true);
     private readonly Dictionary<string, (string? BasedOn, TextStyleProperties? Properties)>? _styles =
         sheet?.ParagraphStyles.ToDictionary(style => style.Id, style => (style.BasedOn, style.Properties), StringComparer.Ordinal);
@@ -163,7 +166,9 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
     internal TextStyleProperties ForParagraph(TextParagraph paragraph, TextStyleProperties? tableStyle = null)
     {
         string? id = StyleFor(paragraph);
-        var baseline = Cascade(sheet?.Defaults ?? Inherited, tableStyle, toggle: true);
+        var defaults = sheet?.Defaults ?? (sheet is null && paragraph.Role is ParagraphRole.Title or ParagraphRole.Heading or ParagraphRole.Subheading
+            ? LegacyHeading : Inherited);
+        var baseline = Cascade(defaults, tableStyle, toggle: true);
         return ApplyTheme(id is not null ? Cascade(baseline, ResolveLevel(id, _styles, _resolved), toggle: true) : baseline);
     }
 
@@ -194,11 +199,15 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
             properties.OutlineLevel ?? parent.OutlineLevel)
         {
             ThemeColor = properties.ThemeColor ?? (properties.Color is null ? parent.ThemeColor : null),
-            Fonts = properties.Font is not null ? properties.Fonts : properties.Fonts?.Overlay(parent.Fonts) ?? parent.Fonts
+            Fonts = properties.Font is not null ? properties.Fonts : properties.Fonts?.Overlay(parent.Fonts) ?? parent.Fonts,
+            Pagination = properties.Pagination?.Overlay(parent.Pagination) ?? parent.Pagination
         };
 
         bool? Flag(bool? inherited, bool? value) => toggle ? value == true ? inherited != true : inherited : value ?? inherited;
     }
+
+    internal static TextParagraphPagination Pagination(TextParagraph paragraph, TextStyleProperties style) =>
+        paragraph.Pagination?.Overlay(style.Pagination) ?? style.Pagination ?? TextParagraphPagination.Empty;
 
     internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style) =>
         paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left

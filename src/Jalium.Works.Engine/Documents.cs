@@ -75,6 +75,8 @@ public sealed record TextParagraph(
     public TextListAssignment? Numbering { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextTypography? Typography { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphPagination? Pagination { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SuppressLineNumbering { get; init; }
     /// <summary>Optional explicit outline level. Zero denotes body text. Null uses the paragraph role.</summary>

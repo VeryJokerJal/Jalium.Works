@@ -88,7 +88,7 @@ public partial class WordEditor : DocumentPane
                 previousCanvas.InlineTableLayoutChanged -= InlineTableLayoutChanged;
             }
             _editor.TextChanged -= Edited;
-            _editor.SelectionChanged -= StyleSelectionChanged;
+            _editor.SelectionChanged -= BodySelectionChanged;
             _editor.PreviewKeyDown -= HandleFormatShortcut;
             _editor.PreviewTextInput -= GuardListInput;
             _editor.PreviewMouseDoubleClick -= OpenPictureMarker;
@@ -132,7 +132,7 @@ public partial class WordEditor : DocumentPane
                 canvas.InlineTableLayoutChanged += InlineTableLayoutChanged;
             }
             _editor.TextChanged += Edited;
-            _editor.SelectionChanged += StyleSelectionChanged;
+            _editor.SelectionChanged += BodySelectionChanged;
             _editor.PreviewKeyDown += HandleFormatShortcut;
             _editor.PreviewTextInput += GuardListInput;
             _editor.PreviewMouseDoubleClick += OpenPictureMarker;
@@ -278,6 +278,7 @@ public partial class WordEditor : DocumentPane
             canvas?.SetInlineTableDocument(document);
         }
         finally { _projecting = false; }
+        _tools.Sections.RefreshPagination();
     }
 
     protected override void OnZoomChanged()
@@ -402,9 +403,9 @@ public partial class WordEditor : DocumentPane
     private void HandleFormatShortcut(object sender, KeyEventArgs e)
     {
         if (HandleSelectedCellKey(e)) return;
-        if (e.Key == Key.Enter && Keyboard.Modifiers == (ModifierKeys.Control | ModifierKeys.Shift) && CanEdit)
+        if (e.Key == Key.Enter && CanEdit && Keyboard.Modifiers is ModifierKeys.Control or (ModifierKeys.Control | ModifierKeys.Shift))
         {
-            InsertColumnBreakAtCaret();
+            InsertBreakAtCaret(Keyboard.Modifiers == ModifierKeys.Control ? TextParagraphPagination.PageBreak : TextColumnLayout.Break);
             e.Handled = true;
             return;
         }
@@ -480,7 +481,7 @@ public partial class WordEditor : DocumentPane
                 && previous.Runs.SequenceEqual(runs) ? previous :
                 new TextParagraph(model.Id, runs, model.Role, alignment)
                 {
-                    Numbering = model.Numbering, Typography = previous?.Typography,
+                    Numbering = model.Numbering, Typography = previous?.Typography, Pagination = previous?.Pagination,
                     Proofing = previous?.Proofing,
                     StyleId = previous?.Role == model.Role ? previous.StyleId : null,
                     ExplicitAlignment = explicitlyLeft,
@@ -540,7 +541,7 @@ public partial class WordEditor : DocumentPane
                         yield return nested;
                 }
                 else if (inline is LineBreak line)
-                    yield return new TextRun(line.GetValue(ColumnBreakMarkerProperty) is true ? TextColumnLayout.Break.ToString() : "\n");
+                    yield return new TextRun(line.GetValue(FlowBreakMarkerProperty) is char marker ? marker.ToString() : "\n");
                 else if (inline is Run run)
                 {
                     string content = run.Text;
@@ -599,15 +600,16 @@ public partial class WordEditor : DocumentPane
         }
     }
 
-    private void InsertColumnBreakAtCaret()
+    private void InsertBreakAtCaret(char marker)
     {
-        CommitPendingInput();
-        if (Session?.Snapshot.Document is not TextDocument document || ReadNavigationRange(document) is not { Length: 0 } range)
+        if (!TryCommitPendingInput()) return;
+        bool page = marker == TextParagraphPagination.PageBreak;
+        if (Session?.Snapshot.Document is not TextDocument document || ReadNavigationRange(document) is not { } range || !page && range.Length > 0)
         {
-            Report?.Invoke("请将光标放在正文中插入分栏符。");
+            Report?.Invoke(page ? "请在一段正文中放置光标或选择文字后插入分页符。" : "请将光标放在正文中插入分栏符。");
             return;
         }
-        if (Execute(WordSdk.CreateColumnBreakEdit(range.ParagraphId, range.Start, CurrentRevisionAuthor)))
+        if (Execute(WordSdk.CreateBreakEdit(range.ParagraphId, range.Start, range.Length, marker, CurrentRevisionAuthor)))
             NavigateTo(range.ParagraphId, range.Start + 1, 0);
     }
 

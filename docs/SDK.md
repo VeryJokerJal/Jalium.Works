@@ -153,6 +153,21 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 `WordSdk.SetSectionTypography` 设置首节或指定节的行号和文档网格。`WordSdk.SetParagraphGrid` 设置段落是否跳过行号及是否贴合网格。行号可按页、按节或连续计数，固定页面使用行网格及受支持的东亚字符网格。[Word 行号与网格示例](../samples/Jalium.Works.Sdk.Headless/WordPageTypographyExample.cs)
 
+### Word 段落分页
+
+`WordSdk.GetEffectiveParagraphPagination` 读取指定修订中生效的正文段落分页规则。`SetParagraphPagination` 更新可撤销的本地覆盖。`TextParagraphPagination` 中每个 `null` 属性各自沿用基样式、当前样式或文档默认值，显式 `false` 关闭对应的继承规则。传入整个 `null` 可清除本地覆盖。
+
+```csharp
+var snapshot = session.GetSnapshot();
+var paragraph = WordSdk.GetDocument(session, snapshot.Revision).Paragraphs[0];
+WordSdk.SetParagraphPagination(session, paragraph.Id,
+    new TextParagraphPagination(KeepWithNext: true), expectedRevision: snapshot.Revision);
+```
+
+`WordSdk.InsertPageBreak` 在 UTF-16 位置插入一个可撤销的分页符。正文中的分页符占一个位置，开启修订记录时随插入与删除一起追踪。DOCX 使用原生段落属性和页、栏断点。JWORK 保留直接值与样式继承的区别。 [WordprocessingML 段落属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.paragraphpropertiesextended) · [WordprocessingML 断点类型](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.breakvalues)
+
+固定页面优先处理节、页和栏断点，并为浮动环绕和引用的脚注分配空间。在当页或当栏放不下时，正文可移到下一栏，或者在整组超过一栏时沿可用空间续排。表格继续使用自己的行分页规则。 [交付覆盖](DeliveryProfile.md)
+
 `WordSdk.SetEquation` 在正文段落中插入或更新 `TextEquation`。`InsertDisplayEquation` 创建独立公式段，`RemoveEquation` 按对象标识删除公式。调用方可构造数学表达式树，或使用 `LinearMath.Parse` 与 `LinearMath.Format` 处理支持的线性输入。DOCX 使用 OMML 保存支持的结构，固定页面以矢量排版呈现。[Word 公式示例](../samples/Jalium.Works.Sdk.Headless/WordEquationsExample.cs)
 
 `WordSdk.SetContentControl` 插入或更新段落内容控件。`RemoveContentControl` 删除可移除的控件，`SetCustomXmlItem` 更新绑定的数据源，`GetUnfilledRequiredControls` 返回仍需填写的必填控件。支持纯文本、富文本、日期、下拉、组合框、复选和图片。复杂 XML 路径及重复节编辑仍待实施。[Word 内容控件示例](../samples/Jalium.Works.Sdk.Headless/WordContentControlsExample.cs)

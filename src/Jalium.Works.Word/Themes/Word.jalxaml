@@ -1557,6 +1557,33 @@
                       <sdk:WorkButton Content="在光标段落后分节" Icon="&#xE710;" Style="{StaticResource Works.Primary}"
                                       Command="{Binding Sections.AddBreak}" Height="32" Padding="8,0" Margin="5,0,0,0" />
                     </StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Sections.PaginationTarget}" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="段落分页" />
+                        </DockPanel>
+                        <UniformGrid Columns="2" Margin="0,0,0,7">
+                          <sdk:WorkButton Content="孤行控制" Padding="6,0" Height="32" Margin="0,0,3,2" IsCurrent="{Binding Sections.WidowControl}"
+                                          Command="{Binding Sections.ChangePagination}" CommandParameter="WidowControl" ToolTip="避免段落首行或末行单独落在一页" />
+                          <sdk:WorkButton Content="与下段同页" Padding="6,0" Height="32" Margin="3,0,0,2" IsCurrent="{Binding Sections.KeepWithNext}"
+                                          Command="{Binding Sections.ChangePagination}" CommandParameter="KeepWithNext" />
+                          <sdk:WorkButton Content="段中不分页" Padding="6,0" Height="32" Margin="0,2,3,0" IsCurrent="{Binding Sections.KeepTogether}"
+                                          Command="{Binding Sections.ChangePagination}" CommandParameter="KeepTogether" />
+                          <sdk:WorkButton Content="段前分页" Padding="6,0" Height="32" Margin="3,2,0,0" IsCurrent="{Binding Sections.PageBreakBefore}"
+                                          Command="{Binding Sections.ChangePagination}" CommandParameter="PageBreakBefore" />
+                        </UniformGrid>
+                        <Border Padding="0,8,0,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}">
+                          <DockPanel>
+                            <sdk:WorkButton DockPanel.Dock="Left" Content="插入分页符" Padding="9,0" Height="32"
+                                            Command="{Binding Sections.InsertPageBreak}" ToolTip="Ctrl+Enter" />
+                            <sdk:WorkButton Content="沿用样式" HorizontalAlignment="Right" Padding="9,0" Height="32"
+                                            Command="{Binding Sections.ResetPagination}" />
+                          </DockPanel>
+                        </Border>
+                      </StackPanel>
+                    </Border>
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="12" Margin="0,0,0,12">
                       <StackPanel>
                         <DockPanel Margin="0,0,0,10">

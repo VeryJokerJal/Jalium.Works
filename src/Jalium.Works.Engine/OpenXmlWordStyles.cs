@@ -107,7 +107,8 @@ internal static partial class OpenXmlFormat
     {
         if (run?.Elements().Any(child => child.Name.LocalName is not
                 ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof")) == true ||
-            paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "spacing" or "outlineLvl")) == true)
+            paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "spacing" or "outlineLvl") &&
+                !IsWordPaginationProperty(child.Name.LocalName)) == true)
             unsupported = true;
         var format = ReadWordRunFormat(run);
         var spacing = Child(paragraph, "spacing");
@@ -117,7 +118,7 @@ internal static partial class OpenXmlFormat
             StyleFlag(run, "b"), StyleFlag(run, "i"), StyleFlag(run, "u"),
             ReadWordAlignment(Attr(Child(paragraph, "jc"), "val")),
             ReadSpace(spacing, "before", ref unsupported), ReadSpace(spacing, "after", ref unsupported), ReadWordOutline(Attr(Child(paragraph, "outlineLvl"), "val")))
-        { Fonts = format.Fonts, ThemeColor = format.ThemeColor };
+        { Fonts = format.Fonts, ThemeColor = format.ThemeColor, Pagination = ReadWordPagination(paragraph) };
         return properties == new TextStyleProperties() ? null : properties;
 
         static double? ReadSpace(XElement? spacing, string name, ref bool unsupported)
@@ -173,7 +174,7 @@ internal static partial class OpenXmlFormat
         var space = new XElement(W + "spacing",
             format.SpaceBefore is { } before ? new XAttribute(W + "before", (int)Math.Round(before * 20)) : null,
             format.SpaceAfter is { } after ? new XAttribute(W + "after", (int)Math.Round(after * 20)) : null);
-        var result = new XElement(W + "pPr", space.HasAttributes ? space : null,
+        var result = new XElement(W + "pPr", WriteWordPagination(format.Pagination), space.HasAttributes ? space : null,
             WriteWordStyleAlignment(format.Alignment), WriteWordStyleOutline(format.OutlineLevel));
         return result.HasElements ? result : null;
     }

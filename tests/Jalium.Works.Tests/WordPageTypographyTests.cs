@@ -78,7 +78,7 @@ public sealed class WordPageTypographyTests
     public async Task VisualLinesRestartAtTheChosenBoundaryAndSkipSuppressedParagraphs(TextLineNumberRestart restart,
         string secondPageFirst, string thirdPageFirst)
     {
-        var lines = TextParagraph.Create("ALPHA\nBRAVO\nCHARLIE\nDELTA");
+        var lines = TextParagraph.Create("ALPHA\nBRAVO\nCHARLIE\nDELTA") with { Pagination = new(WidowControl: false) };
         var suppressed = TextParagraph.Create("EXEMPT") with { SuppressLineNumbering = true };
         var next = TextParagraph.Create("FOLLOWING");
         var source = new TextDocument(Guid.NewGuid(), [lines, suppressed, next], new PageSetup(320, 125, 42, 25, 24, 25))

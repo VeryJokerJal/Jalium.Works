@@ -434,6 +434,7 @@ internal static partial class OpenXmlFormat
         var alignment = ReadWordAlignment(Attr(Child(properties, "jc"), "val"));
         var list = numbering.Read(properties);
         if (properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
+            && !IsWordPaginationProperty(item.Name.LocalName)
             && !(item.Name.LocalName == "rPr" && item.Elements().All(property => property.Name.LocalName is "lang" or "noProof"))
             && !(sectionAtParagraph && item.Name.LocalName == "sectPr")
             && !(list is not null && item.Name.LocalName is "ind" or "tabs")) == true
@@ -523,7 +524,7 @@ internal static partial class OpenXmlFormat
             var format = ReadWordRunFormat(leaf);
             bool noteReference = run.Elements().Any(node => node.Name.LocalName is "footnoteReference" or "endnoteReference");
             if (UnsupportedWordRunFormat(leaf, noteReference)
-                || run.Elements().Any(item => FigureChoice(item) is null && !IsWordObject(item) && item.Name.LocalName is not ("rPr" or "t" or "tab" or "br" or "cr" or "noBreakHyphen" or "drawing" or "fldChar" or "instrText" or "commentReference" or "footnoteReference" or "endnoteReference")))
+                || run.Elements().Any(item => FigureChoice(item) is null && !IsWordObject(item) && item.Name.LocalName is not ("rPr" or "t" or "tab" or "br" or "cr" or "noBreakHyphen" or "drawing" or "fldChar" or "instrText" or "commentReference" or "footnoteReference" or "endnoteReference" or "lastRenderedPageBreak")))
                 notices.Add(Loss("DOC-RUN", part, "部分嵌入对象或高级字符格式无法在编辑副本中保留。"));
             var buffer = new StringBuilder();
             var link = run.Ancestors(ns + "hyperlink").FirstOrDefault();
@@ -560,8 +561,8 @@ internal static partial class OpenXmlFormat
                 else
                     buffer.Append(item.Name.LocalName switch
                     {
-                        "t" => item.Value, "tab" => "\t", "br" when Attr(item, "type") == "column" => TextColumnLayout.Break.ToString(),
-                        "br" or "cr" => "\n", "noBreakHyphen" => "‑", _ => ""
+                        "t" => item.Value, "tab" => "\t", "br" => ReadWordBreak(item).ToString(),
+                        "cr" => "\n", "noBreakHyphen" => "‑", _ => ""
                     });
             }
             FlushText();
@@ -593,6 +594,7 @@ internal static partial class OpenXmlFormat
             ExplicitAlignment = alignment == ParagraphAlignment.Left,
             Numbering = list,
             Typography = typography == new TextTypography() ? null : typography,
+            Pagination = ReadWordPagination(properties),
             SuppressLineNumbering = ParagraphFlag("suppressLineNumbers") == true,
             Fields = fields.Complete(),
             OutlineLevel = outlineLevel,
@@ -719,7 +721,8 @@ internal static partial class OpenXmlFormat
     private static XElement WriteParagraph(TextParagraph paragraph, TextNavigationWriter navigation, WordPictureWriter pictures,
         WordNumberingWriter numbering, WordContentControlWriter controls)
     {
-        var properties = new XElement(W + "pPr", numbering.WriteParagraphStyle(paragraph), numbering.WriteNumbering(paragraph.Numbering),
+        var properties = new XElement(W + "pPr", numbering.WriteParagraphStyle(paragraph), WriteWordPagination(paragraph.Pagination),
+            numbering.WriteNumbering(paragraph.Numbering),
             paragraph.SuppressLineNumbering ? new XElement(W + "suppressLineNumbers") : null,
             ParagraphFlag("kinsoku", paragraph.Typography?.UseKinsoku),
             ParagraphFlag("autoSpaceDE", paragraph.Typography?.SpaceLatin),
@@ -855,12 +858,16 @@ internal static partial class OpenXmlFormat
         int start = 0;
         for (int i = 0; i < value.Length; i++)
         {
-            if (value[i] is not ('\t' or '\n' or TextColumnLayout.Break))
+            if (value[i] is not ('\t' or '\n' or TextColumnLayout.Break or TextParagraphPagination.PageBreak))
                 continue;
             if (i > start)
                 item.Add(Literal(W + "t", value[start..i]));
-            item.Add(new XElement(W + (value[i] == '\t' ? "tab" : "br"),
-                value[i] == TextColumnLayout.Break ? new XAttribute(W + "type", "column") : null));
+            item.Add(new XElement(W + (value[i] == '\t' ? "tab" : "br"), value[i] switch
+            {
+                TextColumnLayout.Break => new XAttribute(W + "type", "column"),
+                TextParagraphPagination.PageBreak => new XAttribute(W + "type", "page"),
+                _ => null
+            }));
             start = i + 1;
         }
         if (start < value.Length || value.Length == 0)
