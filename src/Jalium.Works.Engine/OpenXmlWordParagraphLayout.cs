@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static bool IsWordParagraphLayout(string name) => name is "tabs" or "spacing" or "ind";
 
-    private static TextParagraphLayout? ReadWordParagraphLayout(XElement? properties, ref bool unsupported)
+    private static TextParagraphLayout? ReadWordParagraphLayout(XElement? properties, ref bool unsupported, bool numberingLevel = false)
     {
         var ind = Child(properties, "ind");
         var space = Child(properties, "spacing");
@@ -19,10 +19,11 @@ internal static partial class OpenXmlFormat
             ("before" or "after" or "line" or "lineRule")) == true)
             unsupported = true;
 
-        var left = ReadTwips(Attr(ind, "start") ?? Attr(ind, "left"), TextParagraphLayout.ValidIndent, ref unsupported);
-        var right = ReadTwips(Attr(ind, "end") ?? Attr(ind, "right"), TextParagraphLayout.ValidIndent, ref unsupported);
-        var first = Attr(ind, "hanging") is { } hanging ? -ReadTwips(hanging, TextParagraphLayout.ValidSpace, ref unsupported)
-            : ReadTwips(Attr(ind, "firstLine"), TextParagraphLayout.ValidSpace, ref unsupported);
+        Func<double, bool> indent = numberingLevel ? TextNumbering.ValidLevelIndent : TextParagraphLayout.ValidIndent;
+        var left = ReadTwips(Attr(ind, "start") ?? Attr(ind, "left"), indent, ref unsupported);
+        var right = ReadTwips(Attr(ind, "end") ?? Attr(ind, "right"), indent, ref unsupported);
+        var first = Attr(ind, "hanging") is { } hanging ? -ReadTwips(hanging, NonNegativeIndent, ref unsupported)
+            : ReadTwips(Attr(ind, "firstLine"), NonNegativeIndent, ref unsupported);
         var before = ReadTwips(Attr(space, "before"), TextParagraphLayout.ValidSpace, ref unsupported);
         var after = ReadTwips(Attr(space, "after"), TextParagraphLayout.ValidSpace, ref unsupported);
         TextLineSpacing? leading = null;
@@ -59,7 +60,8 @@ internal static partial class OpenXmlFormat
                     _ => (TextTabLeader?)null
                 };
                 if (item.Name.LocalName != "tab" || align is null || fill is null ||
-                    Attr(item, "pos") is not { } raw || ReadTwips(raw, TextParagraphLayout.ValidIndent, ref unsupported) is not { } at ||
+                    Attr(item, "pos") is not { } raw || ReadTwips(raw,
+                        align == TextTabAlignment.Number ? indent : TextParagraphLayout.ValidIndent, ref unsupported) is not { } at ||
                     tabs.Count >= TextParagraphLayout.TabLimit && !tabs.ContainsKey(at))
                 {
                     unsupported = true;
@@ -73,6 +75,8 @@ internal static partial class OpenXmlFormat
             Tabs = tabs.Values.OrderBy(stop => stop.Position).ToImmutableArray()
         };
         return layout == TextParagraphLayout.Empty ? null : layout;
+
+        bool NonNegativeIndent(double points) => points >= 0 && indent(points);
     }
 
     private static double? ReadTwips(string? value, Func<double, bool> valid, ref bool unsupported)

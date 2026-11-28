@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Xml.Linq;
@@ -10,6 +11,7 @@ internal static partial class OpenXmlFormat
     {
         private readonly record struct StyleLink(string? Parent, int? List);
         private readonly Dictionary<int, TextListStyle> _styles = [];
+        private readonly Dictionary<Guid, TextListStyle> _sharedStyles = [];
         private readonly Dictionary<int, TextListInstance> _lists = [];
         private readonly Dictionary<int, TextListLevel?[]> _effective = [];
         private readonly Dictionary<string, StyleLink> _paragraphStyles = new(StringComparer.Ordinal);
@@ -36,9 +38,11 @@ internal static partial class OpenXmlFormat
                     if (Attr(style, "default") is "1" or "true") _defaultStyle ??= id;
                 }
 
-            var definitions = Items(root, "abstractNum").Take(TextNumbering.DefinitionLimit + 1).ToArray();
+            // A shared Works style can have one native definition per list instance.
+            int nativeLimit = TextNumbering.DefinitionLimit * 2;
+            var definitions = Items(root, "abstractNum").Take(nativeLimit + 1).ToArray();
             var instances = Items(root, "num").Take(TextNumbering.DefinitionLimit + 1).ToArray();
-            if (definitions.Length > TextNumbering.DefinitionLimit || instances.Length > TextNumbering.DefinitionLimit)
+            if (definitions.Length > nativeLimit || instances.Length > TextNumbering.DefinitionLimit)
                 throw new InvalidDataException("DOCX 编号定义超出文档预算。");
             if (Items(root, "numPicBullet").Any()) Warn();
             foreach (var definition in definitions)
@@ -57,7 +61,21 @@ internal static partial class OpenXmlFormat
                         Warn();
                 if (levels.Count == 0) continue;
                 var name = Limit(Attr(Child(definition, "name"), "val"), 253);
-                _styles.Add(id, new(package.Identity($"wordListStyle:{id}"), levels.Values.OrderBy(level => level.Level).ToImmutableArray(), name));
+                var style = new TextListStyle(package.Identity($"wordListStyle:{id}"),
+                    levels.Values.OrderBy(level => level.Level).ToImmutableArray(), name);
+                if (_sharedStyles.TryGetValue(style.Id, out var shared))
+                {
+                    if (SameDefinition(shared, style))
+                    {
+                        _styles.Add(id, shared);
+                        continue;
+                    }
+                    // An external editor can change one native definition without changing its stored identity.
+                    style = style with { Id = StableIds.From(package.Identity("document").ToString("N"), $"wordListStyleNative:{id}") };
+                }
+                if (_sharedStyles.Count >= TextNumbering.DefinitionLimit || !_sharedStyles.TryAdd(style.Id, style))
+                    throw new InvalidDataException("编号样式定义超出文档预算或标识重复。");
+                _styles.Add(id, style);
             }
             foreach (var instance in instances)
             {
@@ -94,8 +112,24 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        internal ImmutableArray<TextListStyle> Styles => _styles.Values.ToImmutableArray();
+        internal ImmutableArray<TextListStyle> Styles => _sharedStyles.Values.ToImmutableArray();
         internal ImmutableArray<TextListInstance> Lists => _lists.Values.ToImmutableArray();
+
+        private static bool SameDefinition(TextListStyle left, TextListStyle right)
+        {
+            if (left.Name != right.Name || left.Levels.Length != right.Levels.Length) return false;
+            for (int index = 0; index < left.Levels.Length; index++)
+            {
+                var a = left.Levels[index];
+                var b = right.Levels[index];
+                if ((a with { Layout = b.Layout }) != b) return false;
+                if (a.Layout == b.Layout) continue;
+                if (a.Layout is not { } first || b.Layout is not { } second ||
+                    (first with { Tabs = second.Tabs }) != second || !first.Tabs.SequenceEqual(second.Tabs))
+                    return false;
+            }
+            return true;
+        }
 
         internal TextListAssignment? Read(XElement? properties)
         {
@@ -124,8 +158,12 @@ internal static partial class OpenXmlFormat
                 return null;
             }
             var ind = Child(properties, "ind");
-            var (textIndent, hanging) = ReadIndent(ind, validateLevel: false);
+            double? textIndent = LegacyIndent(Attr(ind, "start") ?? Attr(ind, "left"));
+            double? hanging = LegacyIndent(Attr(ind, "hanging"));
             return new(list.Id, index, textIndent, hanging, style);
+
+            static double? LegacyIndent(string? value) => OptionalInt(value) is { } twips && TextNumbering.ValidIndent(twips / 20d)
+                ? twips / 20d : null;
         }
 
         private IEnumerable<string> StyleLineage(string? current)
@@ -161,9 +199,12 @@ internal static partial class OpenXmlFormat
             if (node.Elements().Any(item => item.Name.LocalName is not
                 ("start" or "numFmt" or "lvlRestart" or "pStyle" or "isLgl" or "suff" or "lvlText" or "lvlJc" or "pPr" or "rPr"))) Warn();
             var props = Child(node, "pPr");
-            var (indent, hanging) = ReadIndent(Child(props, "ind"));
-            if (props?.Elements().Any(item => item.Name.LocalName is not ("tabs" or "ind")) == true ||
-                Child(props, "tabs") is { } tabs && !OnlyNumberTab(tabs, indent ?? 36 + 18 * parsed)) Warn();
+            bool unsupported = false;
+            var layout = ReadWordParagraphLayout(props, ref unsupported, numberingLevel: true) ?? TextParagraphLayout.Empty;
+            string? rawAlignment = Attr(Child(props, "jc"), "val");
+            var alignment = ReadWordAlignment(rawAlignment);
+            if (unsupported || rawAlignment is not null && alignment is null ||
+                props?.Elements().Any(item => item.Name.LocalName != "jc" && !IsWordParagraphLayout(item.Name.LocalName)) == true) Warn();
             var run = Child(node, "rPr");
             var font = Child(run, "rFonts");
             if (run?.Elements().Any(item => item.Name.LocalName != "rFonts") == true) Warn();
@@ -184,33 +225,18 @@ internal static partial class OpenXmlFormat
             var restart = OptionalInt(Attr(Child(node, "lvlRestart"), "val"));
             if (restart is < 0 || restart > parsed)
                 restart = null;
-            return new(parsed, kind, pattern, start, restart - 1, indent ?? 36 + 18 * parsed, hanging ?? 18,
+            return new(parsed, kind, pattern, start, restart - 1,
+                layout.LeftIndent is double left && left >= 0 ? left : TextNumbering.DefaultTextIndent(parsed),
+                layout.FirstLineIndent is double first && first <= 0 ? -first : 18,
                 Attr(Child(node, "suff"), "val") switch { "space" => TextListSuffix.Space, "nothing" => TextListSuffix.None, _ => TextListSuffix.Tab },
                 Attr(Child(node, "lvlJc"), "val") switch { "right" or "end" => TextListAlignment.Right, "center" => TextListAlignment.Center, _ => TextListAlignment.Left },
                 Limit(Attr(font, "ascii") ?? Attr(font, "hAnsi"), 128), Limit(Attr(Child(node, "pStyle"), "val"), 253),
-                Child(node, "isLgl") is { } legal && Attr(legal, "val") is not ("0" or "false" or "off"));
-        }
-
-        private (double? TextIndent, double? HangingIndent) ReadIndent(XElement? indent, bool validateLevel = true)
-        {
-            if (validateLevel && indent?.Attributes().Any(item => !item.IsNamespaceDeclaration && item.Name.LocalName is not ("left" or "start" or "hanging")) == true)
-                if (validateLevel) Warn();
-            return (Measure(Attr(indent, "start") ?? Attr(indent, "left")), Measure(Attr(indent, "hanging")));
-
-            double? Measure(string? value)
+                Child(node, "isLgl") is { } legal && Attr(legal, "val") is not ("0" or "false" or "off"))
             {
-                if (value is null) return null;
-                if (OptionalInt(value) is { } twips && TextNumbering.ValidIndent(twips / 20d))
-                    return twips / 20d;
-                Warn();
-                return null;
-            }
+                Layout = layout,
+                ParagraphAlignment = alignment
+            };
         }
-
-        private static bool OnlyNumberTab(XElement tabs, double indent) =>
-            tabs.Elements().ToArray() is [var item] && item.Name.LocalName == "tab" &&
-            Attr(item, "val") is "num" or "left" && OptionalInt(Attr(item, "pos")) is { } position &&
-            Math.Abs(position / 20d - indent) < .051 && Attr(item, "leader") is null or "none";
 
         private string? Limit(string? value, int limit)
         {
@@ -241,26 +267,38 @@ internal static partial class OpenXmlFormat
             if (_listIds.Count == 0) return;
             var styleIds = document.ListStyles.Select((item, index) => (item.Id, Number: index)).ToDictionary(item => item.Id, item => item.Number);
             var root = new XElement(W + "numbering", new XAttribute(XNamespace.Xmlns + "w", W));
-            foreach (var style in document.ListStyles)
-            {
-                int id = styleIds[style.Id];
-                package.Identity($"wordListStyle:{id}", style.Id);
-                root.Add(new XElement(W + "abstractNum", new XAttribute(W + "abstractNumId", id),
-                    Property("multiLevelType", style.Levels.Length == 1 && style.Levels[0].Level == 0 ? "singleLevel" : "multilevel"),
-                    style.Name is { Length: > 0 } name ? Property("name", name) : null,
-                    style.Levels.OrderBy(level => level.Level).Select(WriteLevel)));
-            }
+            uint idBase = BinaryPrimitives.ReadUInt32LittleEndian(document.Id.ToByteArray());
+            foreach (var style in document.ListStyles) WriteStyle(style, styleIds[style.Id]);
+            var styles = document.ListStyles.ToDictionary(style => style.Id);
+            var seen = new HashSet<Guid>();
+            var instances = new List<XElement>(document.Lists.Length);
+            int nextStyleId = styleIds.Count;
             foreach (var list in document.Lists)
             {
                 int id = _listIds[list.Id];
                 package.Identity($"wordList:{id}", list.Id);
-                root.Add(new XElement(W + "num", new XAttribute(W + "numId", id), Property("abstractNumId", styleIds[list.StyleId]),
-                    list.Overrides.OrderBy(item => item.Level).Select(item =>
-                        new XElement(W + "lvlOverride", new XAttribute(W + "ilvl", item.Level),
-                            item.Start is { } start ? Property("startOverride", start) : null,
-                            item.Definition is { } level ? WriteLevel(level) : null))));
+                int styleId = styleIds[list.StyleId];
+                // Word groups counters by abstract definition, even across separate numbering instances.
+                if (!seen.Add(list.StyleId))
+                {
+                    styleId = nextStyleId++;
+                    WriteStyle(styles[list.StyleId], styleId);
+                }
+                instances.Add(new XElement(W + "num", new XAttribute(W + "numId", id), Property("abstractNumId", styleId),
+                    list.Overrides.OrderBy(item => item.Level).Select(WriteLevelOverride)));
             }
+            root.Add(instances);
             package.Add("word/numbering.xml", root, "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml");
+
+            void WriteStyle(TextListStyle style, int id)
+            {
+                package.Identity($"wordListStyle:{id}", style.Id);
+                root.Add(new XElement(W + "abstractNum", new XAttribute(W + "abstractNumId", id),
+                    Property("nsid", unchecked(idBase + (uint)id).ToString("X8", CultureInfo.InvariantCulture)),
+                    Property("multiLevelType", style.Levels.Length == 1 && style.Levels[0].Level == 0 ? "singleLevel" : "multilevel"),
+                    style.Name is { Length: > 0 } name ? Property("name", name) : null,
+                    style.Levels.OrderBy(level => level.Level).Select(WriteLevel)));
+            }
         }
 
         internal bool HasLists => _listIds.Count != 0;
@@ -292,7 +330,20 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        private static XElement WriteLevel(TextListLevel level) => new(W + "lvl", new XAttribute(W + "ilvl", level.Level),
+        private static XElement WriteLevelOverride(TextListLevelOverride item)
+        {
+            var definition = item.Definition;
+            // Word reads the start in a full level definition when both elements are present.
+            if (definition is not null && item.Start is { } start) definition = definition with { Start = start };
+            return new(W + "lvlOverride", new XAttribute(W + "ilvl", item.Level),
+                item.Start is { } value ? Property("startOverride", value) : null,
+                definition is null ? null : WriteLevel(definition));
+        }
+
+        private static XElement WriteLevel(TextListLevel level)
+        {
+            var layout = TextNumbering.LevelLayout(level);
+            return new(W + "lvl", new XAttribute(W + "ilvl", level.Level),
             Property("start", level.Start), Property("numFmt", level.Format switch
             {
                 TextListFormat.DecimalZero => "decimalZero", TextListFormat.UpperLetter => "upperLetter", TextListFormat.LowerLetter => "lowerLetter",
@@ -305,17 +356,12 @@ internal static partial class OpenXmlFormat
             Property("suff", level.Suffix switch { TextListSuffix.Space => "space", TextListSuffix.None => "nothing", _ => "tab" }),
             Property("lvlText", level.Pattern),
             Property("lvlJc", level.MarkerAlignment switch { TextListAlignment.Right => "right", TextListAlignment.Center => "center", _ => "left" }),
-            new XElement(W + "pPr", level.Suffix == TextListSuffix.Tab ?
-                new XElement(W + "tabs", new XElement(W + "tab", new XAttribute(W + "val", "num"), new XAttribute(W + "pos", Twips(level.TextIndent)))) : null,
-                Indent(level.TextIndent, level.HangingIndent)),
+            new XElement(W + "pPr", WriteWordTabs(layout), WriteWordSpacing(layout), WriteWordParagraphIndent(layout),
+                WriteWordStyleAlignment(level.ParagraphAlignment)),
             level.MarkerFont is { Length: > 0 } font ? new XElement(W + "rPr",
                 new XElement(W + "rFonts", new XAttribute(W + "ascii", font), new XAttribute(W + "hAnsi", font))) : null);
+        }
 
-        private static XElement? Indent(double? left, double? hanging) => left is null && hanging is null ? null : new(W + "ind",
-            left is { } a ? new XAttribute(W + "left", Twips(a)) : null,
-            hanging is { } b ? new XAttribute(W + "hanging", Twips(b)) : null);
-
-        private static int Twips(double points) => (int)Math.Round(points * 20, MidpointRounding.AwayFromZero);
         private static XElement Property(string name, object value) => new(W + name, new XAttribute(W + "val", value));
     }
 }

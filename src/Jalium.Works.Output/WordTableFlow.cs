@@ -77,7 +77,8 @@ public static partial class DocumentOutput
             foreach (var child in NestedAfter(null)) yield return new(null, child);
             foreach (var paragraph in cell.Paragraphs)
             {
-                var format = TextStyleResolver.Layout(paragraph, context.Styles.ForParagraph(paragraph, style));
+                var format = TextStyleResolver.Layout(paragraph, context.Styles.ForParagraph(paragraph, style),
+                    context.Numbering.GetValueOrDefault(paragraph.Id));
                 using (var lines = LayoutWordParagraph(context, paragraph, width, 10.75f, header, Math.Max(1, height - 24), tableStyle: style).GetEnumerator())
                 {
                     bool first = true, more = lines.MoveNext();

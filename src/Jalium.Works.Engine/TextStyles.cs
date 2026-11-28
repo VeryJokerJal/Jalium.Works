@@ -216,17 +216,26 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
     internal static TextParagraphPagination Pagination(TextParagraph paragraph, TextStyleProperties style) =>
         paragraph.Pagination?.Overlay(style.Pagination) ?? style.Pagination ?? TextParagraphPagination.Empty;
 
-    internal static TextParagraphLayout Layout(TextParagraph paragraph, TextStyleProperties style)
+    internal static TextParagraphLayout Layout(TextParagraph paragraph, TextStyleProperties style, TextListMarker? marker = null)
     {
         var inherited = style.ParagraphLayout ?? TextParagraphLayout.Empty;
         if (style.SpaceBefore is not null || style.SpaceAfter is not null)
             inherited = inherited with { SpaceBefore = inherited.SpaceBefore ?? style.SpaceBefore, SpaceAfter = inherited.SpaceAfter ?? style.SpaceAfter };
+        if (marker is not null)
+        {
+            inherited = marker.Layout?.Overlay(inherited) ?? inherited;
+            inherited = inherited with
+            {
+                LeftIndent = inherited.LeftIndent ?? marker.TextIndent,
+                FirstLineIndent = inherited.FirstLineIndent ?? -marker.HangingIndent
+            };
+        }
         return paragraph.Layout?.Overlay(inherited) ?? inherited;
     }
 
-    internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style) =>
+    internal static ParagraphAlignment Alignment(TextParagraph paragraph, TextStyleProperties style, TextListMarker? marker = null) =>
         paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left
-            ? paragraph.Alignment : style.Alignment ?? paragraph.Alignment;
+            ? paragraph.Alignment : marker?.ParagraphAlignment ?? style.Alignment ?? paragraph.Alignment;
 
     internal static bool Flag(bool value, TextFormat format, TextFormatOverride flag, bool fallback) =>
         value || !format.ExplicitOverrides.HasFlag(flag) && fallback;

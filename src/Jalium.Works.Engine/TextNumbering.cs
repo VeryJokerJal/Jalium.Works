@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
@@ -12,7 +13,16 @@ public enum TextListAlignment { Left, Center, Right }
 public sealed record TextListLevel(int Level, TextListFormat Format, string Pattern, int Start = 1, int? RestartAfterLevel = null,
     double TextIndent = 36, double HangingIndent = 18, TextListSuffix Suffix = TextListSuffix.Tab,
     TextListAlignment MarkerAlignment = TextListAlignment.Left, string? MarkerFont = null,
-    string? ParagraphStyleId = null, bool UseLegalNumbers = false);
+    string? ParagraphStyleId = null, bool UseLegalNumbers = false)
+{
+    /// <summary>Paragraph properties from this numbering level. Null uses the legacy indentation and number tab.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextParagraphLayout? Layout { get; init; }
+
+    /// <summary>Alignment of the paragraph text. MarkerAlignment controls the number separately.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ParagraphAlignment? ParagraphAlignment { get; init; }
+}
 
 public sealed record TextListStyle(Guid Id, ImmutableArray<TextListLevel> Levels, string? Name = null)
 {
@@ -33,6 +43,8 @@ public sealed record TextListAssignment(Guid ListId, int Level, double? TextInde
 public sealed record TextListMarker(string Text, double TextIndent, double HangingIndent,
     TextListSuffix Suffix, TextListAlignment Alignment, string? Font)
 {
+    internal TextParagraphLayout? Layout { get; init; }
+    internal ParagraphAlignment? ParagraphAlignment { get; init; }
     public string PlainText => Text.Length == 0 ? "" : Text + (Suffix == TextListSuffix.None ? "" : " ");
 }
 
@@ -116,8 +128,17 @@ public static class TextNumbering
                 || state.Levels[item.Level] is not { } level)
                 continue;
             var marker = state.Next(level);
-            markers.Add(paragraph.Id, new(marker, item.TextIndent ?? level.TextIndent, item.HangingIndent ?? level.HangingIndent,
-                level.Suffix, level.MarkerAlignment, DisplayFont(level)));
+            var geometry = item.TextIndent.HasValue || item.HangingIndent.HasValue
+                ? new TextParagraphLayout(item.TextIndent, FirstLineIndent: -item.HangingIndent).Overlay(level.Layout)
+                : level.Layout;
+            double textIndent = geometry?.LeftIndent ?? (level.Layout is null ? level.TextIndent : DefaultTextIndent(level.Level));
+            double hanging = geometry?.FirstLineIndent is { } first ? -Math.Min(0, first) : level.Layout is null ? level.HangingIndent : 18;
+            markers.Add(paragraph.Id, new(marker, textIndent, hanging,
+                level.Suffix, level.MarkerAlignment, DisplayFont(level))
+            {
+                Layout = geometry,
+                ParagraphAlignment = level.ParagraphAlignment
+            });
         }
         return markers.ToImmutable();
     }
@@ -165,9 +186,18 @@ public static class TextNumbering
         (level.RestartAfterLevel is null || level.RestartAfterLevel >= -1 && level.RestartAfterLevel < level.Level) &&
         ValidIndent(level.TextIndent) && ValidIndent(level.HangingIndent) && level.MarkerFont?.Length is not > 128 &&
         level.ParagraphStyleId?.Length is not > 253 && Enum.IsDefined(level.Format) && Enum.IsDefined(level.Suffix) &&
-        Enum.IsDefined(level.MarkerAlignment);
+        Enum.IsDefined(level.MarkerAlignment) && level.Layout?.IsValidForNumberingLevel != false &&
+        (level.ParagraphAlignment is not { } alignment || Enum.IsDefined(alignment));
 
     internal static bool ValidIndent(double? value) => value is null || double.IsFinite(value.Value) && value is >= 0 and <= 14_400;
+    internal static bool ValidLevelIndent(double value) => ValidIndent(Math.Abs(value));
+    internal static double DefaultTextIndent(int level) => 36 + 18 * level;
+
+    internal static TextParagraphLayout LevelLayout(TextListLevel level) => level.Layout ??
+        new TextParagraphLayout(level.TextIndent, FirstLineIndent: -level.HangingIndent)
+        {
+            Tabs = level.Suffix == TextListSuffix.Tab ? [new(level.TextIndent, TextTabAlignment.Number)] : []
+        };
     internal static bool ValidStart(int? value) => value is null || value is >= 0 and <= StartLimit;
 
     private static IEnumerable<TextParagraph> InBodyOrder(TextDocument text) =>

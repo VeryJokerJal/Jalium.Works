@@ -1132,16 +1132,16 @@ public static partial class DocumentOutput
             var style = context.Styles.ForParagraph(paragraph, tableStyle);
             size = (float?)style.PointSize ?? size;
             bold = style.Bold ?? bold;
-            var alignment = TextStyleResolver.Alignment(paragraph, style);
+            var marker = context.Numbering.GetValueOrDefault(paragraph.Id);
+            var alignment = TextStyleResolver.Alignment(paragraph, style, marker);
             if (paragraph.Runs.Length == 1 && paragraph.Runs[0].Equation?.Display == true &&
                 alignment == ParagraphAlignment.Left && !paragraph.ExplicitAlignment)
                 alignment = ParagraphAlignment.Center;
             TextLine? label = null;
             bool separateMarker = false;
-            var layout = TextStyleResolver.Layout(paragraph, style);
-            var marker = context.Numbering.GetValueOrDefault(paragraph.Id);
-            float subsequentIndent = (float)(layout.LeftIndent ?? marker?.TextIndent ?? 0);
-            float firstIndent = subsequentIndent + (float)(layout.FirstLineIndent ?? -(marker?.HangingIndent ?? 0));
+            var layout = TextStyleResolver.Layout(paragraph, style, marker);
+            float subsequentIndent = (float)(layout.LeftIndent ?? 0);
+            float firstIndent = subsequentIndent + (float)(layout.FirstLineIndent ?? 0);
             float right = (float)(layout.RightIndent ?? 0);
             float markerX = firstIndent;
             if (marker is not null)
@@ -1155,10 +1155,13 @@ public static partial class DocumentOutput
                     {
                         TextListAlignment.Center => label.Width / 2, TextListAlignment.Right => label.Width, _ => 0
                     };
-                    if (layout.LeftIndent is null && layout.FirstLineIndent is null) markerX = Math.Max(0, markerX);
+                    if (marker.Layout is null && paragraph.Layout is null && style.ParagraphLayout is null)
+                        markerX = Math.Max(0, markerX);
                     float gap = marker.Suffix == TextListSuffix.None ? 0 : size * .32f;
+                    float labelEnd = markerX + label.Width;
                     firstIndent = marker.Suffix == TextListSuffix.Tab
-                        ? Math.Max(subsequentIndent, markerX + label.Width + gap) : markerX + label.Width + gap;
+                        ? (float)layout.NumberTabAfter(labelEnd, context.Document.DefaultTabWidth, context.Document.IgnoreHangingIndentForNumberingTab)
+                        : labelEnd + gap;
                 }
                 else
                     firstIndent = subsequentIndent;

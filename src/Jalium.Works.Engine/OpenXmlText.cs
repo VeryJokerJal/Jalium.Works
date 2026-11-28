@@ -121,6 +121,7 @@ internal static partial class OpenXmlFormat
             Proofing = ReadWordDefaultProofing(package, part),
             Styles = styles,
             DefaultTabWidth = ReadWordDefaultTabWidth(settings, part, notices),
+            IgnoreHangingIndentForNumberingTab = StyleFlag(Child(settings, "compat"), "doNotUseIndentAsNumberingTabStop") == true,
             Tables = tables.ToImmutable(),
             TableStyles = tableStyles,
             ListStyles = numbering.Styles,
@@ -635,7 +636,7 @@ internal static partial class OpenXmlFormat
         WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PunctuationCompression,
             document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
             notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings),
-            theme, document.DefaultTabWidth);
+            theme, document.DefaultTabWidth, document.IgnoreHangingIndentForNumberingTab);
         int sectionIndex = 0;
         int tableIndex = 0;
         foreach (var table in tableGroups.At(null, null))

@@ -29,6 +29,17 @@ public sealed record TextParagraphLayout(
     internal const int TabLimit = 64;
     internal static TextParagraphLayout Empty { get; } = new();
 
+    internal double NumberTabAfter(double position, double? defaultTabWidth, bool ignoreHangingIndent)
+    {
+        double? nearest = !ignoreHangingIndent && FirstLineIndent < 0 && LeftIndent > position + .025 ? LeftIndent : null;
+        foreach (var stop in Tabs)
+            if (stop.Alignment == TextTabAlignment.Number && stop.Position > position + .025 &&
+                (nearest is null || stop.Position < nearest))
+                nearest = stop.Position;
+        double interval = defaultTabWidth ?? StandardTabWidth;
+        return nearest ?? (Math.Floor((position + .025) / interval) + 1) * interval;
+    }
+
     internal TextParagraphLayout Overlay(TextParagraphLayout? parent)
     {
         if (parent is null) return this;
@@ -46,11 +57,15 @@ public sealed record TextParagraphLayout(
         value.Value >= (value.Rule == TextLineSpacingRule.Multiple ? 1d / 240 : .05) &&
         value.Value <= (value.Rule == TextLineSpacingRule.Multiple ? 100 : 1584);
 
-    internal bool IsValid => (LeftIndent is not { } left || ValidIndent(left)) &&
-        (RightIndent is not { } right || ValidIndent(right)) && (FirstLineIndent is not { } first || ValidIndent(first)) &&
+    internal bool IsValid => IsValidWithIndent(ValidIndent);
+    internal bool IsValidForNumberingLevel => IsValidWithIndent(TextNumbering.ValidLevelIndent);
+
+    private bool IsValidWithIndent(Func<double, bool> validIndent) => (LeftIndent is not { } left || validIndent(left)) &&
+        (RightIndent is not { } right || validIndent(right)) && (FirstLineIndent is not { } first || validIndent(first)) &&
         (SpaceBefore is not { } before || ValidSpace(before)) && (SpaceAfter is not { } after || ValidSpace(after)) &&
         (LineSpacing is not { } spacing || ValidLeading(spacing)) && Tabs.Length <= TabLimit &&
-        Tabs.All(stop => stop is not null && ValidIndent(stop.Position) && Enum.IsDefined(stop.Alignment) &&
+        Tabs.All(stop => stop is not null && (stop.Alignment == TextTabAlignment.Number ? validIndent(stop.Position) : ValidIndent(stop.Position)) &&
+            Enum.IsDefined(stop.Alignment) &&
             Enum.IsDefined(stop.Leader) && (stop.Alignment != TextTabAlignment.Clear || stop.Leader == TextTabLeader.None)) &&
         Tabs.Select(stop => Math.Round(stop.Position * 20, MidpointRounding.AwayFromZero)).Distinct().Count() == Tabs.Length;
 }
@@ -94,12 +109,17 @@ public sealed record SetTextParagraphLayout(Guid ParagraphId, TextParagraphLayou
 /// <summary>Sets the automatic tab interval in points. Null restores the document default.</summary>
 public sealed record SetTextDefaultTabWidth(double? Width) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? IgnoreHangingIndentForNumberingTab { get; init; }
+
     public override ImmutableArray<Guid> Targets => [];
 
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         if (document is not TextDocument text) throw new InvalidOperationException("当前文档不支持默认制表位。");
         if (Width is { } width && !TextParagraphLayout.ValidDefaultTab(width)) throw new InvalidDataException("默认制表位间距无效。");
-        return Width == text.DefaultTabWidth ? text : text with { DefaultTabWidth = Width };
+        bool ignore = IgnoreHangingIndentForNumberingTab ?? text.IgnoreHangingIndentForNumberingTab;
+        return Width == text.DefaultTabWidth && ignore == text.IgnoreHangingIndentForNumberingTab ? text :
+            text with { DefaultTabWidth = Width, IgnoreHangingIndentForNumberingTab = ignore };
     }
 }

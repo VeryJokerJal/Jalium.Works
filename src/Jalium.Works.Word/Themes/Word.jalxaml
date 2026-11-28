@@ -1776,6 +1776,15 @@
                 </ScrollViewer>
 
                 <DockPanel Visibility="{Binding Sections.ParagraphLayoutVisibility}">
+                  <DockPanel DockPanel.Dock="Top" Visibility="{Binding Sections.FormatScopeVisibility}" Margin="0,0,0,10">
+                    <TextBlock DockPanel.Dock="Left" VerticalAlignment="Center" Style="{StaticResource Works.SecondaryText}"
+                               Text="应用范围" Margin="0,0,12,0" />
+                    <ComboBox Height="34" SelectedIndex="{Binding Sections.FormatScope, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="段落格式应用范围">
+                      <ComboBoxItem Content="当前段落" />
+                      <ComboBoxItem Content="{Binding Sections.FormatListLevelLabel}" />
+                    </ComboBox>
+                  </DockPanel>
                   <UniformGrid DockPanel.Dock="Top" Columns="2" Margin="0,0,0,12">
                     <sdk:WorkButton Content="缩进与间距" Height="34" Margin="0,0,3,0" IsCurrent="{Binding Sections.FormatGeometry}"
                                     Command="{Binding Sections.SelectParagraphLayoutTab}" CommandParameter="Geometry" />
@@ -1790,7 +1799,7 @@
                       <DockPanel>
                         <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" MinWidth="70"
                                         Content="应用" Command="{Binding Sections.ApplyParagraphLayout}" AccessibleName="应用段落格式" />
-                        <sdk:WorkButton HorizontalAlignment="Left" Height="34" Content="恢复样式"
+                        <sdk:WorkButton HorizontalAlignment="Left" Height="34" Content="{Binding Sections.FormatResetLabel}"
                                         Command="{Binding Sections.ResetParagraphLayout}" />
                       </DockPanel>
                     </Border>
@@ -1879,7 +1888,7 @@
                           </Border>
                         </StackPanel>
                         <StackPanel Visibility="{Binding Sections.FormatTabsVisibility}">
-                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="当前段落制表位" Margin="0,0,0,8" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Sections.FormatTabListLabel}" Margin="0,0,0,8" />
                           <ComboBox Height="35" ItemsSource="{Binding Sections.FormatTabRows}" SelectedIndex="{Binding Sections.FormatTabIndex, Mode=TwoWay}"
                                     Margin="0,0,0,12" automation:AutomationProperties.Name="已设置的制表位" />
                           <UniformGrid Columns="2">
@@ -1895,6 +1904,7 @@
                                         automation:AutomationProperties.Name="制表位对齐">
                                 <ComboBoxItem Content="左对齐" /><ComboBoxItem Content="居中" /><ComboBoxItem Content="右对齐" />
                                 <ComboBoxItem Content="小数点" /><ComboBoxItem Content="竖线" />
+                                <ComboBoxItem Content="编号后" IsEnabled="{Binding Sections.CanSetListTab}" />
                               </ComboBox>
                             </StackPanel>
                           </UniformGrid>
@@ -1914,6 +1924,9 @@
                           <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="12"
                                    Text="{Binding Sections.DefaultTabWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                    automation:AutomationProperties.Name="文档默认间距（磅）" ToolTip="留空时使用 36 磅间距。" />
+                          <CheckBox Content="编号后跳过悬挂缩进位" Margin="0,10,0,0"
+                                    IsChecked="{Binding Sections.IgnoreHangingIndentForNumberingTab, Mode=TwoWay}"
+                                    ToolTip="应用于整个文档。开启后，编号后的制表符使用显式编号制表位或文档默认间距。" />
                         </StackPanel>
                           </Border>
                         </StackPanel>

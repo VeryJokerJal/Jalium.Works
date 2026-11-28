@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -20,10 +21,8 @@ public static partial class WordSdk
             tableStyle = new TextTableStyleResolver(document.TableStyles).ForTable(table).Resolve(slot).Text;
         }
         var styles = new TextStyleResolver(document.Styles);
-        var layout = TextStyleResolver.Layout(paragraph, styles.ForParagraph(paragraph, tableStyle));
         var marker = TextNumbering.Resolve(document).GetValueOrDefault(paragraph.Id);
-        return layout with { LeftIndent = layout.LeftIndent ?? marker?.TextIndent,
-            FirstLineIndent = layout.FirstLineIndent ?? -marker?.HangingIndent };
+        return TextStyleResolver.Layout(paragraph, styles.ForParagraph(paragraph, tableStyle), marker);
     }
 
     /// <summary>Updates the paragraph's direct geometry and optional alignment in one undoable edit.</summary>
@@ -34,6 +33,57 @@ public static partial class WordSdk
     /// <summary>Sets the document-wide interval for automatic tab stops, in points.</summary>
     public static EditResult SetDefaultTabWidth(WorksSession session, double? width, long? expectedRevision = null) =>
         ApplyParagraphLayout(session, new SetTextDefaultTabWidth(width), expectedRevision);
+
+    /// <summary>Updates geometry for one level of a list instance, retaining its numbering and start overrides.</summary>
+    public static EditResult SetListLevelLayout(WorksSession session, Guid listId, int level, TextParagraphLayout? layout,
+        ParagraphAlignment? alignment = null, long? expectedRevision = null, bool restoreStyle = false)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        var document = snapshot.Document as TextDocument ?? throw new ArgumentException("列表格式需要正文会话。", nameof(session));
+        return ApplyParagraphLayout(session, CreateListLevelLayoutEdit(document, listId, level, layout, alignment, restoreStyle), snapshot.Revision);
+    }
+
+    internal static (TextListInstance? List, TextListLevel? Style, TextListLevelOverride? Override) ListLevel(
+        TextDocument document, Guid listId, int level)
+    {
+        var list = document.Lists.FirstOrDefault(item => item.Id == listId);
+        if (list is null) return default;
+        var style = document.ListStyles.FirstOrDefault(item => item.Id == list.StyleId)?.Levels.FirstOrDefault(item => item.Level == level);
+        return (list, style, list.Overrides.FirstOrDefault(item => item.Level == level));
+    }
+
+    internal static SetTextList CreateListLevelLayoutEdit(TextDocument document, Guid listId, int level, TextParagraphLayout? layout,
+        ParagraphAlignment? alignment, bool restoreStyle)
+    {
+        var (list, style, currentOverride) = ListLevel(document, listId, level);
+        if (list is null || (currentOverride?.Definition ?? style) is not { } current)
+            throw new ArgumentException("找不到要设置的列表级别。", nameof(level));
+
+        var previous = TextNumbering.LevelLayout(current);
+        if (layout is not null && layout.Tabs.SequenceEqual(previous.Tabs))
+            layout = layout with { Tabs = previous.Tabs };
+        if (layout == previous) layout = current.Layout;
+        var next = restoreStyle
+            ? current with
+            {
+                Layout = style?.Layout,
+                ParagraphAlignment = style?.ParagraphAlignment,
+                TextIndent = style?.TextIndent ?? current.TextIndent,
+                HangingIndent = style?.HangingIndent ?? current.HangingIndent
+            }
+            : current with { Layout = layout, ParagraphAlignment = alignment };
+        var assignments = ImmutableDictionary<Guid, TextListAssignment?>.Empty;
+        if (next == current) return new(assignments);
+
+        bool startOverridden = currentOverride?.Start.HasValue == true;
+        bool equivalent = style is not null && (next == style || startOverridden && (next with { Start = style.Start }) == style);
+        var replacement = new TextListLevelOverride(level, currentOverride?.Start, equivalent ? null : next);
+        var overrides = list.Overrides;
+        if (currentOverride is not null) overrides = overrides.Remove(currentOverride);
+        if (replacement.Definition is not null || replacement.Start.HasValue) overrides = overrides.Add(replacement);
+        return new(assignments, Instance: list with { Overrides = overrides });
+    }
 
     private static EditResult ApplyParagraphLayout(WorksSession session, DocumentEdit edit, long? expectedRevision)
     {

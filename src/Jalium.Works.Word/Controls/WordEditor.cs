@@ -224,7 +224,8 @@ public partial class WordEditor : DocumentPane
         }
         if (_displayed is { } current && current.Paragraphs == document.Paragraphs && current.Tables == document.Tables &&
             current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles &&
-            current.Styles == document.Styles && current.DefaultTabWidth == document.DefaultTabWidth || _applyingEdit)
+            current.Styles == document.Styles && current.DefaultTabWidth == document.DefaultTabWidth &&
+            current.IgnoreHangingIndentForNumberingTab == document.IgnoreHangingIndentForNumberingTab || _applyingEdit)
         {
             _displayed = document;
             canvas?.SetInlineTableDocument(document);
@@ -250,17 +251,18 @@ public partial class WordEditor : DocumentPane
             {
                 if (_chapterOwners.ContainsKey(model.Id)) continue;
                 var style = styles.ForParagraph(model);
-                var alignment = TextStyleResolver.Alignment(model, style);
-                var para = new Paragraph { TextAlignment = ToAlignment(alignment) };
                 var marker = markers.GetValueOrDefault(model.Id);
-                ApplyRole(para, model.Role, marker, style, TextStyleResolver.Layout(model, style), document.DefaultTabWidth);
+                var alignment = TextStyleResolver.Alignment(model, style, marker);
+                var para = new Paragraph { TextAlignment = ToAlignment(alignment) };
+                var layout = TextStyleResolver.Layout(model, style, marker);
+                ApplyRole(para, model.Role, marker, style, layout, document.DefaultTabWidth);
                 _paragraphMap.Add(para, new ParagraphInfo(model.Id, model.Role, model.Numbering, marker)
                 {
                     ProjectedAlignment = alignment
                 });
                 PresentParagraph(para, model, styles, style with { Bold = Equals(para.FontWeight, FontWeights.Bold) });
                 if (marker is { Text.Length: > 0 })
-                    ProjectListMarker(para, marker);
+                    ProjectListMarker(para, marker, layout, document);
                 flow.Blocks.Add(para);
                 projected.Add(model.Id, para);
             }
@@ -757,7 +759,8 @@ public partial class WordEditor : DocumentPane
                 info.Role = role;
                 var document = Session?.Snapshot.Document as TextDocument;
                 var model = document?.Paragraphs.FirstOrDefault(item => item.Id == info.Id);
-                ApplyRole(para, role, info.Marker, layout: model?.Layout, tabWidth: document?.DefaultTabWidth);
+                var layout = model is null ? null : TextStyleResolver.Layout(model, new TextStyleProperties(), info.Marker);
+                ApplyRole(para, role, info.Marker, layout: layout, tabWidth: document?.DefaultTabWidth);
             }
             else if (Enum.TryParse<ParagraphAlignment>(setting, out var alignment) && para is not null)
             {

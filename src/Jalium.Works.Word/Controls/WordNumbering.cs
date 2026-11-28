@@ -109,6 +109,8 @@ public partial class WordEditor
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         if (e.Key == Key.Tab)
         {
+            var position = editor.CaretPosition ?? editor.Selection.Start;
+            if (paragraph.ContentStart.GetOffsetToPosition(position) > ListPrefixLength(paragraph)) return false;
             ChangeList(shift ? "Promote" : "Demote");
             return e.Handled = true;
         }
@@ -254,7 +256,7 @@ public partial class WordEditor
         }
     }
 
-    private static void ProjectListMarker(Paragraph paragraph, TextListMarker marker)
+    private static void ProjectListMarker(Paragraph paragraph, TextListMarker marker, TextParagraphLayout layout, TextDocument document)
     {
         var body = FirstInline(paragraph.Inlines) as Run;
         var family = body?.FontFamily ?? new FontFamily(marker.Font ?? "Segoe UI");
@@ -266,7 +268,11 @@ public partial class WordEditor
         {
             var face = new Typeface(family, FontStyles.Normal, weight, FontStretches.Normal);
             double unit = Math.Max(size / 5, Measure("A\u00A0A") - Measure("AA"));
-            int count = (int)Math.Clamp(Math.Round((marker.HangingIndent * DipsPerPoint - Measure(label)) / unit), 1, 100);
+            double indent = layout.LeftIndent ?? 0, first = indent + (layout.FirstLineIndent ?? 0);
+            double labelWidth = Measure(label);
+            double textStart = layout.NumberTabAfter(first + labelWidth / DipsPerPoint, document.DefaultTabWidth,
+                document.IgnoreHangingIndentForNumberingTab);
+            int count = (int)Math.Clamp(Math.Round(((textStart - first) * DipsPerPoint - labelWidth) / unit), 1, 100);
             int before = marker.Alignment switch { TextListAlignment.Right => count - 1, TextListAlignment.Center => (count - 1) / 2, _ => 0 };
             label = new string('\u00A0', before) + label + new string('\u00A0', count - before);
 

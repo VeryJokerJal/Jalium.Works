@@ -155,7 +155,7 @@ Excel PDF 使用同一分页结果，由托管写入器绘制单元格、页眉�
 
 ### Word 段落格式
 
-`WordSdk.SetParagraphLayout` 可对正文或表格段落提交可撤销的缩进、间距、行距、对齐和制表位。缩进、间距及制表位置使用磅，负的首行缩进形成悬挂缩进。行距支持自然行高的倍数、最小值和固定值。`GetEffectiveParagraphLayout` 解析段落、表格及命名样式，并返回生效的缩进和制表位。`SetDefaultTabWidth` 设置文档的自动制表间距。
+`WordSdk.SetParagraphLayout` 可对正文或表格段落提交可撤销的缩进、间距、行距、对齐和制表位。缩进、间距及制表位置使用磅，负的首行缩进形成悬挂缩进。行距支持自然行高的倍数、最小值和固定值。`GetEffectiveParagraphLayout` 解析命名样式、表格样式、编号级别和段落覆盖。`SetDefaultTabWidth` 设置文档的自动制表间距。
 
 ```csharp
 var snapshot = session.GetSnapshot();
@@ -169,6 +169,12 @@ WordSdk.SetParagraphLayout(session, paragraph.Id,
 ```
 
 各数值设为 `null` 时沿用样式。遇到同一位置的制表位，直接设置覆盖继承值，`TextTabAlignment.Clear` 清除该位置的继承设置。DOCX 使用原生缩进、段距、行距和制表位，JWORK 保留直接值及继承关系。 [WordprocessingML 行距](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.spacingbetweenlines) · [原生制表位](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tabstop)
+
+`TextListLevel.Layout` 和 `ParagraphAlignment` 定义编号级别的正文格式。列表级格式叠加在命名段落样式之上，每段的直接格式优先。`TextTabAlignment.Number` 为自动编号后的正文起点设置制表位置。固定页面分别测量编号后首行、后续行的悬挂缩进和正文中的小数点制表位。 [Word 样式优先级](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/f20aa1bd-46a8-4833-bf1c-ee47082e12ba) · [编号级段落属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.previousparagraphproperties)
+
+`WordSdk.SetListLevelLayout` 更新指定编号实例的一个级别，级别从 0 开始。同一实例内采用该级别的正文和表格段落继承更新。调用 `restoreStyle: true` 恢复共享列表样式中的级别格式，保留实例的编号方式和起始值。采用同一样式的多个列表在 DOCX 中独立计数，Jalium Works 重新打开时恢复共享的 SDK 样式。
+
+悬挂缩进可为自动编号后的制表符提供一个隐式位置。在「制表位」中启用「编号后跳过悬挂缩进位」，或在 `SetTextDefaultTabWidth` 中设置 `IgnoreHangingIndentForNumberingTab`，可让整篇文档使用显式编号制表位及自动间距。此设置随 DOCX 和 JWORK 保存。 [Word 编号制表兼容设置](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotuseindentasnumberingtabstop)
 
 ### Word 段落分页
 

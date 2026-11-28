@@ -32,13 +32,14 @@ public partial class WordEditor
 
     private sealed partial class SectionTools
     {
-        private bool _paragraphMode, _formatTabs;
+        private bool _paragraphMode, _formatTabs, _ignoreHangingIndentForNumberingTab;
         private TextParagraph? _formatParagraph;
         private TextDocument? _formatDocument;
+        private TextListLevel? _formatLevel;
         private TextParagraphLayout _inheritedFormat = TextParagraphLayout.Empty;
         private ImmutableArray<TextTabStop> _draftTabStops = [], _visibleTabStops = [];
         private double _formatWidth;
-        private int _alignment, _leadingRule, _tabIndex = -1, _tabAlignment, _tabLeader;
+        private int _formatScope, _alignment, _leadingRule, _tabIndex = -1, _tabAlignment, _tabLeader;
         private string _indentLeft = "", _indentFirst = "", _indentRight = "", _spaceBefore = "", _spaceAfter = "",
             _leading = "", _tabPosition = "", _defaultTabWidth = "", _formatError = "";
         private string _indentOnGrab = "";
@@ -62,6 +63,20 @@ public partial class WordEditor
         public Visibility FormatGeometryVisibility => UiState.Visible(!_formatTabs);
         public Visibility FormatTargetVisibility => UiState.Visible(_formatParagraph is not null);
         public Visibility FormatEmptyVisibility => UiState.Visible(_formatParagraph is null);
+        public Visibility FormatScopeVisibility => UiState.Visible(_formatLevel is not null);
+        public string FormatListLevelLabel => _formatLevel is { } level ? $"列表第 {level.Level + 1} 级" : "";
+        public string FormatResetLabel => _formatScope == 1 ? "恢复列表样式" : "恢复样式";
+        public string FormatTabListLabel => _formatScope == 1 ? "列表级别制表位" : "当前段落制表位";
+        public bool CanSetListTab => _formatLevel is not null;
+        public int FormatScope
+        {
+            get => _formatScope;
+            set
+            {
+                if (value is not (0 or 1) || (value == 1 && _formatLevel is null) || !Set(ref _formatScope, value)) return;
+                RefreshParagraphLayout(reload: true);
+            }
+        }
         public bool CanSetParagraphLayout => ParagraphLayoutOpen && _formatParagraph is not null && _owner.CanEdit &&
             _formatDocument?.EditingProtection?.IsActive != true;
         public string RulerWidth => $"{Measure(_formatWidth)} 磅";
@@ -89,6 +104,11 @@ public partial class WordEditor
         public int TabAlignment { get => _tabAlignment; set => Set(ref _tabAlignment, value); }
         public int TabLeader { get => _tabLeader; set => Set(ref _tabLeader, value); }
         public string DefaultTabWidth { get => _defaultTabWidth; set => Set(ref _defaultTabWidth, value); }
+        public bool IgnoreHangingIndentForNumberingTab
+        {
+            get => _ignoreHangingIndentForNumberingTab;
+            set => Set(ref _ignoreHangingIndentForNumberingTab, value);
+        }
         public string FormatError
         {
             get => _formatError;
@@ -106,7 +126,7 @@ public partial class WordEditor
                 if (value < 0 || value >= _visibleTabStops.Length) return;
                 var tab = _visibleTabStops[value];
                 TabPosition = Measure(tab.Position);
-                TabAlignment = tab.Alignment == TextTabAlignment.Number ? 0 : (int)tab.Alignment;
+                TabAlignment = tab.Alignment == TextTabAlignment.Number ? 5 : (int)tab.Alignment;
                 TabLeader = (int)tab.Leader;
             }
         }
@@ -118,29 +138,44 @@ public partial class WordEditor
             var paragraph = document is not null && _owner.ReadNavigationRange(document) is { } range
                 ? document.Paragraphs.FirstOrDefault(item => item.Id == range.ParagraphId) : null;
             if (!reload && ReferenceEquals(paragraph, _formatParagraph) && ReferenceEquals(document, _formatDocument)) return;
+            var previousList = _formatParagraph?.Numbering;
             _formatParagraph = paragraph;
             _formatDocument = document;
+            var list = paragraph?.Numbering;
+            _formatLevel = null;
+            if (document is not null && list is not null)
+            {
+                var (_, style, instance) = WordSdk.ListLevel(document, list.ListId, list.Level);
+                _formatLevel = instance?.Definition ?? style;
+            }
+            if (_formatLevel is null || previousList?.ListId != list?.ListId || previousList?.Level != list?.Level)
+                Set(ref _formatScope, 0, nameof(FormatScope));
+            var selectedLevel = _formatScope == 1 ? _formatLevel : null;
             FormatError = "";
             if (paragraph is not null && document is not null)
             {
                 var styles = new TextStyleResolver(document.Styles);
                 var model = paragraph with { Layout = null };
                 var marker = TextNumbering.Resolve(document).GetValueOrDefault(paragraph.Id);
-                var inherited = TextStyleResolver.Layout(model, styles.ForParagraph(model));
-                _inheritedFormat = inherited with { LeftIndent = inherited.LeftIndent ?? marker?.TextIndent,
-                    FirstLineIndent = inherited.FirstLineIndent ?? -marker?.HangingIndent };
+                _inheritedFormat = TextStyleResolver.Layout(model, styles.ForParagraph(model), selectedLevel is null ? marker : null);
+                if (selectedLevel is not null)
+                    _inheritedFormat = _inheritedFormat with { LeftIndent = _inheritedFormat.LeftIndent ?? TextNumbering.DefaultTextIndent(selectedLevel.Level),
+                        FirstLineIndent = _inheritedFormat.FirstLineIndent ?? -18 };
                 var layout = document.GetSectionLayouts()[IndexAtParagraph(document, paragraph.Id)];
                 _formatWidth = layout.Columns.GetColumns(layout.Page)[0].Width;
-                var direct = paragraph.Layout ?? TextParagraphLayout.Empty;
+                var direct = selectedLevel is not null ? TextNumbering.LevelLayout(selectedLevel) : paragraph.Layout ?? TextParagraphLayout.Empty;
                 IndentLeft = Format(direct.LeftIndent);
                 IndentFirst = Format(direct.FirstLineIndent);
                 IndentRight = Format(direct.RightIndent);
                 ParagraphSpaceBefore = Format(direct.SpaceBefore);
                 ParagraphSpaceAfter = Format(direct.SpaceAfter);
-                FormatAlignment = paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left ? (int)paragraph.Alignment + 1 : 0;
+                var alignment = selectedLevel is not null ? selectedLevel.ParagraphAlignment :
+                    paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left ? paragraph.Alignment : (ParagraphAlignment?)null;
+                FormatAlignment = alignment is { } value ? (int)value + 1 : 0;
                 Leading = Format(direct.LineSpacing?.Value);
                 LeadingRule = direct.LineSpacing is { } leading ? (int)leading.Rule + 1 : 0;
                 DefaultTabWidth = Format(document.DefaultTabWidth);
+                IgnoreHangingIndentForNumberingTab = document.IgnoreHangingIndentForNumberingTab;
                 TabPosition = "";
                 TabAlignment = TabLeader = 0;
                 _draftTabStops = direct.Tabs;
@@ -150,6 +185,11 @@ public partial class WordEditor
             Notify(nameof(FormatTargetVisibility));
             Notify(nameof(FormatEmptyVisibility));
             Notify(nameof(CanSetParagraphLayout));
+            Notify(nameof(FormatScopeVisibility));
+            Notify(nameof(FormatListLevelLabel));
+            Notify(nameof(FormatResetLabel));
+            Notify(nameof(FormatTabListLabel));
+            Notify(nameof(CanSetListTab));
             Notify(nameof(RulerWidth));
             ApplyParagraphLayout.Requery();
             ResetParagraphLayout.Requery();
@@ -232,7 +272,11 @@ public partial class WordEditor
             }
             position = Math.Round(position * 20, MidpointRounding.AwayFromZero) / 20;
             var draft = _draftTabStops.RemoveAll(tab => tab.Position == position);
-            if (!remove) draft = draft.Add(new(position, (TextTabAlignment)TabAlignment, (TextTabLeader)TabLeader));
+            if (!remove)
+            {
+                var alignment = TabAlignment == 5 ? TextTabAlignment.Number : (TextTabAlignment)TabAlignment;
+                draft = draft.Add(new(position, alignment, (TextTabLeader)TabLeader));
+            }
             else if (_inheritedFormat.Tabs.Any(tab => tab.Position == position)) draft = draft.Add(new(position, TextTabAlignment.Clear));
             if (draft.Length > TextParagraphLayout.TabLimit)
             {
@@ -248,9 +292,11 @@ public partial class WordEditor
         {
             if (!CanSetParagraphLayout || !_owner.TryCommitPendingInput() || _formatParagraph is not { } paragraph ||
                 _owner.Session?.Snapshot.Document is not TextDocument document) return;
+            var list = _formatScope == 1 ? paragraph.Numbering : null;
             if (reset)
             {
-                _owner.Execute(new SetTextParagraphLayout(paragraph.Id, null, InheritAlignment: true));
+                _owner.Execute(list is null ? new SetTextParagraphLayout(paragraph.Id, null, InheritAlignment: true) :
+                    WordSdk.CreateListLevelLayoutEdit(document, list.ListId, list.Level, null, null, restoreStyle: true));
                 RefreshParagraphLayout(reload: true);
                 return;
             }
@@ -265,14 +311,20 @@ public partial class WordEditor
             TextLineSpacing? spacing = LeadingRule > 0 && TryMeasure(Leading, out double height)
                 ? new((TextLineSpacingRule)(LeadingRule - 1), height) : null;
             var layout = new TextParagraphLayout(left, right, first, before, after, spacing) { Tabs = _draftTabStops };
-            if (!layout.IsValid || interval is { } width && !TextParagraphLayout.ValidDefaultTab(width))
+            if (!(list is null ? layout.IsValid : layout.IsValidForNumberingLevel) ||
+                interval is { } width && !TextParagraphLayout.ValidDefaultTab(width))
             {
                 FormatError = "缩进、间距或行高超出可用范围。";
                 return;
             }
-            var edit = new SetTextParagraphLayout(paragraph.Id, layout,
-                FormatAlignment > 0 ? (ParagraphAlignment)(FormatAlignment - 1) : null, InheritAlignment: FormatAlignment == 0);
-            _owner.Execute(interval == document.DefaultTabWidth ? edit : new EditBatch([edit, new SetTextDefaultTabWidth(interval)]));
+            var alignment = FormatAlignment > 0 ? (ParagraphAlignment?)(FormatAlignment - 1) : null;
+            DocumentEdit edit = list is null
+                ? new SetTextParagraphLayout(paragraph.Id, layout, alignment, InheritAlignment: alignment is null)
+                : WordSdk.CreateListLevelLayoutEdit(document, list.ListId, list.Level, layout, alignment, restoreStyle: false);
+            if (interval != document.DefaultTabWidth || IgnoreHangingIndentForNumberingTab != document.IgnoreHangingIndentForNumberingTab)
+                edit = new EditBatch([edit, new SetTextDefaultTabWidth(interval)
+                    { IgnoreHangingIndentForNumberingTab = IgnoreHangingIndentForNumberingTab }]);
+            _owner.Execute(edit);
             RefreshParagraphLayout(reload: true);
         }
 
@@ -280,7 +332,7 @@ public partial class WordEditor
         private static string TabName(TextTabAlignment alignment) => alignment switch
         {
             TextTabAlignment.Center => "居中", TextTabAlignment.Right => "右对齐", TextTabAlignment.Decimal => "小数点",
-            TextTabAlignment.Bar => "竖线", _ => "左对齐"
+            TextTabAlignment.Bar => "竖线", TextTabAlignment.Number => "编号后", _ => "左对齐"
         };
     }
 }

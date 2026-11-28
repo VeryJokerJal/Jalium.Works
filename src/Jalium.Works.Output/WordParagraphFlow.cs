@@ -62,7 +62,7 @@ public static partial class DocumentOutput
                 _ => (11.5f, false, 0, 6)
             };
             var style = context.Styles.ForParagraph(paragraph);
-            var layout = TextStyleResolver.Layout(paragraph, style);
+            var layout = TextStyleResolver.Layout(paragraph, style, context.Numbering.GetValueOrDefault(paragraph.Id));
             var pagination = TextStyleResolver.Pagination(paragraph, style);
             float points = (float?)style.PointSize ?? appearance.Points;
             bool bold = style.Bold ?? appearance.Bold;

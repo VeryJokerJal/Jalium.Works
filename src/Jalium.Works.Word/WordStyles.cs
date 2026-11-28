@@ -20,7 +20,8 @@ public static partial class WordSdk
         var paragraph = TextProofing.Find(document, paragraphId);
         var resolver = new TextStyleResolver(document.Styles ?? TextStyleResolver.BuiltIn);
         var style = ResolveParagraphStyle(document, paragraph, resolver);
-        return new(resolver.StyleFor(paragraph), style, TextStyleResolver.Alignment(paragraph, style),
+        var marker = TextNumbering.Resolve(document).GetValueOrDefault(paragraph.Id);
+        return new(resolver.StyleFor(paragraph), style, TextStyleResolver.Alignment(paragraph, style, marker),
             paragraph.OutlineLevel ?? style.OutlineLevel);
     }
 

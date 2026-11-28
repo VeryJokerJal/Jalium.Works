@@ -14,7 +14,7 @@ public static partial class DocumentOutput
             {
                 TextTabStop? next = null;
                 foreach (var stop in Stops)
-                    if (stop.Position > position + .025 && stop.Alignment is not (TextTabAlignment.Clear or TextTabAlignment.Bar) &&
+                    if (stop.Position > position + .025 && stop.Alignment is not (TextTabAlignment.Clear or TextTabAlignment.Bar or TextTabAlignment.Number) &&
                         (next is null || stop.Position < next.Position))
                         next = stop;
                 return next ?? new((MathF.Floor((position + .025f) / Interval) + 1) * Interval);

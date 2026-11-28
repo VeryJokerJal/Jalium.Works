@@ -8,6 +8,7 @@ using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 using EngineFormat = Jalium.Works.Engine.DocumentFormat;
+using Wml = DocumentFormat.OpenXml.Wordprocessing;
 
 namespace Jalium.Works.Tests;
 
@@ -108,6 +109,98 @@ public sealed class TextNumberingTests
         using var text = new MemoryStream();
         Assert.Contains((await model.SaveCopyAsync(text, EngineFormat.Text, allowLoss: true)).Preview.Notices, notice => notice.Code == "EXPORT-TEXT");
         Assert.Contains("Step-8 Morning inspection", Encoding.UTF8.GetString(text.ToArray()));
+    }
+
+    [Theory]
+    [InlineData(false, 94)]
+    [InlineData(true, 116)]
+    public async Task EditsOneListLevelAndPreservesNativeSpacingAndTabGeometry(bool ignoreHangingIndent, double firstLineX)
+    {
+        var levelLayout = new TextParagraphLayout(LeftIndent: 52, RightIndent: 8, FirstLineIndent: -40, SpaceBefore: 5, SpaceAfter: 8,
+            LineSpacing: new(TextLineSpacingRule.Exact, 19))
+        {
+            Tabs = [new(72, TextTabAlignment.Clear), new(80, TextTabAlignment.Number), new(164, TextTabAlignment.Decimal, TextTabLeader.Dot)]
+        };
+        var root = new TextListLevel(0, TextListFormat.Decimal, "%1)");
+        var detail = new TextListLevel(1, TextListFormat.Decimal, "%1-%2)") { Layout = levelLayout, ParagraphAlignment = ParagraphAlignment.Left };
+        var style = new TextListStyle(Guid.NewGuid(), [root, detail]);
+        var list = new TextListInstance(Guid.NewGuid(), style.Id, [new(1, Start: 4)]);
+        var otherList = new TextListInstance(Guid.NewGuid(), style.Id, []);
+        var title = TextParagraph.Create("Phase") with { Numbering = new(list.Id, 0) };
+        var values = TextParagraph.Create("Tally\t2.70\nTally\t120.11") with { Numbering = new(list.Id, 1) };
+        var peer = TextParagraph.Create("Balance") with { Numbering = new(list.Id, 1), Layout = new(RightIndent: 23) };
+        var unrelated = TextParagraph.Create("Reference") with { Numbering = new(otherList.Id, 1) };
+        var inCell = TextParagraph.Create("Cell") with { Numbering = new(list.Id, 1) };
+        var table = new TextTable(Guid.NewGuid(), unrelated.Id, [240],
+            [new TextTableRow(Guid.NewGuid(), [new TextTableCell(Guid.NewGuid(), [inCell])])]);
+        var document = new TextDocument(Guid.NewGuid(), [title, values, peer, unrelated], new(380, 360, 36, 36, 36, 36))
+        {
+            ListStyles = [style], Lists = [list, otherList], Tables = [table],
+            Styles = new([new("Normal", "Normal", Properties: new(Alignment: ParagraphAlignment.Center, SpaceBefore: 2)
+                { ParagraphLayout = new(LeftIndent: 10) { Tabs = [new(72)] } })], "Normal")
+        };
+        await using var session = WordSdk.FromDocument(document);
+        if (ignoreHangingIndent)
+        {
+            var snapshot = session.GetSnapshot();
+            session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "numbering-tabs",
+                [new SetTextDefaultTabWidth(null) { IgnoreHangingIndentForNumberingTab = true }]));
+        }
+        Assert.True(WordSdk.SetListLevelLayout(session, list.Id, 1, levelLayout with { LeftIndent = 58 }, ParagraphAlignment.Left).Changed);
+        Assert.Equal(58, WordSdk.GetEffectiveParagraphLayout(session, inCell.Id).LeftIndent);
+        Assert.Equal(23, WordSdk.GetEffectiveParagraphLayout(session, peer.Id).RightIndent);
+        Assert.Equal(52, WordSdk.GetEffectiveParagraphLayout(session, unrelated.Id).LeftIndent);
+        Assert.Equal(ParagraphAlignment.Left, WordSdk.InspectParagraphStyle(session, values.Id).EffectiveAlignment);
+        Assert.Equal("1-4)", TextNumbering.Resolve(WordSdk.GetDocument(session))[values.Id].Text);
+        Assert.True(WordSdk.SetListLevelLayout(session, list.Id, 1, null, restoreStyle: true).Changed);
+        Assert.Equal(52, WordSdk.GetEffectiveParagraphLayout(session, values.Id).LeftIndent);
+        Assert.Null(Assert.Single(WordSdk.GetDocument(session).Lists[0].Overrides).Definition);
+        Assert.True(session.Undo());
+
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works })
+        {
+            using var stream = new MemoryStream();
+            await session.SaveCopyAsync(stream, format);
+            if (format == EngineFormat.Docx)
+            {
+                using var package = WordprocessingDocument.Open(new MemoryStream(stream.ToArray()), false);
+                Assert.Empty(new OpenXmlValidator().Validate(package));
+                var nativeLists = package.MainDocumentPart!.NumberingDefinitionsPart!.Numbering!.Elements<Wml.NumberingInstance>().ToArray();
+                var restart = Assert.Single(nativeLists[0].Elements<Wml.LevelOverride>(), item => item.LevelIndex?.Value == 1);
+                Assert.Equal(4, restart.Level!.StartNumberingValue!.Val!.Value);
+                Assert.Equal(4, restart.StartOverrideNumberingValue!.Val!.Value);
+                Assert.NotEqual(nativeLists[0].AbstractNumId!.Val!.Value, nativeLists[1].AbstractNumId!.Val!.Value);
+                Assert.Empty(nativeLists[1].Elements<Wml.LevelOverride>());
+            }
+            stream.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(stream, new WorksOpenOptions("level" + DocumentStore.Extension(format)));
+            Assert.Empty(reopened.Compatibility);
+            var model = WordSdk.GetDocument(reopened);
+            Assert.Equal(ignoreHangingIndent, model.IgnoreHangingIndentForNumberingTab);
+            Assert.All(model.Lists, item => Assert.Equal(Assert.Single(model.ListStyles).Id, item.StyleId));
+            Assert.Equal(4, Assert.Single(model.Lists[0].Overrides, item => item.Level == 1).Start);
+            Assert.Equal(values.Text, model.Paragraphs[1].Text);
+            var effective = WordSdk.GetEffectiveParagraphLayout(reopened, values.Id);
+            Assert.Equal(58, effective.LeftIndent);
+            Assert.Equal(-40, effective.FirstLineIndent);
+            Assert.Equal(5, effective.SpaceBefore);
+            Assert.Equal(8, effective.SpaceAfter);
+            Assert.Equal(levelLayout.LineSpacing, effective.LineSpacing);
+            Assert.Equal(levelLayout.Tabs.AsEnumerable(), effective.Tabs.AsEnumerable());
+            var markers = TextNumbering.Resolve(model);
+            Assert.Equal("1-1)", markers[unrelated.Id].Text);
+            Assert.Equal("1-6)", markers[inCell.Id].Text);
+
+            var output = await DocumentOutput.RenderPdfAsync(reopened.GetSnapshot(), "Nested list");
+            using var pdf = UglyToad.PdfPig.PdfDocument.Open(output.Bytes);
+            var page = pdf.GetPage(1);
+            var tally = page.Letters.Where(letter => letter.Value == "T").ToArray();
+            Assert.Equal(2, tally.Length);
+            Assert.InRange(tally[0].StartBaseLine.X, firstLineX - .5, firstLineX + .5);
+            Assert.InRange(tally[1].StartBaseLine.X, 93.5, 94.5);
+            Assert.InRange(tally[0].StartBaseLine.Y - tally[1].StartBaseLine.Y, 18.7, 19.3);
+            Assert.Equal(2, page.Letters.Count(letter => letter.Value == "." && letter.StartBaseLine.X is >= 199.5 and <= 200.5));
+        }
     }
 
     private static string[] OrderedMarkers(TextDocument document)

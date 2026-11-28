@@ -174,11 +174,12 @@ internal static partial class OpenXmlFormat
 
     private static void WriteTextSettings(PackageWriter package, List<(string Id, string Type, string Target)> relationships,
         bool evenPages, TextPunctuationCompression? compression, bool trackRevisions, bool displayBackground,
-        TextEditingProtection? protection, XElement? footnotes, XElement? endnotes, TextTheme? theme, double? defaultTabWidth)
+        TextEditingProtection? protection, XElement? footnotes, XElement? endnotes, TextTheme? theme, double? defaultTabWidth,
+        bool ignoreHangingIndentForNumberingTab)
     {
         var themeSettings = WriteWordThemeSettings(theme).ToArray();
         if (!evenPages && compression is null && !trackRevisions && !displayBackground && protection is null && footnotes is null &&
-            endnotes is null && themeSettings.Length == 0 && defaultTabWidth is null) return;
+            endnotes is null && themeSettings.Length == 0 && defaultTabWidth is null && !ignoreHangingIndentForNumberingTab) return;
         relationships.Add(("rIdSettings", "settings", "settings.xml"));
         package.Add("word/settings.xml", new XElement(W + "settings",
             displayBackground ? new XElement(W + "displayBackgroundShape") : null,
@@ -191,7 +192,9 @@ internal static partial class OpenXmlFormat
                 TextPunctuationCompression.None => "doNotCompress",
                 TextPunctuationCompression.PunctuationAndKana => "compressPunctuationAndJapaneseKana",
                 _ => "compressPunctuation"
-            })), footnotes, endnotes, themeSettings), WordMime + "settings+xml");
+            })), footnotes, endnotes,
+            ignoreHangingIndentForNumberingTab ? new XElement(W + "compat", new XElement(W + "doNotUseIndentAsNumberingTabStop")) : null,
+            themeSettings), WordMime + "settings+xml");
     }
 
     private static IEnumerable<XElement> WritePageHeaderFooter(PackageWriter package, PageHeaderFooter? content,
