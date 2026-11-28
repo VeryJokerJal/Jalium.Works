@@ -36,6 +36,8 @@ internal static class WorksheetNotes
             if (!address.IsValid) throw new ArgumentOutOfRangeException(nameof(changes), "备注的单元格地址无效。");
             var previous = notes.GetValueOrDefault(address);
             if (previous == note) continue;
+            if (note is not null && sheet.CommentThreads.ContainsKey(address))
+                throw new InvalidOperationException("该单元格已有线程批注。转换后可以编辑传统备注。");
             if (note is not null && (!IsValid(note) || previous is not null && previous.Id != note.Id))
                 throw new InvalidDataException("备注的标识、作者或文字无效。修改备注时应保留原标识。");
             if (note is null) notes.Remove(address);
@@ -58,19 +60,21 @@ internal static class WorksheetNotes
             !string.IsNullOrWhiteSpace(note.Text) && note.Text.Length <= MaximumTextLength &&
             IsXmlText(note.Author) && IsXmlText(note.Text);
 
-    internal static bool IsThreadPlaceholderAuthor(string author)
+    internal static bool IsThreadPlaceholderAuthor(string author) => ThreadPlaceholderId(author) is not null;
+
+    internal static Guid? ThreadPlaceholderId(string author)
     {
         const int wrappedGuidLength = 38;
         int position = author.IndexOf("tc=", StringComparison.OrdinalIgnoreCase);
         while (position >= 0 && position + 3 + wrappedGuidLength <= author.Length)
         {
-            if (Guid.TryParseExact(author.AsSpan(position + 3, wrappedGuidLength), "B", out _)) return true;
+            if (Guid.TryParseExact(author.AsSpan(position + 3, wrappedGuidLength), "B", out var id)) return id;
             position = author.IndexOf("tc=", position + 3, StringComparison.OrdinalIgnoreCase);
         }
-        return false;
+        return null;
     }
 
-    private static bool IsXmlText(string text)
+    internal static bool IsXmlText(string text)
     {
         try { XmlConvert.VerifyXmlChars(text); return true; }
         catch (XmlException) { return false; }
@@ -97,30 +101,45 @@ internal static class WorksheetNotes
 
     internal static Worksheet Rebase(Worksheet sheet, WorksheetStructureChange change)
     {
-        if (sheet.Notes.IsEmpty || sheet.Notes.Keys.All(address => change.Coordinate(address) < change.Index)) return sheet;
-        var notes = ImmutableDictionary.CreateBuilder<CellAddress, WorksheetNote>();
-        foreach (var (address, note) in sheet.Notes)
+        var notes = Rebase(sheet.Notes, change);
+        var threads = Rebase(sheet.CommentThreads, change);
+        return notes == sheet.Notes && threads == sheet.CommentThreads ? sheet : sheet with { Notes = notes, CommentThreads = threads };
+    }
+
+    private static ImmutableDictionary<CellAddress, T> Rebase<T>(ImmutableDictionary<CellAddress, T> annotations, WorksheetStructureChange change)
+    {
+        if (annotations.IsEmpty || annotations.Keys.All(address => change.Coordinate(address) < change.Index)) return annotations;
+        var moved = ImmutableDictionary.CreateBuilder<CellAddress, T>();
+        foreach (var (address, annotation) in annotations)
         {
             if (change.MoveCoordinate(change.Coordinate(address)) is { } coordinate)
-                notes.Add(change.At(address, coordinate), note);
+                moved.Add(change.At(address, coordinate), annotation);
             else if (change.Insert)
-                throw new InvalidOperationException("插入会将已有备注移出工作表边界。");
+                throw new InvalidOperationException("插入会将已有批注或备注移出工作表边界。");
         }
-        return sheet with { Notes = notes.ToImmutable() };
+        return moved.ToImmutable();
     }
 
     internal static Worksheet Sort(Worksheet sheet, CellRange area, IReadOnlyDictionary<int, int> moves, bool byColumn)
     {
-        if (sheet.Notes.IsEmpty || moves.Count == 0) return sheet;
-        var moved = sheet.Notes.Where(item => area.Contains(item.Key) && moves.ContainsKey(Axis(item.Key))).ToArray();
-        if (moved.Length == 0) return sheet;
-        var notes = sheet.Notes.RemoveRange(moved.Select(item => item.Key)).ToBuilder();
-        foreach (var (address, note) in moved)
+        var notes = Sort(sheet.Notes, area, moves, byColumn);
+        var threads = Sort(sheet.CommentThreads, area, moves, byColumn);
+        return notes == sheet.Notes && threads == sheet.CommentThreads ? sheet : sheet with { Notes = notes, CommentThreads = threads };
+    }
+
+    private static ImmutableDictionary<CellAddress, T> Sort<T>(ImmutableDictionary<CellAddress, T> annotations,
+        CellRange area, IReadOnlyDictionary<int, int> moves, bool byColumn)
+    {
+        if (annotations.IsEmpty || moves.Count == 0) return annotations;
+        var moved = annotations.Where(item => area.Contains(item.Key) && moves.ContainsKey(Axis(item.Key))).ToArray();
+        if (moved.Length == 0) return annotations;
+        var result = annotations.RemoveRange(moved.Select(item => item.Key)).ToBuilder();
+        foreach (var (address, annotation) in moved)
         {
             int destination = moves[Axis(address)];
-            notes.Add(byColumn ? new(address.Row, destination) : new(destination, address.Column), note);
+            result.Add(byColumn ? new(address.Row, destination) : new(destination, address.Column), annotation);
         }
-        return sheet with { Notes = notes.ToImmutable() };
+        return result.ToImmutable();
 
         int Axis(CellAddress cell) => byColumn ? cell.Column : cell.Row;
     }

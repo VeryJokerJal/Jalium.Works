@@ -33,7 +33,7 @@ internal static partial class OpenXmlFormat
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
         var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
-        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink"))
+        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person"))
             || dynamicMetadata.HasUnsupportedMetadata)
             notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型、图表工作表等部件需要在源文件中保留。"));
 
@@ -47,6 +47,8 @@ internal static partial class OpenXmlFormat
         var tableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var explicitManualRows = new Dictionary<Guid, ImmutableArray<int>>();
         var noteBudget = new NoteReadBudget();
+        var commentPeople = ReadWorkbookCommentPeople(package, part, notices);
+        var commentBudget = new WorksheetCommentRules.Budget();
         var drawingBudget = new WorksheetDrawingReadBudget();
         int totalArrays = 0, totalArrayCells = 0;
         foreach (var item in Items(Child(main, "sheets"), "sheet"))
@@ -150,6 +152,7 @@ internal static partial class OpenXmlFormat
             var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices);
             var nativeFilter = Child(sheet, "autoFilter");
             var modeledFilter = ReadWorksheetFilter(nativeFilter, filterContext, sheetPart, notices);
+            var annotations = ReadWorksheetAnnotations(package, sheet, sheetPart, sheets.Count, commentPeople, noteBudget, commentBudget, notices);
             var modeledSheet = new Worksheet(sheetId, sheetName, cells.ToImmutable())
             {
                 FrozenPane = pane,
@@ -171,7 +174,7 @@ internal static partial class OpenXmlFormat
                 Charts = worksheetDrawing.Charts,
                 Drawings = worksheetDrawing.Drawings,
                 DrawingPassthrough = worksheetDrawing.Passthrough,
-                Notes = ReadWorksheetNotes(package, sheet, sheetPart, sheets.Count, noteBudget, notices),
+                Notes = annotations.Notes, CommentThreads = annotations.Threads,
                 DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(), ColumnWidths = outline.ColumnWidths,
                 ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"),
                     extensions.FirstOrDefault(IsConditionalFormatExtension)?.Elements().FirstOrDefault(),
@@ -197,6 +200,7 @@ internal static partial class OpenXmlFormat
         var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
         var workbook = new WorkbookDocument(package.Identity("document"), withPivots)
         {
+            CommentPeople = commentPeople,
             ExternalLinks = ReadExternalWorkbookLinks(package, part, main, notices),
             DateSystem = dateSystem,
             LegacyImplicitIntersection = ReadLegacyFormulaMode(main),
@@ -527,9 +531,11 @@ internal static partial class OpenXmlFormat
                 WriteTableParts(package, sheet, calculation, filterDifferential, sortDifferential, i, sheetRelationships, ref tableId),
                 WriteWorksheetExtensions(package, sheet, sourceNames, i)),
                 SheetMime + "worksheet+xml");
+            WriteWorksheetThreads(package, sheet, i, sheetRelationships);
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
         }
         relationship.Add(("rIdStyles", "styles", "styles.xml"));
+        WriteWorkbookCommentPeople(package, document, relationship);
         if (writeDynamicMetadata)
         {
             relationship.Add(("rIdMetadata", "sheetMetadata", "metadata.xml"));

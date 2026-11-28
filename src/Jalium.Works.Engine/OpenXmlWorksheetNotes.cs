@@ -8,11 +8,10 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private const string ThreadedCommentRelationship = "http://schemas.microsoft.com/office/2017/10/relationships/threadedComment";
-    private static readonly XNamespace ThreadedSpreadsheet = "http://schemas.microsoft.com/office/spreadsheetml/2018/threadedcomments";
     private static readonly XNamespace NoteVml = "urn:schemas-microsoft-com:vml";
     private static readonly XNamespace NoteOffice = "urn:schemas-microsoft-com:office:office";
     private static readonly XNamespace NoteExcel = "urn:schemas-microsoft-com:office:excel";
+    private static readonly XNamespace NoteRevision = "http://schemas.microsoft.com/office/spreadsheetml/2014/revision";
 
     [GeneratedRegex(@"_x([0-9a-fA-F]{4})_", RegexOptions.CultureInvariant)]
     private static partial Regex EscapedNoteCharacter();
@@ -29,37 +28,48 @@ internal static partial class OpenXmlFormat
         internal int Characters;
     }
 
+    private static (ImmutableDictionary<CellAddress, WorksheetNote> Notes, ImmutableDictionary<CellAddress, WorksheetCommentThread> Threads)
+        ReadWorksheetAnnotations(PackageReader package, XElement sheet, string sheetPart, int sheetOrdinal,
+            ImmutableDictionary<Guid, WorksheetCommentPerson> people, NoteReadBudget noteBudget, WorksheetCommentRules.Budget threadBudget,
+            ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        string? commentsPart = package.Related(sheetPart, "comments");
+        var source = OptionalNoteXml(package, commentsPart);
+        var authors = Items(Child(source, "authors"), "author").Take(WorksheetNotes.MaximumCount + WorksheetCommentRules.MaximumMessages + 1)
+            .Select(item => DecodeSpreadsheetText(item.Value)).ToArray();
+        var anchors = new Dictionary<Guid, CellAddress>();
+        foreach (var entry in Items(Child(source, "commentList"), "comment"))
+        {
+            package.CheckCancellation();
+            int author = Integer(Attr(entry, "authorId"), -1);
+            if (author >= 0 && author < authors.Length && WorksheetNotes.ThreadPlaceholderId(authors[author]) is { } id &&
+                CellAddress.TryParse(Attr(entry, "ref") ?? "", out var address) && !anchors.TryAdd(id, address))
+                ReportWorksheetThreadLoss(notices, sheetPart);
+        }
+        var threads = ReadWorksheetThreads(package, sheetPart, anchors, people, threadBudget, notices);
+        var notes = ReadWorksheetNotes(package, sheet, sheetPart, sheetOrdinal, commentsPart, source, authors, threads, noteBudget, notices);
+        return (notes, threads);
+    }
+
     private static ImmutableDictionary<CellAddress, WorksheetNote> ReadWorksheetNotes(PackageReader package, XElement sheet,
-        string sheetPart, int sheetOrdinal, NoteReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices)
+        string sheetPart, int sheetOrdinal, string? commentsPart, XElement? source, string[] authors,
+        ImmutableDictionary<CellAddress, WorksheetCommentThread> threads, NoteReadBudget budget, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         var relations = package.RelationshipTypes(sheetPart);
-        var threaded = new HashSet<CellAddress>();
-        if (relations.Contains("threadedComment"))
-        {
-            ReportThreadLoss();
-            var modern = OptionalNoteXml(package, package.Related(sheetPart, ThreadedCommentRelationship));
-            foreach (var item in modern?.Elements(ThreadedSpreadsheet + "threadedComment") ?? [])
-                if (CellAddress.TryParse(Attr(item, "ref") ?? "", out var address)) threaded.Add(address);
-        }
-
         var pins = ReadNoteDrawings(package, sheet, sheetPart, out bool unhandledVml);
         if (unhandledVml)
             notices.Add(Loss("XLS-NOTE-VML", sheetPart, "不受支持的旧式绘图、备注图形或控件仅随原工作簿保留。"));
-        string? commentsPart = package.Related(sheetPart, "comments");
         if (!relations.Contains("comments"))
         {
             if (pins.Count > 0) ReportIncomplete();
             return ImmutableDictionary<CellAddress, WorksheetNote>.Empty;
         }
-        var source = OptionalNoteXml(package, commentsPart);
         if (source?.Name.LocalName != "comments" || relations.Count(type => type == "comments") != 1)
         {
             ReportIncomplete();
             return ImmutableDictionary<CellAddress, WorksheetNote>.Empty;
         }
 
-        var authors = Items(Child(source, "authors"), "author").Take(WorksheetNotes.MaximumCount + 1)
-            .Select(item => DecodeSpreadsheetText(item.Value)).ToArray();
         var notes = ImmutableDictionary.CreateBuilder<CellAddress, WorksheetNote>();
         bool rich = false;
         foreach (var entry in Items(Child(source, "commentList"), "comment"))
@@ -73,14 +83,15 @@ internal static partial class OpenXmlFormat
                 continue;
             }
             string author = authors[authorIndex];
-            if (threaded.Contains(address) || WorksheetNotes.IsThreadPlaceholderAuthor(author))
+            if (WorksheetNotes.ThreadPlaceholderId(author) is { } placeholder)
             {
-                ReportThreadLoss();
+                if (threads.GetValueOrDefault(address)?.Id != placeholder) ReportWorksheetThreadLoss(notices, sheetPart);
                 continue;
             }
+            if (threads.ContainsKey(address)) { ReportIncomplete(); continue; }
             rich |= body.Elements().Any(item => item.Name.LocalName is not ("r" or "t") ||
                 item.Name.LocalName == "r" && item.Elements().Any(piece => piece.Name.LocalName != "t"));
-            Guid id = Guid.TryParse(Attr(entry, "guid"), out var nativeId) && nativeId != Guid.Empty
+            Guid id = Guid.TryParse(Attr(entry, "guid") ?? (string?)entry.Attribute(NoteRevision + "uid"), out var nativeId) && nativeId != Guid.Empty
                 ? nativeId : package.Identity($"sheet:{sheetOrdinal}:note:{address}");
             var note = new WorksheetNote(id, author, DecodeSpreadsheetText(SpreadsheetText(body)), pins.GetValueOrDefault(address));
             int size = note.Author.Length + note.Text.Length;
@@ -101,12 +112,6 @@ internal static partial class OpenXmlFormat
             var location = commentsPart ?? sheetPart;
             if (!notices.Any(item => item.Code == "XLS-NOTE-INCOMPLETE" && item.Location == location))
                 notices.Add(Loss("XLS-NOTE-INCOMPLETE", location, "部分传统备注的作者、文字或单元格锚点无法读取，原工作簿保留原始内容。"));
-        }
-
-        void ReportThreadLoss()
-        {
-            if (!notices.Any(item => item.Code == "XLS-THREADED-COMMENTS" && item.Location == sheetPart))
-                notices.Add(Loss("XLS-THREADED-COMMENTS", sheetPart, "此处包含现代线程批注。重新生成的副本会失去线程、回复、提及和解决状态。"));
         }
     }
 
@@ -149,11 +154,17 @@ internal static partial class OpenXmlFormat
     private static XElement? WriteWorksheetNotes(PackageWriter package, Worksheet sheet, int sheetOrdinal,
         List<(string Id, string Type, string Target)> relationships)
     {
-        if (sheet.Notes.IsEmpty) return null;
-        var entries = sheet.Notes.OrderBy(item => item.Key.Row).ThenBy(item => item.Key.Column).ToArray();
+        if (sheet.Notes.IsEmpty && sheet.CommentThreads.IsEmpty) return null;
+        var entries = sheet.Notes.Concat(sheet.CommentThreads.Select(entry =>
+                KeyValuePair.Create(entry.Key, new WorksheetNote(entry.Value.Id, "tc=" + ThreadGuid(entry.Value.Id), entry.Value.Root.Text))))
+            .OrderBy(item => item.Key.Row).ThenBy(item => item.Key.Column).ToArray();
         var authors = entries.Select(entry => entry.Value.Author).Distinct(StringComparer.Ordinal).ToArray();
         var authorIndices = authors.Select((author, index) => (author, index)).ToDictionary(item => item.author, item => item.index, StringComparer.Ordinal);
-        var comments = new XElement(S + "comments", new XElement(S + "authors",
+        var comments = new XElement(S + "comments",
+            sheet.CommentThreads.IsEmpty ? null : new XAttribute(XNamespace.Xmlns + "xr", NoteRevision),
+            sheet.CommentThreads.IsEmpty ? null : new XAttribute(XNamespace.Xmlns + "mc", MarkupCompatibility),
+            sheet.CommentThreads.IsEmpty ? null : new XAttribute(MarkupCompatibility + "Ignorable", "xr"),
+            new XElement(S + "authors",
             authors.Select(author => Literal(S + "author", EncodeSpreadsheetText(author)))));
         var commentList = new XElement(S + "commentList");
         comments.Add(commentList);
@@ -164,7 +175,7 @@ internal static partial class OpenXmlFormat
         relationships.Add(("rIdNotes", "comments", "../" + commentsFile));
         relationships.Add((drawingId, "vmlDrawing", "../" + vmlFile));
 
-        int firstBlock = 1 + sheetOrdinal * 32;
+        int firstBlock = 1 + sheetOrdinal * 64;
         int blockCount = entries.Length / 1024 + 1;
         var drawing = new XElement("xml", new XAttribute(XNamespace.Xmlns + "v", NoteVml),
             new XAttribute(XNamespace.Xmlns + "o", NoteOffice), new XAttribute(XNamespace.Xmlns + "x", NoteExcel),
@@ -180,7 +191,8 @@ internal static partial class OpenXmlFormat
             package.CheckCancellation();
             var (address, note) = entries[index];
             commentList.Add(new XElement(S + "comment", new XAttribute("ref", address.ToString()),
-                new XAttribute("authorId", authorIndices[note.Author]), new XAttribute("guid", note.Id.ToString("B").ToUpperInvariant()),
+                new XAttribute("authorId", authorIndices[note.Author]),
+                new XAttribute(sheet.CommentThreads.ContainsKey(address) ? NoteRevision + "uid" : "guid", ThreadGuid(note.Id)),
                 new XElement(S + "text", Literal(S + "t", EncodeSpreadsheetText(note.Text)))));
             drawing.Add(WriteNoteShape(address, note.IsPinned, firstBlock * 1024 + index + 1, index + 1));
         }

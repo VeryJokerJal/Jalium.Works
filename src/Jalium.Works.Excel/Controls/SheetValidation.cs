@@ -227,7 +227,7 @@ public partial class ExcelEditor
             _owner._tools.Cleanup.Close();
             _owner._tools.Charts.Close();
             _owner._tools.Sparklines.Close();
-            _owner._tools.Notes.Close();
+            _owner._tools.CloseAnnotations();
             _owner._tools.Audit.Close();
             _owner._tools.Outline.Close();
         }

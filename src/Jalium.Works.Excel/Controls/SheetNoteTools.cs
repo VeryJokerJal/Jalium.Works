@@ -39,7 +39,8 @@ public partial class ExcelEditor
         public WorksCommand Locate { get; }
         public string Address => _address.ToString();
         public string Status { get => _status; private set => Set(ref _status, value); }
-        public bool CanWrite => !_stale && _owner.CanEdit && _owner.ActiveSheet is { Protection: null } sheet && sheet.Id == _sheetId;
+        public bool CanWrite => !_stale && _owner.CanEdit && _owner.ActiveSheet is { Protection: null } sheet &&
+            sheet.Id == _sheetId && !sheet.CommentThreads.ContainsKey(_address);
         public bool IsReadOnly => !CanWrite;
         public Visibility Visibility => UiState.Visible(IsOpen);
         public ImmutableArray<NoteLocation> Locations => _locations;
@@ -130,6 +131,7 @@ public partial class ExcelEditor
             tools.Protection.Close();
             tools.Cleanup.Close();
             tools.Charts.Close();
+            tools.Comments.Close();
             tools.Sparklines.Close();
             tools.Audit.Close();
             tools.Outline.Close();
@@ -161,7 +163,8 @@ public partial class ExcelEditor
             _author = note?.Author ?? "";
             _text = note?.Text ?? "";
             _pinned = note?.IsPinned ?? false;
-            Status = note is null ? "所选单元格没有备注。" : "";
+            Status = sheet.CommentThreads.ContainsKey(address) ? "请在审阅栏打开此位置的线程批注。"
+                : note is null ? "所选单元格没有备注。" : "";
             Notify(nameof(Address));
             Notify(nameof(Author));
             Notify(nameof(Text));

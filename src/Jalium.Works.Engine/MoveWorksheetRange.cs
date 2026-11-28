@@ -56,31 +56,36 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
                 if (adjusted != cell) cells[address] = adjusted;
             }
             var notes = sheet.Notes;
+            var threads = sheet.CommentThreads;
             if (from || to)
             {
                 var changes = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
                 var noteEdits = sheet.Notes.ToBuilder();
+                var threadEdits = sheet.CommentThreads.ToBuilder();
                 if (from)
                     foreach (var address in WorkbookLegacyArrays.Addresses(map.Source))
-                        if (!to || !map.Destination.Contains(address)) Author(address, null, null);
+                        if (!to || !map.Destination.Contains(address)) Author(address, null, null, null);
                 if (to)
                     foreach (var address in WorkbookLegacyArrays.Addresses(map.Destination))
                     {
                         var old = map.AtSource(address);
                         var item = source.Cells.GetValueOrDefault(old);
                         Author(address, item is { IsFormula: true } ? RewriteCell(item, source.Name, sheet.Name) : item,
-                            source.Notes.GetValueOrDefault(old));
+                            source.Notes.GetValueOrDefault(old), source.CommentThreads.GetValueOrDefault(old));
                     }
                 notes = noteEdits.ToImmutable();
+                threads = threadEdits.ToImmutable();
                 touched[sheet.Id] = changes.ToImmutable();
 
-                void Author(CellAddress address, Cell? cell, WorksheetNote? note)
+                void Author(CellAddress address, Cell? cell, WorksheetNote? note, WorksheetCommentThread? thread)
                 {
                     if (cell != sheet.Cells.GetValueOrDefault(address)) changes[address] = cell;
                     if (cell is null) cells.Remove(address);
                     else cells[address] = cell;
                     if (note is null) noteEdits.Remove(address);
                     else noteEdits[address] = note;
+                    if (thread is null) threadEdits.Remove(address);
+                    else threadEdits[address] = thread;
                 }
             }
 
@@ -107,7 +112,8 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
                 { Records = [.. pivot.Cache.Records.Select(record => record with { Row = record.Row + map.RowOffset })] } };
             }).ToImmutableArray();
             var sparklines = MoveSparklines(sheet, source, map, MoveId);
-            var next = sheet with { Cells = cells.ToImmutable(), Notes = notes, Merges = merges, ArrayFormulas = arrays, ConditionalFormats = conditions,
+            var next = sheet with { Cells = cells.ToImmutable(), Notes = notes, CommentThreads = threads,
+                Merges = merges, ArrayFormulas = arrays, ConditionalFormats = conditions,
                 Validations = rules.SequenceEqual(sheet.Validations) ? sheet.Validations : rules,
                 PivotTables = pivots.SequenceEqual(sheet.PivotTables) ? sheet.PivotTables : pivots,
                 Tables = tables.SequenceEqual(sheet.Tables) ? sheet.Tables : tables, SparklineGroups = sparklines };
@@ -154,7 +160,8 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
 
         int cells = WorkbookLegacyArrays.Addresses(destination).Count(address =>
             (!map.SameSheet || !Source.Contains(address)) && target.Cells.GetValueOrDefault(address) is { Input.Length: > 0 });
-        int objects = target.Notes.Keys.Count(address => destination.Contains(address) && (!map.SameSheet || !Source.Contains(address))) +
+        int objects = target.Notes.Keys.Concat(target.CommentThreads.Keys)
+            .Count(address => destination.Contains(address) && (!map.SameSheet || !Source.Contains(address))) +
             target.Merges.Count(item => Replaces(item.Range)) + target.ArrayFormulas.Count(item => Replaces(item.Range)) +
             WorkbookSparklines.Destinations(target).Count(address => destination.Contains(address) && (!map.SameSheet || !Source.Contains(address)));
         return (map, new(destination, cells, objects), source);

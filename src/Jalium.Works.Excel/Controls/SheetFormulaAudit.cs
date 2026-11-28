@@ -153,7 +153,7 @@ public partial class ExcelEditor
             tools.Charts.Close();
             tools.Sparklines.Close();
             tools.Outline.Close();
-            tools.Notes.Close();
+            tools.CloseAnnotations();
             _owner.CommitPendingInput();
             IsOpen = true;
             RefreshSelection(force: true);

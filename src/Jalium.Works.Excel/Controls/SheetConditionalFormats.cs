@@ -90,7 +90,7 @@ public partial class ExcelEditor
                 owner._tools.Cleanup.Close();
                 owner._tools.Charts.Close();
                 owner._tools.Sparklines.Close();
-                owner._tools.Notes.Close();
+                owner._tools.CloseAnnotations();
                 owner._tools.Audit.Close();
                 owner._tools.Outline.Close();
                 if (Set(ref _open, true, nameof(IsOpen))) Notify(nameof(Visibility));

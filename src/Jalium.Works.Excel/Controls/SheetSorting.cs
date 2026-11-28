@@ -65,7 +65,7 @@ public partial class ExcelEditor
                     tools.Cleanup.Close();
                     tools.Charts.Close();
                     tools.Sparklines.Close();
-                    tools.Notes.Close();
+                    tools.CloseAnnotations();
                     tools.Audit.Close();
                     tools.Outline.Close();
                     tools.GoalSeek.Close();

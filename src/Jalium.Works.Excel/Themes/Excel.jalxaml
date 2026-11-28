@@ -8,6 +8,50 @@
   </ResourceDictionary.MergedDictionaries>
   <SolidColorBrush x:Key="Works.NoteAccent" Color="#965142" />
   <SolidColorBrush x:Key="Works.NoteWash" Color="#F6EEE9" />
+  <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
+  <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
+  <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <DataTemplate x:Key="Works.CommentMessage">
+    <Border Background="{DynamicResource Works.ThreadCard}" BorderBrush="{DynamicResource Works.Line}"
+            BorderThickness="1" CornerRadius="10" Padding="11,10" Margin="0,0,3,8">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <Border DockPanel.Dock="Left" Width="30" Height="30" CornerRadius="15" Margin="0,0,9,0"
+                  Background="{DynamicResource Works.ThreadWash}">
+            <TextBlock Text="{Binding Initial}" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource Works.ThreadAccent}"
+                       HorizontalAlignment="Center" VerticalAlignment="Center" />
+          </Border>
+          <StackPanel VerticalAlignment="Center">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Author}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Date}" FontSize="11" Margin="0,2,0,0" />
+          </StackPanel>
+        </DockPanel>
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ReplyTo}" Margin="0,8,0,0"
+                   Visibility="{Binding ReplyVisibility}" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Text}" TextWrapping="Wrap" Margin="0,8,0,0" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.ThreadAccent}"
+                   Text="{Binding Mentions}" Visibility="{Binding MentionsVisibility}" Margin="0,7,0,0" TextWrapping="Wrap" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <Style x:Key="Works.CommentMessageItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="{x:Type ListBoxItem}">
+          <Border x:Name="FocusPlate" BorderThickness="1" BorderBrush="Transparent" CornerRadius="10">
+            <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="FocusPlate" Property="BorderBrush" Value="{DynamicResource Works.ThreadAccent}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.ExcelSearchRow">
     <StackPanel Margin="3,2">
       <DockPanel LastChildFill="True">
@@ -454,7 +498,9 @@
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding ReviewTools}">
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
-                    <sdk:WorkButton Height="30" Padding="8,0" Content="备注" Icon="&#xE90A;" IsCurrent="{Binding Notes.IsOpen}"
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="批注" Icon="&#xE90A;" IsCurrent="{Binding Comments.IsOpen}"
+                                    Command="{Binding Comments.Toggle}" AccessibleName="线程批注" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="备注" Icon="&#xE70F;" IsCurrent="{Binding Notes.IsOpen}"
                                     Command="{Binding Notes.Toggle}" AccessibleName="单元格备注" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="保护" IsCurrent="{Binding Protection.IsOpen}" Command="{Binding Protection.Toggle}" />
                   </StackPanel>
@@ -3145,10 +3191,115 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
+            <Border DockPanel.Dock="Right" Width="344" Visibility="{Binding Comments.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <Grid Margin="15,13,14,12">
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+                </Grid.RowDefinitions>
+                <DockPanel LastChildFill="True" Margin="0,0,0,11">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="32" Height="32"
+                                  Command="{Binding Comments.Toggle}" AccessibleName="关闭线程批注" ToolTip="关闭" />
+                  <StackPanel VerticalAlignment="Center">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="线程批注" />
+                    <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                      <Border Background="{DynamicResource Works.ThreadWash}" CornerRadius="5" Padding="7,2" Margin="0,0,8,0">
+                        <TextBlock Text="{Binding Comments.Address}" FontSize="12" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource Works.ThreadAccent}" automation:AutomationProperties.Name="批注所属单元格" />
+                      </Border>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Comments.SheetName}" TextTrimming="CharacterEllipsis"
+                                 MaxWidth="164" VerticalAlignment="Center" />
+                    </StackPanel>
+                  </StackPanel>
+                </DockPanel>
+                <StackPanel Grid.Row="1" Margin="0,0,0,9">
+                  <Border Visibility="{Binding Comments.NavigationVisibility}" CornerRadius="8" Background="{DynamicResource Works.Paper}" Padding="6,2" Margin="0,0,0,6">
+                    <DockPanel LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="28" Width="31"
+                                      Icon="&#xE76C;" Command="{Binding Comments.Next}" AccessibleName="定位下一处批注" ToolTip="下一处批注" />
+                      <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Height="28" Width="31"
+                                      Icon="&#xE76B;" Command="{Binding Comments.Previous}" AccessibleName="定位上一处批注" ToolTip="上一处批注" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Comments.AnchorCount}"
+                                 HorizontalAlignment="Center" VerticalAlignment="Center" automation:AutomationProperties.Name="工作表批注位置" />
+                    </DockPanel>
+                  </Border>
+                  <DockPanel Visibility="{Binding Comments.ThreadVisibility}" LastChildFill="True" Margin="0,1,0,0">
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="29" Padding="8,0" Content="转为备注"
+                                    Command="{Binding Comments.PreviewConversion}" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="29" Padding="8,0" Margin="0,0,4,0"
+                                    Content="{Binding Comments.ResolveLabel}" Command="{Binding Comments.ToggleResolved}" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Foreground="{DynamicResource Works.ThreadAccent}"
+                               Text="{Binding Comments.ThreadStatus}" Margin="2,0,0,0" VerticalAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+                <Grid Grid.Row="2">
+                  <ListBox x:Name="PART_CommentMessages" Visibility="{Binding Comments.ThreadVisibility}" ItemsSource="{Binding Comments.Messages}"
+                           ItemTemplate="{StaticResource Works.CommentMessage}" ItemContainerStyle="{StaticResource Works.CommentMessageItem}"
+                           Background="Transparent" BorderThickness="0" Padding="0" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                           automation:AutomationProperties.Name="批注消息">
+                    <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                  </ListBox>
+                  <StackPanel Visibility="{Binding Comments.EmptyVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="6,8">
+                    <Border Width="45" Height="45" CornerRadius="13" Background="{DynamicResource Works.ThreadWash}" HorizontalAlignment="Center">
+                      <sdk:WorkGlyph Text="&#xE90A;" FontSize="20" Foreground="{DynamicResource Works.ThreadAccent}" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Comments.EmptyLabel}" FontWeight="SemiBold"
+                               TextAlignment="Center" Margin="0,9,0,0" />
+                  </StackPanel>
+                  <ScrollViewer Visibility="{Binding Comments.ConversionVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,5,8">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="转换预览" Margin="0,0,0,8" />
+                      <Border Background="{DynamicResource Works.ThreadWash}" CornerRadius="8" Padding="10" Margin="0,0,0,10">
+                        <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.ThreadAccent}"
+                                   Text="{Binding Comments.ConversionLosses}" TextWrapping="Wrap" />
+                      </Border>
+                      <Border Background="{DynamicResource Works.Paper}" CornerRadius="8" Padding="10">
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Comments.ConversionText}" TextWrapping="Wrap"
+                                   automation:AutomationProperties.Name="转换后的备注正文" />
+                      </Border>
+                    </StackPanel>
+                  </ScrollViewer>
+                </Grid>
+                <StackPanel Grid.Row="3" Margin="0,8,0,0">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Comments.Status}" TextWrapping="Wrap"
+                             Visibility="{Binding Comments.StatusVisibility}" Margin="1,0,0,7" />
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Content="回复" Command="{Binding Comments.StartReply}"
+                                  Visibility="{Binding Comments.ReplyActionVisibility}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  <StackPanel Visibility="{Binding Comments.ComposerVisibility}">
+                    <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,0,0,9" />
+                    <TextBox x:Name="PART_CommentDraft" Style="{StaticResource Works.Field}" Height="62" MaxLength="32767" AcceptsReturn="True" TextWrapping="Wrap"
+                             VerticalContentAlignment="Top" Padding="8,7" Margin="0,0,0,6" PlaceholderText="写下批注或回复…"
+                             Text="{Binding Comments.Draft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Comments.IsReadOnly}"
+                             automation:AutomationProperties.Name="批注正文" />
+                    <Grid Margin="0,0,0,8">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="255" Margin="0,0,5,0" PlaceholderText="作者姓名"
+                               Text="{Binding Comments.Author, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Comments.IsReadOnly}"
+                               automation:AutomationProperties.Name="批注作者" />
+                      <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" MaxLength="256" Margin="0,0,4,0" PlaceholderText="提及姓名或标识"
+                               Text="{Binding Comments.MentionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding Comments.IsReadOnly}" automation:AutomationProperties.Name="要提及的参与者" />
+                      <sdk:WorkButton Grid.Column="2" Height="32" Padding="8,0" Content="@" Command="{Binding Comments.InsertMention}"
+                                      AccessibleName="插入提及" ToolTip="插入提及" />
+                    </Grid>
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Content="{Binding Comments.SubmitLabel}"
+                                    Command="{Binding Comments.Submit}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </StackPanel>
+                  <sdk:WorkButton Height="29" Margin="0,3,0,0" Content="放弃草稿" HorizontalAlignment="Right"
+                                  Command="{Binding Comments.Discard}" Visibility="{Binding Comments.DiscardVisibility}" />
+                  <DockPanel Visibility="{Binding Comments.ConversionVisibility}" LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Height="34" Padding="13,0" Content="取消" Margin="6,0,0,0" Command="{Binding Comments.CancelConversion}" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="34" Content="确认转为备注"
+                                    Command="{Binding Comments.ConfirmConversion}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                  </DockPanel>
+                </StackPanel>
+              </Grid>
+            </Border>
             <Grid ClipToBounds="True">
               <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True" />
               <Canvas x:Name="PART_ChartOverlay" IsHitTestVisible="False" />
-              <works:WorksheetNoteMarkers x:Name="PART_NoteMarkers" Fill="{DynamicResource Works.NoteAccent}" IsHitTestVisible="False" />
+              <works:WorksheetNoteMarkers x:Name="PART_NoteMarkers" Fill="{DynamicResource Works.NoteAccent}"
+                                          ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" />
             </Grid>
           </DockPanel>
           <Border Grid.Row="4" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">

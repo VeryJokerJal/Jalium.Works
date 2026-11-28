@@ -14,6 +14,8 @@ namespace Jalium.Works.Excel;
 [TemplatePart(Name = "PART_ExcelSearchPane", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_SheetSearch", Type = typeof(TextBox))]
 [TemplatePart(Name = "PART_ExcelSearchResults", Type = typeof(ListBox))]
+[TemplatePart(Name = "PART_CommentDraft", Type = typeof(TextBox))]
+[TemplatePart(Name = "PART_CommentMessages", Type = typeof(ListBox))]
 public partial class ExcelEditor : DocumentPane
 {
     private readonly SheetTools _tools;
@@ -62,6 +64,8 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteLocation))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CommentTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CommentMessageRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorksheetCleanupCell))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ExternalLinkTools))]
@@ -121,6 +125,8 @@ public partial class ExcelEditor : DocumentPane
         _grid = GetTemplateChild("PART_SheetGrid") as CellGrid;
         _chartOverlay = GetTemplateChild("PART_ChartOverlay") as Canvas;
         _noteMarkers = GetTemplateChild("PART_NoteMarkers") as WorksheetNoteMarkers;
+        _commentDraft = GetTemplateChild("PART_CommentDraft") as TextBox;
+        _commentMessages = GetTemplateChild("PART_CommentMessages") as ListBox;
         if (_noteMarkers is not null) _noteMarkers.Grid = _grid;
         _formulaBox = GetTemplateChild("PART_Formula") as TextBox;
         _addressBox = GetTemplateChild("PART_Address") as TextBox;
@@ -156,6 +162,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Charts.Refresh();
         _tools.Drawings.Refresh();
         _tools.Notes.RefreshCommands();
+        _tools.Comments.RefreshCommands();
         _tools.Audit.RefreshSelection();
         _tools.ExternalLinks.Requery();
         _tools.Outline.Refresh();
@@ -203,6 +210,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Charts.ResetSheet();
         _tools.Drawings.Reset();
         _tools.Notes.ResetSheet();
+        _tools.Comments.Reset();
         _tools.Audit.Reset();
         _tools.ExternalLinks.Close();
         _tools.DataConnections.Close();
@@ -447,6 +455,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Sparklines.Sync(sheet, grid.Anchor, selected);
         _tools.Protection.Refresh();
         _tools.Notes.Refresh(sheet, grid.Anchor);
+        _tools.Comments.Refresh(sheet, grid.Anchor);
         _tools.Audit.RefreshSelection();
         _tools.Outline.Refresh();
         SetStatus($"{sheet.Name}  ·  {selected}" + (selected.Count > 1 ? $"  ·  {selected.Count:N0} 个单元格" : "")
@@ -801,6 +810,7 @@ public partial class ExcelEditor : DocumentPane
             Cleanup = new CleanupTools(owner);
             Charts = new ChartTools(owner);
             Notes = new NoteTools(owner);
+            Comments = new CommentTools(owner);
             Audit = new FormulaAuditTools(owner);
             ExternalLinks = new ExternalLinkTools(owner);
             DataConnections = new DataConnectionTools(owner);
@@ -810,7 +820,7 @@ public partial class ExcelEditor : DocumentPane
             Sparklines = new SparklineTools(owner);
             Drawings = new DrawingTools(owner);
             NumberFormats = new NumberFormatTools(owner);
-            Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); Notes.Close(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
+            Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure);
             RenameSheetCommand = new(owner.RenameSheet, () => owner.CanEditStructure);
             RemoveSheetCommand = new(owner.RemoveSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length > 1);
@@ -861,6 +871,7 @@ public partial class ExcelEditor : DocumentPane
         public CleanupTools Cleanup { get; }
         public ChartTools Charts { get; }
         public NoteTools Notes { get; }
+        public CommentTools Comments { get; }
         public FormulaAuditTools Audit { get; }
         public ExternalLinkTools ExternalLinks { get; }
         public DataConnectionTools DataConnections { get; }
@@ -987,7 +998,14 @@ public partial class ExcelEditor : DocumentPane
             Cleanup.UpdateCommands();
             Charts.UpdateCommands();
             Notes.RefreshCommands();
+            Comments.RefreshCommands();
             Outline.Refresh();
+        }
+
+        internal void CloseAnnotations()
+        {
+            Notes.Close();
+            Comments.Close();
         }
 
         internal void RefreshRowHeight(Worksheet sheet, int row)

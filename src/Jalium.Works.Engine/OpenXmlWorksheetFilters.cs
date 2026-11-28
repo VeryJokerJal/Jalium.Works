@@ -198,7 +198,7 @@ internal static partial class OpenXmlFormat
         int cursor = 0;
         var explicitRows = hidden.Concat(sheet.RowHeights.Keys).Concat(outline.Coordinates).Distinct().Order().ToArray();
         var blank = new Cell("");
-        var records = sheet.Cells.Concat(sheet.Notes.Keys.Union(spillDestinations).Where(address => !sheet.Cells.ContainsKey(address))
+        var records = sheet.Cells.Concat(sheet.Notes.Keys.Union(sheet.CommentThreads.Keys).Union(spillDestinations).Where(address => !sheet.Cells.ContainsKey(address))
             .Select(address => KeyValuePair.Create(address, blank)));
         foreach (var cells in records.OrderBy(item => item.Key).GroupBy(item => item.Key.Row))
         {

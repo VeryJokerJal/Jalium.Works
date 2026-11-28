@@ -219,7 +219,7 @@ public partial class ExcelEditor
             tools.Print.Close();
             tools.Protection.Close();
             tools.Cleanup.Close();
-            tools.Notes.Close();
+            tools.CloseAnnotations();
             tools.Audit.Close();
             tools.Outline.Close();
             tools.Sparklines.Close();

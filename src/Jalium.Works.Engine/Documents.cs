@@ -254,9 +254,15 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
 {
     private readonly ImmutableArray<WorkbookExternalLink> _externalLinks = [];
     private readonly ImmutableArray<WorkbookDataConnection> _dataConnections = [];
+    private readonly ImmutableDictionary<Guid, WorksheetCommentPerson> _commentPeople = ImmutableDictionary<Guid, WorksheetCommentPerson>.Empty;
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
     public ImmutableArray<WorkbookDefinedName> DefinedNames { get; init; } = [];
+    public ImmutableDictionary<Guid, WorksheetCommentPerson> CommentPeople
+    {
+        get => _commentPeople;
+        init => _commentPeople = value ?? ImmutableDictionary<Guid, WorksheetCommentPerson>.Empty;
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<WorkbookExternalLink> ExternalLinks
     {
@@ -284,7 +290,13 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     private readonly ImmutableArray<WorksheetDrawing> _drawings = [];
     private readonly ImmutableArray<WorksheetDrawingPassthrough> _drawingPassthrough = [];
     private readonly ImmutableDictionary<int, double> _columnWidths = ImmutableDictionary<int, double>.Empty;
+    private readonly ImmutableDictionary<CellAddress, WorksheetCommentThread> _commentThreads = ImmutableDictionary<CellAddress, WorksheetCommentThread>.Empty;
     public ImmutableDictionary<CellAddress, WorksheetNote> Notes { get; init; } = ImmutableDictionary<CellAddress, WorksheetNote>.Empty;
+    public ImmutableDictionary<CellAddress, WorksheetCommentThread> CommentThreads
+    {
+        get => _commentThreads;
+        init => _commentThreads = value ?? ImmutableDictionary<CellAddress, WorksheetCommentThread>.Empty;
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public FrozenWorksheetPane FrozenPane { get; init; }
     /// <summary>The worksheet's saved reading direction, also used by context-directed data bars.</summary>

@@ -120,6 +120,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DeleteWorksheetSparklines), "deleteWorksheetSparklines")]
 [JsonDerivedType(typeof(SetWorksheetNote), "setWorksheetNote")]
 [JsonDerivedType(typeof(SetWorksheetNotes), "setWorksheetNotes")]
+[JsonDerivedType(typeof(SetWorksheetCommentThread), "setWorksheetCommentThread")]
 [JsonDerivedType(typeof(SetWorksheetRowHeight), "setWorksheetRowHeight")]
 [JsonDerivedType(typeof(SetWorksheetColumnWidth), "setWorksheetColumnWidth")]
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
@@ -608,6 +609,7 @@ internal static class DocumentValidation
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
                 Sheets(workbook.Sheets);
+                WorksheetCommentRules.Validate(workbook);
                 WorksheetProtectionPolicy.Validate(workbook.Protection);
                 WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
                 WorkbookExternalLinks.Validate(workbook.ExternalLinks);

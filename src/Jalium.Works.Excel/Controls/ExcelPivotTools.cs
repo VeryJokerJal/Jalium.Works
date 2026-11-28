@@ -120,7 +120,7 @@ public partial class ExcelEditor
             tools.SortOpen = false;
             tools.Names.Close(); tools.Validation.Close(); tools.Conditions.Close(); tools.Filters.Close();
             tools.Tables.Close(); tools.Print.Close(); tools.Cleanup.Close(); tools.Charts.Close();
-            tools.Notes.Close(); tools.Audit.Close(); tools.Outline.Close(); tools.GoalSeek.Close(); tools.ArrayFormulas.Close();
+            tools.CloseAnnotations(); tools.Audit.Close(); tools.Outline.Close(); tools.GoalSeek.Close(); tools.ArrayFormulas.Close();
             tools.Sparklines.Close();
             IsOpen = true;
             Reset(sheet, grid.Selection, sheet.PivotAt(grid.Anchor));

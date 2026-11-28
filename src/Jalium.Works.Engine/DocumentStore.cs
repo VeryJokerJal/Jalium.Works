@@ -320,6 +320,8 @@ public static partial class DocumentStore
                 notices.Add(new("EXPORT-XLS-DRAWINGS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表图片、形状和文本框。"));
             if (!workbook.Sheets[0].Notes.IsEmpty)
                 notices.Add(new("EXPORT-XLS-NOTES", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留单元格备注。"));
+            if (!workbook.Sheets[0].CommentThreads.IsEmpty)
+                notices.Add(new("EXPORT-XLS-THREADS", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留线程批注、回复和提及。"));
             if (workbook.Sheets[0].PrintSettings is not null)
                 notices.Add(new("EXPORT-PRINT-SETUP", workbook.Sheets[0].Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留页面设置。"));
             if (workbook.Sheets[0].Cells.Values.Any(cell => cell.IsFormula || cell.Style != null))

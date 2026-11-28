@@ -718,6 +718,24 @@ if (preview.ChangeCount > 0 && preview.BatchError is null)
 
 桌面侧栏由 `ExcelEditor` 的 `PART_ExcelSearchPane` 和默认 JALXAML 模板提供。可定位跨表匹配，预览单项或整批替换，并从选区取样格式。
 
+## Excel 线程批注
+
+`GetCommentThreads` 和 `GetCommentPeople` 读取指定修订的线程和参与者。每个线程有一个单元格锚点和一条初始消息。回复通过 `ParentId` 关联上级消息，初始消息的 `Resolved` 记录解决状态。提及记录正文中的 UTF-16 范围及参与者 ID。新增参与者可随 `SetCommentThread` 一次提交。修改内容时保留已有的消息标识。
+
+```csharp
+var author = new WorksheetCommentPerson(Guid.NewGuid(), "林悦", "林悦", "None");
+var address = new CellAddress(6, 1);
+var message = new WorksheetCommentMessage(Guid.NewGuid(), author.Id, "请核对本期汇总。", DateTimeOffset.UtcNow);
+ExcelSdk.SetCommentThread(session, sheetId, address, new WorksheetCommentThread(message), [author]);
+
+var conversion = ExcelSdk.PreviewCommentAsNote(session, sheetId, address);
+// 宿主显示 conversion.Note、conversion.Losses 和 conversion.BlockedReason，并由用户确认。
+if (userAcceptedConversion && conversion.Note is not null)
+    ExcelSdk.ConvertCommentToNote(session, conversion, acknowledgeLoss: true);
+```
+
+转换按预览修订一次提交。正文、作者与时间合并为传统备注，回复层级、解决状态及提及关联会丢失。正文超出备注容量时预览报告阻塞原因。行列编辑、排序及同簿剪切移动会更新锚点。导出分隔文本时，`PreviewSave` 报告相应的批注损失。 [原生 XLSX 线程和备注占位规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/6383f002-c90b-401c-a1d7-66b97b14cb3e)
+
 ## Excel 数字格式
 
 `ExcelSdk.SetNumberFormat(session, sheetId, selection, code)` 在一次可撤销的编辑中为选区应用原生格式代码。传入 `null` 恢复常规格式。现有数字、文本、公式和其他单元格样式保留。`ExcelSdk.GetCellPresentation(session, sheetId, address, culture)` 可在指定修订中读取相同的显示文字和格式颜色。
