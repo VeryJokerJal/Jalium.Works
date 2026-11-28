@@ -2,21 +2,29 @@
   <PropertyGroup>
     <TargetFramework />
     <TargetFrameworks>net10.0;net10.0-windows10.0.19041.0</TargetFrameworks>
+    <TargetFrameworks Condition="'$(WorksLinuxDesktop)' == 'true'">net10.0</TargetFrameworks>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <IsAotCompatible>true</IsAotCompatible>
     <IsPackable>true</IsPackable>
   </PropertyGroup>
-  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+  <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true'">
+    <NuGetLockFilePath>packages.desktop-linux.lock.json</NuGetLockFilePath>
+    <IsPackable>false</IsPackable>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0' or ('$(TargetFramework)' == 'net10.0' and '$(WorksLinuxDesktop)' == 'true')">
+    <WorksJaliumUi>true</WorksJaliumUi>
+    <DefineConstants>$(DefineConstants);WORKS_JALIUM_UI</DefineConstants>
     <EmbedJalxamlSources>true</EmbedJalxamlSources>
     <EnableCssCodeGeneration>false</EnableCssCodeGeneration>
   </PropertyGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'">
+  <ItemGroup Condition="'$(WorksJaliumUi)' == 'true'">
     <CompilerVisibleProperty Include="JaliumAotCatalogExcludedTypes" />
-    <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" />
+    <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" Condition="'$(WorksLinuxDesktop)' != 'true'" />
+    <PackageReference Include="Jalium.UI" Version="[26.11.1]" Condition="'$(WorksLinuxDesktop)' == 'true'" />
     <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all"
                       Condition="'$(WorksGenerateXamlMetadata)' != 'false'" />
   </ItemGroup>
-  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0' and '$(WorksJaliumUi)' != 'true'">
     <Compile Remove="Controls/**/*.cs" />
   </ItemGroup>
 </Project>

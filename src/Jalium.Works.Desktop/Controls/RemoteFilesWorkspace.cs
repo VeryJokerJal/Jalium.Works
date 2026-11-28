@@ -153,6 +153,10 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
 
         public string Endpoint { get => _endpoint; set => Set(ref _endpoint, value ?? ""); }
         public string Profile { get => _profile; set => Set(ref _profile, value ?? ""); }
+        public Visibility CredentialProfileVisibility => UiState.Visible(OperatingSystem.IsWindows());
+        public string CredentialHint => OperatingSystem.IsWindows()
+            ? "连接成功后，令牌保存在 Windows 凭据管理器中。同名配置可再次使用该令牌。"
+            : "令牌仅用于本次连接，断开连接后需要重新输入。";
         public string Status { get => _status; private set => Set(ref _status, value); }
         public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Rebuild(); } }
         public string NewName { get => _newName; set => Set(ref _newName, value ?? ""); }
@@ -201,19 +205,20 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
         private async Task ConnectAsync(CancellationToken token)
         {
             if (!Uri.TryCreate(Endpoint.Trim().TrimEnd('/') + "/", UriKind.Absolute, out var address)) throw new InvalidOperationException("请输入有效的服务地址。");
-            var credentials = WorksServiceCredentials.OpenWindows(address, Profile.Trim());
             string password = _owner.TakePassword();
+            bool persistent = OperatingSystem.IsWindows();
+            if (!persistent && password.Length == 0)
+                throw new InvalidOperationException("请输入本次连接的服务令牌。");
+            string profile = Profile.Trim();
+            var credentials = persistent ? WorksServiceCredentials.OpenWindows(address, profile) : new(address, new TemporaryCredential(), profile);
             var candidate = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = address, Timeout = TimeSpan.FromSeconds(35) };
             try
             {
-                var authentication = credentials;
+                var authentication = persistent && password.Length != 0 ? new WorksServiceCredentials(address, new TemporaryCredential(), profile) : credentials;
                 if (password.Length != 0)
-                {
-                    authentication = new(address, new TemporaryCredential(), Profile.Trim());
                     await authentication.SaveAsync(password, token);
-                }
                 var snapshot = await new WorksFileSpaceClient(candidate, authentication).GetAsync(token);
-                if (password.Length != 0) await credentials.SaveAsync(password, token);
+                if (!ReferenceEquals(authentication, credentials)) await credentials.SaveAsync(password, token);
                 _http = candidate;
                 _files = new(candidate, credentials);
                 _documents = new(candidate, credentials);

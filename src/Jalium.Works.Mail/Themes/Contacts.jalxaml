@@ -108,7 +108,7 @@
             <Grid Grid.Column="2">
               <StackPanel Visibility="{Binding EmptyEditor}" VerticalAlignment="Center" HorizontalAlignment="Center" Margin="28">
                 <Border Width="50" Height="50" CornerRadius="13" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center" Margin="0,0,0,14">
-                  <TextBlock FontFamily="Segoe Fluent Icons" Text="&#xE779;" FontSize="21" Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" HorizontalAlignment="Center" />
+                  <sdk:WorkGlyph Text="&#xE779;" FontSize="21" Foreground="{DynamicResource Works.Accent}" VerticalAlignment="Center" HorizontalAlignment="Center" />
                 </Border>
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="选择一位联系人" HorizontalAlignment="Center" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="打开联系人详情，或新建一张名片。" HorizontalAlignment="Center" Margin="0,8,0,0" />

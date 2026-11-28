@@ -24,7 +24,7 @@
       <DockPanel LastChildFill="True">
         <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Background="{DynamicResource Works.Selection}"
                 VerticalAlignment="Center" Margin="0,0,11,0">
-          <TextBlock Text="{Binding Icon}" FontFamily="Segoe Fluent Icons" FontSize="14" Foreground="{DynamicResource Works.Accent}"
+          <sdk:WorkGlyph Text="{Binding Icon}" FontSize="14" Foreground="{DynamicResource Works.Accent}"
                      HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
         <StackPanel VerticalAlignment="Center">
@@ -156,7 +156,7 @@
             <Grid Grid.Column="2">
               <StackPanel Visibility="{Binding EmptyDetails}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
                 <Border Width="48" Height="48" CornerRadius="13" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center" Margin="0,0,0,12">
-                  <TextBlock Text="&#xE9D5;" FontFamily="Segoe Fluent Icons" Foreground="{DynamicResource Works.Accent}" FontSize="20"
+                  <sdk:WorkGlyph Text="&#xE9D5;" Foreground="{DynamicResource Works.Accent}" FontSize="20"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="选择或新建一项待办" />

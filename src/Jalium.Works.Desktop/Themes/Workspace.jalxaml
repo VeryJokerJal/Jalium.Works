@@ -51,7 +51,7 @@
               <Grid Grid.Column="1" Width="360" Height="34" HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding LibraryVisibility}">
                 <TextBox x:Name="PART_Search" Style="{StaticResource Works.Field}" Text="{Binding SearchText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          PlaceholderText="搜索工作区" Padding="32,3,48,3" Background="{DynamicResource Works.Paper}" automation:AutomationProperties.Name="搜索工作区" />
-                <TextBlock Style="{StaticResource Works.Glyph}" Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left" FontSize="13"
+                <widgets:WorkGlyph Text="&#xE721;" Margin="11,0,0,0" HorizontalAlignment="Left" FontSize="13"
                            Foreground="{DynamicResource Works.Secondary}" IsHitTestVisible="False" />
                 <Border CornerRadius="4" BorderThickness="1" BorderBrush="{DynamicResource Works.Line}" Padding="4,1"
                         VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,7,0" IsHitTestVisible="False">
@@ -90,7 +90,7 @@
                   <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="2,12,2,0" Padding="7,13,2,1">
                     <StackPanel Orientation="Horizontal">
                       <Border Background="{DynamicResource Works.GreenTint}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Width="32" Height="32">
-                        <TextBlock Style="{StaticResource Works.Glyph}" Text="&#xE7F4;" Foreground="{DynamicResource Works.Accent}" FontSize="14" />
+                        <widgets:WorkGlyph Text="&#xE7F4;" Foreground="{DynamicResource Works.Accent}" FontSize="14" />
                       </Border>
                       <StackPanel Margin="9,0,0,0" VerticalAlignment="Center">
                         <TextBlock Style="{StaticResource Works.BodyText}" Text="本地工作区" FontSize="12" FontWeight="SemiBold" />
@@ -198,7 +198,7 @@
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
               <Border Width="30" Height="29" Background="{Binding Tint}" CornerRadius="6">
-                <TextBlock Style="{StaticResource Works.Glyph}" Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="14" />
+                <widgets:WorkGlyph Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="14" />
               </Border>
               <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="Medium"
                          VerticalAlignment="Center" Margin="9,0,0,0" MaxWidth="235" TextTrimming="CharacterEllipsis" />
@@ -223,7 +223,7 @@
               <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Command="{Binding OpenCommand}" ToolTip="打开文件（Ctrl+O）"
                                 automation:AutomationProperties.Name="打开文件">
                 <StackPanel Orientation="Horizontal">
-                  <TextBlock Style="{StaticResource Works.Glyph}" Text="&#xE838;" Foreground="{DynamicResource Works.Accent}" Margin="0,0,8,0" />
+                  <widgets:WorkGlyph Text="&#xE838;" Foreground="{DynamicResource Works.Accent}" Margin="0,0,8,0" />
                   <TextBlock Text="打开文件" VerticalAlignment="Center" />
                 </StackPanel>
               </widgets:WorkButton>

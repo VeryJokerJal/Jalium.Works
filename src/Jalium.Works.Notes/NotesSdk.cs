@@ -7,7 +7,7 @@ public static partial class NotesSdk
 {
     public const string ThemeUri = "/Jalium.Works.Notes;component/Themes/Notes.jalxaml";
 
-#if WINDOWS
+#if WORKS_JALIUM_UI
     /// <summary>Loads the default lookless workspace theme for an initialized Jalium application.</summary>
     public static Jalium.UI.ResourceDictionary CreateTheme() =>
         Jalium.Works.Sdk.UI.WorksTheme.Load(typeof(NotesWorkspace), ThemeUri);

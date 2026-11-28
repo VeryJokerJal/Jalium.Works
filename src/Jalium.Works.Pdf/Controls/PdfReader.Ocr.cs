@@ -12,7 +12,7 @@ public partial class PdfReader
     private readonly LatestUiRequest _ocrRead = new();
     private readonly LatestUiRequest _ocrWrite = new();
     private readonly Dictionary<int, PdfOcrPage> _ocrPages = [];
-    private ImmutableArray<PdfOcrLanguage> _ocrLanguages;
+    private ImmutableArray<PdfOcrLanguage> _ocrLanguages = default;
     private PdfOcrPane? _ocrPane;
     private int _ocrPage;
     private bool _ocrSearchCue;
@@ -79,6 +79,7 @@ public partial class PdfReader
 
     private void ToggleOcr()
     {
+#if WINDOWS
         if (_tools.OcrVisible)
         {
             DismissOcr();
@@ -108,6 +109,7 @@ public partial class PdfReader
             pane.SetLanguages([]);
             pane.ShowStatus("当前 Windows 系统的文字识别组件不可用。");
         }
+#endif
     }
 
     private void RefreshOcr()
@@ -152,6 +154,7 @@ public partial class PdfReader
 
     private void RecognizeOcr(object? sender, PdfOcrPane.OcrRequest input)
     {
+#if WINDOWS
         if (sender is not PdfOcrPane pane || !ReferenceEquals(pane, _ocrPane) || _pdf is not { } pages || _model is not { } source ||
             !MayExtract || !_tools.OcrVisible || input.PageNumber != _ocrPage) return;
         if (_ocrPages.Count >= 64 && !_ocrPages.ContainsKey(input.PageNumber))
@@ -160,8 +163,10 @@ public partial class PdfReader
             return;
         }
         _ = RecognizeOcrAsync(pane, pages, source, input);
+#endif
     }
 
+#if WINDOWS
     private async Task RecognizeOcrAsync(PdfOcrPane pane, FixedPdfPages pages, ModelPdf source, PdfOcrPane.OcrRequest input)
     {
         using var request = _ocrRead.Begin();
@@ -190,6 +195,7 @@ public partial class PdfReader
             }).ConfigureAwait(false);
         }
     }
+#endif
 
     private void BrowseOcrCopy(object? sender, EventArgs e)
     {
@@ -253,7 +259,7 @@ public partial class PdfReader
         }
 
         public Visibility OcrVisibility => UiState.Visible(_ocrVisible);
-        public Visibility OcrButtonVisibility => UiState.Visible(_owner._ocrPane is not null);
+        public Visibility OcrButtonVisibility => UiState.Visible(OperatingSystem.IsWindows() && _owner._ocrPane is not null);
         public WorksCommand OcrCommand { get; }
         internal void OcrPartChanged()
         {

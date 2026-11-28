@@ -17,7 +17,7 @@
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE72B;" Command="{Binding HomeCommand}" ToolTip="返回工作区"
                                   automation:AutomationProperties.Name="返回工作区" />
                 <Border Width="32" Height="32" Background="{Binding Tint}" CornerRadius="7" Margin="8,0,9,0">
-                  <TextBlock Style="{StaticResource Works.Glyph}" Text="{Binding Icon}" Foreground="{Binding Accent}" />
+                  <widgets:WorkGlyph Text="{Binding Icon}" Foreground="{Binding Accent}" />
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" FontWeight="SemiBold" Text="{Binding Title}" MaxWidth="340" TextTrimming="CharacterEllipsis" />

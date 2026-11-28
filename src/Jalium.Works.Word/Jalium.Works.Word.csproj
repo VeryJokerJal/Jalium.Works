@@ -5,6 +5,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
-    <Using Include="Jalium.Works.Sdk.UI" Condition="'$(TargetFramework)' == 'net10.0-windows10.0.19041.0'" />
+    <Using Include="Jalium.Works.Sdk.UI" Condition="'$(WorksJaliumUi)' == 'true'" />
   </ItemGroup>
 </Project>

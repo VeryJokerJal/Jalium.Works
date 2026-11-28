@@ -31,7 +31,8 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
     private ContactsWorkspace? _contacts;
     private TasksWorkspace? _tasks;
     private RemoteFilesWorkspace? _remoteFiles;
-    private readonly HashSet<string> _opening = new(StringComparer.OrdinalIgnoreCase);
+    internal static StringComparer PathComparer { get; } = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+    private readonly HashSet<string> _opening = new(PathComparer);
     private readonly DispatcherTimer _recoveryTimer = new() { Interval = TimeSpan.FromSeconds(12) };
     private readonly SemaphoreSlim _recoveryGate = new(1, 1);
     private readonly CancellationTokenSource _lifetime = new();
@@ -887,7 +888,7 @@ internal sealed class WorkspaceModel : Bindable, IDisposable
         _ = _window.Dispatcher.BeginInvoke(_preferences.FocusAppearance);
     }
 
-    private static bool SamePath(string left, string right) => string.Equals(left, right, StringComparison.OrdinalIgnoreCase);
+    private static bool SamePath(string left, string right) => PathComparer.Equals(left, right);
     private static string DialogDirectory(string? documentPath)
         => documentPath is not null && Path.GetDirectoryName(documentPath) is { } folder && Directory.Exists(folder) ? folder : "";
     public void WindowStateChanged() => Notify(nameof(MaximizeIcon));

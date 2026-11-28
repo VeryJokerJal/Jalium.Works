@@ -21,7 +21,7 @@
                     HorizontalContentAlignment="Stretch" Padding="8,0" automation:AutomationProperties.Name="{Binding Label}">
       <Grid>
         <Grid.ColumnDefinitions><ColumnDefinition Width="26" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-        <TextBlock Style="{StaticResource Works.BodyText}" FontFamily="Segoe Fluent Icons" Text="{Binding Icon}" VerticalAlignment="Center" />
+        <sdk:WorkGlyph Text="{Binding Icon}" VerticalAlignment="Center" />
         <TextBlock Grid.Column="1" Style="{StaticResource Works.BodyText}" Text="{Binding Label}" VerticalAlignment="Center" />
         <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding Count}" VerticalAlignment="Center" />
       </Grid>
@@ -49,7 +49,7 @@
       <DockPanel LastChildFill="True">
         <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29" Content="保存" Command="{Binding Save}"
                         automation:AutomationProperties.Name="{Binding Name}" />
-        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.BodyText}" FontFamily="Segoe Fluent Icons" FontSize="15"
+        <sdk:WorkGlyph DockPanel.Dock="Left" FontSize="15"
                    Text="&#xE723;" VerticalAlignment="Center" Margin="0,0,10,0" />
         <StackPanel Margin="0,0,8,0">
           <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" TextTrimming="CharacterEllipsis" />
@@ -122,7 +122,7 @@
             <Grid Grid.Column="2" Background="{DynamicResource Works.Paper}">
               <StackPanel Visibility="{Binding WelcomeVisibility}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="22">
                 <Border Width="58" Height="58" CornerRadius="16" Background="{DynamicResource Works.Selection}" HorizontalAlignment="Center">
-                  <TextBlock FontFamily="Segoe Fluent Icons" FontSize="25" Text="&#xE715;" Foreground="{DynamicResource Works.Accent}"
+                  <sdk:WorkGlyph FontSize="25" Text="&#xE715;" Foreground="{DynamicResource Works.Accent}"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="选择一封邮件" HorizontalAlignment="Center" Margin="0,14,0,0" />

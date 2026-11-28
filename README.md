@@ -12,11 +12,11 @@ Jalium Works 是基于 **Jalium.UI 跨平台框架**的原生办公工作区，�
 
 | Works 组件 | 已验证平台 | 用途 |
 | --- | --- | --- |
-| 桌面工作区 | Windows x64，`net10.0-windows10.0.19041.0` | 交互式文档编辑、阅读和个人信息管理 |
-| SDK 图形控件 | Windows x64，`net10.0-windows10.0.19041.0` | 将产品控件和默认主题嵌入 Jalium 应用 |
+| 桌面工作区 | Windows x64，Linux x64（X11） | 交互式文档编辑、阅读和个人信息管理 |
+| SDK 图形控件 | Windows x64（NuGet），Linux x64（源码引用） | 将产品控件和默认主题嵌入 Jalium 应用 |
 | 无窗口 SDK、CLI 和转换服务 | Windows x64、Linux x64，`net10.0` | 批处理、服务部署、文档生成和固定版式输出 |
 
-Linux x64 验证在 Ubuntu 24.04 WSL 完成。Works 的 Linux 桌面、macOS 和移动端仍需完成应用适配与发布验收。Linux 无窗口宿主需要安装覆盖文档文字的字体，或在支持注册字体的导出接口中由宿主提供字体。 [构建与部署要求](docs/Aot.md)
+Linux x64 在 Ubuntu 24.04 WSL 验证。X11 桌面实测保存 DOCX 正文、XLSX 公式与 PPTX 讲者备注，以及打开、搜索和复制 PDF 正文。Wayland 已通过 Weston 启动与窗口呈现验证。Linux 无窗口宿主可以从系统字体目录读取文档字体，也可通过 SDK 注册字体。macOS 和移动端仍待 Works 应用适配与验收。 [构建与部署要求](docs/Aot.md)
 
 ## 办公工作区
 
@@ -62,6 +62,15 @@ dotnet restore Jalium.Works.slnx --locked-mode
 dotnet run --project src/Jalium.Works.Desktop --no-restore
 ```
 
+### Linux 桌面
+
+在运行 X11 的 Linux x64 桌面会话中启用 `WorksLinuxDesktop`。文件对话框由系统 XDG Desktop Portal 提供。PDF 页面渲染使用系统 Poppler GLib 和 Cairo。Ubuntu 24.04 可安装 `libpoppler-glib8t64` 与桌面环境对应的 Portal 后端，中文界面可使用 `fonts-noto-cjk`。 [Linux 桌面依赖与 Native AOT 命令](docs/Aot.md#linux-x64-桌面)
+
+```sh
+dotnet restore src/Jalium.Works.Desktop -p:WorksLinuxDesktop=true --locked-mode
+dotnet run --project src/Jalium.Works.Desktop --no-restore -p:WorksLinuxDesktop=true -- eng/compatibility/fixtures/word-report.docx
+```
+
 ### Windows 或 Linux CLI
 
 在仓库根目录运行。示例检查仓库自带的合成 DOCX，并将结构和兼容性信息输出为 JSON。
@@ -84,7 +93,7 @@ CLI 也提供 `convert`、`cell`、`find-pdf`、`render-png` 和 `validate-pdf`�
 | `Jalium.Works.Notes` | `NotesSdk` | `NotesWorkspace` |
 | `Jalium.Works.Mail` | `MailSdk`、`CalendarSdk`、`ContactsSdk`、`TasksSdk` | `MailWorkspace`、`CalendarWorkspace`、`CalendarReminderCenter`、`ContactsWorkspace`、`TasksWorkspace`、`TaskReminderCenter` |
 
-各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。
+各产品包的 `net10.0` 目标提供无窗口 API，Windows 目标内嵌该产品的控件和默认主题。Linux 图形宿主可以从源码引用所需产品项目，启用 `WorksLinuxDesktop=true` 后编译同一套控件与模板。`Jalium.Works.Sdk` 提供会话、命令、修订快照和远程客户端，`Jalium.Works.Engine` 提供文档模型与事务编辑，`Jalium.Works.Output` 负责固定版式、转换和导出。应用可以使用同一会话读取指定修订、提交命令、计算结果和生成制品。 [Linux 图形宿主接入](docs/SDK.md#嵌入与换肤)
 
 ### 无窗口导出
 
@@ -144,7 +153,7 @@ dotnet test Jalium.Works.slnx -c Release --no-restore
 dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/desktop-win-x64-aot
 ```
 
-发布验证覆盖 Windows x64 桌面、CLI、服务和独立 SDK 示例，以及 Linux x64 无窗口 SDK、CLI 与服务的 Native AOT 产物。实时协作、更多专业办公流程、历史格式深度兼容及其他平台的应用验收仍在推进。 [Native AOT 构建与验收](docs/Aot.md) · [兼容性语料](eng/compatibility/README.md) · [性能基准](docs/Performance.md) · [逐项覆盖状态](docs/requirements.csv)
+发布验证覆盖 Windows x64 桌面、CLI、服务和独立 SDK 示例，以及 Linux x64 桌面、无窗口 SDK、CLI 和服务的 Native AOT 产物。实时协作、更多专业办公流程、历史格式深度兼容及其他平台的应用验收仍在推进。 [Native AOT 构建与验收](docs/Aot.md) · [兼容性语料](eng/compatibility/README.md) · [性能基准](docs/Performance.md) · [逐项覆盖状态](docs/requirements.csv)
 
 ## 开源许可证
 

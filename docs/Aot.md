@@ -1,6 +1,6 @@
 # Native AOT
 
-Jalium Works 使用 .NET 10 Native AOT 发布 Windows x64 桌面端、CLI 和服务。桌面端链接 Jalium 的原生渲染组件。固定版式输出使用 Works 自有库和 .NET。双向文字顺序和受支持的复杂整形由 Works 托管代码计算，Windows 也可使用系统 DirectWrite。
+Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌面端、CLI 与服务。桌面端使用 Jalium 的原生渲染组件。固定版式输出使用 Works 自有库和 .NET。双向文字顺序和受支持的复杂整形由 Works 托管代码计算，Windows 也可使用系统 DirectWrite。
 
 ## 从解决方案发布
 
@@ -26,6 +26,19 @@ dotnet publish samples/Jalium.Works.Sdk.Embedded -c Release -p:WorksNativeAot=tr
 ```
 
 业务项目直接设置 `PublishAot` 和目标 RID。使用 Jalium 原生归档的桌面宿主同时启用 `UseJaliumNativeAot`。编辑器的 JALXAML 模板可替换，宿主新增的 CLR 数据绑定需要保留对应属性。当前 Jalium.UI 26.11.1 的框架程序集和窗口代码生成可能报告裁剪、反射或 AOT 告警。[SDK 接入指南](SDK.md)
+
+## Linux x64 桌面
+
+在 Linux x64 安装 `global.json` 指定的 .NET SDK、Clang 和 zlib 开发包。在桌面会话中运行程序。使用系统 XDG Desktop Portal 及当前桌面对应的后端打开或保存文件。Ubuntu 24.04 的 PDF 页面预览需要 `libpoppler-glib8t64`，它会安装所需的 Cairo 组件。可安装 `fonts-noto-cjk` 覆盖中日韩文。 [Jalium.UI 原生平台状态](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/docs/linux-parity-status.md)
+
+```bash
+dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksLinuxDesktop=true -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/desktop-linux-x64-aot
+./artifacts/desktop-linux-x64-aot/Jalium.Works eng/compatibility/fixtures/word-report.docx
+```
+
+部署时将 `Jalium.Works`、同目录的 Jalium 原生共享库和 `Assets` 一起复制。`WorksLinuxDesktop=true` 为各产品项目选择 `net10.0` 的图形源代码及对应的依赖锁，图形构建默认输出到 `artifacts/linux-desktop`。使用 Windows NuGet 控件的宿主采用 `net10.0-windows10.0.19041.0`，Linux 图形宿主通过 `ProjectReference` 嵌入同一套控件。 [嵌入与换肤](SDK.md#嵌入与换肤)
+
+Ubuntu 24.04 WSL 的 X11 验收覆盖经文件对话框打开 DOCX、保存并重新读取 DOCX 正文、XLSX 原生公式和重算值、PPTX 讲者备注，以及 PDF 文字查找定位与剪贴板复制。引用 Excel 项目的独立 Native AOT 宿主验证了相同模板中的单元格编辑、公式重算和撤销。Wayland 验收使用 Weston 软件合成，检查原生可执行文件创建 `xdg_toplevel` 并提交窗口缓冲区。
 
 ## Linux x64 无窗口宿主
 

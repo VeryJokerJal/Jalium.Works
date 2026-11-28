@@ -9,7 +9,7 @@ public static partial class ExcelSdk
 {
     public const string ThemeUri = "/Jalium.Works.Excel;component/Themes/Excel.jalxaml";
 
-#if WINDOWS
+#if WORKS_JALIUM_UI
     /// <summary>Creates the default Excel control theme for an initialized Jalium application.</summary>
     public static Jalium.UI.ResourceDictionary CreateTheme() => WorksTheme.Load(typeof(ExcelEditor), ThemeUri);
 #endif

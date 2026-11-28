@@ -10,7 +10,7 @@ public static class PdfSdk
 {
     public const string ThemeUri = "/Jalium.Works.Pdf;component/Themes/Pdf.jalxaml";
 
-#if WINDOWS
+#if WORKS_JALIUM_UI
     /// <summary>Creates the default PDF control theme for an initialized Jalium application.</summary>
     public static Jalium.UI.ResourceDictionary CreateTheme() => WorksTheme.Load(typeof(PdfReader), ThemeUri);
 #endif
@@ -105,14 +105,14 @@ public static class PdfSdk
         CancellationToken cancellationToken = default) =>
         PdfProtection.WriteAsync(GetDocument(session, revision), userPassword, ownerPassword, options ?? new(), cancellationToken);
 
-#if WINDOWS
-    /// <summary>Builds a flattened, redacted copy using the same Windows renderer as the PDF reader.</summary>
+#if WORKS_JALIUM_UI
+    /// <summary>Builds a flattened, redacted copy using the platform renderer from the PDF reader.</summary>
     public static Task<PdfDocument> CreateRedactedCopyAsync(WorksSession session, ImmutableArray<PdfRedactionRegion> regions,
         int dpi = PdfRedaction.DefaultDpi, IProgress<PdfRedactionProgress>? progress = null, long? revision = null,
         CancellationToken cancellationToken = default) =>
-        CreateWindowsRedactedCopyAsync(GetDocument(session, revision), regions, dpi, progress, cancellationToken);
+        CreatePlatformRedactedCopyAsync(GetDocument(session, revision), regions, dpi, progress, cancellationToken);
 
-    internal static async Task<PdfDocument> CreateWindowsRedactedCopyAsync(PdfDocument source, ImmutableArray<PdfRedactionRegion> regions,
+    internal static async Task<PdfDocument> CreatePlatformRedactedCopyAsync(PdfDocument source, ImmutableArray<PdfRedactionRegion> regions,
         int dpi, IProgress<PdfRedactionProgress>? progress, CancellationToken cancellationToken)
     {
         FixedPdfPages? pages = null;
@@ -130,6 +130,9 @@ public static class PdfSdk
         }
     }
 
+#endif
+
+#if WINDOWS
     /// <summary>Returns the OCR languages available on this Windows system.</summary>
     public static ImmutableArray<PdfOcrLanguage> GetOcrLanguages() => WindowsPdfOcr.GetLanguages();
 

@@ -317,6 +317,17 @@ await documents.DownloadAsync(doc.Id, copy, committed.Revision, token);
 
 在 Windows Jalium 宿主里引用所需产品包，然后在应用资源中合并它的默认主题。产品主题内置所需的共享基础资源。下例使用 `Jalium.Works.Word`，主题路径也可从 `WordSdk.ThemeUri` 取得。
 
+Linux x64 图形宿主使用 `net10.0` 和 `linux-x64`。将产品项目作为 `ProjectReference` 引入，用 `-p:WorksLinuxDesktop=true` 构建整个宿主。Windows NuGet 包中的 `net10.0` 资产用于无窗口 API。
+
+```xml
+<ItemGroup>
+  <ProjectReference Include="../Jalium.Works/src/Jalium.Works.Word/Jalium.Works.Word.csproj" />
+  <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all" />
+</ItemGroup>
+```
+
+Windows 和 Linux 图形宿主使用相同的 JALXAML 资源路径。
+
 ```xml
 <ResourceDictionary Source="/Jalium.Works.Word;component/Themes/Word.jalxaml" />
 ```
@@ -327,7 +338,7 @@ await documents.DownloadAsync(doc.Id, copy, committed.Revision, token);
 Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 ```
 
-产品模板使用公共的工作区颜色资源。在产品主题之后合并 `WorksAppearance.CreatePalette(WorksAppearanceMode.Dark)` 或 `WorksAppearanceMode.HighContrast` 以覆盖界面用色。`WorksAppearance.SetReduceMotion(window, true)` 为后代编辑控件提供减少动态效果的偏好。这两个入口位于 Windows 目标的 `Jalium.Works.Sdk.UI` 命名空间内。
+产品模板使用公共的工作区颜色资源。在产品主题之后合并 `WorksAppearance.CreatePalette(WorksAppearanceMode.Dark)` 或 `WorksAppearanceMode.HighContrast` 以覆盖界面用色。`WorksAppearance.SetReduceMotion(window, true)` 为后代编辑控件提供减少动态效果的偏好。这两个入口位于图形构建的 `Jalium.Works.Sdk.UI` 命名空间内。
 
 在窗口中声明该产品的编辑控件。
 

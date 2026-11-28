@@ -534,7 +534,7 @@ public partial class PdfReader : DocumentPane
             AnnotationCommand = new(owner.ToggleAnnotations, () => owner._pdf is not null && !owner.IsProtected && owner._annotationPane is not null);
             FormCommand = new(owner.ToggleForms, () => owner._pdf is not null && !owner.IsProtected && owner._formPane is not null);
             ContentEditCommand = new(owner.ToggleContentEdit, () => owner._pdf is not null && !owner.IsProtected && owner._contentPane is not null);
-            OcrCommand = new(owner.ToggleOcr, () => owner._pdf is not null && owner.MayExtract && owner._ocrPane is not null);
+            OcrCommand = new(owner.ToggleOcr, () => OperatingSystem.IsWindows() && owner._pdf is not null && owner.MayExtract && owner._ocrPane is not null);
             RedactionCommand = new(owner.ToggleRedaction, () => owner.MayRedact);
             UnlockCommand = new(owner.Unlock, () => CanUnlock);
             LockCommand = new(owner.LockPdf, () => owner._access?.Info.IsEncrypted == true);

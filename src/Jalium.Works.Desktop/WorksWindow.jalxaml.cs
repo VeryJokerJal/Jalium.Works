@@ -153,7 +153,7 @@ public partial class WorksWindow : Window
     private async Task OpenTransferredFilesAsync(ImmutableArray<string> paths)
     {
         const int maximumFiles = 12;
-        var candidates = paths.Where(IsWorkspaceFile).Distinct(StringComparer.OrdinalIgnoreCase).Take(maximumFiles).ToArray();
+        var candidates = paths.Where(IsWorkspaceFile).Distinct(WorkspaceModel.PathComparer).Take(maximumFiles).ToArray();
         int skipped = paths.Length - candidates.Length;
         var failures = new List<string>();
         foreach (var path in candidates)

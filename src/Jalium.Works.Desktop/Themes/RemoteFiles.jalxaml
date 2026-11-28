@@ -18,7 +18,7 @@
       <DockPanel>
         <Border DockPanel.Dock="Left" Width="34" Height="34" CornerRadius="9" Margin="0,0,11,0" VerticalAlignment="Center"
                 Background="{DynamicResource Works.Selection}">
-          <TextBlock Text="{Binding Icon}" FontFamily="Segoe Fluent Icons" FontSize="15" Foreground="{DynamicResource Works.Accent}"
+          <sdk:WorkGlyph Text="{Binding Icon}" FontSize="15" Foreground="{DynamicResource Works.Accent}"
                      HorizontalAlignment="Center" VerticalAlignment="Center" />
         </Border>
         <StackPanel VerticalAlignment="Center">
@@ -59,17 +59,17 @@
                   BorderThickness="1" CornerRadius="14" Padding="25" Width="510" MaxWidth="510" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="18">
             <StackPanel>
               <TextBlock Style="{StaticResource Works.SectionTitle}" Text="连接 Works 服务" FontSize="23" />
-              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="使用服务地址和访问令牌连接。已保存的令牌可通过同名凭据配置再次使用。"
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="使用服务地址和访问令牌连接。"
                          TextWrapping="Wrap" Margin="0,6,0,17" />
               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="服务地址" />
               <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="480" Text="{Binding Endpoint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                        automation:AutomationProperties.Name="文件空间服务地址" />
-              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="凭据配置" />
+              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="凭据配置" Visibility="{Binding CredentialProfileVisibility}" />
               <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="80" Text="{Binding Profile, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                       automation:AutomationProperties.Name="文件空间凭据配置" />
+                       automation:AutomationProperties.Name="文件空间凭据配置" Visibility="{Binding CredentialProfileVisibility}" />
               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="服务令牌" />
               <PasswordBox x:Name="PART_FileSpaceToken" MaxLength="240" Height="35" Margin="0,4,0,9" automation:AutomationProperties.Name="文件空间服务令牌" />
-              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="首次连接成功后，令牌保存到 Windows 凭据管理器。" TextWrapping="Wrap" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CredentialHint}" TextWrapping="Wrap" />
               <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="连接文件空间" Height="35" Command="{Binding Connect}"
                               HorizontalAlignment="Left" Margin="0,15,0,0" />
             </StackPanel>
@@ -110,7 +110,7 @@
             <Grid Grid.Column="2">
               <StackPanel Visibility="{Binding EmptySelection}" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20">
                 <Border Width="48" Height="48" CornerRadius="13" HorizontalAlignment="Center" Margin="0,0,0,12" Background="{DynamicResource Works.Selection}">
-                  <TextBlock Text="&#xE8B7;" FontFamily="Segoe Fluent Icons" Foreground="{DynamicResource Works.Accent}" FontSize="21"
+                  <sdk:WorkGlyph Text="&#xE8B7;" Foreground="{DynamicResource Works.Accent}" FontSize="21"
                              HorizontalAlignment="Center" VerticalAlignment="Center" />
                 </Border>
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="选择一个文件" />

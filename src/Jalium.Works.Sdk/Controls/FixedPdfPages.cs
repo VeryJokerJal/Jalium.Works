@@ -1,3 +1,4 @@
+#if WINDOWS
 using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.UI.Media.Imaging;
@@ -10,8 +11,6 @@ using NativeBitmapDecoder = Windows.Graphics.Imaging.BitmapDecoder;
 using NativeBitmapEncoder = Windows.Graphics.Imaging.BitmapEncoder;
 
 namespace Jalium.Works.Sdk.UI;
-
-internal sealed record FixedPdfFrame(Size DisplaySize, DecodedImage Image);
 
 internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream input, int pageCount, bool limitPrintResolution) : IDisposable
 {
@@ -157,3 +156,4 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
 
     public void Dispose() => _lifetime.Dispose();
 }
+#endif

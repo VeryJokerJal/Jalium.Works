@@ -2,9 +2,11 @@
 
 ## 交付配置
 
-桌面目标为 Windows x64，Jalium.UI 26.11.1 与 .NET 10。SDK 无窗口示例和原生嵌入示例以独立 NuGet 消费者验证。使用 Excel 16.0.20625.20108 x64 生成并计算的两份工作簿，Works 在 16 个查找与引用用例和 9 个命名公式用例上的结果一致。跨应用参考版本、字体、输入法、打印设备和大容量基准仍待冻结。
+桌面目标为 Windows x64 和 Linux x64，使用 Jalium.UI 26.11.1 与 .NET 10。Windows SDK 无窗口和原生嵌入示例以独立 NuGet 消费者验证。Ubuntu 24.04 WSL 的 X11 会话验证 DOCX、XLSX、PPTX 的交互编辑与保存，以及 PDF 的渲染与文字复制。使用 Excel 16.0.20625.20108 x64 生成并计算的两份工作簿，Works 在 16 个查找与引用用例和 9 个命名公式用例上的结果一致。跨应用参考版本、字体、输入法、打印设备和大容量基准仍待冻结。
 
-0.38.0 的 Word、Excel、PowerPoint、PDF、Notes 和 Mail SDK 分别发布。每个 Windows 模块内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 发布配置覆盖 Windows x64 桌面、转换 CLI、文档 API 和独立示例，以及 Ubuntu 24.04 WSL 下的 Linux x64 无界面 SDK、CLI 和 API。[Native AOT 构建与验收](Aot.md)
+0.38.0 的 Word、Excel、PowerPoint、PDF、Notes 和 Mail SDK 分别发布。Windows 图形 NuGet 和 Linux 图形源码构建均内嵌本产品的 Lookless Controls、默认主题和已编译主题资源。宿主可通过各产品的 `CreateTheme()` 或 JALXAML 字典加载主题、替换控件模板，并为编辑器绑定自己的数据。Native AOT 配置覆盖 Windows 和 Linux x64 的桌面、转换 CLI、文档 API 和 SDK 宿主。 [Native AOT 构建与验收](Aot.md)
+
+Linux 桌面使用系统 Poppler GLib 和 Cairo 渲染 PDF 页面。PDF 扫描识别使用 Windows 的系统 OCR。文件空间在 Windows 使用凭据管理器，在 Linux 将访问令牌保留于当前连接。 [Linux 桌面部署](Aot.md#linux-x64-桌面)
 
 桌面 Excel 支持简体中文、英语和德语公式编辑，并以统一表达保存 XLSX 和 JWORK。Word 提供离线校对、局部语言、个人词典和可撤销的建议应用。Notes 提供带压力的墨迹数据、套索和整笔擦除，文字和数学识别由宿主提供。Mail 的本地日历支持日、周、月和议程视图、时区切换、重复实例和 ICS。桌面可编辑或删除指定重复范围，并在工作区运行期间后台检查本地提醒。跨设备提醒和实例级邀请待实施。[SDK 接口](SDK.md)
 

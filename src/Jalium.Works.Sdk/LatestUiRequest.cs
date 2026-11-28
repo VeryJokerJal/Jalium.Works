@@ -91,7 +91,7 @@ internal sealed class LatestUiRequest : IDisposable
     }
 }
 
-// WinRT can use a PDF's input until the last native page operation has settled.
+// The PDF renderer may retain its input until the last native page operation has settled.
 internal sealed class PdfResourceLifetime(IDisposable resource) : IDisposable
 {
     private readonly object _gate = new();

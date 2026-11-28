@@ -8,6 +8,7 @@
     <Product>Jalium Works</Product>
     <Authors>Jalium Works</Authors>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
+    <ArtifactsPath Condition="'$(WorksLinuxDesktop)' == 'true' and '$(ArtifactsPath)' == ''">$(MSBuildThisFileDirectory)artifacts/linux-desktop</ArtifactsPath>
   </PropertyGroup>
   <PropertyGroup Condition="'$(MSBuildProjectName)' == 'Jalium.Works.Engine' Or '$(MSBuildProjectName)' == 'Jalium.Works.Output' Or '$(MSBuildProjectName)' == 'Jalium.Works.Sdk' Or '$(MSBuildProjectName)' == 'Jalium.Works.Word' Or '$(MSBuildProjectName)' == 'Jalium.Works.Excel' Or '$(MSBuildProjectName)' == 'Jalium.Works.PowerPoint' Or '$(MSBuildProjectName)' == 'Jalium.Works.Pdf' Or '$(MSBuildProjectName)' == 'Jalium.Works.Notes' Or '$(MSBuildProjectName)' == 'Jalium.Works.Mail'">
     <PackageReadmeFile>README.md</PackageReadmeFile>

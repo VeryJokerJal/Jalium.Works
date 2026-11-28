@@ -17,6 +17,8 @@ Jalium Works 源码采用 Apache-2.0。项目文件和 NuGet 锁文件记录实�
 | [MimeKitLite](https://github.com/jstedfast/MimeKit) | 读取和写入邮件 | MIT |
 | [.NET 与 ASP.NET Core](https://dotnet.microsoft.com/) | 运行时、AOT 与服务端 | MIT，发布分发包含相应的第三方声明 |
 
+Linux 桌面的 PDF 页面预览使用发行版提供的 Poppler GLib 和 Cairo。桌面包随附 Jalium 的原生组件，Poppler 与 Cairo 由系统包管理器提供。`Jalium.Works.Output` 与无窗口 CLI 的 PDF 和 PNG 输出依赖 .NET 和 Works Engine。 [Poppler GLib API](https://poppler.freedesktop.org/api/glib/PopplerDocument.html)
+
 `Jalium.Works.Output` 使用 .NET 实现 SVG 预览、纯图形幻灯片的标准 PDF 和分块 PNG 输出，以及部分未加密 PDF 的页面属性、导航、文字读取、搜索、单栏文字恢复、页面提取与合并。托管读取器支持符合条件的增量版、线性化版、混合交叉引用和对象流。对于带前导数据的文件，交叉引用偏移可以从文件起点或 PDF 文件头起算。页数读取可容忍部分不影响页树的页面几何缺陷。普通读取支持最多 256 个修订，受总解析预算约束。文字读取覆盖符合条件的 TrueType 和带 ToUnicode 映射的水平复合字体，也支持 WinAnsi Type 1 字体，以及采用 Adobe StandardEncoding、MacRoman 和受支持的字形替换的标准 Courier、Helvetica 和 Times。托管搜索覆盖符合条件的旋转文字、复用内容和语义标记。整本重排保留符合条件的 PDF 永久文件标识、文档信息、目录名称树、印前分色组和文件尾部的私有字符串。摘页可保留存于间接对象中的作者、主题和关键词，并在用户确认后移除受支持的名称树和分色关联。Word PDF/UA 的结构标签由托管写入器生成，合规校验使用 veraPDF。
 
 `.NET` 密码学 API 可校验符合条件的单修订 PDF。传统 RC4 和标准 AES-128 的 ASCII 口令，以及符合托管 SASLprep 范围的 AES-256 Unicode 口令，可验证用户或所有者身份及有效权限。AES-256 写入器应用规范化、双向文字校验和 127 字节限制，并拒绝处理后为空或与用户口令相同的所有者口令。获得提取权限后，可复制、查找及恢复符合条件的文字。用户凭据为空的受保护 PDF 也要求显式授权。

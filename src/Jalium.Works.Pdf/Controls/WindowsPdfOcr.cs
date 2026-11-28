@@ -1,3 +1,4 @@
+#if WINDOWS
 using System.Collections.Immutable;
 using Windows.Globalization;
 using Windows.Graphics.Imaging;
@@ -67,3 +68,4 @@ internal static class WindowsPdfOcr
         return languages.Count == 0 ? null : OcrEngine.TryCreateFromLanguage(languages[0]);
     }
 }
+#endif

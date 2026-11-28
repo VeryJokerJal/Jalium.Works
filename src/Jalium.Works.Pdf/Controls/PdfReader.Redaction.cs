@@ -204,7 +204,7 @@ public partial class PdfReader
             var progress = new RedactionProgress(value =>
                 _ = UiState.PublishAsync(Dispatcher, request,
                     () => pane.SetStatus($"正在处理第 {value.RenderedPages} / {value.TotalPages} 页…")));
-            var sanitized = await PdfSdk.CreateWindowsRedactedCopyAsync(source, copy.Regions, PdfRedaction.DefaultDpi, progress,
+            var sanitized = await PdfSdk.CreatePlatformRedactedCopyAsync(source, copy.Regions, PdfRedaction.DefaultDpi, progress,
                 request.Token).ConfigureAwait(false);
             await AtomicFile.WriteAsync(path, sanitized.Bytes.AsMemory(), overwrite: false, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>

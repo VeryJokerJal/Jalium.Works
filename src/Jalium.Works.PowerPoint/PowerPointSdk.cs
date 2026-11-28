@@ -13,7 +13,7 @@ public static partial class PowerPointSdk
 {
     public const string ThemeUri = "/Jalium.Works.PowerPoint;component/Themes/PowerPoint.jalxaml";
 
-#if WINDOWS
+#if WORKS_JALIUM_UI
     /// <summary>Creates the default PowerPoint control theme for an initialized Jalium application.</summary>
     public static Jalium.UI.ResourceDictionary CreateTheme() => WorksTheme.Load(typeof(PowerPointEditor), ThemeUri);
 #endif

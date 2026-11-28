@@ -10,14 +10,24 @@
     <ApplicationIcon>Assets/JaliumWorks.ico</ApplicationIcon>
     <IsPackable>false</IsPackable>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(WorksLinuxDesktop)' == 'true'">
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <ApplicationManifest />
+    <ApplicationIcon />
+    <NuGetLockFilePath>packages.linux.lock.json</NuGetLockFilePath>
+  </PropertyGroup>
   <PropertyGroup Condition="'$(WorksNativeAot)' == 'true'">
     <PublishAot>true</PublishAot>
-    <UseJaliumNativeAot>true</UseJaliumNativeAot>
+    <UseJaliumNativeAot Condition="'$(WorksLinuxDesktop)' != 'true'">true</UseJaliumNativeAot>
     <DebugType Condition="'$(Configuration)' == 'Release'">none</DebugType>
-    <NuGetLockFilePath>packages.aot.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(WorksLinuxDesktop)' != 'true'">packages.aot.lock.json</NuGetLockFilePath>
+    <NuGetLockFilePath Condition="'$(WorksLinuxDesktop)' == 'true'">packages.linux.aot.lock.json</NuGetLockFilePath>
   </PropertyGroup>
   <ItemGroup>
-    <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" />
+    <PackageReference Include="Jalium.UI.Desktop" Version="[26.11.1]" Condition="'$(WorksLinuxDesktop)' != 'true'" />
+    <PackageReference Include="Jalium.UI" Version="[26.11.1]" Condition="'$(WorksLinuxDesktop)' == 'true'" />
     <PackageReference Include="Jalium.UI.Xaml.SourceGenerator" Version="[26.11.1]" PrivateAssets="all" />
     <ProjectReference Include="../Jalium.Works.Word/Jalium.Works.Word.csproj" />
     <ProjectReference Include="../Jalium.Works.Excel/Jalium.Works.Excel.csproj" />

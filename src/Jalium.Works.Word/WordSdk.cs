@@ -8,7 +8,7 @@ public static partial class WordSdk
 {
     public const string ThemeUri = "/Jalium.Works.Word;component/Themes/Word.jalxaml";
 
-#if WINDOWS
+#if WORKS_JALIUM_UI
     /// <summary>Creates the default Word control theme for an initialized Jalium application.</summary>
     public static Jalium.UI.ResourceDictionary CreateTheme() => WorksTheme.Load(typeof(WordEditor), ThemeUri);
 #endif
