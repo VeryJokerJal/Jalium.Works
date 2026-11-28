@@ -152,6 +152,8 @@ internal static class WorksheetValidationRules
         WorkbookDocument Apply(WorkbookDocument workbook, DocumentEdit pending)
         {
             if (pending is SetCells cells) return cells.ApplyTo(workbook, issues);
+            if (pending is AutoFillWorksheetRange fill) return fill.ApplyTo(workbook, issues);
+            if (pending is MoveWorksheetRange move) return move.ApplyTo(workbook, issues);
             if (pending is EditBatch batch)
             {
                 foreach (var item in batch.Edits) workbook = Apply(workbook, item);

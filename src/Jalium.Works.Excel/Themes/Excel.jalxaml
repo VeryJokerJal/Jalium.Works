@@ -322,6 +322,8 @@
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,4">
             <WrapPanel ItemHeight="34">
               <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                <sdk:WorkButton Height="30" Padding="8,0" Content="剪切" Command="{Binding CutCommand}" ToolTip="剪切（Ctrl+X）" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="复制" Command="{Binding CopyCommand}" ToolTip="复制（Ctrl+C）" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="粘贴" Command="{Binding PasteCommand}"
                                 AccessibleName="粘贴到工作表" ToolTip="粘贴（Ctrl+V）" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="选择性粘贴" Command="{Binding PasteSpecial.Toggle}"
@@ -336,6 +338,8 @@
               <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                 <sdk:WorkButton Height="30" Padding="8,0" Content="向下填充" Command="{Binding FillCommand}" CommandParameter="Down" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="向右填充" Command="{Binding FillCommand}" CommandParameter="Right" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="填充序列" Command="{Binding RangeFill.Toggle}"
+                                IsCurrent="{Binding RangeFill.IsOpen}" ToolTip="按样本延伸数字、日期和公式" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="排序" IsCurrent="{Binding Sort.IsOpen}" Command="{Binding Sort.Toggle}" />
                 <sdk:WorkButton Height="30" Padding="8,0" Content="筛选" IsCurrent="{Binding Filters.IsActive}" Command="{Binding Filters.Toggle}"
                                 AccessibleName="筛选工作表" />
@@ -444,6 +448,47 @@
                   </WrapPanel>
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,5,0,0" Text="{Binding PasteSpecial.Message}"
                              Visibility="{Binding PasteSpecial.MessageVisibility}" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Margin="13,7,13,4" Padding="12,8" Background="{DynamicResource Works.Paper}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7"
+                    Visibility="{Binding RangeFill.PanelVisibility}">
+              <DockPanel>
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" VerticalAlignment="Top"
+                                Height="32" Width="32" Icon="&#xE711;" Command="{Binding RangeFill.Dismiss}" AccessibleName="关闭填充序列" />
+                <StackPanel>
+                  <WrapPanel ItemHeight="25" Margin="0,0,0,5">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="填充序列" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选区" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding RangeFill.Selection}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </WrapPanel>
+                  <WrapPanel ItemHeight="37">
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Width="94" Height="33" Margin="0,0,9,0"
+                              SelectedIndex="{Binding RangeFill.DirectionIndex, Mode=TwoWay}" automation:AutomationProperties.Name="序列填充方向">
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="向下" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="向右" />
+                    </ComboBox>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Width="112" Height="33" Margin="0,0,13,0"
+                              SelectedIndex="{Binding RangeFill.ModeIndex, Mode=TwoWay}" automation:AutomationProperties.Name="填充方式">
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="自动识别" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="重复样本" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="线性序列" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="增长序列" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按天" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按工作日" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按月" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="按年" />
+                    </ComboBox>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="样本数" Margin="0,0,7,0" VerticalAlignment="Center" />
+                    <TextBox Style="{StaticResource Works.Field}" Width="49" Height="33" MaxLength="5" Margin="0,0,13,0"
+                             Text="{Binding RangeFill.SampleSize, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             ToolTip="从选区起点取几行或几列作样本" automation:AutomationProperties.Name="填充样本数" />
+                    <CheckBox Content="仅填充可见单元格" IsChecked="{Binding RangeFill.VisibleOnly, Mode=TwoWay}" Margin="0,0,16,0" VerticalAlignment="Center" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="33" Padding="13,0" Content="应用填充" Command="{Binding RangeFill.Apply}" />
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,5,0,0" Text="{Binding RangeFill.Message}"
+                             Visibility="{Binding RangeFill.MessageVisibility}" TextWrapping="Wrap" />
                 </StackPanel>
               </DockPanel>
             </Border>

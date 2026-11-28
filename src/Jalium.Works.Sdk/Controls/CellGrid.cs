@@ -14,7 +14,7 @@ namespace Jalium.Works.Sdk.UI;
 internal readonly record struct SheetViewState(CellAddress Anchor, CellAddress Edge, int Row, int Column);
 internal sealed record GridCellEdit(CellAddress Address, string Text);
 
-public class CellGrid : Control
+public partial class CellGrid : Control
 {
     private CellSurface? _surface;
     private ScrollBar? _vertical;
@@ -153,6 +153,7 @@ public class CellGrid : Control
 
     public override void OnApplyTemplate()
     {
+        CancelRangeGesture();
         if (_surface is not null)
         {
             _surface.SizeChanged -= SurfaceSizeChanged;
@@ -170,6 +171,7 @@ public class CellGrid : Control
         _vertical = GetTemplateChild("PART_Vertical") as ScrollBar;
         _horizontal = GetTemplateChild("PART_Horizontal") as ScrollBar;
         _input = GetTemplateChild("PART_InlineEditor") as TextBox;
+        BindRangeAdorners();
         _editing = false;
         if (_surface is not null)
         {
@@ -205,6 +207,7 @@ public class CellGrid : Control
         IReadOnlyList<double>? columnWidths = null, bool clipCellText = false)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
+        if (!ReferenceEquals(_sheet, sheet)) CancelRangeGesture();
         if (changedSheet) _validationMarks = [];
         bool changedFilters = _sheet?.Tables != sheet?.Tables || _sheet?.AutoFilter != sheet?.AutoFilter;
         if (changedFilters)
@@ -295,6 +298,7 @@ public class CellGrid : Control
         UpdateRange();
         if (scroll)
             EnsureVisible(edge);
+        RefreshRangeAdorners();
         _surface?.InvalidateVisual();
         Selected?.Invoke(this, EventArgs.Empty);
         _automation?.RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated);
@@ -330,6 +334,12 @@ public class CellGrid : Control
         CommitEditor();
         Focus();
         var address = AddressAt(point);
+        if (point.X >= RowHeaderWidth && point.Y >= HeaderHeight && e.ClickCount == 1 &&
+            StartRangeGesture(point, address, (e.KeyboardModifiers & ModifierKeys.Shift) != 0))
+        {
+            e.Handled = true;
+            return;
+        }
         if (point.X < RowHeaderWidth && point.Y < HeaderHeight)
             Select(default, new CellAddress(RowLimit - 1, ColumnLimit - 1), scroll: false);
         else if (point.Y < HeaderHeight)
@@ -357,13 +367,11 @@ public class CellGrid : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
-        if (!_dragging || _surface is null || !IsMouseCaptured)
-            return;
+        if (_surface is null) return;
         var point = e.GetPosition(_surface);
-        int rowDelta = point.Y >= _surface.ActualHeight ? 1 : point.Y < 0 ? -1 : 0;
-        int columnDelta = point.X >= _surface.ActualWidth ? 1 : point.X < 0 ? -1 : 0;
-        if (rowDelta != 0 || columnDelta != 0)
-            MoveViewport(_firstRow + rowDelta, _firstColumn + columnDelta);
+        if (MoveRangeGesture(point)) { e.Handled = true; return; }
+        if (!_dragging || !IsMouseCaptured) return;
+        ScrollForDrag(point);
         Select(_anchor, AddressAt(point), scroll: false);
         e.Handled = true;
     }
@@ -371,12 +379,20 @@ public class CellGrid : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (FinishRangeGesture((e.KeyboardModifiers & ModifierKeys.Control) != 0)) { e.Handled = true; return; }
         if (!_dragging)
             return;
         _dragging = false;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
         e.Handled = true;
+    }
+
+    protected override void OnLostMouseCapture()
+    {
+        base.OnLostMouseCapture();
+        _dragging = false;
+        CancelRangeGesture();
     }
 
     protected override void OnMouseWheel(MouseWheelEventArgs e)
@@ -395,6 +411,12 @@ public class CellGrid : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (!e.Handled && e.Key == Key.Escape && _rangeGesture is not null)
+        {
+            CancelRangeGesture();
+            e.Handled = true;
+            return;
+        }
         if (e.Handled || _editing || _sheet is null || _visibleRowCount == 0 || _visibleColumnCount == 0)
             return;
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
@@ -782,6 +804,7 @@ public class CellGrid : Control
                 CommitEditor();
             else PositionInput();
         }
+        RefreshRangeAdorners();
         _surface?.InvalidateVisual();
         ViewportChanged?.Invoke(this, EventArgs.Empty);
     }

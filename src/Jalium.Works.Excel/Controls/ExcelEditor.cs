@@ -73,6 +73,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingEntry))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutlineRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PasteTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RangeFillTools))]
     public ExcelEditor() : base(DocumentKind.Workbook)
     {
         _tools = new SheetTools(this);
@@ -93,6 +94,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.CopyRequested -= Copy;
             _grid.CutRequested -= Cut;
             _grid.PasteRequested -= Paste;
+            _grid.RangeDragCompleted -= GridRangeDragged;
             _grid.PreviewKeyDown -= ClipboardShortcut;
             _grid.DragOver -= PictureDragOver;
             _grid.Drop -= PictureDrop;
@@ -130,6 +132,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.CopyRequested += Copy;
             _grid.CutRequested += Cut;
             _grid.PasteRequested += Paste;
+            _grid.RangeDragCompleted += GridRangeDragged;
             _grid.PreviewKeyDown += ClipboardShortcut;
             _grid.DragOver += PictureDragOver;
             _grid.Drop += PictureDrop;
@@ -183,6 +186,8 @@ public partial class ExcelEditor : DocumentPane
     protected override void SessionChanged()
     {
         CancelSearch();
+        CancelCut();
+        _tools.RangeFill.Close();
         _tools.SortOpen = false;
         _tools.Protection.Close();
         _tools.Cleanup.Close();
@@ -240,6 +245,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.Restore(_views.GetValueOrDefault(_selectedSheet));
         if (_formulaBox is not null)
             _formulaBox.IsReadOnly = !CanEdit;
+        RefreshCutOutline(Session?.Snapshot);
         UpdateSelection();
     }
 
@@ -404,6 +410,7 @@ public partial class ExcelEditor : DocumentPane
         _formulaDirty = false;
         var selected = grid.Selection;
         _tools.PasteSpecial.RefreshTarget();
+        _tools.RangeFill.Refresh();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
@@ -599,20 +606,14 @@ public partial class ExcelEditor : DocumentPane
     private void Copy(object? sender, EventArgs e)
         => CopySelection();
 
-    private void Cut(object? sender, EventArgs e)
-    {
-        if (CanEdit && CopySelection(textOnly: true))
-            Clear(sender, e);
-    }
-
-    private bool CopySelection(bool textOnly = false)
+    private bool CopySelection()
     {
         if (_grid is not { } grid || ActiveSheet is not { } sheet || _calculation is not { } calculation) return false;
         try
         {
             var source = ExcelSdk.CopyCells(sheet, grid.Selection, calculation);
-            if (textOnly) Clipboard.SetText(source.ToDelimitedText());
-            else CopyToSystemClipboard(source);
+            CopyToSystemClipboard(source);
+            CancelCut();
             _tools.PasteSpecial.Close();
             return true;
         }
@@ -632,6 +633,7 @@ public partial class ExcelEditor : DocumentPane
         {
             CommitPendingInput();
             if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
+            if (await TryPasteCutAsync(data, grid, sheet, session)) return;
             var destination = grid.Anchor;
             if (ReadWorksheetClipboard(data) is { } cells)
                 PasteWorksheetCells(grid, sheet, session.Snapshot, cells, default);
@@ -717,6 +719,8 @@ public partial class ExcelEditor : DocumentPane
         var after = grid.Anchor;
         var snapshot = session.Snapshot;
         CancelSearch();
+        CancelCut();
+        _tools.RangeFill.Close();
         using var cancellation = new CancellationTokenSource();
         _searchCancellation = cancellation;
         _tools.IsSearching = true;
@@ -776,6 +780,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.ViewportChanged -= ChartViewportChanged;
             _grid.ViewportChanged -= RefreshNoteMarkers;
             _grid.FilterRequested -= OpenGridFilter;
+            _grid.RangeDragCompleted -= GridRangeDragged;
             _grid.PreviewKeyDown -= ClipboardShortcut;
         }
         if (_noteMarkers is not null) _noteMarkers.Grid = null;
@@ -801,6 +806,7 @@ public partial class ExcelEditor : DocumentPane
         {
             _owner = owner;
             PasteSpecial = new PasteTools(owner);
+            RangeFill = new RangeFillTools(owner);
             Validation = new ValidationTools(owner);
             Sort = new SortTools(owner);
             Filters = new FilterTools(owner);
@@ -826,6 +832,8 @@ public partial class ExcelEditor : DocumentPane
             RemoveSheetCommand = new(owner.RemoveSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length > 1);
             ManageSheetCommand = new(() => ManagerOpen = !ManagerOpen);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
+            CopyCommand = new(() => { owner.CopySelection(); }, () => owner._grid is not null && owner.ActiveSheet is not null);
+            CutCommand = new(() => owner.Cut(null, EventArgs.Empty), () => owner.CanEdit && owner._grid is not null && owner.ActiveSheet is not null);
             PasteCommand = new(() => _ = owner.PasteAsync(), () => owner.CanEdit && owner._grid is not null);
             EditCommand = new(owner.CommitPendingInput, () => owner.CanEdit);
             FormatCommand = new(value => { if (value is string mode) owner.Format(mode); }, _ => owner.CanEdit);
@@ -863,6 +871,7 @@ public partial class ExcelEditor : DocumentPane
         public ConditionalTools Conditions { get; }
         public TableTools Tables { get; }
         public PasteTools PasteSpecial { get; }
+        public RangeFillTools RangeFill { get; }
         public PivotTools Pivots { get; }
         public PrintTools Print { get; }
         public ProtectionTools Protection { get; }
@@ -882,6 +891,8 @@ public partial class ExcelEditor : DocumentPane
         public WorksCommand RenameSheetCommand { get; }
         public WorksCommand RemoveSheetCommand { get; }
         public WorksCommand PasteCommand { get; }
+        public WorksCommand CopyCommand { get; }
+        public WorksCommand CutCommand { get; }
         public WorksCommand ManageSheetCommand { get; }
         public WorksCommand FillCommand { get; }
         public WorksCommand EditCommand { get; }
@@ -977,7 +988,9 @@ public partial class ExcelEditor : DocumentPane
         internal void RefreshCommands()
         {
             AddSheetCommand.Requery(); EditCommand.Requery(); PasteCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
+            CopyCommand.Requery(); CutCommand.Requery();
             PasteSpecial.Requery();
+            RangeFill.Requery();
             ToggleMergeTools.Requery(); EditMergeCommand.Requery();
             RenameSheetCommand.Requery(); RemoveSheetCommand.Requery(); FillCommand.Requery();
             Sort.RefreshSnapshot();

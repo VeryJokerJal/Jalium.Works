@@ -9,16 +9,16 @@ public partial class ExcelEditor
 {
     private void SubmitValidatedInput(DocumentEdit edit, Action? afterCommit = null, DocumentSnapshot? source = null)
     {
-        if (!CanEdit || Session is not { } session || ActiveSheet is not { } sheet) return;
+        if (!CanEdit || Session is not { } session || ActiveSheet is null) return;
         source ??= session.Snapshot;
         _tools.Validation.DismissReview(restoreFocus: false);
         try
         {
             if (session.Snapshot.Revision != source.Revision || session.Snapshot.Document.Id != source.Document.Id)
                 throw new EditConflictException("工作表已更改，请重新检查输入。");
-            if (source.Document is WorkbookDocument book &&
-                book.Sheets.FirstOrDefault(item => item.Id == sheet.Id)?.Validations.Any(rule =>
-                    rule.ShowError && rule.Alert != WorksheetValidationAlert.Stop) == true)
+            var targets = edit.Targets;
+            if (source.Document is WorkbookDocument book && book.Sheets.Any(sheet => targets.Contains(sheet.Id) &&
+                sheet.Validations.Any(rule => rule.ShowError && rule.Alert != WorksheetValidationAlert.Stop)))
             {
                 var issues = WorksheetValidationRules.Preview(book, edit);
                 if (!issues.IsEmpty)

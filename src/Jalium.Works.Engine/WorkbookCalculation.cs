@@ -13,6 +13,15 @@ public readonly record struct FormulaValue(FormulaValueKind Kind, double Number,
     public static FormulaValue Boolean(bool value) => new(FormulaValueKind.Boolean, value ? 1 : 0, null);
     public static FormulaValue Error(string value) => new(FormulaValueKind.Error, 0, value);
 
+    internal Cell? ToCell(CellStyle? style) => Kind switch
+    {
+        FormulaValueKind.Number => new(Number.ToString("R", CultureInfo.InvariantCulture), CellValueKind.Number, style),
+        FormulaValueKind.Boolean => new(Number == 0 ? "FALSE" : "TRUE", CellValueKind.Boolean, style),
+        FormulaValueKind.Text => new(Text ?? "", CellValueKind.Text, style),
+        FormulaValueKind.Error => new(Text ?? "#VALUE!", CellValueKind.Error, style),
+        _ => style is null ? null : new("", Style: style)
+    };
+
     public string Display(CellStyle? style = null, CultureInfo? culture = null)
         => Display(style, culture, WorkbookDateSystem.Excel1900);
 

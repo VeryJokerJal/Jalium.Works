@@ -79,7 +79,7 @@ public sealed record CopyWorksheetConditionalFormats(Guid SourceSheetId, CellRan
         return rule with { Areas = areas, Condition = condition };
     }
 
-    private static CellRange? Intersection(CellRange first, CellRange second) =>
+    internal static CellRange? Intersection(CellRange first, CellRange second) =>
         first.Intersects(second) ? Rect(Math.Max(first.Top, second.Top), Math.Max(first.Left, second.Left),
             Math.Min(first.Bottom, second.Bottom), Math.Min(first.Right, second.Right)) : null;
 

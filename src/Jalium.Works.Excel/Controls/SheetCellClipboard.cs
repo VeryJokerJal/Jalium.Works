@@ -12,6 +12,7 @@ public partial class ExcelEditor
 {
     private void ClipboardShortcut(object sender, KeyEventArgs e)
     {
+        if (e.Key == Key.Escape && CancelCut(announce: true)) { e.Handled = true; return; }
         const ModifierKeys shortcut = ModifierKeys.Control | ModifierKeys.Alt;
         if (e.Key != Key.V || (e.KeyboardModifiers & shortcut) != shortcut || !_tools.PasteSpecial.Toggle.CanExecute(null)) return;
         _tools.PasteSpecial.Toggle.Execute(null);
@@ -27,10 +28,11 @@ public partial class ExcelEditor
             : throw new InvalidDataException("无法读取剪贴板中的工作表数据。");
     }
 
-    private static void CopyToSystemClipboard(WorksheetCellClipboard source)
+    private static void CopyToSystemClipboard(WorksheetCellClipboard source, Guid? cutMarker = null)
     {
         var data = new DataObject();
         data.SetData(WorksheetCellClipboard.ClipboardFormat, source.Encode(), autoConvert: false);
+        if (cutMarker is { } marker) data.SetData(CutMarkerFormat, marker.ToByteArray(), autoConvert: false);
         data.SetData(DataFormats.UnicodeText, source.ToDelimitedText());
         if (InterchangeTable(source) is { } table)
         {
@@ -153,6 +155,7 @@ public partial class ExcelEditor
 
         private void Open()
         {
+            _owner._tools.RangeFill.Close();
             IsOpen = true;
             ModeIndex = 0;
             Transpose = false;
@@ -160,8 +163,18 @@ public partial class ExcelEditor
             VisibleOnly = false;
             try
             {
-                _source = Clipboard.GetDataObject() is { } data ? ReadWorksheetClipboard(data) : null;
-                Message = _source is null ? "请先复制工作表单元格。" : "";
+                if (Clipboard.GetDataObject() is { } data)
+                {
+                    var marker = ReadCutMarker(data);
+                    if (marker is not null && (marker == _owner._pendingCut?.Token || marker == _owner._lastMovedCut))
+                        Message = "请用普通粘贴移动剪切区域。";
+                    else
+                    {
+                        _source = ReadWorksheetClipboard(data);
+                        Message = _source is null ? "请先复制工作表单元格。" : "";
+                    }
+                }
+                else Message = "请先复制工作表单元格。";
             }
             catch (Exception error) when (error is not OutOfMemoryException) { Message = error.Message; }
             Notify(nameof(SourceSize));

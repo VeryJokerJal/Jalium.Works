@@ -81,6 +81,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(RenameWorksheet), "renameWorksheet")]
 [JsonDerivedType(typeof(DeleteWorksheet), "deleteWorksheet")]
 [JsonDerivedType(typeof(FillRange), "fillRange")]
+[JsonDerivedType(typeof(AutoFillWorksheetRange), "autoFillWorksheetRange")]
+[JsonDerivedType(typeof(MoveWorksheetRange), "moveWorksheetRange")]
 [JsonDerivedType(typeof(SortRows), "sortRows")]
 [JsonDerivedType(typeof(SetFrozenPane), "setFrozenPane")]
 [JsonDerivedType(typeof(SetWorkbookName), "setWorkbookName")]

@@ -539,9 +539,28 @@ ExcelSdk.PasteCells(targetSession, preview);
 
 `Ctrl+V` 默认使用 `All` 并写入连续目标行列。用 `Ctrl+Alt+V` 或工具栏打开「选择性粘贴」。`VisibleDestinationOnly` 跳过隐藏的目标行列，指向所复制单元格的非限定全相对引用会跟随其可见落点。`SkipBlanks` 跳过无内容的单元格，返回空字符串的公式仍会复制。粘贴条件格式时，规则应用范围覆盖贴入区域，保留目标范围外的规则。目标锁定状态及公式隐藏属性按目标保留。
 
-转置改变全相对引用的行列偏移。混合与绝对单元格引用保持原地址，区域引用按其端点类型转置。正常粘贴可重算完整的动态溢出数组。部分溢出区域、需转置的溢出数组及固定数组快照使用计算值。跨工作簿粘贴沿用原数字序列，公式使用目标工作簿的名称和表名解析。自动创建外部链接、单元格拖放与移动引用、序列填充仍待实现。
+转置改变全相对引用的行列偏移。混合与绝对单元格引用保持原地址，区域引用按其端点类型转置。正常粘贴可重算完整的动态溢出数组。部分溢出区域、需转置的溢出数组及固定数组快照使用计算值。跨工作簿粘贴沿用原数字序列，公式使用目标工作簿的名称和表名解析。
 
 预览绑定目标修订。`PasteCells` 将内容、合并及条件格式作为一次可撤销命令写入。目标锁定、数据验证和合并检查仍适用。仅粘贴格式时，如果新增合并会遮住目标输入，整次粘贴会返回 `MERGED_CELL_CONFLICT`。 [回归用例](../tests/Jalium.Works.Tests/WorksheetCellClipboardTests.cs) · [Excel 粘贴选项](https://support.microsoft.com/en-us/excel/paste-options?nochrome=true)
+
+### Excel 移动与填充
+
+在 Windows 桌面拖动选区边框可移动，按住 `Ctrl` 拖动可复制。用 `Ctrl+X` 剪切后，虚线轮廓标记来源，直到普通粘贴提交整次移动。剪切后可切换同一工作簿中的工作表。按 `Esc` 可取消剪切。移动前若目标已有内容或对象，编辑器会显示覆盖确认。跨工作簿和外部应用从剪贴板接收复制快照。
+
+```csharp
+long revision = session.GetSnapshot().Revision;
+var source = new CellRange(new CellAddress(1, 1), new CellAddress(2, 2));
+var move = new MoveWorksheetRange(sourceSheetId, source, targetSheetId, new CellAddress(3, 7), Guid.NewGuid());
+var preview = ExcelSdk.PreviewMoveCells(session, move, revision);
+if (!preview.RequiresConfirmation)
+    ExcelSdk.MoveCells(session, move, revision);
+```
+
+`MoveCells` 以一次事务移动源区域，包括重叠移动、直接样式、完整合并或数组、条件格式及备注。工作簿中对移动区域的相对与绝对引用均跟随目标，引用的 `$` 标记仍按原类型保存。移动到另一工作表时，留在源表的引用会加上源表名。数据验证范围留在原位置，规则公式随被移动的引用更新。区域不可切开合并或数组，结构化表格标题、汇总行、透视输出和受保护的工作表受编辑约束。 [参考用例](../tests/Jalium.Works.Tests/WorksheetRangeEditingTests.cs) · [Excel 移动公式](https://support.microsoft.com/en-us/excel/move-or-copy-a-formula-in-excel)
+
+`AutoFill` 接受样本范围和包含样本的目标范围。沿单一轴延伸时，每一行或列独立识别模式。单个普通数字重复，数值样本形成线性趋势，日期样本和常见中英文星期或月份形成序列，带编号的文本保留前后缀和补零。公式样本循环，写入时重定位相对引用。拖动右下角填充手柄时按 `Ctrl` 可重复样本。工具栏「填充序列」支持指定样本数、方向和模式，包含增长序列、按天、工作日、月和年。`VisibleOnly` 跳过隐藏或筛除的行列。含样本的整个填充区域最多 20,000 个单元格。 [Excel 自动填充](https://support.microsoft.com/en-us/excel/get-started/fill-data-automatically-in-worksheet-cells)
+
+自定义 `CellGrid` 模板可在网格表面上方的 `Canvas` 中提供 `PART_FillHandle`、`PART_RangePreview` 和 `PART_CutOutline`。设置手柄的宽高及各部件的外观，并关闭叠层的命中测试。控件会根据当前选区与视口定位这些部件。 [默认网格模板](../src/Jalium.Works.Sdk/Themes/Foundation.jalxaml)
 
 ### HTML 富文本粘贴与拖放
 

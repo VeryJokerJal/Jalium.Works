@@ -16,14 +16,7 @@ public sealed record WorksheetClipboardCell(Cell? Source, FormulaValue Calculate
 {
     internal bool IsBlank => (Source?.Input.Length ?? 0) == 0 && Calculated.Kind == FormulaValueKind.Blank;
 
-    internal Cell? Materialize(CellStyle? style) => Calculated.Kind switch
-    {
-        FormulaValueKind.Number => new Cell(Calculated.Number.ToString("R", CultureInfo.InvariantCulture), CellValueKind.Number, style),
-        FormulaValueKind.Boolean => new Cell(Calculated.Number == 0 ? "FALSE" : "TRUE", CellValueKind.Boolean, style),
-        FormulaValueKind.Text => new Cell(Calculated.Text ?? "", CellValueKind.Text, style),
-        FormulaValueKind.Error => new Cell(Calculated.Text ?? "#VALUE!", CellValueKind.Error, style),
-        _ => style is null ? null : new Cell("", Style: style)
-    };
+    internal Cell? Materialize(CellStyle? style) => Calculated.ToCell(style);
 }
 
 /// <summary>A worksheet selection captured by value. Cells are stored in row-major order at the listed source coordinates.</summary>
