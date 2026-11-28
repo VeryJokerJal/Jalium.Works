@@ -11,7 +11,8 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Sdk.UI;
 
-internal readonly record struct SheetViewState(CellAddress Anchor, CellAddress Edge, int Row, int Column);
+internal readonly record struct SheetViewState(CellAddress Anchor, CellAddress Edge, int Row, int Column,
+    GridSelectionAxis Axis = GridSelectionAxis.Cells, ImmutableArray<CellRange> AdditionalAreas = default);
 internal sealed record GridCellEdit(CellAddress Address, string Text);
 
 public partial class CellGrid : Control
@@ -209,6 +210,11 @@ public partial class CellGrid : Control
         bool changedSheet = _sheet?.Id != sheet?.Id;
         if (!ReferenceEquals(_sheet, sheet)) CancelRangeGesture();
         if (changedSheet) _validationMarks = [];
+        if (changedSheet)
+        {
+            _selectionAxis = GridSelectionAxis.Cells;
+            _additionalAreas = [];
+        }
         bool changedFilters = _sheet?.Tables != sheet?.Tables || _sheet?.AutoFilter != sheet?.AutoFilter;
         if (changedFilters)
         {
@@ -220,6 +226,10 @@ public partial class CellGrid : Control
         bool changedMerges = _sheet?.Merges != sheet?.Merges;
         int firstPhysicalRow = RowForRank(_firstRow);
         int firstPhysicalColumn = ColumnForRank(_firstColumn);
+        var previousAnchor = _anchor;
+        var previousEdge = _edge;
+        int previousRowLimit = RowLimit;
+        int previousColumnLimit = ColumnLimit;
         var previousVisibility = _rows;
         var previousColumns = _columns;
         _sheet = sheet;
@@ -239,7 +249,9 @@ public partial class CellGrid : Control
         _firstColumn = _columns.CountBefore(firstPhysicalColumn);
         _anchor = MergeAnchor(Clamp(NearestVisibleRow(_anchor.Row), NearestVisibleColumn(_anchor.Column)));
         _edge = Clamp(NearestVisibleRow(_edge.Row), NearestVisibleColumn(_edge.Column));
-        UpdateRange();
+        if (changedSheet || changedMerges || previousAnchor != _anchor || previousEdge != _edge ||
+            RowLimit != previousRowLimit || ColumnLimit != previousColumnLimit)
+            UpdateRange();
         if (changedPanes)
         {
             var split = sheet?.FrozenPane ?? default;
@@ -269,40 +281,18 @@ public partial class CellGrid : Control
         _columnStops = stops;
     }
 
-    internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn));
+    internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn), _selectionAxis, _additionalAreas);
 
     internal void Restore(SheetViewState state)
     {
         _firstRow = _rows.CountBefore(state.Row);
         _firstColumn = _columns.CountBefore(state.Column);
-        Select(state.Anchor, state.Edge, scroll: false);
+        SetSelection(state.Anchor, state.Edge, state.Axis, state.AdditionalAreas, scroll: false);
         RefreshViewport();
     }
 
-    public void Select(CellAddress anchor, CellAddress edge, bool scroll)
-    {
-        if (!Contains(anchor) || !Contains(edge))
-            return;
-        bool single = anchor == edge;
-        if (single) anchor = new CellAddress(NearestVisibleRow(anchor.Row), NearestVisibleColumn(anchor.Column));
-        anchor = MergeAnchor(anchor);
-        if (single) edge = anchor;
-        if (_anchor == anchor && _edge == edge)
-        {
-            if (scroll) EnsureVisible(edge);
-            return;
-        }
-        CommitEditor();
-        _anchor = anchor;
-        _edge = edge;
-        UpdateRange();
-        if (scroll)
-            EnsureVisible(edge);
-        RefreshRangeAdorners();
-        _surface?.InvalidateVisual();
-        Selected?.Invoke(this, EventArgs.Empty);
-        _automation?.RaiseAutomationEvent(AutomationEvents.SelectionPatternOnInvalidated);
-    }
+    public void Select(CellAddress anchor, CellAddress edge, bool scroll) =>
+        SetSelection(anchor, edge, GridSelectionAxis.Cells, [], scroll);
 
     internal void CommitEditor() => EndEditor(commit: true);
 
@@ -334,8 +324,10 @@ public partial class CellGrid : Control
         CommitEditor();
         Focus();
         var address = AddressAt(point);
+        bool shift = (e.KeyboardModifiers & ModifierKeys.Shift) != 0;
+        bool control = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
         if (point.X >= RowHeaderWidth && point.Y >= HeaderHeight && e.ClickCount == 1 &&
-            StartRangeGesture(point, address, (e.KeyboardModifiers & ModifierKeys.Shift) != 0))
+            StartRangeGesture(point, address, shift))
         {
             e.Handled = true;
             return;
@@ -343,9 +335,9 @@ public partial class CellGrid : Control
         if (point.X < RowHeaderWidth && point.Y < HeaderHeight)
             Select(default, new CellAddress(RowLimit - 1, ColumnLimit - 1), scroll: false);
         else if (point.Y < HeaderHeight)
-            Select(new CellAddress(0, address.Column), new CellAddress(RowLimit - 1, address.Column), scroll: false);
+            BeginSelectionDrag(new CellAddress(_anchor.Row, address.Column), GridSelectionAxis.Columns, control, shift, capture: true);
         else if (point.X < RowHeaderWidth)
-            Select(new CellAddress(address.Row, 0), new CellAddress(address.Row, ColumnLimit - 1), scroll: false);
+            BeginSelectionDrag(new CellAddress(address.Row, _anchor.Column), GridSelectionAxis.Rows, control, shift, capture: true);
         else
         {
             if (FilterRequested is { } openFilter && TryFilterHeader(address, out _) && FilterButtonBounds(BoundsFor(address)).Contains(point))
@@ -355,11 +347,9 @@ public partial class CellGrid : Control
                 e.Handled = true;
                 return;
             }
-            Select((e.KeyboardModifiers & ModifierKeys.Shift) != 0 ? _anchor : address, address, scroll: false);
-            if (e.ClickCount == 2)
+            BeginSelectionDrag(address, GridSelectionAxis.Cells, control, shift, capture: e.ClickCount != 2);
+            if (e.ClickCount == 2 && !control && !shift)
                 BeginEditor();
-            else
-                _dragging = CaptureMouse();
         }
         e.Handled = true;
     }
@@ -370,9 +360,9 @@ public partial class CellGrid : Control
         if (_surface is null) return;
         var point = e.GetPosition(_surface);
         if (MoveRangeGesture(point)) { e.Handled = true; return; }
-        if (!_dragging || !IsMouseCaptured) return;
-        ScrollForDrag(point);
-        Select(_anchor, AddressAt(point), scroll: false);
+        if (!_dragging || !IsMouseCaptured || _selectionDrag is null) return;
+        ScrollForDrag(SelectionScrollPoint(point, _surface));
+        UpdateSelectionDrag(AddressAt(point));
         e.Handled = true;
     }
 
@@ -383,6 +373,7 @@ public partial class CellGrid : Control
         if (!_dragging)
             return;
         _dragging = false;
+        _selectionDrag = null;
         if (IsMouseCaptured)
             ReleaseMouseCapture();
         e.Handled = true;
@@ -392,6 +383,7 @@ public partial class CellGrid : Control
     {
         base.OnLostMouseCapture();
         _dragging = false;
+        _selectionDrag = null;
         CancelRangeGesture();
     }
 
@@ -419,9 +411,9 @@ public partial class CellGrid : Control
         }
         if (e.Handled || _editing || _sheet is null || _visibleRowCount == 0 || _visibleColumnCount == 0)
             return;
-        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
-        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-        var active = _edge;
+        bool ctrl = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
+        bool shift = (e.KeyboardModifiers & ModifierKeys.Shift) != 0;
+        var active = shift && e.Key is not (Key.Enter or Key.Tab) ? _edge : _anchor;
         if (e.Key == Key.Down && (e.KeyboardModifiers & ModifierKeys.Alt) != 0 && FilterRequested is { } openFilter &&
             TryFilterHeader(_anchor, out _))
         {
@@ -429,7 +421,7 @@ public partial class CellGrid : Control
             e.Handled = true;
             return;
         }
-        if (ctrl)
+        if (ctrl && e.Key is Key.C or Key.V or Key.X or Key.A)
         {
             switch (e.Key)
             {
@@ -438,28 +430,39 @@ public partial class CellGrid : Control
                 case Key.X:
                     if (!_readOnly) CutRequested?.Invoke(this, EventArgs.Empty);
                     break;
-                case Key.Home: Select(default, default, scroll: true); break;
                 case Key.A: Select(default, new CellAddress(RowLimit - 1, ColumnLimit - 1), scroll: false); break;
-                default: return;
             }
             e.Handled = true;
             return;
         }
+        if (e.Key == Key.Space && (ctrl || shift))
+        {
+            if (ctrl && shift) Select(default, new(RowLimit - 1, ColumnLimit - 1), scroll: false);
+            else SetSelection(_anchor, _edge, ctrl ? GridSelectionAxis.Columns : GridSelectionAxis.Rows, [], scroll: false);
+            e.Handled = true;
+            return;
+        }
+        if (ctrl && e.Key is not (Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End)) return;
         var target = e.Key switch
         {
-            Key.Left => MoveCell(active, 0, -1),
-            Key.Right => MoveCell(active, 0, 1),
-            Key.Up => MoveCell(active, -1, 0),
-            Key.Down => MoveCell(active, 1, 0),
+            Key.Left => ctrl ? NavigateData(active, WorksheetAxis.Column, -1) : MoveCell(active, 0, -1),
+            Key.Right => ctrl ? NavigateData(active, WorksheetAxis.Column, 1) : MoveCell(active, 0, 1),
+            Key.Up => ctrl ? NavigateData(active, WorksheetAxis.Row, -1) : MoveCell(active, -1, 0),
+            Key.Down => ctrl ? NavigateData(active, WorksheetAxis.Row, 1) : MoveCell(active, 1, 0),
             Key.PageUp => new CellAddress(RowForRank(_rows.CountBefore(active.Row) - ScrollableRows), active.Column),
             Key.PageDown => new CellAddress(RowForRank(_rows.CountBefore(active.Row) + ScrollableRows), active.Column),
             Key.Enter => MoveCell(active, shift ? -1 : 1, 0),
             Key.Tab => MoveCell(active, 0, shift ? -1 : 1),
-            Key.Home => Clamp(active.Row, 0),
+            Key.Home => Clamp(ctrl ? NearestVisibleRow(0) : active.Row, NearestVisibleColumn(0)),
+            Key.End when ctrl && _calculation is { } calculation => LastUsed(calculation),
             _ => (CellAddress?)null
         };
         if (target is { } next)
-            Select(shift && e.Key is not (Key.Enter or Key.Tab) ? _anchor : next, next, scroll: true);
+        {
+            if (shift && e.Key is not (Key.Enter or Key.Tab))
+                SetSelection(_anchor, next, _selectionAxis, _additionalAreas, scroll: true);
+            else Select(next, next, scroll: true);
+        }
         else if (e.Key is Key.Delete or Key.Back)
             ClearRequested?.Invoke(this, EventArgs.Empty);
         else if (e.Key == Key.F2)
@@ -467,6 +470,12 @@ public partial class CellGrid : Control
         else
             return;
         e.Handled = true;
+
+        CellAddress LastUsed(WorkbookCalculation calculation)
+        {
+            var address = calculation.LastSelectionCell(_sheet.Id);
+            return Clamp(NearestVisibleRow(address.Row), NearestVisibleColumn(address.Column));
+        }
     }
 
     protected override void OnTextInput(TextCompositionEventArgs e)
@@ -521,7 +530,7 @@ public partial class CellGrid : Control
         else if (e.Key is Key.Enter or Key.Tab)
         {
             CommitEditor();
-            bool backwards = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            bool backwards = (e.KeyboardModifiers & ModifierKeys.Shift) != 0;
             int delta = backwards ? -1 : 1;
             var next = e.Key == Key.Enter ? MoveCell(_anchor, delta, 0) : MoveCell(_anchor, 0, delta);
             Select(next, next, scroll: true);
@@ -637,8 +646,8 @@ public partial class CellGrid : Control
 
     private void UpdateRange()
     {
-        var range = new CellRange(_anchor, _edge);
-        _selection = _sheet?.ExpandMergedSelection(range) ?? range;
+        _selection = AreaFor(_anchor, _edge, _selectionAxis);
+        _selectionSet = BuildSelectionSet(_selection, _additionalAreas);
     }
 
     private CellAddress MoveCell(CellAddress start, int rowOffset, int columnOffset)
@@ -670,10 +679,9 @@ public partial class CellGrid : Control
         int rank = Math.Clamp(VisibleRankAt(offset < band ? offset : RowPosition(_firstRow) + offset - band),
             0, Math.Max(0, _visibleRowCount - 1));
         double horizontal = Math.Max(0, point.X - RowHeaderWidth);
-        int column = !HasVariableColumns
-            ? ColumnAtSlot(Math.Clamp((int)Math.Floor(horizontal / ColumnWidth), 0, Math.Max(0, VisibleColumns - 1)))
-            : ColumnForRank(ColumnRankAt(horizontal < FrozenColumnsWidth ? horizontal :
-                ColumnPosition(_firstColumn) + horizontal - FrozenColumnsWidth));
+        double frozenColumns = FrozenColumnsWidth;
+        int column = ColumnForRank(ColumnRankAt(horizontal < frozenColumns ? horizontal :
+            ColumnPosition(_firstColumn) + horizontal - frozenColumns));
         return Clamp(RowForRank(rank), column);
     }
 
@@ -909,6 +917,7 @@ public sealed class CellSurface : FrameworkElement
         context.DrawRectangle(Paper, null, area);
         context.PushClip(new RectangleGeometry(area));
         var range = grid.Selection;
+        var selection = grid.SelectionSet;
         double gutter = grid.RowHeaderWidth, heading = grid.HeaderHeight;
         double zoom = grid.Zoom;
         int rows = Math.Max(0, grid.VisibleRowsIncludingPartial);
@@ -933,7 +942,7 @@ public sealed class CellSurface : FrameworkElement
         {
             int column = columnLabels[col] = grid.ColumnAtSlot(col);
             var label = new Rect(grid.ColumnLeftAtSlot(col), 0, grid.ColumnWidthAtSlot(col), heading);
-            if (column >= range.Left && column <= range.Right)
+            if (selection.HasSelectedColumn(column))
                 context.DrawRectangle(SelectionFill, null, label);
             DrawText(context, CellAddress.ColumnLabel(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
         }
@@ -944,7 +953,7 @@ public sealed class CellSurface : FrameworkElement
             double rowHeight = grid.RowHeightAtSlot(r);
             double y = grid.RowTopAtSlot(r);
             var label = new Rect(0, y, gutter, rowHeight);
-            if (row >= range.Top && row <= range.Bottom)
+            if (selection.HasSelectedRow(row))
                 context.DrawRectangle(SelectionFill, null, label);
             DrawText(context, (row + 1).ToString(CultureInfo.InvariantCulture), label, 11.5 * zoom, Muted, TextAlignment.Center);
 
@@ -959,7 +968,7 @@ public sealed class CellSurface : FrameworkElement
                 var style = appearance.Style;
                 if (style?.Fill is { } fill)
                     context.DrawRectangle(ColorBrush(fill), null, rect);
-                if (range.Contains(address) && address != grid.Anchor)
+                if (selection.Contains(address) && address != grid.Anchor)
                     context.DrawRectangle(DocumentSelection, null, rect);
                 DrawSparkline(address, rect);
                 var textBounds = rect;
@@ -1011,7 +1020,7 @@ public sealed class CellSurface : FrameworkElement
             var fill = style?.Fill is { } color ? ColorBrush(color) : Paper;
             var bounds = new Rect(rectangle.X + .5, rectangle.Y + .5, rectangle.Width, rectangle.Height);
             context.DrawRectangle(fill, line, bounds);
-            if (range.Intersects(merge.Range) && !merge.Range.Contains(grid.Anchor))
+            if (selection.Intersects(merge.Range) && !merge.Range.Contains(grid.Anchor))
                 context.DrawRectangle(DocumentSelection, null, bounds);
             var anchor = grid.BoundsFor(merge.Anchor);
             if (anchor.Left >= gutter && anchor.Top >= heading &&
@@ -1046,18 +1055,47 @@ public sealed class CellSurface : FrameworkElement
                 context.DrawRectangle(null, new Pen(DocumentSecondary, 1), new Rect(spill.X + .5, spill.Y + .5,
                     Math.Max(0, spill.Width - 1), Math.Max(0, spill.Height - 1)));
         }
-        var selectedRows = SelectionSlots(rowLabels, grid.FrozenRows, range.Top, range.Bottom).ToArray();
-        var selectedColumns = SelectionSlots(columnLabels, grid.FrozenColumns, range.Left, range.Right).ToArray();
-        foreach (var (top, rowCount) in selectedRows)
-        foreach (var (left, columnCount) in selectedColumns)
+        if (grid.HasMultipleAreas)
         {
-            double x = grid.ColumnLeftAtSlot(left) + .5, y = grid.RowTopAtSlot(top) + .5;
-            double right = x + Math.Max(0, grid.ColumnsWidth(left, columnCount) - 1);
-            double bottom = y + Math.Max(0, grid.RowsHeight(top, rowCount) - 1);
-            context.DrawLine(ink, new Point(x, y), new Point(right, y));
-            context.DrawLine(ink, new Point(right, y), new Point(right, bottom));
-            context.DrawLine(ink, new Point(right, bottom), new Point(x, bottom));
-            context.DrawLine(ink, new Point(x, bottom), new Point(x, y));
+            bool Selected(int r, int c) => r >= 0 && r < rows && c >= 0 && c < columns &&
+                selection.Contains(new(rowLabels[r], columnLabels[c]));
+            var edge = new Pen(SelectionLine, 1.2);
+            for (int r = 0; r < rows; r++)
+            for (int c = 0; c < columns; c++)
+            {
+                if (!Selected(r, c)) continue;
+                double x = grid.ColumnLeftAtSlot(c) + .5, right = x + grid.ColumnWidthAtSlot(c) - 1;
+                double y = grid.RowTopAtSlot(r) + .5, bottom = y + grid.RowHeightAtSlot(r) - 1;
+                if (!Connected(r, c, r - 1, c)) context.DrawLine(edge, new(x, y), new(right, y));
+                if (!Connected(r, c, r + 1, c)) context.DrawLine(edge, new(x, bottom), new(right, bottom));
+                if (!Connected(r, c, r, c - 1)) context.DrawLine(edge, new(x, y), new(x, bottom));
+                if (!Connected(r, c, r, c + 1)) context.DrawLine(edge, new(right, y), new(right, bottom));
+            }
+
+            bool Connected(int r, int c, int nextRow, int nextColumn)
+            {
+                if (!Selected(nextRow, nextColumn)) return false;
+                var source = new CellAddress(rowLabels[r], columnLabels[c]);
+                var next = new CellAddress(rowLabels[nextRow], columnLabels[nextColumn]);
+                return Math.Abs(source.Row - next.Row) <= 1 && Math.Abs(source.Column - next.Column) <= 1 ||
+                    selection.Covers(new(source, next));
+            }
+        }
+        else
+        {
+            var selectedRows = SelectionSlots(rowLabels, grid.FrozenRows, range.Top, range.Bottom).ToArray();
+            var selectedColumns = SelectionSlots(columnLabels, grid.FrozenColumns, range.Left, range.Right).ToArray();
+            foreach (var (top, rowCount) in selectedRows)
+            foreach (var (left, columnCount) in selectedColumns)
+            {
+                double x = grid.ColumnLeftAtSlot(left) + .5, y = grid.RowTopAtSlot(top) + .5;
+                double right = x + Math.Max(0, grid.ColumnsWidth(left, columnCount) - 1);
+                double bottom = y + Math.Max(0, grid.RowsHeight(top, rowCount) - 1);
+                context.DrawLine(ink, new Point(x, y), new Point(right, y));
+                context.DrawLine(ink, new Point(right, y), new Point(right, bottom));
+                context.DrawLine(ink, new Point(right, bottom), new Point(x, bottom));
+                context.DrawLine(ink, new Point(x, bottom), new Point(x, y));
+            }
         }
         context.Pop();
         var divider = new Pen(PaneDivider, 1.5);

@@ -116,6 +116,9 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Session.IsDirty ? "有未保存的修改" : "已保存到此设备";
     public string SaveLabel => Session.IsReadOnly ? "保存副本" : "保存";
     public string PageStatus => Editor.ViewStatus;
+    public string SelectionSummary => Editor.ViewSelectionSummary;
+    public string SelectionDetails => Editor.ViewSelectionDetails;
+    public Visibility SelectionSummaryVisibility => WorkspaceModel.Visible(SelectionSummary.Length != 0);
     public string ZoomLabel => $"{Editor.Zoom:P0}";
     public Visibility EditingVisibility => WorkspaceModel.Visible(!Session.IsReadOnly);
     public Visibility ExportVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf);
@@ -181,7 +184,13 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Notify(nameof(IsUncreated)); Notify(nameof(IsModifiedFile)); Notify(nameof(HasPendingStorage));
     }
 
-    private void OnViewState(object? sender, EventArgs e) => Notify(nameof(PageStatus));
+    private void OnViewState(object? sender, EventArgs e)
+    {
+        Notify(nameof(PageStatus));
+        Notify(nameof(SelectionSummary));
+        Notify(nameof(SelectionDetails));
+        Notify(nameof(SelectionSummaryVisibility));
+    }
     private void OnProofingWordAdded(object? sender, TextProofingTerm term) => _workspace.AddPersonalProofingWord(sender, term);
     private void OpenPdfCopy(object? sender, string path) => _ = _workspace.Run(() => _workspace.OpenPathAsync(path));
     private void OnZoomChanged(object? sender, EventArgs e)

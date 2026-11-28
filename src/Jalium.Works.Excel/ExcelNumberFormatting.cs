@@ -36,14 +36,19 @@ public static partial class ExcelSdk
     {
         if (!range.Start.IsValid || !range.End.IsValid || range.Count > DocumentValidation.MaximumCells)
             throw new ArgumentOutOfRangeException(nameof(range), "选区超出工作表单元格容量。");
+        return PrepareNumberFormat(sheet, WorksheetSelection.Single(range), code);
+    }
+
+    internal static SetCells PrepareNumberFormat(Worksheet sheet, WorksheetSelection selection, string? code)
+    {
+        if (selection.CellCount > DocumentValidation.MaximumCells)
+            throw new ArgumentOutOfRangeException(nameof(selection), "选区超出工作表单元格容量。");
         if (code is not null && !WorksheetNumberFormatting.SupportsCode(code))
             throw new ArgumentException("格式代码含有当前未支持的标记，或分段语法有误。", nameof(code));
 
         var updates = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
-        for (int row = range.Top; row <= range.Bottom; row++)
-        for (int column = range.Left; column <= range.Right; column++)
+        foreach (var address in selection.Addresses())
         {
-            var address = new CellAddress(row, column);
             var prior = sheet.Cells.GetValueOrDefault(address);
             var style = WorksheetNumberFormatting.ApplyCode(prior?.Style ?? new(), code);
             CellStyle? stored = style == new CellStyle() ? null : style;

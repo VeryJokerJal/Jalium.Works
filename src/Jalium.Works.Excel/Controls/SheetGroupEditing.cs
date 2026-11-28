@@ -91,6 +91,7 @@ public partial class ExcelEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
+        if (HandleNavigationShortcut(e)) return;
         if (e.Handled || e.Key is not (Key.Space or Key.Enter) || (e.KeyboardModifiers & GroupModifiers) == 0 ||
             SheetTabFromSource(e.OriginalSource) is not { } tab) return;
         _sheetTabPress = null;
@@ -209,7 +210,7 @@ public partial class ExcelEditor
     private void ApplyAcrossWorksheets(WorksheetCellPasteMode mode)
     {
         if (!CanEdit || !HasGridGroup || _grid is not { } grid || ActiveSheet is not { } sheet || !TryCommitPendingInput() ||
-            Session?.Snapshot is not { Document: WorkbookDocument } source) return;
+            Session?.Snapshot is not { Document: WorkbookDocument } source || !RequireSingleArea()) return;
         var range = grid.Selection;
         ApplyGroupPlan(source, targets => ExcelSdk.PlanFillAcross(source, targets, sheet.Id, range, mode),
             () => SetStatus($"已将 {range} 填充到其余组内工作表"));

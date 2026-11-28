@@ -70,6 +70,8 @@ public abstract class DocumentPane : Control, IDisposable
     public event EventHandler? ZoomChanged;
     public event EventHandler? StatusChanged;
     public string ViewStatus { get; private set; } = "";
+    public string ViewSelectionSummary { get; private set; } = "";
+    public string ViewSelectionDetails { get; private set; } = "";
     internal Action<string>? Report { get; set; }
     internal bool Loading { get; set; }
 
@@ -99,6 +101,14 @@ public abstract class DocumentPane : Control, IDisposable
         if (ViewStatus == status)
             return;
         ViewStatus = status;
+        StatusChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected void SetSelectionSummary(string summary, string detail = "")
+    {
+        if (ViewSelectionSummary == summary && ViewSelectionDetails == detail) return;
+        ViewSelectionSummary = summary;
+        ViewSelectionDetails = detail;
         StatusChanged?.Invoke(this, EventArgs.Empty);
     }
 

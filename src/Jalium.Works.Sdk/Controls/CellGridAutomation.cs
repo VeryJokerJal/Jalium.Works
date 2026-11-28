@@ -67,16 +67,17 @@ internal sealed class CellGridAutomationPeer(CellGrid grid) : FrameworkElementAu
     {
         if (grid.Sheet is null)
             return [];
-        var selection = grid.Selection;
-        if (selection.Count > PeerLimit)
-            return [ProviderFromPeer(Peer(grid.Anchor))];
+        var selection = grid.SelectionSet;
         var selected = new List<IRawElementProviderSimple>();
         var seen = new HashSet<CellAddress>();
-        for (int row = selection.Top; row <= selection.Bottom; row++)
-        for (int column = selection.Left; column <= selection.Right; column++)
+        var addresses = selection.CellCount <= PeerLimit ? selection.Addresses() :
+            Rows().SelectMany(row => Columns(), (row, column) => new CellAddress(row.Row, column.Column)).Where(selection.Contains)
+                .Prepend(grid.Anchor);
+        foreach (var point in addresses)
         {
-            var address = grid.MergeAnchor(new CellAddress(row, column));
+            var address = grid.MergeAnchor(point);
             if (seen.Add(address)) selected.Add(ProviderFromPeer(Peer(address)));
+            if (selected.Count == PeerLimit) break;
         }
         return selected.ToArray();
     }
@@ -176,13 +177,13 @@ internal sealed class CellGridAutomationPeer(CellGrid grid) : FrameworkElementAu
         public string Value => Current ? owner.Display(address) : "";
         public bool IsReadOnly => !Current || !owner.CanEditCell(address);
         public void SetValue(string value) => Dispatch(() => owner.UpdateFromAutomation(address, value));
-        public bool IsSelected => !Header && Current && owner.Selection.Contains(address);
+        public bool IsSelected => !Header && Current && owner.SelectionSet.Contains(address);
         public IRawElementProviderSimple SelectionContainer => parent.ToProvider();
         public void Select() => Dispatch(() => owner.Select(address, address, scroll: true));
-        public void AddToSelection() => Dispatch(() => owner.Select(owner.Anchor, address, scroll: true));
-        public void RemoveFromSelection() => throw new InvalidOperationException("请使用选择其他单元格来替换当前矩形选区。");
+        public void AddToSelection() => Dispatch(() => owner.AddSelectionCell(address));
+        public void RemoveFromSelection() => Dispatch(() => owner.RemoveSelectionCell(address));
         public void Realize() => ScrollIntoView();
-        public void ScrollIntoView() => Dispatch(() => owner.Select(address, address, scroll: true));
+        public void ScrollIntoView() => Dispatch(() => owner.ScrollSelectionCellIntoView(address));
 
         private void Dispatch(Action operation)
         {

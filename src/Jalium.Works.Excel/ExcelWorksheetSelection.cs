@@ -1,0 +1,31 @@
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Excel;
+
+public static partial class ExcelSdk
+{
+    public static WorksheetLocation LocateWorksheetSelection(WorksSession session, Guid contextSheetId, string address,
+        long? revision = null) => new WorkbookCalculation(GetDocument(session, revision)).LocateWorksheetSelection(contextSheetId, address);
+
+    public static WorksheetSelection SelectSpecialCells(WorksSession session, Guid sheetId, WorksheetSelection selection,
+        CellAddress anchor, WorksheetSelectionCriterion criterion, long? revision = null, CancellationToken cancellationToken = default) =>
+        new WorkbookCalculation(GetDocument(session, revision)).SelectSpecialCells(sheetId, selection, anchor, criterion, cancellationToken);
+
+    public static WorksheetSelectionSummary SummarizeWorksheetSelection(WorksSession session, Guid sheetId, WorksheetSelection selection,
+        bool includeHidden = false, long? revision = null, CancellationToken cancellationToken = default) =>
+        new WorkbookCalculation(GetDocument(session, revision)).SummarizeSelection(sheetId, selection, includeHidden, cancellationToken);
+
+    /// <summary>Finds the next data boundary in a visible row or column, following Control+Arrow navigation.</summary>
+    public static CellAddress NavigateWorksheetData(WorksSession session, Guid sheetId, CellAddress start, WorksheetAxis axis,
+        bool forward, long? revision = null)
+    {
+        if (!start.IsValid) throw new ArgumentOutOfRangeException(nameof(start));
+        if (!Enum.IsDefined(axis)) throw new ArgumentOutOfRangeException(nameof(axis));
+        var calculation = new WorkbookCalculation(GetDocument(session, revision));
+        int direction = forward ? 1 : -1;
+        return axis == WorksheetAxis.Row
+            ? calculation.NavigateDataEdge(sheetId, start, axis, direction, calculation.GetRowVisibility(sheetId), CellAddress.RowCount)
+            : calculation.NavigateDataEdge(sheetId, start, axis, direction, calculation.GetColumnVisibility(sheetId), CellAddress.ColumnCount);
+    }
+}

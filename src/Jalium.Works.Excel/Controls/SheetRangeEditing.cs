@@ -13,7 +13,7 @@ public partial class ExcelEditor
 
     private void Cut(object? sender, EventArgs e)
     {
-        if (!CanPasteCells || !RequireSingleWorksheet() || _grid is not { } grid || Session is not { } session) return;
+        if (!CanPasteCells || !RequireSingleWorksheet() || !RequireSingleArea() || _grid is not { } grid || Session is not { } session) return;
         try
         {
             CommitPendingInput();
@@ -215,6 +215,7 @@ public partial class ExcelEditor
 
         private void Fill()
         {
+            if (!_owner.RequireSingleArea()) return;
             if (_owner._grid is not { } grid || _owner.ActiveSheet is not { } sheet) return;
             Message = "";
             _owner.CommitPendingInput();

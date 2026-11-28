@@ -88,6 +88,7 @@ public partial class ExcelEditor
     private void PasteWorksheetCells(CellGrid grid, Worksheet sheet, DocumentSnapshot snapshot,
         WorksheetCellClipboard source, WorksheetCellPasteOptions options)
     {
+        if (!RequireSingleArea()) return;
         if (HasSheetGroup)
         {
             var range = default(CellRange);

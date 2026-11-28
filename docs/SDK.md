@@ -818,6 +818,12 @@ XLSX 与 JWORK 保留格式代码。高级区域历法、扩展数字系统和�
 
 图表页可用工作表管理 API 复制、改名、移动、更改标签颜色和隐藏。混合编组的编辑预览只列出实际写入的数据表。图表工作表保存原生 XLSX 图表页关系、当前标签和视图信息，桌面默认整图适合画布。页面设置支持纸张、方向、边距、黑白打印及页眉页脚，PDF 和 PNG 使用同一单页版式。 [XLSX 图表工作表结构](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-sheets)
 
+## Excel 选择与导航
+
+`WorksheetSelection` 保存多个区域，`CellCount` 统计并集，`Intersect` 和 `Except` 可应用选区掩码。`ExcelSdk.LocateWorksheetSelection` 解析 `A1:B4,D2`、`B:D`、`2:5`、工作表限定地址和区域名称。结果返回工作表标识与选区。`NavigateWorksheetData` 定位同一行或列的下一个数据边界。`SelectSpecialCells` 按 `WorksheetSelectionCriterion` 返回匹配区域。对单个单元格执行定位条件时，常量、公式、空白等条件覆盖当前工作表的使用范围。
+
+`SummarizeWorksheetSelection` 返回选区及参与计算的单元格数量、计数、数值计数、错误数、求和、平均值和最值。默认跳过筛选、折叠或手动隐藏的行列，可传入 `includeHidden: true`。值类型为数字的单元格参与数值统计。文字、布尔值和错误计入非空计数。汇总会标记使用源文件缓存的情况。选择、定位和汇总都使用指定修订。Jalium 宿主可用 `CellGrid.SelectAreas` 设置选区，并从 `SelectionSet` 读取所有区域。 [Excel 定位条件](https://support.microsoft.com/en-us/excel/find-and-select-cells-that-meet-specific-conditions-in-excel) · [Excel 状态栏选项](https://support.microsoft.com/en-us/excel/excel-status-bar-options)
+
 ## Excel 迷你图
 
 `ExcelSdk.SetSparklineGroup` 提交折线、柱形或盈亏组。每个目标单元格对应本工作簿中的一行或一列连续源数据。`GetSparkline` 返回指定修订的单格投影，`DeleteSparkline` 与 `DeleteSparklineGroup` 支持单图与整组撤销。网格和固定页面共用轴范围、特殊点与空格规则，原生 XLSX 和 JWORK 保留设置。[迷你图示例](../samples/Jalium.Works.Sdk.Headless/WorksheetSparklineExample.cs)

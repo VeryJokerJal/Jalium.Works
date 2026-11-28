@@ -439,6 +439,9 @@
               <DockPanel LastChildFill="True">
                 <sdk:WorkButton DockPanel.Dock="Right" Content="查找" Icon="&#xE721;" Height="32" Padding="10,0"
                                 IsCurrent="{Binding Search.IsOpen}" Command="{Binding FindCommand}" AccessibleName="查找（Ctrl+F）" ToolTip="查找（Ctrl+F）" />
+                <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="32" Padding="10,0" Margin="0,0,4,0"
+                                IsCurrent="{Binding Navigation.IsOpen}" Command="{Binding Navigation.Toggle}"
+                                AccessibleName="定位条件（Ctrl+G）" ToolTip="定位条件（Ctrl+G）" />
                 <WrapPanel ItemHeight="32">
                   <sdk:WorkButton Content="开始" Command="{Binding ToolbarCommand}" CommandParameter="Home"
                                   IsCurrent="{Binding HomeCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
@@ -574,7 +577,8 @@
           <Border Grid.Row="1" Height="43" Visibility="{Binding GridVisibility}" Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
             <DockPanel LastChildFill="True">
               <TextBox x:Name="PART_Address" DockPanel.Dock="Left" Style="{StaticResource Works.Field}" Width="92"
-                       Text="{Binding Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="单元格地址" />
+                       Text="{Binding Address, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="名称框"
+                       ToolTip="输入地址、名称或区域，例如 A1:D4,F6 或 B:B" />
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="26" Height="31"
                               Icon="&#xE76C;" Command="{Binding GoToAddressCommand}" AccessibleName="定位到地址" ToolTip="定位到地址（Enter）" />
               <TextBlock DockPanel.Dock="Left" Text="ƒx" FontFamily="Georgia" FontSize="17" FontStyle="Italic"
@@ -596,6 +600,22 @@
             </DockPanel>
           </Border>
           <StackPanel Grid.Row="2">
+            <Border Margin="13,7,13,4" Padding="10,6" CornerRadius="7" BorderThickness="1"
+                    Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" Visibility="{Binding Navigation.Visibility}">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="29" Height="30" Icon="&#xE711;"
+                                Command="{Binding Navigation.Toggle}" AccessibleName="关闭定位条件" />
+                <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="定位条件"
+                           VerticalAlignment="Center" Margin="0,0,12,0" />
+                <ComboBox DockPanel.Dock="Left" Width="181" Height="31" Style="{StaticResource Works.ValidationSelect}"
+                          ItemContainerStyle="{StaticResource Works.ValidationOption}" ItemsSource="{Binding Navigation.Choices}"
+                          SelectedIndex="{Binding Navigation.Criterion, Mode=TwoWay}" automation:AutomationProperties.Name="按条件选择单元格" />
+                <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Height="31" Padding="11,0"
+                                Margin="7,0,12,0" Content="{Binding Navigation.ApplyLabel}" Command="{Binding Navigation.Apply}" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Navigation.Status}" TextTrimming="CharacterEllipsis"
+                           VerticalAlignment="Center" Visibility="{Binding Navigation.StatusVisibility}" />
+              </DockPanel>
+            </Border>
             <Border Margin="13,7,13,4" Padding="12,9" Background="{DynamicResource Works.Paper}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7"
                     Visibility="{Binding PasteSpecial.PanelVisibility}">

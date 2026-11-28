@@ -2718,7 +2718,7 @@
               </StackPanel>
             </Border>
             <sdk:CellGrid Grid.Row="2" x:Name="PART_TableGrid" Visibility="{Binding GridVisibility}" Focusable="True"
-                             IsTabStop="True" automation:AutomationProperties.Name="正文表格的单元格" />
+                             IsTabStop="True" AllowDisjointSelection="False" automation:AutomationProperties.Name="正文表格的单元格" />
             <TextBlock Grid.Row="2" Text="使用「插入表格」在当前段落后创建表格。" Style="{StaticResource Works.SecondaryText}"
                        Margin="15,12" TextWrapping="Wrap" Visibility="{Binding EmptyVisibility}" />
           </Grid>

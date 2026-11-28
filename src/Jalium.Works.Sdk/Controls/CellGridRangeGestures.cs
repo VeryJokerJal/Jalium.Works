@@ -31,7 +31,7 @@ public partial class CellGrid
 
     private bool StartRangeGesture(Point point, CellAddress address, bool shift)
     {
-        if (shift || _readOnly || _sheet is null || RangeDragCompleted is null || _selection.Count > 20_000) return false;
+        if (shift || HasMultipleAreas || _readOnly || _sheet is null || RangeDragCompleted is null || _selection.Count > 20_000) return false;
         bool fill = _handleHitArea.Contains(point);
         if (!fill && !OnSelectionBorder(point)) return false;
         if (!CaptureMouse()) return false;
@@ -82,7 +82,7 @@ public partial class CellGrid
 
     private bool OnSelectionBorder(Point point)
     {
-        if (_rangePreview is null || _selection.Count > 20_000 || point.X < RowHeaderWidth || point.Y < HeaderHeight) return false;
+        if (_rangePreview is null || HasMultipleAreas || _selection.Count > 20_000 || point.X < RowHeaderWidth || point.Y < HeaderHeight) return false;
         var bounds = VisibleBounds(_selection, VisibleRowsIncludingPartial, VisibleColumnsIncludingPartial);
         if (bounds.IsEmpty || point.X < bounds.Left - 3 || point.X > bounds.Right + 3 ||
             point.Y < bounds.Top - 3 || point.Y > bounds.Bottom + 3) return false;
@@ -124,7 +124,7 @@ public partial class CellGrid
         if (_fillHandle is { } handle)
         {
             handle.Visibility = Visibility.Collapsed;
-            if (!_editing && !_readOnly && _sheet is not null && _rangeGesture is null && RangeDragCompleted is not null &&
+            if (!_editing && !HasMultipleAreas && !_readOnly && _sheet is not null && _rangeGesture is null && RangeDragCompleted is not null &&
                 _surface is { } surface && _selection.Count <= 20_000 && _visibleRowCount > 0 && _visibleColumnCount > 0)
             {
                 int row = _rows.CountBefore(_selection.Bottom + 1) - 1, column = _columns.CountBefore(_selection.Right + 1) - 1;

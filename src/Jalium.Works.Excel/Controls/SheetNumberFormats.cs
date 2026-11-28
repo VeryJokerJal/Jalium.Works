@@ -11,7 +11,7 @@ public partial class ExcelEditor
     {
         private readonly ExcelEditor _owner;
         private Worksheet? _sheet;
-        private CellRange? _selection;
+        private WorksheetSelection? _selection;
         private string _code = "General", _preview = "", _previewLabel = "示例";
         private Brush? _previewBrush;
         private bool _open, _supported;
@@ -44,11 +44,11 @@ public partial class ExcelEditor
             {
                 if (!owner.TryCommitPendingInput()) return;
                 if (owner.ActiveSheet is not { } sheet || owner._grid is not { } grid) return;
-                var range = grid.Selection;
-                if (owner.HasSheetGroup) owner.ApplyGroupCells(range.Count, (_, member) => ExcelSdk.PrepareNumberFormat(member, range, Code));
-                else owner.Execute(ExcelSdk.PrepareNumberFormat(sheet, range, Code));
+                var selection = grid.SelectionSet;
+                if (owner.HasSheetGroup) owner.ApplyGroupCells(selection.CellCount, (_, member) => ExcelSdk.PrepareNumberFormat(member, selection, Code));
+                else owner.Execute(ExcelSdk.PrepareNumberFormat(sheet, selection, Code));
             }, () => _supported && owner.CanEdit && (_sheet?.Protection is null or { AllowFormatting: true }) &&
-                _selection is { } range && range.Count <= ExcelSdk.MaximumFormattedCells);
+                _selection is { } selection && selection.CellCount <= ExcelSdk.MaximumFormattedCells);
         }
 
         public WorksCommand Toggle { get; }
@@ -76,9 +76,9 @@ public partial class ExcelEditor
         {
             Toggle.Requery();
             if (!_open || _owner.ActiveSheet is not { } sheet || _owner._grid is not { } grid) return;
-            bool changed = force || sheet.Id != _sheet?.Id || _selection != grid.Selection;
+            bool changed = force || sheet.Id != _sheet?.Id || _selection != grid.SelectionSet;
             _sheet = sheet;
-            _selection = grid.Selection;
+            _selection = grid.SelectionSet;
             if (changed) Code = WorksheetNumberFormatting.GetCode(sheet.Cells.GetValueOrDefault(grid.Anchor)?.Style);
             RenderPreview();
         }
