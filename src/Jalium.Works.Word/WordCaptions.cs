@@ -19,8 +19,6 @@ public sealed record WordReferenceIssue(Guid ParagraphId, Guid FieldId, int Star
 public static partial class WordSdk
 {
     private const string CaptionBookmark = "_JwCap", LabelBookmark = "_JwNum", ImportedCaptionBookmark = "_JwRef", ImportedLabelBookmark = "_JwSeq";
-    private const string MissingReference = "错误！未找到引用源。";
-    private const string CircularReference = "错误！交叉引用包含自身。";
 
     public static ImmutableArray<WordCaptionObject> GetCaptionObjects(WorksSession session, long? revision = null) =>
         CaptionObjects(GetDocument(session, revision));
@@ -124,10 +122,10 @@ public static partial class WordSdk
         foreach (var paragraph in paragraphs)
         foreach (var field in paragraph.Fields)
         {
-            if (WordFieldCode.Parse(field.Definition) is not { Kind: WordFieldKind.Reference or WordFieldKind.PageReference } code) continue;
+            if (WordFieldCode.Parse(field.Definition) is not { Kind: WordFieldKind.Reference or WordFieldKind.PageReference or WordFieldKind.NumberReference } code) continue;
             string? error = targets.TryGetValue(code.Target!, out var target)
-                ? code.Kind == WordFieldKind.Reference && IsRecursive(paragraph, field, target) ? CircularReference : null
-                : MissingReference;
+                ? code.Kind == WordFieldKind.Reference && IsRecursive(paragraph, field, target) ? TextReferenceFields.Circular : null
+                : TextReferenceFields.Missing;
             if (error is not null) issues.Add(new(paragraph.Id, field.Id, field.Start, field.Length, code.Target!, error));
         }
         return issues.ToImmutable();
@@ -174,11 +172,6 @@ public static partial class WordSdk
         var insertion = paragraphs[insertionIndex];
         if (insertion.Id == anchor.Id)
             throw new InvalidOperationException("请在题注所在段落以外插入交叉引用。");
-        if (offset < 0 || offset > insertion.Text.Length || !TextNavigation.Boundary(insertion.Text, offset))
-            throw new ArgumentOutOfRangeException(nameof(offset));
-        if (insertion.Fields.Any(field => field.Start < offset && offset < field.Start + field.Length) ||
-            insertion.Links.Any(link => link.Start < offset && offset < link.Start + link.Length))
-            throw new InvalidOperationException("请将插入点移到现有域或链接之外。");
         if (!Enum.IsDefined(kind)) throw new ArgumentOutOfRangeException(nameof(kind));
         if (caption.ObjectId is { } owner && !CaptionObjects(document).Any(candidate => candidate.Id == owner))
             throw new InvalidOperationException("题注原对象已删除。");
@@ -190,10 +183,8 @@ public static partial class WordSdk
             : BookmarkName(label ? ImportedLabelBookmark : ImportedCaptionBookmark, caption.Id);
         if (!anchor.Bookmarks.Any(bookmark => bookmark.Name.Equals(bookmarkName, StringComparison.OrdinalIgnoreCase)))
             paragraphs = paragraphs.SetItem(targetIndex, anchor with { Bookmarks = anchor.Bookmarks.Add(new(Guid.NewGuid(), bookmarkName, 0, length)) });
-        insertion = TextNavigation.ReplaceRunsAt(insertion, TextFields.ReplaceRuns(insertion, offset, offset, "…"), offset, offset, 1, preserveFields: true);
         string fieldType = kind == WordCrossReferenceKind.Page ? "PAGEREF" : "REF";
-        var field = new TextField(Guid.NewGuid(), offset, 1, new($" {fieldType} {bookmarkName} \\h ", Dirty: true));
-        paragraphs = paragraphs.SetItem(insertionIndex, insertion with { Fields = [.. insertion.Fields.Add(field).OrderBy(item => item.Start)] });
+        paragraphs = paragraphs.SetItem(insertionIndex, InsertReferenceField(insertion, offset, $" {fieldType} {bookmarkName} \\h "));
         return new(source with { Document = document with { Paragraphs = paragraphs } }, null);
     }
 
@@ -359,13 +350,8 @@ public static partial class WordSdk
     private static CachedValue ReferenceCache(TextParagraph paragraph, TextField field, WordFieldCode code, string? text,
         bool recursive = false)
     {
-        if (text is null) return new(recursive ? CircularReference : MissingReference, [], ReferenceLink: true);
-        Guid linkId = TextReferenceFields.LinkId(field.Id);
-        bool conflict = paragraph.Links.Any(link => link.Id != linkId && link.Start < field.Start + field.Length &&
-            link.Start + link.Length > field.Start);
-        var links = code.Hyperlinks && text.Length > 0 && !conflict
-            ? ImmutableArray.Create(new ParagraphLink(linkId, 0, text.Length, TextLinkKind.Bookmark, code.Target!)) : [];
-        return new(text, links, ReferenceLink: true);
+        if (text is null) return new(recursive ? TextReferenceFields.Circular : TextReferenceFields.Missing, [], ReferenceLink: true);
+        return new(text, TextReferenceFields.ResultLinks(paragraph, field, code.Target!, text, code.Hyperlinks), ReferenceLink: true);
     }
 
     private static Dictionary<Guid, string> ResolveSequences(IEnumerable<TextParagraph> paragraphs, TextStyleSheet? sheet)

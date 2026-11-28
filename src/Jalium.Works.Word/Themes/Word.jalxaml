@@ -654,15 +654,18 @@
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Width="31"
                               Command="{Binding Close}" AccessibleName="关闭题注与交叉引用" />
               <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE72C;" Width="31"
-                              Command="{Binding Update}" AccessibleName="更新题注编号和引用" Margin="0,0,3,0" />
+                              Command="{Binding Update}" AccessibleName="更新题注及交叉引用" Margin="0,0,3,0" />
               <TextBlock Text="题注与交叉引用" Style="{StaticResource Works.SectionTitle}" FontSize="18" VerticalAlignment="Center" />
             </DockPanel>
             <DockPanel Grid.Row="1" Margin="0,11,0,10">
-              <sdk:WorkButton DockPanel.Dock="Right" Content="新建题注" Icon="&#xE710;" Command="{Binding New}" Height="30" Padding="8,0" />
+              <sdk:WorkButton DockPanel.Dock="Right" Content="新建题注" Icon="&#xE710;" Command="{Binding New}"
+                              Visibility="{Binding CaptionsVisibility}" Height="30" Padding="8,0" />
               <Border CornerRadius="6" Background="{DynamicResource Works.Rail}" Padding="2" HorizontalAlignment="Left">
                 <StackPanel Orientation="Horizontal">
                   <sdk:WorkButton Content="题注" Command="{Binding Switch}" CommandParameter="Captions"
                                   IsCurrent="{Binding CaptionsActive}" Height="27" Padding="8,0" />
+                  <sdk:WorkButton Content="标题" Command="{Binding Switch}" CommandParameter="Headings"
+                                  IsCurrent="{Binding HeadingsActive}" Height="27" Padding="8,0" />
                   <sdk:WorkButton Content="{Binding IssueTab}" Command="{Binding Switch}" CommandParameter="Issues"
                                   IsCurrent="{Binding IssuesActive}" Height="27" Padding="8,0" />
                 </StackPanel>
@@ -671,7 +674,7 @@
             <Grid Grid.Row="2">
               <ListBox x:Name="PART_ReferenceRows" ItemsSource="{Binding Rows}" SelectedItem="{Binding Selected, Mode=TwoWay}"
                        ItemContainerStyle="{StaticResource Works.TextNavigationItem}" ItemTemplate="{StaticResource Works.WordReferenceRow}"
-                       BorderThickness="0" Background="Transparent" automation:AutomationProperties.Name="题注与引用问题列表">
+                       BorderThickness="0" Background="Transparent" automation:AutomationProperties.Name="交叉引用列表">
                 <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
               </ListBox>
               <TextBlock Text="{Binding EmptyText}" Visibility="{Binding EmptyVisibility}" Style="{StaticResource Works.SecondaryText}"
@@ -711,6 +714,23 @@
                     <sdk:WorkButton Content="移到光标段落后" Command="{Binding Move}" Height="29" Padding="6,0" />
                     <sdk:WorkButton Content="删除题注" Command="{Binding Delete}" Height="29" Padding="6,0" />
                   </WrapPanel>
+                </StackPanel>
+              </Border>
+              <Border Background="{DynamicResource Works.Rail}" CornerRadius="7" Padding="10" Visibility="{Binding SelectedHeadingVisibility}">
+                <StackPanel>
+                  <TextBlock Text="在正文放置光标后插入引用。" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,5" />
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="插入引用" Command="{Binding InsertHeading}" Style="{StaticResource Works.Primary}"
+                                    Height="33" Padding="9,0" Margin="6,0,0,0" />
+                    <ComboBox SelectedIndex="{Binding HeadingKind, Mode=TwoWay}" Style="{StaticResource Works.PictureSelect}" Height="33"
+                              IsEnabled="{Binding CanModify}" automation:AutomationProperties.Name="标题引用内容">
+                      <ComboBoxItem Content="标题文字" />
+                      <ComboBoxItem Content="标题编号" IsEnabled="{Binding CanReferenceHeadingNumber}" />
+                      <ComboBoxItem Content="页码" />
+                    </ComboBox>
+                  </DockPanel>
+                  <sdk:WorkButton Content="定位标题" Command="{Binding Locate}" HorizontalAlignment="Left"
+                                  Height="29" Padding="6,0" Margin="0,6,0,0" />
                 </StackPanel>
               </Border>
               <sdk:WorkButton Content="定位引用" Command="{Binding Locate}" Visibility="{Binding SelectedIssueVisibility}"

@@ -119,6 +119,23 @@ internal static class TextFields
         };
     }
 
+    internal static TextParagraph ApplyCache(TextParagraph paragraph, TextField field, string result, ImmutableArray<ParagraphLink> links,
+        bool replaceLinks = false, bool referenceLink = false)
+    {
+        int start = field.Start, end = start + field.Length;
+        var keepLinks = replaceLinks
+            ? paragraph.Links.Where(link => link.Start < start || link.Start + link.Length > end).ToImmutableArray()
+            : referenceLink ? paragraph.Links.RemoveAll(link => link.Id == TextReferenceFields.LinkId(field.Id)) : paragraph.Links;
+        if (keepLinks.Length + links.Length > TextNavigation.MaximumPerParagraph) links = [];
+        var valueLinks = links.Select(link => link with { Start = start + link.Start }).ToImmutableArray();
+        bool unchangedText = paragraph.Text.AsSpan(start, field.Length).SequenceEqual(result);
+        if (unchangedText && field.Definition.HasResult && !field.Definition.Dirty && field.ResultFields.IsEmpty &&
+            paragraph.Links.SequenceEqual(keepLinks.Concat(valueLinks).OrderBy(link => link.Start))) return paragraph;
+
+        var body = ReplaceResult(paragraph with { Links = keepLinks }, field, result, !unchangedText);
+        return body with { Links = [.. body.Links.Concat(valueLinks).OrderBy(link => link.Start)] };
+    }
+
     internal static ImmutableArray<TextRun> ReplaceRuns(TextParagraph paragraph, int start, int end, string value)
     {
         var runs = ImmutableArray.CreateBuilder<TextRun>();

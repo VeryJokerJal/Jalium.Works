@@ -184,7 +184,7 @@ public static partial class WordSdk
                 value = match ? condition.WhenTrue : condition.WhenFalse;
             }
             // The same cache replacement preserves adjacent formatting, field offsets, links and bookmarks.
-            var projected = ApplyCache(original, target, new CachedValue(value, []));
+            var projected = TextFields.ApplyCache(original, target, value, []);
             projected = projected with { Fields = projected.Fields.Where(field => field.Id != slot.Id).ToImmutableArray() };
             var next = ReplaceMergeParagraph(model, projected);
             int end = target.Start + target.Length;

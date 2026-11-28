@@ -102,15 +102,18 @@ public static partial class WordSdk
         {
             token.ThrowIfCancellationRequested();
             current = RefreshCaptionBookmarks(current);
+            current = TextHeadingReferences.Refresh(current, token, changed);
             var paragraphs = ParagraphsInReadingOrder(current).ToArray();
             var candidates = paragraphs.SelectMany(paragraph => paragraph.Fields.Where(field => !field.Definition.Locked)
                 .Select(field => (Paragraph: paragraph, Field: field, Code: WordFieldCode.Parse(field.Definition))))
                 .Where(item => item.Code is { Kind: not WordFieldKind.ContentsMark } code &&
-                    (!referencesOnly || code.Kind is WordFieldKind.Sequence or WordFieldKind.Reference or WordFieldKind.PageReference) &&
+                    (!referencesOnly || code.Kind is WordFieldKind.Sequence or WordFieldKind.Reference or WordFieldKind.PageReference or WordFieldKind.NumberReference) &&
+                    !(code.Kind is WordFieldKind.Reference or WordFieldKind.NumberReference && TextHeadingReferences.IsHeadingBookmark(code.Target!)) &&
                     !TextFields.OverlapsInlineObject(item.Paragraph, item.Field)).ToArray();
             if (candidates.Length == 0) return new(current, changed.Count);
             var bookmarks = ReferenceTargets(current, paragraphs);
             var sequences = ResolveSequences(paragraphs, current.Styles);
+            ImmutableDictionary<Guid, TextListMarker>? numbering = null;
             var contents = new Dictionary<Guid, (ImmutableArray<WordOutlineEntry> Entries, string[]? Names)>();
             ImmutableArray<WordOutlineEntry> outline = default;
             var requested = new HashSet<WordLayoutAnchor>();
@@ -157,7 +160,9 @@ public static partial class WordSdk
                     WordFieldKind.Reference when bookmarks.TryGetValue(code.Target!, out var mark) => ReferenceCache(paragraph, field, code,
                         IsRecursive(paragraph, field, mark) ? null : mark.paragraph.Text.Substring(mark.bookmark.Start, mark.bookmark.Length),
                         recursive: true),
-                    WordFieldKind.Reference or WordFieldKind.PageReference when !bookmarks.ContainsKey(code.Target!) =>
+                    WordFieldKind.NumberReference when bookmarks.TryGetValue(code.Target!, out var mark) => ReferenceCache(paragraph, field, code,
+                        TextReferenceFields.ParagraphNumber(numbering ??= TextNumbering.Resolve(current), mark.paragraph.Id)),
+                    WordFieldKind.Reference or WordFieldKind.PageReference or WordFieldKind.NumberReference when !bookmarks.ContainsKey(code.Target!) =>
                         ReferenceCache(paragraph, field, code, null),
                     WordFieldKind.Sequence when sequences.TryGetValue(field.Id, out var number) => new(number, []),
                     WordFieldKind.Date => new(time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture), []),
@@ -188,7 +193,7 @@ public static partial class WordSdk
                 foreach (var (id, value) in Enumerable.Reverse(replacements))
                 {
                     var field = paragraph.Fields.Single(item => item.Id == id);
-                    var next = ApplyCache(paragraph, field, value);
+                    var next = TextFields.ApplyCache(paragraph, field, value.Text, value.Links, value.ReplaceLinks, value.ReferenceLink);
                     if (!ReferenceEquals(next, paragraph)) { changed.Add(id); updated = true; }
                     paragraph = next;
                 }
@@ -234,21 +239,6 @@ public static partial class WordSdk
         entry.TryWriteBytes(input[16..]);
         SHA256.HashData(input, hash);
         return new Guid(hash[..16]);
-    }
-
-    private static TextParagraph ApplyCache(TextParagraph paragraph, TextField field, CachedValue value)
-    {
-        int start = field.Start, end = start + field.Length;
-        var keepLinks = value.ReplaceLinks
-            ? paragraph.Links.Where(link => link.Start < start || link.Start + link.Length > end).ToImmutableArray()
-            : value.ReferenceLink ? paragraph.Links.RemoveAll(link => link.Id == TextReferenceFields.LinkId(field.Id)) : paragraph.Links;
-        var valueLinks = value.Links.Select(link => link with { Start = start + link.Start }).ToImmutableArray();
-        bool unchangedText = paragraph.Text.AsSpan(start, field.Length).SequenceEqual(value.Text);
-        if (unchangedText && field.Definition.HasResult && !field.Definition.Dirty && field.ResultFields.IsEmpty &&
-            paragraph.Links.SequenceEqual(keepLinks.Concat(valueLinks).OrderBy(link => link.Start))) return paragraph;
-
-        var body = TextFields.ReplaceResult(paragraph with { Links = keepLinks }, field, value.Text, !unchangedText);
-        return body with { Links = [.. body.Links.Concat(valueLinks).OrderBy(link => link.Start)] };
     }
 
     private static IEnumerable<TextField> VisibleFields(ImmutableArray<TextField> fields)

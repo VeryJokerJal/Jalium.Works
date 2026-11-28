@@ -93,7 +93,8 @@ public partial class WordEditor
         CommitPendingInput();
         if (session.Snapshot is not { Document: TextDocument document } snapshot) return;
         var selection = ReadNavigationRange(document);
-        if (action.Kind is WordReferenceActionKind.InsertReference or WordReferenceActionKind.MoveCaption && selection is not { Length: 0 })
+        if (action.Kind is WordReferenceActionKind.InsertReference or WordReferenceActionKind.InsertHeadingReference or WordReferenceActionKind.MoveCaption &&
+            selection is not { Length: 0 })
         {
             panel.Status = "请先在目标正文段落放置光标。";
             return;
@@ -120,7 +121,7 @@ public partial class WordEditor
                 panel.Status = action.Kind switch
                 {
                     WordReferenceActionKind.AddCaption => "已插入题注。",
-                    WordReferenceActionKind.InsertReference => "已在光标处插入交叉引用。",
+                    WordReferenceActionKind.InsertReference or WordReferenceActionKind.InsertHeadingReference => "已在光标处插入交叉引用。",
                     WordReferenceActionKind.MoveCaption => "已移动对象和题注，并更新引用。",
                     WordReferenceActionKind.DeleteCaption => "已移除题注。可在引用问题中定位受影响的引用。",
                     _ => planned.Changed == 0 ? "域结果已是最新。" : $"已更新 {planned.Changed} 个域。"
@@ -146,6 +147,8 @@ public partial class WordEditor
             WordReferenceActionKind.AddCaption => WordSdk.InsertCaption(source, action.ObjectId!.Value, action.Text ?? ""),
             WordReferenceActionKind.InsertReference => WordSdk.InsertReference(source, selection!.Value.ParagraphId, selection.Value.Start,
                 action.CaptionId!.Value, action.ReferenceKind),
+            WordReferenceActionKind.InsertHeadingReference => WordSdk.InsertHeadingReference(source, selection!.Value.ParagraphId,
+                selection.Value.Start, action.ParagraphId!.Value, action.HeadingKind),
             WordReferenceActionKind.MoveCaption => WordSdk.MoveCaption(source, action.CaptionId!.Value, selection!.Value.ParagraphId),
             WordReferenceActionKind.DeleteCaption => WordSdk.RemoveCaption(source, action.CaptionId!.Value),
             _ => throw new InvalidOperationException("无法处理当前题注操作。")

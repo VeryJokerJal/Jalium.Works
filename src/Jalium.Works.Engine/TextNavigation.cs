@@ -189,6 +189,8 @@ public static class TextNavigation
         {
             bookmarks = old.Bookmarks.Select(bookmark =>
             {
+                if (TextHeadingReferences.IsHeadingBookmark(bookmark.Name) && old.Id == next.Id)
+                    return bookmark with { Start = 0, Length = after.Length };
                 var span = Locate(bookmark.Start, bookmark.Length);
                 return bookmark with { Start = span.Start, Length = span.Length };
             }).ToImmutableArray();

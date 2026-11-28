@@ -475,6 +475,8 @@ if (WordSdk.GetTheme(session, revision) is { } theme)
 
 `WordSdk.GetCaptionObjects` 返回可添加题注的正文图片和表格。`InsertCaptionAsync` 添加原生 SEQ 域和书签，图与表独立计数。`InsertCrossReferenceAsync` 在正文 UTF-16 偏移处插入带链接的 REF 或 PAGEREF，可选择标签和编号、完整题注或固定版式页码。`MoveCaptionedObjectAsync` 在同一事务移动对象和题注并更新引用。移除题注后可通过 `GetReferenceIssues` 得到发生错误的段落、域标识和文字范围。[原生往返示例](../samples/Jalium.Works.Sdk.Headless/WordCaptionsExample.cs)
 
+`WordSdk.GetHeadingReferenceTargets(session)` 列出可引用的正文标题及其级别和自动编号。调用 `await WordSdk.InsertHeadingReferenceAsync(session, paragraphId, offset, headingId, WordHeadingReferenceKind.Text)` 可插入标题文字引用。使用 `Number` 引用已有自动编号的标题，使用 `Page` 引用标题所在的固定版式页码。DOCX 保存可更新的原生 `REF`、`REF \n` 和 `PAGEREF` 域及对应书签。标题文字和编号在编辑时随文档修订更新，章节移动和 `UpdateFieldsAsync` 按固定页面更新页码。删除目标后，`GetReferenceIssues` 可定位受影响的引用。[标题引用回归用例](../tests/Jalium.Works.Tests/WordHeadingReferenceTests.cs)
+
 ## Word 邮件合并
 
 `ReadMailMergeSourceAsync` 读取 CSV、TSV 或 XLSX 的收件人数据，`BindMailMergeSource` 将数据快照写入模板修订。`InsertMailMergeField` 插入 `MERGEFIELD` 或可选的原生 `IF` 条件域。`PreviewMailMerge` 按原始数据行返回可分页的单条结果，`ExportMailMergeAsync` 使用同一规则按组生成独立 DOCX，并返回每个错误行的详情。预览和生成支持正文、4×6 英寸单张标签和 #10 信封尺寸。[合并示例](../samples/Jalium.Works.Sdk.Headless/WordMailMergeExample.cs)

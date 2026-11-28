@@ -3,7 +3,7 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Word;
 
-internal enum WordFieldKind { Page, PageCount, Date, Time, Reference, PageReference, Contents, ContentsMark, Sequence }
+internal enum WordFieldKind { Page, PageCount, Date, Time, Reference, PageReference, NumberReference, Contents, ContentsMark, Sequence }
 
 internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, int FirstLevel = 1, int LastLevel = 3,
     bool IncludeHeadings = true, bool IncludeMarks = false, bool Hyperlinks = false, string? MarkType = null,
@@ -21,7 +21,12 @@ internal sealed record WordFieldCode(WordFieldKind Kind, string? Target = null, 
                 "TOC" => new(WordFieldKind.Contents), _ => null
             };
         if (TextReferenceFields.Read(words) is { } reference)
-            return new(reference.Page ? WordFieldKind.PageReference : WordFieldKind.Reference, reference.Name, Hyperlinks: reference.Link);
+            return new(reference.Kind switch
+            {
+                TextReferenceKind.Page => WordFieldKind.PageReference,
+                TextReferenceKind.Number => WordFieldKind.NumberReference,
+                _ => WordFieldKind.Reference
+            }, reference.Name, Hyperlinks: reference.Link);
         if (type == "SEQ" && TextNavigation.IsBookmarkName(words[1]) && char.IsLetter(words[1][0])) return Sequence(words);
         if (type == "TOC") return Contents(words);
         if (type == "TC" && !string.IsNullOrWhiteSpace(words[1]) && !words[1].Any(char.IsControl)) return Mark(words);

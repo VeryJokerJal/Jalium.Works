@@ -514,10 +514,13 @@ public partial class WordEditor : DocumentPane
             DocumentEdit edit = ExactRevisionInput(original, projected, hint, now) ?? new ReplaceParagraphs(projected, UseSuppliedPictures: true,
                 RevisionAuthor: CurrentRevisionAuthor, RevisionTime: now);
             var changed = Execute(edit, group);
+            bool referenceTextChanged = changed && Session.Snapshot.Document is TextDocument refreshed &&
+                refreshed.Paragraphs.Zip(projected).Any(pair => TextHeadingReferences.HasLiveField(pair.First) &&
+                    pair.First.Text != pair.Second.Text);
             bool foldChanged = (oldChapterOwners.Count != 0 || _chapterOwners.Count != 0) &&
                 (UnfoldForVisibleParagraphs(visible.Select(paragraph => paragraph.Id)) ||
                     oldChapterOwners.Count != _chapterOwners.Count || oldChapterOwners.Keys.Any(id => !_chapterOwners.ContainsKey(id)));
-            if (foldChanged || (changed ? sequenceChanged || refreshMarkers
+            if (foldChanged || (changed ? sequenceChanged || refreshMarkers || referenceTextChanged
                 : refreshMarkers || Session.Snapshot.Document is TextDocument current && !current.Paragraphs.SequenceEqual(projected)))
             {
                 _displayed = null;

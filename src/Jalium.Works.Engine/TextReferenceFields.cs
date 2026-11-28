@@ -2,8 +2,15 @@ using System.Collections.Immutable;
 
 namespace Jalium.Works.Engine;
 
+internal enum TextReferenceKind { Text, Page, Number }
+
+internal readonly record struct TextReference(string Name, TextReferenceKind Kind, bool Link);
+
 internal static class TextReferenceFields
 {
+    internal const string Missing = "错误！未找到引用源。";
+    internal const string Circular = "错误！交叉引用包含自身。";
+
     internal static List<string>? Words(TextFieldDefinition definition)
     {
         if (!definition.Arguments.IsEmpty) return null;
@@ -28,16 +35,37 @@ internal static class TextReferenceFields
         return words;
     }
 
-    internal static (string Name, bool Page, bool Link)? Read(IReadOnlyList<string> words)
+    internal static TextReference? Read(IReadOnlyList<string> words)
     {
-        if (words.Count is not (2 or 3) || !TextNavigation.IsBookmarkName(words[1])) return null;
+        if (words.Count is < 2 or > 4 || !TextNavigation.IsBookmarkName(words[1])) return null;
         string type = words[0].ToUpperInvariant();
-        if (type is not ("REF" or "PAGEREF") || words.Count == 3 && !words[2].Equals(@"\h", StringComparison.OrdinalIgnoreCase))
-            return null;
-        return (words[1], type == "PAGEREF", words.Count == 3);
+        if (type is not ("REF" or "PAGEREF")) return null;
+        var kind = type == "PAGEREF" ? TextReferenceKind.Page : TextReferenceKind.Text;
+        bool link = false;
+        for (int index = 2; index < words.Count; index++)
+        {
+            switch (words[index].ToLowerInvariant())
+            {
+                case @"\h" when !link: link = true; break;
+                case @"\n" when kind == TextReferenceKind.Text: kind = TextReferenceKind.Number; break;
+                default: return null;
+            }
+        }
+        return new(words[1], kind, link);
     }
 
     internal static Guid LinkId(Guid field) => StableIds.From(field.ToString("N"), "word-reference");
+
+    internal static string ParagraphNumber(IReadOnlyDictionary<Guid, TextListMarker> numbering, Guid paragraph) =>
+        numbering.GetValueOrDefault(paragraph) is { Text.Length: > 0 } marker ? marker.Text.TrimEnd('.') : "0";
+
+    internal static ImmutableArray<ParagraphLink> ResultLinks(TextParagraph paragraph, TextField field, string target, string result, bool link)
+    {
+        Guid id = LinkId(field.Id);
+        return link && result.Length > 0 && !paragraph.Links.Any(existing => existing.Id != id &&
+            existing.Start < field.Start + field.Length && existing.Start + existing.Length > field.Start)
+            ? [new(id, 0, result.Length, TextLinkKind.Bookmark, target)] : [];
+    }
 
     internal static TextParagraph WithoutExportedLinks(TextParagraph paragraph)
     {

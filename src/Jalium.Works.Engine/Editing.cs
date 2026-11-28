@@ -366,10 +366,11 @@ public sealed class DocumentSession
                 if (source is not null) source = source with { Original = document };
             }
         }
-        if (source?.Format == DocumentFormat.Docx && document is TextDocument text)
+        if (document is TextDocument text)
         {
-            document = TextTableFormulaCalculation.Refresh(text, cancellationToken);
-            if (!ReferenceEquals(text, document)) source = source with { Original = document };
+            var refreshed = source?.Format == DocumentFormat.Docx ? TextTableFormulaCalculation.Refresh(text, cancellationToken) : text;
+            document = TextHeadingReferences.Refresh(refreshed, cancellationToken);
+            if (source is not null && !ReferenceEquals(text, document)) source = source with { Original = document };
         }
         _snapshot = new DocumentSnapshot(revision, document);
         _savedDocument = (path is null && source is null) || recovered ? null : document;
@@ -417,6 +418,11 @@ public sealed class DocumentSession
                 (oldText.Tables != newText.Tables || oldText.Paragraphs != newText.Paragraphs || oldText.Proofing != newText.Proofing ||
                     oldText.EditingProtection != newText.EditingProtection || oldText.Revisions != newText.Revisions))
                 after = TextTableFormulaCalculation.Refresh(newText);
+            if (before is TextDocument priorText && after is TextDocument nextText &&
+                (priorText.Paragraphs != nextText.Paragraphs || priorText.Tables != nextText.Tables ||
+                    priorText.Lists != nextText.Lists || priorText.ListStyles != nextText.ListStyles ||
+                    priorText.Revisions != nextText.Revisions || priorText.EditingProtection != nextText.EditingProtection))
+                after = TextHeadingReferences.Refresh(nextText);
             bool changed = !ReferenceEquals(before, after);
             var targets = changed ? command.Edit.Targets : [];
             if (changed)
