@@ -48,12 +48,27 @@ public partial class ExcelEditor
         public string Location => $"{Match.SheetName}  ·  {Match.Address}";
         public string Kind => Match.Target switch
         {
-            ExcelSearchTarget.Formulas => "公式", ExcelSearchTarget.Notes => "备注", ExcelSearchTarget.Values => "显示值", _ => "内容"
+            ExcelSearchTarget.Formulas => "公式",
+            ExcelSearchTarget.Notes => "备注",
+            ExcelSearchTarget.Values => "显示值",
+            ExcelSearchTarget.ThreadedComments when Match.Comment is { } comment => $"{(comment.IsReply ? "回复" : "批注")} · {comment.Author}",
+            _ => "内容"
         };
         public string Original => Clip(Match.Text, Match.FirstMatch);
         public Visibility PreviewVisibility => UiState.Visible(Replacement is not null);
-        public string Outcome => Replacement is not { } row ? "" : row.BlockedReason ??
-            (row.WillChange ? row.After.Length == 0 ? "清除内容" : "替换为  " + Clip(row.After, 0) : "保留内容");
+        public string Outcome
+        {
+            get
+            {
+                if (Replacement is not { } row) return "";
+                if (row.BlockedReason is { } issue) return issue;
+                if (!row.WillChange) return "保留内容";
+                if (row.After.Length == 0) return Match.Comment is null ? "清除内容" : "清空正文";
+                return "替换为  " + Clip(row.After, Math.Min(row.Match.FirstMatch, row.After.Length));
+            }
+        }
+        public string MentionImpact => Replacement is { RemovedMentionCount: > 0 } row ? $"移除 {row.RemovedMentionCount:N0} 个提及关联" : "";
+        public Visibility MentionImpactVisibility => UiState.Visible(Replacement?.RemovedMentionCount > 0);
 
         private static string Clip(string text, int focus)
         {
@@ -125,9 +140,18 @@ public partial class ExcelEditor
         public WorksCommand Confirm { get; }
         public WorksCommand ReplaceOne { get; }
 
-        public IReadOnlyList<string> Targets { get; } = ["单元格内容", "显示值", "公式", "备注"];
+        public IReadOnlyList<string> Targets { get; } = ["单元格内容", "显示值", "公式", "备注", "线程批注"];
         public IReadOnlyList<string> Scopes { get; } = ["当前工作表", "整个工作簿", "所选区域"];
-        public int TargetIndex { get => _target; set { if (value is >= 0 and < 4 && Set(ref _target, value)) Invalidate(); } }
+        public int TargetIndex
+        {
+            get => _target;
+            set
+            {
+                if (value < 0 || value >= Targets.Count || !Set(ref _target, value)) return;
+                Notify(nameof(WholeMatchLabel));
+                Invalidate();
+            }
+        }
         public int ScopeIndex
         {
             get => _scope;
@@ -135,6 +159,7 @@ public partial class ExcelEditor
             {
                 if (value is < 0 or > 2 || !Set(ref _scope, value)) return;
                 if (value == 2) CaptureSelection();
+                else Notify(nameof(SelectionVisibility));
                 Invalidate();
             }
         }
@@ -162,13 +187,21 @@ public partial class ExcelEditor
         public Visibility PreviewVisibility => UiState.Visible(_preview?.Command is null);
         public Visibility ConfirmVisibility => UiState.Visible(_preview?.Command is not null);
         public string PageLabel => $"{_page + 1:N0} / {Math.Max(1, (Count + PageSize - 1) / PageSize):N0}";
-        public string CountLabel => _busy ? "正在查找…" : $"{Count:N0} 个匹配单元格";
+        public string CountLabel => _busy ? "正在查找…" : $"匹配 {Count:N0} {ResultUnit}";
+        public string WholeMatchLabel => (ExcelSearchTarget)_target switch
+        {
+            ExcelSearchTarget.ThreadedComments => "匹配整条消息",
+            ExcelSearchTarget.Notes => "匹配整条备注",
+            _ => "匹配整格"
+        };
         public string EmptyLabel => _busy ? "正在查找" : HasQuery ? "暂无结果" : "查找工作表内容";
         public string EmptyHint => HasQuery ? "可以调整查找文字或范围。" : "输入文字，或从选项中指定单元格格式。";
-        public string ReplaceLabel => $"替换 {_preview?.ChangeCount ?? 0:N0} 个";
+        public string ReplaceLabel => $"替换 {_preview?.ChangeCount ?? 0:N0} {((ExcelSearchTarget)_target == ExcelSearchTarget.ThreadedComments ? "条" : "个")}";
         public string SelectionLabel => _scope == 2 && _selection is { } area ? area.Range.ToString() : "";
+        public Visibility SelectionVisibility => UiState.Visible(_scope == 2 && _selection is not null);
         private bool HasQuery => Query.Length != 0 || _format is not null;
         private int Count => _preview?.Replacements.Length ?? _matches.Length;
+        private string ResultUnit => (ExcelSearchTarget)_target == ExcelSearchTarget.ThreadedComments ? "条消息" : "个单元格";
 
         public SearchRow? Selected
         {
@@ -233,6 +266,7 @@ public partial class ExcelEditor
         {
             _selection = _owner._grid is { } grid && _owner.ActiveSheet is { } sheet ? (sheet.Id, grid.Selection) : null;
             Notify(nameof(SelectionLabel));
+            Notify(nameof(SelectionVisibility));
         }
 
         private void SetMode(bool replace)
@@ -254,6 +288,17 @@ public partial class ExcelEditor
 
         private void Navigate(ExcelSearchMatch match)
         {
+            if (match.Comment is { } comment)
+            {
+                if (!_owner._tools.Comments.CanReveal(match.SheetId, match.Address))
+                {
+                    Status = "请先发送或放弃批注草稿，再定位这条消息。";
+                    return;
+                }
+                _owner.SelectSheet(match.SheetId, fromSearch: true);
+                _owner._tools.Comments.Reveal(match.Address, comment, _revision);
+                return;
+            }
             if (!match.IsVisible) { Status = $"{match.SheetName} · {match.Address} 位于隐藏行或列。"; return; }
             _owner.SelectSheet(match.SheetId, fromSearch: true);
             if (_owner.Session?.Snapshot.Revision == _revision)
@@ -269,6 +314,9 @@ public partial class ExcelEditor
             var options = new ExcelSearchOptions(Query, (ExcelSearchTarget)_target, _scope switch { 1 => null, 2 => _selection?.Sheet, _ => sheet.Id },
                 _scope == 2 ? _selection?.Range : null, MatchCase, MatchWholeCell, Wildcards, VisibleOnly, _format,
                 _owner.FormulaLocale, CultureInfo.CurrentCulture.Name);
+            if (only is { } selected)
+                options = options with { SheetId = selected.SheetId, Selection = new CellRange(selected.Address, selected.Address),
+                    CommentMessageId = selected.Comment?.MessageId };
             string replacement = Replacement;
             using var request = _latest.Begin();
             if (request is null) return;
@@ -287,7 +335,7 @@ public partial class ExcelEditor
             {
                 if (delay) await Task.Delay(140, request.Token).ConfigureAwait(false);
                 ExcelReplacePreview? plan = preview ? await Task.Run(() => ExcelSdk.PreviewReplace(snapshot, options, replacement, progress,
-                    request.Token, only is null ? null : new WorksheetFormulaCell(only.SheetId, only.Address)), request.Token).ConfigureAwait(false) : null;
+                    request.Token), request.Token).ConfigureAwait(false) : null;
                 var found = plan is null ? (await Task.Run(() => ExcelSdk.FindMatches(snapshot, options, progress, request.Token),
                     request.Token).ConfigureAwait(false)).Matches : [];
                 await UiState.PublishAsync(_owner.Dispatcher, request, () =>
@@ -326,7 +374,7 @@ public partial class ExcelEditor
                 _applying = true;
                 session.Execute(EditCommand.Create(snapshot, edit, "Desktop"));
                 Reset();
-                Status = $"已替换 {plan.ChangeCount:N0} 个单元格。可按 Ctrl+Z 撤销。";
+                Status = $"已替换 {plan.ChangeCount:N0} {ResultUnit}。可按 Ctrl+Z 撤销。";
                 _ = RunAsync(preview: false, completed: Status);
             }
             catch (Exception error) when (error is InvalidOperationException or ArgumentException or InvalidDataException or UnauthorizedAccessException)
@@ -351,6 +399,7 @@ public partial class ExcelEditor
             finally { _updating = false; }
             if (select is { } indexWithinResults) Selected = Rows[indexWithinResults - start];
             Refresh();
+            if (select is null && !_options && Rows.Length > 0) _owner._searchResults?.ScrollIntoView(Rows[0]);
         }
 
         private void Reset()
@@ -374,7 +423,8 @@ public partial class ExcelEditor
         private static string Summary(ExcelReplacePreview preview)
         {
             int skipped = preview.Replacements.Count(row => row.BlockedReason is not null);
-            return $"可替换 {preview.ChangeCount:N0} 个" + (skipped > 0 ? $" · 跳过 {skipped:N0} 个" : "") +
+            return $"匹配 {preview.OccurrenceCount:N0} 处 · 可替换 {preview.ChangeCount:N0} 条结果" + (skipped > 0 ? $" · 跳过 {skipped:N0} 条" : "") +
+                (preview.RemovedMentionCount > 0 ? $" · 移除 {preview.RemovedMentionCount:N0} 个提及关联" : "") +
                 (preview.RelatedCellChanges > 0 ? $" · 同步更新 {preview.RelatedCellChanges:N0} 个引用" : "");
         }
     }

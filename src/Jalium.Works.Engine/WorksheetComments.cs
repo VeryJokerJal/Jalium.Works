@@ -56,6 +56,72 @@ public sealed record SetWorksheetCommentThread(Guid SheetId, CellAddress Address
     }
 }
 
+public sealed record WorksheetCommentTextChange(Guid SheetId, CellAddress Address, Guid ThreadId, Guid MessageId,
+    string Text, ImmutableArray<WorksheetCommentMention> Mentions);
+
+/// <summary>Updates the text and mention ranges of existing messages in a single workbook edit.</summary>
+public sealed record SetWorkbookCommentTexts(ImmutableArray<WorksheetCommentTextChange> Changes) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => Changes.IsDefault ? [] :
+        [.. Changes.Select(change => change?.SheetId ?? Guid.Empty).Concat(Changes.Select(change => change?.MessageId ?? Guid.Empty)).Distinct()];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        if (Changes.IsDefault || Changes.Length > WorksheetCommentRules.MaximumMessages ||
+            Changes.Any(change => change is null || change.SheetId == Guid.Empty || !change.Address.IsValid ||
+                change.ThreadId == Guid.Empty || change.MessageId == Guid.Empty || change.Text is null || change.Mentions.IsDefault) ||
+            Changes.Select(change => change.MessageId).Distinct().Count() != Changes.Length)
+            throw new InvalidDataException("修改包含无效或重复的批注消息。");
+        if (Changes.IsEmpty) return workbook;
+
+        var pendingSheets = Changes.GroupBy(change => change.SheetId).ToDictionary(group => group.Key);
+        var sheets = workbook.Sheets.ToBuilder();
+        bool changed = false;
+        for (int index = 0; index < sheets.Count; index++)
+        {
+            var sheet = sheets[index];
+            if (!pendingSheets.Remove(sheet.Id, out var sheetChanges)) continue;
+            var threads = sheet.CommentThreads.ToBuilder();
+            foreach (var group in sheetChanges.GroupBy(change => change.Address))
+            {
+                if (!threads.TryGetValue(group.Key, out var thread) || group.Any(change => change.ThreadId != thread.Id))
+                    throw StaleComment();
+                var pending = group.ToDictionary(change => change.MessageId);
+                var root = UpdateMessage(thread.Root);
+                ImmutableArray<WorksheetCommentMessage>.Builder? replies = null;
+                for (int replyIndex = 0; replyIndex < thread.Replies.Length && pending.Count != 0; replyIndex++)
+                {
+                    var previous = thread.Replies[replyIndex];
+                    var updated = UpdateMessage(previous);
+                    if (updated != previous) (replies ??= thread.Replies.ToBuilder())[replyIndex] = updated;
+                }
+                if (pending.Count != 0) throw StaleComment();
+                if (root != thread.Root || replies is not null)
+                    threads[group.Key] = thread with { Root = root, Replies = replies?.ToImmutable() ?? thread.Replies };
+
+                WorksheetCommentMessage UpdateMessage(WorksheetCommentMessage message)
+                {
+                    if (!pending.Remove(message.Id, out var change) ||
+                        change.Text == message.Text && change.Mentions.SequenceEqual(message.Mentions)) return message;
+                    return message with { Text = change.Text, Mentions = change.Mentions };
+                }
+            }
+            var updatedThreads = threads.ToImmutable();
+            if (updatedThreads == sheet.CommentThreads) continue;
+            sheets[index] = sheet with { CommentThreads = updatedThreads };
+            changed = true;
+        }
+        if (pendingSheets.Count != 0) throw StaleComment();
+        if (!changed) return workbook;
+        var updatedWorkbook = workbook with { Sheets = sheets.ToImmutable() };
+        WorksheetCommentRules.Validate(updatedWorkbook);
+        return updatedWorkbook;
+    }
+
+    private static EditConflictException StaleComment() => new("批注位置或消息已更新，请重新查找。");
+}
+
 internal static class WorksheetCommentRules
 {
     internal const int MaximumPeople = 10_000, MaximumMessages = 20_000, MaximumMentions = 40_000;

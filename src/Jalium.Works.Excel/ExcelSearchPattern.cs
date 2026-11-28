@@ -44,7 +44,7 @@ internal sealed class ExcelSearchPattern
         catch (NotSupportedException error) { throw new ArgumentException("通配符表达式过于复杂，请缩短查找文字。", nameof(options), error); }
     }
 
-    internal ExcelTextMatches Scan(string text, string? replace)
+    internal ExcelTextMatches Scan(string text, string? replace, Action<int, int>? replacementSpan = null)
     {
         if (_query.Length == 0) return new(1, 0, text.Length, null, false);
         if (text.Length == 0) return default;
@@ -78,10 +78,11 @@ internal sealed class ExcelSearchPattern
             if (matchLength == 0 || SplitsScalar(offset) || SplitsScalar(offset + matchLength)) return;
             if (count++ == 0) first = offset;
             last = offset + matchLength;
-            if (replace is null || tooLong) return;
+            if (replace is null || tooLong || text.AsSpan(offset, matchLength).SequenceEqual(replace)) return;
             if ((rewritten?.Length ?? 0) + offset - cursor + replace.Length > MaximumCellLength) { tooLong = true; return; }
             (rewritten ??= new StringBuilder(text.Length)).Append(text.AsSpan(cursor, offset - cursor)).Append(replace);
             cursor = last;
+            replacementSpan?.Invoke(offset, last);
         }
 
         bool SplitsScalar(int offset) => offset > 0 && offset < text.Length && char.IsHighSurrogate(text[offset - 1]) && char.IsLowSurrogate(text[offset]);

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.Works.Engine;
 
@@ -5,7 +6,8 @@ namespace Jalium.Works.Excel;
 
 public static partial class ExcelSdk
 {
-    private sealed record SearchHit(ExcelSearchMatch Match, ExcelTextMatches TextMatch, Cell? Cell, WorksheetNote? Note);
+    private sealed record SearchHit(ExcelSearchMatch Match, ExcelTextMatches TextMatch, Cell? Cell = null, WorksheetNote? Note = null,
+        WorksheetCommentTextChange? CommentChange = null, int RemovedMentions = 0);
 
     private sealed class WorkbookSearch(WorkbookDocument book, ExcelSearchOptions options, string? replace,
         IProgress<WorksheetSearchProgress>? progress, CancellationToken token)
@@ -46,16 +48,21 @@ public static partial class ExcelSdk
                 {
                     token.ThrowIfCancellationRequested();
                     bool visible = rows.IsVisible(address.Row) && columns.IsVisible(address.Column);
-                    if ((!options.VisibleOnly || visible) && (options.Selection is null || options.Selection.Value.Contains(address)) &&
-                        Read(sheet, address, visible) is { } hit)
+                    if ((!options.VisibleOnly || visible) && (options.Selection is null || options.Selection.Value.Contains(address)))
                     {
-                        if (results.Count == DocumentValidation.MaximumCells)
-                            throw new InvalidOperationException("匹配数量超过一次查找的容量，请缩小范围。");
-                        results.Add(hit);
+                        if (options.Target == ExcelSearchTarget.ThreadedComments)
+                            ReadThread(sheet, address, visible, results);
+                        else if (Read(sheet, address, visible) is { } hit)
+                        {
+                            if (results.Count == DocumentValidation.MaximumCells)
+                                throw new InvalidOperationException("匹配数量超过一次查找的容量，请缩小范围。");
+                            results.Add(hit);
+                        }
                     }
                     if (++visited % 8192 == 0 && visited < total) progress?.Report(new(visited, total));
                 }
-                results.Sort(start, results.Count - start, Comparer<SearchHit>.Create((left, right) => left.Match.Address.CompareTo(right.Match.Address)));
+                if (options.Target != ExcelSearchTarget.ThreadedComments)
+                    results.Sort(start, results.Count - start, Comparer<SearchHit>.Create((left, right) => left.Match.Address.CompareTo(right.Match.Address)));
             }
             token.ThrowIfCancellationRequested();
             if (total != 0) progress?.Report(new(total, total));
@@ -64,6 +71,7 @@ public static partial class ExcelSdk
 
         private (IEnumerable<CellAddress> Addresses, int Count) Addresses(Worksheet sheet)
         {
+            if (options.Target == ExcelSearchTarget.ThreadedComments) return (sheet.CommentThreads.Keys.Order(), sheet.CommentThreads.Count);
             if (options.Selection is { Count: <= 1024 } selection)
                 return (Enumerate(selection), (int)selection.Count);
             if (options.Target == ExcelSearchTarget.Notes) return (sheet.Notes.Keys, sheet.Notes.Count);
@@ -78,6 +86,31 @@ public static partial class ExcelSdk
                 if (!sheet.Cells.ContainsKey(address)) projected.Add(address);
             }
             return (sheet.Cells.Keys.Concat(projected), sheet.Cells.Count + projected.Count);
+        }
+
+        private void ReadThread(Worksheet sheet, CellAddress address, bool visible, List<SearchHit> results)
+        {
+            if (options.Format is { } format && !MatchesFormat(sheet.Cells.GetValueOrDefault(address)?.Style ?? DefaultStyle, format))
+                return;
+            var thread = sheet.CommentThreads[address];
+            foreach (var message in thread.Replies.Prepend(thread.Root))
+            {
+                token.ThrowIfCancellationRequested();
+                if (options.CommentMessageId is { } selected && message.Id != selected) continue;
+                var offsets = replace is not null && !message.Mentions.IsEmpty ? new MentionOffsets(message.Mentions, replace.Length) : null;
+                var matched = _pattern.Scan(message.Text, replace, offsets is null ? null : offsets.ReplaceSpan);
+                if (matched.Count == 0) continue;
+                var location = new ExcelCommentSearchLocation(thread.Id, message.Id, book.CommentPeople[message.PersonId].DisplayName);
+                var match = new ExcelSearchMatch(sheet.Id, sheet.Name, address, ExcelSearchTarget.ThreadedComments,
+                    message.Text, matched.Count, matched.First, visible) { Comment = location };
+                if (matched.Replacement is { } after && after != message.Text)
+                {
+                    var mentions = offsets?.Complete() ?? message.Mentions;
+                    results.Add(new(match, matched, CommentChange: new(sheet.Id, address, thread.Id, message.Id, after, mentions),
+                        RemovedMentions: message.Mentions.Length - mentions.Length));
+                }
+                else results.Add(new(match, matched));
+            }
         }
 
         private SearchHit? Read(Worksheet sheet, CellAddress address, bool visible)
@@ -176,6 +209,39 @@ public static partial class ExcelSdk
         {
             for (int row = range.Top; row <= range.Bottom; row++)
                 for (int column = range.Left; column <= range.Right; column++) yield return new(row, column);
+        }
+    }
+
+    private sealed class MentionOffsets(ImmutableArray<WorksheetCommentMention> original, int insertedLength)
+    {
+        private readonly ImmutableArray<WorksheetCommentMention> _ordered = [.. original.OrderBy(mention => mention.StartIndex)];
+        private readonly ImmutableArray<WorksheetCommentMention>.Builder _remaining = ImmutableArray.CreateBuilder<WorksheetCommentMention>();
+        private int _cursor, _shift;
+        private bool _changed;
+
+        internal void ReplaceSpan(int start, int end)
+        {
+            while (_cursor < _ordered.Length && _ordered[_cursor].StartIndex + _ordered[_cursor].Length <= start)
+                Keep();
+            while (_cursor < _ordered.Length && _ordered[_cursor].StartIndex < end)
+            {
+                _changed = true;
+                _cursor++;
+            }
+            _shift += insertedLength - (end - start);
+        }
+
+        internal ImmutableArray<WorksheetCommentMention> Complete()
+        {
+            while (_cursor < _ordered.Length) Keep();
+            return _changed ? _remaining.ToImmutable() : original;
+        }
+
+        private void Keep()
+        {
+            var mention = _ordered[_cursor++];
+            _changed |= _shift != 0;
+            _remaining.Add(_shift == 0 ? mention : mention with { StartIndex = mention.StartIndex + _shift });
         }
     }
 }

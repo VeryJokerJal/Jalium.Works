@@ -6,20 +6,35 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
-public enum ExcelSearchTarget { Cells, Values, Formulas, Notes }
+public enum ExcelSearchTarget { Cells, Values, Formulas, Notes, ThreadedComments }
 
-/// <summary>Searches populated cells, calculated ranges, or cell notes. A null sheet searches the workbook.</summary>
+/// <summary>Searches populated cells, calculated ranges, notes, or threaded comments. A null sheet searches the workbook.</summary>
 public sealed record ExcelSearchOptions(string Query = "", ExcelSearchTarget Target = ExcelSearchTarget.Cells,
     Guid? SheetId = null, CellRange? Selection = null, bool MatchCase = false, bool MatchWholeCell = false,
     bool Wildcards = false, bool VisibleOnly = true, CellStyle? Format = null,
-    WorksheetFormulaLocale FormulaLocale = WorksheetFormulaLocale.EnUs, string? CultureName = null);
+    WorksheetFormulaLocale FormulaLocale = WorksheetFormulaLocale.EnUs, string? CultureName = null)
+{
+    /// <summary>Limits the threaded comment search to a single root message or reply.</summary>
+    public Guid? CommentMessageId { get; init; }
+}
+
+public sealed record ExcelCommentSearchLocation(Guid ThreadId, Guid MessageId, string Author)
+{
+    public bool IsReply => ThreadId != MessageId;
+}
 
 public sealed record ExcelSearchMatch(Guid SheetId, string SheetName, CellAddress Address, ExcelSearchTarget Target,
-    string Text, int Occurrences, int FirstMatch, bool IsVisible);
+    string Text, int Occurrences, int FirstMatch, bool IsVisible)
+{
+    public ExcelCommentSearchLocation? Comment { get; init; }
+}
 
 public sealed record ExcelSearchResults(Guid DocumentId, long Revision, ImmutableArray<ExcelSearchMatch> Matches);
 
-public sealed record ExcelReplacement(ExcelSearchMatch Match, string After, string? BlockedReason, bool WillChange);
+public sealed record ExcelReplacement(ExcelSearchMatch Match, string After, string? BlockedReason, bool WillChange)
+{
+    public int RemovedMentionCount { get; init; }
+}
 
 public sealed class ExcelReplacePreview
 {
@@ -30,6 +45,8 @@ public sealed class ExcelReplacePreview
         Revision = revision;
         Replacements = rows;
         ChangeCount = command is null ? 0 : rows.Count(row => row.WillChange);
+        OccurrenceCount = rows.Sum(row => (long)row.Match.Occurrences);
+        RemovedMentionCount = rows.Where(row => row.WillChange).Sum(row => row.RemovedMentionCount);
         RelatedCellChanges = relatedCellChanges;
         BatchError = batchError;
         Command = command;
@@ -38,7 +55,10 @@ public sealed class ExcelReplacePreview
     public Guid DocumentId { get; }
     public long Revision { get; }
     public ImmutableArray<ExcelReplacement> Replacements { get; }
+    public int MatchCount => Replacements.Length;
+    public long OccurrenceCount { get; }
     public int ChangeCount { get; }
+    public int RemovedMentionCount { get; }
     public int RelatedCellChanges { get; }
     public string? BatchError { get; }
     internal DocumentEdit? Command { get; }
@@ -87,7 +107,7 @@ public static partial class ExcelSdk
     }
 
     internal static ExcelReplacePreview PreviewReplace(DocumentSnapshot snapshot, ExcelSearchOptions options, string replacement,
-        IProgress<WorksheetSearchProgress>? progress, CancellationToken token, WorksheetFormulaCell? only = null)
+        IProgress<WorksheetSearchProgress>? progress, CancellationToken token)
     {
         var book = SearchWorkbook(snapshot, options);
         ArgumentNullException.ThrowIfNull(replacement);
@@ -96,12 +116,12 @@ public static partial class ExcelSdk
         try { XmlConvert.VerifyXmlChars(replacement); }
         catch (XmlException error) { throw new ArgumentException("替换文字包含无效字符。", nameof(replacement), error); }
         if (replacement.Length > 32_767) throw new ArgumentException("替换文字超出单元格容量。", nameof(replacement));
-        if (only is { } selected) options = options with { SheetId = selected.SheetId, Selection = new CellRange(selected.Address, selected.Address) };
         var search = new WorkbookSearch(book, options, replacement, progress, token);
         var hits = search.Scan();
         var rows = ImmutableArray.CreateBuilder<ExcelReplacement>(hits.Count);
         var cells = ImmutableArray.CreateBuilder<SetCells>();
         var notes = ImmutableArray.CreateBuilder<DocumentEdit>();
+        var comments = ImmutableArray.CreateBuilder<WorksheetCommentTextChange>();
         foreach (var group in hits.GroupBy(hit => hit.Match.SheetId))
         {
             var sheet = search.Sheet(group.Key);
@@ -113,11 +133,21 @@ public static partial class ExcelSdk
                 var match = hit.Match;
                 string after = hit.TextMatch.Replacement ?? match.Text;
                 if (hit.Note is not null && string.IsNullOrWhiteSpace(after)) after = "";
-                string? reason = hit.TextMatch.TooLong ? "替换后的文字超出单元格容量。" : null;
+                string? reason = hit.TextMatch.TooLong ?
+                    (match.Comment is null ? "替换后的文字超出单元格容量。" : "替换后的正文超出批注容量。") : null;
                 bool changed = false;
                 if (reason is null && after != match.Text)
                 {
-                    if (hit.Note is { } note)
+                    if (hit.CommentChange is { } comment)
+                    {
+                        reason = sheet.Protection is not null ? "工作表保护了批注。" : null;
+                        if (reason is null)
+                        {
+                            comments.Add(comment);
+                            changed = true;
+                        }
+                    }
+                    else if (hit.Note is { } note)
                     {
                         reason = sheet.Protection is not null ? "工作表保护了备注。" : null;
                         if (reason is null)
@@ -140,13 +170,14 @@ public static partial class ExcelSdk
                         }
                     }
                 }
-                rows.Add(new(match, after, reason, changed));
+                rows.Add(new(match, after, reason, changed) { RemovedMentionCount = changed ? hit.RemovedMentions : 0 });
             }
             if (sheetCells.Count != 0) cells.Add(new(sheet.Id, sheetCells.ToImmutable()));
             if (sheetNotes.Count != 0) notes.Add(new SetWorksheetNotes(sheet.Id, sheetNotes.ToImmutable()));
         }
         DocumentEdit? command = cells.Count != 0 ? new SetWorkbookCells(cells.ToImmutable()) :
-            notes.Count != 0 ? new EditBatch(notes.ToImmutable()) : null;
+            notes.Count != 0 ? new EditBatch(notes.ToImmutable()) :
+            comments.Count != 0 ? new SetWorkbookCommentTexts(comments.ToImmutable()) : null;
         if (command is null) return new(book.Id, snapshot.Revision, rows.MoveToImmutable(), null);
 
         WorkbookDocument candidate;
@@ -159,7 +190,7 @@ public static partial class ExcelSdk
                 if (!row.WillChange) continue;
                 string? blocked = error is WorksheetValidationException validation && row.Match.Address == validation.Address &&
                     search.Sheet(row.Match.SheetId).Validations.Any(rule => rule.Id == validation.RuleId) ? validation.Message : null;
-                rows[index] = row with { WillChange = false, BlockedReason = blocked };
+                rows[index] = row with { WillChange = false, BlockedReason = blocked, RemovedMentionCount = 0 };
             }
             return new(book.Id, snapshot.Revision, rows.MoveToImmutable(), null, batchError: error.Message);
         }
@@ -191,6 +222,7 @@ public static partial class ExcelSdk
         if (snapshot.Document is not WorkbookDocument book) throw new ArgumentException("当前文档不是工作簿。", nameof(snapshot));
         if (options.Query is null || options.Query.Length > 1_024 || !Enum.IsDefined(options.Target) || !Enum.IsDefined(options.FormulaLocale) ||
             options.SheetId is { } sheetId && !book.Sheets.Any(sheet => sheet.Id == sheetId) ||
+            options.CommentMessageId is { } messageId && (messageId == Guid.Empty || options.Target != ExcelSearchTarget.ThreadedComments) ||
             options.Selection is { } selection && (options.SheetId is null || !selection.Start.IsValid || !selection.End.IsValid))
             throw new ArgumentException("查找文字、方式或范围无效。", nameof(options));
         return book;

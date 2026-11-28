@@ -205,6 +205,11 @@ public partial class ExcelEditor
         private void TogglePanel()
         {
             if (IsOpen) { Close(); return; }
+            OpenPanel();
+        }
+
+        private void OpenPanel()
+        {
             _owner.CommitPendingInput();
             var tools = _owner._tools;
             tools.SortOpen = false;
@@ -227,6 +232,23 @@ public partial class ExcelEditor
             IsOpen = true;
             if (_owner.ActiveSheet is { } sheet && _owner._grid is { } grid)
                 Refresh(sheet, grid.Anchor);
+        }
+
+        internal bool CanReveal(Guid sheetId, CellAddress address) => !HasDraft || (_sheetId == sheetId && _cell == address);
+
+        internal void Reveal(CellAddress address, ExcelCommentSearchLocation location, long revision)
+        {
+            if (_owner.Session is not { } session || session.Snapshot.Revision != revision ||
+                _owner.ActiveSheet is not { } sheet || sheet.CommentThreads.GetValueOrDefault(address)?.Id != location.ThreadId) return;
+            if (!IsOpen) OpenPanel();
+            if (session.Snapshot.Revision != revision) return;
+            RevealAnchor(sheet, address);
+            if (_preview is not null) SetPreview(null);
+            if (_owner._commentMessages is { } list && _messages.FirstOrDefault(row => row.MessageId == location.MessageId) is { } message)
+            {
+                list.SelectedItem = message;
+                list.ScrollIntoView(message);
+            }
         }
 
         private void Load(Worksheet sheet, CellAddress cell, ImmutableDictionary<Guid, WorksheetCommentPerson> people, long revision)
@@ -254,17 +276,22 @@ public partial class ExcelEditor
 
         private void Navigate(int direction)
         {
-            if (_owner.ActiveSheet is not { } sheet || _owner._grid is not { } grid || _owner.Session is not { } session) return;
+            if (_owner.ActiveSheet is not { } sheet) return;
             int index = _anchors.BinarySearch(_cell);
             index = index >= 0 ? index + direction : direction > 0 ? ~index : ~index - 1;
-            var address = _anchors[(index + _anchors.Length) % _anchors.Length];
+            RevealAnchor(sheet, _anchors[(index + _anchors.Length) % _anchors.Length]);
+        }
+
+        private void RevealAnchor(Worksheet sheet, CellAddress address)
+        {
+            if (_owner._grid is not { } grid || _owner.Session is not { } session) return;
             grid.Select(address, address, scroll: true);
-            if (grid.Anchor == address) return;
+            if (_sheetId == sheet.Id && _cell == address) return;
             if (session.Snapshot is { Document: WorkbookDocument book } snapshot)
             {
                 var current = book.Sheets.First(item => item.Id == sheet.Id);
                 Load(current, address, book.CommentPeople, snapshot.Revision);
-                SetStatus("此批注的锚点所在行列已隐藏，或位于合并区域。");
+                if (grid.Anchor != address) SetStatus("此批注的锚点所在行列已隐藏，或位于合并区域。");
                 RefreshCommands();
             }
         }
@@ -483,6 +510,7 @@ public partial class ExcelEditor
     private sealed class CommentMessageRow(string author, WorksheetCommentMessage message, string? parent,
         ImmutableDictionary<Guid, WorksheetCommentPerson> people)
     {
+        internal Guid MessageId { get; } = message.Id;
         public string Author { get; } = author;
         public string Initial { get; } = StringInfo.GetNextTextElement(author);
         public string Text { get; } = message.Text;

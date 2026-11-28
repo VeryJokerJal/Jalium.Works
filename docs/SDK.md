@@ -704,9 +704,9 @@ Windows 默认模板在同一组部件开启图片拖放。使用自定义模板
 
 ## Excel 查找与替换
 
-`ExcelSdk.FindMatchesAsync` 按工作表和单元格顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式及传统备注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)
+`ExcelSdk.FindMatchesAsync` 按工作表、单元格和线程内的消息顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式、传统备注及线程批注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)
 
-`PreviewReplaceAsync` 返回匹配行、替换结果、跳过原因、`ChangeCount` 和受表结构影响的 `RelatedCellChanges`。提交前检查公式语法，并用整批修改后的候选工作簿执行数据验证。公式派生值、受保护的内容和非法公式会在预览中给出原因。用 `ApplyReplace` 提交同一预览时校验会话和修订，可传入稳定的 `idempotencyKey` 重试。同一批替换一次撤销。传统备注随 XLSX 和 JWORK 保存。
+`PreviewReplaceAsync` 返回匹配行、替换结果和跳过原因。`MatchCount` 统计结果条数，`OccurrenceCount` 统计文字命中次数，`ChangeCount` 统计会更新的结果，`RelatedCellChanges` 统计受表结构影响的其它单元格。提交前检查公式语法，并用整批修改后的候选工作簿执行数据验证。公式派生值、受保护的内容和非法公式会在预览中给出原因。用 `ApplyReplace` 提交同一预览时校验会话和修订，可传入稳定的 `idempotencyKey` 重试。同一批替换可以一次撤销。
 
 ```csharp
 var options = new ExcelSearchOptions("=B6*2", ExcelSearchTarget.Formulas, MatchWholeCell: true);
@@ -717,6 +717,8 @@ if (preview.ChangeCount > 0 && preview.BatchError is null)
 ```
 
 桌面侧栏由 `ExcelEditor` 的 `PART_ExcelSearchPane` 和默认 JALXAML 模板提供。可定位跨表匹配，预览单项或整批替换，并从选区取样格式。
+
+使用 `ExcelSearchTarget.ThreadedComments` 查询批注及回复。每个结果的 `Comment` 包含作者、线程标识和消息标识。设置 `ExcelSearchOptions.CommentMessageId` 可单独预览一条消息的替换。替换保留作者、时间、回复关系及解决状态，并更新未被改动的提及范围。当实际替换与提及范围相交，受影响的关联会移除，结果和预览上的 `RemovedMentionCount` 都会计入这些变化。XLSX 和 JWORK 保存修改后的线程。
 
 ## Excel 线程批注
 

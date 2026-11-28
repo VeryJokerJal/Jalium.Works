@@ -44,6 +44,9 @@
             <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}" />
           </Border>
           <ControlTemplate.Triggers>
+            <Trigger Property="IsSelected" Value="True">
+              <Setter TargetName="FocusPlate" Property="BorderBrush" Value="{DynamicResource Works.ThreadAccent}" />
+            </Trigger>
             <Trigger Property="IsKeyboardFocused" Value="True">
               <Setter TargetName="FocusPlate" Property="BorderBrush" Value="{DynamicResource Works.ThreadAccent}" />
             </Trigger>
@@ -55,12 +58,15 @@
   <DataTemplate x:Key="Works.ExcelSearchRow">
     <StackPanel Margin="3,2">
       <DockPanel LastChildFill="True">
-        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Kind}" Margin="9,0,0,0" />
+        <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Kind}" ToolTip="{Binding Kind}"
+                   TextTrimming="CharacterEllipsis" MaxWidth="140" Margin="9,0,0,0" />
         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Location}" TextTrimming="CharacterEllipsis" />
       </DockPanel>
       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Original}" Margin="0,4,0,0" FontSize="14" TextTrimming="CharacterEllipsis" />
       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Outcome}" Margin="0,4,0,0" Visibility="{Binding PreviewVisibility}"
                  TextTrimming="CharacterEllipsis" />
+      <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.NoteAccent}"
+                 Text="{Binding MentionImpact}" Visibility="{Binding MentionImpactVisibility}" Margin="0,4,0,0" />
     </StackPanel>
   </DataTemplate>
   <Style x:Key="Works.ExcelSearchItem" TargetType="{x:Type ListBoxItem}">
@@ -820,10 +826,11 @@
                                       automation:AutomationProperties.Name="查找对象" />
                           </StackPanel>
                         </Grid>
-                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.SelectionLabel}" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Search.SelectionLabel}"
+                                   Visibility="{Binding Search.SelectionVisibility}" />
                         <UniformGrid Columns="2">
                           <CheckBox Content="区分大小写" IsChecked="{Binding Search.MatchCase, Mode=TwoWay}" Margin="2,2" />
-                          <CheckBox Content="匹配整格" IsChecked="{Binding Search.MatchWholeCell, Mode=TwoWay}" Margin="2,2" />
+                          <CheckBox Content="{Binding Search.WholeMatchLabel}" IsChecked="{Binding Search.MatchWholeCell, Mode=TwoWay}" Margin="2,2" />
                           <CheckBox Content="使用通配符" IsChecked="{Binding Search.Wildcards, Mode=TwoWay}" ToolTip="* 匹配任意长度，? 匹配单个字符，~ 转义" Margin="2,2" />
                           <CheckBox Content="仅可见单元格" IsChecked="{Binding Search.VisibleOnly, Mode=TwoWay}" Margin="2,2" />
                         </UniformGrid>
