@@ -72,6 +72,7 @@ public partial class ExcelEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingEntry))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutlineRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PasteTools))]
     public ExcelEditor() : base(DocumentKind.Workbook)
     {
         _tools = new SheetTools(this);
@@ -92,6 +93,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.CopyRequested -= Copy;
             _grid.CutRequested -= Cut;
             _grid.PasteRequested -= Paste;
+            _grid.PreviewKeyDown -= ClipboardShortcut;
             _grid.DragOver -= PictureDragOver;
             _grid.Drop -= PictureDrop;
             _grid.ClearRequested -= Clear;
@@ -128,6 +130,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.CopyRequested += Copy;
             _grid.CutRequested += Cut;
             _grid.PasteRequested += Paste;
+            _grid.PreviewKeyDown += ClipboardShortcut;
             _grid.DragOver += PictureDragOver;
             _grid.Drop += PictureDrop;
             _grid.ClearRequested += Clear;
@@ -400,6 +403,7 @@ public partial class ExcelEditor : DocumentPane
             ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
         _formulaDirty = false;
         var selected = grid.Selection;
+        _tools.PasteSpecial.RefreshTarget();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
@@ -597,47 +601,24 @@ public partial class ExcelEditor : DocumentPane
 
     private void Cut(object? sender, EventArgs e)
     {
-        if (CanEdit && CopySelection())
+        if (CanEdit && CopySelection(textOnly: true))
             Clear(sender, e);
     }
 
-    private bool CopySelection()
+    private bool CopySelection(bool textOnly = false)
     {
-        if (_grid is not { } grid || ActiveSheet is not { } sheet || _calculation is null)
-            return false;
-        var range = grid.Selection;
-        var visibility = _calculation.GetRowVisibility(sheet.Id);
-        var columns = _calculation.GetColumnVisibility(sheet.Id);
-        int first = visibility.CountBefore(range.Top), end = visibility.CountBefore(range.Bottom + 1);
-        int firstColumn = columns.CountBefore(range.Left), endColumn = columns.CountBefore(range.Right + 1);
-        if (first == end || firstColumn == endColumn || !visibility.IsComplete) return false;
-        if ((long)(end - first) * (endColumn - firstColumn) > 20_000)
-        {
-            Report?.Invoke("一次最多可复制 20,000 个单元格。");
-            return false;
-        }
-        var text = new System.Text.StringBuilder();
-        for (int rank = first; rank < end; rank++)
-        {
-            int row = visibility.RowAt(rank);
-            if (rank > first) text.Append("\r\n");
-            for (int columnRank = firstColumn; columnRank < endColumn; columnRank++)
-            {
-                int column = columns.ColumnAt(columnRank);
-                if (columnRank > firstColumn) text.Append('\t');
-                var address = new CellAddress(row, column);
-                if (grid.MergeAnchor(address) == address)
-                    text.Append(DelimitedText.Escape(_calculation.Value(sheet.Id, address).Display(culture: System.Globalization.CultureInfo.InvariantCulture), '\t'));
-            }
-        }
+        if (_grid is not { } grid || ActiveSheet is not { } sheet || _calculation is not { } calculation) return false;
         try
         {
-            Clipboard.SetText(text.ToString());
+            var source = ExcelSdk.CopyCells(sheet, grid.Selection, calculation);
+            if (textOnly) Clipboard.SetText(source.ToDelimitedText());
+            else CopyToSystemClipboard(source);
+            _tools.PasteSpecial.Close();
             return true;
         }
-        catch (Exception error)
+        catch (Exception error) when (error is not OutOfMemoryException)
         {
-            Report?.Invoke(error.Message);
+            ImagePasteError(error);
             return false;
         }
     }
@@ -652,7 +633,9 @@ public partial class ExcelEditor : DocumentPane
             CommitPendingInput();
             if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
             var destination = grid.Anchor;
-            if (WorksClipboardHost.ReadTable(data) is { } table)
+            if (ReadWorksheetClipboard(data) is { } cells)
+                PasteWorksheetCells(grid, sheet, session.Snapshot, cells, default);
+            else if (WorksClipboardHost.ReadTable(data) is { } table)
                 await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteTable(session.Snapshot, sheet.Id, destination, table), session, grid, "粘贴正文表格");
             else if (WorksClipboardHost.ReadRichHtml(data) is { } rich)
                 await ReviewWorksheetPasteAsync(ExcelSdk.PreviewPasteRich(session.Snapshot, sheet.Id, destination, rich), session, grid, "粘贴到工作表");
@@ -779,6 +762,7 @@ public partial class ExcelEditor : DocumentPane
     public override void Dispose()
     {
         CancelSearch();
+        _tools.PasteSpecial.Close();
         _tools.Protection.Close();
         _tools.Audit.Dispose();
         _tools.ExternalLinks.Dispose();
@@ -792,6 +776,7 @@ public partial class ExcelEditor : DocumentPane
             _grid.ViewportChanged -= ChartViewportChanged;
             _grid.ViewportChanged -= RefreshNoteMarkers;
             _grid.FilterRequested -= OpenGridFilter;
+            _grid.PreviewKeyDown -= ClipboardShortcut;
         }
         if (_noteMarkers is not null) _noteMarkers.Grid = null;
         _chartOverlay?.Children.Clear();
@@ -815,6 +800,7 @@ public partial class ExcelEditor : DocumentPane
         internal SheetTools(ExcelEditor owner)
         {
             _owner = owner;
+            PasteSpecial = new PasteTools(owner);
             Validation = new ValidationTools(owner);
             Sort = new SortTools(owner);
             Filters = new FilterTools(owner);
@@ -876,6 +862,7 @@ public partial class ExcelEditor : DocumentPane
         public FilterTools Filters { get; }
         public ConditionalTools Conditions { get; }
         public TableTools Tables { get; }
+        public PasteTools PasteSpecial { get; }
         public PivotTools Pivots { get; }
         public PrintTools Print { get; }
         public ProtectionTools Protection { get; }
@@ -990,6 +977,7 @@ public partial class ExcelEditor : DocumentPane
         internal void RefreshCommands()
         {
             AddSheetCommand.Requery(); EditCommand.Requery(); PasteCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
+            PasteSpecial.Requery();
             ToggleMergeTools.Requery(); EditMergeCommand.Requery();
             RenameSheetCommand.Requery(); RemoveSheetCommand.Requery(); FillCommand.Requery();
             Sort.RefreshSnapshot();

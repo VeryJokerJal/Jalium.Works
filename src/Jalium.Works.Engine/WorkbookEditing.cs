@@ -147,8 +147,26 @@ public static partial class WorkbookReferences
 
     public static string Relocate(string formula, int rowDelta, int columnDelta)
     {
-        if (formula.Length == 0 || formula[0] != '=' || rowDelta == 0 && columnDelta == 0)
-            return formula;
+        if (rowDelta == 0 && columnDelta == 0) return formula;
+        return RewriteCopyAddresses(formula, rowDelta, columnDelta, null);
+    }
+
+    /// <summary>Transposes fully relative references around the original and destination formula cells.</summary>
+    public static string Transpose(string formula, CellAddress source, CellAddress destination)
+    {
+        if (!source.IsValid) throw new ArgumentOutOfRangeException(nameof(source));
+        if (!destination.IsValid) throw new ArgumentOutOfRangeException(nameof(destination));
+        return RewriteCopyAddresses(formula, 0, 0, (source, destination));
+    }
+
+    internal static string RelocateProjected(string formula, CellAddress source, CellAddress destination, bool transpose,
+        Func<CellAddress, CellAddress?> project) => RewriteCopyAddresses(formula, destination.Row - source.Row,
+            destination.Column - source.Column, transpose ? (source, destination) : null, project);
+
+    private static string RewriteCopyAddresses(string formula, int rowDelta, int columnDelta,
+        (CellAddress Source, CellAddress Destination)? transpose, Func<CellAddress, CellAddress?>? project = null)
+    {
+        if (formula.Length == 0 || formula[0] != '=') return formula;
         var tokens = Scan(formula);
         var output = new StringBuilder(formula.Length);
         int position = 0;
@@ -157,34 +175,51 @@ public static partial class WorkbookReferences
             var token = tokens[i];
             if (TryWholeAxisRange(tokens, i, out var firstAxis, out var lastAxis))
             {
-                string shiftedStart = ShiftAxis(firstAxis, rowDelta, columnDelta);
-                string shiftedEnd = ShiftAxis(lastAxis, rowDelta, columnDelta);
                 output.Append(formula.AsSpan(position, token.Start - position));
-                if (shiftedStart == "#REF!" || shiftedEnd == "#REF!") output.Append("#REF!");
-                else output.Append(shiftedStart).Append(formula.AsSpan(token.End, lastAxis.Token.Start - token.End)).Append(shiftedEnd);
+                if (transpose is { } pivot)
+                    output.Append(TransposeAxes(formula, firstAxis, lastAxis, pivot.Source, pivot.Destination));
+                else
+                    AppendRange(ShiftAxis(firstAxis, rowDelta, columnDelta), ShiftAxis(lastAxis, rowDelta, columnDelta),
+                        token.End, lastAxis.Token.Start);
                 i += 2;
                 position = lastAxis.Token.End;
                 continue;
             }
             if (!IsAddress(tokens, i, out var address))
                 continue;
-            string translated = Shift(token.Text, address, rowDelta, columnDelta);
+            bool local = i == 0 || tokens[i - 1].Text != "!";
+            output.Append(formula.AsSpan(position, token.Start - position));
             if (i + 2 < tokens.Count && tokens[i + 1].Text == ":" && IsAddress(tokens, i + 2, out var last))
             {
                 var end = tokens[i + 2];
-                string endRef = Shift(end.Text, last, rowDelta, columnDelta);
-                if (translated == "#REF!" || endRef == "#REF!")
-                    translated = "#REF!";
-                else
-                    translated += formula[token.End..end.Start] + endRef;
+                bool rotateRange = !token.Text.Contains('$') || !end.Text.Contains('$');
+                AppendRange(Adjust(token.Text, address, rotateRange, local), Adjust(end.Text, last, rotateRange, local), token.End, end.Start);
                 i += 2;
             }
-            output.Append(formula.AsSpan(position, token.Start - position));
-            output.Append(translated);
+            else output.Append(Adjust(token.Text, address, !token.Text.Contains('$'), local));
             position = tokens[i].End;
         }
         output.Append(formula.AsSpan(position));
         return output.ToString();
+
+        string Adjust(string original, CellAddress address, bool rotate, bool local)
+        {
+            if (project is not null && local && !original.Contains('$') && project(address) is { } projected)
+                return projected.ToString();
+            if (transpose is not { } pivot) return Shift(original, address, rowDelta, columnDelta);
+            if (!rotate) return original;
+            var rotated = new CellAddress(pivot.Destination.Row + address.Column - pivot.Source.Column,
+                pivot.Destination.Column + address.Row - pivot.Source.Row);
+            if (!rotated.IsValid) return "#REF!";
+            bool lockRow = original[0] == '$', lockColumn = original.IndexOf('$', lockRow ? 1 : 0) >= 0;
+            return FormattableString.Invariant($"{(lockColumn ? "$" : "")}{CellAddress.ColumnLabel(rotated.Column)}{(lockRow ? "$" : "")}{rotated.Row + 1}");
+        }
+
+        void AppendRange(string first, string last, int separatorStart, int separatorEnd)
+        {
+            if (first == "#REF!" || last == "#REF!") output.Append("#REF!");
+            else output.Append(first).Append(formula.AsSpan(separatorStart, separatorEnd - separatorStart)).Append(last);
+        }
 
         static string ShiftAxis(StructureAddress address, int rows, int columns)
         {
@@ -195,6 +230,25 @@ public static partial class WorkbookReferences
             if (shifted == (row ? address.Cell.Row : address.Cell.Column)) return address.Token.Text;
             return row ? (shifted + 1).ToString(CultureInfo.InvariantCulture) : CellAddress.ColumnLabel((int)shifted);
         }
+    }
+
+    private static string TransposeAxes(string formula, StructureAddress first, StructureAddress last, CellAddress source, CellAddress destination)
+    {
+        if (first.Token.Text.StartsWith('$') || last.Token.Text.StartsWith('$'))
+            return formula[first.Token.Start..last.Token.End];
+        if (first.Kind == StructureAddressKind.Column)
+        {
+            int top = destination.Row + first.Cell.Column - source.Column;
+            int bottom = destination.Row + last.Cell.Column - source.Column;
+            int left = Math.Max(0, destination.Column - source.Row);
+            if (!new CellAddress(top, left).IsValid || !new CellAddress(bottom, left).IsValid) return "#REF!";
+            return $"${new CellAddress(top, left)}:${new CellAddress(bottom, CellAddress.ColumnCount - 1)}";
+        }
+        int leftColumn = destination.Column + first.Cell.Row - source.Row;
+        int rightColumn = destination.Column + last.Cell.Row - source.Row;
+        int topRow = Math.Max(0, destination.Row - source.Column);
+        if (!new CellAddress(topRow, leftColumn).IsValid || !new CellAddress(topRow, rightColumn).IsValid) return "#REF!";
+        return FormattableString.Invariant($"{CellAddress.ColumnLabel(leftColumn)}${topRow + 1}:{CellAddress.ColumnLabel(rightColumn)}${CellAddress.RowCount}");
     }
 
     private static bool IsAddress(List<ReferenceToken> tokens, int index, out CellAddress address)

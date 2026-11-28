@@ -324,6 +324,8 @@
               <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                 <sdk:WorkButton Height="30" Padding="8,0" Content="粘贴" Command="{Binding PasteCommand}"
                                 AccessibleName="粘贴到工作表" ToolTip="粘贴（Ctrl+V）" />
+                <sdk:WorkButton Height="30" Padding="8,0" Content="选择性粘贴" Command="{Binding PasteSpecial.Toggle}"
+                                IsCurrent="{Binding PasteSpecial.IsOpen}" ToolTip="选择性粘贴（Ctrl+Alt+V）" />
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="格式" VerticalAlignment="Center" Margin="3,0,10,0" />
                 <sdk:WorkButton Content="B" FontWeight="Bold" Height="30" Width="32" Padding="0" Command="{Binding FormatCommand}" CommandParameter="Bold"
                                 automation:AutomationProperties.Name="粗体" ToolTip="粗体" />
@@ -412,6 +414,39 @@
             </DockPanel>
           </Border>
           <StackPanel Grid.Row="2">
+            <Border Margin="13,7,13,4" Padding="12,9" Background="{DynamicResource Works.Paper}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7"
+                    Visibility="{Binding PasteSpecial.PanelVisibility}">
+              <DockPanel>
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" VerticalAlignment="Top"
+                                Height="32" Width="32" Icon="&#xE711;" Command="{Binding PasteSpecial.Dismiss}" AccessibleName="关闭选择性粘贴" />
+                <StackPanel>
+                  <WrapPanel ItemHeight="25" Margin="0,0,0,5">
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="选择性粘贴" Margin="0,0,11,0" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PasteSpecial.SourceSize}" Margin="0,0,12,0" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="起始单元格" Margin="0,0,6,0" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PasteSpecial.Destination}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                  </WrapPanel>
+                  <WrapPanel ItemHeight="37">
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Width="126" Height="33" Margin="0,0,12,0"
+                              SelectedIndex="{Binding PasteSpecial.ModeIndex, Mode=TwoWay}" automation:AutomationProperties.Name="粘贴内容">
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="全部" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="仅值" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="公式与常量" />
+                      <ComboBoxItem Style="{StaticResource Works.ValidationOption}" Content="仅格式" />
+                    </ComboBox>
+                    <CheckBox Content="转置" IsChecked="{Binding PasteSpecial.Transpose, Mode=TwoWay}" Margin="0,0,14,0" VerticalAlignment="Center" />
+                    <CheckBox Content="跳过空白" IsChecked="{Binding PasteSpecial.SkipBlanks, Mode=TwoWay}" Margin="0,0,14,0" VerticalAlignment="Center" />
+                    <CheckBox Content="仅写入可见目标" IsChecked="{Binding PasteSpecial.VisibleOnly, Mode=TwoWay}" Margin="0,0,16,0"
+                              ToolTip="跳过目标工作表中筛除或隐藏的行列" VerticalAlignment="Center" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="33" Padding="13,0" Content="应用粘贴"
+                                    Command="{Binding PasteSpecial.Apply}" />
+                  </WrapPanel>
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,5,0,0" Text="{Binding PasteSpecial.Message}"
+                             Visibility="{Binding PasteSpecial.MessageVisibility}" TextWrapping="Wrap" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
             <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding MergeToolsVisibility}">
               <DockPanel LastChildFill="False">
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"

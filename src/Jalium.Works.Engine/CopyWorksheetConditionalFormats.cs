@@ -69,7 +69,7 @@ public sealed record CopyWorksheetConditionalFormats(Guid SourceSheetId, CellRan
             new(area.Bottom + rowShift, area.Right + columnShift));
     }
 
-    private static WorksheetConditionalFormat Reanchor(WorksheetConditionalFormat rule, ImmutableArray<CellRange> areas)
+    internal static WorksheetConditionalFormat Reanchor(WorksheetConditionalFormat rule, ImmutableArray<CellRange> areas)
     {
         var old = rule.Areas[0];
         var first = areas[0];
@@ -83,7 +83,7 @@ public sealed record CopyWorksheetConditionalFormats(Guid SourceSheetId, CellRan
         first.Intersects(second) ? Rect(Math.Max(first.Top, second.Top), Math.Max(first.Left, second.Left),
             Math.Min(first.Bottom, second.Bottom), Math.Min(first.Right, second.Right)) : null;
 
-    private static IEnumerable<CellRange> Except(CellRange area, CellRange removed)
+    internal static IEnumerable<CellRange> Except(CellRange area, CellRange removed)
     {
         if (Intersection(area, removed) is not { } overlap)
         {

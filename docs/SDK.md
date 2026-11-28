@@ -518,6 +518,31 @@ WordSdk.RemoveTableFormula(word, tableId, target);
 
 `WorksClipboard.EncodeTable` / `DecodeTable` 与 `EncodeChart` / `DecodeChart` 提供自包含的版本化数据。无窗口宿主可直接在会话间传递对象，也可使用 `TableText`、`TableHtml` 和 `ChartText` 提供通用剪贴板表示。Windows 编辑器通过 Jalium 剪贴板和可换肤的确认控件使用同一预览与提交逻辑。 [DOCX、XLSX 与 PPTX 回归用例](../tests/Jalium.Works.Tests/CrossApplicationClipboardTests.cs)
 
+### Excel 单元格复制粘贴
+
+`ExcelSdk.CopyCells` 按指定修订捕获单元格输入、计算结果、直接样式、条件格式和完整合并区域。`WorksheetCellClipboard.Encode` / `Decode` 可将快照带到另一会话或进程。单次最多 20,000 个单元格。默认压缩筛选或隐藏的源行列，宿主可传入 `visibleOnly: false` 按物理位置复制。Windows 的 `Ctrl+C` 同时提供制表符文本、支持的 HTML 表格及 Works 单元格数据。
+
+```csharp
+var selection = new CellRange(new CellAddress(1, 1), new CellAddress(5, 3));
+var copied = ExcelSdk.CopyCells(sourceSession, sourceSheetId, selection);
+var preview = ExcelSdk.PreviewPasteCells(targetSession, targetSheetId, new CellAddress(3, 4), copied,
+    new(WorksheetCellPasteMode.Values, Transpose: true, SkipBlanks: true, VisibleDestinationOnly: true));
+ExcelSdk.PasteCells(targetSession, preview);
+```
+
+| 模式 | 写入行为 |
+| --- | --- |
+| `All` | 已捕获的原始输入、公式、样式、条件格式和合并布局 |
+| `Values` | 计算结果，保留字符串、数字、布尔值、错误及目标单元格样式 |
+| `Formulas` | 相对引用重定位后的公式与源常量，沿用目标单元格样式 |
+| `Formats` | 直接样式、条件格式及合并布局，保留目标单元格输入 |
+
+`Ctrl+V` 默认使用 `All` 并写入连续目标行列。用 `Ctrl+Alt+V` 或工具栏打开「选择性粘贴」。`VisibleDestinationOnly` 跳过隐藏的目标行列，指向所复制单元格的非限定全相对引用会跟随其可见落点。`SkipBlanks` 跳过无内容的单元格，返回空字符串的公式仍会复制。粘贴条件格式时，规则应用范围覆盖贴入区域，保留目标范围外的规则。目标锁定状态及公式隐藏属性按目标保留。
+
+转置改变全相对引用的行列偏移。混合与绝对单元格引用保持原地址，区域引用按其端点类型转置。正常粘贴可重算完整的动态溢出数组。部分溢出区域、需转置的溢出数组及固定数组快照使用计算值。跨工作簿粘贴沿用原数字序列，公式使用目标工作簿的名称和表名解析。自动创建外部链接、单元格拖放与移动引用、序列填充仍待实现。
+
+预览绑定目标修订。`PasteCells` 将内容、合并及条件格式作为一次可撤销命令写入。目标锁定、数据验证和合并检查仍适用。仅粘贴格式时，如果新增合并会遮住目标输入，整次粘贴会返回 `MERGED_CELL_CONFLICT`。 [回归用例](../tests/Jalium.Works.Tests/WorksheetCellClipboardTests.cs) · [Excel 粘贴选项](https://support.microsoft.com/en-us/excel/paste-options?nochrome=true)
+
 ### HTML 富文本粘贴与拖放
 
 `WorksClipboard.ReadHtml` 接受 HTML 片段或 Windows CF_HTML，按字节偏移读取所选 UTF-8 内容。支持段落、常用内联字样和颜色、表格及数据 URI 中的 PNG、JPEG。图片保留原始字节和替代文字。解析过程只使用 .NET 与 Works 代码，外部图片使用片段内的替代文字，样式表、嵌入媒体等转换差异可从 `Notices` 读取。 [Windows HTML 剪贴板格式](https://learn.microsoft.com/zh-cn/windows/win32/dataxchg/html-clipboard-format)
