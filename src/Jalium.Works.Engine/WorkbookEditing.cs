@@ -26,10 +26,11 @@ public sealed record FillRange(Guid SheetId, CellRange Range, FillDirection Dire
 {
     public override ImmutableArray<Guid> Targets => [SheetId];
 
-    internal override OfficeDocument Apply(OfficeDocument document)
+    internal override OfficeDocument Apply(OfficeDocument document) => document is WorkbookDocument workbook
+        ? Prepare(workbook).ApplyTo(workbook) : throw new InvalidOperationException("当前文档不是工作簿。");
+
+    internal SetCells Prepare(WorkbookDocument workbook)
     {
-        if (document is not WorkbookDocument workbook)
-            throw new InvalidOperationException("当前文档不是工作簿。");
         if (!Range.Start.IsValid || !Range.End.IsValid || Range.Count > 20_000 || !Enum.IsDefined(Direction))
             throw new InvalidDataException("一次填充最多支持 20,000 个有效单元格。");
         var sheet = workbook.Sheets[DocumentValidation.IndexOf(workbook.Sheets, candidate => candidate.Id == SheetId)];
@@ -49,7 +50,7 @@ public sealed record FillRange(Guid SheetId, CellRange Range, FillDirection Dire
                 result = result with { Style = sheet.Cells.GetValueOrDefault(target)?.Style };
             cells[target] = result;
         }
-        return new SetCells(SheetId, cells.ToImmutable()).Apply(workbook);
+        return new(SheetId, cells.ToImmutable());
     }
 }
 

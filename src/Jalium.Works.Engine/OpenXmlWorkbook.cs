@@ -42,6 +42,7 @@ internal static partial class OpenXmlFormat
         var advancedFilterMarks = new List<(string Part, bool InPlace)>();
         var sparklineExtensions = new List<KeyValuePair<string, XElement>?>();
         var scopes = new List<Guid?>();
+        var selectedTabs = ImmutableArray.CreateBuilder<Guid>();
         var printNames = Items(Child(main, "definedNames"), "definedName")
             .Where(name => IsWorksheetPrintName(Attr(name, "name"))).ToLookup(name => Integer(Attr(name, "localSheetId"), -1));
         var tableNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -73,7 +74,7 @@ internal static partial class OpenXmlFormat
                 || Items(Child(sheet, "sheetData"), "row").Any(row => row.Attributes().Any(at => at.Name.LocalName is not ("r" or "spans" or "hidden" or "ht" or "customHeight" or "outlineLevel" or "collapsed")))
                 || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol"))
                 notices.Add(Loss("XLS-SHEET-DESIGN", sheetPart, "列宽、筛选、绘图或隐藏状态的高级设置需要在源文件中保留。"));
-            var pane = ReadFrozenPane(sheet, sheetPart, notices, out bool rightToLeft);
+            var pane = ReadFrozenPane(sheet, sheetPart, notices, out bool rightToLeft, out bool tabSelected);
             var dynamicCaches = ReadDynamicArrayCaches(package, sheet, dynamicMetadata.CellIndexes, callableNames);
             var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
             var legacyRanges = new List<CellRange>();
@@ -194,6 +195,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
+            if (tabSelected && modeledSheet.IsVisible) selectedTabs.Add(sheetId);
             scopes.Add(sheetId);
             sheetParts.Add(sheetPart);
             advancedFilterMarks.Add((sheetPart, Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } propertiesWithFilter &&
@@ -219,7 +221,14 @@ internal static partial class OpenXmlFormat
         workbook = workbook with { DefinedNames = ReadDefinedNames(package, nativeNames, scopes, advancedNames, part, notices) };
         workbook = SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) },
             explicitManualRows, filterContext.DynamicBounds);
-        if (workbook.Sheets.Any(sheet => sheet.IsVisible)) return workbook;
+        if (workbook.Sheets.Any(sheet => sheet.IsVisible))
+        {
+            var bookView = Child(Child(main, "bookViews"), "workbookView");
+            if (bookView is null && selectedTabs.Count == 0) return workbook;
+            int activeTab = Integer(Attr(bookView, "activeTab"), 0);
+            Guid activeId = activeTab >= 0 && activeTab < scopes.Count ? scopes[activeTab].GetValueOrDefault() : Guid.Empty;
+            return workbook with { TabSelection = WorksheetTabs.Normalize(workbook, new(activeId, selectedTabs.ToImmutable()), activeTab) };
+        }
         if (workbook.Sheets.Length >= WorksheetManagement.MaximumSheets)
             throw new NotSupportedException("工作簿没有可见工作表，且已达到工作表容量。");
         notices.Add(Loss("XLS-NO-VISIBLE-WORKSHEET", part, "可读取的工作表均已隐藏。已加入一张空表供预览，原文件保留原有工作表。"));
@@ -298,13 +307,14 @@ internal static partial class OpenXmlFormat
     }
 
     private static FrozenWorksheetPane ReadFrozenPane(XElement sheet, string location, ImmutableArray<CompatibilityNotice>.Builder notices,
-        out bool rightToLeft)
+        out bool rightToLeft, out bool tabSelected)
     {
         var views = Items(Child(sheet, "sheetViews"), "sheetView").ToArray();
         if (views.Length > 1)
             notices.Add(Loss("XLS-VIEW-LAYOUT", location, "保留首个工作表视图的冻结位置。额外视图随原文件保留。"));
-        var view = views.FirstOrDefault();
+        var view = views.FirstOrDefault(candidate => Integer(Attr(candidate, "workbookViewId"), 0) == 0) ?? views.FirstOrDefault();
         rightToLeft = view is not null && Flag(view, "rightToLeft");
+        tabSelected = view is not null && Integer(Attr(view, "workbookViewId"), 0) == 0 && Flag(view, "tabSelected");
         var pane = Child(view, "pane");
         if (pane is null) return default;
         if (Attr(pane, "state") is "frozen" or "frozenSplit" &&
@@ -411,6 +421,11 @@ internal static partial class OpenXmlFormat
     private static void WriteWorkbook(PackageWriter package, WorkbookDocument document)
     {
         const string part = "xl/workbook.xml";
+        var tabs = WorksheetTabs.Normalize(document, document.TabSelection);
+        int activeTab = DocumentValidation.IndexOf(document.Sheets, sheet => sheet.Id == tabs.ActiveSheetId);
+        bool writeView = document.TabSelection is not null || activeTab > 0 ||
+            document.Sheets.Any(sheet => sheet.FrozenPane.IsActive || sheet.RightToLeft);
+        var selectedTabs = tabs.SelectedSheetIds.ToHashSet();
         var styles = new List<CellStyle> { new() };
         var indices = new Dictionary<CellStyle, int> { [styles[0]] = 0 };
         var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats)
@@ -529,7 +544,7 @@ internal static partial class OpenXmlFormat
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
                 WriteWorksheetProperties(sheet, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty),
-                WriteWorksheetView(sheet.FrozenPane, sheet.RightToLeft),
+                WriteWorksheetView(sheet.FrozenPane, sheet.RightToLeft, writeView && selectedTabs.Contains(sheet.Id)),
                 sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty ||
                     rowOutline.MaximumLevel > 0 || columnOutline.MaximumLevel > 0
                     ? new XElement(S + "sheetFormatPr", new XAttribute("defaultRowHeight",
@@ -560,14 +575,12 @@ internal static partial class OpenXmlFormat
             relationship.Add(("rIdMetadata", "sheetMetadata", "metadata.xml"));
             package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
         }
-        int firstVisible = DocumentValidation.FindIndex(document.Sheets, sheet => sheet.IsVisible);
         package.Main(part, SheetMime + "sheet.main+xml", new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
             document.DateSystem == WorkbookDateSystem.Excel1904 || externalReferences is not null
                 ? new XElement(S + "workbookPr", document.DateSystem == WorkbookDateSystem.Excel1904 ? new XAttribute("date1904", 1) : null,
                     externalReferences is null ? null : new XAttribute("updateLinks", "never")) : null,
             WriteWorkbookProtection(document.Protection),
-            firstVisible > 0 || document.Sheets.Any(sheet => sheet.FrozenPane.IsActive || sheet.RightToLeft)
-                ? new XElement(S + "bookViews", new XElement(S + "workbookView", new XAttribute("activeTab", firstVisible))) : null, sheetList,
+            writeView ? new XElement(S + "bookViews", new XElement(S + "workbookView", new XAttribute("activeTab", activeTab))) : null, sheetList,
             externalReferences, WriteDefinedNames(package, document),
             new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
@@ -610,11 +623,11 @@ internal static partial class OpenXmlFormat
             QualifiedRange(document, item.Address))), document.Sheets.SelectMany(WriteWorksheetPrintNames));
     }
 
-    private static XElement? WriteWorksheetView(FrozenWorksheetPane pane, bool rightToLeft)
+    private static XElement? WriteWorksheetView(FrozenWorksheetPane pane, bool rightToLeft, bool tabSelected)
     {
-        if (!pane.IsActive && !rightToLeft) return null;
+        if (!pane.IsActive && !rightToLeft && !tabSelected) return null;
         var view = new XElement(S + "sheetView", new XAttribute("workbookViewId", 0),
-            rightToLeft ? new XAttribute("rightToLeft", 1) : null);
+            rightToLeft ? new XAttribute("rightToLeft", 1) : null, tabSelected ? new XAttribute("tabSelected", 1) : null);
         if (!pane.IsActive) return new XElement(S + "sheetViews", view);
         string active = pane.Rows == 0 ? "topRight" : pane.Columns == 0 ? "bottomLeft" : "bottomRight";
         string origin = new CellAddress(pane.Rows, pane.Columns).ToString();

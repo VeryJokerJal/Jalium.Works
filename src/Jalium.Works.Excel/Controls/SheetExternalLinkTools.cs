@@ -199,7 +199,7 @@ public partial class ExcelEditor
                 string file = Path.GetFullPath(picker.FileName);
                 var observation = await Task.Run(() => ReadFileAsync(file, request.Token), request.Token);
                 request.Token.ThrowIfCancellationRequested();
-                if (_owner.Session != session) return;
+                if (_owner.Session != session || !_owner.RequireSingleWorksheet()) return;
                 session.Execute(new EditCommand(Guid.NewGuid(), session.Snapshot.Document.Id, revision, "local",
                     new EditBatch([new ChangeWorkbookExternalLinkTarget(link.Id, new Uri(file).AbsoluteUri),
                         new RefreshWorkbookExternalLink(link.Id, observation)]), "Desktop"));

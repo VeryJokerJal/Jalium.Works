@@ -31,6 +31,7 @@ public sealed class WorksheetValidationException(CellAddress address, Guid ruleI
 {
     public CellAddress Address { get; } = address;
     public Guid RuleId { get; } = ruleId;
+    public Guid? SheetId { get; init; }
 }
 
 public sealed record WorksheetValidationIssue(Guid SheetId, CellAddress Address, Guid RuleId, WorksheetValidationAlert Alert,
@@ -152,6 +153,7 @@ internal static class WorksheetValidationRules
         WorkbookDocument Apply(WorkbookDocument workbook, DocumentEdit pending)
         {
             if (pending is SetCells cells) return cells.ApplyTo(workbook, issues);
+            if (pending is SetWorkbookCells group) return SetCells.ApplyAll(workbook, group.Sheets, issues);
             if (pending is AutoFillWorksheetRange fill) return fill.ApplyTo(workbook, issues);
             if (pending is MoveWorksheetRange move) return move.ApplyTo(workbook, issues);
             if (pending is EditBatch batch)
@@ -186,7 +188,7 @@ internal static class WorksheetValidationRules
             if (preview is not null) preview.Add(issue);
             else
                 throw new WorksheetValidationException(address, rule.Id,
-                    issue.CalculationError is { } error ? $"{issue.Message}（{error}）" : issue.Message);
+                    issue.CalculationError is { } error ? $"{issue.Message}（{error}）" : issue.Message) { SheetId = target.Id };
         }
     }
 

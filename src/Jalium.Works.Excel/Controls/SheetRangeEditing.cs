@@ -13,7 +13,7 @@ public partial class ExcelEditor
 
     private void Cut(object? sender, EventArgs e)
     {
-        if (!CanPasteCells || _grid is not { } grid || Session is not { } session) return;
+        if (!CanPasteCells || !RequireSingleWorksheet() || _grid is not { } grid || Session is not { } session) return;
         try
         {
             CommitPendingInput();
@@ -80,6 +80,7 @@ public partial class ExcelEditor
                 FillGridRange(grid, sheet, drag.Source, drag.Destination, drag.Copy ? WorksheetFillMode.CopyCells : WorksheetFillMode.Automatic, visibleOnly: true);
                 return;
             }
+            if (!RequireSingleWorksheet()) return;
             if (_calculation is not { } calculation) return;
             var anchor = new CellAddress(drag.Destination.Top, drag.Destination.Left);
             if (drag.Copy)
@@ -140,7 +141,25 @@ public partial class ExcelEditor
     }
 
     private void FillGridRange(CellGrid grid, Worksheet sheet, CellRange sample, CellRange area, WorksheetFillMode mode, bool visibleOnly)
-        => SubmitValidatedInput(new AutoFillWorksheetRange(sheet.Id, sample, area, mode, visibleOnly), () => SelectEditedRange(grid, area, "已填充"));
+    {
+        if (!HasSheetGroup)
+        {
+            SubmitValidatedInput(new AutoFillWorksheetRange(sheet.Id, sample, area, mode, visibleOnly), () => SelectEditedRange(grid, area, "已填充"));
+            return;
+        }
+        var calculation = _calculation;
+        var visible = visibleOnly && calculation is not null ? ExcelSdk.ProjectVisibleSelection(calculation, sheet.Id, area) : null;
+        ApplyGroupCells(area.Count, (book, member) =>
+        {
+            if (visible is not null && calculation is not null)
+            {
+                var target = ExcelSdk.ProjectVisibleSelection(calculation, member.Id, area);
+                if (!target.Rows.SequenceEqual(visible.Rows) || !target.Columns.SequenceEqual(visible.Columns))
+                    throw new InvalidOperationException("组内工作表的可见填充行列不同。请调整筛选或关闭仅填充可见单元格。");
+            }
+            return new AutoFillWorksheetRange(member.Id, sample, area, mode, visibleOnly).Prepare(book, calculation);
+        }, () => SelectEditedRange(grid, area, "已填充组内工作表"));
+    }
 
     private void SelectEditedRange(CellGrid grid, CellRange range, string action)
     {

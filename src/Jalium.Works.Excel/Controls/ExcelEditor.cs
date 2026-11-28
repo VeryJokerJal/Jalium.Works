@@ -180,14 +180,14 @@ public partial class ExcelEditor : DocumentPane
         var previous = _workbook;
         _workbook = book;
         _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
-        bool reset = !book.Sheets.Any(view => view.Id == _selectedSheet && view.IsVisible);
+        _tabSelection = Session?.GetWorksheetTabs() ?? WorksheetTabs.Normalize(book, book.TabSelection);
+        bool reset = _selectedSheet != _tabSelection.ActiveSheetId;
         if (reset)
         {
-            int formerIndex = previous?.Id == book.Id ? DocumentValidation.FindIndex(previous.Sheets, sheet => sheet.Id == _selectedSheet) : 0;
-            if (formerIndex >= 0 && previous?.Id == book.Id && _grid is { } grid)
+            if (_selectedSheet != Guid.Empty && previous?.Id == book.Id && _grid is { } grid)
                 _views[_selectedSheet] = grid.Capture();
-            _selectedSheet = (book.Sheets.Skip(Math.Max(0, formerIndex)).FirstOrDefault(sheet => sheet.IsVisible) ??
-                book.Sheets.Last(sheet => sheet.IsVisible)).Id;
+            _selectedSheet = _tabSelection.ActiveSheetId;
+            _groupAnchor = _selectedSheet;
             _tools.Charts.ResetSheet();
             _tools.Drawings.Reset();
             _tools.Notes.ResetSheet();
@@ -212,6 +212,7 @@ public partial class ExcelEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        ObserveWorksheetTabs();
         _tools.Search.Close(restoreFocus: false);
         _tools.Management.Close();
         CancelCut();
@@ -258,9 +259,15 @@ public partial class ExcelEditor : DocumentPane
         _formulaDirty = false;
     }
 
+    public override bool TryCommitPendingInput()
+    {
+        CommitPendingInput();
+        return _tools.Validation.AcceptReviewVisibility != Visibility.Visible;
+    }
+
     private Worksheet? ActiveSheet => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet && sheet.IsVisible);
     private bool CanEdit => Session is { IsReadOnly: false };
-    private bool CanEditStructure => CanEdit && _workbook?.Protection?.LockStructure != true;
+    private bool CanEditStructure => CanEdit && !HasSheetGroup && _workbook?.Protection?.LockStructure != true;
 
     private void BindGrid(bool resetView)
     {
@@ -282,9 +289,20 @@ public partial class ExcelEditor : DocumentPane
     {
         if (sheet == _selectedSheet || _workbook?.Sheets.Any(item => item.Id == sheet && item.IsVisible) != true)
             return;
-        CommitPendingInput();
+        _groupAnchor = sheet;
+        SelectWorksheetTabs(sheet, [sheet], fromSearch);
+    }
+
+    private void ActivateWorksheet(Guid sheet, bool fromSearch)
+    {
+        if (_workbook is not { } workbook) return;
         if (_grid is not null)
-            _views[_selectedSheet] = _grid.Capture();
+        {
+            var previous = _grid.Capture();
+            _views[_selectedSheet] = previous;
+            if (HasSheetGroup && _tabSelection!.SelectedSheetIds.Contains(_selectedSheet))
+                _views[sheet] = _views.GetValueOrDefault(sheet) with { Anchor = previous.Anchor, Edge = previous.Edge };
+        }
         _tools.Protection.Close();
         _tools.Cleanup.Close();
         _tools.GoalSeek.Close();
@@ -296,7 +314,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.FreezeOpen = false;
         _tools.NumberFormats.Close();
         BindGrid(resetView: true);
-        _tools.RefreshSheets(_workbook.Sheets, _selectedSheet);
+        _tools.RefreshSheets(workbook.Sheets, _selectedSheet);
         _tools.Conditions.Refresh();
         _tools.Filters.Refresh();
         _tools.Print.Refresh();
@@ -318,68 +336,80 @@ public partial class ExcelEditor : DocumentPane
 
     private void Fill(string mode)
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (CanEdit && _grid is { } grid && ActiveSheet is { } sheet && Enum.TryParse<FillDirection>(mode, out var direction))
         {
-            Execute(new FillRange(sheet.Id, grid.Selection, direction));
+            var range = grid.Selection;
+            if (HasSheetGroup) ApplyGroupCells(range.Count, (book, member) => new FillRange(member.Id, range, direction).Prepare(book));
+            else Execute(new FillRange(sheet.Id, range, direction));
             Activate();
         }
     }
 
     private void FreezeSheet(string command)
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
         if (command == "Selection" && grid.Anchor == default)
         {
             Report?.Invoke("请选择冻结交界处右下方的单元格。");
             return;
         }
-        var pane = command switch
+        if (HasSheetGroup) ApplyGroupEdits(member => [Freeze(member)]);
+        else Execute(Freeze(sheet));
+
+        SetFrozenPane Freeze(Worksheet member) => new(member.Id, command switch
         {
-            "Row" => new FrozenWorksheetPane(1, sheet.FrozenPane.Columns),
-            "Column" => new FrozenWorksheetPane(sheet.FrozenPane.Rows, 1),
+            "Row" => new FrozenWorksheetPane(1, member.FrozenPane.Columns),
+            "Column" => new FrozenWorksheetPane(member.FrozenPane.Rows, 1),
             "Selection" => new FrozenWorksheetPane(grid.Anchor.Row, grid.Anchor.Column),
             _ => default
-        };
-        Execute(new SetFrozenPane(sheet.Id, pane));
+        });
     }
 
     private void EditStructure(string operation)
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
         var range = grid.Selection;
         int rows = range.Bottom - range.Top + 1, columns = range.Right - range.Left + 1;
-        DocumentEdit? edit = operation switch
+        var edit = Plan(sheet);
+        if (edit is null) return;
+        if (HasSheetGroup) ApplyGroupEdits(member => [Plan(member)!]);
+        else if (Execute(edit)) Activate();
+
+        DocumentEdit? Plan(Worksheet member) => operation switch
         {
-            "InsertRows" => new InsertWorksheetAxis(sheet.Id, WorksheetAxis.Row, range.Top, rows),
-            "InsertColumns" => new InsertWorksheetAxis(sheet.Id, WorksheetAxis.Column, range.Left, columns),
-            "DeleteRows" => new DeleteWorksheetAxis(sheet.Id, WorksheetAxis.Row, range.Top, rows),
-            "DeleteColumns" => new DeleteWorksheetAxis(sheet.Id, WorksheetAxis.Column, range.Left, columns),
+            "InsertRows" => new InsertWorksheetAxis(member.Id, WorksheetAxis.Row, range.Top, rows),
+            "InsertColumns" => new InsertWorksheetAxis(member.Id, WorksheetAxis.Column, range.Left, columns),
+            "DeleteRows" => new DeleteWorksheetAxis(member.Id, WorksheetAxis.Row, range.Top, rows),
+            "DeleteColumns" => new DeleteWorksheetAxis(member.Id, WorksheetAxis.Column, range.Left, columns),
             _ => null
         };
-        if (edit is not null && Execute(edit)) Activate();
     }
 
     private void ApplyRowHeight()
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
         string text = _tools.RowHeightText.Trim();
         double? height = text.Length == 0 ? null :
             double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out double value) ? value : double.NaN;
-        Execute(new SetWorksheetRowHeight(sheet.Id, grid.Anchor.Row, height));
+        int row = grid.Anchor.Row;
+        if (HasSheetGroup) ApplyGroupEdits(member => [new SetWorksheetRowHeight(member.Id, row, height)]);
+        else Execute(new SetWorksheetRowHeight(sheet.Id, row, height));
     }
 
     private void ApplyColumnWidth()
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
         string text = _tools.ColumnWidthText.Trim();
         double? width = text.Length == 0 ? null :
             double.TryParse(text, NumberStyles.Number, CultureInfo.CurrentCulture, out double value) ? value : double.NaN;
-        Execute(new SetWorksheetColumnWidth(sheet.Id, grid.Anchor.Column, width));
+        int column = grid.Anchor.Column;
+        if (HasSheetGroup) ApplyGroupEdits(member => [new SetWorksheetColumnWidth(member.Id, column, width)]);
+        else Execute(new SetWorksheetColumnWidth(sheet.Id, column, width));
     }
 
     private void EditMerges(string operation)
@@ -389,26 +419,26 @@ public partial class ExcelEditor : DocumentPane
             Format(operation);
             return;
         }
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
         var range = grid.Selection;
-        var affected = sheet.Merges.Where(merge => merge.Range.Intersects(range)).ToArray();
-        if (operation == "Unmerge")
-        {
-            if (affected.Length > 0 && Execute(new EditBatch([.. affected.Select(merge => new DeleteWorksheetMerge(sheet.Id, merge.Id))])))
-                Activate();
-            return;
-        }
-        if (range.Count < 2)
+        if (range.Count < 2 && operation != "Unmerge")
         {
             Report?.Invoke("请选择至少两个单元格。");
             return;
         }
-        var matching = affected.FirstOrDefault(item => range.Top == item.Range.Top && range.Bottom == item.Range.Bottom &&
-            range.Left == item.Range.Left && range.Right == item.Range.Right);
-        var merged = matching ?? new WorksheetMerge(Guid.NewGuid(), range);
-        if (Execute(new SetWorksheetMerge(sheet.Id, merged, Center: operation == "Center")))
-            Activate();
+        if (HasSheetGroup) ApplyGroupEdits(Plan);
+        else if (Execute(new EditBatch([.. Plan(sheet)]))) Activate();
+
+        IEnumerable<DocumentEdit> Plan(Worksheet member)
+        {
+            var affected = member.Merges.Where(merge => merge.Range.Intersects(range));
+            if (operation == "Unmerge")
+                return affected.Select(merge => new DeleteWorksheetMerge(member.Id, merge.Id));
+            var matching = affected.FirstOrDefault(item => range.Top == item.Range.Top && range.Bottom == item.Range.Bottom &&
+                range.Left == item.Range.Left && range.Right == item.Range.Right);
+            return [new SetWorksheetMerge(member.Id, matching ?? new WorksheetMerge(Guid.NewGuid(), range), Center: operation == "Center")];
+        }
     }
 
     private void UpdateSelection()
@@ -496,14 +526,21 @@ public partial class ExcelEditor : DocumentPane
             return;
         _formulaDirty = false;
         var previous = sheet.Cells.GetValueOrDefault(address);
-        if (kind == CellValueKind.Auto && previous is { IsFormula: true } && content == PresentFormula(previous.Input))
-            return;
+        bool unchangedFormula = kind == CellValueKind.Auto && previous is { IsFormula: true } && content == PresentFormula(previous.Input);
+        if (unchangedFormula && !HasSheetGroup) return;
         if (kind == CellValueKind.Auto && previous?.Style is { } style &&
             (style.NumberFormatCode == "@" || style.BuiltInNumberFormatId == 49))
             kind = CellValueKind.Text;
-        if (kind == CellValueKind.Auto && content.StartsWith('=') && !CanonicalFormula(content, out content))
+        if (unchangedFormula) content = previous!.Input;
+        else if (kind == CellValueKind.Auto && content.StartsWith('=') && !CanonicalFormula(content, out content))
         {
             Report?.Invoke("请输入符合所选语言语法的公式。");
+            return;
+        }
+        if (HasSheetGroup)
+        {
+            ApplyGroupInput(ImmutableDictionary<CellAddress, WorksheetCellInput>.Empty.Add(address, new(content, kind)));
+            UpdateSelection();
             return;
         }
         if (previous is not null && previous.Input == content && (kind == CellValueKind.Auto || previous.ValueKind == kind))
@@ -560,7 +597,7 @@ public partial class ExcelEditor : DocumentPane
 
     private void Format(string mode)
     {
-        CommitPendingInput();
+        if (!TryCommitPendingInput()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid)
             return;
         var range = grid.Selection;
@@ -569,32 +606,39 @@ public partial class ExcelEditor : DocumentPane
             Report?.Invoke("一次最多可设置 20,000 个单元格的格式。");
             return;
         }
-        if (mode == "Across" && sheet.Merges.Any(merge => merge.Range.Intersects(range)))
-        {
-            Report?.Invoke("取消合并后可为这些单元格设置跨列居中。");
-            return;
-        }
-        var edits = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
         var existing = sheet.Cells.GetValueOrDefault(grid.Anchor)?.Style ?? new CellStyle();
-        for (int row = range.Top; row <= range.Bottom; row++)
-        for (int column = range.Left; column <= range.Right; column++)
+        try
         {
-            var address = new CellAddress(row, column);
-            var cell = sheet.Cells.GetValueOrDefault(address) ?? new Cell("");
-            var style = cell.Style ?? new CellStyle();
-            if (mode == "ResetAcross" && style.HorizontalAlignment != CellHorizontalAlignment.CenterAcross) continue;
-            var updated = mode switch
-            {
-                "Bold" => style with { Bold = !existing.Bold },
-                "Fill" => style with { Fill = existing.Fill is null ? "#E1EFE3" : null },
-                "Across" => style with { HorizontalAlignment = CellHorizontalAlignment.CenterAcross },
-                "ResetAcross" => style with { HorizontalAlignment = CellHorizontalAlignment.General },
-                _ => style with { NumberFormat = Enum.Parse<CellNumberFormat>(mode), NumberFormatCode = null, BuiltInNumberFormatId = null }
-            };
-            edits[address] = cell with { Style = updated };
+            if (HasSheetGroup) ApplyGroupCells(range.Count, (_, member) => Plan(member));
+            else Execute(Plan(sheet));
         }
-        Execute(new SetCells(sheet.Id, edits.ToImmutable()));
+        catch (InvalidOperationException error) { Report?.Invoke(error.Message); }
         Activate();
+
+        SetCells Plan(Worksheet member)
+        {
+            if (mode == "Across" && member.Merges.Any(merge => merge.Range.Intersects(range)))
+                throw new InvalidOperationException($"请先取消「{member.Name}」中的合并单元格，再设置跨列居中。");
+            var edits = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+            for (int row = range.Top; row <= range.Bottom; row++)
+            for (int column = range.Left; column <= range.Right; column++)
+            {
+                var address = new CellAddress(row, column);
+                var cell = member.Cells.GetValueOrDefault(address) ?? new Cell("");
+                var style = cell.Style ?? new CellStyle();
+                if (mode == "ResetAcross" && style.HorizontalAlignment != CellHorizontalAlignment.CenterAcross) continue;
+                var updated = mode switch
+                {
+                    "Bold" => style with { Bold = !existing.Bold },
+                    "Fill" => style with { Fill = existing.Fill is null ? "#E1EFE3" : null },
+                    "Across" => style with { HorizontalAlignment = CellHorizontalAlignment.CenterAcross },
+                    "ResetAcross" => style with { HorizontalAlignment = CellHorizontalAlignment.General },
+                    _ => style with { NumberFormat = Enum.Parse<CellNumberFormat>(mode), NumberFormatCode = null, BuiltInNumberFormatId = null }
+                };
+                edits[address] = cell with { Style = updated };
+            }
+            return new(member.Id, edits.ToImmutable());
+        }
     }
 
     private void Clear(object? sender, EventArgs e)
@@ -604,34 +648,46 @@ public partial class ExcelEditor : DocumentPane
         var visibility = _calculation?.GetRowVisibility(sheet.Id) ?? WorksheetRowVisibility.All;
         var columns = _calculation?.GetColumnVisibility(sheet.Id) ?? WorksheetColumnVisibility.All;
         var selection = grid.Selection;
-        var edits = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
-        if (selection.Count < sheet.Cells.Count)
-        {
-            int last = visibility.CountBefore(selection.Bottom + 1);
-            for (int rank = visibility.CountBefore(selection.Top); rank < last; rank++)
+        if (HasSheetGroup)
+            ApplyGroupPlan(Session!.Snapshot, targets =>
             {
-                int row = visibility.RowAt(rank);
+                ExcelSdk.CheckGroupCellBudget(targets.Sum(member => Math.Min(selection.Count, member.Cells.Count)), 1);
+                return new SetWorkbookCells([.. targets.Select(Plan)]);
+            });
+        else if (Plan(sheet) is { Values.Count: > 0 } command) Execute(command);
+
+        SetCells Plan(Worksheet member)
+        {
+            if (HasSheetGroup && member.Merges.Any(merge => merge.Range.Intersects(selection) && !selection.Contains(merge.Anchor)))
+                throw new InvalidOperationException($"请完整选择「{member.Name}」中的合并单元格后再清除。");
+            var edits = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+            if (selection.Count < member.Cells.Count)
+            {
+                int last = visibility.CountBefore(selection.Bottom + 1);
                 int lastColumn = columns.CountBefore(selection.Right + 1);
-                for (int columnRank = columns.CountBefore(selection.Left); columnRank < lastColumn; columnRank++)
+                for (int rank = visibility.CountBefore(selection.Top); rank < last; rank++)
                 {
-                    int column = columns.ColumnAt(columnRank);
-                    var address = new CellAddress(row, column);
-                    if (sheet.Cells.TryGetValue(address, out var cell)) ClearCell(address, cell);
+                    int row = visibility.RowAt(rank);
+                    for (int columnRank = columns.CountBefore(selection.Left); columnRank < lastColumn; columnRank++)
+                    {
+                        var address = new CellAddress(row, columns.ColumnAt(columnRank));
+                        if (member.Cells.TryGetValue(address, out var cell)) ClearCell(address, cell);
+                    }
                 }
             }
-        }
-        else
-        {
-            foreach (var (address, cell) in sheet.Cells)
-                if (selection.Contains(address) && visibility.IsVisible(address.Row) && columns.IsVisible(address.Column))
-                    ClearCell(address, cell);
-        }
-        if (edits.Count != 0) Execute(new SetCells(sheet.Id, edits.ToImmutable()));
+            else
+            {
+                foreach (var (address, cell) in member.Cells)
+                    if (selection.Contains(address) && visibility.IsVisible(address.Row) && columns.IsVisible(address.Column))
+                        ClearCell(address, cell);
+            }
+            return new(member.Id, edits.ToImmutable());
 
-        void ClearCell(CellAddress address, Cell cell)
-        {
-            if (grid.MergeAnchor(address) == address)
-                edits[address] = cell.Style is null ? null : new Cell("", Style: cell.Style);
+            void ClearCell(CellAddress address, Cell cell)
+            {
+                if (member.MergeAt(address) is not { } merge || merge.Anchor == address)
+                    edits[address] = cell.Style is null ? null : new Cell("", Style: cell.Style);
+            }
         }
     }
 
@@ -640,6 +696,7 @@ public partial class ExcelEditor : DocumentPane
 
     private bool CopySelection()
     {
+        if (!RequireSingleWorksheet()) return false;
         if (_grid is not { } grid || ActiveSheet is not { } sheet || _calculation is not { } calculation) return false;
         try
         {
@@ -663,8 +720,17 @@ public partial class ExcelEditor : DocumentPane
         if (_reviewingClipboard || _pastingImages || !CanEdit || _grid is not { } grid || Session is not { } session) return;
         try
         {
-            CommitPendingInput();
+            if (!TryCommitPendingInput()) return;
             if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
+            if (HasSheetGroup)
+            {
+                if (ReadWorksheetClipboard(data) is { } groupedCells)
+                    PasteWorksheetCells(grid, sheet, session.Snapshot, groupedCells, default);
+                else if (data.GetData(DataFormats.UnicodeText) is string { Length: > 0 } groupedText)
+                    PasteText(grid, sheet, groupedText);
+                else RequireSingleWorksheet();
+                return;
+            }
             if (await TryPasteCutAsync(data, grid, sheet, session)) return;
             var destination = grid.Anchor;
             if (ReadWorksheetClipboard(data) is { } cells)
@@ -717,7 +783,7 @@ public partial class ExcelEditor : DocumentPane
         }
         try
         {
-            var edits = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
+            var edits = ImmutableDictionary.CreateBuilder<CellAddress, WorksheetCellInput>();
             int bottom = grid.Anchor.Row, right = grid.Anchor.Column;
             var visibility = _calculation?.GetRowVisibility(sheet.Id) ?? WorksheetRowVisibility.All;
             var columns = _calculation?.GetColumnVisibility(sheet.Id) ?? WorksheetColumnVisibility.All;
@@ -730,21 +796,25 @@ public partial class ExcelEditor : DocumentPane
                 var address = new CellAddress(visibility.RowAt(top + row), columns.ColumnAt(left + column));
                 if (!address.IsValid || edits.Count >= 20_000)
                     throw new InvalidDataException("粘贴超出工作表边界或 20,000 个单元格限制。");
-                var previous = sheet.Cells.GetValueOrDefault(address);
                 var kind = value.StartsWith('=') ? CellValueKind.Text : CellValueKind.Auto;
-                edits[address] = CellFromText(sheet, address, previous, value, kind);
+                edits[address] = new(value, kind);
                 bottom = Math.Max(bottom, address.Row);
                 right = Math.Max(right, address.Column);
             }
             var anchor = grid.Anchor;
-            SubmitValidatedInput(new SetCells(sheet.Id, edits.ToImmutable()),
-                () => grid.Select(anchor, new CellAddress(bottom, right), scroll: false));
+            if (HasSheetGroup) ApplyGroupInput(edits.ToImmutable(), SelectPaste);
+            else SubmitValidatedInput(new SetCells(sheet.Id, edits.ToImmutableDictionary(item => item.Key, item =>
+                CellFromText(sheet, item.Key, sheet.Cells.GetValueOrDefault(item.Key), item.Value.Text, item.Value.Kind))), SelectPaste);
+
+            void SelectPaste() => grid.Select(anchor, new CellAddress(bottom, right), scroll: false);
         }
         catch (InvalidDataException error) { Report?.Invoke(error.Message); }
     }
 
     public override void Dispose()
     {
+        if (_tabSession is not null) _tabSession.WorksheetTabsChanged -= OnWorksheetTabsChanged;
+        _tabSession = null;
         if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
         _tools.Search.Dispose();
         _tools.PasteSpecial.Close();
@@ -771,7 +841,7 @@ public partial class ExcelEditor : DocumentPane
         base.Dispose();
     }
 
-    private sealed class SheetTools : Bindable
+    private sealed partial class SheetTools : Bindable
     {
         private readonly ExcelEditor _owner;
         private string _address = "A1", _formula = "", _toolbar = "Home";
@@ -786,6 +856,10 @@ public partial class ExcelEditor : DocumentPane
             _owner = owner;
             Search = new(owner);
             Management = new(owner);
+            GroupAllCommand = new(owner.GroupAllWorksheets, () => Sheets.Count > 1 && GroupCount < Sheets.Count);
+            UngroupCommand = new(owner.UngroupWorksheets, () => owner.HasSheetGroup);
+            FillAcrossCommand = new(() => owner.ApplyAcrossWorksheets((WorksheetCellPasteMode)AcrossModeIndex),
+                () => owner.CanEdit && owner.HasSheetGroup && owner._grid is not null);
             FindCommand = new(owner.Find, () => owner.ActiveSheet is not null);
             ToolbarCommand = new(value =>
             {
@@ -820,8 +894,8 @@ public partial class ExcelEditor : DocumentPane
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
-            CopyCommand = new(() => { owner.CopySelection(); }, () => owner._grid is not null && owner.ActiveSheet is not null);
-            CutCommand = new(() => owner.Cut(null, EventArgs.Empty), () => owner.CanEdit && owner._grid is not null && owner.ActiveSheet is not null);
+            CopyCommand = new(() => { owner.CopySelection(); }, () => !owner.HasSheetGroup && owner._grid is not null && owner.ActiveSheet is not null);
+            CutCommand = new(() => owner.Cut(null, EventArgs.Empty), () => owner.CanEdit && !owner.HasSheetGroup && owner._grid is not null && owner.ActiveSheet is not null);
             PasteCommand = new(() => _ = owner.PasteAsync(), () => owner.CanEdit && owner._grid is not null);
             EditCommand = new(owner.CommitPendingInput, () => owner.CanEdit);
             FormatCommand = new(value => { if (value is string mode) owner.Format(mode); }, _ => owner.CanEdit);
@@ -952,6 +1026,7 @@ public partial class ExcelEditor : DocumentPane
         internal void RefreshCommands()
         {
             FindCommand.Requery(); Search.Refresh();
+            GroupAllCommand.Requery(); UngroupCommand.Requery(); FillAcrossCommand.Requery();
             AddSheetCommand.Requery(); EditCommand.Requery(); PasteCommand.Requery(); FormatCommand.Requery(); SetCalendar.Requery();
             CopyCommand.Requery(); CutCommand.Requery();
             PasteSpecial.Requery();
@@ -1011,13 +1086,14 @@ public partial class ExcelEditor : DocumentPane
             {
                 Sheets.Clear();
                 foreach (var sheet in visible)
-                    Sheets.Add(new SheetTab(sheet.Id, sheet.Name, () => _owner.SelectSheet(sheet.Id)));
+                    Sheets.Add(new SheetTab(sheet.Id, sheet.Name, () => _owner.ClickSheetTab(sheet.Id)));
             }
             for (int i = 0; i < Sheets.Count; i++)
             {
                 var tab = Sheets[i];
-                tab.Refresh(visible[i], selected);
+                tab.Refresh(visible[i], selected, _owner.HasSheetGroup && _owner._tabSelection!.SelectedSheetIds.Contains(tab.Id));
             }
+            RefreshGroup();
             var sheetModel = sheets.FirstOrDefault(sheet => sheet.Id == selected);
             Management.Refresh(sheets, selected);
             FreezeStatus = sheetModel?.FrozenPane is { IsActive: true } pane ? $"已冻结 {pane.Rows} 行 · {pane.Columns} 列" : "未冻结";
@@ -1030,6 +1106,7 @@ public partial class ExcelEditor : DocumentPane
     private sealed class SheetTab(Guid id, string name, Action select) : Bindable
     {
         private bool _current;
+        private bool _grouped;
         private string _name = name;
         private string? _tabColor;
         private Brush? _accent;
@@ -1037,12 +1114,19 @@ public partial class ExcelEditor : DocumentPane
         public string Name { get => _name; set => Set(ref _name, value); }
         public WorksCommand SelectCommand { get; } = new(select);
         public bool IsCurrent { get => _current; set => Set(ref _current, value); }
+        public Visibility GroupTintVisibility => UiState.Visible(_grouped && !_current);
+        public string AccessibleLabel => _grouped ? $"{Name}，组内工作表" : Name;
         public Brush? Accent => _accent;
 
-        internal void Refresh(Worksheet sheet, Guid selected)
+        internal void Refresh(Worksheet sheet, Guid selected, bool grouped)
         {
+            bool nameChanged = Name != sheet.Name;
+            bool changed = _grouped != grouped || _current != (Id == selected);
             Name = sheet.Name;
             IsCurrent = Id == selected;
+            _grouped = grouped;
+            if (changed) Notify(nameof(GroupTintVisibility));
+            if (changed || nameChanged) Notify(nameof(AccessibleLabel));
             if (_tabColor == sheet.TabColor) return;
             _tabColor = sheet.TabColor;
             _accent = _tabColor is { } color ? UiState.Brush(color) : null;

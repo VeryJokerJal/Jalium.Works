@@ -106,6 +106,13 @@ public static partial class ExcelSdk
         if (!destination.IsValid) throw new ArgumentOutOfRangeException(nameof(destination));
         var sheet = SheetForOutline(workbook, sheetId);
         var map = WorksheetClipboardMap.Create(workbook, sheetId, destination, source, options);
+        return PlanWorksheetCellPaste(snapshot, sheet, map, source, options);
+    }
+
+    private static WorksheetCellPastePreview PlanWorksheetCellPaste(DocumentSnapshot snapshot, Worksheet sheet,
+        WorksheetClipboardMap map, WorksheetCellClipboard source, WorksheetCellPasteOptions options)
+    {
+        var sheetId = sheet.Id;
         var edits = ImmutableArray.CreateBuilder<DocumentEdit>();
         var operationId = Guid.NewGuid();
         bool copyFormats = options.Mode is WorksheetCellPasteMode.All or WorksheetCellPasteMode.Formats;

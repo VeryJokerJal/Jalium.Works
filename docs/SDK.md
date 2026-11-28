@@ -717,6 +717,21 @@ ExcelSdk.SetWorksheetTabColor(session, preview.Result.SheetId, "#7761B2");
 
 `SetWorksheetVisibility` 接受 `Visible`、`Hidden` 和 `VeryHidden`。桌面管理器可恢复普通隐藏的工作表。XLSX 和 JWORK 保存两种隐藏状态，保留副本的打印设置与标签颜色。以 `null` 设置标签颜色可恢复默认样式。
 
+### 工作表编组与跨表编辑
+
+`GetWorksheetTabSelection` 读取当前工作表和选中的可见工作表。`SelectWorksheetTabs` 设置该视图，且保留内容修订和撤销记录。XLSX 使用工作簿的 `activeTab` 和各工作表的 `tabSelected`。视图是唯一变化时，符合条件的 XLSX 可直接更新原包里的标签视图，保留其他部件。JWORK 和恢复副本也保存该视图。 [SpreadsheetML 工作表视图](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.sheetview)
+
+用 `PreviewWorksheetGroupInput` 给多个工作表的相同地址设置数值、文本或公式。`PreviewWorksheetGroupNumberFormat` 和 `PreviewWorksheetGroupFill` 应用数字格式及向下或向右填充。`PreviewWorksheetGroupPaste` 接受工作表剪贴板数据。`PreviewFillAcrossWorksheets` 把一个选区复制到其余组内工作表的相同位置，支持全部、公式、值或格式。应用前会检查所有目标表的保护和验证。`ApplyWorksheetGroupEdit` 按预览修订一次性提交，可用幂等键重试。出现警告或信息级验证提示时，可在检查 `ValidationIssues` 后明确接受。 [跨多张工作表输入](https://support.microsoft.com/en-us/excel/enter-data-in-multiple-worksheets-at-the-same-time)
+
+```csharp
+var selection = ExcelSdk.SelectWorksheetTabs(session, northId, [northId, southId]);
+var inputs = ImmutableDictionary<CellAddress, WorksheetCellInput>.Empty
+    .Add(new CellAddress(1, 1), new WorksheetCellInput("=A2*2"));
+var edit = ExcelSdk.PreviewWorksheetGroupInput(session, selection.SelectedSheetIds, inputs);
+if (edit.ValidationIssues.IsEmpty)
+    ExcelSdk.ApplyWorksheetGroupEdit(session, edit, idempotencyKey: Guid.NewGuid());
+```
+
 ## Excel 查找与替换
 
 `ExcelSdk.FindMatchesAsync` 按工作表、单元格和线程内的消息顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式、传统备注及线程批注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)

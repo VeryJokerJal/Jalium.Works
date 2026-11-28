@@ -42,9 +42,11 @@ public partial class ExcelEditor
             });
             Apply = new(() =>
             {
-                owner.CommitPendingInput();
+                if (!owner.TryCommitPendingInput()) return;
                 if (owner.ActiveSheet is not { } sheet || owner._grid is not { } grid) return;
-                owner.Execute(ExcelSdk.PrepareNumberFormat(sheet, grid.Selection, Code));
+                var range = grid.Selection;
+                if (owner.HasSheetGroup) owner.ApplyGroupCells(range.Count, (_, member) => ExcelSdk.PrepareNumberFormat(member, range, Code));
+                else owner.Execute(ExcelSdk.PrepareNumberFormat(sheet, range, Code));
             }, () => _supported && owner.CanEdit && (_sheet?.Protection is null or { AllowFormatting: true }) &&
                 _selection is { } range && range.Count <= ExcelSdk.MaximumFormattedCells);
         }

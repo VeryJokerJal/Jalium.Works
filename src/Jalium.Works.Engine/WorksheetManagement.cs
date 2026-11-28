@@ -3,6 +3,39 @@ using System.Globalization;
 
 namespace Jalium.Works.Engine;
 
+/// <summary>The active worksheet and the visible worksheets selected in the workbook view.</summary>
+public sealed record WorksheetTabSelection(Guid ActiveSheetId, ImmutableArray<Guid> SelectedSheetIds);
+
+internal static class WorksheetTabs
+{
+    internal static WorksheetTabSelection Normalize(WorkbookDocument book, WorksheetTabSelection? view, int fallbackIndex = 0)
+    {
+        var visible = book.Sheets.Where(sheet => sheet.IsVisible).Select(sheet => sheet.Id).ToImmutableArray();
+        var membership = view is { SelectedSheetIds.IsDefault: false } && view.SelectedSheetIds.Length <= WorksheetManagement.MaximumSheets
+            ? view.SelectedSheetIds.ToHashSet() : [];
+        var selected = visible.Where(membership.Contains).ToImmutableArray();
+        Guid active = view is not null && visible.Contains(view.ActiveSheetId) ? view.ActiveSheetId : selected.FirstOrDefault();
+        if (active == Guid.Empty)
+            active = book.Sheets.Skip(Math.Max(0, fallbackIndex)).FirstOrDefault(sheet => sheet.IsVisible)?.Id ?? visible[^1];
+        return new(active, selected.Contains(active) ? selected : visible.Where(id => id == active || membership.Contains(id)).ToImmutableArray());
+    }
+
+    internal static bool Equal(WorksheetTabSelection? first, WorksheetTabSelection? second) =>
+        ReferenceEquals(first, second) || first is not null && second is not null && first.ActiveSheetId == second.ActiveSheetId &&
+        !first.SelectedSheetIds.IsDefault && !second.SelectedSheetIds.IsDefault && first.SelectedSheetIds.SequenceEqual(second.SelectedSheetIds);
+
+    internal static ImmutableArray<Worksheet> SelectedSheets(WorkbookDocument book, ImmutableArray<Guid> ids)
+    {
+        if (ids.IsDefaultOrEmpty || ids.Length > book.Sheets.Length)
+            throw new ArgumentException("请选择至少一张可见工作表。", nameof(ids));
+        var membership = ids.ToHashSet();
+        var selected = book.Sheets.Where(sheet => sheet.IsVisible && membership.Contains(sheet.Id)).ToImmutableArray();
+        if (selected.Length != ids.Length)
+            throw new ArgumentException("工作表选择包含重复、隐藏或不存在的工作表。", nameof(ids));
+        return selected;
+    }
+}
+
 /// <summary>Moves an existing worksheet before another worksheet, or to the end when no target is given.</summary>
 public sealed record MoveWorksheet(Guid SheetId, Guid? BeforeSheetId = null) : DocumentEdit
 {

@@ -392,6 +392,7 @@ public sealed class DocumentSession
     private SourceFile? _source;
     private string? _displayName;
     private string? _lastUndoGroup;
+    private WorksheetTabSelection? _worksheetTabs;
 
     internal SemaphoreSlim SaveGate { get; } = new(1, 1);
     public bool IsReadOnly { get; }
@@ -399,6 +400,7 @@ public sealed class DocumentSession
     public ImmutableArray<CompatibilityNotice> Notices { get; }
 
     public event EventHandler<DocumentSnapshot>? Changed;
+    internal event EventHandler<WorksheetTabSelection>? WorksheetTabsChanged;
 
     internal DocumentSession(OfficeDocument document, string? path = null, SourceFile? source = null,
         ImmutableArray<CompatibilityNotice> notices = default, bool readOnly = false, long revision = 0,
@@ -421,6 +423,7 @@ public sealed class DocumentSession
             if (source is not null && !ReferenceEquals(text, document)) source = source with { Original = document };
         }
         _snapshot = new DocumentSnapshot(revision, document);
+        if (document is WorkbookDocument workbook) _worksheetTabs = WorksheetTabs.Normalize(workbook, workbook.TabSelection);
         _savedDocument = (path is null && source is null) || recovered ? null : document;
         _path = path;
         _source = source;
@@ -440,6 +443,29 @@ public sealed class DocumentSession
     public string? DisplayName { get { lock (_gate) return _displayName; } }
     public bool CanUndo { get { lock (_gate) return _undo.Count != 0 && !IsReadOnly; } }
     public bool CanRedo { get { lock (_gate) return _redo.Count != 0 && !IsReadOnly; } }
+
+    internal WorksheetTabSelection GetWorksheetTabs()
+    {
+        lock (_gate)
+            return _worksheetTabs ?? throw new InvalidOperationException("当前文档不是工作簿。");
+    }
+
+    internal WorksheetTabSelection SelectWorksheetTabs(Guid activeSheetId, ImmutableArray<Guid> selectedSheetIds)
+    {
+        WorksheetTabSelection view;
+        lock (_gate)
+        {
+            var book = WorksheetManagement.Workbook(_snapshot.Document);
+            var sheets = WorksheetTabs.SelectedSheets(book, selectedSheetIds);
+            if (!sheets.Any(sheet => sheet.Id == activeSheetId))
+                throw new ArgumentException("当前工作表必须在所选工作表内。", nameof(activeSheetId));
+            view = new(activeSheetId, [.. sheets.Select(sheet => sheet.Id)]);
+            if (WorksheetTabs.Equal(_worksheetTabs, view)) return _worksheetTabs!;
+            _worksheetTabs = view;
+        }
+        WorksheetTabsChanged?.Invoke(this, view);
+        return view;
+    }
 
     public EditResult Execute(EditCommand command)
     {
@@ -492,6 +518,7 @@ public sealed class DocumentSession
                 }
                 _lastUndoGroup = group;
                 _redo.Clear();
+                ReconcileWorksheetTabs(before, after);
                 _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, after);
             }
             updated = _snapshot;
@@ -542,10 +569,21 @@ public sealed class DocumentSession
             from.RemoveAt(from.Count - 1);
             to.Add(entry);
             _lastUndoGroup = null;
-            updated = _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, forward ? entry.After : entry.Before);
+            var document = forward ? entry.After : entry.Before;
+            ReconcileWorksheetTabs(_snapshot.Document, document);
+            updated = _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, document);
         }
         Changed?.Invoke(this, updated);
         return true;
+    }
+
+    private void ReconcileWorksheetTabs(OfficeDocument before, OfficeDocument after)
+    {
+        if (before is not WorkbookDocument previous || after is not WorkbookDocument book || _worksheetTabs is not { } view) return;
+        if (previous.Sheets.Length == book.Sheets.Length && previous.Sheets.Zip(book.Sheets).All(pair =>
+            pair.First.Id == pair.Second.Id && pair.First.Visibility == pair.Second.Visibility)) return;
+        int previousIndex = DocumentValidation.FindIndex(previous.Sheets, sheet => sheet.Id == view.ActiveSheetId);
+        _worksheetTabs = WorksheetTabs.Normalize(book, view, previousIndex);
     }
 
     private void EnsureWritable()
@@ -554,10 +592,10 @@ public sealed class DocumentSession
             throw new InvalidOperationException("当前文档以只读方式打开。");
     }
 
-    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source) Capture()
+    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorksheetTabSelection? Tabs) Capture()
     {
         lock (_gate)
-            return (_snapshot, _path, _source);
+            return (_snapshot, _path, _source, _worksheetTabs);
     }
 
     internal void MarkSaved(DocumentSnapshot snapshot, string path, SourceFile source)

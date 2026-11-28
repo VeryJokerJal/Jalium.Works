@@ -142,6 +142,7 @@ public partial class ExcelEditor
 
         private void Apply()
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             if (_preview is not { Result.CanApply: true, Result.BestPoint: { } point } preview || _owner.Session is not { IsReadOnly: false } session)
                 return;
             _owner.CommitPendingInput();

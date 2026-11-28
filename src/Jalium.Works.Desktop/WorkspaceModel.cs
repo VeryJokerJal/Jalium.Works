@@ -906,12 +906,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             {
                 if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Busy)
                     continue;
-                var snapshot = tab.Session.Snapshot;
-                if (snapshot.Revision == tab.RecoveryRevision)
+                var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
+                var selection = (record.Document as WorkbookDocument)?.TabSelection;
+                if (record.Revision == tab.RecoveryRevision && ReferenceEquals(selection, tab.RecoveryTabSelection))
                     continue;
-                var record = new RecoveryRecord(DocumentStore.SchemaVersion, DateTimeOffset.UtcNow, tab.Session.Path, tab.Title, snapshot.Revision, snapshot.Document);
                 await DocumentStore.WriteRecoveryAsync(tab.RecoveryPath, record, _lifetime.Token);
-                tab.RecoveryRevision = snapshot.Revision;
+                tab.RecoveryRevision = record.Revision;
+                tab.RecoveryTabSelection = selection;
             }
         }
         finally { _group.RecoveryGate.Release(); }

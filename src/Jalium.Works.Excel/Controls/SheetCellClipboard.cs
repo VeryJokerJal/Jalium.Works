@@ -88,6 +88,17 @@ public partial class ExcelEditor
     private void PasteWorksheetCells(CellGrid grid, Worksheet sheet, DocumentSnapshot snapshot,
         WorksheetCellClipboard source, WorksheetCellPasteOptions options)
     {
+        if (HasSheetGroup)
+        {
+            var range = default(CellRange);
+            ApplyGroupPlan(snapshot, targets =>
+            {
+                var plan = ExcelSdk.PlanGroupPaste(snapshot, targets, grid.Anchor, source, options);
+                range = plan.Range;
+                return plan.Edit;
+            }, () => SelectEditedRange(grid, range, "已粘贴到组内工作表"));
+            return;
+        }
         var preview = ExcelSdk.PreviewPasteCells(snapshot, sheet.Id, grid.Anchor, source, options);
         SubmitValidatedInput(preview.Edit, () =>
         {

@@ -188,6 +188,7 @@ public partial class ExcelEditor
 
         private void ApplyPreview()
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             if (_preview is not { } preview || _command is not { } command) return;
             _ = ExecuteAsync(command with { AllowOverwrite = Overwrite }, preview.Revision, preview.Output is not null ? "已提取记录。" : "已应用高级筛选。");
         }

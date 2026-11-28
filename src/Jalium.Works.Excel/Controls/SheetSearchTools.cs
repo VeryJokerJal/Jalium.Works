@@ -370,6 +370,7 @@ public partial class ExcelEditor
 
         private void Apply(ExcelReplacePreview plan)
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             if (plan.Command is not { } edit || _owner.Session is not { } session || !_owner.TryCommitPendingInput() ||
                 _owner._tools.Validation.AcceptReviewVisibility == Visibility.Visible) return;
             try

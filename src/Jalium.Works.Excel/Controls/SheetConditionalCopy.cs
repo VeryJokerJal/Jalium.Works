@@ -142,6 +142,7 @@ public partial class ExcelEditor
 
         private void Commit()
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             if (_session is not { } session || _snapshot is not { } basis || _command is not { } copy || !IsCurrent) return;
             var destination = _preview.Destination;
             try

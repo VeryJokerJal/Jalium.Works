@@ -39,7 +39,7 @@ public partial class ExcelEditor
         public WorksCommand Locate { get; }
         public string Address => _address.ToString();
         public string Status { get => _status; private set => Set(ref _status, value); }
-        public bool CanWrite => !_stale && _owner.CanEdit && _owner.ActiveSheet is { Protection: null } sheet &&
+        public bool CanWrite => !_stale && !_owner.HasSheetGroup && _owner.CanEdit && _owner.ActiveSheet is { Protection: null } sheet &&
             sheet.Id == _sheetId && !sheet.CommentThreads.ContainsKey(_address);
         public bool IsReadOnly => !CanWrite;
         public Visibility Visibility => UiState.Visible(IsOpen);

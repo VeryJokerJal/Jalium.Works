@@ -257,6 +257,9 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     private readonly ImmutableDictionary<Guid, WorksheetCommentPerson> _commentPeople = ImmutableDictionary<Guid, WorksheetCommentPerson>.Empty;
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
+    /// <summary>Worksheet tabs selected in the saved workbook view.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetTabSelection? TabSelection { get; init; }
     public ImmutableArray<WorkbookDefinedName> DefinedNames { get; init; } = [];
     public ImmutableDictionary<Guid, WorksheetCommentPerson> CommentPeople
     {

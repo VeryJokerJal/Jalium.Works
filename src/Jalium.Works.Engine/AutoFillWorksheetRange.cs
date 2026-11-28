@@ -15,6 +15,9 @@ public sealed record AutoFillWorksheetRange(Guid SheetId, CellRange Sample, Cell
         ? ApplyTo(workbook) : throw new InvalidOperationException("当前文档不是工作簿。");
 
     internal WorkbookDocument ApplyTo(WorkbookDocument workbook, ICollection<WorksheetValidationIssue>? preview = null)
+        => Prepare(workbook).ApplyTo(workbook, preview);
+
+    internal SetCells Prepare(WorkbookDocument workbook, WorkbookCalculation? calculation = null)
     {
         if (!Sample.Start.IsValid || !Sample.End.IsValid || !Area.Start.IsValid || !Area.End.IsValid || Area.Count > 20_000 ||
             !Area.Contains(new(Sample.Top, Sample.Left)) || !Area.Contains(new(Sample.Bottom, Sample.Right)) || !Enum.IsDefined(Mode))
@@ -23,12 +26,11 @@ public sealed record AutoFillWorksheetRange(Guid SheetId, CellRange Sample, Cell
         if (!vertical && (Sample.Top != Area.Top || Sample.Bottom != Area.Bottom))
             throw new InvalidDataException("请选择沿一条轴扩展的填充范围。");
         var sheet = workbook.Sheets[DocumentValidation.IndexOf(workbook.Sheets, item => item.Id == SheetId)];
-        WorkbookCalculation? calculation = null;
         var rows = WorksheetRowVisibility.All;
         var columns = WorksheetColumnVisibility.All;
         if (VisibleOnly)
         {
-            calculation = new WorkbookCalculation(workbook);
+            calculation ??= new WorkbookCalculation(workbook);
             rows = calculation.GetRowVisibility(SheetId);
             columns = calculation.GetColumnVisibility(SheetId);
             if (!rows.IsComplete) throw new InvalidOperationException("无法计算筛选后的可见填充区域。");
@@ -44,7 +46,7 @@ public sealed record AutoFillWorksheetRange(Guid SheetId, CellRange Sample, Cell
         int sampleLength = sampleEnd - sampleFirst;
         if (sampleLength == 0 || acrossFirst == acrossEnd)
             throw new InvalidOperationException("填充样本中没有可见单元格。");
-        if (first == sampleFirst && end == sampleEnd) return workbook;
+        if (first == sampleFirst && end == sampleEnd) return new(SheetId, ImmutableDictionary<CellAddress, Cell?>.Empty);
 
         var changes = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
         for (int lane = acrossFirst; lane < acrossEnd; lane++)
@@ -86,7 +88,7 @@ public sealed record AutoFillWorksheetRange(Guid SheetId, CellRange Sample, Cell
                 }
             }
         }
-        return changes.Count == 0 ? workbook : new SetCells(SheetId, changes.ToImmutable()).ApplyTo(workbook, preview);
+        return new(SheetId, changes.ToImmutable());
 
         CellAddress Address(int along, int other) => vertical ? new(along, other) : new(other, along);
     }

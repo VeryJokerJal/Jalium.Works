@@ -311,6 +311,7 @@ public partial class ExcelEditor
 
         private async Task ApplyAsync()
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             _owner.CommitPendingInput();
             if (_owner.Session is not { IsReadOnly: false } session || _owner.ActiveSheet is not { } sheet || !TryRange(out var range))
                 return;

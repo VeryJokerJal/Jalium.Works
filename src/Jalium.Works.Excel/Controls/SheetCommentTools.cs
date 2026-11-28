@@ -119,7 +119,7 @@ public partial class ExcelEditor
         public Visibility ConversionVisibility => UiState.Visible(_preview is not null);
 
         private bool HasDraft => Draft.Length > 0;
-        private bool CanWrite => !_stale && !_hasNote && _owner.CanEdit && _owner.ActiveSheet is { Protection: null } sheet &&
+        private bool CanWrite => !_stale && !_hasNote && !_owner.HasSheetGroup && _owner.CanEdit && _owner.ActiveSheet is { Protection: null } sheet &&
             sheet.Id == _sheetId && _cell.IsValid;
         private bool CanReply => CanWrite && _preview is null && _thread is { IsResolved: false };
         private bool CanStartReply => !_composing && CanReply;
@@ -474,6 +474,7 @@ public partial class ExcelEditor
 
         private bool Apply(DocumentSession session, DocumentSnapshot snapshot, DocumentEdit edit)
         {
+            if (!_owner.RequireSingleWorksheet()) return false;
             try { return session.Execute(EditCommand.Create(snapshot, edit, "Desktop")).Changed; }
             catch (Exception error) when (error is InvalidDataException or InvalidOperationException or ArgumentException)
             {

@@ -9,6 +9,10 @@ internal sealed class WorksheetClipboardMap(WorksheetCellClipboard source, Immut
     internal bool Transpose => transpose;
     internal CellRange Bounds => new(new(rows[0], columns[0]), new(rows[^1], columns[^1]));
     internal bool HasGaps => rows[^1] - rows[0] + 1 != rows.Length || columns[^1] - columns[0] + 1 != columns.Length;
+    private ImmutableArray<int> Rows => rows;
+    private ImmutableArray<int> Columns => columns;
+
+    internal bool SameDestination(WorksheetClipboardMap other) => rows.SequenceEqual(other.Rows) && columns.SequenceEqual(other.Columns);
 
     internal static WorksheetClipboardMap Create(WorkbookDocument workbook, Guid sheetId, CellAddress destination,
         WorksheetCellClipboard source, WorksheetCellPasteOptions options)

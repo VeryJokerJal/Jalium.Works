@@ -217,6 +217,7 @@ public partial class ExcelEditor
 
         private void ApplyPreview()
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             if (_plan is not { Command: { } edit } plan || _owner.Session is not { IsReadOnly: false } session) return;
             _owner.CommitPendingInput();
             try

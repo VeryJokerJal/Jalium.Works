@@ -84,6 +84,7 @@ public partial class ExcelEditor
 
         private async Task ChangeAsync(bool isWorkbook)
         {
+            if (!_owner.RequireSingleWorksheet()) return;
             if (_operation is not null || _owner.Session is not { IsReadOnly: false } session) return;
             _owner.CommitPendingInput();
             if (_owner.ActiveSheet is not { } sheet || _owner._workbook is not { } book) return;

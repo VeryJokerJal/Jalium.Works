@@ -9,18 +9,18 @@ public partial class ExcelEditor
 {
     private bool _pastingImages;
     private bool CanPasteCells => !_pastingImages && !_reviewingClipboard && CanEdit && ActiveSheet is not null;
-    private bool CanPastePictures => CanPasteCells && ActiveSheet is { Protection: null };
+    private bool CanPastePictures => !HasSheetGroup && CanPasteCells && ActiveSheet is { Protection: null };
 
     private void PictureDragOver(object sender, DragEventArgs e)
     {
-        if (!CanPasteCells || _grid?.CellAtDrop(e) is null) return;
+        if (HasSheetGroup || !CanPasteCells || _grid?.CellAtDrop(e) is null) return;
         if (WorksClipboardHost.RichDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "粘贴富文本");
         else if (CanPastePictures && WorksClipboardHost.ImageDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "插入图片");
     }
 
     private async void PictureDrop(object sender, DragEventArgs e)
     {
-        if (!CanPasteCells || _grid is not { } grid || grid.CellAtDrop(e) is not { } address ||
+        if (HasSheetGroup || !CanPasteCells || _grid is not { } grid || grid.CellAtDrop(e) is not { } address ||
             Session is not { } session) return;
         bool rich = WorksClipboardHost.RichDropAvailable(e);
         if (!rich && !(CanPastePictures && WorksClipboardHost.ImageDropAvailable(e))) return;
@@ -50,6 +50,7 @@ public partial class ExcelEditor
             var snapshot = session.Snapshot;
             if (snapshot.Document is not WorkbookDocument book || ActiveSheet?.Id != sheet.Id) return;
             var images = await input.ReadAsync();
+            if (!RequireSingleWorksheet()) return;
             if (!ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) || ActiveSheet?.Id != sheet.Id || !drop && grid.Anchor != anchor)
                 throw new InvalidOperationException("图片的工作表锚点已更改。请选择位置后重试。");
             var edit = ExcelSdk.ImagePasteEdit(book, sheet.Id, anchor, images);

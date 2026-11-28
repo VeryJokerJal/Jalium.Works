@@ -7,9 +7,10 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private void SubmitValidatedInput(DocumentEdit edit, Action? afterCommit = null, DocumentSnapshot? source = null)
+    private void SubmitValidatedInput(DocumentEdit edit, Action? afterCommit = null, DocumentSnapshot? source = null, bool groupEdit = false)
     {
         if (!CanEdit || Session is not { } session || ActiveSheet is null) return;
+        if (!groupEdit && !RequireSingleWorksheet()) return;
         source ??= session.Snapshot;
         _tools.Validation.DismissReview(restoreFocus: false);
         try
@@ -45,8 +46,11 @@ public partial class ExcelEditor
         }
         catch (WorksheetValidationException exception)
         {
-            var rule = ActiveSheet?.Validations.FirstOrDefault(item => item.Id == exception.RuleId);
-            _tools.Validation.ShowRejected(rule?.ErrorTitle, exception.Message);
+            var sheet = exception.SheetId is { } id && source.Document is WorkbookDocument workbook
+                ? workbook.Sheets.FirstOrDefault(item => item.Id == id) : ActiveSheet;
+            var rule = sheet?.Validations.FirstOrDefault(item => item.Id == exception.RuleId);
+            string detail = HasSheetGroup && sheet is not null ? $"「{sheet.Name}」 · {exception.Message}" : exception.Message;
+            _tools.Validation.ShowRejected(rule?.ErrorTitle, detail);
         }
     }
 
@@ -129,7 +133,10 @@ public partial class ExcelEditor
             var stop = issues.FirstOrDefault(issue => issue.Alert == WorksheetValidationAlert.Stop);
             var issue = stop ?? issues.FirstOrDefault(item => item.Alert == WorksheetValidationAlert.Warning) ?? issues[0];
             _pending = stop is null ? new(session, source, edit, afterCommit) : null;
-            string cells = string.Join("、", issues.Select(item => item.Address).Distinct().Take(5));
+            var sheets = (source.Document as WorkbookDocument)?.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
+            bool showSheets = _owner.HasSheetGroup || issues.Any(item => item.SheetId != _owner._selectedSheet);
+            string cells = string.Join("、", issues.Select(item => showSheets && sheets?.GetValueOrDefault(item.SheetId) is { } sheet
+                ? $"{sheet} {item.Address}" : item.Address.ToString()).Distinct().Take(5));
             string address = issues.Length > 5 ? $"{cells} 等 {issues.Length:N0} 项" : cells;
             string details = issue.CalculationError is { } error ? $"{issue.Message}（{error}）" : issue.Message;
             string fallback = stop is not null ? "输入未通过验证" :
