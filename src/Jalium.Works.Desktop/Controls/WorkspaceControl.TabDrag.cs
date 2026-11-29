@@ -176,13 +176,16 @@ public partial class WorkspaceControl
             Canvas.SetTop(preview, top);
         }
 
-        var slot = drag.Detach ? (-1, viewport.Left) : FindTabSlot(drag, viewport, position.X);
-        drag.Index = slot.Item1;
+        (int index, double edge) = drag.Detach ? (-1, viewport.Left) : FindTabSlot(drag, viewport, position.X);
+        drag.Index = index;
         if (_tabDropMarker is { } marker)
         {
-            marker.Visibility = WorkspaceModel.Visible(drag.Index >= 0 && drag.Index != drag.Model.Tabs.IndexOf(drag.Tab));
-            Canvas.SetLeft(marker, Math.Clamp(slot.Item2 - 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - 4)));
-            Canvas.SetTop(marker, viewport.Bottom - 2);
+            marker.Visibility = WorkspaceModel.Visible(index >= 0 && index != drag.Model.Tabs.IndexOf(drag.Tab));
+            double width = double.IsNaN(marker.Width) ? marker.ActualWidth : marker.Width;
+            double height = double.IsNaN(marker.Height) ? marker.ActualHeight : marker.Height;
+            double rowHeight = Math.Min(viewport.Height, _tabItems!.ActualHeight);
+            Canvas.SetLeft(marker, Math.Clamp(edge - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
+            Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
         }
         if (TabScrollStep(drag, viewport) == 0) _tabScrollTimer.Stop();
         else _tabScrollTimer.Start();

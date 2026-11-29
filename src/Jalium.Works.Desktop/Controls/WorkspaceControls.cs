@@ -18,10 +18,15 @@ public partial class WorkspaceControl : Control
         BindTabDragParts();
     }
 
-    internal void RevealTab(DocumentTab tab) => Dispatcher.BeginInvoke(() =>
+    internal void RevealTab(DocumentTab tab, bool restoreFocus = false) => Dispatcher.BeginInvoke(() =>
     {
-        if (_tabItems?.ItemContainerGenerator.ContainerFromItem(tab) is FrameworkElement item)
-            item.BringIntoView();
+        if (_tabItems?.ItemContainerGenerator.ContainerFromItem(tab) is not FrameworkElement item)
+            return;
+
+        item.BringIntoView();
+        if (restoreFocus && item is ContentPresenter { ContentTemplate: { } template } &&
+            template.FindName("TabHeader", item) is WorkButton header)
+            header.Focus();
     });
 }
 

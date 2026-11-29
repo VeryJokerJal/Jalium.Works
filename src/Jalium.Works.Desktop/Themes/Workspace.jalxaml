@@ -98,7 +98,7 @@
         <ColumnDefinition Width="30" />
         <ColumnDefinition Width="23" />
       </Grid.ColumnDefinitions>
-      <widgets:WorkButton Grid.ColumnSpan="3" Style="{StaticResource Works.DocumentTabButton}" Icon="{Binding Icon}" IsCurrent="{Binding IsCurrent}"
+      <widgets:WorkButton x:Name="TabHeader" Grid.ColumnSpan="3" Style="{StaticResource Works.DocumentTabButton}" Icon="{Binding Icon}" IsCurrent="{Binding IsCurrent}"
                           Content="{Binding ViewTitle}" AccessibleName="{Binding TabName}" ToolTip="{Binding TabName}" Command="{Binding SelectCommand}" />
       <widgets:WorkButton Grid.Column="1" Style="{StaticResource Works.DocumentTabClose}" Height="32"
                           VerticalAlignment="Center" IsCurrent="{Binding IsCurrent}" Command="{Binding CloseCommand}"
@@ -279,7 +279,7 @@
                            FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabActiveInk}" />
               </DockPanel>
             </Border>
-            <Border x:Name="PART_TabDropMarker" Width="4" Height="8" CornerRadius="2"
+            <Border x:Name="PART_TabDropMarker" Width="4" Height="28" CornerRadius="2"
                     Background="{DynamicResource Works.TabActive}" Visibility="Collapsed" />
           </Canvas>
         </Grid>

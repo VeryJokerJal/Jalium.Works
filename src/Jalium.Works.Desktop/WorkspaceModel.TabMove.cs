@@ -16,7 +16,7 @@ internal sealed partial class WorkspaceModel
 
         Tabs.Move(source, destination);
         DismissTabMenu();
-        _window.RevealTab(tab);
+        _window.RevealTab(tab, restoreFocus: true);
         return PersistAsync();
     }
 

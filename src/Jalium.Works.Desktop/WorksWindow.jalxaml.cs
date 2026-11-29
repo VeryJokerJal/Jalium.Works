@@ -91,7 +91,7 @@ public partial class WorksWindow : Window
         finally { _closing = false; }
     }
 
-    internal void RevealTab(DocumentTab tab) => Workspace?.RevealTab(tab);
+    internal void RevealTab(DocumentTab tab, bool restoreFocus = false) => Workspace?.RevealTab(tab, restoreFocus);
 
     internal bool ApplyAppearance(WorksAppearanceMode mode, bool reduceMotion)
     {
