@@ -19,22 +19,17 @@ namespace Jalium.Works.Excel;
 [TemplatePart(Name = "PART_CommentMessages", Type = typeof(ListBox))]
 [TemplatePart(Name = "PART_ChartSheetView", Type = typeof(WorksheetChartView))]
 [TemplatePart(Name = "PART_ChartSheetViewport", Type = typeof(ScrollViewer))]
-public partial class ExcelEditor : DocumentPane
+public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 {
     private readonly SheetTools _tools;
     private readonly Dictionary<Guid, SheetViewState> _views = [];
     private CellGrid? _grid;
-    private TextBox? _formulaBox;
-    private EditorComposition? _formulaComposition;
-    private Guid _formulaSheet;
-    private CellAddress _formulaCell;
     private TextBox? _addressBox;
     private TextBox? _searchBox;
     private PasswordBox? _protectionPassword;
     private WorkbookDocument? _workbook;
     private WorkbookCalculation? _calculation;
     private Guid _selectedSheet;
-    private bool _formulaDirty;
     private bool _reviewingClipboard;
 
     static ExcelEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(ExcelEditor), new FrameworkPropertyMetadata(typeof(ExcelEditor)));
@@ -115,17 +110,10 @@ public partial class ExcelEditor : DocumentPane
         BindChartSheetParts();
         _commentDraft = GetTemplateChild("PART_CommentDraft") as TextBox;
         _commentMessages = GetTemplateChild("PART_CommentMessages") as ListBox;
-        _formulaBox = GetTemplateChild("PART_Formula") as TextBox;
+        BindFormulaBox();
         _addressBox = GetTemplateChild("PART_Address") as TextBox;
         BindSearch();
         _protectionPassword = GetTemplateChild("PART_ProtectionPassword") as PasswordBox;
-        if (_formulaBox is not null)
-        {
-            _formulaComposition = new(_formulaBox);
-            _formulaComposition.Accepted += FormulaCompositionAccepted;
-            _formulaBox.PreviewKeyDown += FormulaKey;
-            _formulaBox.TextChanged += FormulaChanged;
-        }
         if (_addressBox is not null)
             _addressBox.KeyDown += AddressKey;
         BindGrid(resetView: true);
@@ -179,10 +167,8 @@ public partial class ExcelEditor : DocumentPane
 
     protected override void SessionChanged()
     {
-        _grid?.CancelEditor();
-        _formulaComposition?.Cancel();
-        _formulaDirty = false;
-        _formulaSheet = Guid.Empty;
+        ResetCellEdit();
+        _formulaTarget = null;
         ObserveWorksheetTabs();
         _views.Clear();
         CancelSelectionSummary();
@@ -228,28 +214,6 @@ public partial class ExcelEditor : DocumentPane
         else FocusCurrentSheet();
     }
     public override void Find() => OpenSearch(replace: false);
-
-    public override void CommitPendingInput()
-    {
-        if (HasComposition) return;
-        _grid?.CommitEditor();
-        if (_formulaDirty && _formulaBox is not null && _grid is not null)
-            SetInput(_grid.Anchor, _formulaBox.Text);
-        _formulaDirty = false;
-    }
-
-    public override bool TryCommitPendingInput()
-    {
-        if (HasComposition)
-        {
-            Report?.Invoke("请先确认或取消当前的输入法选词。");
-            return false;
-        }
-        CommitPendingInput();
-        return _tools.Validation.AcceptReviewVisibility != Visibility.Visible;
-    }
-
-    private bool HasComposition => _grid?.IsComposing == true || _formulaComposition?.IsComposing == true;
 
     private Worksheet? ActiveTab => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet && sheet.IsVisible);
     private Worksheet? ActiveSheet => ActiveTab is { IsChartSheet: false } grid ? grid : null;
@@ -446,6 +410,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Navigation.Refresh();
         if (_grid is not { } grid || ActiveSheet is not { } sheet)
         {
+            ClearFormulaTarget();
             CancelSelectionSummary();
             return;
         }
@@ -461,23 +426,14 @@ public partial class ExcelEditor : DocumentPane
             !WorksheetProtectionPolicy.CanShowFormula(sheet, fixedArray?.Anchor ?? grid.Anchor);
         bool cellUnlocked = WorksheetProtectionPolicy.CanWriteCell(sheet, grid.Anchor);
         bool formulaReadOnly = !CanEdit || !cellUnlocked || formulaHidden || spillDestination || pivot is not null || fixedArray is not null;
-        bool sameFormulaCell = _formulaSheet == sheet.Id && _formulaCell == grid.Anchor;
-        if (formulaReadOnly || !sameFormulaCell) _formulaComposition?.Cancel();
-        if (_formulaBox is not null) _formulaBox.IsReadOnly = formulaReadOnly;
-        if (!(sameFormulaCell && !formulaReadOnly && _formulaBox?.IsKeyboardFocused == true &&
-              (_formulaDirty || _formulaComposition?.IsComposing == true)))
-        {
-            _tools.Formula = spillDestination ? grid.Display(grid.Anchor) : formulaHidden ? "" :
-                fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
-                active is { IsFormula: true } ? PresentFormula(active.Input) :
-                active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
-                && active.Style is { NumberFormatCode: null, BuiltInNumberFormatId: null }
-                && _calculation is { } calculation && calculation.Value(sheet.Id, grid.Anchor) is { Kind: FormulaValueKind.Number, Number: >= 0 } serial
-                ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
-            _formulaDirty = false;
-        }
-        _formulaSheet = sheet.Id;
-        _formulaCell = grid.Anchor;
+        var formula = spillDestination ? grid.Display(grid.Anchor) : formulaHidden ? "" :
+            fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
+            active is { IsFormula: true } ? PresentFormula(active.Input) :
+            active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
+            && active.Style is { NumberFormatCode: null, BuiltInNumberFormatId: null }
+            && _calculation is { } calculation && calculation.Value(sheet.Id, grid.Anchor) is { Kind: FormulaValueKind.Number, Number: >= 0 } serial
+            ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
+        UpdateFormulaTarget(sheet, grid, formula, formulaReadOnly);
         var selected = grid.Selection;
         _tools.PasteSpecial.RefreshTarget();
         _tools.RangeFill.Refresh();
@@ -537,35 +493,15 @@ public partial class ExcelEditor : DocumentPane
         RecordWorkbookViewport();
     }
     private void OpenGridFilter(CellAddress address) => _tools.Filters.OpenAt(address);
-    private void FormulaChanged(object sender, TextChangedEventArgs e)
+    private void InputCell(object? sender, GridCellEdit e)
     {
-        if (_formulaComposition?.IsProvisional != true)
-            _formulaDirty = _formulaBox?.IsKeyboardFocused == true;
+        if (TryCommitPendingInput()) SetInput(e.Address, e.Text);
     }
-
-    private void FormulaCompositionAccepted(object? sender, EventArgs e) => _formulaDirty = true;
-
-    private void UnbindFormulaBox()
-    {
-        if (_formulaBox is null) return;
-        _formulaBox.PreviewKeyDown -= FormulaKey;
-        _formulaBox.TextChanged -= FormulaChanged;
-        if (_formulaComposition is not null)
-        {
-            _formulaComposition.Accepted -= FormulaCompositionAccepted;
-            _formulaComposition.Dispose();
-            _formulaComposition = null;
-        }
-        _formulaDirty = false;
-        _formulaSheet = Guid.Empty;
-    }
-    private void InputCell(object? sender, GridCellEdit e) => SetInput(e.Address, e.Text);
 
     private void SetInput(CellAddress address, string content, CellValueKind kind = CellValueKind.Auto)
     {
         if (ActiveSheet is not { } sheet || !CanEdit)
             return;
-        _formulaDirty = false;
         var previous = sheet.Cells.GetValueOrDefault(address);
         bool unchangedFormula = kind == CellValueKind.Auto && previous is { IsFormula: true } && content == PresentFormula(previous.Input);
         if (unchangedFormula && !HasSheetGroup) return;
@@ -589,36 +525,6 @@ public partial class ExcelEditor : DocumentPane
         var cell = CellFromText(sheet, address, previous, content, kind);
         SubmitValidatedInput(new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(address, cell)));
         UpdateSelection();
-    }
-
-    private void FormulaKey(object sender, KeyEventArgs e)
-    {
-        if (_formulaComposition?.IsComposing == true)
-        {
-            if (e.Key == Key.Escape) _formulaComposition.Cancel();
-            if (e.Key is Key.Escape or Key.Enter or Key.Tab) e.Handled = true;
-            return;
-        }
-        if (e.Key == Key.Enter)
-        {
-            const ModifierKeys arrayKeys = ModifierKeys.Control | ModifierKeys.Shift;
-            if ((Keyboard.Modifiers & arrayKeys) == arrayKeys && _formulaBox is { IsReadOnly: false } field)
-            {
-                _formulaDirty = false;
-                _tools.ArrayFormulas.ApplyFromFormulaBar(field.Text);
-                UpdateSelection();
-            }
-            else CommitPendingInput();
-            Activate();
-            e.Handled = true;
-        }
-        else if (e.Key == Key.Escape)
-        {
-            _formulaDirty = false;
-            UpdateSelection();
-            Activate();
-            e.Handled = true;
-        }
     }
 
     private void AddressKey(object sender, KeyEventArgs e)
@@ -697,7 +603,7 @@ public partial class ExcelEditor : DocumentPane
 
     private void Clear(object? sender, EventArgs e)
     {
-        if (!CanEdit || _grid is not { } grid || ActiveSheet is not { } sheet)
+        if (!CanEdit || !TryCommitPendingInput() || _grid is not { } grid || ActiveSheet is not { } sheet)
             return;
         var selection = grid.SelectionSet;
         if (HasSheetGroup)
@@ -747,7 +653,7 @@ public partial class ExcelEditor : DocumentPane
 
     private bool CopySelection()
     {
-        if (!RequireSingleWorksheet() || !RequireSingleArea()) return false;
+        if (!RequireSingleWorksheet() || !RequireSingleArea() || !TryCommitPendingInput()) return false;
         if (_grid is not { } grid || ActiveSheet is not { } sheet || _calculation is not { } calculation) return false;
         try
         {

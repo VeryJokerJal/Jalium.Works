@@ -53,6 +53,7 @@ public partial class ExcelEditor
     {
         _panes.Add(pane);
         var grid = pane.Grid;
+        grid.EditHost = this;
         grid.FormulaPresenter = PresentFormula;
         grid.DrawingPicker = point => HitWorksheetDrawing(grid, point);
         grid.ViewportChanged += PaneViewportChanged;
@@ -85,6 +86,8 @@ public partial class ExcelEditor
         foreach (var pane in _panes)
         {
             var grid = pane.Grid;
+            grid.CancelEditor();
+            grid.EditHost = null;
             grid.FormulaPresenter = null;
             grid.DrawingPicker = null;
             grid.ViewportChanged -= PaneViewportChanged;

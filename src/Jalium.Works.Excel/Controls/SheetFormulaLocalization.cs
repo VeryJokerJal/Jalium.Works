@@ -16,7 +16,11 @@ public partial class ExcelEditor
             if (value == _formulaLocale) return;
             if (value is not (WorksheetFormulaLocale.EnUs or WorksheetFormulaLocale.ZhCn or WorksheetFormulaLocale.DeDe))
                 throw new ArgumentOutOfRangeException(nameof(value));
-            CommitPendingInput();
+            if (!TryCommitPendingInput())
+            {
+                _tools.RefreshFormulaLocale();
+                return;
+            }
             var previous = _formulaLocale;
             _formulaLocale = value;
             _localizedFormulas.Clear();

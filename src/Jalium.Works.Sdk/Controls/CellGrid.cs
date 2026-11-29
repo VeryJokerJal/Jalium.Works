@@ -20,11 +20,7 @@ public partial class CellGrid : Control
     private CellSurface? _surface;
     private ScrollBar? _vertical;
     private ScrollBar? _horizontal;
-    private TextBox? _input;
-    private EditorComposition? _inputComposition;
-    private CellAddress _editAddress;
     private bool _syncing;
-    private bool _editing;
     private bool _dragging;
     private double _zoom = 1;
     private int _firstRow, _firstColumn;
@@ -148,7 +144,7 @@ public partial class CellGrid : Control
         set
         {
             if (_zoom == value) return;
-            if (!IsComposing) CommitEditor();
+            if (EditHost is null && !IsComposing) CommitEditor();
             _zoom = value;
             EnsureVisible(_editing ? _editAddress : _edge);
             RefreshViewport();
@@ -165,21 +161,13 @@ public partial class CellGrid : Control
         }
         if (_vertical is not null) _vertical.ValueChanged -= VerticalChanged;
         if (_horizontal is not null) _horizontal.ValueChanged -= HorizontalChanged;
-        if (_input is not null)
-        {
-            EndEditor(commit: false);
-            _inputComposition?.Dispose();
-            _inputComposition = null;
-            _input.PreviewKeyDown -= EditKey;
-            _input.LostFocus -= EditFocusLost;
-        }
+        UnbindInlineEditor();
         base.OnApplyTemplate();
         _surface = GetTemplateChild("PART_GridSurface") as CellSurface;
         _vertical = GetTemplateChild("PART_Vertical") as ScrollBar;
         _horizontal = GetTemplateChild("PART_Horizontal") as ScrollBar;
-        _input = GetTemplateChild("PART_InlineEditor") as TextBox;
+        BindInlineEditor();
         BindRangeAdorners();
-        _editing = false;
         if (_surface is not null)
         {
             _surface.SizeChanged += SurfaceSizeChanged;
@@ -187,12 +175,6 @@ public partial class CellGrid : Control
         }
         if (_vertical is not null) _vertical.ValueChanged += VerticalChanged;
         if (_horizontal is not null) _horizontal.ValueChanged += HorizontalChanged;
-        if (_input is not null)
-        {
-            _inputComposition = new(_input);
-            _input.PreviewKeyDown += EditKey;
-            _input.LostFocus += EditFocusLost;
-        }
         RefreshViewport();
     }
 
@@ -310,11 +292,6 @@ public partial class CellGrid : Control
     public void Select(CellAddress anchor, CellAddress edge, bool scroll) =>
         SetSelection(anchor, edge, GridSelectionAxis.Cells, [], scroll);
 
-    internal bool IsComposing => _editing && _inputComposition?.IsComposing == true;
-
-    internal void CommitEditor() => EndEditor(commit: true);
-    internal void CancelEditor() => EndEditor(commit: false);
-
     internal CellAddress? CellAtDrop(DragEventArgs e)
     {
         if (_surface is not { } surface || _visibleRowCount == 0 || _visibleColumnCount == 0) return null;
@@ -340,9 +317,14 @@ public partial class CellGrid : Control
             e.Handled = true;
             return;
         }
-        CommitEditor();
-        Focus();
         var address = AddressAt(point);
+        if (EditHost is null) CommitEditor();
+        else if (MergeAnchor(address) != _anchor && !CommitEditor())
+        {
+            e.Handled = true;
+            return;
+        }
+        Focus();
         bool shift = (e.KeyboardModifiers & ModifierKeys.Shift) != 0;
         bool control = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
         if (point.X >= RowHeaderWidth && point.Y >= HeaderHeight && e.ClickCount == 1 &&
@@ -368,7 +350,7 @@ public partial class CellGrid : Control
             }
             BeginSelectionDrag(address, GridSelectionAxis.Cells, control, shift, capture: e.ClickCount != 2);
             if (e.ClickCount == 2 && !control && !shift)
-                BeginEditor();
+                OpenEditor();
         }
         e.Handled = true;
     }
@@ -430,6 +412,16 @@ public partial class CellGrid : Control
         }
         if (e.Handled || _editing || _sheet is null || _visibleRowCount == 0 || _visibleColumnCount == 0)
             return;
+        if (e.Key == Key.Escape && EditHost?.Cancel(this) == true)
+        {
+            e.Handled = true;
+            return;
+        }
+        if (e.Key is Key.Enter or Key.Tab && EditHost is not null && !CommitEditor())
+        {
+            e.Handled = true;
+            return;
+        }
         bool ctrl = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
         bool shift = (e.KeyboardModifiers & ModifierKeys.Shift) != 0;
         var active = shift && e.Key is not (Key.Enter or Key.Tab) ? _edge : _anchor;
@@ -485,7 +477,7 @@ public partial class CellGrid : Control
         else if (e.Key is Key.Delete or Key.Back)
             ClearRequested?.Invoke(this, EventArgs.Empty);
         else if (e.Key == Key.F2)
-            BeginEditor();
+            OpenEditor();
         else
             return;
         e.Handled = true;
@@ -502,70 +494,9 @@ public partial class CellGrid : Control
         base.OnTextInput(e);
         if (!_editing && !_readOnly && !e.Handled && !string.IsNullOrEmpty(e.Text) && !char.IsControl(e.Text[0]))
         {
-            BeginEditor(e.Text);
+            OpenEditor(e.Text);
             e.Handled = true;
         }
-    }
-
-    private void BeginEditor(string? initial = null)
-    {
-        if (!CanEditCell(_anchor) || _sheet is null || _input is null || _editing || _visibleRowCount == 0 || _visibleColumnCount == 0)
-            return;
-        if (initial is null && !WorksheetProtectionPolicy.CanShowFormula(_sheet, _anchor))
-            return;
-        EnsureVisible(_anchor);
-        _editing = true;
-        _editAddress = _anchor;
-        var cell = _sheet.Cells.GetValueOrDefault(_anchor);
-        _input.Text = initial ?? (cell is { IsFormula: true } ? PresentFormula(cell.Input) : cell?.Input ?? "");
-        PositionInput();
-        _input.Visibility = Visibility.Visible;
-        _input.Focus();
-        if (initial is null)
-            _input.SelectAll();
-        else
-            _input.CaretIndex = _input.Text.Length;
-    }
-
-    private void EndEditor(bool commit)
-    {
-        if (!_editing || _input is null)
-            return;
-        _editing = false;
-        _inputComposition?.Cancel();
-        var text = _input.Text;
-        _input.Visibility = Visibility.Collapsed;
-        if (commit)
-            CellEdited?.Invoke(this, new GridCellEdit(_editAddress, text));
-    }
-
-    private void EditFocusLost(object sender, RoutedEventArgs e) => CommitEditor();
-
-    private void EditKey(object sender, KeyEventArgs e)
-    {
-        if (IsComposing)
-        {
-            if (e.Key == Key.Escape) _inputComposition!.Cancel();
-            if (e.Key is Key.Escape or Key.Enter or Key.Tab) e.Handled = true;
-            return;
-        }
-        if (e.Key == Key.Escape)
-        {
-            EndEditor(commit: false);
-            Focus();
-        }
-        else if (e.Key is Key.Enter or Key.Tab)
-        {
-            CommitEditor();
-            bool backwards = (e.KeyboardModifiers & ModifierKeys.Shift) != 0;
-            int delta = backwards ? -1 : 1;
-            var next = e.Key == Key.Enter ? MoveCell(_anchor, delta, 0) : MoveCell(_anchor, 0, delta);
-            Select(next, next, scroll: true);
-            Focus();
-        }
-        else
-            return;
-        e.Handled = true;
     }
 
     internal string Display(CellAddress address)
@@ -839,29 +770,12 @@ public partial class CellGrid : Control
         {
             var rect = EditorBounds();
             if (rect.IsEmpty || rect.X < RowHeaderWidth || rect.Y < HeaderHeight || rect.X > (_surface?.ActualWidth ?? 0) || rect.Y > (_surface?.ActualHeight ?? 0))
-                CommitEditor();
+                EndEditor(commit: EditHost is null);
             else PositionInput();
         }
         RefreshRangeAdorners();
         _surface?.InvalidateVisual();
         ViewportChanged?.Invoke(this, EventArgs.Empty);
-    }
-
-    private void PositionInput()
-    {
-        if (_input is null || _surface is null)
-            return;
-        var rect = EditorBounds();
-        if (rect.IsEmpty) return;
-        double width = _columns.CountBefore(_editAddress.Column) < FrozenColumns ? rect.Width : Math.Max(rect.Width, 150);
-        width = Math.Max(1, Math.Min(width, _surface.ActualWidth - rect.X));
-        bool moved = Canvas.GetLeft(_input) != rect.X || Canvas.GetTop(_input) != rect.Y ||
-            _input.Width != width || _input.Height != rect.Height;
-        Canvas.SetLeft(_input, rect.X);
-        Canvas.SetTop(_input, rect.Y);
-        _input.Width = width;
-        _input.Height = rect.Height;
-        if (moved) _inputComposition?.QueuePlacement();
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => _automation ??= new CellGridAutomationPeer(this);

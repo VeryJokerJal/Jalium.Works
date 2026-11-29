@@ -80,10 +80,10 @@ public partial class CellGrid
             return;
         }
 
+        if ((EditHost is null || _anchor != anchor) && !CommitEditor()) return;
         var primary = SelectionArea(anchor, edge, axis, explicitArea);
         var set = prepared is not null && _sheet?.Merges.IsEmpty != false &&
             additional.All(area => Contains(area.Start) && Contains(area.End)) ? prepared : BuildSelectionSet(primary, additional);
-        CommitEditor();
         _anchor = anchor;
         _edge = edge;
         _selectionAxis = axis;

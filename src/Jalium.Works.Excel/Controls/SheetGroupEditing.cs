@@ -92,7 +92,10 @@ public partial class ExcelEditor
         if (changingSheet)
             ActivateWorksheet(latest.ActiveSheetId, _searchTabNavigation);
         else
+        {
             _tools.RefreshSheets(_workbook.Sheets, _selectedSheet);
+            UpdateSelection();
+        }
     }
 
     private void SelectWorksheetTabs(Guid active, ImmutableArray<Guid> selected, bool fromSearch = false)

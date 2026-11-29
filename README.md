@@ -57,7 +57,7 @@ Excel 可用 Ctrl 点击或拖动增减不连续的区域，用 Shift 扩展选�
 
 在「视图 → 拆分窗格」可把同一张工作表分成上下、左右或四个窗格。窗格保留各自的选区，按行或列对齐滚动，单元格的编辑结果在各处同步。分隔线可拖动，XLSX 和 JWORK 保存当前窗格、位置与选区。 [窗格拆分 SDK](docs/SDK.md#excel-窗格拆分)
 
-在单元格上按 `F2` 或双击可进入格内编辑，也可以在公式栏使用输入法。候选词确认后进入编辑缓冲区，提交单元格时再更新公式。按 `Esc` 取消选词可恢复合成前的内容和选区。 [窗格与输入法 SDK](docs/SDK.md#excel-窗格拆分)
+在单元格上按 `F2` 或双击可开始编辑。编辑时按 `F2` 在格内和公式栏之间切换，草稿、插入点和选区随之保留。用 `Alt+Enter` 换行，提交后更新公式并生成一次撤销记录。选词时按 `Esc` 可恢复合成前的草稿和选区。退出选词后按 `Esc` 可放弃整次编辑。 [单元格编辑 SDK](docs/SDK.md#excel-单元格编辑)
 
 在「视图 → 新建窗口」可以同时查看同一 Excel 工作簿的不同工作表或区域。每个窗口保留自己的工作表、缩放、冻结或拆分布局及选区，单元格编辑和撤销记录实时共享。开启「同步滚动」后，各窗口按相同的可见行列数滚动。保存为 XLSX 或 JWORK 后，再次打开会还原已保存的窗口和视图。 [工作簿多窗口 SDK](docs/SDK.md#excel-工作簿多窗口)
 
@@ -94,7 +94,7 @@ dotnet run --project src/Jalium.Works.Desktop --no-restore
 
 ### Linux 桌面
 
-在运行 X11 的 Linux x64 桌面会话中启用 `WorksLinuxDesktop`。文件对话框由系统 XDG Desktop Portal 提供。PDF 页面渲染使用系统 Poppler GLib 和 Cairo。Ubuntu 24.04 可安装 `libpoppler-glib8t64` 与桌面环境对应的 Portal 后端，中文界面可使用 `fonts-noto-cjk`。 [Linux 桌面依赖与 Native AOT 命令](docs/Aot.md#linux-x64-桌面)
+在运行 X11 的 Linux x64 桌面会话中启用 `WorksLinuxDesktop`。文件对话框由系统 XDG Desktop Portal 提供。PDF 页面渲染使用系统 Poppler GLib 和 Cairo。Ubuntu 24.04 可安装 `libpoppler-glib8t64` 与桌面环境对应的 Portal 后端。中文字体可使用 `fonts-noto-cjk`，表情字形可使用 `fonts-noto-color-emoji`。 [Linux 桌面依赖与 Native AOT 命令](docs/Aot.md#linux-x64-桌面) · [Ubuntu 表情字体](https://packages.ubuntu.com/noble/fonts-noto-color-emoji)
 
 ```sh
 dotnet restore src/Jalium.Works.Desktop -p:WorksLinuxDesktop=true --locked-mode

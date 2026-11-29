@@ -736,8 +736,6 @@ if (edit.ValidationIssues.IsEmpty)
 
 选中分隔线右侧或下方的单元格，在「视图 → 拆分窗格」选择上下、左右或四窗格。拖动分隔线调整空间，双击可取消对应方向的拆分。`F6` 和 `Shift+F6` 在窗格之间切换。各窗格共享数据和计算结果，左右对齐行，上下对齐列。
 
-格内编辑与公式栏在 Jalium 报告合成过程中暂存输入。`TryCommitPendingInput` 在合成期间返回 `false`。宿主可在确认或取消选词后再次请求保存。Windows 的候选锚点在格内编辑器滚动、缩放或布局更新后按所属窗口的 DPI 刷新。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
-
 `ExcelSdk.SetWorksheetSplit` 接受 `WorksheetSplitView`。两个拆分坐标使用二十分之一磅，零表示该方向保持连通。视图保存上下两组首行、左右两组首列、当前窗格及各窗格的活动格和选区。创建、调整及以 `null` 清除布局均可撤销。拆分与冻结使用同一个原生窗格记录。
 
 `GetWorksheetSplitView` 读取当前视图。`UpdateWorksheetSplitViewport` 更新同一布局内的滚动和选区，保留文档修订及撤销记录。主视图随 XLSX、JWORK 和恢复副本保存。仅修改视图时，符合条件的 XLSX 可以更新原包里的视图元素并保留其它部件。 [XLSX 窗格规范](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/bb178944-7838-4a58-9c16-e0c63d428a43)
@@ -753,6 +751,12 @@ var view = new WorksheetSplitView(ColumnSplitTwips: 0, RowSplitTwips: 3000)
 ExcelSdk.SetWorksheetSplit(session, sheetId, view);
 ExcelSdk.UpdateWorksheetSplitViewport(session, sheetId, view with { LowerRight = new CellAddress(59, 0) });
 ```
+
+## Excel 单元格编辑
+
+`ExcelEditor` 的 `PART_Formula` 与 `CellGrid` 的 `PART_InlineEditor` 是可通过模板替换的 `TextBox` 部件。两个部件共享当前窗格和活动单元格的草稿。`F2` 在部件之间转移文本、插入点和选区。`Alt+Enter` 在草稿内换行。确认提交、切换单元格或保存时，编辑通过工作表命令进行校验和计算。
+
+选词期间暂存合成文本。取消选词会恢复合成前的草稿和选区。`TryCommitPendingInput` 在合成期间或数据验证等待确认时返回 `false`。宿主可在输入法或验证完成后再次请求保存。Windows 的候选锚点在格内编辑器滚动、缩放或布局更新后按所属窗口的 DPI 刷新。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
 
 ## Excel 工作簿多窗口
 

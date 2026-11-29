@@ -9,7 +9,7 @@ namespace Jalium.Works.Sdk.UI;
 internal sealed class EditorComposition : IDisposable
 {
     private readonly TextBox _field;
-    private Draft _draft;
+    private GridEditText _draft;
     private bool _subscribed, _active, _restoring, _placementPending;
     private Placement? _placement;
     private Window? _window;
@@ -66,7 +66,7 @@ internal sealed class EditorComposition : IDisposable
     private void Remember()
     {
         if (!IsProvisional)
-            _draft = new(_field.Text, _field.SelectionStart, _field.SelectionLength);
+            _draft = GridEditText.From(_field);
     }
 
     private void Started(object? sender, EventArgs e)
@@ -108,12 +108,12 @@ internal sealed class EditorComposition : IDisposable
             try
             {
                 if (changed) _field.Text = _draft.Text;
-                _field.Select(_draft.Start, _draft.Length);
+                _draft.SelectIn(_field);
             }
             finally { _restoring = false; }
         }
         Remember();
-        if (accepted && changed) Accepted?.Invoke(this, EventArgs.Empty);
+        if (accepted) Accepted?.Invoke(this, EventArgs.Empty);
     }
 
     internal void QueuePlacement()
@@ -152,6 +152,5 @@ internal sealed class EditorComposition : IDisposable
         _field.SelectionChanged -= SelectionChanged;
     }
 
-    private readonly record struct Draft(string Text, int Start, int Length);
     private readonly record struct Placement(Window Window, Point Origin, Size Size, double Scale);
 }
