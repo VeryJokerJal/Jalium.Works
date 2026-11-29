@@ -31,6 +31,7 @@ public partial class CellGrid : Control
     private bool _readOnly;
     private bool _showFormulas;
     private Worksheet? _sheet;
+    private FrozenWorksheetPane _frozenPane;
     private WorkbookCalculation? _calculation;
     private WorksheetRowVisibility _rows = WorksheetRowVisibility.All;
     private WorksheetColumnVisibility _columns = WorksheetColumnVisibility.All;
@@ -113,9 +114,9 @@ public partial class CellGrid : Control
         }
     }
 
-    internal int FrozenRows => Math.Min(_rows.CountBefore(Math.Min(_sheet?.FrozenPane.Rows ?? 0, RowLimit)),
+    internal int FrozenRows => Math.Min(_rows.CountBefore(Math.Min(_frozenPane.Rows, RowLimit)),
         Math.Max(0, RowsThatFit(0, DataHeight, includePartial: false) - 1));
-    internal int FrozenColumns => Math.Min(_columns.CountBefore(Math.Min(_sheet?.FrozenPane.Columns ?? 0, ColumnLimit)),
+    internal int FrozenColumns => Math.Min(_columns.CountBefore(Math.Min(_frozenPane.Columns, ColumnLimit)),
         Math.Max(0, (!HasVariableColumns ? UniformVisibleColumns : ColumnsThatFit(0, DataWidth, false)) - 1));
     internal double ColumnWidth => WorksheetGridLayout.ColumnWidth * _zoom;
     internal double HeaderHeight => _showColumnHeadings ? 28 * _zoom : 0;
@@ -205,7 +206,7 @@ public partial class CellGrid : Control
 
     internal void SetSheet(Worksheet? sheet, WorkbookCalculation? calculation, bool readOnly,
         int rowLimit = CellAddress.RowCount, int columnLimit = CellAddress.ColumnCount,
-        IReadOnlyList<double>? columnWidths = null, bool clipCellText = false)
+        IReadOnlyList<double>? columnWidths = null, bool clipCellText = false, FrozenWorksheetPane? frozenPane = null)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
         if (!ReferenceEquals(_sheet, sheet)) CancelRangeGesture();
@@ -223,7 +224,8 @@ public partial class CellGrid : Control
                 sheet.Tables.Where(table => table.ShowFilterButtons).Select(table => new WorksheetFilter(table.FilterRange, table.FilterColumns))
                     .Concat(sheet.AutoFilter is { } filter ? [filter] : []).ToLookup(filter => filter.Range.Top);
         }
-        bool changedPanes = _sheet?.FrozenPane != sheet?.FrozenPane;
+        var nextFrozenPane = frozenPane ?? sheet?.FrozenPane ?? default;
+        bool changedPanes = _frozenPane != nextFrozenPane;
         bool changedMerges = _sheet?.Merges != sheet?.Merges;
         int firstPhysicalRow = RowForRank(_firstRow);
         int firstPhysicalColumn = ColumnForRank(_firstColumn);
@@ -234,6 +236,7 @@ public partial class CellGrid : Control
         var previousVisibility = _rows;
         var previousColumns = _columns;
         _sheet = sheet;
+        _frozenPane = nextFrozenPane;
         _calculation = calculation;
         _readOnly = readOnly;
         ClipCellText = clipCellText;
@@ -255,9 +258,8 @@ public partial class CellGrid : Control
             UpdateRange();
         if (changedPanes)
         {
-            var split = sheet?.FrozenPane ?? default;
-            _firstRow = split.Rows > 0 ? FrozenRows : _firstRow;
-            _firstColumn = split.Columns > 0 ? FrozenColumns : _firstColumn;
+            _firstRow = _frozenPane.Rows > 0 ? FrozenRows : _firstRow;
+            _firstColumn = _frozenPane.Columns > 0 ? FrozenColumns : _firstColumn;
         }
         RefreshViewport();
         if (changedSheet || changedPanes || changedMerges || changedFilters || !_rows.HiddenRows.SequenceEqual(previousVisibility.HiddenRows) ||
@@ -283,6 +285,11 @@ public partial class CellGrid : Control
     }
 
     internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn), _selectionAxis, _additionalAreas, _explicitArea);
+
+    internal (int Rows, int Columns) ViewportDeltaFrom(CellAddress origin) =>
+        (_firstRow - _rows.CountBefore(origin.Row), _firstColumn - _columns.CountBefore(origin.Column));
+
+    internal void ScrollViewportBy(int rows, int columns) => MoveViewport(_firstRow + rows, _firstColumn + columns);
 
     internal void Restore(SheetViewState state)
     {

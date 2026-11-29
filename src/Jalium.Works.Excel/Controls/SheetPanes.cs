@@ -116,11 +116,15 @@ public partial class ExcelEditor
     private void BindWorksheetPanes(Worksheet? sheet, bool reset)
     {
         var previous = _grid?.Capture();
-        var layout = HasSplitTemplate ? sheet?.SplitView : null;
+        var state = sheet is not null ? WorksheetView(sheet) : WorksheetWindowState.Default;
+        bool secondary = ScopedWorkbookWindowId is not null;
+        var layout = HasSplitTemplate ? secondary ? state.SplitView : sheet?.SplitView : null;
         var priorSplit = _boundSplit;
-        bool restore = reset || !ReferenceEquals(priorSplit, layout);
+        bool restore = reset || (secondary
+            ? priorSplit?.ColumnSplitTwips != layout?.ColumnSplitTwips || priorSplit?.RowSplitTwips != layout?.RowSplitTwips
+            : !ReferenceEquals(priorSplit, layout));
         _boundSplit = layout;
-        var view = layout is not null && restore && Session is { } session ? session.GetWorksheetSplitView(sheet!.Id) : layout;
+        var view = layout is not null && restore ? state.SplitView : layout;
         if (restore)
         {
             var active = view?.ActivePane ?? WorksheetPane.TopLeft;
@@ -149,12 +153,17 @@ public partial class ExcelEditor
                 grid.ShowHorizontalScrollBar = view is not { RowSplitTwips: > 0 } || bottom;
                 grid.Zoom = Zoom;
                 grid.ShowFormulas = ShowFormulas;
-                grid.SetSheet(sheet, _calculation, !CanEdit);
+                grid.SetSheet(sheet, _calculation, !CanEdit, frozenPane: state.FrozenPane);
                 if (restore)
                 {
                     if (view is not null) grid.Restore(PaneSelection(view, pane.Kind));
-                    else if (reset) grid.Restore(_views.GetValueOrDefault(_selectedSheet));
-                    else if (priorSplit is not null && previous is { } state) grid.Restore(state);
+                    else if (reset)
+                    {
+                        if (_views.TryGetValue(_selectedSheet, out var local)) grid.Restore(local);
+                        else if (state.Viewport is { } saved) grid.Restore(RestoreSelection(saved.Origin, saved.ActiveCell, saved.SelectedAreas));
+                        else grid.Restore(default);
+                    }
+                    else if (priorSplit is not null && previous is { } prior) grid.Restore(prior);
                 }
                 pane.Origin = grid.ViewportOrigin;
             }
@@ -169,12 +178,17 @@ public partial class ExcelEditor
         var origin = view.Origin(pane);
         if (view.Selections.FirstOrDefault(selection => selection.Pane == pane) is not { } selection)
             return new(origin, origin, origin.Row, origin.Column);
+        return RestoreSelection(origin, selection.ActiveCell, selection.Areas);
+    }
+
+    private static SheetViewState RestoreSelection(CellAddress origin, CellAddress anchor, ImmutableArray<CellRange> areas)
+    {
+        if (areas.IsEmpty) return new(anchor, anchor, origin.Row, origin.Column);
         int active = 0;
-        while (!selection.Areas[active].Contains(selection.ActiveCell)) active++;
-        var range = selection.Areas[active];
-        var edge = selection.ActiveCell == range.End ? range.Start : range.End;
-        return new(selection.ActiveCell, edge, origin.Row, origin.Column,
-            AdditionalAreas: selection.Areas.RemoveAt(active), ExplicitArea: range);
+        while (!areas[active].Contains(anchor)) active++;
+        var range = areas[active];
+        var edge = anchor == range.End ? range.Start : range.End;
+        return new(anchor, edge, origin.Row, origin.Column, AdditionalAreas: areas.RemoveAt(active), ExplicitArea: range);
     }
 
     private void PaneViewportChanged(object? sender, EventArgs e)
@@ -182,34 +196,34 @@ public partial class ExcelEditor
         if (_updatingPanes || sender is not CellGrid grid ||
             _panes.FirstOrDefault(pane => pane.Grid == grid && pane.Visible) is not { } source) return;
         var origin = source.Grid.ViewportOrigin;
-        if (_boundSplit is null || source.Origin == origin)
+        if (source.Origin == origin)
         {
             RefreshPaneObjects(source);
             return;
         }
 
+        var (rows, columns) = grid.ViewportDeltaFrom(source.Origin);
         source.Origin = origin;
-        _updatingPanes = true;
-        try
+        if (_boundSplit is not null)
         {
-            foreach (var pane in _panes)
+            _updatingPanes = true;
+            try
             {
-                if (!pane.Visible || pane == source) continue;
-                bool row = WorksheetSplitView.UsesLowerRows(pane.Kind) == WorksheetSplitView.UsesLowerRows(source.Kind);
-                bool column = WorksheetSplitView.UsesRightColumns(pane.Kind) == WorksheetSplitView.UsesRightColumns(source.Kind);
-                pane.Grid.SetViewportOrigin(new(row ? origin.Row : pane.Origin.Row, column ? origin.Column : pane.Origin.Column));
-                pane.Origin = pane.Grid.ViewportOrigin;
+                foreach (var pane in _panes)
+                {
+                    if (!pane.Visible || pane == source) continue;
+                    bool row = WorksheetSplitView.UsesLowerRows(pane.Kind) == WorksheetSplitView.UsesLowerRows(source.Kind);
+                    bool column = WorksheetSplitView.UsesRightColumns(pane.Kind) == WorksheetSplitView.UsesRightColumns(source.Kind);
+                    pane.Grid.SetViewportOrigin(new(row ? origin.Row : pane.Origin.Row, column ? origin.Column : pane.Origin.Column));
+                    pane.Origin = pane.Grid.ViewportOrigin;
+                }
             }
+            finally { _updatingPanes = false; }
         }
-        finally { _updatingPanes = false; }
-        RecordSplitViewport();
+        RecordWorkbookViewport();
         RefreshChartOverlay();
-    }
-
-    private void RecordSplitViewport()
-    {
-        if (!_updatingPanes && Session is { } session && ActiveSheet is { } sheet && CaptureSplitViewport() is { } view)
-            session.UpdateWorksheetSplitViewport(sheet.Id, view);
+        if (!_scrollingWorkbookWindow && (rows != 0 || columns != 0))
+            WorkbookViewportScrolled?.Invoke(this, new(rows, columns));
     }
 
     private WorksheetSplitView? CaptureSplitViewport()
@@ -243,7 +257,7 @@ public partial class ExcelEditor
         _grid = grid;
         RefreshPaneFocus();
         UpdateSelection();
-        RecordSplitViewport();
+        RecordWorkbookViewport();
         return true;
     }
 
@@ -275,7 +289,7 @@ public partial class ExcelEditor
         var current = CaptureSplitViewport();
         if (axis == "Clear")
         {
-            if (current is not null && Execute(new SetWorksheetSplitView(sheet.Id, null))) FocusCurrentSheet();
+            if (current is not null && ApplyWindowSplit(sheet.Id, null)) FocusCurrentSheet();
             return;
         }
         if (axis is not ("Rows" or "Columns" or "Both")) return;
@@ -295,7 +309,7 @@ public partial class ExcelEditor
             UpperLeft = origin, LowerRight = secondary, ActivePane = active,
             Selections = [new(active, anchor, grid.SelectionSet.Areas)]
         };
-        if (Execute(new SetWorksheetSplitView(sheet.Id, split))) FocusCurrentSheet();
+        if (ApplyWindowSplit(sheet.Id, split)) FocusCurrentSheet();
 
         static double SplitPosition(double start, double first, double last) =>
             double.IsFinite(start) && start > first + 1 && start < last - 1 ? start : (first + last) * .5;
@@ -374,7 +388,7 @@ public partial class ExcelEditor
         {
             double twips = Math.Round(drag.Position * TwipsPerDip, 2);
             var updated = drag.IsColumn ? view with { ColumnSplitTwips = twips } : view with { RowSplitTwips = twips };
-            Execute(new SetWorksheetSplitView(drag.SheetId, updated));
+            ApplyWindowSplit(drag.SheetId, updated);
         }
         FocusCurrentSheet();
     }
@@ -396,7 +410,7 @@ public partial class ExcelEditor
             var remaining = split.Selections.Where(item => split.Panes.Contains(item.Pane) && (item.Pane != active || selection is null));
             split = split with { ActivePane = active, Selections = selection is null ? [.. remaining] : [.. remaining, selection with { Pane = active }] };
         }
-        if (Execute(new SetWorksheetSplitView(sheet.Id, split.Panes.IsEmpty ? null : split))) FocusCurrentSheet();
+        if (ApplyWindowSplit(sheet.Id, split.Panes.IsEmpty ? null : split)) FocusCurrentSheet();
         e.Handled = true;
     }
 

@@ -610,6 +610,12 @@
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SplitStatus}" Margin="9,0,5,0"
                                VerticalAlignment="Center" />
                   </StackPanel>
+                  <StackPanel Style="{StaticResource Works.ToolbarGroup}" Visibility="{Binding WorkbookWindowTools}">
+                    <sdk:WorkButton Height="30" Padding="9,0" Icon="&#xE78B;" Content="新建窗口"
+                                    AccessibleName="在新窗口查看当前工作簿" Command="{Binding NewWorkbookWindowCommand}" />
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="同步滚动" IsCurrent="{Binding WorkbookScrollLinked}"
+                                    AccessibleName="同步同一工作簿各窗口的滚动" Command="{Binding LinkWorkbookScrollCommand}" />
+                  </StackPanel>
                 </WrapPanel>
               </Grid>
             </Border>
@@ -630,6 +636,8 @@
                               Command="{Binding Print.Toggle}" />
               <sdk:WorkButton Height="32" Padding="10,0" Content="管理工作表" IsCurrent="{Binding Management.IsOpen}"
                               Command="{Binding Management.Toggle}" />
+              <sdk:WorkButton Height="32" Padding="10,0" Icon="&#xE78B;" Content="新建窗口" Visibility="{Binding WorkbookWindowTools}"
+                              AccessibleName="在新窗口查看当前工作簿" Command="{Binding NewWorkbookWindowCommand}" />
             </WrapPanel>
           </Border>
           <Border Grid.Row="1" Height="43" Visibility="{Binding GridVisibility}" Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">

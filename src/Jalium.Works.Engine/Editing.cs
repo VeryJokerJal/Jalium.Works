@@ -379,7 +379,7 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<Rast
     }
 }
 
-public sealed class DocumentSession
+public sealed partial class DocumentSession
 {
     private const int HistoryLimit = 100;
     private const int IdempotencyLimit = 4096;
@@ -447,10 +447,11 @@ public sealed class DocumentSession
     public bool CanUndo { get { lock (_gate) return _undo.Count != 0 && !IsReadOnly; } }
     public bool CanRedo { get { lock (_gate) return _redo.Count != 0 && !IsReadOnly; } }
 
-    internal WorksheetTabSelection GetWorksheetTabs()
+    internal WorksheetTabSelection GetWorksheetTabs(Guid? windowId = null)
     {
         lock (_gate)
-            return _worksheetTabs ?? throw new InvalidOperationException("当前文档不是工作簿。");
+            return windowId is { } id ? FindWorkbookWindow(id).Tabs :
+                _worksheetTabs ?? throw new InvalidOperationException("当前文档不是工作簿。");
     }
 
     internal WorksheetSplitView? GetWorksheetSplitView(Guid sheetId)
@@ -463,12 +464,22 @@ public sealed class DocumentSession
         }
     }
 
-    internal void UpdateWorksheetSplitViewport(Guid sheetId, WorksheetSplitView view)
+    internal void UpdateWorksheetSplitViewport(Guid sheetId, WorksheetSplitView view, Guid? windowId = null)
     {
         lock (_gate)
         {
             var book = WorksheetManagement.Workbook(_snapshot.Document);
             var sheet = book.Sheets[WorksheetManagement.Index(book, sheetId)];
+            if (windowId is { } id)
+            {
+                var window = FindWorkbookWindow(id);
+                if (window.Worksheets.GetValueOrDefault(sheetId) is not { SplitView: { } current } state ||
+                    current.ColumnSplitTwips != view.ColumnSplitTwips || current.RowSplitTwips != view.RowSplitTwips || !view.IsValid)
+                    throw new ArgumentException("当前工作表的拆分位置或窗格选区已变化。", nameof(view));
+                if (!WorksheetSplitView.Equal(current, view))
+                    ChangeWorkbookWindow(book, window with { Worksheets = window.Worksheets.SetItem(sheetId, state with { SplitView = view }) });
+                return;
+            }
             if (sheet.SplitView is not { } layout || layout.ColumnSplitTwips != view.ColumnSplitTwips ||
                 layout.RowSplitTwips != view.RowSplitTwips || !view.IsValid)
                 throw new ArgumentException("当前工作表的拆分位置或窗格选区已变化。", nameof(view));
@@ -479,7 +490,7 @@ public sealed class DocumentSession
         }
     }
 
-    internal WorksheetTabSelection SelectWorksheetTabs(Guid activeSheetId, ImmutableArray<Guid> selectedSheetIds)
+    internal WorksheetTabSelection SelectWorksheetTabs(Guid activeSheetId, ImmutableArray<Guid> selectedSheetIds, Guid? windowId = null)
     {
         WorksheetTabSelection view;
         lock (_gate)
@@ -489,10 +500,20 @@ public sealed class DocumentSession
             if (!sheets.Any(sheet => sheet.Id == activeSheetId))
                 throw new ArgumentException("当前工作表必须在所选工作表内。", nameof(activeSheetId));
             view = new(activeSheetId, [.. sheets.Select(sheet => sheet.Id)]);
-            if (WorksheetTabs.Equal(_worksheetTabs, view)) return _worksheetTabs!;
-            _worksheetTabs = view;
+            if (windowId is { } id)
+            {
+                var window = FindWorkbookWindow(id);
+                if (WorksheetTabs.Equal(window.Tabs, view)) return window.Tabs;
+                ChangeWorkbookWindow(book, window with { Tabs = view });
+            }
+            else
+            {
+                if (WorksheetTabs.Equal(_worksheetTabs, view)) return _worksheetTabs!;
+                _worksheetTabs = view;
+            }
         }
-        WorksheetTabsChanged?.Invoke(this, view);
+        if (windowId is { } changedId) WorkbookWindowChanged?.Invoke(this, changedId);
+        else WorksheetTabsChanged?.Invoke(this, view);
         return view;
     }
 
@@ -625,6 +646,7 @@ public sealed class DocumentSession
             pair.First.Id == pair.Second.Id && pair.First.Visibility == pair.Second.Visibility)) return;
         int previousIndex = DocumentValidation.FindIndex(previous.Sheets, sheet => sheet.Id == view.ActiveSheetId);
         _worksheetTabs = WorksheetTabs.Normalize(book, view, previousIndex);
+        NormalizeWorkbookWindows(previous, book);
     }
 
     private void EnsureWritable()
@@ -636,7 +658,7 @@ public sealed class DocumentSession
     internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorkbookSaveView View) Capture()
     {
         lock (_gate)
-            return (_snapshot, _path, _source, new(_worksheetTabs, _splitViewOverrides));
+            return (_snapshot, _path, _source, new(_worksheetTabs, _splitViewOverrides, _workbookWindowChanges));
     }
 
     internal void MarkSaved(DocumentSnapshot snapshot, string path, SourceFile source)
@@ -694,6 +716,7 @@ internal static class DocumentValidation
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
                 Sheets(workbook.Sheets);
+                WorkbookWindowViews.Validate(workbook);
                 WorksheetCommentRules.Validate(workbook);
                 WorksheetProtectionPolicy.Validate(workbook.Protection);
                 WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
@@ -855,7 +878,7 @@ internal static class DocumentValidation
             WorksheetChartSheets.Validate(sheet);
             if (!sheet.FrozenPane.IsValid || sheet.FrozenPane.IsActive && sheet.SplitView is not null)
                 throw new InvalidDataException("工作表冻结位置超出范围。");
-            if (sheet.SplitView is { IsValid: false })
+            if (sheet.SplitView is { IsValid: false } || sheet.Viewport is { IsValid: false })
                 throw new InvalidDataException("工作表拆分位置或窗格选区无效。");
             WorksheetValidationRules.Validate(sheet.Validations);
             WorksheetMerges.Validate(sheet.Merges);

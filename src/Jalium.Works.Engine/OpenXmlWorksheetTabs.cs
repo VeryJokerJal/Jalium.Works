@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Xml.Linq;
 
@@ -6,10 +5,12 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    internal static byte[] PatchWorkbookView(byte[] bytes, WorkbookDocument document, WorkbookDocument original, WorkbookSaveView savedView,
-        ImmutableDictionary<Guid, WorksheetSplitView>? storedSplits, CancellationToken token)
+    internal static byte[] PatchWorkbookView(byte[] bytes, WorkbookDocument document, WorkbookDocument original, CancellationToken token)
     {
-        var tabs = savedView.Tabs ?? WorksheetTabs.Normalize(document, document.TabSelection);
+        var windows = WorkbookWindowsForExport(document);
+        var oldWindows = WorkbookWindowsForExport(original);
+        var oldIndices = oldWindows.Select((window, index) => (window.Id, index)).ToDictionary(item => item.Id, item => item.index);
+        bool reordered = !oldWindows.Select(window => window.Id).SequenceEqual(windows.Select(window => window.Id));
         using var package = new PackageReader(bytes, token);
         if (package.Parts.Any(part => part.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("带数字签名的工作簿需要另存兼容副本。");
@@ -28,12 +29,18 @@ internal static partial class OpenXmlFormat
             bookViews = new XElement(ns + "bookViews");
             sheets.AddBeforeSelf(bookViews);
         }
-        var view = GetOrAddView(bookViews, "workbookView", static _ => true);
-        int activeTab = DocumentValidation.IndexOf(document.Sheets, sheet => sheet.Id == tabs.ActiveSheetId);
-        view.SetAttributeValue("activeTab", activeTab);
+        var nativeWindows = Items(bookViews, "workbookView").ToArray();
+        var mappedWindows = windows.Select(window =>
+        {
+            var view = oldIndices.TryGetValue(window.Id, out int oldIndex) && oldIndex < nativeWindows.Length
+                ? new XElement(nativeWindows[oldIndex]) : new XElement(ns + "workbookView");
+            WriteWorkbookWindow(view, document, window);
+            return view;
+        }).ToArray();
+        nativeWindows.Take(oldWindows.Length).Remove();
+        bookViews.AddFirst(mappedWindows);
         parts.Add(workbookPath, workbook);
 
-        var selected = tabs.SelectedSheetIds.ToHashSet();
         var usedParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         for (int index = 0; index < sourceSheets.Length; index++)
         {
@@ -45,23 +52,31 @@ internal static partial class OpenXmlFormat
 
             var sheet = package.Xml(path);
             var views = Child(sheet, "sheetViews");
-            var primary = Items(views, "sheetView").FirstOrDefault(IsPrimaryView);
-            bool desired = selected.Contains(model.Id);
-            var split = savedView.Splits.GetValueOrDefault(model.Id) ?? model.SplitView;
-            var previous = original.Sheets[index];
-            var storedSplit = storedSplits?.GetValueOrDefault(model.Id) ?? previous.SplitView;
-            bool paneChanged = !WorksheetSplitView.Equal(split, storedSplit) || model.FrozenPane != previous.FrozenPane;
-            if ((primary is not null && Flag(primary, "tabSelected")) == desired && !paneChanged) continue;
+            var native = Items(views, "sheetView").ToArray();
+            var byIndex = native.ToLookup(element => Integer(Attr(element, "workbookViewId"), 0));
+            if (!reordered && windows.Select((window, position) =>
+                (byIndex[position].FirstOrDefault() is { } existing && Flag(existing, "tabSelected")) == window.Tabs.SelectedSheetIds.Contains(model.Id) &&
+                SameSheetWindow(oldWindows[position].Worksheets.GetValueOrDefault(model.Id), window.Worksheets.GetValueOrDefault(model.Id))).All(same => same))
+                continue;
             if (views is null)
             {
                 views = new XElement(sheet.Name.Namespace + "sheetViews");
                 if ((Child(sheet, "dimension") ?? Child(sheet, "sheetPr")) is { } preceding) preceding.AddAfterSelf(views);
                 else sheet.AddFirst(views);
             }
-            primary ??= GetOrAddView(views, "sheetView", IsPrimaryView);
-            primary.SetAttributeValue("workbookViewId", 0);
-            primary.SetAttributeValue("tabSelected", desired ? 1 : null);
-            if (paneChanged) WriteWorksheetPane(primary, model.FrozenPane, split);
+            var updated = windows.Select((window, position) =>
+            {
+                var known = oldIndices.TryGetValue(window.Id, out int oldIndex);
+                var existing = known ? byIndex[oldIndex].FirstOrDefault() : null;
+                var view = existing is null ? new XElement(views.Name.Namespace + "sheetView") : new XElement(existing);
+                if (existing is null && !model.IsChartSheet && model.RightToLeft) view.SetAttributeValue("rightToLeft", 1);
+                WriteWindowSheetView(view, model, window, position, existing is null ||
+                    !SameSheetWindow(oldWindows[oldIndex].Worksheets.GetValueOrDefault(model.Id), window.Worksheets.GetValueOrDefault(model.Id)));
+                return view;
+            }).ToArray();
+            for (int position = 0; position < oldWindows.Length; position++)
+                byIndex[position].FirstOrDefault()?.Remove();
+            views.AddFirst(updated);
             parts.Add(path, sheet);
         }
 
@@ -81,14 +96,5 @@ internal static partial class OpenXmlFormat
         if (stream.Length > DocumentStore.MaximumFileBytes) throw new InvalidDataException("输出超过文档文件容量。");
         return stream.ToArray();
 
-        static bool IsPrimaryView(XElement element) => Integer(Attr(element, "workbookViewId"), 0) == 0;
-    }
-
-    private static XElement GetOrAddView(XElement views, string name, Func<XElement, bool> predicate)
-    {
-        if (Items(views, name).FirstOrDefault(predicate) is { } view) return view;
-        var created = new XElement(views.Name.Namespace + name);
-        views.AddFirst(created);
-        return created;
     }
 }

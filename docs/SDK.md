@@ -752,6 +752,18 @@ ExcelSdk.SetWorksheetSplit(session, sheetId, view);
 ExcelSdk.UpdateWorksheetSplitViewport(session, sheetId, view with { LowerRight = new CellAddress(59, 0) });
 ```
 
+## Excel 工作簿多窗口
+
+`ExcelSdk.GetWorkbookWindows` 列出同一会话的视图，`CreateWorkbookWindow` 从指定视图复制初始布局，`CloseWorkbookWindow` 移除一个视图。用 `SelectWorkbookWindowTabs` 改变该窗口的活动表和编组，用 `SetWorkbookWindowViewport` 更新缩放、滚动起点及选区。次级窗口的冻结和拆分可通过 `SetSecondaryWorkbookWorksheetView` 设置。视图操作保留当前文档修订，单元格编辑仍由共享会话的命令和撤销历史处理。XLSX 和 JWORK 保存视图及以二十分之一磅表示的窗口边界。 [SpreadsheetML 工作簿视图](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.workbookview) · [工作表视图索引](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.sheetview)
+
+```csharp
+var view = ExcelSdk.CreateWorkbookWindow(session);
+ExcelSdk.SelectWorkbookWindowTabs(session, view.Id, sheetId, [sheetId]);
+var editor = new ExcelEditor { WorkbookWindowId = view.Id, SdkSession = session };
+```
+
+使用默认模板的宿主可通过 `SetWorkbookWindowCommands` 接入新窗口与同步滚动操作。订阅 `WorkbookViewportScrolled`，将可见行列的相对位移转发至其它编辑器的 `ScrollWorkbookViewport`，即可在保留各自选区的同时滚动。
+
 ## Excel 查找与替换
 
 `ExcelSdk.FindMatchesAsync` 按工作表、单元格和线程内的消息顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式、传统备注及线程批注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)

@@ -33,18 +33,15 @@ internal sealed class DocumentTab : Bindable, IDisposable
     private WorkspaceModel _workspace;
     private bool _current;
     private bool _leading;
-    private bool _busy;
     private bool _dragging;
-    private string _title;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DocumentTab))]
-    internal DocumentTab(WorkspaceModel workspace, DocumentSession session, string title, string recoveryPath)
+    internal DocumentTab(WorkspaceModel workspace, WorkspaceDocument document, Guid? workbookWindowId = null)
     {
         _workspace = workspace;
-        Session = session;
-        _title = title;
-        RecoveryPath = recoveryPath;
-        Kind = session.Snapshot.Document.Kind;
+        Document = document;
+        WorkbookWindowId = workbookWindowId;
+        Kind = Session.Snapshot.Document.Kind;
         PresentationPages = Kind == DocumentKind.Presentation ? new() : null;
         Editor = Kind switch
         {
@@ -55,7 +52,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
             _ => throw new ArgumentOutOfRangeException()
         };
         Editor.Report = workspace.Inform;
-        Editor.Session = session;
+        if (Editor is ExcelEditor excel) excel.WorkbookWindowId = workbookWindowId;
+        Editor.Session = Session;
         if (Editor is WordEditor word)
         {
             workspace.BindProofingDictionary(word);
@@ -83,25 +81,34 @@ internal sealed class DocumentTab : Bindable, IDisposable
         ZoomOutCommand = new(() => ChangeZoom(-0.1), () => Editor.Zoom > 0.5);
         ZoomInCommand = new(() => ChangeZoom(0.1), () => Editor.Zoom < 2.0);
         ZoomResetCommand = new(() => Editor.Zoom = 1);
+        NewWorkbookWindowCommand = new(() => _ = _workspace.Run(() => _workspace.NewWorkbookWindowAsync(this)),
+            () => Kind == DocumentKind.Workbook && !Busy && Session.GetWorkbookWindows().Length < WorkbookWindowViews.MaximumWindows);
+        LinkWorkbookScrollCommand = new(Document.ToggleScrollLink, () => !Busy && Document.Views.Skip(1).Any());
         Session.Changed += OnSessionChanged;
         Editor.StatusChanged += OnViewState;
         Editor.ZoomChanged += OnZoomChanged;
+        Document.Attach(this);
     }
 
-    public DocumentSession Session { get; }
+    internal WorkspaceDocument Document { get; }
+    public DocumentSession Session => Document.Session;
     internal WorkspaceModel Workspace => _workspace;
+    private Guid? WorkbookWindowId { get; }
+    internal Guid? ScopedWorkbookWindowId => Session.Snapshot.Document is WorkbookDocument book && book.PrimaryWindowId == WorkbookWindowId
+        ? null : WorkbookWindowId;
     public DocumentKind Kind { get; }
     internal DocumentOutput.PresentationPageCache? PresentationPages { get; }
     public DocumentPane Editor { get; }
     public EditorFrame Frame { get; }
-    public string Title => _title;
+    public string Title => Document.Title;
+    public string ViewTitle => Document.ViewTitle(this);
     public bool IsLeading { get => _leading; internal set => Set(ref _leading, value); }
     public bool IsDragging { get => _dragging; internal set => Set(ref _dragging, value); }
     public bool IsUncreated => !Session.IsReadOnly && Session.Path is null;
     public bool IsModifiedFile => !Session.IsReadOnly && Session.Path is not null && Session.IsDirty;
     public bool HasPendingStorage => IsUncreated || IsModifiedFile;
-    public string TabName => $"{Title}，{(IsUncreated ? "首次保存前" : IsModifiedFile ? "有未保存的修改" : Session.IsReadOnly ? "只读" : "已保存")}";
-    public string CloseTabName => $"关闭 {Title}";
+    public string TabName => $"{ViewTitle}，{(IsUncreated ? "首次保存前" : IsModifiedFile ? "有未保存的修改" : Session.IsReadOnly ? "只读" : "已保存")}";
+    public string CloseTabName => $"关闭 {ViewTitle}";
     public string KindLabel => FileAppearance.KindLabel(Kind);
     public string Icon => FileAppearance.Icon(Kind);
     public Jalium.UI.Media.Brush Accent => FileAppearance.Brush(Kind, false);
@@ -125,21 +132,11 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public Visibility PdfValidationVisibility => WorkspaceModel.Visible(Kind == DocumentKind.Pdf);
     public Visibility NoticeVisibility => WorkspaceModel.Visible(!Session.Notices.IsDefaultOrEmpty);
     public string NoticeHeading => $"格式差异 · {Session.Notices.Length}";
-    public string RecoveryPath { get; }
-    public long RecoveryRevision { get; set; } = -1;
-    internal WorkbookDocument? RecoveryWorkbookView { get; set; }
     public bool IsCurrent { get => _current; set => Set(ref _current, value); }
     public bool Busy
     {
-        get => _busy;
-        set
-        {
-            if (!Set(ref _busy, value))
-                return;
-            Notify(nameof(FileStatus));
-            Requery();
-            _workspace.DetachTabCommand.Requery();
-        }
+        get => Document.Busy;
+        set => Document.Busy = value;
     }
 
     public WorksCommand HomeCommand { get; }
@@ -157,6 +154,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public WorksCommand ZoomOutCommand { get; }
     public WorksCommand ZoomInCommand { get; }
     public WorksCommand ZoomResetCommand { get; }
+    internal WorksCommand NewWorkbookWindowCommand { get; }
+    internal WorksCommand LinkWorkbookScrollCommand { get; }
 
     internal void TransferTo(WorkspaceModel workspace)
     {
@@ -164,12 +163,29 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Editor.Report = workspace.Inform;
     }
 
-    internal void UpdateTitle(string title)
+    internal void RefreshViewTitle()
     {
-        _title = title;
         Notify(nameof(Title));
+        Notify(nameof(ViewTitle));
         Notify(nameof(CloseTabName));
         NotifyStorageState();
+        _workspace.RefreshWindowTitle();
+    }
+
+    internal void RefreshBusy()
+    {
+        Notify(nameof(Busy));
+        Notify(nameof(FileStatus));
+        Requery();
+        RequeryWorkbookWindows();
+        _workspace.DetachTabCommand.Requery();
+    }
+
+    internal void RequeryWorkbookWindows()
+    {
+        if (Kind != DocumentKind.Workbook) return;
+        NewWorkbookWindowCommand.Requery();
+        LinkWorkbookScrollCommand.Requery();
     }
 
     private void OnSessionChanged(object? sender, DocumentSnapshot eventArgs)
@@ -204,13 +220,13 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     internal void Undo()
     {
-        if (!Busy && Editor.TryCommitPendingInput() && Session.CanUndo)
+        if (!Busy && Document.TryCommitInput() && Session.CanUndo)
             Session.Undo();
     }
 
     internal void Redo()
     {
-        if (!Busy && Editor.TryCommitPendingInput() && Session.CanRedo)
+        if (!Busy && Document.TryCommitInput() && Session.CanRedo)
             Session.Redo();
     }
 
@@ -222,6 +238,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     public void Dispose()
     {
+        Document.Release(this);
         Session.Changed -= OnSessionChanged;
         Editor.StatusChanged -= OnViewState;
         Editor.ZoomChanged -= OnZoomChanged;

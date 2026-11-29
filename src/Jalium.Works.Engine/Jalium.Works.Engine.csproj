@@ -9,5 +9,6 @@
     <InternalsVisibleTo Include="Jalium.Works.Output" />
     <InternalsVisibleTo Include="Jalium.Works.Sdk" />
     <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
+    <InternalsVisibleTo Include="Jalium.Works" />
   </ItemGroup>
 </Project>

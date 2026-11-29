@@ -260,6 +260,17 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     /// <summary>Worksheet tabs selected in the saved workbook view.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetTabSelection? TabSelection { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid PrimaryWindowId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookWindowBounds? PrimaryWindowBounds { get; init; }
+    public WorkbookWindowVisibility PrimaryWindowVisibility { get; init; }
+    private ImmutableArray<WorkbookWindowView> _additionalWindows = [];
+    public ImmutableArray<WorkbookWindowView> AdditionalWindows
+    {
+        get => _additionalWindows;
+        init => _additionalWindows = value.IsDefault ? [] : value;
+    }
     public ImmutableArray<WorkbookDefinedName> DefinedNames { get; init; } = [];
     public ImmutableDictionary<Guid, WorksheetCommentPerson> CommentPeople
     {
@@ -325,6 +336,8 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     public FrozenWorksheetPane FrozenPane { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetSplitView? SplitView { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetViewportState? Viewport { get; init; }
     /// <summary>The worksheet's saved reading direction, also used by context-directed data bars.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RightToLeft { get; init; }

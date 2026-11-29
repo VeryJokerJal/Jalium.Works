@@ -224,7 +224,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         WorkspacePage.Contacts => "通讯录",
         WorkspacePage.Tasks => "待办",
         WorkspacePage.RemoteFiles => "文件空间",
-        _ => ActiveTab?.Title ?? "Jalium Works"
+        _ => ActiveTab?.ViewTitle ?? "Jalium Works"
     };
     internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles;
     public Visibility LibraryVisibility => Visible(_page != WorkspacePage.Editor && !InProductWorkspace);
@@ -414,7 +414,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
             nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
-        _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
+        RefreshWindowTitle();
         DetachTabCommand.Requery();
     }
 
@@ -521,7 +521,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await ContactsPane.ImportFileAsync(path, _lifetime.Token);
             return;
         }
-        if (_group.Tabs.FirstOrDefault(tab => tab.Session.Path is { } existing && SamePath(existing, path)) is { } open)
+        var existingViews = _group.Tabs.Where(tab => !tab.Workspace._closing &&
+            tab.Session.Path is { } existing && SamePath(existing, path));
+        if ((existingViews.FirstOrDefault(tab => tab.Workspace == this) ?? existingViews.FirstOrDefault()) is { } open)
         {
             if (activate)
             {
@@ -549,10 +551,14 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     {
         if (Tabs.Count >= 24)
             throw new InvalidOperationException("当前最多打开 24 个标签。");
-        var tab = new DocumentTab(this, session, title, recoveryPath ?? Storage.RecoveryPath(session.Snapshot.Document.Id));
+        var document = new WorkspaceDocument(session, title, recoveryPath ?? Storage.RecoveryPath(session.Snapshot.Document.Id));
+        var windows = session.Snapshot.Document is WorkbookDocument ? session.GetWorkbookWindows() : [];
+        var primary = windows.FirstOrDefault(view => view.Visibility == WorkbookWindowVisibility.Visible) ?? windows.FirstOrDefault();
+        var tab = new DocumentTab(this, document, primary?.Id);
         Tabs.Add(tab);
         if (activate) SelectTab(tab);
         else Notify(nameof(TabVisibility));
+        RestoreWorkbookWindows(document, windows, primary);
     }
 
     internal void SelectTab(DocumentTab tab)
@@ -574,9 +580,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false)
     {
-        if (tab.Busy || !Tabs.Contains(tab))
+        if (tab.Busy || !Tabs.Contains(tab) || !tab.Document.TryCommitInput())
             return false;
-        if (!tab.Editor.TryCommitPendingInput()) return false;
+        tab.Busy = true;
+        try { return await SaveDocumentAsync(tab, saveAs); }
+        finally { tab.Busy = false; }
+    }
+
+    private async Task<bool> SaveDocumentAsync(DocumentTab tab, bool saveAs)
+    {
+        tab.Document.CaptureWorkbookBounds();
         string? current = tab.Session.Path;
         var currentPreview = current is null ? null : DocumentStore.PreviewSave(tab.Session, current);
         bool protectsOriginal = currentPreview?.RequiresNewDestination == true;
@@ -608,11 +621,10 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             path = picker.FileName;
         }
         path = Path.GetFullPath(path);
-        if (_group.Tabs.Any(other => other != tab && other.Session.Path is { } otherPath && SamePath(otherPath, path)))
+        if (_group.Tabs.Any(other => other.Session != tab.Session && other.Session.Path is { } otherPath && SamePath(otherPath, path)))
             throw new IOException("目标文件已经在另一个标签中打开。");
         if (!_group.PendingPaths.Add(path))
             throw new IOException("目标文件正在打开或保存。");
-        tab.Busy = true;
         try
         {
             var preview = DocumentStore.PreviewSave(tab.Session, path);
@@ -625,23 +637,20 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 if (answer != ContentDialogResult.Primary)
                     return false;
             }
+            if (!tab.Document.TryCommitInput()) return false;
+            tab.Document.CaptureWorkbookBounds();
             var saved = await DocumentStore.SaveAsync(tab.Session, path, new SaveOptions(preview.RequiresConfirmation, saveAs || current is null), _lifetime.Token);
-            tab.UpdateTitle(Path.GetFileNameWithoutExtension(saved));
-            tab.RecoveryRevision = -1;
+            tab.Document.Rename(Path.GetFileNameWithoutExtension(saved));
+            tab.Document.RecoveryRevision = -1;
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
-            try { if (!tab.Session.IsDirty) File.Delete(tab.RecoveryPath); }
+            try { if (!tab.Session.IsDirty) File.Delete(tab.Document.RecoveryPath); }
             finally { _group.RecoveryGate.Release(); }
             Remember(saved, doc.Kind);
-            _window.Title = ActiveTab is not null || InProductWorkspace ? $"{CurrentWindowTitle} · Jalium Works" : "Jalium Works";
             await PersistAsync();
             Inform("");
             return true;
         }
-        finally
-        {
-            _group.PendingPaths.Remove(path);
-            tab.Busy = false;
-        }
+        finally { _group.PendingPaths.Remove(path); }
     }
 
     internal async Task ExportAsync(DocumentTab tab)
@@ -828,16 +837,24 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         DetachTabCommand.Requery();
         try
         {
-            if (!await ConfirmClose(tab)) return;
-            await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+            await _group.CloseGate.WaitAsync(_lifetime.Token);
             try
             {
-                File.Delete(tab.RecoveryPath);
-                RemoveTab(tab);
+                if (tab.Busy || !Tabs.Contains(tab)) return;
+                bool lastView = !tab.Document.Views.Any(view => view != tab);
+                if (!await ConfirmClose(tab, lastView)) return;
+                await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+                try
+                {
+                    if (!tab.Document.Views.Any(view => view != tab)) File.Delete(tab.Document.RecoveryPath);
+                    CloseWorkbookView(tab);
+                    RemoveTab(tab);
+                    tab.Dispose();
+                }
+                finally { _group.RecoveryGate.Release(); }
+                await PersistAsync();
             }
-            finally { _group.RecoveryGate.Release(); }
-            tab.Dispose();
-            await PersistAsync();
+            finally { _group.CloseGate.Release(); }
         }
         finally
         {
@@ -848,13 +865,20 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     internal async Task<bool> CanCloseWindowAsync()
     {
+        await _group.CloseGate.WaitAsync(_lifetime.Token);
+        try { return await ConfirmWindowCloseAsync(); }
+        finally { _group.CloseGate.Release(); }
+    }
+
+    private async Task<bool> ConfirmWindowCloseAsync()
+    {
         if (_closingTabs.Count != 0 || Tabs.Any(tab => tab.Busy))
         {
             Inform("文件操作正在进行，请在完成后关闭窗口。");
             return false;
         }
         foreach (var tab in Tabs.ToArray())
-            if (!await ConfirmClose(tab))
+            if (!await ConfirmClose(tab, !tab.Document.Views.Any(view => view.Workspace != this)))
                 return false;
         if (_notes is not null) await _notes.FlushAsync(_lifetime.Token);
         if (_mail is not null) await _mail.FlushAsync(_lifetime.Token);
@@ -863,23 +887,29 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
-            try { foreach (var tab in Tabs) File.Delete(tab.RecoveryPath); }
+            try
+            {
+                foreach (var tab in Tabs)
+                    if (!tab.Document.Views.Any()) File.Delete(tab.Document.RecoveryPath);
+            }
             finally { _group.RecoveryGate.Release(); }
             await _group.PersistAsync(closing: this);
+            foreach (var tab in Tabs) CloseWorkbookView(tab);
             return true;
         }
         catch
         {
             _closing = false;
+            foreach (var tab in Tabs) tab.Document.RecoveryRevision = -1;
             _recoveryTimer.Start();
             throw;
         }
     }
 
-    private async Task<bool> ConfirmClose(DocumentTab tab)
+    private async Task<bool> ConfirmClose(DocumentTab tab, bool lastView)
     {
         if (!tab.Editor.TryCommitPendingInput()) return false;
-        if (!tab.Session.IsDirty || tab.Session.IsReadOnly)
+        if (!lastView || !tab.Session.IsDirty || tab.Session.IsReadOnly)
             return true;
         var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");
         return answer == ContentDialogResult.Secondary || answer == ContentDialogResult.Primary && await SaveAsync(tab);
@@ -906,14 +936,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             {
                 if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Busy)
                     continue;
+                var document = tab.Document;
+                document.CaptureWorkbookBounds();
                 var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
                 var workbook = record.Document as WorkbookDocument;
-                var previous = tab.RecoveryWorkbookView;
-                if (record.Revision == tab.RecoveryRevision && SameRecoveryView(workbook, previous))
+                var previous = document.RecoveryWorkbookView;
+                if (record.Revision == document.RecoveryRevision && SameRecoveryView(workbook, previous))
                     continue;
-                await DocumentStore.WriteRecoveryAsync(tab.RecoveryPath, record, _lifetime.Token);
-                tab.RecoveryRevision = record.Revision;
-                tab.RecoveryWorkbookView = workbook;
+                await DocumentStore.WriteRecoveryAsync(document.RecoveryPath, record, _lifetime.Token);
+                document.RecoveryRevision = record.Revision;
+                document.RecoveryWorkbookView = workbook;
             }
         }
         finally { _group.RecoveryGate.Release(); }
@@ -922,7 +954,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private static bool SameRecoveryView(WorkbookDocument? workbook, WorkbookDocument? previous) =>
         ReferenceEquals(workbook, previous) ||
         workbook is not null && previous is not null && ReferenceEquals(workbook.TabSelection, previous.TabSelection) &&
-        workbook.Sheets.Select(sheet => sheet.SplitView).SequenceEqual(previous.Sheets.Select(sheet => sheet.SplitView));
+        workbook.PrimaryWindowId == previous.PrimaryWindowId && workbook.PrimaryWindowBounds == previous.PrimaryWindowBounds &&
+        workbook.PrimaryWindowVisibility == previous.PrimaryWindowVisibility &&
+        workbook.AdditionalWindows.SequenceEqual(previous.AdditionalWindows) &&
+        workbook.Sheets.Select(sheet => (sheet.SplitView, sheet.Viewport))
+            .SequenceEqual(previous.Sheets.Select(sheet => (sheet.SplitView, sheet.Viewport)));
 
     private void Remember(string path, DocumentKind kind)
     {

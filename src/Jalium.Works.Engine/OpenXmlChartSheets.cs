@@ -23,7 +23,7 @@ internal static partial class OpenXmlFormat
             properties is not null && (!HasOnlyAttributes(properties) || properties.Elements().Any(item => item != tabColorElement)) ||
             tabColorElement is not null && tabColor is null && !WorkbookColors.IsAutomatic(tabColorElement) ||
             state is not (null or "visible" or "hidden" or "veryHidden") ||
-            views.Length > 1 || view is not null && (view.HasElements || !HasOnlyAttributes(view, "workbookViewId", "tabSelected", "zoomScale", "zoomToFit")) ||
+            views.Any(item => item.HasElements || !HasOnlyAttributes(item, "workbookViewId", "tabSelected", "zoomScale", "zoomToFit")) ||
             protection is not null && (protection.HasElements ||
                 !HasOnlyAttributes(protection, "content", "objects", "password", "algorithmName", "hashValue", "saltValue", "spinCount"));
         int zoom = Integer(Attr(view, "zoomScale"), 100);
@@ -66,20 +66,13 @@ internal static partial class OpenXmlFormat
     }
 
     private static void WriteChartSheet(PackageWriter package, string path, Worksheet sheet, int index,
-        WorkbookCalculation calculation, bool selected, ref int chartId)
+        WorkbookCalculation calculation, ImmutableArray<WorkbookWindowView> windows, ref int chartId)
     {
         var relations = new List<(string Id, string Type, string Target)>();
-        var view = new XElement(S + "sheetView", new XAttribute("workbookViewId", 0),
-            selected ? new XAttribute("tabSelected", 1) : null);
-        if (sheet.ChartSheetView is { } chartView)
-        {
-            view.SetAttributeValue("zoomScale", chartView.ZoomPercent);
-            if (chartView.FitToWindow) view.SetAttributeValue("zoomToFit", 1);
-        }
         var protection = sheet.ChartSheetProtection;
         package.Add(path, new XElement(S + "chartsheet",
             WriteWorksheetProperties(sheet, filtered: false),
-            new XElement(S + "sheetViews", view),
+            WriteWindowSheetViews(sheet, windows),
             protection is not null ? new XElement(S + "sheetProtection", WriteProtectionKey(protection.Key),
                 new XAttribute("content", protection.Content), new XAttribute("objects", protection.Objects)) : null,
             WriteWorksheetPrinting(sheet.PrintSettings, chartSheet: true),

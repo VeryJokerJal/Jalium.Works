@@ -146,7 +146,7 @@ public partial class ExcelEditor : DocumentPane
         var previous = _workbook;
         _workbook = book;
         _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
-        _tabSelection = Session?.GetWorksheetTabs() ?? WorksheetTabs.Normalize(book, book.TabSelection);
+        _tabSelection = Session?.GetWorksheetTabs(ScopedWorkbookWindowId) ?? WorksheetTabs.Normalize(book, book.TabSelection);
         bool reset = _selectedSheet != _tabSelection.ActiveSheetId;
         if (reset)
         {
@@ -209,7 +209,11 @@ public partial class ExcelEditor : DocumentPane
 
     protected override void OnZoomChanged()
     {
-        ZoomWorksheetPanes();
+        if (!_restoringWorkbookZoom)
+        {
+            ZoomWorksheetPanes();
+            RecordWorkbookViewport(zoomChanged: true);
+        }
         SizeChartSheet();
     }
 
@@ -242,6 +246,7 @@ public partial class ExcelEditor : DocumentPane
     private void BindGrid(bool resetView)
     {
         _localizedFormulas.Clear();
+        if (resetView && ActiveTab is { } tab) RestoreWorkbookZoom(tab);
         RefreshChartSheet();
         BindWorksheetPanes(ActiveSheet, resetView);
         _tools.RefreshSplitCommands();
@@ -328,16 +333,25 @@ public partial class ExcelEditor : DocumentPane
             Report?.Invoke("请选择冻结交界处右下方的单元格。");
             return;
         }
-        if (HasSheetGroup) ApplyGroupEdits(member => [Freeze(member)]);
-        else Execute(Freeze(sheet));
-
-        SetFrozenPane Freeze(Worksheet member) => new(member.Id, command switch
+        if (Session is { } session && ScopedWorkbookWindowId is { } id)
         {
-            "Row" => new FrozenWorksheetPane(1, member.FrozenPane.Columns),
-            "Column" => new FrozenWorksheetPane(member.FrozenPane.Rows, 1),
-            "Selection" => new FrozenWorksheetPane(grid.Anchor.Row, grid.Anchor.Column),
+            foreach (var member in WorksheetTabs.SelectedGrids(_workbook!, _tabSelection!.SelectedSheetIds))
+            {
+                var view = WorksheetView(member);
+                var frozen = Freeze(view.FrozenPane);
+                session.SetAdditionalWorksheetWindowState(id, member.Id, view with { FrozenPane = frozen, SplitView = null });
+            }
+        }
+        else if (HasSheetGroup) ApplyGroupEdits(member => [new SetFrozenPane(member.Id, Freeze(member.FrozenPane))]);
+        else Execute(new SetFrozenPane(sheet.Id, Freeze(sheet.FrozenPane)));
+
+        FrozenWorksheetPane Freeze(FrozenWorksheetPane pane) => command switch
+        {
+            "Row" => new(1, pane.Columns),
+            "Column" => new(pane.Rows, 1),
+            "Selection" => new(grid.Anchor.Row, grid.Anchor.Column),
             _ => default
-        });
+        };
     }
 
     private void EditStructure(string operation)
@@ -499,7 +513,7 @@ public partial class ExcelEditor : DocumentPane
     {
         if (_updatingPanes || sender is not CellGrid grid || !ActivatePane(grid)) return;
         UpdateSelection();
-        RecordSplitViewport();
+        RecordWorkbookViewport();
     }
     private void OpenGridFilter(CellAddress address) => _tools.Filters.OpenAt(address);
     private void FormulaChanged(object sender, TextChangedEventArgs e) => _formulaDirty = _formulaBox?.IsKeyboardFocused == true;
@@ -804,8 +818,7 @@ public partial class ExcelEditor : DocumentPane
     {
         CancelSelectionSummary();
         _tools.Navigation.Close();
-        if (_tabSession is not null) _tabSession.WorksheetTabsChanged -= OnWorksheetTabsChanged;
-        _tabSession = null;
+        StopObservingWorksheetTabs();
         if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
         _tools.Search.Dispose();
         _tools.PasteSpecial.Close();
@@ -1081,7 +1094,8 @@ public partial class ExcelEditor : DocumentPane
             RefreshGroup();
             var sheetModel = sheets.FirstOrDefault(sheet => sheet.Id == selected);
             Management.Refresh(sheets, selected);
-            FreezeStatus = sheetModel?.FrozenPane is { IsActive: true } pane ? $"已冻结 {pane.Rows} 行 · {pane.Columns} 列" : "未冻结";
+            FreezeStatus = sheetModel is not null && _owner.WorksheetView(sheetModel).FrozenPane is { IsActive: true } pane
+                ? $"已冻结 {pane.Rows} 行 · {pane.Columns} 列" : "未冻结";
             Notify(nameof(Calendar1900));
             Notify(nameof(Calendar1904));
             RefreshCommands();

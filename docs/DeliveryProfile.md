@@ -75,7 +75,9 @@ Excel 审阅窗格可发布线程、回复、插入工作簿内的提及、解�
 
 选择支持不连续区域、重叠去重、行列标题拖动、方向键扩展和 Ctrl 跳到数据边界。名称框支持同表联合区域和跨表定位。定位条件含常量、公式、空白、错误、可见单元格、批注和备注、验证、条件格式、最后使用位置、当前数据区域及数组。状态栏对可见区域汇总，格式与清除内容可应用到多区域。剪切、复制、粘贴及填充使用连续选区。 [选择与导航接口](SDK.md#excel-选择与导航) · [Excel 单元格选择](https://support.microsoft.com/en-us/excel/get-started/select-cell-contents-in-excel)
 
-同一工作表可拆成两个或四个虚拟化窗格。左右窗格对齐行，上下窗格对齐列。每个窗格保留自己的选区，活动窗格决定名称框和状态栏显示。拆分、拖动分隔线和解除拆分可撤销。XLSX、JWORK 和恢复副本保存主视图。工作簿多窗口和各系统输入法的候选窗口位置仍待验收。 [窗格拆分接口](SDK.md#excel-窗格拆分) · [Excel 窗格拆分](https://support.microsoft.com/en-us/excel/split-panes-to-lock-rows-or-columns-in-separate-worksheet-areas)
+同一工作表可拆成两个或四个虚拟化窗格。左右窗格对齐行，上下窗格对齐列。每个窗格保留自己的选区，活动窗格决定名称框和状态栏显示。主视图的拆分、拖动分隔线和解除拆分可撤销。各系统输入法的候选窗口位置仍待验收。 [窗格拆分接口](SDK.md#excel-窗格拆分) · [Excel 窗格拆分](https://support.microsoft.com/en-us/excel/split-panes-to-lock-rows-or-columns-in-separate-worksheet-areas)
+
+工作簿的新窗口共享单元格内容、跨表计算和撤销历史。活动表、选区、缩放、滚动和窗格按窗口保存，开启同步滚动时各窗口保持相对滚动位置。关闭最后一个视图时处理未保存的修改。XLSX 使用原生索引关联工作簿窗口与各工作表视图，JWORK 和恢复副本也保存多个视图。 [多窗口接口](SDK.md#excel-工作簿多窗口) · [Excel 多窗口](https://support.microsoft.com/en-us/excel/compare-two-or-more-worksheets-at-the-same-time)
 
 数据验证覆盖整数、小数、日期、时间、文本长度、显式或引用列表、自定义公式、输入提示及停止、警告、信息三种级别。直接输入和粘贴使用相同的候选数据检查。停止型规则拒绝整批更改，警告和信息等待桌面确认。圈释标记已有及计算生成的无效值，标记随数据修订刷新。XLSX 保存普通规则和直接跨表引用所用的扩展规则，插删行列会更新区域和公式引用。已用 Microsoft Excel 16.0.20625 复核原生规则及计算结果。 [数据验证接口](SDK.md#无窗口计算和导出)
 

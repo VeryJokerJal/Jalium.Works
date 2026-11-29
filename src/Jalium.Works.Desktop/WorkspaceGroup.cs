@@ -8,6 +8,7 @@ internal sealed class WorkspaceGroup
     private WorkspacePreferences _preferences = new();
 
     internal WorkspaceStorage Storage { get; } = new();
+    internal SemaphoreSlim CloseGate { get; } = new(1, 1);
     internal SemaphoreSlim RecoveryGate { get; } = new(1, 1);
     internal HashSet<string> PendingPaths { get; } = new(WorkspaceModel.PathComparer);
     internal WorkspaceModel? Primary => _workspaces.FirstOrDefault();
@@ -40,8 +41,8 @@ internal sealed class WorkspaceGroup
 
     internal Task PersistAsync(WorkspaceModel? closing = null)
     {
-        var workspaces = closing is not null && _workspaces.Count > 1
-            ? _workspaces.Where(workspace => !ReferenceEquals(workspace, closing)) : _workspaces;
+        var workspaces = _workspaces.Where(workspace => !workspace.CloseCommitted && !ReferenceEquals(workspace, closing)).ToArray();
+        if (workspaces.Length == 0 && closing is not null) workspaces = [closing];
         var paths = workspaces.SelectMany(workspace => workspace.Tabs)
             .Select(tab => tab.Session.Path).OfType<string>().Distinct(WorkspaceModel.PathComparer).ToList();
         return Storage.SaveAsync(Preferences with { OpenPaths = paths });

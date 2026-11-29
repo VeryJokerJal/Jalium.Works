@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Desktop;
 
@@ -50,6 +51,44 @@ public partial class WorksWindow
         Height = preferred.Height;
     }
 
+    private const double TwipsPerDip = 15;
+
+    internal WorkbookWindowBounds? CaptureWorkbookWindowBounds()
+    {
+        if (WindowState != WindowState.Normal || ActualWidth <= 0 || ActualHeight <= 0) return null;
+        return new(ToTwips(Left), ToTwips(Top), (uint)Math.Max(1, ToTwips(ActualWidth)), (uint)Math.Max(1, ToTwips(ActualHeight)));
+
+        static int ToTwips(double value) => double.IsFinite(value)
+            ? (int)Math.Clamp(Math.Round(value * TwipsPerDip), int.MinValue, int.MaxValue) : 0;
+    }
+
+    internal void PlaceWorkbookWindow(WorksWindow source, WorkbookWindowBounds? bounds, int offset)
+    {
+        if (bounds is not { } saved)
+        {
+            double cascade = Math.Min(4, offset) * 36;
+            PlaceDetachedWindow(source, new Point(185 + cascade, 78 + cascade));
+            return;
+        }
+
+        double left = saved.Left / TwipsPerDip, top = saved.Top / TwipsPerDip;
+        var preferred = new Size(saved.Width / TwipsPerDip, saved.Height / TwipsPerDip);
+        var minimum = new Size(MinWidth, MinHeight);
+        double scale = OperatingSystem.IsWindows() ? Math.Max(1, GetDpiForSystem() / 96.0) : source.DpiScale;
+        var position = new Point((left + 108) * scale, (top + 35) * scale);
+        var workArea = OperatingSystem.IsWindows() ? GetWindowsWorkArea(position, scale) :
+            OperatingSystem.IsLinux() && GetPlatform() == LinuxX11 ? GetX11WorkArea(position) : Rect.Empty;
+        if (!workArea.IsEmpty)
+        {
+            PlaceWithin(workArea, position, preferred, minimum, scale);
+        }
+        else
+        {
+            Width = Math.Clamp(preferred.Width, MinWidth, Math.Max(MinWidth, SystemParameters.WorkArea.Width));
+            Height = Math.Clamp(preferred.Height, MinHeight, Math.Max(MinHeight, SystemParameters.WorkArea.Height));
+        }
+    }
+
     private void PlaceWithin(Rect area, Point anchor, Size preferred, Size minimum, double scale)
     {
         WindowStartupLocation = WindowStartupLocation.Manual;
@@ -57,8 +96,8 @@ public partial class WorksWindow
         double availableHeight = area.Height / scale;
         MinWidth = Math.Min(minimum.Width, availableWidth);
         MinHeight = Math.Min(minimum.Height, availableHeight);
-        Width = Math.Min(preferred.Width, availableWidth);
-        Height = Math.Min(preferred.Height, availableHeight);
+        Width = Math.Clamp(preferred.Width, MinWidth, availableWidth);
+        Height = Math.Clamp(preferred.Height, MinHeight, availableHeight);
         double left = area.Left / scale;
         double top = area.Top / scale;
         Left = Math.Clamp(anchor.X / scale - 108, left, left + (availableWidth - Width));

@@ -21,14 +21,26 @@ public partial class ExcelEditor
 
     private void ObserveWorksheetTabs()
     {
-        if (_tabSession is not null) _tabSession.WorksheetTabsChanged -= OnWorksheetTabsChanged;
+        StopObservingWorksheetTabs();
         _tabSession = Session;
-        if (_tabSession is not null) _tabSession.WorksheetTabsChanged += OnWorksheetTabsChanged;
+        if (_tabSession is not null)
+        {
+            _tabSession.WorksheetTabsChanged += OnWorksheetTabsChanged;
+            _tabSession.WorkbookWindowChanged += OnWorkbookWindowChanged;
+        }
         _tabSelection = null;
         _selectedSheet = Guid.Empty;
         _groupAnchor = Guid.Empty;
         _sheetTabPress = null;
         _views.Clear();
+    }
+
+    private void StopObservingWorksheetTabs()
+    {
+        if (_tabSession is null) return;
+        _tabSession.WorksheetTabsChanged -= OnWorksheetTabsChanged;
+        _tabSession.WorkbookWindowChanged -= OnWorkbookWindowChanged;
+        _tabSession = null;
     }
 
     private void OnWorksheetTabsChanged(object? sender, WorksheetTabSelection view)
@@ -38,9 +50,36 @@ public partial class ExcelEditor
             _ = Dispatcher.BeginInvoke(() => OnWorksheetTabsChanged(sender, view));
             return;
         }
-        if (_tabSession is not { } session || !ReferenceEquals(sender, session) || _workbook is null) return;
-        var latest = session.GetWorksheetTabs();
-        if (WorksheetTabs.Equal(_tabSelection, latest)) return;
+        if (!ReferenceEquals(sender, _tabSession) || ScopedWorkbookWindowId is not null) return;
+        RefreshWindowTabs(viewChanged: false);
+    }
+
+    private void OnWorkbookWindowChanged(object? sender, Guid windowId)
+    {
+        if (!Dispatcher.CheckAccess())
+        {
+            _ = Dispatcher.BeginInvoke(() => OnWorkbookWindowChanged(sender, windowId));
+            return;
+        }
+        if (!ReferenceEquals(sender, _tabSession) || _workbook is null ||
+            windowId != (ScopedWorkbookWindowId ?? _workbook.PrimaryWindowId)) return;
+        RefreshWindowTabs(viewChanged: true);
+    }
+
+    private void RefreshWindowTabs(bool viewChanged)
+    {
+        if (_tabSession is not { } session || _workbook is null) return;
+        var latest = session.GetWorksheetTabs(ScopedWorkbookWindowId);
+        if (WorksheetTabs.Equal(_tabSelection, latest))
+        {
+            if (viewChanged)
+            {
+                _views.Remove(_selectedSheet);
+                BindGrid(resetView: true);
+                _tools.RefreshSheets(_workbook.Sheets, _selectedSheet);
+            }
+            return;
+        }
         bool changingSheet = _selectedSheet != latest.ActiveSheetId;
         if (HasSheetGroup != (latest.SelectedSheetIds.Length > 1) ||
             _tabSelection?.SelectedSheetIds.SequenceEqual(latest.SelectedSheetIds) != true)
@@ -62,7 +101,7 @@ public partial class ExcelEditor
         _searchTabNavigation = fromSearch;
         try
         {
-            session.SelectWorksheetTabs(active, selected);
+            session.SelectWorksheetTabs(active, selected, ScopedWorkbookWindowId);
             if (!fromSearch) FocusCurrentSheet();
         }
         catch (ArgumentException error) { Report?.Invoke(error.Message); }

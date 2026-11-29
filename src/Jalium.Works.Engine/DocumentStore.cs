@@ -26,9 +26,10 @@ public sealed class CompatibilityException(SavePreview preview) : InvalidOperati
 
 internal sealed record SourceFile(DocumentFormat Format, string Digest, OfficeDocument Original, bool FromExternal,
     ImmutableArray<byte> DetachedBytes = default, int? NativeVersion = null, WorksheetTabSelection? StoredTabs = null,
-    ImmutableDictionary<Guid, WorksheetSplitView>? StoredSplits = null);
+    ImmutableDictionary<Guid, WorksheetSplitView>? StoredSplits = null, WorkbookWindowChanges? StoredWindows = null);
 
-internal readonly record struct WorkbookSaveView(WorksheetTabSelection? Tabs, ImmutableDictionary<Guid, WorksheetSplitView> Splits);
+internal readonly record struct WorkbookSaveView(WorksheetTabSelection? Tabs, ImmutableDictionary<Guid, WorksheetSplitView> Splits,
+    WorkbookWindowChanges? Windows = null);
 
 public sealed record WriteReceipt(long Revision, DocumentFormat Format, string Sha256, long ByteLength,
     bool SourceCommitted, SavePreview Preview);
@@ -177,7 +178,8 @@ public static partial class DocumentStore
             var digest = Digest(bytes);
             session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
                 (original || patchViews) && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
-                    ? original ? capture.Source!.NativeVersion : SchemaVersion : null, StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits));
+                    ? original ? capture.Source!.NativeVersion : SchemaVersion : null,
+                StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows));
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
         }
         finally
@@ -271,7 +273,8 @@ public static partial class DocumentStore
     private static bool SameWorkbookView(WorkbookDocument book, SourceFile source, WorkbookSaveView view)
     {
         var stored = source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty;
-        return WorksheetTabs.Equal(view.Tabs, source.StoredTabs ?? WorksheetTabs.Normalize(book, book.TabSelection)) &&
+        return Equals(view.Windows, source.StoredWindows) &&
+            WorksheetTabs.Equal(view.Tabs, source.StoredTabs ?? WorksheetTabs.Normalize(book, book.TabSelection)) &&
             (ReferenceEquals(view.Splits, stored) || view.Splits.Count == stored.Count &&
                 view.Splits.All(pair => WorksheetSplitView.Equal(pair.Value, stored.GetValueOrDefault(pair.Key))));
     }
@@ -281,6 +284,7 @@ public static partial class DocumentStore
         format == DocumentFormat.Xlsx && source is { Format: DocumentFormat.Xlsx, FromExternal: true, Original: WorkbookDocument original } &&
         document is WorkbookDocument book && view.Tabs is not null && HasOnlyWorksheetViewChanges(book, original) &&
         (!ReferenceEquals(book, original) || !SameWorkbookView(book, source, view)) &&
+        (!notices.Any(notice => notice.Code == "XLS-VIEW-LAYOUT") || SameWindowMembership(book, original, view.Windows, source.StoredWindows)) &&
         !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "OOXML-MACRO" or "XLS-SHEET-KIND" or "XLS-NO-VISIBLE-WORKSHEET");
 
     private static bool HasOnlyWorksheetViewChanges(WorkbookDocument book, WorkbookDocument original)
@@ -291,11 +295,18 @@ public static partial class DocumentStore
         {
             var sheet = book.Sheets[index];
             var previous = original.Sheets[index];
-            if (!ReferenceEquals(sheet, previous) && sheet with { FrozenPane = previous.FrozenPane, SplitView = previous.SplitView } != previous)
+            if (!ReferenceEquals(sheet, previous) && sheet with { FrozenPane = previous.FrozenPane, SplitView = previous.SplitView,
+                Viewport = previous.Viewport } != previous)
                 return false;
         }
         return true;
     }
+
+    private static bool SameWindowMembership(WorkbookDocument book, WorkbookDocument original,
+        WorkbookWindowChanges? current, WorkbookWindowChanges? stored) =>
+        (current?.IncludePrimary ?? true) == (stored?.IncludePrimary ?? true) &&
+        (current?.Additional ?? book.AdditionalWindows).Select(window => window.Id)
+            .SequenceEqual((stored?.Additional ?? original.AdditionalWindows).Select(window => window.Id));
 
     private static async Task<byte[]> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
         WorkbookSaveView view, bool original, bool patchViews, CancellationToken token)
@@ -304,8 +315,10 @@ public static partial class DocumentStore
             return await Task.Run(() => Write(WithSavedViews(document, view), format, token), token).ConfigureAwait(false);
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
         return patchViews
-            ? await Task.Run(() => OpenXmlFormat.PatchWorkbookView(bytes, (WorkbookDocument)document,
-                (WorkbookDocument)source!.Original, view, source.StoredSplits, token), token).ConfigureAwait(false)
+            ? await Task.Run(() => OpenXmlFormat.PatchWorkbookView(bytes,
+                (WorkbookDocument)WithSavedViews(document, view),
+                (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
+                    source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)), token), token).ConfigureAwait(false)
             : bytes;
     }
 
@@ -320,7 +333,31 @@ public static partial class DocumentStore
             {
                 Sheets = [.. book.Sheets.Select(sheet => view.Splits.TryGetValue(sheet.Id, out var split) ? sheet with { SplitView = split } : sheet)]
             };
-        return book;
+        if (view.Windows is not { } windows) return book;
+        var additional = windows.Additional.Select(window => WorkbookWindowViews.Normalize(book, window)).ToImmutableArray();
+        if (!windows.IncludePrimary && additional.FirstOrDefault(window => window.Visibility == WorkbookWindowVisibility.Visible) is { } promoted)
+        {
+            return book with
+            {
+                PrimaryWindowId = promoted.Id,
+                PrimaryWindowBounds = promoted.Bounds,
+                PrimaryWindowVisibility = promoted.Visibility,
+                TabSelection = promoted.Tabs,
+                AdditionalWindows = additional.Remove(promoted),
+                Sheets = [.. book.Sheets.Select(sheet =>
+                {
+                    var state = promoted.Worksheets.GetValueOrDefault(sheet.Id) ?? WorksheetWindowState.Default;
+                    return sheet with { Viewport = state.Viewport, FrozenPane = state.FrozenPane, SplitView = state.SplitView };
+                })]
+            };
+        }
+        return book with
+        {
+            PrimaryWindowBounds = windows.PrimaryBounds,
+            AdditionalWindows = additional,
+            Sheets = [.. book.Sheets.Select(sheet => windows.PrimaryViewports.TryGetValue(sheet.Id, out var viewport)
+                ? sheet with { Viewport = viewport } : sheet)]
+        };
     }
 
     private static SavePreview Preview(OfficeDocument document, SourceFile? source, ImmutableArray<CompatibilityNotice> originalNotices,
@@ -376,8 +413,9 @@ public static partial class DocumentStore
                 notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张可见数据工作表。"));
             if (firstVisible.TabColor is not null)
                 notices.Add(new("EXPORT-SHEET-COLOR", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表标签颜色。"));
-            if (firstVisible.FrozenPane.IsActive || firstVisible.SplitView is not null)
-                notices.Add(new("EXPORT-PANES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留冻结和拆分窗格。"));
+            if (firstVisible.FrozenPane.IsActive || firstVisible.SplitView is not null ||
+                !workbook.AdditionalWindows.IsEmpty || view.Windows is { Additional.IsEmpty: false })
+                notices.Add(new("EXPORT-PANES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作簿窗口和窗格。"));
             if (workbook.Protection is not null || firstVisible.Protection is not null || !firstVisible.EditableRanges.IsEmpty)
                 notices.Add(new("EXPORT-PROTECTION", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作簿和单元格的编辑保护。"));
             if (!firstVisible.Tables.IsEmpty)
