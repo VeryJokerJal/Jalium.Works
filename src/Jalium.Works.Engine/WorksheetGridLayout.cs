@@ -6,21 +6,8 @@ public sealed record SetWorksheetRowHeight(Guid SheetId, int Row, double? Height
 {
     public override ImmutableArray<Guid> Targets => [SheetId];
 
-    internal override OfficeDocument Apply(OfficeDocument document)
-    {
-        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
-        if (Row is < 0 or >= CellAddress.RowCount || !WorksheetGridLayout.ValidHeight(HeightPoints))
-            throw new ArgumentException("行号或行高无效，行高需为 1–409 磅。", nameof(HeightPoints));
-        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
-        var sheet = workbook.Sheets[index];
-        var heights = HeightPoints is { } value ? sheet.RowHeights.SetItem(Row, value) : sheet.RowHeights.Remove(Row);
-        var automatic = sheet.AutomaticRowHeights?.Remove(Row);
-        if (ReferenceEquals(heights, sheet.RowHeights) && ReferenceEquals(automatic, sheet.AutomaticRowHeights)) return workbook;
-        if (heights.Count > WorksheetGridLayout.MaximumRowHeights) throw new InvalidDataException("自定义行高数量超出预算。");
-        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet,
-            sheet with { RowHeights = heights, AutomaticRowHeights = automatic is { Count: > 0 } ? automatic : null }));
-        return workbook with { Sheets = workbook.Sheets.SetItem(index, revised) };
-    }
+    internal override OfficeDocument Apply(OfficeDocument document) =>
+        new SetWorksheetAxisSizes(SheetId, WorksheetAxis.Row, ImmutableDictionary<int, double?>.Empty.Add(Row, HeightPoints)).Apply(document);
 }
 
 /// <summary>Clears explicit heights for all rows intersecting the given areas.</summary>
@@ -49,18 +36,46 @@ public sealed record SetWorksheetColumnWidth(Guid SheetId, int Column, double? W
 {
     public override ImmutableArray<Guid> Targets => [SheetId];
 
+    internal override OfficeDocument Apply(OfficeDocument document) =>
+        new SetWorksheetAxisSizes(SheetId, WorksheetAxis.Column, ImmutableDictionary<int, double?>.Empty.Add(Column, Width)).Apply(document);
+}
+
+/// <summary>Sets sparse row sizes in points or column sizes in XLSX character units as one edit. Null restores the default.</summary>
+public sealed record SetWorksheetAxisSizes(Guid SheetId, WorksheetAxis Axis, ImmutableDictionary<int, double?> Sizes) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
-        if (Column is < 0 or >= CellAddress.ColumnCount || Width is not null and not (>= 1 and <= 256))
-            throw new ArgumentException("列号或列宽无效，列宽需为 1–256 个数字字符宽。", nameof(Width));
+        if (!Enum.IsDefined(Axis)) throw new ArgumentOutOfRangeException(nameof(Axis));
+        ArgumentNullException.ThrowIfNull(Sizes);
+        bool rows = Axis == WorksheetAxis.Row;
+        if (rows && Sizes.Any(size => size.Key is < 0 or >= CellAddress.RowCount || !WorksheetGridLayout.ValidHeight(size.Value)))
+            throw new ArgumentException("行号或行高无效，行高需为 1–409 磅。", nameof(Sizes));
+        if (!rows && Sizes.Any(size => size.Key is < 0 or >= CellAddress.ColumnCount || size.Value is not null and not (>= 1 and <= 256)))
+            throw new ArgumentException("列号或列宽无效，列宽需为 1–256 个数字字符宽。", nameof(Sizes));
         int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
-        var widths = Width is { } value ? sheet.ColumnWidths.SetItem(Column, value) : sheet.ColumnWidths.Remove(Column);
-        if (ReferenceEquals(widths, sheet.ColumnWidths)) return workbook;
-        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet,
-            sheet with { ColumnWidths = widths, AutomaticRowHeights = null }));
-        return workbook with { Sheets = workbook.Sheets.SetItem(index, revised) };
+        var current = rows ? sheet.RowHeights : sheet.ColumnWidths;
+        var updated = current.ToBuilder();
+        foreach (var (position, size) in Sizes)
+        {
+            if (size is { } value) updated[position] = value;
+            else updated.Remove(position);
+        }
+
+        var dimensions = updated.ToImmutable();
+        var automatic = rows ? sheet.AutomaticRowHeights?.RemoveRange(Sizes.Keys) :
+            ReferenceEquals(dimensions, current) ? sheet.AutomaticRowHeights : null;
+        if (ReferenceEquals(dimensions, current) && ReferenceEquals(automatic, sheet.AutomaticRowHeights)) return workbook;
+        if (rows && dimensions.Count + (automatic?.Count ?? 0) > WorksheetGridLayout.MaximumRowHeights)
+            throw new InvalidDataException("自定义行高数量超出预算。");
+        if (automatic is { Count: 0 }) automatic = null;
+        var sized = rows ? sheet with { RowHeights = dimensions, AutomaticRowHeights = automatic }
+            : sheet with { ColumnWidths = dimensions, AutomaticRowHeights = automatic };
+        sized = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet, sized));
+        return workbook with { Sheets = workbook.Sheets.SetItem(index, sized) };
     }
 }
 
@@ -215,6 +230,9 @@ public sealed class WorksheetGridLayout
     // The XLSX width uses the Normal style font's widest digit at 96 DPI.
     private static double WidthInPixels(double width, int digitWidth)
         => Math.Max(1, Math.Floor((width + Math.Floor(128d / digitWidth) / 256) * digitWidth));
+
+    internal static double WidthFromPixels(double pixels, int digitWidth) =>
+        Math.Clamp(Math.Ceiling(Math.Ceiling(pixels) * 256 / digitWidth - Math.Floor(128d / digitWidth)) / 256, 1, 256);
 
     internal static void Validate(Worksheet sheet)
     {

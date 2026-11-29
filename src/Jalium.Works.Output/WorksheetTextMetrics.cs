@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Jalium.Works.Engine;
@@ -51,8 +52,7 @@ public static partial class DocumentOutput
     internal static WorksheetGridLayout CreateWorksheetGeometry(Worksheet sheet, WorkbookCalculation? calculation,
         WorksheetRowVisibility rows, WorksheetColumnVisibility columns, CancellationToken token = default)
     {
-        int digitWidth = calculation?.GridFont is { } font && !sheet.ColumnWidths.IsEmpty
-            ? GridDigitWidths.GetOrAdd(font, MeasureGridDigits) : 7;
+        int digitWidth = sheet.ColumnWidths.IsEmpty ? 7 : WorksheetDigitWidth(calculation);
         var raw = new WorksheetGridLayout(sheet, rows, columns, null, digitWidth);
         if (calculation is null) return raw;
         var sheets = RowHeightCache.GetValue(calculation, _ => new());
@@ -62,6 +62,38 @@ public static partial class DocumentOutput
             sheets.TryAdd(sheet.Id, heights);
         }
         return heights.Count == 0 ? raw : new WorksheetGridLayout(sheet, rows, columns, heights, digitWidth);
+    }
+
+    internal static int WorksheetDigitWidth(WorkbookCalculation? calculation) =>
+        calculation?.GridFont is { } font ? GridDigitWidths.GetOrAdd(font, MeasureGridDigits) : 7;
+
+    internal static ImmutableDictionary<int, double?> AutoFitWorksheetColumns(Worksheet sheet, WorkbookCalculation calculation,
+        WorksheetSelection selection, CancellationToken token = default)
+    {
+        int digitWidth = WorksheetDigitWidth(calculation);
+        var layout = new WorksheetGridLayout(sheet, null, null, null, digitWidth);
+        var contentWidths = new Dictionary<int, double>();
+        var font = calculation.GridFont;
+        var culture = CultureInfo.CurrentCulture;
+        var addresses = sheet.Cells.Keys.Concat(calculation.CalculatedDestinations(sheet.Id)
+            .Where(address => !sheet.Cells.ContainsKey(address)));
+        foreach (var address in addresses)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!selection.HasSelectedColumn(address.Column) || sheet.MergeAt(address) is not null) continue;
+            var value = calculation.Inspect(sheet.Id, address).DisplayValue;
+            var appearance = calculation.GetCellAppearance(sheet.Id, address);
+            var display = value.Present(appearance.Style, culture, calculation.DateSystem);
+            if (display.Text.Length == 0) continue;
+            float width = (float)((layout.ColumnPosition(address.Column + 1) - layout.ColumnPosition(address.Column)) * WorksheetGridLayout.PointsPerPixel);
+            var style = ResolveWorksheetFont(appearance.Style, font);
+            var text = WorksheetCellTextLayout.Arrange(display, style, value.Kind, width, 0,
+                MeasureWorksheetText, preview: true, naturalWidth: true);
+            double pixels = text.RequiredWidth / WorksheetGridLayout.PointsPerPixel;
+            contentWidths[address.Column] = Math.Max(contentWidths.GetValueOrDefault(address.Column), pixels);
+        }
+        return contentWidths.ToImmutableDictionary(item => item.Key,
+            item => (double?)WorksheetGridLayout.WidthFromPixels(item.Value, digitWidth));
     }
 
     private static int MeasureGridDigits(WorkbookGridFont font)
@@ -81,14 +113,17 @@ public static partial class DocumentOutput
         foreach (var (address, cell) in sheet.Cells)
         {
             token.ThrowIfCancellationRequested();
-            if (cell.Style is null || sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row) || !columns.IsVisible(address.Column) ||
-                calculation.BaseCellStyle(sheet.Id, address) is not { } style || !WorksheetCellTextLayout.NeedsAutoHeight(style) ||
-                sheet.MergeAt(address) is not null) continue;
+            if (cell.Style is null || sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row) ||
+                calculation.BaseCellStyle(sheet.Id, address) is not { } style || !WorksheetCellTextLayout.NeedsAutoHeight(style)) continue;
+            var merge = sheet.MergeAt(address);
+            if (merge is { } joined && (joined.Range.Start != address || joined.Range.Top != joined.Range.Bottom)) continue;
+            int lastColumn = merge?.Range.Right ?? address.Column;
+            float width = (float)((layout.ColumnPosition(lastColumn + 1) - layout.ColumnPosition(address.Column)) *
+                WorksheetGridLayout.PointsPerPixel);
+            if (width <= 0 || merge is null && !columns.IsVisible(address.Column)) continue;
             var value = calculation.Inspect(sheet.Id, address).DisplayValue;
             var display = value.Present(style, CultureInfo.CurrentCulture, calculation.DateSystem);
             if (display.Text.Length == 0) continue;
-            float width = (float)((layout.ColumnPosition(address.Column + 1) - layout.ColumnPosition(address.Column)) *
-                WorksheetGridLayout.PointsPerPixel);
             var text = WorksheetCellTextLayout.Arrange(display, ResolveWorksheetFont(style, calculation.GridFont), value.Kind,
                 width, 0, MeasureWorksheetText, preview: true);
             double required = Math.Clamp(Math.Ceiling(text.RequiredHeight / WorksheetGridLayout.PointsPerPixel) *

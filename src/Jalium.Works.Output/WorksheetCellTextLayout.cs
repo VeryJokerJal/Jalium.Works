@@ -10,7 +10,7 @@ internal readonly record struct WorksheetTextRun(string Text, Vector2 Baseline, 
 internal readonly record struct WorksheetTextRule(Vector2 Start, Vector2 End, float Width);
 
 internal sealed record WorksheetTextPlan(ImmutableArray<WorksheetTextRun> Runs, float Points, float Rotation,
-    Vector2 Origin, float RequiredHeight, float TextLeft, float TextRight);
+    Vector2 Origin, float RequiredHeight, float TextLeft, float TextRight, float RequiredWidth);
 
 /// <summary>Arranges measured worksheet text in points before the viewport or paper transform.</summary>
 internal static class WorksheetCellTextLayout
@@ -49,7 +49,7 @@ internal static class WorksheetCellTextLayout
     }
 
     internal static WorksheetTextPlan Arrange(WorksheetNumberPresentation presentation, CellStyle? cellStyle,
-        FormulaValueKind kind, float width, float height, Measure measure, bool preview = false)
+        FormulaValueKind kind, float width, float height, Measure measure, bool preview = false, bool naturalWidth = false)
     {
         var style = cellStyle ?? new CellStyle();
         var font = style.FontDetails;
@@ -72,19 +72,19 @@ internal static class WorksheetCellTextLayout
         float available = Math.Max(.01f, width - leftPadding - rightPadding);
         float wrapWidth = rotation == 0 ? available :
             Math.Max(available / 2, (available - Math.Abs(sin) * Single("M", points).Height) / Math.Max(.15f, Math.Abs(cos)));
-        string text = presentation.HasFill && !wrap
+        string text = presentation.HasFill && !wrap && !naturalWidth
             ? presentation.Fit(available, part => Single(part, points).Width)
             : presentation.Text;
         text = text.ReplaceLineEndings(wrap ? "\n" : "").Replace("\t", "    ", StringComparison.Ordinal);
         if (stacked) text = string.Join('\n', TextElements(text.Replace("\n", "", StringComparison.Ordinal)));
-        var lines = Measured(text, wrap ? wrapWidth : float.PositiveInfinity, points).Take(512).ToArray();
+        var lines = Measured(text, wrap && !naturalWidth ? wrapWidth : float.PositiveInfinity, points).Take(512).ToArray();
         if (lines.Length == 0)
-            return new([], points, rotation, default, 0, 0, 0);
+            return new([], points, rotation, default, 0, 0, 0, 0);
 
         float maxWidth = lines.Max(line => line.Width);
         float totalHeight = lines.Sum(line => line.Height);
         float visibleWidth = Math.Abs(cos) * maxWidth + Math.Abs(sin) * totalHeight;
-        if (!wrap && style.ShrinkToFit && visibleWidth > available)
+        if (!wrap && style.ShrinkToFit && !naturalWidth && visibleWidth > available)
         {
             points = Math.Max(1, points * available / visibleWidth);
             lines[0] = Single(text, points);
@@ -105,7 +105,9 @@ internal static class WorksheetCellTextLayout
 
         float visibleHeight = Math.Abs(sin) * maxWidth + Math.Abs(cos) * totalHeight;
         float requiredHeight = visibleHeight + 2 * VerticalPadding;
-        if (preview) return new([], points, rotation, default, requiredHeight, 0, 0);
+        float requiredWidth = visibleWidth + leftPadding + rightPadding;
+        if (naturalWidth && wrap && !stacked) requiredWidth = Math.Min(width, requiredWidth);
+        if (preview) return new([], points, rotation, default, requiredHeight, 0, 0, requiredWidth);
         float heightSlack = height - 2 * VerticalPadding - visibleHeight;
         float verticalGap = 0, topOffset = 0;
         if (style.VerticalAlignment == CellVerticalAlignment.Bottom) topOffset = heightSlack;
@@ -155,7 +157,7 @@ internal static class WorksheetCellTextLayout
             top += line.Height + verticalGap;
         }
         return new(runs.ToImmutable(), points, rotation, origin, requiredHeight,
-            leftOffset, leftOffset + visibleWidth + leftPadding + rightPadding);
+            leftOffset, leftOffset + requiredWidth, requiredWidth);
 
         WorksheetMeasuredLine Single(string span, float size) =>
             Measured(span, float.PositiveInfinity, size).FirstOrDefault();

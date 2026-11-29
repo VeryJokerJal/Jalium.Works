@@ -154,6 +154,7 @@ public partial class CellGrid : Control
 
     public override void OnApplyTemplate()
     {
+        CancelDimensionResize();
         CancelRangeGesture();
         if (_surface is not null)
         {
@@ -168,6 +169,7 @@ public partial class CellGrid : Control
         _vertical = GetTemplateChild("PART_Vertical") as ScrollBar;
         _horizontal = GetTemplateChild("PART_Horizontal") as ScrollBar;
         BindInlineEditor();
+        BindDimensionParts();
         BindRangeAdorners();
         if (_surface is not null)
         {
@@ -199,7 +201,11 @@ public partial class CellGrid : Control
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
         if (_editing && (changedSheet || readOnly)) EndEditor(commit: false);
-        if (!ReferenceEquals(_sheet, sheet)) CancelRangeGesture();
+        if (!ReferenceEquals(_sheet, sheet))
+        {
+            CancelDimensionResize();
+            CancelRangeGesture();
+        }
         if (changedSheet) _validationMarks = [];
         if (changedSheet)
         {
@@ -312,6 +318,11 @@ public partial class CellGrid : Control
             return;
         if (_editing && EditorBounds().Contains(point))
             return;
+        if (StartDimensionResize(point, e.ClickCount))
+        {
+            e.Handled = true;
+            return;
+        }
         if (DrawingPicker?.Invoke(point) == true)
         {
             CommitEditor();
@@ -361,6 +372,13 @@ public partial class CellGrid : Control
         base.OnMouseMove(e);
         if (_surface is null) return;
         var point = e.GetPosition(_surface);
+        if (_dimensionDrag is not null)
+        {
+            if (e.LeftButton == MouseButtonState.Pressed) MoveDimensionResize(point);
+            else CancelDimensionResize();
+            e.Handled = true;
+            return;
+        }
         if (MoveRangeGesture(point)) { e.Handled = true; return; }
         if (!_dragging || !IsMouseCaptured || _selectionDrag is null) return;
         ScrollForDrag(SelectionScrollPoint(point, _surface));
@@ -371,6 +389,7 @@ public partial class CellGrid : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_surface is { } surface && FinishDimensionResize(e.GetPosition(surface))) { e.Handled = true; return; }
         if (FinishRangeGesture((e.KeyboardModifiers & ModifierKeys.Control) != 0)) { e.Handled = true; return; }
         if (!_dragging)
             return;
@@ -386,6 +405,7 @@ public partial class CellGrid : Control
         base.OnLostMouseCapture();
         _dragging = false;
         _selectionDrag = null;
+        CancelDimensionResize();
         CancelRangeGesture();
     }
 
@@ -394,6 +414,7 @@ public partial class CellGrid : Control
         base.OnMouseWheel(e);
         if (e.Handled)
             return;
+        if (_dimensionDrag is not null) { e.Handled = true; return; }
         int jump = -Math.Sign(e.Delta) * Math.Max(1, Math.Abs(e.Delta) / 120) * 3;
         if ((e.KeyboardModifiers & ModifierKeys.Shift) != 0)
             MoveViewport(_firstRow, _firstColumn + jump);
@@ -405,6 +426,7 @@ public partial class CellGrid : Control
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
+        if (!e.Handled && e.Key == Key.Escape && CancelDimensionResize()) { e.Handled = true; return; }
         if (!e.Handled && e.Key == Key.Escape && _rangeGesture is not null)
         {
             CancelRangeGesture();

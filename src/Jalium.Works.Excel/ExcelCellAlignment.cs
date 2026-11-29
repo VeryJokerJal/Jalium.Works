@@ -34,13 +34,8 @@ public static partial class ExcelSdk
     }
 
     /// <summary>Clears explicit row sizes and measures the affected rows from their displayed contents.</summary>
-    public static EditResult RestoreAutomaticRowHeight(WorksSession session, Guid sheetId, CellRange range, long? expectedRevision = null)
-    {
-        ArgumentNullException.ThrowIfNull(session);
-        var snapshot = session.GetSnapshot(expectedRevision);
-        return session.ApplyCommands(new(snapshot.Document.Id, snapshot.Revision, Guid.NewGuid(), "excel.automaticRowHeight",
-            [new RestoreWorksheetAutomaticRowHeight(sheetId, [range])]));
-    }
+    public static EditResult RestoreAutomaticRowHeight(WorksSession session, Guid sheetId, CellRange range, long? expectedRevision = null) =>
+        AutoFitRows(session, sheetId, WorksheetSelection.Single(range), expectedRevision);
 
     /// <summary>Gets the effective row height in points, including font measurement and wrap.</summary>
     public static double GetEffectiveRowHeight(WorksSession session, Guid sheetId, int row, long? revision = null)

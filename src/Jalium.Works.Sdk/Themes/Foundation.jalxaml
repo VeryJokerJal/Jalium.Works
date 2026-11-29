@@ -308,6 +308,17 @@
                          Stroke="{DynamicResource Works.DocumentFocus}" />
               <Border x:Name="PART_FillHandle" Visibility="Collapsed" Width="9" Height="9" CornerRadius="2"
                       Background="{DynamicResource Works.DocumentFocus}" BorderBrush="{DynamicResource Works.DocumentPaper}" BorderThickness="1" />
+              <Border x:Name="PART_DimensionGuide" Visibility="Collapsed" Background="{DynamicResource Works.DocumentFocus}" />
+              <ContentControl x:Name="PART_DimensionReadout" Visibility="Collapsed" Foreground="{DynamicResource Works.DocumentInk}" FontSize="12">
+                <ContentControl.Template>
+                  <ControlTemplate TargetType="ContentControl">
+                    <Border Background="{DynamicResource Works.DocumentPaper}" BorderBrush="{DynamicResource Works.DocumentFocus}"
+                            BorderThickness="1" CornerRadius="6" Padding="8,4">
+                      <ContentPresenter Content="{TemplateBinding Content}" />
+                    </Border>
+                  </ControlTemplate>
+                </ContentControl.Template>
+              </ContentControl>
             </Canvas>
             <Canvas>
               <TextBox x:Name="PART_InlineEditor" Style="{StaticResource Works.Field}" Visibility="Collapsed" CornerRadius="0"

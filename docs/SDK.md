@@ -934,7 +934,9 @@ var display = ExcelSdk.GetCellPresentation(workbook, sheetId, address);
 
 XLSX 与 JWORK 保留格式代码。高级区域历法、扩展数字系统和旧式自定义调色板仍有显示限制。会计格式可按可用宽度重复字符，指定字符宽的留白目前以空格近似。无法解析的代码在兼容报告中标记为有限显示，重写 XLSX 时保留原代码或内置编号。[数字格式回归用例](../tests/Jalium.Works.Tests/WorksheetNumberFormattingTests.cs)
 
-行列窗格可设置当前列的宽度。SDK 可提交 `SetWorksheetColumnWidth(sheetId, column, width)` 命令。列索引从零开始，宽度使用 XLSX 的数字字符单位。传入 `null` 可恢复默认宽度。列宽随行列结构编辑移动，网格和固定版式共用列宽数据。
+拖动行号下边缘或列标题右边缘可调整尺寸。松手后一次提交，按 `Esc` 可取消。在已选中的行或列上拖动会统一调整所选行或列。双击边缘按内容自动适应，也可在「开始 → 文字布局」对选区执行同一操作。
+
+`ExcelSdk.SetRowHeight` 和 `SetColumnWidth` 接受 `WorksheetSelection`，分别以磅和 XLSX 字符单位批量写入尺寸。传入 `null` 可恢复自动行高或默认列宽。`AutoFitRows` 按当前列宽恢复自动行高，`AutoFitColumns` 按列中的显示值计算宽度。列宽计算包含公式和数组投影、隐藏行里的值及解析后的字体和数字格式。空列保留当前宽度，合并区域的文字不决定单列宽度。`GetEffectiveRowHeight` 返回磅，`GetEffectiveColumnWidth` 返回 96 DPI 下的逻辑像素。修改可指定预期修订，支持撤销，并受工作表格式保护约束。
 
 ## 工作簿和工作表编辑保护
 

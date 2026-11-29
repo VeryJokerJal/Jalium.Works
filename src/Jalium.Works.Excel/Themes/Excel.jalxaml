@@ -1398,7 +1398,6 @@
                     <DockPanel>
                       <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" Content="应用布局"
                                       Command="{Binding Alignment.Commit}" AccessibleName="应用单元格文字布局" />
-                      <sdk:WorkButton DockPanel.Dock="Left" Height="34" Padding="8,0" Content="恢复自动行高" Command="{Binding Alignment.RestoreRowHeight}" />
                     </DockPanel>
                   </StackPanel>
                 </Border>
@@ -1412,6 +1411,10 @@
                                    Text="{Binding Alignment.SelectionLabel}" TextTrimming="CharacterEllipsis" />
                       </DockPanel>
                     </Border>
+                    <UniformGrid Columns="2" Margin="0,0,0,13">
+                      <sdk:WorkButton Height="34" Padding="8,0" Margin="0,0,4,0" Content="自动适应行高" Command="{Binding Alignment.FitRowHeight}" />
+                      <sdk:WorkButton Height="34" Padding="8,0" Margin="4,0,0,0" Content="自动适应列宽" Command="{Binding Alignment.FitColumnWidth}" />
+                    </UniformGrid>
                     <UniformGrid Columns="2" Margin="0,0,0,13">
                       <StackPanel Margin="0,0,4,0">
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="水平对齐" Margin="0,0,0,5" />

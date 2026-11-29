@@ -136,6 +136,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetRowHeight), "setWorksheetRowHeight")]
 [JsonDerivedType(typeof(RestoreWorksheetAutomaticRowHeight), "restoreWorksheetAutomaticRowHeight")]
 [JsonDerivedType(typeof(SetWorksheetColumnWidth), "setWorksheetColumnWidth")]
+[JsonDerivedType(typeof(SetWorksheetAxisSizes), "setWorksheetAxisSizes")]
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
 [JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
 [JsonDerivedType(typeof(RefreshWorksheetPivot), "refreshWorksheetPivot")]

@@ -36,12 +36,14 @@ public partial class ExcelEditor
                 RefreshSelection(force: true);
             }, () => owner.ActiveSheet is { IsChartSheet: false });
             Commit = new(Apply, () => CanFormat && _selection is { IsEmpty: false, CellCount: <= ExcelSdk.MaximumFormattedCells });
-            RestoreRowHeight = new(RestoreHeight, () => CanFormat && _selection is { IsEmpty: false });
+            FitRowHeight = new(() => FitDimension(WorksheetAxis.Row), () => CanFormat && _selection is { IsEmpty: false });
+            FitColumnWidth = new(() => FitDimension(WorksheetAxis.Column), () => CanFormat && _selection is { IsEmpty: false });
         }
 
         public WorksCommand Toggle { get; }
         public WorksCommand Commit { get; }
-        public WorksCommand RestoreRowHeight { get; }
+        public WorksCommand FitRowHeight { get; }
+        public WorksCommand FitColumnWidth { get; }
         public bool IsOpen => _open;
         public Visibility PanelVisibility => UiState.Visible(_open);
         public Visibility AngleVisibility => UiState.Visible(Orientation == 1);
@@ -110,7 +112,8 @@ public partial class ExcelEditor
             Notify(nameof(CanFormat));
             Notify(nameof(IsReadOnly));
             Commit.Requery();
-            RestoreRowHeight.Requery();
+            FitRowHeight.Requery();
+            FitColumnWidth.Requery();
         }
 
         internal void Close()
@@ -160,11 +163,9 @@ public partial class ExcelEditor
             catch (InvalidOperationException problem) { Error = problem.Message; }
         }
 
-        private void RestoreHeight()
+        private void FitDimension(WorksheetAxis axis)
         {
-            if (!_owner.TryCommitPendingInput() || _sheet is not { } sheet || _selection is not { } selection) return;
-            var command = new RestoreWorksheetAutomaticRowHeight(sheet.Id, selection.Areas);
-            _owner.Execute(command);
+            if (_selection is { } selection) _owner.ChangeWorksheetDimension(new(axis, selection, null));
         }
 
         private static int FitChoice(CellStyle style) => style.WrapText ? 1 : style.ShrinkToFit ? 2 : 0;

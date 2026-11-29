@@ -66,6 +66,7 @@ public partial class ExcelEditor
         grid.CutRequested += Cut;
         grid.PasteRequested += Paste;
         grid.RangeDragCompleted += GridRangeDragged;
+        grid.DimensionChanged += ChangeWorksheetDimension;
         grid.PreviewKeyDown += ClipboardShortcut;
         grid.DragOver += PictureDragOver;
         grid.Drop += PictureDrop;
@@ -100,6 +101,7 @@ public partial class ExcelEditor
             grid.CutRequested -= Cut;
             grid.PasteRequested -= Paste;
             grid.RangeDragCompleted -= GridRangeDragged;
+            grid.DimensionChanged -= ChangeWorksheetDimension;
             grid.PreviewKeyDown -= ClipboardShortcut;
             grid.DragOver -= PictureDragOver;
             grid.Drop -= PictureDrop;

@@ -202,6 +202,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Validation.ResetValidationCircles();
         _tools.Filters.Close();
         _tools.Validation.DismissReview(restoreFocus: false);
+        _dimensionRequests.Cancel();
         _calculation = null;
         _tools.RefreshCommands();
     }
@@ -789,6 +790,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     public override void Dispose()
     {
+        _dimensionRequests.Dispose();
         UnbindFormulaBox();
         CancelSelectionSummary();
         _tools.Navigation.Close();
