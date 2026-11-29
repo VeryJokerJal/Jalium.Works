@@ -1,4 +1,5 @@
 using Jalium.UI;
+using Jalium.UI.Media;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
@@ -104,9 +105,33 @@ public partial class PowerPointEditor
             DiscardTransparency = new(() => CancelTransparency(), () => _transparency is not null);
             SetMask = new(command =>
             {
-                if (command is string name && Enum.TryParse<SlidePictureMask>(name, out var mask) && Enum.IsDefined(mask))
+                if (command is SlidePictureMask mask)
                     owner._stage?.SetPictureCropMask(mask);
             }, _ => Active);
+            Masks =
+            [
+                Option(SlidePictureMask.Rectangle, "矩形"),
+                Option(SlidePictureMask.RoundedRectangle, "圆角", "圆角矩形"),
+                Option(SlidePictureMask.SnippedRectangle, "斜角", "斜切角矩形"),
+                Option(SlidePictureMask.Ellipse, "椭圆"),
+                Option(SlidePictureMask.Triangle, "三角形"),
+                Option(SlidePictureMask.RightTriangle, "直角三角", "直角三角形"),
+                Option(SlidePictureMask.Diamond, "菱形"),
+                Option(SlidePictureMask.Parallelogram, "平行四边", "平行四边形"),
+                Option(SlidePictureMask.Trapezoid, "梯形"),
+                Option(SlidePictureMask.Pentagon, "五边形"),
+                Option(SlidePictureMask.Hexagon, "六边形"),
+                Option(SlidePictureMask.Octagon, "八边形"),
+                Option(SlidePictureMask.RightArrow, "右箭头"),
+                Option(SlidePictureMask.Chevron, "燕尾"),
+                Option(SlidePictureMask.FivePointStar, "五角星"),
+                Option(SlidePictureMask.Heart, "心形"),
+                Option(SlidePictureMask.Plus, "十字"),
+                Option(SlidePictureMask.Donut, "圆环")
+            ];
+
+            PictureMaskChoice Option(SlidePictureMask mask, string label, string? name = null) =>
+                new(mask, label, "裁剪为" + (name ?? label), SetMask);
         }
 
         public WorksCommand Open { get; }
@@ -115,6 +140,7 @@ public partial class PowerPointEditor
         public WorksCommand Apply { get; }
         public WorksCommand Cancel { get; }
         public WorksCommand SetMask { get; }
+        public IReadOnlyList<PictureMaskChoice> Masks { get; }
         public PictureCompressionTools Compression { get; }
         public WorksCommand ApplyTransparency { get; }
         public WorksCommand DiscardTransparency { get; }
@@ -122,8 +148,6 @@ public partial class PowerPointEditor
         public Visibility LaunchVisibility => UiState.Visible(!Active);
         public Visibility CropVisibility => UiState.Visible(Active);
         public Visibility ResetVisibility => UiState.Visible(CanReset);
-        public bool Rectangle => Current?.PictureMask == SlidePictureMask.Rectangle;
-        public bool Ellipse => Current?.PictureMask == SlidePictureMask.Ellipse;
         public Visibility TransparencyActions => UiState.Visible(_transparency is not null);
         public string TransparencyLabel => $"{Transparency:0.###}%";
         public double Transparency
@@ -179,7 +203,8 @@ public partial class PowerPointEditor
             if (_transparency is { } draft && !IsCurrent(draft)) _transparency = null;
             ShowTransparency();
             Notify(nameof(Visibility)); Notify(nameof(LaunchVisibility)); Notify(nameof(CropVisibility)); Notify(nameof(ResetVisibility));
-            Notify(nameof(Rectangle)); Notify(nameof(Ellipse));
+            var selected = Current?.PictureMask;
+            foreach (var mask in Masks) mask.IsCurrent = mask.Mask == selected;
             Open.Requery(); Replace.Requery(); Reset.Requery(); Apply.Requery(); Cancel.Requery(); SetMask.Requery();
         }
 
@@ -187,5 +212,17 @@ public partial class PowerPointEditor
         {
             internal double? Opacity => Percent == 0 ? null : (100 - Percent) / 100;
         }
+    }
+
+    private sealed class PictureMaskChoice(SlidePictureMask mask, string label, string accessibleName, WorksCommand command) : Bindable
+    {
+        private bool _current;
+
+        public SlidePictureMask Mask { get; } = mask;
+        public string Label { get; } = label;
+        public string AccessibleName { get; } = accessibleName;
+        public WorksCommand Command { get; } = command;
+        public Geometry Icon { get; } = SlidePictureVisuals.Outline(mask, new Rect(0, 0, 24, 18));
+        public bool IsCurrent { get => _current; internal set => Set(ref _current, value); }
     }
 }

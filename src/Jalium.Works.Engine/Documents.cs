@@ -619,7 +619,30 @@ public readonly record struct CellRange(CellAddress Start, CellAddress End)
 
 public record LogicalBounds(double X, double Y, double Width, double Height);
 public enum SlideObjectKind { Text, Rectangle, Ellipse, Line, Image, Table, Chart, Media, Group }
-public enum SlidePictureMask { Rectangle, Ellipse }
+public enum SlidePictureMask
+{
+    Rectangle = 0,
+    Ellipse = 1,
+    RoundedRectangle,
+    SnippedRectangle,
+    Triangle,
+    RightTriangle,
+    Diamond,
+    Parallelogram,
+    Trapezoid,
+    Pentagon,
+    Hexagon,
+    Octagon,
+    Chevron,
+    RightArrow,
+    FivePointStar,
+    Heart,
+    Plus,
+    Donut
+}
+
+/// <summary>A native DrawingML adjustment value of a picture's preset geometry.</summary>
+public readonly record struct SlidePictureMaskAdjustment(string Name, int Value);
 
 public sealed record SlideObject(
     Guid Id, SlideObjectKind Kind, LogicalBounds Bounds, string Text = "",
@@ -649,6 +672,8 @@ public sealed record SlideObject(
     public bool FlipVertical { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SlidePictureMask PictureMask { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<SlidePictureMaskAdjustment> PictureMaskAdjustments { get; init; }
     /// <summary>Multiplies the source picture's alpha. Null preserves the original alpha.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? PictureOpacity { get; init; }

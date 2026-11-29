@@ -370,7 +370,7 @@ internal sealed class SlideDesignProjection
                 shape.AlternateText is null || shape.AlternateText.Length > 4096 ||
                 (shape.Kind == SlideObjectKind.Image ? !ValidArtworkImage(shape) : shape.AssetId is not null || shape.Visual is not null ||
                     shape.Crop is not null || shape.PictureOpacity is not null || shape.OriginalPictureAssetId is not null ||
-                    shape.PictureMask != SlidePictureMask.Rectangle) ||
+                    shape.PictureMask != SlidePictureMask.Rectangle || !shape.PictureMaskAdjustments.IsDefaultOrEmpty) ||
                 shape.Design is { } style && (style.PlaceholderIndex is not null || style.PlaceholderType is not null ||
                     style.Inherited != SlideInheritedFormatting.None ||
                     !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
@@ -382,7 +382,7 @@ internal sealed class SlideDesignProjection
 
     private static bool ValidArtworkImage(SlideObject shape) => (shape.AssetId is not null || shape.Visual is not null) &&
         (shape.Visual is null || shape.Visual.Kind == SlideVisualKind.Svg) && (shape.Crop is null || shape.Crop.IsValid) &&
-        (shape.PictureOpacity is null or >= 0 and <= 1) && Enum.IsDefined(shape.PictureMask);
+        (shape.PictureOpacity is null or >= 0 and <= 1) && SlidePictureGeometry.ValidMask(shape);
 
     internal static void ValidateArtworkResources(PresentationDesign design, ImmutableDictionary<Guid, RasterAsset> assets,
         ImmutableDictionary<Guid, SlideVisualAsset> visuals)

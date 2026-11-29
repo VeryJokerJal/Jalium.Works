@@ -120,7 +120,7 @@ internal sealed class FixedRasterSurface
             FillPixelRectangle(rectangle, rectangleColor);
             return;
         }
-        var contours = Flatten(path, transform);
+        var contours = FixedDrawingPath.Flatten(path, transform, MaximumEdges);
         if (fill is { } color) Fill(contours, transform, color, evenOdd, clip);
         if (stroke is { Width: > 0 } line) Fill(Stroke(contours, transform, line), transform, line.Argb, false, clip);
     }
@@ -141,8 +141,8 @@ internal sealed class FixedRasterSurface
         {
             var region = clip.Bounds;
             if (!LocalPathBounds.Read(path).CouldDraw(transform, stroke, region.Left, region.Top, region.Right, region.Bottom)) return 0;
-            var contours = Flatten(path, transform);
-            long work = contours.Sum(contour => (long)contour.Points.Count);
+            var contours = FixedDrawingPath.Flatten(path, transform, MaximumEdges);
+            long work = contours.Sum(contour => (long)contour.Points.Count) + clip.MaskWork(maxTileHeight);
             if (filled) work += EstimateFillTileWork(contours, transform, region, maxTileWidth, maxTileHeight);
             if (stroked && work <= MaximumWork)
                 work += EstimateFillTileWork(Stroke(contours, transform, stroke!), transform, region, maxTileWidth, maxTileHeight);
@@ -196,7 +196,7 @@ internal sealed class FixedRasterSurface
         }
     }
 
-    private static long EstimateFillTileWork(List<Contour> contours, Matrix3x2 transform, RasterBounds region,
+    private static long EstimateFillTileWork(List<FixedPathContour> contours, Matrix3x2 transform, RasterBounds region,
         int maxTileWidth, int maxTileHeight)
     {
         double left = double.PositiveInfinity, top = double.PositiveInfinity;
@@ -252,6 +252,11 @@ internal sealed class FixedRasterSurface
         if (firstX >= lastX || firstY >= lastY) return;
 
         double alpha = opacity / 255d;
+        if (footprint.MaskEdges > 0)
+        {
+            DrawClippedImage(sampler, footprint, firstX, lastX, firstY, lastY, alpha);
+            return;
+        }
         Span<(double Left, double Right)> subrows = stackalloc (double, double)[VerticalSamples];
         for (int y = firstY; y < lastY; y++)
         {
@@ -289,64 +294,49 @@ internal sealed class FixedRasterSurface
         }
     }
 
-    private static List<Contour> Flatten(ReadOnlySpan<FixedPathSegment> path, Matrix3x2 transform)
+    private void DrawClippedImage(ImageSampler sampler, RasterClip clip,
+        int firstX, int lastX, int firstY, int lastY, double alpha)
     {
-        var contours = new List<Contour>();
-        List<Vector2>? points = null;
-        Vector2 pen = default;
-        int count = 0;
-        foreach (var segment in path)
+        var rows = new RasterClip.MaskRows(clip);
+        var coverage = new PixelCoverage[lastX - firstX];
+        for (int y = firstY; y < lastY; y++)
         {
-            if (segment.Verb == FixedPathVerb.Move)
+            for (int sample = 0; sample < VerticalSamples; sample++)
             {
-                EndContour(false);
-                points = [];
-                Add(segment.End);
+                double sampleY = SubrowY(y, sample);
+                if (!clip.TryInterval(sampleY, out double left, out double right)) continue;
+                Spend(clip.MaskEdges);
+                foreach (var span in rows.At(sampleY, left, right))
+                {
+                    int from = Math.Max(firstX, FloorX(span.Left)), to = Math.Min(lastX, CeilingX(span.Right));
+                    if (from >= to) continue;
+                    Spend(to - from);
+                    for (int x = from; x < to; x++)
+                    {
+                        double start = Math.Max(x, span.Left), end = Math.Min(x + 1d, span.Right);
+                        double amount = end - start;
+                        ref var pixel = ref coverage[x - firstX];
+                        pixel.Area += amount;
+                        pixel.X += amount * (start + end) / 2;
+                        pixel.Y += amount * sampleY;
+                    }
+                }
             }
-            else if (segment.Verb == FixedPathVerb.Line) Add(segment.End);
-            else if (segment.Verb == FixedPathVerb.Cubic)
-                Cubic(pen, segment.Control1, segment.Control2, segment.End, 0);
-            else EndContour(true);
-            pen = segment.End;
-        }
-        EndContour(false);
-        return contours;
-
-        void Add(Vector2 point)
-        {
-            if (++count > MaximumEdges) throw new InvalidDataException("曲线路径超出绘图预算。");
-            points!.Add(point);
-        }
-
-        void EndContour(bool closed)
-        {
-            if (points is { Count: > 1 }) contours.Add(new(points, closed));
-            points = null;
-        }
-
-        void Cubic(Vector2 a, Vector2 b, Vector2 c, Vector2 d, int depth)
-        {
-            var first = Vector2.TransformNormal(b - Vector2.Lerp(a, d, 1f / 3), transform);
-            var second = Vector2.TransformNormal(c - Vector2.Lerp(a, d, 2f / 3), transform);
-            if (depth == 12 || MathF.Max(first.LengthSquared(), second.LengthSquared()) <= .16f * .16f)
+            Spend(coverage.Length);
+            for (int index = 0; index < coverage.Length; index++)
             {
-                Add(d);
-                return;
+                var pixel = coverage[index];
+                if (pixel.Area > 0)
+                    Composite(PixelOffset(firstX + index, y), sampler.Sample(pixel.X / pixel.Area, pixel.Y / pixel.Area),
+                        alpha * pixel.Area / VerticalSamples);
             }
-            var ab = (a + b) * .5f;
-            var bc = (b + c) * .5f;
-            var cd = (c + d) * .5f;
-            var left = (ab + bc) * .5f;
-            var right = (bc + cd) * .5f;
-            var mid = (left + right) * .5f;
-            Cubic(a, ab, left, mid, depth + 1);
-            Cubic(mid, right, cd, d, depth + 1);
+            Array.Clear(coverage);
         }
     }
 
-    private static List<Contour> Stroke(List<Contour> contours, Matrix3x2 transform, SlideSvgStroke stroke)
+    private static List<FixedPathContour> Stroke(List<FixedPathContour> contours, Matrix3x2 transform, SlideSvgStroke stroke)
     {
-        var regions = new List<Contour>();
+        var regions = new List<FixedPathContour>();
         float radius = stroke.Width * .5f;
         float scale = MathF.Max(new Vector2(transform.M11, transform.M12).Length(), new Vector2(transform.M21, transform.M22).Length());
         int edges = 0;
@@ -443,7 +433,7 @@ internal sealed class FixedRasterSurface
         }
     }
 
-    private void Fill(List<Contour> contours, Matrix3x2 transform, uint color, bool evenOdd, RasterClip clip)
+    private void Fill(List<FixedPathContour> contours, Matrix3x2 transform, uint color, bool evenOdd, RasterClip clip)
     {
         byte alpha = (byte)(color >> 24);
         if (alpha == 0) return;
@@ -479,6 +469,7 @@ internal sealed class FixedRasterSurface
         var active = new List<Edge>();
         var hits = new List<Crossing>();
         var coverage = new float[x1 - x0];
+        var rows = clip.MaskEdges > 0 ? new RasterClip.MaskRows(clip) : null;
         int next = 0;
         for (int y = firstRow; y < lastRow; y++)
         {
@@ -486,6 +477,9 @@ internal sealed class FixedRasterSurface
             {
                 double sampleY = SubrowY(y, sub);
                 if (!clip.TryInterval(sampleY, out double clipLeft, out double clipRight)) continue;
+                Spend(clip.MaskEdges);
+                var spans = rows?.At(sampleY, clipLeft, clipRight);
+                if (spans is { Count: 0 }) continue;
                 while (next < edges.Count && edges[next].StartY <= sampleY) active.Add(edges[next++]);
                 active.RemoveAll(edge => edge.EndY <= sampleY);
                 Spend(active.Count);
@@ -497,7 +491,12 @@ internal sealed class FixedRasterSurface
                 double start = 0;
                 foreach (var hit in hits)
                 {
-                    if (Inside(winding)) AddSpan(Math.Max(start, clipLeft), Math.Min(hit.X, clipRight));
+                    if (Inside(winding))
+                    {
+                        if (spans is null) AddSpan(Math.Max(start, clipLeft), Math.Min(hit.X, clipRight));
+                        else
+                            foreach (var span in spans) AddSpan(Math.Max(start, span.Left), Math.Min(hit.X, span.Right));
+                    }
                     start = hit.X;
                     winding += hit.Direction;
                 }
@@ -662,23 +661,26 @@ internal sealed class FixedRasterSurface
 
     private static float Cross(Vector2 a, Vector2 b) => a.X * b.Y - a.Y * b.X;
 
-    private sealed record Contour(List<Vector2> Points, bool Closed);
+    private struct PixelCoverage { internal double Area, X, Y; }
     private readonly record struct Edge(double StartX, double StartY, double EndY, double Slope, int Direction);
     private readonly record struct Crossing(double X, int Direction);
 }
 
-/// <summary>A convex clip in full-page device-pixel coordinates. The default permits all pixels.</summary>
+/// <summary>A convex clip and optional outline masks in full-page device-pixel coordinates.</summary>
 internal readonly struct RasterClip
 {
     private static readonly RasterClip Empty = new([]);
     private readonly RasterPoint[]? _vertices;
     private readonly EllipseInterval[]? _ellipses;
+    private readonly MaskEdge[][]? _masks;
     private readonly RasterBounds _bounds;
 
-    private RasterClip(RasterPoint[] points, EllipseInterval[]? ellipses = null)
+    private RasterClip(RasterPoint[] points, EllipseInterval[]? ellipses = null, MaskEdge[][]? masks = null)
     {
         _vertices = points;
         _ellipses = ellipses;
+        _masks = masks;
+        MaskEdges = masks?.Sum(edges => edges.Length) ?? 0;
         _bounds = points.Length == 0 ? default : new(points.Min(point => point.X), points.Min(point => point.Y),
             points.Max(point => point.X), points.Max(point => point.Y));
     }
@@ -689,7 +691,7 @@ internal readonly struct RasterClip
         get
         {
             if (_vertices is null) return true;
-            if (_ellipses is not null || _vertices.Length != 4) return false;
+            if (_ellipses is not null || _masks is not null || _vertices.Length != 4) return false;
             foreach (var point in _vertices)
                 if (point.X != _bounds.Left && point.X != _bounds.Right || point.Y != _bounds.Top && point.Y != _bounds.Bottom)
                     return false;
@@ -699,6 +701,8 @@ internal readonly struct RasterClip
     internal RasterBounds Bounds => _vertices is null
         ? new(double.NegativeInfinity, double.NegativeInfinity, double.PositiveInfinity, double.PositiveInfinity)
         : _bounds;
+    internal int MaskEdges { get; }
+    internal long MaskWork(int rows) => (long)MaskEdges * rows * 4;
 
     internal RasterClip EnclosingPixels()
     {
@@ -734,6 +738,38 @@ internal readonly struct RasterClip
         var box = Rectangle(center.X - radiusX, center.Y - radiusY, radiusX * 2, radiusY * 2, Matrix3x2.Identity);
         // The interval of an affine ellipse at a fixed Y is itself centered on an affine function of Y.
         return new(box._vertices!, [new(center, radiusY, halfWidth, (ax * ay + bx * by) / radiusY)]);
+    }
+
+    internal static RasterClip Outline(FixedPathSegment[] segments, Matrix3x2 transform)
+    {
+        RasterPoint.CheckTransform(transform);
+        var edges = new List<MaskEdge>();
+        double left = double.PositiveInfinity, top = double.PositiveInfinity;
+        double right = double.NegativeInfinity, bottom = double.NegativeInfinity;
+        foreach (var contour in FixedDrawingPath.Flatten(segments, transform, 32_768))
+        {
+            var previous = RasterPoint.Transform(contour.Points[^1], transform);
+            foreach (var point in contour.Points)
+            {
+                var current = RasterPoint.Transform(point, transform);
+                if (!current.IsFinite) throw new InvalidDataException("裁剪轮廓坐标无效。");
+                left = Math.Min(left, current.X);
+                top = Math.Min(top, current.Y);
+                right = Math.Max(right, current.X);
+                bottom = Math.Max(bottom, current.Y);
+                if (previous.Y != current.Y)
+                {
+                    bool down = previous.Y < current.Y;
+                    var first = down ? previous : current;
+                    var last = down ? current : previous;
+                    edges.Add(new(first, last.Y, (last.X - first.X) / (last.Y - first.Y), down ? 1 : -1));
+                }
+                previous = current;
+            }
+        }
+        if (edges.Count == 0 || left >= right || top >= bottom) return Empty;
+        var box = Rectangle(left, top, right - left, bottom - top, Matrix3x2.Identity);
+        return new(box._vertices!, masks: [edges.ToArray()]);
     }
 
     /// <summary>Creates a clip from convex polygon vertices ordered around its perimeter.</summary>
@@ -785,7 +821,8 @@ internal readonly struct RasterClip
             next.Clear();
         }
         var ellipses = _ellipses is null ? other._ellipses : other._ellipses is null ? _ellipses : [.. _ellipses, .. other._ellipses];
-        return Create(current.ToArray(), ellipses);
+        var masks = _masks is null ? other._masks : other._masks is null ? _masks : [.. _masks, .. other._masks];
+        return Create(current.ToArray(), ellipses, masks);
 
         void Add(RasterPoint point)
         {
@@ -831,7 +868,7 @@ internal readonly struct RasterClip
         return left < right;
     }
 
-    private static RasterClip Create(RasterPoint[] points, EllipseInterval[]? ellipses = null)
+    private static RasterClip Create(RasterPoint[] points, EllipseInterval[]? ellipses = null, MaskEdge[][]? masks = null)
     {
         if (points.Any(point => !point.IsFinite)) throw new ArgumentException("裁剪区域坐标无效。");
         if (points.Length < 3) return Empty;
@@ -841,7 +878,52 @@ internal readonly struct RasterClip
         if (area == 0) return Empty;
         if (!double.IsFinite(area)) throw new ArgumentException("裁剪区域超出绘图预算。");
         if (area < 0) Array.Reverse(points);
-        return new(points, ellipses);
+        return new(points, ellipses, masks);
+    }
+
+    internal readonly record struct MaskInterval(double Left, double Right);
+    private readonly record struct MaskEdge(RasterPoint Start, double EndY, double Slope, int Winding);
+
+    internal sealed class MaskRows(RasterClip clip)
+    {
+        private List<MaskInterval> _current = [];
+        private List<MaskInterval> _next = [];
+        private readonly List<(double X, int Winding)> _crossings = [];
+
+        internal List<MaskInterval> At(double y, double left, double right)
+        {
+            _current.Clear();
+            _current.Add(new(left, right));
+            foreach (var edges in clip._masks!)
+            {
+                _crossings.Clear();
+                foreach (var edge in edges)
+                    if (edge.Start.Y <= y && y < edge.EndY)
+                        _crossings.Add((edge.Start.X + (y - edge.Start.Y) * edge.Slope, edge.Winding));
+                _crossings.Sort(static (a, b) => a.X.CompareTo(b.X));
+
+                _next.Clear();
+                int winding = 0, span = 0;
+                double previous = 0;
+                foreach (var (x, change) in _crossings)
+                {
+                    if (winding != 0 && x > previous)
+                    {
+                        while (span < _current.Count && _current[span].Right <= previous) span++;
+                        for (int i = span; i < _current.Count && _current[i].Left < x; i++)
+                        {
+                            double start = Math.Max(previous, _current[i].Left), end = Math.Min(x, _current[i].Right);
+                            if (start < end) _next.Add(new(start, end));
+                        }
+                    }
+                    winding += change;
+                    previous = x;
+                }
+                (_current, _next) = (_next, _current);
+                if (_current.Count == 0) break;
+            }
+            return _current;
+        }
     }
 
     private readonly record struct EllipseInterval(RasterPoint Center, double RadiusY, double HalfWidth, double Slope);

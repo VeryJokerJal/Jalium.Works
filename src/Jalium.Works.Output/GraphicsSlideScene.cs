@@ -8,7 +8,7 @@ internal sealed record GraphicsSlidePath(FixedPathSegment[] Segments, Matrix3x2 
 internal sealed record GraphicsSlideRaster(RasterAsset Asset, int? JpegColorTransform);
 internal sealed record GraphicsSlideItem(Matrix3x2 Transform, LogicalBounds? Clip, GraphicsSlidePath[] Paths,
     GraphicsSlideRaster? Raster = null, LogicalBounds? ImageBounds = null, SlideObject? Text = null,
-    SlidePictureMask PictureMask = SlidePictureMask.Rectangle, byte Opacity = 255)
+    SlidePictureMask PictureMask = SlidePictureMask.Rectangle, byte Opacity = 255, FixedPathSegment[]? PictureOutline = null)
 {
     internal RasterClip ClipRaster(RasterClip page, Matrix3x2 transform)
     {
@@ -16,7 +16,8 @@ internal sealed record GraphicsSlideItem(Matrix3x2 Transform, LogicalBounds? Cli
         var picture = PictureMask == SlidePictureMask.Ellipse
             ? RasterClip.Ellipse(frame.X, frame.Y, frame.Width, frame.Height, transform)
             : RasterClip.Rectangle(frame.X, frame.Y, frame.Width, frame.Height, transform);
-        return page.Intersect(picture);
+        var clip = page.Intersect(picture);
+        return PictureOutline is { } outline ? clip.Intersect(RasterClip.Outline(outline, transform)) : clip;
     }
 }
 internal sealed record GraphicsSlideScene(GraphicsSlideItem[] Items, int SegmentCount)
@@ -55,6 +56,10 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
             {
                 byte opacity = PictureAlpha(item);
                 if (opacity == 0) continue;
+                var outline = item.PictureMask is SlidePictureMask.Rectangle or SlidePictureMask.Ellipse ? null
+                    : SlidePictureGeometry.Outline(item.PictureMask, frame, item.PictureMaskAdjustments);
+                segments += outline?.Length ?? 0;
+                if (segments > MaximumSegments) return null;
                 if (item.Visual is { Kind: SlideVisualKind.Svg } svg && Vector(svg.AssetId) is { } vector)
                 {
                     var projection = vector.Drawing.Project(frame, item.Crop);
@@ -69,7 +74,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         segments += path.Length;
                         if (segments > MaximumSegments) return null;
                     }
-                    items.Add(new(transform, frame, paths, PictureMask: item.PictureMask, Opacity: opacity));
+                    items.Add(new(transform, frame, paths, PictureMask: item.PictureMask, Opacity: opacity, PictureOutline: outline));
                 }
                 else if (item.AssetId is { } id && Image(id) is { } image)
                 {
@@ -80,7 +85,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         destination = new(frame.X - width * crop.Left, frame.Y - height * crop.Top, width, height);
                     }
                     if (!Usable(destination)) return null;
-                    items.Add(new(transform, frame, [], image, destination, PictureMask: item.PictureMask, Opacity: opacity));
+                    items.Add(new(transform, frame, [], image, destination, PictureMask: item.PictureMask, Opacity: opacity, PictureOutline: outline));
                 }
                 else return null;
             }

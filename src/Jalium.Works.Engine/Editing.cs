@@ -1029,9 +1029,7 @@ internal static class DocumentValidation
                     (item.Visual is not null && item.Kind != SlideObjectKind.Image) ||
                     (item.PictureOpacity is { } opacity && (!(opacity is >= 0 and <= 1) ||
                         item.Kind != SlideObjectKind.Image || item.Visual is { Kind: not SlideVisualKind.Svg })) ||
-                    (item.PictureMask != SlidePictureMask.Rectangle &&
-                        (item.PictureMask != SlidePictureMask.Ellipse || item.Kind != SlideObjectKind.Image ||
-                         item.Visual?.Kind == SlideVisualKind.Model3D)) ||
+                    !SlidePictureGeometry.ValidMask(item) ||
                     (item.AssetId is { } assetId && (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Media) || !assets.ContainsKey(assetId))) ||
                     !SlidePictureAssets.ValidOriginal(item, assets) ||
                     (item.Crop is { } crop && (item.AssetId is null && item.Visual is null || !crop.IsValid)))

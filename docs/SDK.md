@@ -298,13 +298,20 @@ PowerPointSdk.RotateObjects(deck, slideId, [shapeId], 31, snapToFifteenDegrees: 
 
 ### 演示文稿图片裁剪与替换
 
-选中幻灯片上的独立图片，在右侧选择「裁剪图片」。拖动边缘或角部控制点可更新预览，浅色区域显示原图中被遮去的部分。可以切换矩形和椭圆。选择「应用」或按 `Enter` 提交一次可撤销编辑，按 `Esc` 取消。「恢复原图」会清除裁剪并恢复可用的原图范围。
+选中幻灯片上的独立图片，在右侧选择「裁剪图片」。拖动边缘或角部可更新预览，浅色区域显示被遮去的部分。可选矩形、圆角矩形、斜切角矩形、椭圆、三角形、直角三角形、菱形、平行四边形、梯形、五边形、六边形、八边形、箭头、燕尾、五角星、心形、十字和圆环。选择「应用」或按 `Enter` 提交一次可撤销编辑，按 `Esc` 取消。「重置裁剪」会清除裁剪范围和形状。
 
 ```csharp
 PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, new ImageCrop(.15, .10, .20, 0), SlidePictureMask.Ellipse);
 PowerPointSdk.SetPictureOpacity(deck, slideId, pictureId, .65);
 PowerPointSdk.ReplacePicture(deck, slideId, pictureId, await RasterAsset.OpenAsync(path));
 PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, null, SlidePictureMask.Rectangle);
+```
+
+`SetPictureCropWithAdjustments` 可在同一次编辑中设置裁剪、形状和该预设支持的 DrawingML 参数。例如，右箭头的 `adj1` 控制箭杆宽度，`adj2` 控制箭头长度。PPTX 和 JWORK 保留已识别的参数。自定义轮廓和未识别的预设会在 PPTX 打开时给出兼容提示。
+
+```csharp
+PowerPointSdk.SetPictureCropWithAdjustments(deck, slideId, pictureId, null,
+    SlidePictureMask.RightArrow, [new("adj1", 40_000), new("adj2", 65_000)]);
 ```
 
 `ImageCrop` 以原图的左、上、右、下比例描述可见源区域。SDK 可按标识编辑组合成员，并通过 `expectedRevision` 检查并发。替换资源保留对象标识、显示边界、裁剪、透明度、翻转、旋转和替代文字。默认控件模板的裁剪部件沿用变换层位置，以 `PART_CropTopLeft` 等八个部件独立定制外观。

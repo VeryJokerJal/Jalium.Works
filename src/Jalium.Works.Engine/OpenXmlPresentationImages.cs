@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using System.Xml.Linq;
 
 namespace Jalium.Works.Engine;
@@ -65,12 +66,43 @@ internal static partial class OpenXmlFormat
         ? new(Number(Attr(region, "l")) / 100_000, Number(Attr(region, "t")) / 100_000,
             Number(Attr(region, "r")) / 100_000, Number(Attr(region, "b")) / 100_000) : null;
 
-    private static SlidePictureMask ReadPictureMask(XElement? properties, out bool limited)
+    private static SlidePictureMask ReadPictureMask(XElement? properties, out ImmutableArray<SlidePictureMaskAdjustment> adjustments,
+        out bool limited)
     {
-        string? preset = Attr(Child(properties, "prstGeom"), "prst");
-        limited = preset is not (null or "rect" or "ellipse") || Child(properties, "custGeom") is not null;
-        return preset == "ellipse" ? SlidePictureMask.Ellipse : SlidePictureMask.Rectangle;
+        adjustments = default;
+        limited = Child(properties, "custGeom") is not null;
+        if (Child(properties, "prstGeom") is not { } geometry) return SlidePictureMask.Rectangle;
+        if (!SlidePictureGeometry.TryReadMask(Attr(geometry, "prst") ?? "", out var mask))
+        {
+            limited = true;
+            return SlidePictureMask.Rectangle;
+        }
+        if (Child(geometry, "avLst") is not { } guides) return mask;
+        var parsed = ImmutableArray.CreateBuilder<SlidePictureMaskAdjustment>();
+        foreach (var guide in guides.Elements())
+        {
+            if (parsed.Count == 3 || guide.Name != geometry.Name.Namespace + "gd" || Attr(guide, "name") is not { } name ||
+                Attr(guide, "fmla") is not { } formula || !formula.StartsWith("val ", StringComparison.Ordinal) ||
+                !int.TryParse(formula.AsSpan(4).Trim(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int value))
+            {
+                limited = true;
+                return mask;
+            }
+            parsed.Add(new(name, value));
+        }
+        if (parsed.Count == 0) return mask;
+        var candidates = parsed.ToImmutable();
+        if (SlidePictureGeometry.ValidAdjustments(mask, candidates)) adjustments = candidates;
+        else limited = true;
+        return mask;
     }
+
+    private static XElement WritePictureMask(SlideObject item) =>
+        new(A + "prstGeom", new XAttribute("prst", SlidePictureGeometry.NativeName(item.PictureMask)),
+            new XElement(A + "avLst", item.PictureMaskAdjustments.IsDefaultOrEmpty ? null :
+                item.PictureMaskAdjustments.Select(adjustment => new XElement(A + "gd",
+                    new XAttribute("name", adjustment.Name),
+                    new XAttribute("fmla", "val " + adjustment.Value.ToString(CultureInfo.InvariantCulture))))));
 
     private static XElement WriteRasterPicture(PackageWriter package, SlideObject item, ImmutableDictionary<Guid, RasterAsset> assets,
         int id, XElement? action,

@@ -104,6 +104,13 @@ internal sealed class WordTableDrawingCache
         internal override void ClipEllipse(FixedPageRect bounds)
             => Enter(new DrawingGroup { ClipGeometry = PathGeometry.CreateFromGeometry(new EllipseGeometry(Rectangle(bounds))) });
 
+        internal override void ClipOutline(FixedPathSegment[] outline)
+        {
+            var geometry = new StreamGeometry { FillRule = FillRule.Nonzero };
+            using (var writer = geometry.Open()) AppendPath(writer, outline, Matrix3x2.Identity, true);
+            Enter(new DrawingGroup { ClipGeometry = PathGeometry.CreateFromGeometry(geometry) });
+        }
+
         internal override void Transform(Matrix3x2 matrix) => Enter(new DrawingGroup
         {
             Transform = new MatrixTransform(new Matrix(matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M31, matrix.M32))

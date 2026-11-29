@@ -1,11 +1,8 @@
 using System.Globalization;
 using System.Numerics;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
-
-internal enum FixedPathVerb { Move, Line, Cubic, Close }
-
-internal readonly record struct FixedPathSegment(FixedPathVerb Verb, Vector2 End, Vector2 Control1 = default, Vector2 Control2 = default);
 
 internal static class FixedSvgPath
 {

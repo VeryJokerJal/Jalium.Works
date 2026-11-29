@@ -226,7 +226,7 @@ internal static partial class OpenXmlFormat
                             ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
                         if (asset is null && media is null && visual is null) continue;
                         var crop = PictureCrop(pictureFill);
-                        var mask = ReadPictureMask(properties, out bool limitedMask);
+                        var mask = ReadPictureMask(properties, out var maskAdjustments, out bool limitedMask);
                         var opacity = ReadPictureOpacity(blip, out bool limitedEffects);
                         var original = images.ReadOriginal(blip, slidePart, media is null && visual is null ? asset : null);
                         if (crop is { IsValid: false } || limitedEffects || limitedMask ||
@@ -239,6 +239,7 @@ internal static partial class OpenXmlFormat
                             Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: asset?.Id,
                             Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
                             { Media = media, Visual = visual, PictureMask = media is null ? mask : SlidePictureMask.Rectangle,
+                                PictureMaskAdjustments = media is null ? maskAdjustments : default,
                                 PictureOpacity = media is null ? opacity : null,
                                 OriginalPictureAssetId = original,
                                 ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
@@ -530,8 +531,7 @@ internal static partial class OpenXmlFormat
                 new XElement(A + "stretch", new XElement(A + "fillRect"))),
             new XElement(P + "spPr",
                 DesignTransform(bounds, rotation, item.FlipHorizontal, item.FlipVertical),
-                new XElement(A + "prstGeom", new XAttribute("prst", item.PictureMask == SlidePictureMask.Ellipse ? "ellipse" : "rect"),
-                    new XElement(A + "avLst"))));
+                WritePictureMask(item)));
 
         static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));
     }

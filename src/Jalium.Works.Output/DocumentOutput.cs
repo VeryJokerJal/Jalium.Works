@@ -1463,6 +1463,11 @@ public static partial class DocumentOutput
                 if (item.Kind == SlideObjectKind.Image)
                 {
                     if (includeImages && item.PictureMask == SlidePictureMask.Ellipse) canvas.ClipEllipse(bounds);
+                    else if (includeImages && item.PictureMask != SlidePictureMask.Rectangle)
+                    {
+                        canvas.ClipRect(bounds);
+                        canvas.ClipOutline(SlidePictureGeometry.Outline(item.PictureMask, item.Bounds, item.PictureMaskAdjustments));
+                    }
                     DrawSlideVisual(canvas, deck, item, bounds, includeImages);
                 }
                 else if (item.Kind == SlideObjectKind.Media && item.AssetId is { } assetId)

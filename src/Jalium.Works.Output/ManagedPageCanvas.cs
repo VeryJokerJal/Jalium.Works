@@ -14,6 +14,7 @@ public static partial class DocumentOutput
             internal override void Transform(Matrix3x2 value) => raster.Transform(value);
             internal override void ClipRect(FixedPageRect bounds) => raster.Clip(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
             internal override void ClipEllipse(FixedPageRect bounds) => raster.ClipEllipse(bounds);
+            internal override void ClipOutline(FixedPathSegment[] outline) => raster.ClipOutline(outline);
 
             internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false)
             {
@@ -74,6 +75,12 @@ public static partial class DocumentOutput
                 _clip = _clip.Intersect(RasterClip.Ellipse(bounds.Left, bounds.Top, bounds.Width, bounds.Height, _transform));
                 if (!_clip.IsEmpty)
                     page.Clip(NativePdfPath.FromSegments(GraphicsSlideReader.Ellipse(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom)));
+            }
+
+            internal override void ClipOutline(FixedPathSegment[] outline)
+            {
+                _clip = _clip.Intersect(RasterClip.Outline(outline, _transform));
+                if (!_clip.IsEmpty) page.Clip(NativePdfPath.FromSegments(outline));
             }
 
             internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false)

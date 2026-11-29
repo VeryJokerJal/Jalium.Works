@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -11,6 +12,12 @@ public static partial class PowerPointSdk
         SlidePictureMask? mask = null, long? expectedRevision = null) =>
         ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) => PictureChange(deck, slide,
             new SlidePictureCrop(picture).WithCrop(crop, mask ?? picture.PictureMask)), expectedRevision);
+
+    /// <summary>Changes the crop and the native DrawingML adjustment values of its preset mask.</summary>
+    public static EditResult SetPictureCropWithAdjustments(WorksSession session, Guid slideId, Guid pictureId, ImageCrop? crop,
+        SlidePictureMask mask, ImmutableArray<SlidePictureMaskAdjustment> adjustments, long? expectedRevision = null) =>
+        ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) => PictureChange(deck, slide,
+            new SlidePictureCrop(picture).WithCrop(crop, mask, adjustments)), expectedRevision);
 
     /// <summary>Changes picture opacity from zero (transparent) to one (original opacity), including group members.</summary>
     public static EditResult SetPictureOpacity(WorksSession session, Guid slideId, Guid pictureId, double opacity,

@@ -626,7 +626,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             double opacity = opacities?.GetValueOrDefault(item.Id, 1) ?? 1;
             if (CropDraft is { } cropped && CropSource is { } source && item.Id == cropped.Id)
             {
-                if (cropped.Crop is not null || cropped.PictureMask == SlidePictureMask.Ellipse)
+                if (cropped.Crop is not null || cropped.PictureMask != SlidePictureMask.Rectangle)
                 {
                     var sourceGeometry = PictureGeometry(source, area, scale);
                     var cropGeometry = PictureGeometry(cropped, area, scale);
@@ -650,14 +650,18 @@ public sealed partial class SlideArtwork : FrameworkElement
     {
         var bounds = item.Bounds;
         var rect = new Rect(area.X + bounds.X * scale, area.Y + bounds.Y * scale, bounds.Width * scale, bounds.Height * scale);
-        Geometry geometry = item.PictureMask == SlidePictureMask.Ellipse ? PictureEllipse(rect) : new RectangleGeometry(rect);
-        if (item.Rotation != 0)
-            geometry.Transform = new RotateTransform(item.Rotation, rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+        var geometry = SlidePictureVisuals.Outline(item.PictureMask, rect, item.PictureMaskAdjustments);
+        double cx = rect.X + rect.Width / 2, cy = rect.Y + rect.Height / 2;
+        if (SlideObjectTree.ReflectArtwork(item))
+        {
+            var transform = new TransformGroup();
+            transform.Children.Add(new ScaleTransform(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1, cx, cy));
+            if (item.Rotation != 0) transform.Children.Add(new RotateTransform(item.Rotation, cx, cy));
+            geometry.Transform = transform;
+        }
+        else if (item.Rotation != 0) geometry.Transform = new RotateTransform(item.Rotation, cx, cy);
         return geometry;
     }
-
-    // Native drawing targets use path clips for curves, while primitive clips can be reduced to their bounds.
-    private static PathGeometry PictureEllipse(Rect bounds) => PathGeometry.CreateFromGeometry(new EllipseGeometry(bounds));
 
     private void DrawMorph(DrawingContext context, Rect area, double scale, SlideMorphFrame morph,
         ImmutableArray<SlideObject> outgoing, ImmutableArray<SlideObject> incoming)
@@ -724,9 +728,10 @@ public sealed partial class SlideArtwork : FrameworkElement
                 DrawChart(context, item, bounds);
                 break;
             case SlideObjectKind.Image:
-                if (item.PictureMask == SlidePictureMask.Ellipse) context.PushClip(PictureEllipse(bounds));
+                if (item.PictureMask != SlidePictureMask.Rectangle)
+                    context.PushClip(SlidePictureVisuals.Outline(item.PictureMask, bounds, item.PictureMaskAdjustments));
                 DrawImage(context, item, bounds, opacity * (item.PictureOpacity ?? 1));
-                if (item.PictureMask == SlidePictureMask.Ellipse) context.Pop();
+                if (item.PictureMask != SlidePictureMask.Rectangle) context.Pop();
                 break;
             case SlideObjectKind.Media:
                 DrawMedia(context, item, bounds, scale);

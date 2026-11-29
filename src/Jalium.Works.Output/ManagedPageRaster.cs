@@ -66,6 +66,9 @@ public static partial class DocumentOutput
             internal void ClipEllipse(FixedPageRect bounds) =>
                 _clip = _clip.Intersect(RasterClip.Ellipse(bounds.Left, bounds.Top, bounds.Width, bounds.Height, _transform));
 
+            internal void ClipOutline(FixedPathSegment[] outline) =>
+                _clip = _clip.Intersect(RasterClip.Outline(outline, _transform));
+
             internal void DrawSpan(string text, ManagedOpenTypeFont? font, float left, float baseline, uint color,
                 float underlineWidth, PositionedGlyph[]? shaped)
             {

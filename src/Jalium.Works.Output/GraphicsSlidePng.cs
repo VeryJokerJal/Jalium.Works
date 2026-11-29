@@ -74,7 +74,6 @@ internal static partial class PngPageWriter
 {
     internal static bool FitsGraphicsTileBudget(GraphicsSlideScene scene, double width, double height, PngPageReceipt receipt, CancellationToken token)
     {
-        const int tileWidth = TileWidth + Guard * 2, tileHeight = TileHeight + Guard * 2;
         var pageToDevice = PageToDevice(receipt);
         var page = RasterClip.Rectangle(0, 0, width, height, pageToDevice);
         long work = 0;
@@ -84,12 +83,7 @@ internal static partial class PngPageWriter
             var transform = item.Transform * pageToDevice;
             var clip = item.ClipRaster(page, transform);
             if (clip.IsEmpty) continue;
-            if (item.Raster is not null)
-            {
-                var bounds = clip.Bounds;
-                work += (long)Math.Min(tileWidth, Math.Ceiling(bounds.Right - bounds.Left) + 2) *
-                    (long)Math.Min(tileHeight, Math.Ceiling(bounds.Bottom - bounds.Top) + 2);
-            }
+            if (item.Raster is not null) work += EstimateManagedImageTileWork(clip);
             work += EstimatePathsTileWork(item.Paths, transform, clip, item.Opacity, token);
             if (work > FixedRasterSurface.MaximumWork) return false;
         }
@@ -142,8 +136,9 @@ internal static partial class PngPageWriter
     {
         if (footprint.IsEmpty) return 0;
         var bounds = footprint.Bounds;
-        return (long)Math.Min(TileWidth + Guard * 2, Math.Ceiling(bounds.Right - bounds.Left) + 2) *
-            (long)Math.Min(TileHeight + Guard * 2, Math.Ceiling(bounds.Bottom - bounds.Top) + 2);
+        int rows = (int)Math.Min(TileHeight + Guard * 2, Math.Ceiling(bounds.Bottom - bounds.Top) + 2);
+        long area = (long)Math.Min(TileWidth + Guard * 2, Math.Ceiling(bounds.Right - bounds.Left) + 2) * rows;
+        return footprint.MaskEdges == 0 ? area : area * 5 + footprint.MaskWork(rows);
     }
 
     internal static Matrix3x2 PageToDevice(PngPageReceipt receipt)

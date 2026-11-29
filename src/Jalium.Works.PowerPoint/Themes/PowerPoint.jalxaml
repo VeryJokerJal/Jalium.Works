@@ -6,6 +6,18 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <DataTemplate x:Key="Works.PictureMaskOption">
+    <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="43" Margin="2" Padding="2,3"
+                    HorizontalContentAlignment="Center" IsCurrent="{Binding IsCurrent}" Command="{Binding Command}"
+                    CommandParameter="{Binding Mask}" AccessibleName="{Binding AccessibleName}" ToolTip="{Binding AccessibleName}">
+      <StackPanel>
+        <Path Data="{Binding Icon}" Fill="{DynamicResource Works.Accent}" Width="24" Height="16"
+              HorizontalAlignment="Center" Stretch="Uniform" IsHitTestVisible="False" />
+        <TextBlock Text="{Binding Label}" Foreground="{DynamicResource Works.Ink}" FontSize="10"
+                   HorizontalAlignment="Center" Margin="0,1,0,0" IsHitTestVisible="False" />
+      </StackPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
   <DataTemplate x:Key="Works.Thumbnail">
     <sdk:WorkButton Height="115" Margin="0,0,0,7" Padding="7,5" HorizontalContentAlignment="Stretch"
                       IsCurrent="{Binding IsCurrent}" Command="{Binding SelectCommand}" automation:AutomationProperties.Name="{Binding Label}">
@@ -789,14 +801,12 @@
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10">
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="裁剪形状" Margin="0,0,0,7" />
-                        <UniformGrid Columns="2" Margin="0,0,0,8">
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="矩形" IsCurrent="{Binding Picture.Rectangle}"
-                                          Command="{Binding Picture.SetMask}" CommandParameter="Rectangle" Margin="0,0,4,0" Height="30"
-                                          automation:AutomationProperties.Name="裁剪为矩形" />
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="椭圆" IsCurrent="{Binding Picture.Ellipse}"
-                                          Command="{Binding Picture.SetMask}" CommandParameter="Ellipse" Margin="4,0,0,0" Height="30"
-                                          automation:AutomationProperties.Name="裁剪为椭圆" />
-                        </UniformGrid>
+                        <sdk:WorkItemsControl ItemsSource="{Binding Picture.Masks}" ItemTemplate="{StaticResource Works.PictureMaskOption}"
+                                              Margin="-2,0,-2,8" automation:AutomationProperties.Name="图片裁剪形状">
+                          <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                          </ItemsControl.ItemsPanel>
+                        </sdk:WorkItemsControl>
                         <UniformGrid Columns="2">
                           <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Picture.Cancel}"
                                           Height="31" Margin="0,0,4,0" ToolTip="取消裁剪（Esc）" automation:AutomationProperties.Name="取消裁剪" />
@@ -805,7 +815,7 @@
                         </UniformGrid>
                       </StackPanel>
                     </Border>
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="恢复原图" Command="{Binding Picture.Reset}"
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="重置裁剪" Command="{Binding Picture.Reset}"
                                     Visibility="{Binding Picture.ResetVisibility}" HorizontalAlignment="Left" Height="28" Margin="0,7,0,0" />
                   </StackPanel>
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="媒体设置" Command="{Binding ToggleMediaCommand}"

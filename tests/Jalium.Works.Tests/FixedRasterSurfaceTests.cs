@@ -1,4 +1,5 @@
 using System.Numerics;
+using Jalium.Works.Engine;
 using Jalium.Works.Output;
 
 namespace Jalium.Works.Tests;

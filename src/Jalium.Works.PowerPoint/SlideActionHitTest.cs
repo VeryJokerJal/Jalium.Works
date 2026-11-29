@@ -49,8 +49,14 @@ internal static class SlideActionHitTest
             if (item.FlipVertical) dy = -dy;
             return OnLine(dx + halfWidth, dy + halfHeight, bounds.Width, bounds.Height, lineTolerance);
         }
-        if (item.Kind != SlideObjectKind.Ellipse && item.PictureMask != SlidePictureMask.Ellipse)
-            return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
+        if (item.Kind == SlideObjectKind.Image)
+        {
+            if (item.FlipHorizontal) dx = -dx;
+            if (item.FlipVertical) dy = -dy;
+            return SlidePictureGeometry.Contains(item.PictureMask, bounds.Width, bounds.Height,
+                dx + halfWidth, dy + halfHeight, item.PictureMaskAdjustments);
+        }
+        if (item.Kind != SlideObjectKind.Ellipse) return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
         double nx = dx / halfWidth, ny = dy / halfHeight;
         return nx * nx + ny * ny <= 1;
     }

@@ -35,7 +35,7 @@ public partial class SlideStage
     internal void SetPictureCropMask(SlidePictureMask mask)
     {
         if (_pictureCrop is not { } mode || mode.Draft.PictureMask == mask) return;
-        mode.Draft = mode.Draft with { PictureMask = mask };
+        mode.Draft = mode.Draft with { PictureMask = mask, PictureMaskAdjustments = default };
         Focus();
         UpdatePictureCrop();
     }

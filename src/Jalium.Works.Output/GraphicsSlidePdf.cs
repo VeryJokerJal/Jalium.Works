@@ -70,6 +70,7 @@ internal static class GraphicsSlidePdf
                     page.Clip(item.PictureMask == SlidePictureMask.Ellipse
                         ? Path(GraphicsSlideReader.Ellipse((float)clip.X, (float)clip.Y, (float)(clip.X + clip.Width), (float)(clip.Y + clip.Height)))
                         : Rectangle(clip));
+                if (item.PictureOutline is { } outline) page.Clip(Path(outline));
                 if (item.Raster is { } raster && !RecordImage(page, raster, item.ImageBounds!, item.Opacity)) return false;
                 DrawPaths(page, item.Paths, item.Clip is { } frame ? new(frame.X, frame.Y, frame.Width, frame.Height) : null, item.Opacity);
                 if (item.Text is { } text && (drawText is null || !drawText(text))) return false;
