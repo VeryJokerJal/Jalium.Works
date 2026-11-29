@@ -56,7 +56,9 @@ public static partial class WordSdk
         {
             Fields = [.. updated.Fields.Add(new(Guid.NewGuid(), offset, placeholder.Length, definition)).OrderBy(item => item.Start)]
         };
-        return new ReplaceParagraphs(document.Paragraphs.SetItem(index, updated), UseSuppliedPictures: true,
+        var next = TextNavigation.RemapBookmarkEdit(document, document with { Paragraphs = document.Paragraphs.SetItem(index, updated) },
+            paragraph.Id, offset, 0, placeholder.Length);
+        return new ReplaceParagraphs(next.Paragraphs, next.Tables, UseSuppliedPictures: true,
             UseSuppliedFields: true, UseSuppliedNavigation: true);
     }
 
@@ -191,6 +193,8 @@ public static partial class WordSdk
             int newEnd = target.Start + value.Length;
             next = TextNotes.Remap(model, TextComments.Remap(model, next, (original.Id, target.Start, end, newEnd)),
                 (original.Id, target.Start, end, newEnd));
+            if (!original.Text.AsSpan(target.Start, target.Length).SequenceEqual(value))
+                next = TextNavigation.RemapBookmarkEdit(model, next, original.Id, target.Start, target.Length, value.Length);
             model = TextEditingProtectionPolicy.AfterEdit(model, next,
                 new ReviseText(original.Id, target.Start, target.Length, [new TextRun(value)], "Mail merge", default, Guid.Empty));
         }

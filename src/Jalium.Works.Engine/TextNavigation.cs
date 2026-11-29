@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
@@ -7,7 +8,15 @@ public enum TextLinkKind { External, Bookmark }
 public sealed record ParagraphLink(Guid Id, int Start, int Length, TextLinkKind Kind, string Target,
     string? ScreenTip = null, string? TargetAnchor = null);
 
-public sealed record ParagraphBookmark(Guid Id, string Name, int Start, int Length = 0);
+/// <summary>A local file request that a host can open after the user follows a link.</summary>
+public sealed record TextFileLinkTarget(string Path, string? Bookmark);
+
+public sealed record ParagraphBookmark(Guid Id, string Name, int Start, int Length = 0)
+{
+    /// <summary>The endpoint in another paragraph. Length describes bookmarks contained in this paragraph.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextRangePoint? End { get; init; }
+}
 
 public sealed record SetParagraphNavigation(Guid ParagraphId, ImmutableArray<ParagraphLink> Links, ImmutableArray<ParagraphBookmark> Bookmarks)
     : DocumentEdit
@@ -18,17 +27,18 @@ public sealed record SetParagraphNavigation(Guid ParagraphId, ImmutableArray<Par
     {
         if (document is not TextDocument text)
             throw new InvalidOperationException("当前文档不支持正文导航。");
-        int index = DocumentValidation.IndexOf(text.Paragraphs, paragraph => paragraph.Id == ParagraphId);
-        var previous = text.Paragraphs[index];
+        var previous = TextNavigation.Story(text).FirstOrDefault(paragraph => paragraph.Id == ParagraphId)
+            ?? throw new EditConflictException("此链接或书签所在的段落已经移除。");
         if (!Links.IsDefault && !Bookmarks.IsDefault && previous.Links.SequenceEqual(Links) && previous.Bookmarks.SequenceEqual(Bookmarks))
             return text;
-        var paragraphs = text.Paragraphs.SetItem(index, previous with { Links = Links, Bookmarks = Bookmarks });
-        DocumentValidation.TextBody(paragraphs, text.Tables, text.Assets);
-        return text with { Paragraphs = paragraphs };
+        var updated = TextNavigation.RewriteParagraphs(text, paragraph => paragraph.Id == ParagraphId
+            ? paragraph with { Links = Links, Bookmarks = Bookmarks } : paragraph);
+        DocumentValidation.TextBody(updated.Paragraphs, updated.Tables, updated.Assets);
+        return updated;
     }
 }
 
-public static class TextNavigation
+public static partial class TextNavigation
 {
     internal const int MaximumPerParagraph = 1024;
     internal const int MaximumBookmarkCount = 8192;
@@ -45,6 +55,47 @@ public static class TextNavigation
         target = address;
         if (!string.IsNullOrEmpty(link.TargetAnchor) && address.Scheme is "http" or "https")
             target = new UriBuilder(address) { Fragment = link.TargetAnchor }.Uri;
+        return true;
+    }
+
+    /// <summary>Resolves local paths without opening files or making network requests.</summary>
+    public static bool TryFileTarget(ParagraphLink link, string? sourcePath, out TextFileLinkTarget? target)
+    {
+        target = null;
+        if (link.Kind != TextLinkKind.External || !ValidTarget(link.Kind, link.Target, link.TargetAnchor, link.ScreenTip))
+            return false;
+        int hash = link.Target.IndexOf('#');
+        string address = hash < 0 ? link.Target : link.Target[..hash];
+        string? bookmark = link.TargetAnchor ?? (hash < 0 ? null : Uri.UnescapeDataString(link.Target[(hash + 1)..]));
+        if (address.Length == 0 || bookmark?.Any(char.IsControl) == true) return false;
+        string path;
+        if (Uri.TryCreate(address, UriKind.Absolute, out var uri))
+        {
+            if (!uri.IsFile || uri.IsUnc || uri.Host.Length != 0 || !string.IsNullOrEmpty(uri.Query)) return false;
+            path = uri.LocalPath;
+        }
+        else path = Uri.UnescapeDataString(address);
+        path = path.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar);
+        if (path.Any(char.IsControl) || path.StartsWith(new string(Path.DirectorySeparatorChar, 2), StringComparison.Ordinal))
+            return false;
+        try
+        {
+            if (!Path.IsPathFullyQualified(path))
+            {
+                if (Path.IsPathRooted(path) || sourcePath is null || !Path.IsPathFullyQualified(sourcePath)) return false;
+                path = Path.Combine(Path.GetDirectoryName(sourcePath)!, path);
+            }
+            if (path.StartsWith(new string(Path.DirectorySeparatorChar, 2), StringComparison.Ordinal) ||
+                path.AsSpan(OperatingSystem.IsWindows() ? 2 : 0).Contains(':'))
+                return false;
+            path = Path.GetFullPath(path);
+            _ = DocumentStore.FormatForPath(path);
+        }
+        catch (Exception error) when (error is ArgumentException or NotSupportedException or IOException)
+        {
+            return false;
+        }
+        target = new(path, string.IsNullOrEmpty(bookmark) ? null : bookmark);
         return true;
     }
 
@@ -127,9 +178,10 @@ public static class TextNavigation
         foreach (var bookmark in paragraph.Bookmarks)
         {
             if (bookmark is null || bookmark.Id == Guid.Empty || !ids.Add(bookmark.Id) ||
-                !ValidSpan(text, bookmark.Start, bookmark.Length) || !IsBookmarkName(bookmark.Name) ||
+                !ValidSpan(text, bookmark.Start, bookmark.Length) || bookmark.End is not null && bookmark.Length != 0 ||
+                !IsBookmarkName(bookmark.Name) ||
                 !bookmarkNames.Add(bookmark.Name) || bookmarkNames.Count > MaximumBookmarkCount)
-                throw new InvalidDataException("书签名称必须在文档中唯一，且书签范围必须位于同一段落。");
+                throw new InvalidDataException("书签名称必须在文档中唯一，且书签起点必须位于有效的文字位置。");
         }
     }
 
@@ -189,7 +241,7 @@ public static class TextNavigation
         {
             bookmarks = old.Bookmarks.Select(bookmark =>
             {
-                if (TextHeadingReferences.IsHeadingBookmark(bookmark.Name) && old.Id == next.Id)
+                if (bookmark.End is null && TextHeadingReferences.IsHeadingBookmark(bookmark.Name) && old.Id == next.Id)
                     return bookmark with { Start = 0, Length = after.Length };
                 var span = Locate(bookmark.Start, bookmark.Length);
                 return bookmark with { Start = span.Start, Length = span.Length };

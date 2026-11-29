@@ -105,7 +105,12 @@ public sealed class WordRichPastePreview
         var paragraphs = document.Paragraphs.Take(_first)
             .Concat(replacement.Select(item => item.Runs.IsEmpty ? item with { Runs = [new TextRun("")] } : item))
             .Concat(document.Paragraphs.Skip(_last + 1)).ToImmutableArray();
-        var edit = new ReplaceParagraphs(paragraphs, incomingTables.ToImmutable(), UseSuppliedPictures: true,
+        var projected = document with { Paragraphs = paragraphs, Tables = incomingTables.ToImmutable() };
+        var updated = sameParagraph && replacement.Count == 1
+            ? TextNavigation.RemapBookmarkEdit(document, projected, Start.ParagraphId, Start.Offset,
+                End.Offset - Start.Offset, caret.Offset - Start.Offset)
+            : TextNavigation.RemapBookmarks(document, projected, spanningOnly: true);
+        var edit = new ReplaceParagraphs(updated.Paragraphs, updated.Tables, UseSuppliedPictures: true,
             UseSuppliedFields: true, UseSuppliedNavigation: true, RevisionAuthor: revisionAuthor, RevisionTime: DateTimeOffset.UtcNow)
         {
             AddAssets = Source.Assets.IsEmpty ? default : Source.Assets.Values.ToImmutableArray()
@@ -142,7 +147,7 @@ public sealed class WordRichPastePreview
             int from = Math.Max(start, link.Start), to = Math.Min(end, link.Start + link.Length);
             return link with { Start = from - start, Length = to - from };
         }).Where(link => link.Length > 0).ToImmutableArray();
-        var bookmarks = source.Bookmarks.Where(bookmark => bookmark.Start >= start &&
+        var bookmarks = source.Bookmarks.Where(bookmark => bookmark.End is null && bookmark.Start >= start &&
             (prefix ? bookmark.Start < end : bookmark.Start <= end)).Select(bookmark =>
                 bookmark with { Start = bookmark.Start - start, Length = Math.Min(bookmark.Length, end - bookmark.Start) }).ToImmutableArray();
         var fields = source.Fields.Where(field => field.Start >= start && field.Start < end &&

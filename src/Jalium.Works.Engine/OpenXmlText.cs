@@ -156,6 +156,7 @@ internal static partial class OpenXmlFormat
             CustomXmlItems = controls.ReadItems(),
             NativeGlossaryXml = glossary
         };
+        document = navigation.Complete(document);
         return TextReferenceFields.WithLinks(KeepKnownWordCharacterStyles(document with
         {
             CommentThreads = comments.Complete(document), Revisions = revisions.Complete(), Notes = notes.Complete(),
@@ -634,7 +635,7 @@ internal static partial class OpenXmlFormat
         var content = new List<XElement>();
         var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
         var notes = new WordNoteWriter(package, document, relationships);
-        var navigation = new TextNavigationWriter(package, new WordCommentWriter(package, document, relationships),
+        var navigation = new TextNavigationWriter(package, document, new WordCommentWriter(package, document, relationships),
             new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document),
             TextStyleResolver.HyperlinkStyleId(document.Styles) ?? "Hyperlink");
         var pictures = new WordPictureWriter(package, document.Assets);

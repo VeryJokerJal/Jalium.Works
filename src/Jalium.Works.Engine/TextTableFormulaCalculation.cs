@@ -183,7 +183,7 @@ internal sealed partial class TextTableFormulaCalculation(TextDocument document,
             }
             if (changed) tables[tableIndex] = table with { Rows = rows.MoveToImmutable() };
         }
-        return TextFieldCacheAnchors.Rebase(document with { Tables = tables.MoveToImmutable() }, changes);
+        return TextFieldCacheAnchors.Rebase(document, document with { Tables = tables.MoveToImmutable() }, changes);
     }
 
     private sealed class TableContext(TextTable table)

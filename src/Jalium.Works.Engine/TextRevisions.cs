@@ -317,7 +317,8 @@ internal static class TextRevisions
         var runs = pieces.Before.AddRange(replacement).AddRange(pieces.After);
         int newLength = RunText(replacement).Length;
         var normal = runs.IsEmpty ? [new TextRun("")] : runs;
-        var changed = length == newLength && paragraph.Text.AsSpan(start, length).SequenceEqual(RunText(replacement))
+        bool sameText = length == newLength && paragraph.Text.AsSpan(start, length).SequenceEqual(RunText(replacement));
+        var changed = sameText
             ? paragraph with { Runs = normal }
             : TextNavigation.ReplaceRunsAt(paragraph, normal, start, end, newLength, preserveFields: true);
         var body = document.Paragraphs.IndexOf(paragraph);
@@ -331,6 +332,7 @@ internal static class TextRevisions
         };
         result = TextComments.Remap(document, result, (paragraph.Id, start, end, start + newLength));
         result = TextNotes.Remap(document, result, (paragraph.Id, start, end, start + newLength));
+        if (!sameText) result = TextNavigation.RemapBookmarkEdit(document, result, paragraph.Id, start, length, newLength);
         DocumentValidation.TextBody(result.Paragraphs, result.Tables, result.Assets);
         if (checkControlLocks) TextContentControls.CheckLocks(document, result.Paragraphs, result.Tables);
         TextComments.Validate(result);

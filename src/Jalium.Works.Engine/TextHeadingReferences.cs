@@ -59,7 +59,7 @@ internal static class TextHeadingReferences
                 return rows == table.Rows ? table : table with { Rows = rows };
             })
         };
-        return TextFieldCacheAnchors.Rebase(updated, changes);
+        return TextFieldCacheAnchors.Rebase(document, updated, changes);
 
         TextParagraph Replace(TextParagraph paragraph) => projections.TryGetValue(paragraph.Id, out var computed) ? computed.Paragraph : paragraph;
 

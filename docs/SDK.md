@@ -233,7 +233,11 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 [编号、分节、表格、筛选与页面设置的独立及远程示例](../samples/Jalium.Works.Sdk.Headless/StructuredEditingExample.cs)
 
-`SetParagraphNavigation` 在一个正文段落中设置 `ParagraphLink` 和 `ParagraphBookmark`。起点和长度使用段落正文的 UTF-16 偏移，边界须落在完整字符之间。书签名称在文档中唯一，链接目标可以是书签名或外部地址。DOCX 和 JWORK 保留标识和目标。单次段落替换会调整相邻和部分重叠的链接范围。`TextNavigation.TryBrowserTarget` 为交互宿主检查 Web 或邮件目标。
+### 书签和链接
+
+`WordSdk.GetBookmarks(session, revision)` 返回含起点和终点的 `TextBookmarkRange`。`SetBookmark(session, bookmark, expectedRevision)` 设置一个书签，`RemoveBookmark` 按标识移除。两个端点使用段落标识和 UTF-16 偏移，可以位于同一段落，也可以跨正文或表格段落。书签名称在文档中唯一，查找时忽略大小写。`TextNavigation.BookmarkText` 以换行符连接跨段选区。DOCX 和 JWORK 保留范围、名称和稳定标识。
+
+`SetParagraphNavigation` 设置单段的 `ParagraphLink` 和书签。链接目标可以是书签名或外部地址。打开链接前，宿主可调用 `TextNavigation.TryBrowserTarget` 解析 HTTP、HTTPS 和 mailto 地址，或调用 `TextNavigation.TryFileTarget` 按源文档目录解析 Works 支持的本地文件。解析过程只计算目标地址。`WordEditor.FileLinkRequested` 响应用户在侧栏的打开操作，宿主用自己的文件打开方式处理事件，并可调用目标编辑器的 `NavigateToBookmark`。
 
 `SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、JWORK 和 PDF 支持这一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 

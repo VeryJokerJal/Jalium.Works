@@ -159,8 +159,11 @@ public partial class WordEditor
     {
         _revisionInput = null;
         if (!CanEdit || Session?.Snapshot.Document is not TextDocument document ||
-            !document.TrackTextRevisions && document.EditingProtection is not { IsActive: true, Mode: TextEditingMode.ReadOnly } ||
             ReadNavigationRange(document) is not { } range) return;
+        if (!document.TrackTextRevisions && document.EditingProtection is not { IsActive: true, Mode: TextEditingMode.ReadOnly } &&
+            !TextNavigation.Bookmarks(document).Any(bookmark =>
+                bookmark.Start.ParagraphId == range.ParagraphId || bookmark.End.ParagraphId == range.ParagraphId))
+            return;
         int start = range.Start, end = start + range.Length;
         if (delete is Key.Back && start == end && start > 0)
         {
@@ -192,7 +195,12 @@ public partial class WordEditor
         if (before == after || addedLength < 0 || !TextComments.ValidRange(after, hint.Start, addedLength) ||
             !before.AsSpan(0, hint.Start).SequenceEqual(after.AsSpan(0, hint.Start)) ||
             !before.AsSpan(hint.Start + hint.Length).SequenceEqual(after.AsSpan(hint.Start + addedLength))) return null;
-        return new ReviseText(original.Id, hint.Start, hint.Length, TextRevisions.Slice(replacement.Runs, hint.Start, addedLength),
+        var inserted = TextRevisions.Slice(replacement.Runs, hint.Start, addedLength);
+        if (inserted.Any(run => run.Equation is not null || run.ContentControl is not null) ||
+            !document.TrackTextRevisions && document.EditingProtection?.IsActive != true &&
+            original.Fields.Any(field => field.Start <= hint.Start + hint.Length && hint.Start <= field.Start + field.Length))
+            return null;
+        return new ReviseText(original.Id, hint.Start, hint.Length, inserted,
             CurrentRevisionAuthor, now, Guid.NewGuid()) { RespectTracking = true };
     }
 }

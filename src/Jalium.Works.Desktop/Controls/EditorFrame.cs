@@ -58,6 +58,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         {
             workspace.BindProofingDictionary(word);
             word.PersonalProofingWordAdded += OnProofingWordAdded;
+            word.FileLinkRequested += OpenWordFileLink;
         }
         if (Editor is PdfReader reader)
         {
@@ -209,6 +210,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     }
     private void OnProofingWordAdded(object? sender, TextProofingTerm term) => _workspace.AddPersonalProofingWord(sender, term);
     private void OpenPdfCopy(object? sender, string path) => _ = _workspace.Run(() => _workspace.OpenPathAsync(path));
+    private void OpenWordFileLink(object? sender, TextFileLinkTarget target) => _ = _workspace.Run(() => _workspace.OpenWordFileLinkAsync(target));
     private void OnZoomChanged(object? sender, EventArgs e)
     {
         Notify(nameof(ZoomLabel));
@@ -242,7 +244,11 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Session.Changed -= OnSessionChanged;
         Editor.StatusChanged -= OnViewState;
         Editor.ZoomChanged -= OnZoomChanged;
-        if (Editor is WordEditor word) word.PersonalProofingWordAdded -= OnProofingWordAdded;
+        if (Editor is WordEditor word)
+        {
+            word.PersonalProofingWordAdded -= OnProofingWordAdded;
+            word.FileLinkRequested -= OpenWordFileLink;
+        }
         if (Editor is PdfReader reader)
         {
             reader.PageCopySaved -= OpenPdfCopy;

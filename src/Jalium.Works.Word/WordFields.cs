@@ -111,6 +111,7 @@ public static partial class WordSdk
                     !(code.Kind is WordFieldKind.Reference or WordFieldKind.NumberReference && TextHeadingReferences.IsHeadingBookmark(code.Target!)) &&
                     !TextFields.OverlapsInlineObject(item.Paragraph, item.Field)).ToArray();
             if (candidates.Length == 0) return new(current, changed.Count);
+            var order = ParagraphOrder(paragraphs);
             var bookmarks = ReferenceTargets(current, paragraphs);
             var sequences = ResolveSequences(paragraphs, current.Styles);
             ImmutableDictionary<Guid, TextListMarker>? numbering = null;
@@ -158,7 +159,10 @@ public static partial class WordSdk
                         layout!.Locations.TryGetValue(new(mark.paragraph.Id, mark.bookmark.Start), out var target) =>
                         ReferenceCache(paragraph, field, code, target.PageLabel.ToString(CultureInfo.InvariantCulture)),
                     WordFieldKind.Reference when bookmarks.TryGetValue(code.Target!, out var mark) => ReferenceCache(paragraph, field, code,
-                        IsRecursive(paragraph, field, mark) ? null : mark.paragraph.Text.Substring(mark.bookmark.Start, mark.bookmark.Length),
+                        IsRecursive(paragraph, field, mark, order) ? null : mark.bookmark.End is null
+                            ? mark.paragraph.Text.Substring(mark.bookmark.Start, mark.bookmark.Length)
+                            : TextNavigation.BookmarkText(current, TextNavigation.Range(mark.paragraph, mark.bookmark),
+                                DocumentValidation.MaximumParagraphCharacters + 1),
                         recursive: true),
                     WordFieldKind.NumberReference when bookmarks.TryGetValue(code.Target!, out var mark) => ReferenceCache(paragraph, field, code,
                         TextReferenceFields.ParagraphNumber(numbering ??= TextNumbering.Resolve(current), mark.paragraph.Id)),
@@ -176,6 +180,7 @@ public static partial class WordSdk
             }
 
             bool updated = false;
+            var changes = new Dictionary<Guid, List<TextCacheChange>>();
             var updatedBody = anchored.Paragraphs.Select(Update).ToImmutableArray();
             var updatedTables = anchored.Tables.Select(table => table with
             {
@@ -185,7 +190,7 @@ public static partial class WordSdk
                 })]
             }).ToImmutableArray();
             if (!updated && ReferenceEquals(current, anchored)) return new(current, changed.Count);
-            current = anchored with { Paragraphs = updatedBody, Tables = updatedTables };
+            current = TextNavigation.RemapBookmarks(anchored, anchored with { Paragraphs = updatedBody, Tables = updatedTables }, changes);
 
             TextParagraph Update(TextParagraph paragraph)
             {
@@ -194,7 +199,16 @@ public static partial class WordSdk
                 {
                     var field = paragraph.Fields.Single(item => item.Id == id);
                     var next = TextFields.ApplyCache(paragraph, field, value.Text, value.Links, value.ReplaceLinks, value.ReferenceLink);
-                    if (!ReferenceEquals(next, paragraph)) { changed.Add(id); updated = true; }
+                    if (!ReferenceEquals(next, paragraph))
+                    {
+                        changed.Add(id);
+                        updated = true;
+                        if (!paragraph.Text.AsSpan(field.Start, field.Length).SequenceEqual(value.Text))
+                        {
+                            if (!changes.TryGetValue(paragraph.Id, out var ranges)) changes.Add(paragraph.Id, ranges = []);
+                            ranges.Add(new(field.Start, field.Length, value.Text.Length));
+                        }
+                    }
                     paragraph = next;
                 }
                 return paragraph;

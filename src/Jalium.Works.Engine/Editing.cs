@@ -31,6 +31,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(RefreshTextTableFormulas), "refreshTextTableFormulas")]
 [JsonDerivedType(typeof(SetTextList), "setTextList")]
 [JsonDerivedType(typeof(SetParagraphNavigation), "setParagraphNavigation")]
+[JsonDerivedType(typeof(SetTextBookmark), "setTextBookmark")]
 [JsonDerivedType(typeof(AddTextComment), "addTextComment")]
 [JsonDerivedType(typeof(ReplyToTextComment), "replyToTextComment")]
 [JsonDerivedType(typeof(SetTextCommentResolved), "setTextCommentResolved")]
@@ -168,6 +169,12 @@ public abstract record DocumentEdit
         {
             if (current.Figures == previous.Figures && TextFigures.Reanchor(previous, current.Paragraphs) is { } figures && figures != current.Figures)
                 current = current with { Figures = figures };
+            if (this is not (SetTextBookmark or SetParagraphNavigation or RefreshTextTableFormulas or ReviseText or
+                MoveTextWithRevision or ReviewTextRevisions or SetParagraphEquation or DeleteParagraphEquation or
+                SetParagraphContentControl or DeleteParagraphContentControl or ReplaceParagraphs { UseSuppliedNavigation: true }))
+                current = TextNavigation.RemapBookmarks(previous, current);
+            if (current.Paragraphs != previous.Paragraphs || current.Tables != previous.Tables)
+                TextNavigation.ValidateBookmarkEnds(current);
             return TextEditingProtectionPolicy.AfterEdit(previous, current, this);
         }
         return document is WorkbookDocument before && result is WorkbookDocument after &&
@@ -723,6 +730,7 @@ internal static class DocumentValidation
                     throw new InvalidDataException("默认制表位间距无效。");
                 Assets(text.Assets);
                 TextBody(text.Paragraphs, text.Tables, text.Assets);
+                TextNavigation.ValidateBookmarkEnds(text);
                 TextStyleResolver.Validate(text);
                 TextTableStyleResolver.Validate(text);
                 TextContentControls.ValidateItems(text.CustomXmlItems);

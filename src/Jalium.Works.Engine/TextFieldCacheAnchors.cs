@@ -9,11 +9,11 @@ internal readonly record struct TextCacheChange(int Start, int OldLength, int Ne
 
 internal static class TextFieldCacheAnchors
 {
-    internal static TextDocument Rebase(TextDocument document, IReadOnlyDictionary<Guid, List<TextCacheChange>> changes,
+    internal static TextDocument Rebase(TextDocument before, TextDocument document, IReadOnlyDictionary<Guid, List<TextCacheChange>> changes,
         bool detachConsumedComments = false)
     {
         if (changes.Count == 0) return document;
-        return document with
+        return TextNavigation.RemapBookmarks(before, document, changes) with
         {
             Notes = Map(document.Notes, note => note with { Offset = Point(note.ParagraphId, note.Offset) }),
             EditableRanges = Map(document.EditableRanges, range => range with

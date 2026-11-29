@@ -175,7 +175,8 @@ internal sealed partial class TextTableFormulaCalculation
         {
             yield return reference.Last is null && reference.Qualifier is null && !IsFunction(reference.First) &&
                 Bookmarks.TryGetValue(reference.First, out var bookmark)
-                ? ReadSpan(bookmark.Paragraph, bookmark.Mark.Start, bookmark.Mark.Length) : NameError;
+                ? bookmark.Mark.End is null ? ReadSpan(bookmark.Paragraph, bookmark.Mark.Start, bookmark.Mark.Length) : ReferenceError
+                : NameError;
             yield break;
         }
         var last = first;

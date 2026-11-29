@@ -151,11 +151,17 @@ public partial class WordEditor : DocumentPane
         BindInlineCellEditor();
         OnZoomChanged();
         if (Session is { } session) Refresh(session.Snapshot);
+        if (_pendingBookmark is { } bookmark && _editor is not null)
+        {
+            _pendingBookmark = null;
+            NavigateToBookmark(bookmark);
+        }
         _tools.Refresh();
     }
 
     protected override void SessionChanged()
     {
+        _pendingBookmark = null;
         _tools.Search.Close(restoreFocus: false);
         _tools.PageBands.ChangeSession();
         SwitchInlineCellSession();

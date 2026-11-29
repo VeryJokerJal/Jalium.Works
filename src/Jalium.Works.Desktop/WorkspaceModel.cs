@@ -12,6 +12,7 @@ using Jalium.Works.Notes;
 using Jalium.Works.Pdf;
 using Jalium.Works.Output;
 using Jalium.Works.Sdk.UI;
+using Jalium.Works.Word;
 using Microsoft.Win32;
 
 namespace Jalium.Works.Desktop;
@@ -521,9 +522,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await ContactsPane.ImportFileAsync(path, _lifetime.Token);
             return;
         }
-        var existingViews = _group.Tabs.Where(tab => !tab.Workspace._closing &&
-            tab.Session.Path is { } existing && SamePath(existing, path));
-        if ((existingViews.FirstOrDefault(tab => tab.Workspace == this) ?? existingViews.FirstOrDefault()) is { } open)
+        if (FindOpenTab(path) is { } open)
         {
             if (activate)
             {
@@ -545,6 +544,21 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
         }
         finally { _group.PendingPaths.Remove(path); }
+    }
+
+    private DocumentTab? FindOpenTab(string path)
+    {
+        var views = _group.Tabs.Where(tab => !tab.Workspace._closing &&
+            tab.Session.Path is { } existing && SamePath(existing, path));
+        return views.FirstOrDefault(tab => tab.Workspace == this) ?? views.FirstOrDefault();
+    }
+
+    internal async Task OpenWordFileLinkAsync(TextFileLinkTarget target)
+    {
+        await OpenPathAsync(target.Path);
+        if (target.Bookmark is not { } name || FindOpenTab(target.Path) is not { } tab) return;
+        if (tab.Editor is not WordEditor word || !word.NavigateToBookmark(name))
+            tab.Workspace.Inform($"已打开目标文件，未找到书签 {name}。");
     }
 
     private void AddSession(DocumentSession session, string title, bool activate = true, string? recoveryPath = null)

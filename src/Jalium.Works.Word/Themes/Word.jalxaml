@@ -1225,7 +1225,7 @@
                     <TextBlock Style="{StaticResource Works.SectionTitle}" Text="链接与书签" FontSize="18" VerticalAlignment="Center" />
                   </DockPanel>
                   <DockPanel Margin="0,8,0,0">
-                    <sdk:WorkButton DockPanel.Dock="Right" Content="从选区新建" Icon="&#xE710;" Height="33" Padding="8,0"
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="{Binding Navigation.NewLabel}" Icon="&#xE710;" Height="33" Padding="8,0"
                                       Command="{Binding Navigation.New}" />
                     <StackPanel Orientation="Horizontal">
                       <sdk:WorkButton Content="链接" Height="33" Padding="11,0" IsCurrent="{Binding Navigation.LinkMode}"

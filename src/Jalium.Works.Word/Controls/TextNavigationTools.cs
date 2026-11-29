@@ -11,13 +11,21 @@ namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
+    private string? _pendingBookmark;
+
+    /// <summary>Lets the host handle an explicit request to open a supported local file.</summary>
+    public event EventHandler<TextFileLinkTarget>? FileLinkRequested;
+
     private readonly record struct NavigationRange(Guid ParagraphId, int Start, int Length, string Text);
 
-    private sealed record NavigationRow(Guid ParagraphId, string Title, string Detail, ParagraphLink? Link, ParagraphBookmark? Bookmark)
+    private sealed record NavigationDraft(TextRangePoint Start, TextRangePoint End, long Revision, string Caption)
+    {
+        public bool IsSingleParagraph => Start.ParagraphId == End.ParagraphId;
+    }
+
+    private sealed record NavigationRow(Guid ParagraphId, string Title, string Detail, ParagraphLink? Link, TextBookmarkRange? Bookmark)
     {
         public Guid Id => Link?.Id ?? Bookmark!.Id;
-        public int Start => Link?.Start ?? Bookmark!.Start;
-        public int Length => Link?.Length ?? Bookmark!.Length;
     }
 
     private void PresentParagraph(Paragraph visual, TextParagraph model, TextStyleResolver styles, TextStyleProperties style,
@@ -52,7 +60,27 @@ public partial class WordEditor
 
     private NavigationRange? ReadNavigationRange(TextDocument document)
     {
-        if (_editor is not { } editor) return null;
+        if (ReadNavigationSelection(document, includeCells: false) is not { } range ||
+            range.First.Id != range.Last.Id || range.Start < 0 || range.Start > range.End || range.End > range.First.Text.Length) return null;
+        return new(range.First.Id, range.Start, range.End - range.Start, range.First.Text);
+    }
+
+    private NavigationDraft? ReadNavigationDraft(TextDocument document, long revision)
+    {
+        if (ReadNavigationSelection(document, includeCells: true) is not { } selected) return null;
+        var first = new TextRangePoint(selected.First.Id, selected.Start);
+        var last = new TextRangePoint(selected.Last.Id, selected.End);
+        var range = new TextBookmarkRange(Guid.Empty, "", first, last);
+        if (!TextNavigation.CanLocate(document, range)) return null;
+        string caption = first == last ? "光标位置" : NavigationTools.Caption(TextNavigation.BookmarkText(document, range, 120));
+        return new(first, last, revision, caption);
+    }
+
+    private (TextParagraph First, int Start, TextParagraph Last, int End)? ReadNavigationSelection(TextDocument document, bool includeCells)
+    {
+        var cellDraft = includeCells ? _inlineCellDraft : null;
+        var editor = cellDraft is null ? _editor : _inlineCellEditor;
+        if (editor is null) return null;
         var selection = editor.Selection;
         var start = selection.Start;
         var end = selection.End;
@@ -61,30 +89,62 @@ public partial class WordEditor
         if (start.Paragraph is null && selection.IsEmpty && start.DocumentOffset == 0 &&
             editor.Document.Blocks.OfType<Paragraph>().FirstOrDefault() is { } firstParagraph)
             start = end = firstParagraph.ContentStart;
-        if (start.Paragraph is not { } paragraph || !ReferenceEquals(end.Paragraph, paragraph) ||
-            !_paragraphMap.TryGetValue(paragraph, out var identity) ||
-            document.Paragraphs.FirstOrDefault(item => item.Id == identity.Id) is not { } model)
-            return null;
-        string text = model.Text;
-        int prefix = ListPrefixLength(paragraph);
-        int first = TextOffset(model.Runs, Math.Max(0, paragraph.ContentStart.GetOffsetToPosition(start) - prefix));
-        int last = TextOffset(model.Runs, Math.Max(0, paragraph.ContentStart.GetOffsetToPosition(end) - prefix));
-        return first >= 0 && last >= first && last <= text.Length ? new NavigationRange(model.Id, first, last - first, text) : null;
+        return Point(start) is { } first && Point(end) is { } last ? (first.Model, first.Offset, last.Model, last.Offset) : null;
+
+        (TextParagraph Model, int Offset)? Point(TextPointer pointer)
+        {
+            if (pointer.Paragraph is not { } paragraph) return null;
+            var model = cellDraft is { } draft
+                ? draft.Projected.TryGetValue(paragraph, out var cell) ? cell.Model : null
+                : _paragraphMap.TryGetValue(paragraph, out var identity) ? document.Paragraphs.FirstOrDefault(item => item.Id == identity.Id) : null;
+            if (model is null) return null;
+            int visual = Math.Max(0, paragraph.ContentStart.GetOffsetToPosition(pointer) - ListPrefixLength(paragraph));
+            return (model, TextOffset(model.Runs, visual));
+        }
     }
 
-    private bool NavigateTo(Guid paragraphId, int start, int length, bool keepSearch = false)
+    /// <summary>Reveals the current position of a named bookmark in this editor.</summary>
+    public bool NavigateToBookmark(string name)
     {
-        RevealChapterParagraph(paragraphId);
-        if (_editor is not { } editor) return false;
-        var target = editor.Document.Blocks.OfType<Paragraph>()
-            .FirstOrDefault(paragraph => _paragraphMap.TryGetValue(paragraph, out var identity) && identity.Id == paragraphId);
-        if (target is null)
+        if (Session?.Snapshot.Document is not TextDocument document || TextNavigation.FindBookmark(document, name) is not { } bookmark)
             return false;
-        var runs = ReadInlines(target.Inlines).ToImmutableArray();
-        int left = RichTextOffset(runs, start, afterPicture: true);
-        int right = length == 0 ? left : RichTextOffset(runs, start + length, afterPicture: false);
-        if (GetBodyPosition(target, left) is not { } first || GetBodyPosition(target, right) is not { } last)
+        if (_editor is null)
+        {
+            _pendingBookmark = bookmark.Name;
+            return true;
+        }
+        if (IsPageViewOpen) ClosePageView(restoreFocus: false);
+        return NavigateTo(bookmark.Start, bookmark.End);
+    }
+
+    private bool HasFileLinkHost => FileLinkRequested is not null;
+    private void RequestFileLink(TextFileLinkTarget target) => FileLinkRequested?.Invoke(this, target);
+
+    private bool NavigateTo(Guid paragraphId, int start, int length, bool keepSearch = false) =>
+        NavigateTo(new(paragraphId, start), new(paragraphId, start + length), keepSearch);
+
+    private bool NavigateTo(TextRangePoint start, TextRangePoint end, bool keepSearch = false)
+    {
+        if (!TryCommitInlineCell()) return false;
+        if (UnfoldForVisibleParagraphs([start.ParagraphId, end.ParagraphId])) RefreshFolds();
+        if (_editor is not { } editor || Session?.Snapshot.Document is not TextDocument document) return false;
+        var first = Position(start, afterPicture: true);
+        if (first is null)
+        {
+            if (editor is not WordTextCanvas canvas) return false;
+            foreach (var table in document.Tables)
+            foreach (var cell in table.Rows.SelectMany(row => row.Cells))
+            {
+                if (!cell.Paragraphs.Any(paragraph => paragraph.Id == start.ParagraphId) ||
+                    canvas.LocateInlineCell(table.Id, cell.Id) is not { } placement) continue;
+                if (!keepSearch) _tools.Search.Close(restoreFocus: false);
+                SelectBodyCell(placement.Cell);
+                canvas.BringIntoView(placement.Bounds);
+                return true;
+            }
             return false;
+        }
+        var last = start == end ? first : Position(end, afterPicture: false) ?? first;
         if (!keepSearch)
         {
             _tools.Search.Close(restoreFocus: false);
@@ -96,6 +156,14 @@ public partial class WordEditor
         if (!bounds.IsEmpty) editor.BringIntoView(bounds);
         editor.InvalidateVisual();
         return true;
+
+        TextPointer? Position(TextRangePoint point, bool afterPicture)
+        {
+            var paragraph = editor.Document.Blocks.OfType<Paragraph>()
+                .FirstOrDefault(item => _paragraphMap.TryGetValue(item, out var identity) && identity.Id == point.ParagraphId);
+            return paragraph is null ? null : GetBodyPosition(paragraph,
+                RichTextOffset(ReadInlines(paragraph.Inlines).ToImmutableArray(), point.Offset, afterPicture));
+        }
     }
 
     private sealed class NavigationTools : Bindable
@@ -103,7 +171,7 @@ public partial class WordEditor
         private readonly WordEditor _owner;
         private bool _open, _bookmarkMode, _refreshing;
         private NavigationRow? _selected;
-        private NavigationRange? _draft;
+        private NavigationDraft? _draft;
         private string _target = "", _status = "";
 
         internal NavigationTools(WordEditor owner)
@@ -116,6 +184,7 @@ public partial class WordEditor
                 Notify(nameof(LinkMode));
                 Notify(nameof(TargetLabel));
                 Notify(nameof(TargetHint));
+                Notify(nameof(NewLabel));
                 Notify(nameof(SaveLabel));
                 Notify(nameof(LinkActions));
                 Refresh();
@@ -126,11 +195,14 @@ public partial class WordEditor
             Remove = new(Delete, () => _owner.CanEdit && Selected is not null);
             Locate = new(() =>
             {
-                if (Selected is { } item && !_owner.NavigateTo(item.ParagraphId, item.Start, item.Length))
+                if (Selected is { } item && !(item.Bookmark is { } mark
+                    ? _owner.NavigateTo(mark.Start, mark.End)
+                    : item.Link is { } link && _owner.NavigateTo(item.ParagraphId, link.Start, link.Length)))
                     Status = "此位置已不可用。";
             }, () => Selected is not null);
             Follow = new(OpenTarget, () => Selected?.Link is { } link &&
-                (link.Kind == TextLinkKind.Bookmark || TextNavigation.TryBrowserTarget(link, out _)));
+                (link.Kind == TextLinkKind.Bookmark || TextNavigation.TryBrowserTarget(link, out _) ||
+                    _owner.HasFileLinkHost && TextNavigation.TryFileTarget(link, _owner.Session?.Path, out _)));
         }
 
         public ObservableCollection<NavigationRow> Rows { get; } = [];
@@ -152,12 +224,11 @@ public partial class WordEditor
         public bool CanWrite => _owner.CanEdit && (Selected?.Link is not null || Selected is null && _draft is { });
         public bool TargetReadOnly => !CanWrite;
         public string TargetLabel => BookmarkMode ? "书签名称" : "链接目标";
-        public string TargetHint => BookmarkMode ? "例如 Details" : "网址、邮件链接或 #书签名称";
+        public string TargetHint => BookmarkMode ? "例如 Details" : "网址、文件或 #书签";
         public string SaveLabel => BookmarkMode ? "添加书签" : "保存链接";
+        public string NewLabel => BookmarkMode ? "新建书签" : "从选区新建";
         public string Status { get => _status; private set => Set(ref _status, value); }
-        public string Subject => Selected?.Title ?? (_draft is { } range
-            ? range.Length == 0 ? "光标位置" : Caption(range.Text.AsSpan(range.Start, range.Length))
-            : "请选择正文中的位置");
+        public string Subject => Selected?.Title ?? _draft?.Caption ?? "请选择正文中的位置";
         public string Target
         {
             get => _target;
@@ -171,7 +242,7 @@ public partial class WordEditor
             {
                 if (_refreshing || !Set(ref _selected, value)) return;
                 _draft = null;
-                Target = value?.Link is { } link ? (link.Kind == TextLinkKind.Bookmark ? "#" : "") + link.Target
+                Target = value?.Link is { } link ? DisplayTarget(link)
                     : value?.Bookmark?.Name ?? "";
                 Status = "";
                 UpdateCommands();
@@ -207,19 +278,25 @@ public partial class WordEditor
         {
             if (!IsOpen) return;
             var rows = new List<NavigationRow>();
-            foreach (var paragraph in document.Paragraphs)
+            foreach (var paragraph in TextNavigation.Story(document))
             {
                 if (BookmarkMode)
                 {
                     foreach (var bookmark in paragraph.Bookmarks)
-                        rows.Add(new(paragraph.Id, bookmark.Name, Caption(paragraph.Text.AsSpan()), null, bookmark));
+                    {
+                        var mark = TextNavigation.Range(paragraph, bookmark);
+                        string text = paragraph.Text;
+                        string detail = bookmark.End is not null ? "跨段选区 · " + Caption(text.AsSpan(bookmark.Start)) :
+                            bookmark.Length == 0 ? "光标位置 · " + Caption(text) : Caption(text.AsSpan(bookmark.Start, bookmark.Length));
+                        rows.Add(new(paragraph.Id, mark.Name, detail.TrimEnd(' ', '·'), null, mark));
+                    }
                 }
                 else if (!paragraph.Links.IsEmpty)
                 {
                     string text = paragraph.Text;
                     foreach (var link in paragraph.Links)
                         rows.Add(new(paragraph.Id, Caption(text.AsSpan(link.Start, link.Length)),
-                            (link.Kind == TextLinkKind.Bookmark ? "#" : "") + link.Target, link, null));
+                            DisplayTarget(link), link, null));
                 }
             }
             if (Rows.SequenceEqual(rows)) return;
@@ -238,11 +315,12 @@ public partial class WordEditor
         private void StartDraft()
         {
             Selected = null;
-            _draft = _owner.Session?.Snapshot.Document is TextDocument document ? _owner.ReadNavigationRange(document) : null;
-            if (LinkMode && _draft is { Length: 0 }) _draft = null;
+            _draft = _owner.Session?.Snapshot is { Document: TextDocument document } snapshot
+                ? _owner.ReadNavigationDraft(document, snapshot.Revision) : null;
+            if (LinkMode && _draft is { } range && (!range.IsSingleParagraph || range.Start == range.End)) _draft = null;
             Target = "";
             Status = _draft is null && _owner.CanEdit
-                ? BookmarkMode ? "把光标放在单个段落内。" : "选中一个段落中的文字，再从选区新建。"
+                ? BookmarkMode ? "在正文中放置光标或选中文字。" : "选中一个段落中的文字，再从选区新建。"
                 : "";
             UpdateCommands();
         }
@@ -263,9 +341,8 @@ public partial class WordEditor
 
         private void Commit()
         {
-            if (_owner.Session?.Snapshot.Document is not TextDocument document) return;
-            var paragraph = document.Paragraphs.FirstOrDefault(item => item.Id == (Selected?.ParagraphId ?? _draft?.ParagraphId));
-            if (paragraph is null || Selected is null && paragraph.Text != _draft?.Text)
+            if (_owner.Session?.Snapshot is not { Document: TextDocument document } snapshot) return;
+            if (Selected is null && _draft?.Revision != snapshot.Revision)
             {
                 Status = "正文已变化，请重新选定范围。";
                 return;
@@ -278,14 +355,22 @@ public partial class WordEditor
                     Status = "书签名称以字母或下划线开头，可包含数字。";
                     return;
                 }
-                var range = _draft!.Value;
-                var bookmark = new ParagraphBookmark(Guid.NewGuid(), value, range.Start, range.Length);
-                if (_owner.Execute(new SetParagraphNavigation(paragraph.Id, paragraph.Links, paragraph.Bookmarks.Add(bookmark))))
+                var range = _draft!;
+                if (TextNavigation.FindBookmark(document, value) is not null)
+                {
+                    Status = "文档中已有同名书签。";
+                    return;
+                }
+                var bookmark = new TextBookmarkRange(Guid.NewGuid(), value, range.Start, range.End);
+                if (_owner.Execute(new SetTextBookmark(bookmark.Id, bookmark)))
                     SelectCommitted(bookmark.Id, "已添加书签。");
                 return;
             }
+            var paragraph = TextNavigation.Story(document).FirstOrDefault(item => item.Id == (Selected?.ParagraphId ?? _draft?.Start.ParagraphId));
+            if (paragraph is null) return;
             var existing = Selected?.Link;
-            var candidate = existing ?? new ParagraphLink(Guid.NewGuid(), _draft!.Value.Start, _draft.Value.Length, TextLinkKind.External, "");
+            var candidate = existing ?? new ParagraphLink(Guid.NewGuid(), _draft!.Start.Offset,
+                _draft.End.Offset - _draft.Start.Offset, TextLinkKind.External, "");
             if (value.StartsWith('#'))
             {
                 if (!TextNavigation.IsBookmarkName(value[1..]))
@@ -297,16 +382,28 @@ public partial class WordEditor
             }
             else
             {
+                bool unchanged = existing is not null && DisplayTarget(existing) == value;
                 var external = candidate with
                 {
-                    Kind = TextLinkKind.External, Target = value,
-                    TargetAnchor = existing?.Target == value ? existing.TargetAnchor : null
+                    Kind = TextLinkKind.External, Target = unchanged ? existing!.Target : value,
+                    TargetAnchor = unchanged ? existing!.TargetAnchor : null
                 };
-                if (existing?.Target != value && !TextNavigation.TryBrowserTarget(external, out _) &&
-                    !(Uri.TryCreate(value, UriKind.Absolute, out var file) && file.IsFile))
+                if (!unchanged && !TextNavigation.TryBrowserTarget(external, out _))
                 {
-                    Status = "请输入网址、mailto 链接、文件地址或 #书签名称。";
-                    return;
+                    if (!TextNavigation.TryFileTarget(external, _owner.Session?.Path, out var file))
+                    {
+                        Status = "输入网址、mailto 地址或本地文档。相对路径以当前文件所在文件夹为准。";
+                        return;
+                    }
+                    if (file?.Bookmark is { } anchor)
+                    {
+                        if (!TextNavigation.IsBookmarkName(anchor))
+                        {
+                            Status = "文件路径后的 # 需要接有效的 Word 书签名称。";
+                            return;
+                        }
+                        external = external with { Target = value[..value.IndexOf('#')], TargetAnchor = anchor };
+                    }
                 }
                 candidate = external;
             }
@@ -323,13 +420,12 @@ public partial class WordEditor
 
         private void Delete()
         {
-            if (Selected is not { } item || _owner.Session?.Snapshot.Document is not TextDocument document ||
-                document.Paragraphs.FirstOrDefault(paragraph => paragraph.Id == item.ParagraphId) is not { } paragraph)
-                return;
-            if (_owner.Execute(new SetParagraphNavigation(paragraph.Id,
-                item.Link is { } link ? paragraph.Links.Remove(link) : paragraph.Links,
-                item.Bookmark is { } bookmark ? paragraph.Bookmarks.Remove(bookmark) : paragraph.Bookmarks)))
-                Status = "已移除。";
+            if (Selected is not { } item || _owner.Session?.Snapshot.Document is not TextDocument document) return;
+            if (item.Bookmark is { } bookmark && _owner.Execute(new SetTextBookmark(bookmark.Id, null)))
+                Status = "已移除书签。";
+            else if (item.Link is { } link && TextNavigation.Story(document).FirstOrDefault(para => para.Id == item.ParagraphId) is { } paragraph &&
+                _owner.Execute(new SetParagraphNavigation(paragraph.Id, paragraph.Links.Remove(link), paragraph.Bookmarks)))
+                Status = "已移除链接。";
         }
 
         private void OpenTarget()
@@ -337,20 +433,27 @@ public partial class WordEditor
             if (Selected?.Link is not { } link) return;
             if (link.Kind == TextLinkKind.Bookmark)
             {
-                if (_owner.Session?.Snapshot.Document is TextDocument document)
-                    foreach (var paragraph in document.Paragraphs)
-                        if (paragraph.Bookmarks.FirstOrDefault(bookmark => bookmark.Name.Equals(link.Target, StringComparison.OrdinalIgnoreCase)) is { } match
-                            && _owner.NavigateTo(paragraph.Id, match.Start, match.Length))
-                            return;
-                Status = "没有找到目标书签。";
+                if (!_owner.NavigateToBookmark(link.Target)) Status = "没有找到可定位的目标书签。";
                 return;
             }
-            if (!TextNavigation.TryBrowserTarget(link, out var address) || address is null) return;
+            if (!TextNavigation.TryBrowserTarget(link, out var address) || address is null)
+            {
+                if (TextNavigation.TryFileTarget(link, _owner.Session?.Path, out var file) && file is not null)
+                    _owner.RequestFileLink(file);
+                return;
+            }
             try { Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
             catch (Win32Exception) { Status = "系统没有可打开此地址的应用。"; }
         }
 
-        private static string Caption(ReadOnlySpan<char> text)
-            => text[..Math.Min(text.Length, 120)].ToString().ReplaceLineEndings(" ").Trim();
+        private static string DisplayTarget(ParagraphLink link) => link.Kind == TextLinkKind.Bookmark ? "#" + link.Target :
+            link.TargetAnchor is { Length: > 0 } anchor ? link.Target + "#" + anchor : link.Target;
+
+        internal static string Caption(ReadOnlySpan<char> text)
+        {
+            int length = Math.Min(text.Length, 120);
+            if (length < text.Length && char.IsHighSurrogate(text[length - 1])) length--;
+            return text[..length].ToString().ReplaceLineEndings(" ").Trim();
+        }
     }
 }

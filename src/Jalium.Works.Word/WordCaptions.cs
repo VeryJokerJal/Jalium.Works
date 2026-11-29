@@ -117,6 +117,7 @@ public static partial class WordSdk
     internal static ImmutableArray<WordReferenceIssue> ReferenceIssues(TextDocument document)
     {
         var paragraphs = ParagraphsInReadingOrder(document).ToArray();
+        var order = ParagraphOrder(paragraphs);
         var targets = ReferenceTargets(document, paragraphs);
         var issues = ImmutableArray.CreateBuilder<WordReferenceIssue>();
         foreach (var paragraph in paragraphs)
@@ -124,7 +125,7 @@ public static partial class WordSdk
         {
             if (WordFieldCode.Parse(field.Definition) is not { Kind: WordFieldKind.Reference or WordFieldKind.PageReference or WordFieldKind.NumberReference } code) continue;
             string? error = targets.TryGetValue(code.Target!, out var target)
-                ? code.Kind == WordFieldKind.Reference && IsRecursive(paragraph, field, target) ? TextReferenceFields.Circular : null
+                ? code.Kind == WordFieldKind.Reference && IsRecursive(paragraph, field, target, order) ? TextReferenceFields.Circular : null
                 : TextReferenceFields.Missing;
             if (error is not null) issues.Add(new(paragraph.Id, field.Id, field.Start, field.Length, code.Target!, error));
         }
@@ -343,9 +344,20 @@ public static partial class WordSdk
         return targets;
     }
 
-    private static bool IsRecursive(TextParagraph paragraph, TextField field, (TextParagraph paragraph, ParagraphBookmark bookmark) target)
-        => target.paragraph.Id == paragraph.Id && field.Start < target.bookmark.Start + target.bookmark.Length &&
-           field.Start + field.Length > target.bookmark.Start;
+    private static Dictionary<Guid, int> ParagraphOrder(TextParagraph[] paragraphs) =>
+        paragraphs.Select((paragraph, index) => (paragraph.Id, index)).ToDictionary(item => item.Id, item => item.index);
+
+    private static bool IsRecursive(TextParagraph paragraph, TextField field,
+        (TextParagraph paragraph, ParagraphBookmark bookmark) target, IReadOnlyDictionary<Guid, int> order)
+    {
+        if (target.bookmark.End is not { } end)
+            return target.paragraph.Id == paragraph.Id && field.Start < target.bookmark.Start + target.bookmark.Length &&
+                field.Start + field.Length > target.bookmark.Start;
+        int current = order[paragraph.Id], first = order[target.paragraph.Id], last = order[end.ParagraphId];
+        return current >= first && current <= last &&
+            (current > first || field.Start + field.Length > target.bookmark.Start) &&
+            (current < last || field.Start < end.Offset);
+    }
 
     private static CachedValue ReferenceCache(TextParagraph paragraph, TextField field, WordFieldCode code, string? text,
         bool recursive = false)

@@ -78,7 +78,7 @@ public sealed record ReplaceTextRanges(ImmutableArray<TextRangeReplacement> Repl
         };
         if (changes.Count == 0) return text;
         TextContentControls.CheckLocks(text, result.Paragraphs, result.Tables);
-        return TextFieldCacheAnchors.Rebase(result, changes, detachConsumedComments: true);
+        return TextFieldCacheAnchors.Rebase(text, result, changes, detachConsumedComments: true);
 
         TextParagraph Rewrite(TextParagraph paragraph)
         {
