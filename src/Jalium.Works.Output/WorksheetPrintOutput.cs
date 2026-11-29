@@ -12,8 +12,9 @@ public static partial class DocumentOutput
         private void RenderConfiguredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetRowVisibility visibility, WorksheetPrintSettings settings)
         {
-            var area = settings.PrintArea ?? ExtendPrintAreaForOverflow(sheet, calculator, PrintableExtent(sheet, visibility, calculator),
-                visibility, WorksheetColumnVisibility.All, column => (double)column * PrintCellWidth, settings.Draft);
+            var spills = CollectWorksheetPrintSpills(sheet, calculator, settings.PrintArea ?? PrintableExtent(sheet, visibility, calculator),
+                visibility, WorksheetColumnVisibility.All, column => (double)column * PrintCellWidth, settings);
+            var area = spills.Area;
             var (pageWidth, pageHeight) = settings.PaperPoints();
             var margins = settings.Margins;
             double usableWidth = pageWidth - (margins.Left + margins.Right) * 72;
@@ -59,7 +60,7 @@ public static partial class DocumentOutput
                 drawing.Save();
                 drawing.Translate((float)left, (float)top);
                 drawing.Scale((float)scale);
-                DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight);
+                DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight, spills);
                 drawing.Restore();
                 DrawWorksheetPageBands(drawing, sheet.Name, settings, page + 1, scale);
                 target.End();
@@ -69,7 +70,7 @@ public static partial class DocumentOutput
 
         private void DrawWorksheetPrintPage(WorksheetPageDrawing drawing, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetPrintSettings settings, int[] rows, int[] columns, float headingWidth, float headingHeight,
-            float[]? rowStops = null, float[]? columnStops = null)
+            WorksheetPrintSpills spills, float[]? rowStops = null, float[]? columnStops = null)
         {
             var line = settings.Monochrome ? FixedPageColor.Rgb(184, 184, 184) : FixedPageColor.Rgb(201, 212, 206);
             var headers = settings.Monochrome || settings.Draft ? FixedPageColor.White : FixedPageColor.Rgb(232, 241, 234);
@@ -140,6 +141,7 @@ public static partial class DocumentOutput
             }
             foreach (var (address, style, bounds) in across) DrawValue(address, style, bounds);
             DrawWorksheetOverflow(drawing, overflow);
+            DrawSpillContinuations();
 
             FixedPageRect Bounds(int row, int column, int rowCount, int columnCount) => FixedPageRect.Create(
                 headingWidth + ColumnAt(column), headingHeight + RowAt(row),
@@ -164,17 +166,49 @@ public static partial class DocumentOutput
                 drawing.Fill(bounds, color);
             }
 
-            void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1)
+            void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1, FixedPageRect? clip = null)
             {
                 var color = settings.Monochrome || settings.Draft ? ink : FixedPageColor.Parse(style?.Color, ink);
                 DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, color, overflow, column,
-                    suppressFormatColor: settings.Monochrome || settings.Draft);
+                    suppressFormatColor: settings.Monochrome || settings.Draft, clip: clip);
+            }
+
+            void DrawSpillContinuations()
+            {
+                if (spills.Rows.Count == 0) return;
+                for (int first = 0; first < columns.Length;)
+                {
+                    int end = first + 1;
+                    while (end < columns.Length && columns[end] == columns[end - 1] + 1) end++;
+                    int firstColumn = columns[first], lastColumn = columns[end - 1];
+                    double pageStart = spills.ColumnPosition(firstColumn);
+                    for (int row = 0; row < rows.Length; row++)
+                    {
+                        if (!spills.Rows.TryGetValue(rows[row], out var continuations)) continue;
+                        foreach (var spill in continuations)
+                        {
+                            int sourceColumn = spill.Address.Column;
+                            if (sourceColumn >= firstColumn && sourceColumn <= lastColumn) continue;
+                            int left = Math.Max(spill.Left, firstColumn), right = Math.Min(spill.Right, lastColumn);
+                            if (left > right) continue;
+                            var clip = Bounds(row, first + left - firstColumn, 1, right - left + 1);
+                            double sourceStart = spills.ColumnPosition(sourceColumn);
+                            float width = (float)(spills.ColumnPosition(sourceColumn + 1) - sourceStart);
+                            float sourceX = headingWidth + ColumnAt(first) + (float)(sourceStart - pageStart);
+                            var appearance = calculator.GetCellAppearance(sheet.Id, spill.Address);
+                            float inset = settings.Draft || appearance.Icon is null ? 0 : WorksheetIconTextInset(width);
+                            var sourceBounds = FixedPageRect.Create(sourceX + inset, clip.Top, width - inset, clip.Height);
+                            DrawValue(spill.Address, appearance.Style, sourceBounds, clip: clip);
+                        }
+                    }
+                    first = end;
+                }
             }
         }
 
         private void DrawWorksheetPrintValue(WorksheetPageDrawing drawing, WorkbookCalculation calculator, Guid sheetId,
             CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column,
-            bool suppressFormatColor = false)
+            bool suppressFormatColor = false, FixedPageRect? clip = null)
         {
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
             var value = calculator.Inspect(sheetId, address).DisplayValue;
@@ -184,8 +218,8 @@ public static partial class DocumentOutput
                 color = FixedPageColor.Parse(calculator.GetCellAppearance(sheetId, address).ConditionalColor ?? sectionColor, color);
             style = ResolveWorksheetFont(style, calculator.GridFont);
             var plan = ArrangeWorksheetCell(presented, value.Kind, style, bounds.Width, bounds.Height);
-            var label = new WorksheetPrintLabel(plan, style, color, bounds, bounds);
-            if ((plan.TextLeft < 0 || plan.TextRight > bounds.Width) && WorksheetCellTextLayout.PermitsOverflow(style, value.Kind) &&
+            var label = new WorksheetPrintLabel(plan, style, color, bounds, clip ?? bounds);
+            if (clip is null && (plan.TextLeft < 0 || plan.TextRight > bounds.Width) && WorksheetCellTextLayout.PermitsOverflow(style, value.Kind) &&
                 overflow.TryQueue(address, column, label)) return;
             DrawWorksheetPlan(drawing, label);
         }
@@ -224,10 +258,17 @@ public static partial class DocumentOutput
         private readonly record struct WorksheetPrintLabel(WorksheetTextPlan Plan, CellStyle? Style, uint Color,
             FixedPageRect Bounds, FixedPageRect Clip);
 
-        private CellRange ExtendPrintAreaForOverflow(Worksheet sheet, WorkbookCalculation calculation, CellRange area,
-            WorksheetRowVisibility rows, WorksheetColumnVisibility columns, Func<int, double> columnPosition, bool draft)
+        private readonly record struct WorksheetPrintSpill(CellAddress Address, int Left, int Right);
+
+        private sealed record WorksheetPrintSpills(CellRange Area, Func<int, double> ColumnPosition,
+            Dictionary<int, List<WorksheetPrintSpill>> Rows);
+
+        private WorksheetPrintSpills CollectWorksheetPrintSpills(Worksheet sheet, WorkbookCalculation calculation, CellRange area,
+            WorksheetRowVisibility rows, WorksheetColumnVisibility columns, Func<int, double> columnPosition, WorksheetPrintSettings settings)
         {
             int left = area.Left, right = area.Right;
+            int first = settings.PrintArea?.Left ?? 0, last = settings.PrintArea?.Right ?? CellAddress.ColumnCount - 1;
+            var spills = new Dictionary<int, List<WorksheetPrintSpill>>();
             HashSet<CellAddress>? sparklines = null;
             foreach (var address in sheet.Cells.Keys.Union(calculation.CalculatedDestinations(sheet.Id)))
             {
@@ -237,32 +278,29 @@ public static partial class DocumentOutput
                 var value = calculation.Inspect(sheet.Id, address).DisplayValue;
                 if (value.Kind != FormulaValueKind.Text) continue;
                 var appearance = calculation.GetCellAppearance(sheet.Id, address);
-                if ((!appearance.ShowValue && !draft) || !WorksheetCellTextLayout.PermitsOverflow(appearance.Style, value.Kind)) continue;
+                if ((!appearance.ShowValue && !settings.Draft) || !WorksheetCellTextLayout.PermitsOverflow(appearance.Style, value.Kind)) continue;
                 var presentation = value.Present(appearance.Style, culture, calculation.DateSystem);
                 if (presentation.Text.Length == 0) continue;
                 var style = ResolveWorksheetFont(appearance.Style, calculation.GridFont);
                 double start = columnPosition(address.Column);
                 float width = (float)(columnPosition(address.Column + 1) - start);
-                var plan = ArrangeWorksheetCell(presentation, value.Kind, style, width, PrintRowHeight);
-                double textLeft = start + plan.TextLeft, textRight = start + plan.TextRight;
-                if (plan.TextLeft < 0 && textLeft < columnPosition(left))
-                {
-                    int column = address.Column;
-                    while (column > 0 && textLeft < columnPosition(column) && Vacant(column - 1)) column--;
-                    left = Math.Min(left, column);
-                }
-                if (plan.TextRight > width && textRight > columnPosition(right + 1))
-                {
-                    int column = address.Column;
-                    while (column + 1 < CellAddress.ColumnCount && textRight > columnPosition(column + 1) && Vacant(column + 1)) column++;
-                    right = Math.Max(right, column);
-                }
+                float inset = settings.Draft || appearance.Icon is null ? 0 : WorksheetIconTextInset(width);
+                var plan = ArrangeWorksheetCell(presentation, value.Kind, style, width - inset, PrintRowHeight);
+                double textLeft = start + inset + plan.TextLeft, textRight = start + inset + plan.TextRight;
+                int begin = address.Column, end = address.Column;
+                while (begin > first && textLeft < columnPosition(begin) && Vacant(begin - 1)) begin--;
+                while (end < last && textRight > columnPosition(end + 1) && Vacant(end + 1)) end++;
+                if (begin == end) continue;
+                left = Math.Min(left, begin);
+                right = Math.Max(right, end);
+                if (!spills.TryGetValue(address.Row, out var rowSpills)) spills[address.Row] = rowSpills = [];
+                rowSpills.Add(new(address, begin, end));
 
                 bool Vacant(int column) => columns.IsVisible(column) &&
                     WorksheetCellTextLayout.CanOverflowInto(sheet, calculation, new(address.Row, column),
                         sparklines ??= WorkbookSparklines.Destinations(sheet).ToHashSet());
             }
-            return new(new(area.Top, left), new(area.Bottom, right));
+            return new(new(new(area.Top, left), new(area.Bottom, right)), columnPosition, spills);
         }
 
         private sealed class WorksheetPrintOverflow(Worksheet sheet, WorkbookCalculation calculator,

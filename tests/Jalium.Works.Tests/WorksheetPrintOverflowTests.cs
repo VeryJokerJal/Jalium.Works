@@ -65,4 +65,24 @@ public sealed class WorksheetPrintOverflowTests
         var fixedArea = await DocumentOutput.RenderPdfAsync(new(0, restrained), "Fixed print area");
         Assert.Empty(await DocumentOutput.FindPdfAsync(ImmutableArray.CreateRange(fixedArea.Bytes), "empty cell"));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task OverflowContinuesOnLaterPrintedPages(bool customWidths)
+    {
+        string label = "Start " + string.Concat(Enumerable.Repeat("middle ", 70)) + "FINALMARKER";
+        var sheet = Worksheet.Create("Overflow continuation") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("B1"), new(label)),
+            ColumnWidths = customWidths ? ImmutableDictionary<int, double>.Empty.Add(1, 16) : ImmutableDictionary<int, double>.Empty,
+            PrintSettings = new WorksheetPrintSettings()
+        };
+        var result = await DocumentOutput.RenderPdfAsync(new(0, new WorkbookDocument(Guid.NewGuid(), [sheet])), "Overflow continuation");
+        Assert.True(result.PageCount > 1);
+        var pdf = ImmutableArray.CreateRange(result.Bytes);
+        var first = Assert.Single(await DocumentOutput.FindPdfAsync(pdf, "Start"));
+        var last = Assert.Single(await DocumentOutput.FindPdfAsync(pdf, "FINALMARKER"));
+        Assert.True(last.PageNumber > first.PageNumber);
+    }
 }

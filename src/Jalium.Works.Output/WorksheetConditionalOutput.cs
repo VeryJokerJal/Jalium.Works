@@ -6,6 +6,8 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
+        private static float WorksheetIconTextInset(float width) => Math.Max(0, Math.Min(width, 16.5f) - 2.25f);
+
         private static float DrawWorksheetDecorations(WorksheetPageDrawing drawing, FixedPageRect bounds, WorksheetCellAppearance appearance, bool monochrome = false)
         {
             const float padding = 2.25f;
@@ -41,7 +43,7 @@ public static partial class DocumentOutput
                     drawing.Polygon(part.Points.Select(point => new ChartPoint(x + point.X * size, y + point.Y * size)).ToArray(),
                         PrintColor(part.Color));
             }
-            return Math.Max(0, iconWidth - padding);
+            return WorksheetIconTextInset(bounds.Width);
 
             uint PrintColor(string rgb)
             {

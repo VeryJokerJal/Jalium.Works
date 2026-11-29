@@ -24,7 +24,10 @@ public static partial class DocumentOutput
                     .Select(drawing => new WorksheetPrintObject(drawing.DrawingOrder, layout.ChartBounds(drawing.Anchor), Drawing: drawing)))
                 .OrderBy(item => item.Order)
                 .Where(item => item.Bounds.Width > 0 && item.Bounds.Height > 0).ToArray();
-            var area = settings.PrintArea ?? Extent();
+            var cells = settings.PrintArea ?? PrintableExtent(sheet, visibility, calculation, columnVisibility);
+            var spills = CollectWorksheetPrintSpills(sheet, calculation, cells, visibility, columnVisibility,
+                column => layout.ColumnPosition(column) * point, settings);
+            var area = settings.PrintArea ?? Extent(spills.Area);
             var (paperWidth, paperHeight) = settings.PaperPoints();
             var margins = settings.Margins;
             double width = paperWidth - (margins.Left + margins.Right) * 72;
@@ -69,7 +72,7 @@ public static partial class DocumentOutput
                 drawing.Translate((float)left, (float)top);
                 drawing.Scale((float)scale);
                 DrawWorksheetPrintPage(drawing, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
-                    cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, rowStops, colStops);
+                    cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops);
                 foreach (var y in rows.Runs(ranks, rowStops, headingHeight))
                 foreach (var x in columns.Runs(cols, colStops, headingWidth))
                 {
@@ -105,11 +108,8 @@ public static partial class DocumentOutput
                 if (target.LastPage == _pageCount) return;
             }
 
-            CellRange Extent()
+            CellRange Extent(CellRange used)
             {
-                var used = PrintableExtent(sheet, visibility, calculation, columnVisibility);
-                used = ExtendPrintAreaForOverflow(sheet, calculation, used, visibility, columnVisibility,
-                    column => layout.ColumnPosition(column) * point, settings.Draft);
                 if (objects.Length == 0 || layout.VisibleRows == 0 || layout.VisibleColumns == 0) return used;
                 bool hasCells = sheet.Cells.Keys.Concat(calculation.CalculatedDestinations(sheet.Id)).Concat(WorkbookSparklines.Destinations(sheet))
                     .Any(address => visibility.IsVisible(address.Row) && columnVisibility.IsVisible(address.Column)) ||
