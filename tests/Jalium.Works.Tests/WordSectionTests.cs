@@ -114,6 +114,143 @@ public sealed class WordSectionTests
         Assert.Equal(source, session.Snapshot.Document);
     }
 
+    [Fact]
+    public async Task UnlinkCopiesOneBandAndRelinkRestoresInheritanceWithoutChangingOtherVariants()
+    {
+        var source = CreateLinkedDocument();
+        await using var session = WordSdk.FromDocument(source);
+        var second = source.SectionBreaks[0].AfterParagraphId;
+        var third = source.SectionBreaks[1].AfterParagraphId;
+        var initial = WordSdk.GetPageBand(session, third, header: true, TextPageVariant.Regular);
+        Assert.Equal(new(source.HeaderFooter!.Header, 1, IsLinked: true), initial);
+        Assert.True(WordSdk.SetPageBandLink(session, second, header: true, TextPageVariant.Regular, linked: false).Changed);
+        Assert.Equal(new(initial.Content, 2, IsLinked: false), WordSdk.GetPageBand(session, second, true, TextPageVariant.Regular));
+        Assert.Equal(new(initial.Content, 2, IsLinked: true), WordSdk.GetPageBand(session, third, true, TextPageVariant.Regular));
+        Assert.Equal(new(source.HeaderFooter.EvenHeader, 1, IsLinked: true),
+            WordSdk.GetPageBand(session, second, true, TextPageVariant.Even));
+        Assert.Equal(new(source.HeaderFooter.FirstFooter, 1, IsLinked: true),
+            WordSdk.GetPageBand(session, second, false, TextPageVariant.First));
+        Assert.False(WordSdk.SetPageBandLink(session, second, true, TextPageVariant.Regular, linked: false).Changed);
+        Assert.True(session.Undo());
+        Assert.Equal(initial, WordSdk.GetPageBand(session, third, true, TextPageVariant.Regular));
+        Assert.True(session.Redo());
+
+        var blank = WordSdk.GetPageBand(session, second, header: false, TextPageVariant.Even);
+        Assert.Equal(new(null, null, IsLinked: true), blank);
+        Assert.True(WordSdk.SetPageBandLink(session, second, false, TextPageVariant.Even, linked: false).Changed);
+        Assert.Equal(new(new RunningPageText("", ParagraphAlignment.Right), 2, IsLinked: false),
+            WordSdk.GetPageBand(session, second, false, TextPageVariant.Even));
+        var changed = source.HeaderFooter with { EvenFooter = new("Even footer") };
+        Apply(session, new SetPageHeaderFooter(changed));
+        Assert.Equal("", WordSdk.GetPageBand(session, third, false, TextPageVariant.Even).Content?.Template);
+        Assert.True(WordSdk.SetPageBandLink(session, second, false, TextPageVariant.Even, linked: true).Changed);
+        Assert.Equal(new(changed.EvenFooter, 1, IsLinked: true), WordSdk.GetPageBand(session, third, false, TextPageVariant.Even));
+    }
+
+    [Fact]
+    public async Task MultiSectionRunningPageFieldsFollowReflowAndNativeLinksSurviveSaving()
+    {
+        var source = CreateLinkedDocument();
+        await using var session = WordSdk.FromDocument(source);
+        var second = source.SectionBreaks[0].AfterParagraphId;
+        var third = source.SectionBreaks[1].AfterParagraphId;
+        WordSdk.SetPageBandLink(session, second, true, TextPageVariant.Regular, linked: false);
+        Apply(session, new SetPageHeaderFooter(source.HeaderFooter! with { Header = new("Revised {PAGE} of {NUMPAGES}") }));
+        await CheckPdf(session, "Revised 1 of 5", null, "Opening 7 of 5", "Even 8 of 5", "Report 9 of 5");
+
+        var paragraph = source.Paragraphs[1] with { Runs = [new($"A{TextParagraphPagination.PageBreak}B{TextParagraphPagination.PageBreak}C")] };
+        Apply(session, new ReplaceParagraphs(source.Paragraphs.SetItem(1, paragraph)));
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Works })
+        {
+            using var stream = new MemoryStream();
+            await session.SaveCopyAsync(stream, format);
+            if (format == EngineFormat.Docx)
+            {
+                using var package = WordprocessingDocument.Open(new MemoryStream(stream.ToArray()), false);
+                Assert.Empty(new OpenXmlValidator().Validate(package));
+                var sections = package.MainDocumentPart!.Document!.Body!.Descendants<SectionProperties>().ToArray();
+                Assert.Equal(3, sections.Length);
+                Assert.Equal(HeaderFooterValues.Default, Assert.Single(sections[1].Elements<HeaderReference>()).Type?.Value);
+                Assert.Empty(sections[1].Elements<FooterReference>());
+                Assert.Empty(sections[2].Elements<HeaderReference>());
+                Assert.Equal(7, sections[1].GetFirstChild<PageNumberType>()?.Start?.Value);
+            }
+            stream.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(stream, new WorksOpenOptions("linked" + DocumentStore.Extension(format)));
+            Assert.Equal(new(source.HeaderFooter.Header, 2, IsLinked: true), WordSdk.GetPageBand(reopened, third, true, TextPageVariant.Regular));
+            Assert.Equal(new(source.HeaderFooter.FirstHeader, 1, IsLinked: true), WordSdk.GetPageBand(reopened, second, true, TextPageVariant.First));
+            await CheckPdf(reopened, "Revised 1 of 6", null, "Opening 7 of 6", "Even 8 of 6", "Report 9 of 6", "Even 10 of 6");
+        }
+
+        static async Task CheckPdf(WorksSession session, params string?[] fields)
+        {
+            var pdf = await DocumentOutput.RenderPdfAsync(session.GetSnapshot(), "Linked page bands");
+            Assert.Equal(fields.Length, pdf.PageCount);
+            var bytes = ImmutableArray.Create(pdf.Bytes);
+            for (int page = 1; page <= fields.Length; page++)
+            {
+                var text = await DocumentOutput.ReadPdfTextAsync(bytes, page);
+                if (fields[page - 1] is { } field) Assert.Contains(field, text);
+                else Assert.True(string.IsNullOrWhiteSpace(text));
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(1, 8, TextSectionStart.NextPage, 4, 2, 8, 9, false)]
+    [InlineData(2, 7, TextSectionStart.NextPage, 4, 2, 7, 8, false)]
+    [InlineData(2, 8, TextSectionStart.NextPage, 5, 3, 8, 9, false)]
+    [InlineData(1, 8, TextSectionStart.OddPage, 5, 3, 9, 10, false)]
+    [InlineData(1, 7, TextSectionStart.EvenPage, 4, 2, 8, 9, false)]
+    [InlineData(2, null, TextSectionStart.OddPage, 4, 2, 3, 4, false)]
+    [InlineData(2, null, TextSectionStart.EvenPage, 5, 3, 4, 5, false)]
+    [InlineData(1, 7, TextSectionStart.Continuous, 3, 1, 1, 8, false)]
+    [InlineData(1, 8, TextSectionStart.Continuous, 3, 1, 1, 8, false)]
+    [InlineData(2, 7, TextSectionStart.Continuous, 3, 1, 2, 7, true)]
+    [InlineData(1, 7, TextSectionStart.NextColumn, 3, 1, 1, 2, true)]
+    [InlineData(1, 7, TextSectionStart.NextColumn, 5, 3, 7, 8, false)]
+    public async Task WordSectionPageNumbersRespectParityAndSharedPages(int firstNumber, int? restart, TextSectionStart start,
+        int pages, int sectionPage, int sectionNumber, int followingNumber, bool twoColumns)
+    {
+        var source = CreateLinkedDocument();
+        var section = source.SectionBreaks[0] with { Start = start, PageNumberStart = restart };
+        var document = source with
+        {
+            FirstPageNumber = firstNumber,
+            Columns = twoColumns ? new TextColumnLayout(2) : null,
+            SectionBreaks = source.SectionBreaks.SetItem(0, section)
+        };
+        var pdf = await DocumentOutput.RenderPdfAsync(new DocumentSnapshot(0, document), "Section numbering");
+        Assert.Equal(pages, pdf.PageCount);
+        var bytes = ImmutableArray.Create(pdf.Bytes);
+        var opening = await DocumentOutput.ReadPdfTextAsync(bytes, sectionPage);
+        Assert.Contains($"{sectionNumber} of {pages}", opening);
+        Assert.Contains("A", opening);
+        var following = await DocumentOutput.ReadPdfTextAsync(bytes, sectionPage + 1);
+        Assert.Contains($"{followingNumber} of {pages}", following);
+        Assert.Contains("B", following);
+    }
+
+    private static void Apply(WorksSession session, DocumentEdit edit) =>
+        Assert.True(session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "Test", [edit])).Changed);
+
+    private static TextDocument CreateLinkedDocument()
+    {
+        ImmutableArray<TextParagraph> paragraphs = [TextParagraph.Create("Intro"),
+            TextParagraph.Create($"A{TextParagraphPagination.PageBreak}B"), TextParagraph.Create("Afterword")];
+        return new TextDocument(Guid.NewGuid(), paragraphs, new PageSetup(310, 440, 42, 52, 42, 52))
+        {
+            HeaderFooter = new(Header: new("Report {PAGE} of {NUMPAGES}", ParagraphAlignment.Center),
+                Footer: new("Shared footer"), FirstHeader: new("Opening {PAGE} of {NUMPAGES}"), FirstFooter: new("Opening footer"),
+                EvenHeader: new("Even {PAGE} of {NUMPAGES}", ParagraphAlignment.Right), DifferentEvenPages: true),
+            SectionBreaks =
+            [
+                new(paragraphs[0].Id, HeaderFooter: new(DifferentFirstPage: true), PageNumberStart: 7),
+                new(paragraphs[1].Id)
+            ]
+        };
+    }
+
     private static TextDocument CreateDocument()
     {
         ImmutableArray<TextParagraph> paragraphs = [TextParagraph.Create("Opening"), TextParagraph.Create("Same paper"),

@@ -253,7 +253,18 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 无法计算的导入公式可返回 `CalculatedCell.ImportedStaleValue` 和 `FORMULA_STALE_CACHE`。`Value` 继续代表当前计算，表内引用也使用当前结果。新写出的 XLSX 将保留公式并要求打开方重新计算。
 
-文字文档可用 `SetPageHeaderFooter` 变更默认、首页和偶数页的页眉页脚。`RunningPageText` 以 `{PAGE}` 标记页码，以 `{NUMPAGES}` 标记总页数。双花括号表示字面花括号。DOCX 保留两个字段，固定版式输出根据实际分页求值。
+## Word 分节页眉页脚
+
+`WordSdk.GetPageBand` 读取常规页、首页或偶数页的有效内容、链接状态及来源节号。用 `null` 选择第一节，其他节以分节前的正文段落 ID 定位。`SetPageBandLink` 可链接到前一节或解除链接。解除链接会把当前有效文本和对齐复制到本节。各类别的页眉和页脚独立保存，链接变更可撤销。 [Word 链接到前一节](https://support.microsoft.com/en-us/word/link-to-previous) · [DOCX 页眉引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/dfac882a-8afa-4381-92d0-e4f2bc164146)
+
+```csharp
+var document = WordSdk.GetDocument(session);
+var anchor = document.SectionBreaks[0].AfterParagraphId;
+var inherited = WordSdk.GetPageBand(session, anchor, header: true, TextPageVariant.First);
+WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, linked: false);
+```
+
+`SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 使用同一分页规则，页码重启时会根据奇偶位置插入补位页。补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
 
 ## 演示文稿母版与主题
 

@@ -338,6 +338,7 @@ public static partial class DocumentOutput
             var pageBands = layouts[0].HeaderFooter;
             int pageNumber = 1;
             int displayedNumber = layouts[0].PageNumberStart ?? 1;
+            int? nextDisplayedNumber = null;
             int nextLineNumber = layouts[0].LineNumbering?.Start ?? 1;
             bool firstInSection = true;
             var noteEntries = TextNotes.Resolve(document);
@@ -688,7 +689,7 @@ public static partial class DocumentOutput
             {
                 var previousNumbering = layouts[sectionIndex].LineNumbering;
                 var next = layouts[sectionIndex + 1];
-                bool samePage = next.Page == setup && next.PageNumberStart is null;
+                bool samePage = next.Page == setup;
                 bool sameColumns = samePage && layouts[sectionIndex].Columns.HasSameGeometry(next.Columns, setup);
                 if (next.Start == TextSectionStart.Continuous && samePage && (sameColumns || Math.Max(position, bandEnd) + 18 <= BodyBottom()))
                 {
@@ -703,6 +704,7 @@ public static partial class DocumentOutput
                     }
                     sectionIndex++;
                     BeginSectionNumbering(previousNumbering);
+                    ScheduleNextPageNumber(next.PageNumberStart);
                     return true;
                 }
                 if (next.Start == TextSectionStart.NextColumn && sameColumns && columnIndex + 1 < columns.Length)
@@ -713,9 +715,15 @@ public static partial class DocumentOutput
                 }
 
                 if (!FinishAndDrain()) return false;
-                bool needsBlank = next.Start == TextSectionStart.OddPage && pageNumber % 2 == 1 ||
-                    next.Start == TextSectionStart.EvenPage && pageNumber % 2 == 0;
-                if (needsBlank)
+                int? restart = next.PageNumberStart;
+                int? parity = next.Start switch
+                {
+                    TextSectionStart.OddPage => 1,
+                    TextSectionStart.EvenPage => 0,
+                    _ => restart % 2
+                };
+                if (restart is { } number && number % 2 != parity) restart = number + 1;
+                if (parity == displayedNumber % 2)
                 {
                     if (!OpenPage(false, showDecorations: false)) return false;
                     FinishPage(showBands: false);
@@ -729,7 +737,14 @@ public static partial class DocumentOutput
                 pageWidth = (float)(setup.Width - setup.Left - setup.Right);
                 bottom = (float)(setup.Height - setup.Bottom);
                 columns = next.Columns.GetColumns(setup);
-                return OpenPage(true, next.PageNumberStart);
+                return OpenPage(true, restart);
+            }
+
+            void ScheduleNextPageNumber(int? restart)
+            {
+                // The current page keeps its number when a section starts within it.
+                if (restart is { } number)
+                    nextDisplayedNumber = number % 2 == displayedNumber % 2 ? number + 1 : number;
             }
 
             void BeginSectionNumbering(TextLineNumbering? previous)
@@ -743,7 +758,8 @@ public static partial class DocumentOutput
                 if (drawing?.LastPage == pageNumber || nativeOutput?.LastPage == pageNumber) return false;
                 if (++pageNumber > PageLimit) throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
                 pageBands = layouts[sectionIndex].HeaderFooter;
-                displayedNumber = restart ?? displayedNumber + 1;
+                displayedNumber = restart ?? nextDisplayedNumber ?? displayedNumber + 1;
+                nextDisplayedNumber = null;
                 firstInSection = first;
                 BeginTextPage(showDecorations, continuationOnly);
                 position = top;

@@ -2003,6 +2003,17 @@
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="8" Padding="3" Margin="0,0,0,12" Visibility="{Binding PageBands.SectionNavigation}">
+                      <DockPanel>
+                        <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="32" Height="30" Icon="&#xE76B;"
+                                        Command="{Binding PageBands.PreviousSection}" AccessibleName="上一节" />
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Height="30" Icon="&#xE76C;"
+                                        Command="{Binding PageBands.NextSection}" AccessibleName="下一节" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PageBands.SectionPosition}" FontWeight="SemiBold"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
+                      </DockPanel>
+                    </Border>
                     <StackPanel Orientation="Horizontal" Margin="0,0,0,10">
                       <sdk:WorkButton Content="常规页" Height="31" Command="{Binding PageBands.SwitchCommand}" CommandParameter="Regular"
                                         IsCurrent="{Binding PageBands.RegularActive}" />
@@ -2021,26 +2032,36 @@
                                             AccessibleName="切换页眉对齐" />
                           <TextBlock Style="{StaticResource Works.BodyText}" Text="页眉" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </DockPanel>
-                        <CheckBox Content="页眉沿用上一节" Visibility="{Binding PageBands.SectionOptions}" IsChecked="{Binding PageBands.InheritHeader, Mode=TwoWay}"
-                                  IsEnabled="{Binding PageBands.IsEditable}" Margin="0,0,0,4" />
+                        <CheckBox Content="{Binding PageBands.HeaderLinkLabel}" Visibility="{Binding PageBands.SectionOptions}"
+                                  IsChecked="{Binding PageBands.InheritHeader, Mode=TwoWay}" IsEnabled="{Binding PageBands.IsEditable}"
+                                  automation:AutomationProperties.Name="链接页眉到前一节" Margin="0,0,0,6" />
                         <TextBox Style="{StaticResource Works.Field}" Height="74" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="4096" Padding="9,7"
-                                 VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.IsReadOnly}"
+                                 VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.HeaderReadOnly}"
                                  automation:AutomationProperties.Name="页眉文字"
                                  Text="{Binding PageBands.Header, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
-                        <DockPanel Margin="0,11,0,5" LastChildFill="True">
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
+                          <sdk:WorkButton Content="插入页码" Height="29" Margin="0,0,5,0" Command="{Binding PageBands.InsertHeaderFieldCommand}"
+                                          AccessibleName="在页眉插入页码" CommandParameter="Page" />
+                          <sdk:WorkButton Content="插入总页数" Height="29" Command="{Binding PageBands.InsertHeaderFieldCommand}"
+                                          AccessibleName="在页眉插入总页数" CommandParameter="PageCount" />
+                        </StackPanel>
+                        <DockPanel Margin="0,16,0,5" LastChildFill="True">
                           <sdk:WorkButton DockPanel.Dock="Right" Height="26" Content="{Binding PageBands.FooterAlignment}" Command="{Binding PageBands.AlignFooterCommand}"
                                             AccessibleName="切换页脚对齐" />
                           <TextBlock Style="{StaticResource Works.BodyText}" Text="页脚" FontWeight="SemiBold" VerticalAlignment="Center" />
                         </DockPanel>
-                        <CheckBox Content="页脚沿用上一节" Visibility="{Binding PageBands.SectionOptions}" IsChecked="{Binding PageBands.InheritFooter, Mode=TwoWay}"
-                                  IsEnabled="{Binding PageBands.IsEditable}" Margin="0,0,0,4" />
+                        <CheckBox Content="{Binding PageBands.FooterLinkLabel}" Visibility="{Binding PageBands.SectionOptions}"
+                                  IsChecked="{Binding PageBands.InheritFooter, Mode=TwoWay}" IsEnabled="{Binding PageBands.IsEditable}"
+                                  automation:AutomationProperties.Name="链接页脚到前一节" Margin="0,0,0,6" />
                         <TextBox Style="{StaticResource Works.Field}" Height="74" AcceptsReturn="True" TextWrapping="Wrap" MaxLength="4096" Padding="9,7"
-                                 VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.IsReadOnly}"
+                                 VerticalScrollBarVisibility="Auto" IsReadOnly="{Binding PageBands.FooterReadOnly}"
                                  automation:AutomationProperties.Name="页脚文字"
                                  Text="{Binding PageBands.Footer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                         <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
-                          <sdk:WorkButton Content="插入页码" Height="29" Command="{Binding PageBands.InsertFieldCommand}" CommandParameter="Page" />
-                          <sdk:WorkButton Content="插入总页数" Height="29" Command="{Binding PageBands.InsertFieldCommand}" CommandParameter="PageCount" />
+                          <sdk:WorkButton Content="插入页码" Height="29" Margin="0,0,5,0" Command="{Binding PageBands.InsertFieldCommand}"
+                                          AccessibleName="在页脚插入页码" CommandParameter="Page" />
+                          <sdk:WorkButton Content="插入总页数" Height="29" Command="{Binding PageBands.InsertFieldCommand}"
+                                          AccessibleName="在页脚插入总页数" CommandParameter="PageCount" />
                         </StackPanel>
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Margin="0,8,0,0" TextWrapping="Wrap"
                                    Text="打印预览会显示实际页码和总页数。" />

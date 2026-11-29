@@ -7,6 +7,21 @@ namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
+    private Guid? CaretBodyParagraph() => _editor?.Selection.Start.Paragraph is { } current &&
+        _paragraphMap.TryGetValue(current, out var info) ? info.Id : null;
+
+    private int CaretSectionIndex(TextDocument document)
+    {
+        if (CaretBodyParagraph() is not { } caret) return 0;
+        int index = 0;
+        foreach (var paragraph in document.Paragraphs)
+        {
+            if (paragraph.Id == caret) return index;
+            if (index < document.SectionBreaks.Length && document.SectionBreaks[index].AfterParagraphId == paragraph.Id) index++;
+        }
+        return 0;
+    }
+
     private sealed partial class SectionTools : Bindable
     {
         private readonly WordEditor _owner;
@@ -211,20 +226,11 @@ public partial class WordEditor
             Requery();
         }
 
-        private Guid? CaretParagraph() => _owner._editor?.Selection.Start.Paragraph is { } current &&
-            _owner._paragraphMap.TryGetValue(current, out var info) ? info.Id : null;
+        private Guid? CaretParagraph() => _owner.CaretBodyParagraph();
 
         private void SelectCaretSection()
         {
-            if (_document is not { } document) return;
-            var anchor = CaretParagraph();
-            int index = 0;
-            foreach (var paragraph in document.Paragraphs)
-            {
-                if (paragraph.Id == anchor) break;
-                if (index < document.SectionBreaks.Length && document.SectionBreaks[index].AfterParagraphId == paragraph.Id) index++;
-            }
-            Select(anchor is null ? 0 : index);
+            if (_document is { } document) Select(_owner.CaretSectionIndex(document));
         }
 
         private void AddAtCaret()

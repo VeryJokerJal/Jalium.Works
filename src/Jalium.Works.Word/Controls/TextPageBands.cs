@@ -7,112 +7,165 @@ public partial class WordEditor
 {
     private sealed class HeaderFooterTools : Bindable
     {
-        private enum Variant { Regular, First, Even }
-
         private readonly WordEditor _owner;
         private readonly Func<bool> _canOpen;
+        private TextDocument? _document;
         private Guid? _anchor;
+        private int _sectionIndex;
         private PageHeaderFooter? _baseline;
-        private PageHeaderFooter _draft = new();
-        private Variant _variant;
-        private bool _isOpen, _changed, _loading, _draftFirst, _draftEven, _inheritHeader, _inheritFooter;
-        private string _header = "", _footer = "";
-        private ParagraphAlignment _headerAlignment, _footerAlignment;
+        private PageHeaderFooter _draft = new(), _loaded = new();
+        private TextPageVariant _variant;
+        private bool _isOpen;
 
         internal HeaderFooterTools(WordEditor owner, Func<bool> canOpen)
         {
             _owner = owner;
             _canOpen = canOpen;
             ToggleCommand = new(Toggle);
-            SwitchCommand = new(value => { if (value is string current && Enum.TryParse<Variant>(current, out var variant)) Switch(variant); });
-            AlignHeaderCommand = new(() => { _headerAlignment = Next(_headerAlignment); InheritHeader = false; MarkChanged(); Notify(nameof(HeaderAlignment)); }, () => !IsReadOnly);
-            AlignFooterCommand = new(() => { _footerAlignment = Next(_footerAlignment); InheritFooter = false; MarkChanged(); Notify(nameof(FooterAlignment)); }, () => !IsReadOnly);
-            InsertFieldCommand = new(value =>
+            SwitchCommand = new(value =>
             {
-                var field = (value as string) switch { "Page" => "{PAGE}", "PageCount" => "{NUMPAGES}", _ => "" };
-                if (field.Length > 0 && _footer.Length + field.Length <= RunningPageText.MaximumLength)
-                    Footer += field;
-            }, _ => !IsReadOnly);
-            ApplyCommand = new(() => Commit(), () => !IsReadOnly && _changed);
+                if (value is string name && Enum.TryParse<TextPageVariant>(name, out var variant) && Enum.IsDefined(variant))
+                    SelectVariant(variant);
+            });
+            PreviousSection = new(() => SelectSection(_sectionIndex - 1), () => _sectionIndex > 0);
+            NextSection = new(() => SelectSection(_sectionIndex + 1), () => _sectionIndex < _document?.SectionBreaks.Length);
+            AlignHeaderCommand = new(() => Align(header: true), () => !HeaderReadOnly);
+            AlignFooterCommand = new(() => Align(header: false), () => !FooterReadOnly);
+            InsertHeaderFieldCommand = new(value => InsertField(header: true, value), _ => !HeaderReadOnly);
+            InsertFieldCommand = new(value => InsertField(header: false, value), _ => !FooterReadOnly);
+            ApplyCommand = new(() => Commit(), () => IsEditable && Changed);
             DiscardCommand = new(() =>
             {
-                if (_owner.Session?.Snapshot.Document is TextDocument text)
-                    LoadDocument(text);
-            }, () => _changed);
+                if (_owner.Session?.Snapshot.Document is TextDocument document)
+                    LoadDocument(document, _anchor);
+            }, () => Changed);
         }
 
         public WorksCommand ToggleCommand { get; }
         public WorksCommand SwitchCommand { get; }
+        public WorksCommand PreviousSection { get; }
+        public WorksCommand NextSection { get; }
         public WorksCommand AlignHeaderCommand { get; }
         public WorksCommand AlignFooterCommand { get; }
+        public WorksCommand InsertHeaderFieldCommand { get; }
         public WorksCommand InsertFieldCommand { get; }
         public WorksCommand ApplyCommand { get; }
         public WorksCommand DiscardCommand { get; }
 
+        private bool Changed => _draft != _loaded;
         public bool IsReadOnly => !_owner.CanEdit;
         public bool IsEditable => !IsReadOnly;
+        public bool HeaderReadOnly => IsReadOnly || InheritHeader;
+        public bool FooterReadOnly => IsReadOnly || InheritFooter;
         public Visibility SectionOptions => UiState.Visible(_anchor is not null);
         public Visibility FirstSectionOptions => UiState.Visible(_anchor is null);
+        public Visibility SectionNavigation => UiState.Visible(_document?.SectionBreaks.IsEmpty == false);
+        public string SectionPosition => $"第 {_sectionIndex + 1} / {(_document?.SectionBreaks.Length ?? 0) + 1} 节";
         public bool IsOpen
         {
             get => _isOpen;
             private set { if (Set(ref _isOpen, value)) Notify(nameof(Visibility)); }
         }
         public Visibility Visibility => UiState.Visible(IsOpen);
-        public bool RegularActive => _variant == Variant.Regular;
-        public bool FirstActive => _variant == Variant.First;
-        public bool EvenActive => _variant == Variant.Even;
+        public bool RegularActive => _variant == TextPageVariant.Regular;
+        public bool FirstActive => _variant == TextPageVariant.First;
+        public bool EvenActive => _variant == TextPageVariant.Even;
         public bool DifferentFirst
         {
-            get => _draftFirst;
-            set { if (Set(ref _draftFirst, value)) MarkChanged(); }
+            get => _draft.DifferentFirstPage;
+            set
+            {
+                if (!IsEditable || value == DifferentFirst) return;
+                UpdateDraft(_draft with { DifferentFirstPage = value });
+                Notify();
+            }
         }
         public bool DifferentEven
         {
-            get => _draftEven;
-            set { if (Set(ref _draftEven, value)) MarkChanged(); }
-        }
-        public bool InheritHeader { get => _inheritHeader; set { if (Set(ref _inheritHeader, value)) MarkChanged(); } }
-        public bool InheritFooter { get => _inheritFooter; set { if (Set(ref _inheritFooter, value)) MarkChanged(); } }
-        public string Header
-        {
-            get => _header;
+            get => _draft.DifferentEvenPages;
             set
             {
-                if (!Set(ref _header, value)) return;
-                if (!_loading) InheritHeader = false;
-                MarkChanged();
+                if (!IsEditable || _anchor is not null || value == DifferentEven) return;
+                UpdateDraft(_draft with { DifferentEvenPages = value });
+                Notify();
             }
         }
-        public string Footer
+        public bool InheritHeader { get => IsLinked(header: true); set => SetLink(header: true, value); }
+        public bool InheritFooter { get => IsLinked(header: false); set => SetLink(header: false, value); }
+        public string HeaderLinkLabel => LinkLabel(header: true);
+        public string FooterLinkLabel => LinkLabel(header: false);
+        public string Header { get => DisplayBand(header: true)?.Template ?? ""; set => SetText(header: true, value); }
+        public string Footer { get => DisplayBand(header: false)?.Template ?? ""; set => SetText(header: false, value); }
+        public string HeaderAlignment => Caption(Alignment(header: true));
+        public string FooterAlignment => Caption(Alignment(header: false));
+
+        private bool IsLinked(bool header) => _anchor is not null && _draft.GetBand(header, _variant) is null;
+
+        private WordPageBandState PreviousBand(bool header) => _document is { } document && _sectionIndex > 0
+            ? WordSdk.DescribePageBand(document, _sectionIndex - 1, header, _variant)
+            : default;
+
+        private RunningPageText? DisplayBand(bool header) =>
+            _draft.GetBand(header, _variant) ?? PreviousBand(header).Content;
+
+        private ParagraphAlignment Alignment(bool header) => DisplayBand(header)?.Alignment ?? WordSdk.DefaultPageBandAlignment(header);
+
+        private string LinkLabel(bool header) => IsLinked(header) && PreviousBand(header).SourceSectionNumber is { } source
+            ? $"链接到前一节 · 来自第 {source} 节" : "链接到前一节";
+
+        private void SetLink(bool header, bool linked)
         {
-            get => _footer;
-            set
-            {
-                if (!Set(ref _footer, value)) return;
-                if (!_loading) InheritFooter = false;
-                MarkChanged();
-            }
+            if (!IsEditable || _anchor is null || _document is not { } document || IsLinked(header) == linked) return;
+            UpdateDraft(WordSdk.ChangePageBandLink(document, _sectionIndex, _draft, header, _variant, linked));
+            NotifyBand(header);
+            RefreshCommands();
         }
-        public string HeaderAlignment => Caption(_headerAlignment);
-        public string FooterAlignment => Caption(_footerAlignment);
+
+        private void SetText(bool header, string text)
+        {
+            if (!IsEditable || IsLinked(header)) return;
+            var normalized = text.ReplaceLineEndings("\n");
+            if (normalized == (DisplayBand(header)?.Template ?? "") || normalized.Length > RunningPageText.MaximumLength) return;
+            SetLocal(header, normalized, Alignment(header));
+        }
+
+        private void Align(bool header)
+        {
+            if (!IsEditable || IsLinked(header)) return;
+            SetLocal(header, DisplayBand(header)?.Template ?? "", Next(Alignment(header)));
+        }
+
+        private void SetLocal(bool header, string text, ParagraphAlignment alignment)
+        {
+            UpdateDraft(_draft.WithBand(header, _variant, new RunningPageText(text, alignment)));
+            NotifyBand(header);
+        }
+
+        private void InsertField(bool header, object? value)
+        {
+            if (!IsEditable || IsLinked(header)) return;
+            var field = value switch { "Page" => "{PAGE}", "PageCount" => "{NUMPAGES}", _ => "" };
+            var text = DisplayBand(header)?.Template ?? "";
+            if (field.Length > 0 && text.Length + field.Length <= RunningPageText.MaximumLength)
+                SetText(header, text + field);
+        }
 
         private void Toggle()
         {
-            if (IsOpen)
-            {
-                Close();
-                return;
-            }
-            Open(null);
+            if (IsOpen) Close();
+            else Open(null, followCaret: true);
         }
 
-        internal void Open(Guid? anchor)
+        internal void Open(Guid? anchor) => Open(anchor, followCaret: false);
+
+        private void Open(Guid? anchor, bool followCaret)
         {
-            if (_owner.Session?.Snapshot.Document is not TextDocument text || !_canOpen()) return;
-            Switch(Variant.Regular);
-            SetAnchor(anchor);
-            LoadDocument(text);
+            if (!_owner.TryCommitPendingInput() || !_canOpen() || _owner.Session?.Snapshot.Document is not TextDocument document) return;
+            int index = followCaret ? _owner.CaretSectionIndex(document) : 0;
+            if (index > 0)
+                anchor = document.SectionBreaks[index - 1].AfterParagraphId;
+            _variant = TextPageVariant.Regular;
+            LoadDocument(document, anchor);
             IsOpen = true;
         }
 
@@ -123,128 +176,115 @@ public partial class WordEditor
             return true;
         }
 
+        internal void ChangeSession()
+        {
+            IsOpen = false;
+            _document = null;
+            _anchor = null;
+            _sectionIndex = 0;
+            _baseline = null;
+            _draft = _loaded = new();
+        }
+
         internal void Refresh(TextDocument document)
         {
-            if (_changed) return;
-            var section = FindSection(document);
-            var content = _anchor is null ? document.HeaderFooter : section?.HeaderFooter;
-            if (_anchor is not null && section is null || content != _baseline) LoadDocument(document);
+            if (IsOpen && !Changed && !ReferenceEquals(_document, document))
+                LoadDocument(document, _anchor);
         }
 
-        private TextSectionBreak? FindSection(TextDocument document) => _anchor is { } anchor
-            ? document.SectionBreaks.FirstOrDefault(section => section.AfterParagraphId == anchor) : null;
+        private static TextSectionBreak? FindSection(TextDocument document, Guid? anchor) => anchor is { } id
+            ? document.SectionBreaks.FirstOrDefault(section => section.AfterParagraphId == id) : null;
 
-        private void SetAnchor(Guid? anchor)
+        private void LoadDocument(TextDocument document, Guid? anchor)
         {
-            if (_anchor == anchor) return;
-            _anchor = anchor;
+            var section = FindSection(document, anchor);
+            _document = document;
+            _anchor = section?.AfterParagraphId;
+            _sectionIndex = section is null ? 0 : document.SectionBreaks.IndexOf(section) + 1;
+            _baseline = WordSdk.LocalPageBands(document, _sectionIndex);
+            _draft = _loaded = WordSdk.CreatePageBandDraft(document, _sectionIndex);
+
             Notify(nameof(SectionOptions));
             Notify(nameof(FirstSectionOptions));
+            Notify(nameof(SectionNavigation));
+            Notify(nameof(SectionPosition));
+            Notify(nameof(DifferentFirst));
+            Notify(nameof(DifferentEven));
+            NotifyVariant();
+            RefreshCommands();
         }
 
-        private void LoadDocument(TextDocument document)
+        private void SelectSection(int index)
         {
-            var section = FindSection(document);
-            if (_anchor is not null && section is null) SetAnchor(null);
-            if (section is null) Load(document.HeaderFooter);
-            else
-            {
-                var effective = document.GetSectionLayouts()[document.SectionBreaks.IndexOf(section) + 1].HeaderFooter;
-                Load(section.HeaderFooter, effective);
-            }
+            if (_document is not { } document || index < 0 || index > document.SectionBreaks.Length) return;
+            Guid? anchor = index == 0 ? null : document.SectionBreaks[index - 1].AfterParagraphId;
+            if (Commit() && _owner.Session?.Snapshot.Document is TextDocument current)
+                LoadDocument(current, anchor);
         }
 
-        private void Load(PageHeaderFooter? content, PageHeaderFooter? effective = null)
-        {
-            _baseline = content;
-            _draft = content ?? new PageHeaderFooter(HeaderDistance: effective?.HeaderDistance ?? 24,
-                FooterDistance: effective?.FooterDistance ?? 24);
-            _loading = true;
-            DifferentFirst = _draft.DifferentFirstPage;
-            DifferentEven = _draft.DifferentEvenPages;
-            ReadVariant();
-            _loading = false;
-            _changed = false;
-            ApplyCommand.Requery();
-            DiscardCommand.Requery();
-        }
-
-        private void Switch(Variant variant)
+        private void SelectVariant(TextPageVariant variant)
         {
             if (_variant == variant) return;
-            WriteVariant();
             _variant = variant;
-            _loading = true;
-            ReadVariant();
-            _loading = false;
+            NotifyVariant();
+            RefreshCommands();
+        }
+
+        private void NotifyVariant()
+        {
             Notify(nameof(RegularActive));
             Notify(nameof(FirstActive));
             Notify(nameof(EvenActive));
+            NotifyBand(header: true);
+            NotifyBand(header: false);
         }
 
-        private void ReadVariant()
+        private void NotifyBand(bool header)
         {
-            var (header, footer) = _variant switch
-            {
-                Variant.First => (_draft.FirstHeader, _draft.FirstFooter),
-                Variant.Even => (_draft.EvenHeader, _draft.EvenFooter),
-                _ => (_draft.Header, _draft.Footer)
-            };
-            Header = header?.Template ?? "";
-            Footer = footer?.Template ?? "";
-            InheritHeader = _anchor is not null && header is null;
-            InheritFooter = _anchor is not null && footer is null;
-            _headerAlignment = header?.Alignment ?? ParagraphAlignment.Left;
-            _footerAlignment = footer?.Alignment ?? ParagraphAlignment.Right;
-            Notify(nameof(HeaderAlignment));
-            Notify(nameof(FooterAlignment));
-        }
-
-        private void WriteVariant()
-        {
-            var header = InheritHeader || _anchor is null && Header.Length == 0 ? null : new RunningPageText(Header.ReplaceLineEndings("\n"), _headerAlignment);
-            var footer = InheritFooter || _anchor is null && Footer.Length == 0 ? null : new RunningPageText(Footer.ReplaceLineEndings("\n"), _footerAlignment);
-            _draft = _variant switch
-            {
-                Variant.First => _draft with { FirstHeader = header, FirstFooter = footer },
-                Variant.Even => _draft with { EvenHeader = header, EvenFooter = footer },
-                _ => _draft with { Header = header, Footer = footer }
-            };
+            Notify(header ? nameof(Header) : nameof(Footer));
+            Notify(header ? nameof(InheritHeader) : nameof(InheritFooter));
+            Notify(header ? nameof(HeaderAlignment) : nameof(FooterAlignment));
+            Notify(header ? nameof(HeaderReadOnly) : nameof(FooterReadOnly));
+            Notify(header ? nameof(HeaderLinkLabel) : nameof(FooterLinkLabel));
         }
 
         internal bool Commit()
         {
-            if (!_changed || _owner.Session is not { IsReadOnly: false } session)
-                return true;
+            if (!Changed) return true;
+            if (!IsEditable || _owner.Session is not { IsReadOnly: false } session) return false;
             var snapshot = session.Snapshot;
-            var text = snapshot.Document as TextDocument;
-            var section = text is null ? null : FindSection(text);
-            if (text is null || _anchor is not null && section is null || (_anchor is null ? text.HeaderFooter : section?.HeaderFooter) != _baseline)
+            if (snapshot.Document is not TextDocument document) return false;
+            var section = FindSection(document, _anchor);
+            if (_anchor is not null && section is null || (section is null ? document.HeaderFooter : section.HeaderFooter) != _baseline)
             {
                 _owner.Report?.Invoke("页眉或页脚已经变化。请放弃草稿以重新载入，然后再编辑。");
                 return false;
             }
-            WriteVariant();
-            _draft = _draft with { DifferentFirstPage = DifferentFirst, DifferentEvenPages = DifferentEven };
-            PageHeaderFooter? content = _draft == new PageHeaderFooter() ? null : _draft;
             try
             {
-                DocumentEdit edit = section is null ? new SetPageHeaderFooter(content) : new SetTextSectionBreak(section with { HeaderFooter = content });
+                var draft = _draft;
+                if (section is not null && _baseline is null)
+                {
+                    var current = WordSdk.CreatePageBandDraft(document, document.SectionBreaks.IndexOf(section) + 1);
+                    draft = draft with { HeaderDistance = current.HeaderDistance, FooterDistance = current.FooterDistance };
+                }
+                DocumentEdit edit = section is null ? new SetPageHeaderFooter(draft) : new SetTextSectionBreak(section with { HeaderFooter = draft });
                 session.Execute(EditCommand.Create(snapshot, edit, "Desktop"));
-                if (session.Snapshot.Document is TextDocument updated) LoadDocument(updated);
+                if (session.Snapshot.Document is TextDocument updated) LoadDocument(updated, _anchor);
                 return true;
             }
-            catch (Exception error)
+            catch (Exception error) when (error is not OutOfMemoryException)
             {
                 _owner.Report?.Invoke(error.Message);
                 return false;
             }
         }
 
-        private void MarkChanged()
+        private void UpdateDraft(PageHeaderFooter draft)
         {
-            if (_loading || _changed) return;
-            _changed = true;
+            bool wasChanged = Changed;
+            _draft = draft;
+            if (wasChanged == Changed) return;
             ApplyCommand.Requery();
             DiscardCommand.Requery();
         }
@@ -253,8 +293,13 @@ public partial class WordEditor
         {
             Notify(nameof(IsReadOnly));
             Notify(nameof(IsEditable));
+            Notify(nameof(HeaderReadOnly));
+            Notify(nameof(FooterReadOnly));
+            PreviousSection.Requery();
+            NextSection.Requery();
             AlignHeaderCommand.Requery();
             AlignFooterCommand.Requery();
+            InsertHeaderFieldCommand.Requery();
             InsertFieldCommand.Requery();
             ApplyCommand.Requery();
             DiscardCommand.Requery();

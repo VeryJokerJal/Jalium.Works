@@ -79,6 +79,25 @@ public sealed record PageHeaderFooter(
             ? header ? EvenHeader : EvenFooter
             : header ? Header : Footer;
 
+    internal RunningPageText? GetBand(bool header, TextPageVariant variant) => variant switch
+    {
+        TextPageVariant.Regular => header ? Header : Footer,
+        TextPageVariant.First => header ? FirstHeader : FirstFooter,
+        TextPageVariant.Even => header ? EvenHeader : EvenFooter,
+        _ => throw new ArgumentOutOfRangeException(nameof(variant))
+    };
+
+    internal PageHeaderFooter WithBand(bool header, TextPageVariant variant, RunningPageText? text) => (header, variant) switch
+    {
+        (true, TextPageVariant.Regular) => this with { Header = text },
+        (false, TextPageVariant.Regular) => this with { Footer = text },
+        (true, TextPageVariant.First) => this with { FirstHeader = text },
+        (false, TextPageVariant.First) => this with { FirstFooter = text },
+        (true, TextPageVariant.Even) => this with { EvenHeader = text },
+        (false, TextPageVariant.Even) => this with { EvenFooter = text },
+        _ => throw new ArgumentOutOfRangeException(nameof(variant))
+    };
+
     internal IEnumerable<RunningPageText> Bands() => new[] { Header, Footer, FirstHeader, FirstFooter, EvenHeader, EvenFooter }
         .OfType<RunningPageText>();
 }

@@ -271,10 +271,10 @@ public sealed class NativeWordPdfTests
         Assert.Contains("Second footer line", odd);
         Assert.True(string.IsNullOrWhiteSpace(await DocumentOutput.ReadPdfTextAsync([.. native.Bytes], 4)));
         var restart = await DocumentOutput.ReadPdfTextAsync([.. native.Bytes], 5);
-        Assert.Contains("Restart 20 of 6", restart);
-        Assert.Contains("First footer 20/6", restart);
-        Assert.Contains("Regular 21 of 6", await DocumentOutput.ReadPdfTextAsync([.. native.Bytes], 6));
-        Assert.Single(await DocumentOutput.FindPdfAsync([.. native.Bytes], "Restart 20 of 6"));
+        Assert.Contains("Restart 21 of 6", restart);
+        Assert.Contains("First footer 21/6", restart);
+        Assert.Contains("Even 22 of 6", await DocumentOutput.ReadPdfTextAsync([.. native.Bytes], 6));
+        Assert.Single(await DocumentOutput.FindPdfAsync([.. native.Bytes], "Restart 21 of 6"));
     }
 
     [Fact]

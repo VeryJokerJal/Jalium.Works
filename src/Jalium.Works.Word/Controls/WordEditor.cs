@@ -157,6 +157,7 @@ public partial class WordEditor : DocumentPane
     protected override void SessionChanged()
     {
         _tools.Search.Close(restoreFocus: false);
+        _tools.PageBands.ChangeSession();
         SwitchInlineCellSession();
         CloseComments();
         CloseProofing();
