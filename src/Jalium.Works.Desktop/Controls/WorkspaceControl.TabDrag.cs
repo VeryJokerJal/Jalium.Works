@@ -171,9 +171,9 @@ public partial class WorkspaceControl
         if (_tabDragPreview is { } preview)
         {
             double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4, Math.Max(4, ActualWidth - Math.Max(preview.ActualWidth, 144) - 4));
-            double top = drag.Detach ? Math.Clamp(position.Y - 18, 4, Math.Max(4, ActualHeight - 46)) : viewport.Top + 3;
+            double top = drag.Detach ? position.Y - 18 : viewport.Bottom + 7;
             Canvas.SetLeft(preview, left);
-            Canvas.SetTop(preview, top);
+            Canvas.SetTop(preview, Math.Clamp(top, 4, Math.Max(4, ActualHeight - 46)));
         }
 
         (int index, double edge) = drag.Detach ? (-1, viewport.Left) : FindTabSlot(drag, viewport, position.X);
