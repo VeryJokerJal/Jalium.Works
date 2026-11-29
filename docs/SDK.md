@@ -732,6 +732,26 @@ if (edit.ValidationIssues.IsEmpty)
     ExcelSdk.ApplyWorksheetGroupEdit(session, edit, idempotencyKey: Guid.NewGuid());
 ```
 
+## Excel 窗格拆分
+
+选中分隔线右侧或下方的单元格，在「视图 → 拆分窗格」选择上下、左右或四窗格。拖动分隔线调整空间，双击可取消对应方向的拆分。`F6` 和 `Shift+F6` 在窗格之间切换。各窗格共享数据和计算结果，左右对齐行，上下对齐列。
+
+`ExcelSdk.SetWorksheetSplit` 接受 `WorksheetSplitView`。两个拆分坐标使用二十分之一磅，零表示该方向保持连通。视图保存上下两组首行、左右两组首列、当前窗格及各窗格的活动格和选区。创建、调整及以 `null` 清除布局均可撤销。拆分与冻结使用同一个原生窗格记录。
+
+`GetWorksheetSplitView` 读取当前视图。`UpdateWorksheetSplitViewport` 更新同一布局内的滚动和选区，保留文档修订及撤销记录。主视图随 XLSX、JWORK 和恢复副本保存。仅修改视图时，符合条件的 XLSX 可以更新原包里的视图元素并保留其它部件。 [XLSX 窗格规范](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/bb178944-7838-4a58-9c16-e0c63d428a43)
+
+```csharp
+var origin = new CellAddress(39, 0);
+var view = new WorksheetSplitView(ColumnSplitTwips: 0, RowSplitTwips: 3000)
+{
+    LowerRight = origin,
+    ActivePane = WorksheetPane.BottomLeft,
+    Selections = [new(WorksheetPane.BottomLeft, origin, [new(origin, origin)])]
+};
+ExcelSdk.SetWorksheetSplit(session, sheetId, view);
+ExcelSdk.UpdateWorksheetSplitViewport(session, sheetId, view with { LowerRight = new CellAddress(59, 0) });
+```
+
 ## Excel 查找与替换
 
 `ExcelSdk.FindMatchesAsync` 按工作表、单元格和线程内的消息顺序返回指定修订上的匹配地址、原文及出现次数。`ExcelSearchOptions` 接受工作表、选区、大小写、整格匹配、可见范围和直接格式。省略工作表可搜索整个工作簿。查找目标包括单元格内容、格式化显示值、按指定语言呈现的源公式、传统备注及线程批注。通配符 `*` 匹配任意数量字符，`?` 匹配单个字符，`~` 可转义通配符。 [Excel 通配符](https://support.microsoft.com/en-us/excel/get-started/find-or-replace-text-and-numbers-on-a-worksheet)

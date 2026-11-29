@@ -12,7 +12,7 @@ using Jalium.Works.Engine;
 namespace Jalium.Works.Sdk.UI;
 
 internal readonly record struct SheetViewState(CellAddress Anchor, CellAddress Edge, int Row, int Column,
-    GridSelectionAxis Axis = GridSelectionAxis.Cells, ImmutableArray<CellRange> AdditionalAreas = default);
+    GridSelectionAxis Axis = GridSelectionAxis.Cells, ImmutableArray<CellRange> AdditionalAreas = default, CellRange? ExplicitArea = null);
 internal sealed record GridCellEdit(CellAddress Address, string Text);
 
 public partial class CellGrid : Control
@@ -118,8 +118,8 @@ public partial class CellGrid : Control
     internal int FrozenColumns => Math.Min(_columns.CountBefore(Math.Min(_sheet?.FrozenPane.Columns ?? 0, ColumnLimit)),
         Math.Max(0, (!HasVariableColumns ? UniformVisibleColumns : ColumnsThatFit(0, DataWidth, false)) - 1));
     internal double ColumnWidth => WorksheetGridLayout.ColumnWidth * _zoom;
-    internal double HeaderHeight => 28 * _zoom;
-    internal double RowHeaderWidth => 53 * _zoom;
+    internal double HeaderHeight => _showColumnHeadings ? 28 * _zoom : 0;
+    internal double RowHeaderWidth => _showRowHeadings ? 53 * _zoom : 0;
     internal int RowLimit { get; private set; } = CellAddress.RowCount;
     internal int ColumnLimit { get; private set; } = CellAddress.ColumnCount;
     internal int RealizedRows => _visibleRowCount == 0 ? 0 : VisibleRows;
@@ -214,6 +214,7 @@ public partial class CellGrid : Control
         {
             _selectionAxis = GridSelectionAxis.Cells;
             _additionalAreas = [];
+            _explicitArea = null;
         }
         bool changedFilters = _sheet?.Tables != sheet?.Tables || _sheet?.AutoFilter != sheet?.AutoFilter;
         if (changedFilters)
@@ -281,13 +282,13 @@ public partial class CellGrid : Control
         _columnStops = stops;
     }
 
-    internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn), _selectionAxis, _additionalAreas);
+    internal SheetViewState Capture() => new(_anchor, _edge, RowForRank(_firstRow), ColumnForRank(_firstColumn), _selectionAxis, _additionalAreas, _explicitArea);
 
     internal void Restore(SheetViewState state)
     {
         _firstRow = _rows.CountBefore(state.Row);
         _firstColumn = _columns.CountBefore(state.Column);
-        SetSelection(state.Anchor, state.Edge, state.Axis, state.AdditionalAreas, scroll: false);
+        SetSelection(state.Anchor, state.Edge, state.Axis, state.AdditionalAreas, scroll: false, explicitArea: state.ExplicitArea);
         RefreshViewport();
     }
 
@@ -646,7 +647,7 @@ public partial class CellGrid : Control
 
     private void UpdateRange()
     {
-        _selection = AreaFor(_anchor, _edge, _selectionAxis);
+        _selection = SelectionArea(_anchor, _edge, _selectionAxis, _explicitArea);
         _selectionSet = BuildSelectionSet(_selection, _additionalAreas);
     }
 
@@ -941,10 +942,13 @@ public sealed class CellSurface : FrameworkElement
         for (int col = 0; col < columns; col++)
         {
             int column = columnLabels[col] = grid.ColumnAtSlot(col);
-            var label = new Rect(grid.ColumnLeftAtSlot(col), 0, grid.ColumnWidthAtSlot(col), heading);
-            if (selection.HasSelectedColumn(column))
-                context.DrawRectangle(SelectionFill, null, label);
-            DrawText(context, CellAddress.ColumnLabel(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
+            if (heading > 0)
+            {
+                var label = new Rect(grid.ColumnLeftAtSlot(col), 0, grid.ColumnWidthAtSlot(col), heading);
+                if (selection.HasSelectedColumn(column))
+                    context.DrawRectangle(SelectionFill, null, label);
+                DrawText(context, CellAddress.ColumnLabel(column), label, 11.5 * zoom, Muted, TextAlignment.Center);
+            }
         }
 
         for (int r = 0; r < rows; r++)
@@ -952,10 +956,13 @@ public sealed class CellSurface : FrameworkElement
             int row = rowLabels[r] = grid.RowAtSlot(r);
             double rowHeight = grid.RowHeightAtSlot(r);
             double y = grid.RowTopAtSlot(r);
-            var label = new Rect(0, y, gutter, rowHeight);
-            if (selection.HasSelectedRow(row))
-                context.DrawRectangle(SelectionFill, null, label);
-            DrawText(context, (row + 1).ToString(CultureInfo.InvariantCulture), label, 11.5 * zoom, Muted, TextAlignment.Center);
+            if (gutter > 0)
+            {
+                var label = new Rect(0, y, gutter, rowHeight);
+                if (selection.HasSelectedRow(row))
+                    context.DrawRectangle(SelectionFill, null, label);
+                DrawText(context, (row + 1).ToString(CultureInfo.InvariantCulture), label, 11.5 * zoom, Muted, TextAlignment.Center);
+            }
 
             for (int c = 0; c < columns; c++)
             {

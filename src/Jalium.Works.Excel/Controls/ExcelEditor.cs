@@ -99,26 +99,10 @@ public partial class ExcelEditor : DocumentPane
 
     public override void OnApplyTemplate()
     {
+        if (_grid is not null && _boundSplit is null && ActiveSheet is not null)
+            _views[_selectedSheet] = _grid.Capture();
+        UnbindPaneParts();
         if (_protectionPassword is not null) _protectionPassword.Password = "";
-        if (_grid is not null)
-        {
-            _grid.FormulaPresenter = null;
-            _grid.DrawingPicker = null;
-            _grid.ViewportChanged -= ChartViewportChanged;
-            _grid.ViewportChanged -= RefreshNoteMarkers;
-            _grid.Selected -= SelectionChanged;
-            _grid.SelectionRejected -= ReportSelectionError;
-            _grid.CellEdited -= InputCell;
-            _grid.CopyRequested -= Copy;
-            _grid.CutRequested -= Cut;
-            _grid.PasteRequested -= Paste;
-            _grid.RangeDragCompleted -= GridRangeDragged;
-            _grid.PreviewKeyDown -= ClipboardShortcut;
-            _grid.DragOver -= PictureDragOver;
-            _grid.Drop -= PictureDrop;
-            _grid.ClearRequested -= Clear;
-            _grid.FilterRequested -= OpenGridFilter;
-        }
         if (_formulaBox is not null)
         {
             _formulaBox.KeyDown -= FormulaKey;
@@ -126,41 +110,16 @@ public partial class ExcelEditor : DocumentPane
         }
         if (_addressBox is not null)
             _addressBox.KeyDown -= AddressKey;
-        _chartOverlay?.Children.Clear();
-        _chartViews.Clear();
         ClearDrawingViews();
-        if (_noteMarkers is not null) _noteMarkers.Grid = null;
         base.OnApplyTemplate();
-        _grid = GetTemplateChild("PART_SheetGrid") as CellGrid;
-        _chartOverlay = GetTemplateChild("PART_ChartOverlay") as Canvas;
+        BindPaneParts();
         BindChartSheetParts();
-        _noteMarkers = GetTemplateChild("PART_NoteMarkers") as WorksheetNoteMarkers;
         _commentDraft = GetTemplateChild("PART_CommentDraft") as TextBox;
         _commentMessages = GetTemplateChild("PART_CommentMessages") as ListBox;
-        if (_noteMarkers is not null) _noteMarkers.Grid = _grid;
         _formulaBox = GetTemplateChild("PART_Formula") as TextBox;
         _addressBox = GetTemplateChild("PART_Address") as TextBox;
         BindSearch();
         _protectionPassword = GetTemplateChild("PART_ProtectionPassword") as PasswordBox;
-        if (_grid is not null)
-        {
-            _grid.FormulaPresenter = PresentFormula;
-            _grid.DrawingPicker = HitWorksheetDrawing;
-            _grid.ViewportChanged += ChartViewportChanged;
-            _grid.ViewportChanged += RefreshNoteMarkers;
-            _grid.Selected += SelectionChanged;
-            _grid.SelectionRejected += ReportSelectionError;
-            _grid.CellEdited += InputCell;
-            _grid.CopyRequested += Copy;
-            _grid.CutRequested += Cut;
-            _grid.PasteRequested += Paste;
-            _grid.RangeDragCompleted += GridRangeDragged;
-            _grid.PreviewKeyDown += ClipboardShortcut;
-            _grid.DragOver += PictureDragOver;
-            _grid.Drop += PictureDrop;
-            _grid.ClearRequested += Clear;
-            _grid.FilterRequested += OpenGridFilter;
-        }
         if (_formulaBox is not null)
         {
             _formulaBox.KeyDown += FormulaKey;
@@ -169,6 +128,7 @@ public partial class ExcelEditor : DocumentPane
         if (_addressBox is not null)
             _addressBox.KeyDown += AddressKey;
         BindGrid(resetView: true);
+        _tools.RefreshSplitCommands();
         _tools.Cleanup.UpdateCommands();
         _tools.Charts.Refresh();
         _tools.Drawings.Refresh();
@@ -219,6 +179,7 @@ public partial class ExcelEditor : DocumentPane
     protected override void SessionChanged()
     {
         ObserveWorksheetTabs();
+        _views.Clear();
         CancelSelectionSummary();
         _tools.Navigation.Close();
         _tools.Search.Close(restoreFocus: false);
@@ -248,8 +209,7 @@ public partial class ExcelEditor : DocumentPane
 
     protected override void OnZoomChanged()
     {
-        if (_grid is not null)
-            _grid.Zoom = Zoom;
+        ZoomWorksheetPanes();
         SizeChartSheet();
     }
 
@@ -283,13 +243,10 @@ public partial class ExcelEditor : DocumentPane
     {
         _localizedFormulas.Clear();
         RefreshChartSheet();
+        BindWorksheetPanes(ActiveSheet, resetView);
+        _tools.RefreshSplitCommands();
         if (_grid is null)
             return;
-        _grid.Zoom = Zoom;
-        _grid.ShowFormulas = ShowFormulas;
-        _grid.SetSheet(ActiveSheet, _calculation, !CanEdit);
-        if (resetView)
-            _grid.Restore(_views.GetValueOrDefault(_selectedSheet));
         if (_formulaBox is not null)
             _formulaBox.IsReadOnly = !CanEdit;
         RefreshCutOutline(Session?.Snapshot);
@@ -314,7 +271,8 @@ public partial class ExcelEditor : DocumentPane
             if (HasSheetGroup && _tabSelection!.SelectedSheetIds.Contains(_selectedSheet))
                 _views[sheet] = _views.GetValueOrDefault(sheet) with
                 {
-                    Anchor = previous.Anchor, Edge = previous.Edge, Axis = previous.Axis, AdditionalAreas = previous.AdditionalAreas
+                    Anchor = previous.Anchor, Edge = previous.Edge, Axis = previous.Axis, AdditionalAreas = previous.AdditionalAreas,
+                    ExplicitArea = previous.ExplicitArea
                 };
         }
         _tools.Protection.Close();
@@ -326,6 +284,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.Notes.ResetSheet();
         _tools.SortOpen = false;
         _tools.FreezeOpen = false;
+        _tools.SplitOptionsOpen = false;
         _tools.NumberFormats.Close();
         BindGrid(resetView: true);
         _tools.RefreshSheets(workbook.Sheets, _selectedSheet);
@@ -536,7 +495,12 @@ public partial class ExcelEditor : DocumentPane
             : $"  ·  {spill.Rows} 行 × {spill.Columns} 列 · {cause}";
     }
 
-    private void SelectionChanged(object? sender, EventArgs e) => UpdateSelection();
+    private void SelectionChanged(object? sender, EventArgs e)
+    {
+        if (_updatingPanes || sender is not CellGrid grid || !ActivatePane(grid)) return;
+        UpdateSelection();
+        RecordSplitViewport();
+    }
     private void OpenGridFilter(CellAddress address) => _tools.Filters.OpenAt(address);
     private void FormulaChanged(object sender, TextChangedEventArgs e) => _formulaDirty = _formulaBox?.IsKeyboardFocused == true;
     private void InputCell(object? sender, GridCellEdit e) => SetInput(e.Address, e.Text);
@@ -611,9 +575,9 @@ public partial class ExcelEditor : DocumentPane
         {
             var result = calculation.LocateWorksheetSelection(sheet.Id, input);
             if (result.SheetId != sheet.Id) SelectSheet(result.SheetId);
-            if (ActiveSheet?.Id != result.SheetId) return;
-            grid.SelectAreas(result.Selection, scroll: true);
-            _tools.Address = DisplaySelectionAddress(grid.SelectionSet, grid.Anchor);
+            if (ActiveSheet?.Id != result.SheetId || _grid is not { } destination) return;
+            destination.SelectAreas(result.Selection, scroll: true);
+            _tools.Address = DisplaySelectionAddress(destination.SelectionSet, destination.Anchor);
             _tools.Navigation.Close();
             FocusCurrentSheet();
         }
@@ -852,18 +816,7 @@ public partial class ExcelEditor : DocumentPane
         _tools.GoalSeek.Dispose();
         _tools.Validation.Dispose();
         _tools.Filters.Dispose();
-        if (_grid is not null)
-        {
-            _grid.DrawingPicker = null;
-            _grid.ViewportChanged -= ChartViewportChanged;
-            _grid.ViewportChanged -= RefreshNoteMarkers;
-            _grid.FilterRequested -= OpenGridFilter;
-            _grid.RangeDragCompleted -= GridRangeDragged;
-            _grid.PreviewKeyDown -= ClipboardShortcut;
-        }
-        if (_noteMarkers is not null) _noteMarkers.Grid = null;
-        _chartOverlay?.Children.Clear();
-        _chartViews.Clear();
+        UnbindPaneParts();
         UnbindChartSheetParts();
         ClearDrawingViews();
         base.Dispose();
@@ -892,10 +845,11 @@ public partial class ExcelEditor : DocumentPane
             FindCommand = new(owner.Find, () => owner.ActiveSheet is not null);
             ToolbarCommand = new(value =>
             {
-                if (value is not ("Home" or "Insert" or "Page" or "Data" or "Formula" or "Review") || !Set(ref _toolbar, (string)value)) return;
+                if (value is not ("Home" or "Insert" or "Page" or "Data" or "Formula" or "Review" or "View") || !Set(ref _toolbar, (string)value)) return;
                 Notify(nameof(HomeCurrent)); Notify(nameof(HomeTools)); Notify(nameof(InsertCurrent)); Notify(nameof(InsertTools));
                 Notify(nameof(PageCurrent)); Notify(nameof(PageTools)); Notify(nameof(DataCurrent)); Notify(nameof(DataTools));
                 Notify(nameof(FormulaCurrent)); Notify(nameof(FormulaTools)); Notify(nameof(ReviewCurrent)); Notify(nameof(ReviewTools));
+                Notify(nameof(ViewCurrent)); Notify(nameof(ViewTools)); Notify(nameof(SplitOptionsVisibility));
             });
             PasteSpecial = new PasteTools(owner);
             RangeFill = new RangeFillTools(owner);
@@ -933,6 +887,7 @@ public partial class ExcelEditor : DocumentPane
             ToggleMergeTools = new(() => MergeToolsOpen = !MergeToolsOpen, () => owner.CanEdit);
             EditMergeCommand = new(value => { if (value is string mode) owner.EditMerges(mode); }, _ => owner.CanEdit);
             ToggleFreezeCommand = new(() => FreezeOpen = !FreezeOpen, () => owner.CanEdit);
+            InitializeSplitCommands();
             GoToAddressCommand = new(owner.GoToAddress);
             FreezeCommand = new(value => { if (value is string command) owner.FreezeSheet(command); }, _ => owner.CanEdit);
             ToggleStructureCommand = new(() => StructureOpen = !StructureOpen, () => owner.CanEdit);

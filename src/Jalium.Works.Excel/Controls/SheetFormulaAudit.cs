@@ -21,7 +21,8 @@ public partial class ExcelEditor
     private static void OnFormulaDisplayChanged(DependencyObject source, DependencyPropertyChangedEventArgs args)
     {
         if (source is not ExcelEditor editor) return;
-        if (editor._grid is { } grid) grid.ShowFormulas = editor.ShowFormulas;
+        foreach (var pane in editor._panes)
+            if (pane.Visible) pane.Grid.ShowFormulas = editor.ShowFormulas;
         editor._tools?.Audit.NotifyFormulaDisplayChanged();
     }
 

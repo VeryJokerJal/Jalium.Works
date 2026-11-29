@@ -127,7 +127,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public string NoticeHeading => $"格式差异 · {Session.Notices.Length}";
     public string RecoveryPath { get; }
     public long RecoveryRevision { get; set; } = -1;
-    internal WorksheetTabSelection? RecoveryTabSelection { get; set; }
+    internal WorkbookDocument? RecoveryWorkbookView { get; set; }
     public bool IsCurrent { get => _current; set => Set(ref _current, value); }
     public bool Busy
     {

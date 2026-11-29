@@ -17,6 +17,7 @@ public partial class CellGrid
         }));
 
     private GridSelectionAxis _selectionAxis;
+    private CellRange? _explicitArea;
     private ImmutableArray<CellRange> _additionalAreas = [];
     private WorksheetSelection _selectionSet = WorksheetSelection.Single(new(default, default));
     private SelectionDrag? _selectionDrag;
@@ -65,7 +66,7 @@ public partial class CellGrid
     }
 
     private void SetSelection(CellAddress anchor, CellAddress edge, GridSelectionAxis axis,
-        ImmutableArray<CellRange> additional, bool scroll, WorksheetSelection? prepared = null)
+        ImmutableArray<CellRange> additional, bool scroll, WorksheetSelection? prepared = null, CellRange? explicitArea = null)
     {
         if (!Contains(anchor) || !Contains(edge)) return;
         if (additional.IsDefault) additional = [];
@@ -73,19 +74,20 @@ public partial class CellGrid
         if (single && prepared is null) anchor = new CellAddress(NearestVisibleRow(anchor.Row), NearestVisibleColumn(anchor.Column));
         anchor = MergeAnchor(anchor);
         if (single) edge = anchor;
-        if (_anchor == anchor && _edge == edge && _selectionAxis == axis && _additionalAreas.SequenceEqual(additional))
+        if (_anchor == anchor && _edge == edge && _selectionAxis == axis && _explicitArea == explicitArea && _additionalAreas.SequenceEqual(additional))
         {
             if (scroll) EnsureVisible(edge);
             return;
         }
 
-        var primary = AreaFor(anchor, edge, axis);
+        var primary = SelectionArea(anchor, edge, axis, explicitArea);
         var set = prepared is not null && _sheet?.Merges.IsEmpty != false &&
             additional.All(area => Contains(area.Start) && Contains(area.End)) ? prepared : BuildSelectionSet(primary, additional);
         CommitEditor();
         _anchor = anchor;
         _edge = edge;
         _selectionAxis = axis;
+        _explicitArea = explicitArea;
         _additionalAreas = additional;
         _selection = primary;
         _selectionSet = set;
@@ -116,6 +118,11 @@ public partial class CellGrid
         };
         return _sheet?.ExpandMergedSelection(range) ?? range;
     }
+
+    private CellRange SelectionArea(CellAddress anchor, CellAddress edge, GridSelectionAxis axis, CellRange? explicitArea) =>
+        explicitArea is { } area && Contains(area.Start) && Contains(area.End) && area.Contains(anchor)
+            ? _sheet?.ExpandMergedSelection(area) ?? area
+            : AreaFor(anchor, edge, axis);
 
     private void BeginSelectionDrag(CellAddress address, GridSelectionAxis axis, bool control, bool shift, bool capture)
     {

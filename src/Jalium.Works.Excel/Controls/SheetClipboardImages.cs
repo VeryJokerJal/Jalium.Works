@@ -13,17 +13,18 @@ public partial class ExcelEditor
 
     private void PictureDragOver(object sender, DragEventArgs e)
     {
-        if (HasSheetGroup || !CanPasteCells || _grid?.CellAtDrop(e) is null) return;
+        if (HasSheetGroup || !CanPasteCells || sender is not CellGrid grid || grid.CellAtDrop(e) is null) return;
         if (WorksClipboardHost.RichDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "粘贴富文本");
         else if (CanPastePictures && WorksClipboardHost.ImageDropAvailable(e)) WorksClipboardHost.AcceptPasteDrop(e, "插入图片");
     }
 
     private async void PictureDrop(object sender, DragEventArgs e)
     {
-        if (HasSheetGroup || !CanPasteCells || _grid is not { } grid || grid.CellAtDrop(e) is not { } address ||
+        if (HasSheetGroup || !CanPasteCells || sender is not CellGrid grid || grid.CellAtDrop(e) is not { } address ||
             Session is not { } session) return;
         bool rich = WorksClipboardHost.RichDropAvailable(e);
         if (!rich && !(CanPastePictures && WorksClipboardHost.ImageDropAvailable(e))) return;
+        if (!ActivatePane(grid)) return;
         WorksClipboardHost.AcceptPasteDrop(e, rich ? "粘贴富文本" : "插入图片");
         try
         {

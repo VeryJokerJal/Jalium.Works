@@ -24,7 +24,8 @@ public partial class ExcelEditor
             _tools.ArrayFormulas.RefreshFormulaLocale(previous);
             _tools.Names.RefreshFormulaLocale(previous);
             _tools.Search.Invalidate();
-            _grid?.RefreshFormulaPresentation();
+            foreach (var pane in _panes)
+                if (pane.Visible) pane.Grid.RefreshFormulaPresentation();
             UpdateSelection();
         }
     }

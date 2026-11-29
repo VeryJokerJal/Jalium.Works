@@ -323,6 +323,8 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public FrozenWorksheetPane FrozenPane { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetSplitView? SplitView { get; init; }
     /// <summary>The worksheet's saved reading direction, also used by context-directed data bars.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool RightToLeft { get; init; }

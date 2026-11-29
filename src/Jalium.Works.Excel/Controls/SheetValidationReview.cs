@@ -86,7 +86,7 @@ public partial class ExcelEditor
             _validationAudit.Cancel();
             Set(ref _showCircles, false, nameof(CirclesVisible));
             SetCircleStatus("");
-            _owner._grid?.SetValidationMarks([]);
+            _owner.MarkInvalidCells([]);
         }
 
         private void ToggleValidationCircles()
@@ -101,7 +101,7 @@ public partial class ExcelEditor
         {
             using var request = _validationAudit.Begin();
             if (request is null || snapshot.Document is not WorkbookDocument book || _owner.ActiveSheet is not { } sheet) return;
-            _owner._grid?.SetValidationMarks([]);
+            _owner.MarkInvalidCells([]);
             SetCircleStatus("正在检查工作表的验证规则…");
             try
             {
@@ -110,7 +110,7 @@ public partial class ExcelEditor
                 await UiState.PublishAsync(_owner.Dispatcher, request, () =>
                 {
                     if (_owner.ActiveSheet?.Id != sheet.Id || _owner.Session?.Snapshot != snapshot || !_showCircles) return;
-                    _owner._grid?.SetValidationMarks(audit.Issues.Select(issue => issue.Address));
+                    _owner.MarkInvalidCells(audit.Issues.Select(issue => issue.Address));
                     SetCircleStatus(audit.Issues.Length == 0 ? "已有内容均通过数据验证。" :
                         audit.HasMore ? $"已圈释前 {audit.Issues.Length:N0} 个无效值。" : $"已圈释 {audit.Issues.Length:N0} 个无效值。");
                 }).ConfigureAwait(false);

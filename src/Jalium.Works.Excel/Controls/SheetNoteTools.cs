@@ -6,10 +6,6 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private WorksheetNoteMarkers? _noteMarkers;
-
-    private void RefreshNoteMarkers(object? sender, EventArgs e) => _noteMarkers?.InvalidateVisual();
-
     private sealed class NoteTools : Bindable
     {
         private readonly ExcelEditor _owner;

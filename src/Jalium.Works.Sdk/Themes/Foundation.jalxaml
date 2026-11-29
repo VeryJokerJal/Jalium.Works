@@ -291,8 +291,8 @@
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:CellGrid}">
         <Grid Background="{DynamicResource Works.Surface}">
-          <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="13" /></Grid.RowDefinitions>
-          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="13" /></Grid.ColumnDefinitions>
+          <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
           <Grid ClipToBounds="True" Background="{DynamicResource Works.Surface}">
             <works:CellSurface x:Name="PART_GridSurface" Paper="{DynamicResource Works.DocumentPaper}" Header="{DynamicResource Works.Rail}"
                                 Line="{DynamicResource Works.DocumentGridLine}" HeaderLine="{DynamicResource Works.Line}"
@@ -314,12 +314,16 @@
                        BorderThickness="2" BorderBrush="{DynamicResource Works.Accent}" Padding="4,0" automation:AutomationProperties.Name="编辑单元格" />
             </Canvas>
           </Grid>
-          <ScrollBar Grid.Column="1" x:Name="PART_Vertical" Orientation="Vertical" Background="{DynamicResource Works.Paper}"
+          <ScrollBar Grid.Column="1" x:Name="PART_Vertical" Width="13" Orientation="Vertical" Background="{DynamicResource Works.Paper}"
                      automation:AutomationProperties.Name="滚动行" IsTabStop="False" />
-          <ScrollBar Grid.Row="1" x:Name="PART_Horizontal" Orientation="Horizontal" Background="{DynamicResource Works.Paper}"
+          <ScrollBar Grid.Row="1" x:Name="PART_Horizontal" Height="13" Orientation="Horizontal" Background="{DynamicResource Works.Paper}"
                      automation:AutomationProperties.Name="滚动列" IsTabStop="False" />
           <Border Grid.Row="1" Grid.Column="1" Background="{DynamicResource Works.Rail}" />
         </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="ShowVerticalScrollBar" Value="False"><Setter TargetName="PART_Vertical" Property="Visibility" Value="Collapsed" /></Trigger>
+          <Trigger Property="ShowHorizontalScrollBar" Value="False"><Setter TargetName="PART_Horizontal" Property="Visibility" Value="Collapsed" /></Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
   </Style>

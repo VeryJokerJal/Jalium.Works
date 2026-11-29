@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.IO.Compression;
 using System.Xml.Linq;
 
@@ -5,8 +6,10 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    internal static byte[] PatchWorksheetTabs(byte[] bytes, WorkbookDocument document, WorksheetTabSelection tabs, CancellationToken token)
+    internal static byte[] PatchWorkbookView(byte[] bytes, WorkbookDocument document, WorkbookDocument original, WorkbookSaveView savedView,
+        ImmutableDictionary<Guid, WorksheetSplitView>? storedSplits, CancellationToken token)
     {
+        var tabs = savedView.Tabs ?? WorksheetTabs.Normalize(document, document.TabSelection);
         using var package = new PackageReader(bytes, token);
         if (package.Parts.Any(part => part.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("带数字签名的工作簿需要另存兼容副本。");
@@ -44,16 +47,21 @@ internal static partial class OpenXmlFormat
             var views = Child(sheet, "sheetViews");
             var primary = Items(views, "sheetView").FirstOrDefault(IsPrimaryView);
             bool desired = selected.Contains(model.Id);
-            if ((primary is not null && Flag(primary, "tabSelected")) == desired) continue;
+            var split = savedView.Splits.GetValueOrDefault(model.Id) ?? model.SplitView;
+            var previous = original.Sheets[index];
+            var storedSplit = storedSplits?.GetValueOrDefault(model.Id) ?? previous.SplitView;
+            bool paneChanged = !WorksheetSplitView.Equal(split, storedSplit) || model.FrozenPane != previous.FrozenPane;
+            if ((primary is not null && Flag(primary, "tabSelected")) == desired && !paneChanged) continue;
             if (views is null)
             {
                 views = new XElement(sheet.Name.Namespace + "sheetViews");
-                if ((Child(sheet, "dimension") ?? Child(sheet, "sheetPr")) is { } previous) previous.AddAfterSelf(views);
+                if ((Child(sheet, "dimension") ?? Child(sheet, "sheetPr")) is { } preceding) preceding.AddAfterSelf(views);
                 else sheet.AddFirst(views);
             }
             primary ??= GetOrAddView(views, "sheetView", IsPrimaryView);
             primary.SetAttributeValue("workbookViewId", 0);
             primary.SetAttributeValue("tabSelected", desired ? 1 : null);
+            if (paneChanged) WriteWorksheetPane(primary, model.FrozenPane, split);
             parts.Add(path, sheet);
         }
 

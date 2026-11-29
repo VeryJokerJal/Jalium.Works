@@ -81,7 +81,8 @@ internal static class WorksheetChartSheets
             !sheet.ArrayFormulas.IsEmpty || !sheet.PivotTables.IsEmpty || !sheet.SparklineGroups.IsEmpty ||
             !sheet.ConditionalFormats.IsEmpty || !sheet.Notes.IsEmpty || !sheet.CommentThreads.IsEmpty ||
             sheet.Outline is not null || sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.ColumnWidths.IsEmpty ||
-            !sheet.ManuallyHiddenRows.IsEmpty || !sheet.ManuallyHiddenColumns.IsEmpty || sheet.FrozenPane.IsActive || sheet.RightToLeft ||
+            !sheet.ManuallyHiddenRows.IsEmpty || !sheet.ManuallyHiddenColumns.IsEmpty || sheet.FrozenPane.IsActive ||
+            sheet.SplitView is not null || sheet.RightToLeft ||
             !sheet.EditableRanges.IsEmpty || sheet.Protection is not null || sheet.AutoFilter is not null ||
             sheet.AdvancedFilter is not null || sheet.SortState is not null || !ValidPrintSettings(sheet.PrintSettings))
             throw new InvalidDataException("图表工作表不能包含网格数据、网格保护或网格页面设置。");

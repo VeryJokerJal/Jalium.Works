@@ -91,7 +91,7 @@ public partial class ExcelEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (HandleNavigationShortcut(e)) return;
+        if (HandleNavigationShortcut(e) || HandlePaneShortcut(e)) return;
         if (e.Handled || e.Key is not (Key.Space or Key.Enter) || (e.KeyboardModifiers & GroupModifiers) == 0 ||
             SheetTabFromSource(e.OriginalSource) is not { } tab) return;
         _sheetTabPress = null;

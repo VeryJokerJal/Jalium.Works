@@ -38,14 +38,18 @@ public partial class ExcelEditor
     {
         if (_pendingCut is null) return false;
         _pendingCut = null;
-        _grid?.ShowCutRange(null);
+        RefreshCutOutline(null);
         if (announce) SetStatus("已取消剪切");
         return true;
     }
 
-    private void RefreshCutOutline(DocumentSnapshot? snapshot) => _grid?.ShowCutRange(
-        _pendingCut is { } pending && snapshot is not null && snapshot.Document.Id == pending.DocumentId &&
-        snapshot.Revision == pending.Revision && ActiveSheet?.Id == pending.SourceSheetId ? pending.Source : null);
+    private void RefreshCutOutline(DocumentSnapshot? snapshot)
+    {
+        CellRange? range = _pendingCut is { } pending && snapshot is not null && snapshot.Document.Id == pending.DocumentId &&
+            snapshot.Revision == pending.Revision && ActiveSheet?.Id == pending.SourceSheetId ? pending.Source : null;
+        foreach (var pane in _panes)
+            if (pane.Visible) pane.Grid.ShowCutRange(range);
+    }
 
     private static Guid? ReadCutMarker(IDataObject clipboard) => clipboard.GetDataPresent(CutMarkerFormat, autoConvert: false) &&
         clipboard.GetData(CutMarkerFormat, autoConvert: false) is byte[] { Length: >= 16 } bytes &&

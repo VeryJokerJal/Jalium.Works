@@ -8,19 +8,18 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private readonly Dictionary<Guid, WorksheetDrawingView> _drawingViews = [];
     private readonly RasterImageStore _drawingImages = new();
     private ImmutableArray<WorksheetDrawing> _drawingsOnCanvas;
 
     private void ClearDrawingViews()
     {
-        _drawingViews.Clear();
         _drawingsOnCanvas = default;
         _drawingImages.Dispose();
     }
 
-    private void RefreshWorksheetDrawingViews(Canvas overlay, CellGrid grid, WorksheetGridLayout layout, Worksheet sheet, Rect viewport)
+    private void RefreshWorksheetDrawingViews(Pane pane, Canvas overlay, WorksheetGridLayout layout, Worksheet sheet, Rect viewport)
     {
+        var grid = pane.Grid;
         if (_drawingsOnCanvas != sheet.Drawings)
         {
             _drawingsOnCanvas = sheet.Drawings;
@@ -36,10 +35,10 @@ public partial class ExcelEditor
             if (visual.X >= viewport.Right || visual.X + visual.Width <= viewport.Left ||
                 visual.Y >= viewport.Bottom || visual.Y + visual.Height <= viewport.Top) continue;
             visible.Add(drawing.Id);
-            if (!_drawingViews.TryGetValue(drawing.Id, out var view))
+            if (!pane.Drawings.TryGetValue(drawing.Id, out var view))
             {
                 view = new WorksheetDrawingView { Images = _drawingImages, IsHitTestVisible = false };
-                _drawingViews.Add(drawing.Id, view);
+                pane.Drawings.Add(drawing.Id, view);
                 overlay.Children.Add(view);
             }
             view.Drawing = drawing;
@@ -51,21 +50,21 @@ public partial class ExcelEditor
             Canvas.SetTop(view, bounds.Y);
             Panel.SetZIndex(view, drawing.DrawingOrder);
         }
-        RemoveDrawingViews(overlay, visible);
+        RemoveDrawingViews(pane, overlay, visible);
     }
 
-    private void RemoveDrawingViews(Canvas overlay, HashSet<Guid> visible)
+    private static void RemoveDrawingViews(Pane pane, Canvas overlay, HashSet<Guid> visible)
     {
-        foreach (var id in _drawingViews.Keys.Where(id => !visible.Contains(id)).ToArray())
+        foreach (var id in pane.Drawings.Keys.Where(id => !visible.Contains(id)).ToArray())
         {
-            overlay.Children.Remove(_drawingViews[id]);
-            _drawingViews.Remove(id);
+            overlay.Children.Remove(pane.Drawings[id]);
+            pane.Drawings.Remove(id);
         }
     }
 
-    private bool HitWorksheetDrawing(Point point)
+    private bool HitWorksheetDrawing(CellGrid grid, Point point)
     {
-        if (_grid is not { SheetLayout: { } layout } grid || ActiveSheet is not { } sheet ||
+        if (grid.SheetLayout is not { } layout || ActiveSheet is not { } sheet ||
             !grid.ContentViewport.Contains(point)) return false;
         foreach (var drawing in sheet.Drawings.Reverse().OrderByDescending(item => item.DrawingOrder))
         {

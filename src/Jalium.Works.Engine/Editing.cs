@@ -97,6 +97,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(MoveWorksheetRange), "moveWorksheetRange")]
 [JsonDerivedType(typeof(SortRows), "sortRows")]
 [JsonDerivedType(typeof(SetFrozenPane), "setFrozenPane")]
+[JsonDerivedType(typeof(SetWorksheetSplitView), "setWorksheetSplitView")]
 [JsonDerivedType(typeof(SetWorkbookName), "setWorkbookName")]
 [JsonDerivedType(typeof(DeleteWorkbookName), "deleteWorkbookName")]
 [JsonDerivedType(typeof(InsertWorksheetAxis), "insertWorksheetAxis")]
@@ -394,6 +395,7 @@ public sealed class DocumentSession
     private string? _displayName;
     private string? _lastUndoGroup;
     private WorksheetTabSelection? _worksheetTabs;
+    private ImmutableDictionary<Guid, WorksheetSplitView> _splitViewOverrides = ImmutableDictionary<Guid, WorksheetSplitView>.Empty;
 
     internal SemaphoreSlim SaveGate { get; } = new(1, 1);
     public bool IsReadOnly { get; }
@@ -449,6 +451,32 @@ public sealed class DocumentSession
     {
         lock (_gate)
             return _worksheetTabs ?? throw new InvalidOperationException("当前文档不是工作簿。");
+    }
+
+    internal WorksheetSplitView? GetWorksheetSplitView(Guid sheetId)
+    {
+        lock (_gate)
+        {
+            var book = WorksheetManagement.Workbook(_snapshot.Document);
+            var sheet = book.Sheets[WorksheetManagement.Index(book, sheetId)];
+            return _splitViewOverrides.GetValueOrDefault(sheetId) ?? sheet.SplitView;
+        }
+    }
+
+    internal void UpdateWorksheetSplitViewport(Guid sheetId, WorksheetSplitView view)
+    {
+        lock (_gate)
+        {
+            var book = WorksheetManagement.Workbook(_snapshot.Document);
+            var sheet = book.Sheets[WorksheetManagement.Index(book, sheetId)];
+            if (sheet.SplitView is not { } layout || layout.ColumnSplitTwips != view.ColumnSplitTwips ||
+                layout.RowSplitTwips != view.RowSplitTwips || !view.IsValid)
+                throw new ArgumentException("当前工作表的拆分位置或窗格选区已变化。", nameof(view));
+            if (WorksheetSplitView.Equal(layout, view))
+                _splitViewOverrides = _splitViewOverrides.Remove(sheetId);
+            else if (!WorksheetSplitView.Equal(_splitViewOverrides.GetValueOrDefault(sheetId), view))
+                _splitViewOverrides = _splitViewOverrides.SetItem(sheetId, view);
+        }
     }
 
     internal WorksheetTabSelection SelectWorksheetTabs(Guid activeSheetId, ImmutableArray<Guid> selectedSheetIds)
@@ -513,13 +541,13 @@ public sealed class DocumentSession
                     _undo[^1] = _undo[^1] with { After = after };
                 else
                 {
-                    _undo.Add(new HistoryEntry(before, after));
+                    _undo.Add(new HistoryEntry(before, after, _splitViewOverrides));
                     if (_undo.Count > HistoryLimit)
                         _undo.RemoveAt(0);
                 }
                 _lastUndoGroup = group;
                 _redo.Clear();
-                ReconcileWorksheetTabs(before, after);
+                ReconcileWorksheetViews(before, after);
                 _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, after);
             }
             updated = _snapshot;
@@ -568,19 +596,31 @@ public sealed class DocumentSession
                 return false;
             var entry = from[^1];
             from.RemoveAt(from.Count - 1);
-            to.Add(entry);
+            to.Add(forward ? entry with { BeforeViews = _splitViewOverrides } : entry with { AfterViews = _splitViewOverrides });
             _lastUndoGroup = null;
             var document = forward ? entry.After : entry.Before;
-            ReconcileWorksheetTabs(_snapshot.Document, document);
+            ReconcileWorksheetViews(_snapshot.Document, document, forward ? entry.AfterViews : entry.BeforeViews);
             updated = _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, document);
         }
         Changed?.Invoke(this, updated);
         return true;
     }
 
-    private void ReconcileWorksheetTabs(OfficeDocument before, OfficeDocument after)
+    private void ReconcileWorksheetViews(OfficeDocument before, OfficeDocument after,
+        ImmutableDictionary<Guid, WorksheetSplitView>? restored = null)
     {
         if (before is not WorkbookDocument previous || after is not WorkbookDocument book || _worksheetTabs is not { } view) return;
+        if (!_splitViewOverrides.IsEmpty || restored is { Count: > 0 })
+        {
+            foreach (var id in _splitViewOverrides.Keys.Concat(restored?.Keys ?? []).Distinct())
+            {
+                var prior = previous.Sheets.FirstOrDefault(sheet => sheet.Id == id)?.SplitView;
+                var current = book.Sheets.FirstOrDefault(sheet => sheet.Id == id)?.SplitView;
+                if (ReferenceEquals(prior, current)) continue;
+                _splitViewOverrides = current is not null && restored?.GetValueOrDefault(id) is { } saved
+                    ? _splitViewOverrides.SetItem(id, saved) : _splitViewOverrides.Remove(id);
+            }
+        }
         if (previous.Sheets.Length == book.Sheets.Length && previous.Sheets.Zip(book.Sheets).All(pair =>
             pair.First.Id == pair.Second.Id && pair.First.Visibility == pair.Second.Visibility)) return;
         int previousIndex = DocumentValidation.FindIndex(previous.Sheets, sheet => sheet.Id == view.ActiveSheetId);
@@ -593,10 +633,10 @@ public sealed class DocumentSession
             throw new InvalidOperationException("当前文档以只读方式打开。");
     }
 
-    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorksheetTabSelection? Tabs) Capture()
+    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorkbookSaveView View) Capture()
     {
         lock (_gate)
-            return (_snapshot, _path, _source, _worksheetTabs);
+            return (_snapshot, _path, _source, new(_worksheetTabs, _splitViewOverrides));
     }
 
     internal void MarkSaved(DocumentSnapshot snapshot, string path, SourceFile source)
@@ -611,7 +651,8 @@ public sealed class DocumentSession
         }
     }
 
-    private sealed record HistoryEntry(OfficeDocument Before, OfficeDocument After);
+    private sealed record HistoryEntry(OfficeDocument Before, OfficeDocument After,
+        ImmutableDictionary<Guid, WorksheetSplitView> BeforeViews, ImmutableDictionary<Guid, WorksheetSplitView>? AfterViews = null);
 }
 
 internal static class DocumentValidation
@@ -812,8 +853,10 @@ internal static class DocumentValidation
             if (sheet.Cells is null || sheet.Cells.Count > MaximumCells)
                 throw new InvalidDataException("工作表超出单元格预算。");
             WorksheetChartSheets.Validate(sheet);
-            if (!sheet.FrozenPane.IsValid)
+            if (!sheet.FrozenPane.IsValid || sheet.FrozenPane.IsActive && sheet.SplitView is not null)
                 throw new InvalidDataException("工作表冻结位置超出范围。");
+            if (sheet.SplitView is { IsValid: false })
+                throw new InvalidDataException("工作表拆分位置或窗格选区无效。");
             WorksheetValidationRules.Validate(sheet.Validations);
             WorksheetMerges.Validate(sheet.Merges);
             WorksheetConditionalFormats.Validate(sheet.ConditionalFormats);

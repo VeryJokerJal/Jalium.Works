@@ -907,16 +907,22 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Busy)
                     continue;
                 var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
-                var selection = (record.Document as WorkbookDocument)?.TabSelection;
-                if (record.Revision == tab.RecoveryRevision && ReferenceEquals(selection, tab.RecoveryTabSelection))
+                var workbook = record.Document as WorkbookDocument;
+                var previous = tab.RecoveryWorkbookView;
+                if (record.Revision == tab.RecoveryRevision && SameRecoveryView(workbook, previous))
                     continue;
                 await DocumentStore.WriteRecoveryAsync(tab.RecoveryPath, record, _lifetime.Token);
                 tab.RecoveryRevision = record.Revision;
-                tab.RecoveryTabSelection = selection;
+                tab.RecoveryWorkbookView = workbook;
             }
         }
         finally { _group.RecoveryGate.Release(); }
     }
+
+    private static bool SameRecoveryView(WorkbookDocument? workbook, WorkbookDocument? previous) =>
+        ReferenceEquals(workbook, previous) ||
+        workbook is not null && previous is not null && ReferenceEquals(workbook.TabSelection, previous.TabSelection) &&
+        workbook.Sheets.Select(sheet => sheet.SplitView).SequenceEqual(previous.Sheets.Select(sheet => sheet.SplitView));
 
     private void Remember(string path, DocumentKind kind)
     {

@@ -10,14 +10,24 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private readonly Dictionary<Guid, (WorksheetChartView View, WorkbookCalculation Calculation)> _chartViews = [];
-    private Canvas? _chartOverlay;
-
-    private void ChartViewportChanged(object? sender, EventArgs e) => RefreshChartOverlay();
-
     private void RefreshChartOverlay()
     {
-        if (_chartOverlay is not { } overlay || _grid is not { } grid) return;
+        foreach (var pane in _panes)
+            if (pane.Visible) RefreshPaneObjects(pane);
+    }
+
+    private static void ClearPaneObjects(Pane pane)
+    {
+        pane.Overlay?.Children.Clear();
+        pane.Charts.Clear();
+        pane.Drawings.Clear();
+    }
+
+    private void RefreshPaneObjects(Pane pane)
+    {
+        pane.Notes?.InvalidateVisual();
+        if (pane.Overlay is not { } overlay) return;
+        var grid = pane.Grid;
         var viewport = grid.ContentViewport;
         overlay.Clip = new RectangleGeometry(viewport.IsEmpty ? new Rect(0, 0, 0, 0) : viewport);
         var visible = new HashSet<Guid>();
@@ -29,7 +39,7 @@ public partial class ExcelEditor
                 if (bounds.IsEmpty || bounds.Left >= viewport.Right || bounds.Right <= viewport.Left ||
                     bounds.Top >= viewport.Bottom || bounds.Bottom <= viewport.Top) continue;
                 visible.Add(chart.Id);
-                if (!_chartViews.TryGetValue(chart.Id, out var entry))
+                if (!pane.Charts.TryGetValue(chart.Id, out var entry))
                 {
                     entry = (new WorksheetChartView(), calculation);
                     overlay.Children.Add(entry.View);
@@ -39,7 +49,7 @@ public partial class ExcelEditor
                     entry.View.Projection = calculation.CalculateChart(sheet.Id, chart);
                     entry = (entry.View, calculation);
                 }
-                _chartViews[chart.Id] = entry;
+                pane.Charts[chart.Id] = entry;
                 AutomationProperties.SetName(entry.View, chart.Title.Length == 0 ? "工作表图表" : chart.Title);
                 AutomationProperties.SetHelpText(entry.View, chart.Formatting?.Description ?? "");
                 Canvas.SetLeft(entry.View, bounds.Left);
@@ -50,13 +60,13 @@ public partial class ExcelEditor
                 entry.View.IsSelected = _tools.Charts.IsOpen && _tools.Charts.SelectedId == chart.Id;
                 Panel.SetZIndex(entry.View, chart.DrawingOrder);
             }
-            RefreshWorksheetDrawingViews(overlay, grid, layout, sheet, viewport);
+            RefreshWorksheetDrawingViews(pane, overlay, layout, sheet, viewport);
         }
-        else RemoveDrawingViews(overlay, []);
-        foreach (var id in _chartViews.Keys.Where(id => !visible.Contains(id)).ToArray())
+        else RemoveDrawingViews(pane, overlay, []);
+        foreach (var id in pane.Charts.Keys.Where(id => !visible.Contains(id)).ToArray())
         {
-            overlay.Children.Remove(_chartViews[id].View);
-            _chartViews.Remove(id);
+            overlay.Children.Remove(pane.Charts[id].View);
+            pane.Charts.Remove(id);
         }
     }
 

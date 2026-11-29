@@ -11,6 +11,52 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <Style TargetType="{x:Type works:WorksheetViewport}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WorksheetViewport}">
+        <Grid ClipToBounds="True">
+          <sdk:CellGrid x:Name="PART_Grid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True" />
+          <Canvas x:Name="PART_Objects" IsHitTestVisible="False" />
+          <works:WorksheetNoteMarkers x:Name="PART_Notes" Fill="{DynamicResource Works.NoteAccent}"
+                                      ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" />
+          <Border x:Name="PaneFocus" IsHitTestVisible="False" BorderBrush="{DynamicResource Works.Accent}"
+                  BorderThickness="1" Opacity="0.52" Visibility="Collapsed" />
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsCurrentPane" Value="True">
+            <Setter TargetName="PaneFocus" Property="Visibility" Value="Visible" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style x:Key="Works.SheetPaneDivider" TargetType="{x:Type Thumb}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type Thumb}">
+        <Border x:Name="ThumbBorder" Background="{DynamicResource Works.Rail}">
+          <Border x:Name="Grip" Height="22" Width="2" HorizontalAlignment="Center" VerticalAlignment="Center"
+                  CornerRadius="1" Background="{DynamicResource Works.Muted}" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="Tag" Value="Rows">
+            <Setter TargetName="Grip" Property="Height" Value="2" />
+            <Setter TargetName="Grip" Property="Width" Value="22" />
+          </Trigger>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="ThumbBorder" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="Grip" Property="Background" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="Grip" Property="Background" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsDragging" Value="True">
+            <Setter TargetName="ThumbBorder" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="Grip" Property="Background" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.CommentMessage">
     <Border Background="{DynamicResource Works.ThreadCard}" BorderBrush="{DynamicResource Works.Line}"
             BorderThickness="1" CornerRadius="10" Padding="11,10" Margin="0,0,3,8">
@@ -455,6 +501,8 @@
                                   IsCurrent="{Binding FormulaCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
                   <sdk:WorkButton Content="审阅" Command="{Binding ToolbarCommand}" CommandParameter="Review"
                                   IsCurrent="{Binding ReviewCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
+                  <sdk:WorkButton Content="视图" Command="{Binding ToolbarCommand}" CommandParameter="View"
+                                  IsCurrent="{Binding ViewCurrent}" Height="32" Width="58" Margin="0,0,4,0" Padding="0" />
                 </WrapPanel>
               </DockPanel>
             </Border>
@@ -551,6 +599,16 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="备注" Icon="&#xE70F;" IsCurrent="{Binding Notes.IsOpen}"
                                     Command="{Binding Notes.Toggle}" AccessibleName="单元格备注" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="保护" IsCurrent="{Binding Protection.IsOpen}" Command="{Binding Protection.Toggle}" />
+                  </StackPanel>
+                </WrapPanel>
+                <WrapPanel ItemHeight="34" Visibility="{Binding ViewTools}">
+                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="冻结窗格" IsCurrent="{Binding FreezeOpen}"
+                                    Command="{Binding ToggleFreezeCommand}" />
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="拆分窗格" IsCurrent="{Binding SplitOptionsOpen}"
+                                    Command="{Binding ToggleSplitOptions}" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SplitStatus}" Margin="9,0,5,0"
+                               VerticalAlignment="Center" />
                   </StackPanel>
                 </WrapPanel>
               </Grid>
@@ -818,6 +876,21 @@
                            automation:AutomationProperties.Name="当前列宽" />
                   <sdk:WorkButton Height="32" Content="设定列宽" Margin="6,0,0,0" Command="{Binding ApplyColumnWidthCommand}" />
                 </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding SplitOptionsVisibility}">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
+                                Command="{Binding ToggleSplitOptions}" AccessibleName="关闭拆分设置" />
+                <WrapPanel ItemHeight="32">
+                  <sdk:WorkButton Height="32" Padding="11,0" Content="上下拆分" Command="{Binding SetSplitCommand}" CommandParameter="Rows"
+                                  ToolTip="在当前单元格上方拆分。两个窗格可分别滚动行。" />
+                  <sdk:WorkButton Height="32" Padding="11,0" Content="左右拆分" Command="{Binding SetSplitCommand}" CommandParameter="Columns"
+                                  ToolTip="在当前单元格左侧拆分。两个窗格可分别滚动列。" />
+                  <sdk:WorkButton Height="32" Padding="11,0" Content="四窗格" Command="{Binding SetSplitCommand}" CommandParameter="Both"
+                                  ToolTip="在当前单元格上方和左侧拆分。" />
+                  <sdk:WorkButton Height="32" Padding="11,0" Content="取消拆分" Command="{Binding ClearSplitCommand}" />
+                </WrapPanel>
               </DockPanel>
             </Border>
             <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding FreezeVisibility}">
@@ -3460,11 +3533,30 @@
               </Grid>
             </Border>
             <Grid ClipToBounds="True">
-              <sdk:CellGrid x:Name="PART_SheetGrid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True"
-                            Visibility="{Binding GridVisibility}" />
-              <Canvas x:Name="PART_ChartOverlay" IsHitTestVisible="False" Visibility="{Binding GridVisibility}" />
-              <works:WorksheetNoteMarkers x:Name="PART_NoteMarkers" Fill="{DynamicResource Works.NoteAccent}"
-                                          ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" Visibility="{Binding GridVisibility}" />
+              <Grid x:Name="PART_PaneLayout" Visibility="{Binding GridVisibility}" ClipToBounds="True">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="*" />
+                  <ColumnDefinition Width="Auto" />
+                  <ColumnDefinition Width="0" />
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                  <RowDefinition Height="*" />
+                  <RowDefinition Height="Auto" />
+                  <RowDefinition Height="0" />
+                </Grid.RowDefinitions>
+                <works:WorksheetViewport x:Name="PART_UpperLeft" />
+                <works:WorksheetViewport x:Name="PART_UpperRight" Grid.Column="2" Visibility="Collapsed" />
+                <works:WorksheetViewport x:Name="PART_LowerLeft" Grid.Row="2" Visibility="Collapsed" />
+                <works:WorksheetViewport x:Name="PART_LowerRight" Grid.Row="2" Grid.Column="2" Visibility="Collapsed" />
+                <Thumb x:Name="PART_ColumnDivider" Grid.Column="1" Grid.RowSpan="3" Width="9" Height="Auto" VerticalAlignment="Stretch" Cursor="SizeWE"
+                       Style="{StaticResource Works.SheetPaneDivider}" Visibility="{Binding ColumnDividerVisibility}"
+                       IsEnabled="{Binding CanChangeSplit}" Focusable="True" automation:AutomationProperties.Name="左右窗格分隔线"
+                       ToolTip="拖动调整左右窗格 · 双击取消左右拆分" />
+                <Thumb x:Name="PART_RowDivider" Grid.Row="1" Grid.ColumnSpan="3" Height="9" Width="Auto" HorizontalAlignment="Stretch" Cursor="SizeNS" Tag="Rows"
+                       Style="{StaticResource Works.SheetPaneDivider}" Visibility="{Binding RowDividerVisibility}"
+                       IsEnabled="{Binding CanChangeSplit}" Focusable="True" automation:AutomationProperties.Name="上下窗格分隔线"
+                       ToolTip="拖动调整上下窗格 · 双击取消上下拆分" />
+              </Grid>
               <Border Background="{DynamicResource Works.Paper}" Visibility="{Binding ChartSheetVisibility}">
                 <Grid>
                   <ScrollViewer x:Name="PART_ChartSheetViewport" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"

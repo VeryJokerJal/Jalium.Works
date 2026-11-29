@@ -18,7 +18,9 @@ public sealed record SetFrozenPane(Guid SheetId, FrozenWorksheetPane Pane) : Doc
             throw new ArgumentOutOfRangeException(nameof(Pane), "冻结位置超出工作表范围。");
         int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
-        return sheet.FrozenPane == Pane ? workbook : workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { FrozenPane = Pane }) };
+        if (sheet.FrozenPane == Pane) return workbook;
+        var replacement = sheet with { FrozenPane = Pane, SplitView = Pane.IsActive ? null : sheet.SplitView };
+        return workbook with { Sheets = workbook.Sheets.SetItem(index, replacement) };
     }
 }
 

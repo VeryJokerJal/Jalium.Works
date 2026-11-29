@@ -25,7 +25,10 @@ public sealed class CompatibilityException(SavePreview preview) : InvalidOperati
 }
 
 internal sealed record SourceFile(DocumentFormat Format, string Digest, OfficeDocument Original, bool FromExternal,
-    ImmutableArray<byte> DetachedBytes = default, int? NativeVersion = null, WorksheetTabSelection? StoredTabs = null);
+    ImmutableArray<byte> DetachedBytes = default, int? NativeVersion = null, WorksheetTabSelection? StoredTabs = null,
+    ImmutableDictionary<Guid, WorksheetSplitView>? StoredSplits = null);
+
+internal readonly record struct WorkbookSaveView(WorksheetTabSelection? Tabs, ImmutableDictionary<Guid, WorksheetSplitView> Splits);
 
 public sealed record WriteReceipt(long Revision, DocumentFormat Format, string Sha256, long ByteLength,
     bool SourceCommitted, SavePreview Preview);
@@ -111,13 +114,13 @@ public static partial class DocumentStore
         var target = Path.GetFullPath(path);
         return NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, PathsEqual(target, capture.Path))
             ? ProtectedLegacySave()
-            : Preview(capture.Snapshot.Document, capture.Source, session.Notices, TargetFormat(target, capture.Path, capture.Source), capture.Tabs);
+            : Preview(capture.Snapshot.Document, capture.Source, session.Notices, TargetFormat(target, capture.Path, capture.Source), capture.View);
     }
 
     public static SavePreview PreviewSave(DocumentSession session, DocumentFormat format)
     {
         var capture = session.Capture();
-        return Preview(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.Tabs);
+        return Preview(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.View);
     }
 
     public static async Task<string> SaveAsync(DocumentSession session, string path, SaveOptions? options = null,
@@ -144,15 +147,15 @@ public static partial class DocumentStore
                 throw new IOException("原文件处于只读模式，请使用另存副本。");
             var format = TargetFormat(target, capture.Path, capture.Source);
             var document = capture.Snapshot.Document;
-            var preview = Preview(document, capture.Source, session.Notices, format, capture.Tabs);
+            var preview = Preview(document, capture.Source, session.Notices, format, capture.View);
             if (preview.RequiresConfirmation && !options.AllowLoss)
                 throw new CompatibilityException(preview);
             if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
                 throw new IOException("当前格式有保真差异。请将编辑结果另存到新文件，源文件会保留。");
 
-            bool original = CanReuseOriginal(document, capture.Source, format, capture.Tabs);
-            bool patchTabs = CanPatchOriginalTabs(document, capture.Source, format, capture.Tabs, session.Notices);
-            byte[] bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.Tabs, original, patchTabs, cancellationToken)
+            bool original = CanReuseOriginal(document, capture.Source, format, capture.View);
+            bool patchViews = CanPatchOriginalViews(document, capture.Source, format, capture.View, session.Notices);
+            byte[] bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, original, patchViews, cancellationToken)
                 .ConfigureAwait(false);
 
             await WithDestinationAsync(target, async () =>
@@ -173,8 +176,8 @@ public static partial class DocumentStore
 
             var digest = Digest(bytes);
             session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
-                (original || patchTabs) && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
-                    ? original ? capture.Source!.NativeVersion : SchemaVersion : null, StoredTabs: capture.Tabs));
+                (original || patchViews) && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
+                    ? original ? capture.Source!.NativeVersion : SchemaVersion : null, StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits));
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
         }
         finally
@@ -191,13 +194,13 @@ public static partial class DocumentStore
             throw new ArgumentException("输出流需要可写。", nameof(output));
         var capture = session.Capture();
         var document = capture.Snapshot.Document;
-        var preview = Preview(document, capture.Source, session.Notices, format, capture.Tabs);
+        var preview = Preview(document, capture.Source, session.Notices, format, capture.View);
         if (preview.RequiresConfirmation && !allowLoss)
             throw new CompatibilityException(preview);
         cancellationToken.ThrowIfCancellationRequested();
-        var bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.Tabs,
-            CanReuseOriginal(document, capture.Source, format, capture.Tabs),
-            CanPatchOriginalTabs(document, capture.Source, format, capture.Tabs, session.Notices), cancellationToken).ConfigureAwait(false);
+        var bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View,
+            CanReuseOriginal(document, capture.Source, format, capture.View),
+            CanPatchOriginalViews(document, capture.Source, format, capture.View, session.Notices), cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
         return new WriteReceipt(capture.Snapshot.Revision, format, Digest(bytes), bytes.Length, false, preview);
     }
@@ -215,7 +218,7 @@ public static partial class DocumentStore
     {
         var capture = session.Capture();
         return new(RecoverySchemaVersion, DateTimeOffset.UtcNow, capture.Path, title, capture.Snapshot.Revision,
-            WithSavedTabs(capture.Snapshot.Document, capture.Tabs));
+            WithSavedViews(capture.Snapshot.Document, capture.View));
     }
 
     public static async Task WriteRecoveryAsync(string path, RecoveryRecord record, CancellationToken cancellationToken = default)
@@ -258,43 +261,73 @@ public static partial class DocumentStore
     private static DocumentFormat TargetFormat(string path, string? originalPath, SourceFile? source)
         => source is not null && PathsEqual(path, originalPath) ? source.Format : FormatForPath(path);
 
-    private static bool CanReuseOriginal(OfficeDocument document, SourceFile? source, DocumentFormat format, WorksheetTabSelection? tabs)
+    private static bool CanReuseOriginal(OfficeDocument document, SourceFile? source, DocumentFormat format, WorkbookSaveView view)
     {
         if (source is null || format != source.Format || !ReferenceEquals(document, source.Original)) return false;
         return document is not WorkbookDocument book || format is not (DocumentFormat.Xlsx or DocumentFormat.Works) ||
-            WorksheetTabs.Equal(tabs, source.StoredTabs ?? WorksheetTabs.Normalize(book, book.TabSelection));
+            SameWorkbookView(book, source, view);
     }
 
-    private static bool CanPatchOriginalTabs(OfficeDocument document, SourceFile? source, DocumentFormat format,
-        WorksheetTabSelection? tabs, ImmutableArray<CompatibilityNotice> notices) =>
-        format == DocumentFormat.Xlsx && source is { Format: DocumentFormat.Xlsx, FromExternal: true } &&
-        document is WorkbookDocument book && tabs is not null && ReferenceEquals(document, source.Original) &&
-        !WorksheetTabs.Equal(tabs, source.StoredTabs ?? WorksheetTabs.Normalize(book, book.TabSelection)) &&
+    private static bool SameWorkbookView(WorkbookDocument book, SourceFile source, WorkbookSaveView view)
+    {
+        var stored = source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty;
+        return WorksheetTabs.Equal(view.Tabs, source.StoredTabs ?? WorksheetTabs.Normalize(book, book.TabSelection)) &&
+            (ReferenceEquals(view.Splits, stored) || view.Splits.Count == stored.Count &&
+                view.Splits.All(pair => WorksheetSplitView.Equal(pair.Value, stored.GetValueOrDefault(pair.Key))));
+    }
+
+    private static bool CanPatchOriginalViews(OfficeDocument document, SourceFile? source, DocumentFormat format,
+        WorkbookSaveView view, ImmutableArray<CompatibilityNotice> notices) =>
+        format == DocumentFormat.Xlsx && source is { Format: DocumentFormat.Xlsx, FromExternal: true, Original: WorkbookDocument original } &&
+        document is WorkbookDocument book && view.Tabs is not null && HasOnlyWorksheetViewChanges(book, original) &&
+        (!ReferenceEquals(book, original) || !SameWorkbookView(book, source, view)) &&
         !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "OOXML-MACRO" or "XLS-SHEET-KIND" or "XLS-NO-VISIBLE-WORKSHEET");
 
-    private static async Task<byte[]> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
-        WorksheetTabSelection? tabs, bool original, bool patchTabs, CancellationToken token)
+    private static bool HasOnlyWorksheetViewChanges(WorkbookDocument book, WorkbookDocument original)
     {
-        if (!original && !patchTabs)
-            return await Task.Run(() => Write(WithSavedTabs(document, tabs), format, token), token).ConfigureAwait(false);
+        if (ReferenceEquals(book, original)) return true;
+        if (book.Sheets.Length != original.Sheets.Length || book with { Sheets = original.Sheets } != original) return false;
+        for (int index = 0; index < book.Sheets.Length; index++)
+        {
+            var sheet = book.Sheets[index];
+            var previous = original.Sheets[index];
+            if (!ReferenceEquals(sheet, previous) && sheet with { FrozenPane = previous.FrozenPane, SplitView = previous.SplitView } != previous)
+                return false;
+        }
+        return true;
+    }
+
+    private static async Task<byte[]> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
+        WorkbookSaveView view, bool original, bool patchViews, CancellationToken token)
+    {
+        if (!original && !patchViews)
+            return await Task.Run(() => Write(WithSavedViews(document, view), format, token), token).ConfigureAwait(false);
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
-        return patchTabs
-            ? await Task.Run(() => OpenXmlFormat.PatchWorksheetTabs(bytes, (WorkbookDocument)document, tabs!, token), token).ConfigureAwait(false)
+        return patchViews
+            ? await Task.Run(() => OpenXmlFormat.PatchWorkbookView(bytes, (WorkbookDocument)document,
+                (WorkbookDocument)source!.Original, view, source.StoredSplits, token), token).ConfigureAwait(false)
             : bytes;
     }
 
-    private static OfficeDocument WithSavedTabs(OfficeDocument document, WorksheetTabSelection? tabs)
+    private static OfficeDocument WithSavedViews(OfficeDocument document, WorkbookSaveView view)
     {
-        if (document is not WorkbookDocument book || tabs is null || WorksheetTabs.Equal(book.TabSelection, tabs) ||
-            book.TabSelection is null && WorksheetTabs.Equal(tabs, WorksheetTabs.Normalize(book, null))) return document;
-        return book with { TabSelection = tabs };
+        if (document is not WorkbookDocument book) return document;
+        if (view.Tabs is { } tabs && !WorksheetTabs.Equal(book.TabSelection, tabs) &&
+            (book.TabSelection is not null || !WorksheetTabs.Equal(tabs, WorksheetTabs.Normalize(book, null))))
+            book = book with { TabSelection = tabs };
+        if (!view.Splits.IsEmpty)
+            book = book with
+            {
+                Sheets = [.. book.Sheets.Select(sheet => view.Splits.TryGetValue(sheet.Id, out var split) ? sheet with { SplitView = split } : sheet)]
+            };
+        return book;
     }
 
     private static SavePreview Preview(OfficeDocument document, SourceFile? source, ImmutableArray<CompatibilityNotice> originalNotices,
-        DocumentFormat format, WorksheetTabSelection? tabs)
+        DocumentFormat format, WorkbookSaveView view)
     {
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
-        if (CanReuseOriginal(document, source, format, tabs) || CanPatchOriginalTabs(document, source, format, tabs, originalNotices))
+        if (CanReuseOriginal(document, source, format, view) || CanPatchOriginalViews(document, source, format, view, originalNotices))
             return new SavePreview(format, []);
 
         bool matches = (document.Kind, format) switch
@@ -343,8 +376,8 @@ public static partial class DocumentStore
                 notices.Add(new("EXPORT-SHEETS", "工作簿", CompatibilityImpact.PotentialLoss, "分隔文本仅保存第一张可见数据工作表。"));
             if (firstVisible.TabColor is not null)
                 notices.Add(new("EXPORT-SHEET-COLOR", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作表标签颜色。"));
-            if (firstVisible.FrozenPane.IsActive)
-                notices.Add(new("EXPORT-PANES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留冻结位置。"));
+            if (firstVisible.FrozenPane.IsActive || firstVisible.SplitView is not null)
+                notices.Add(new("EXPORT-PANES", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留冻结和拆分窗格。"));
             if (workbook.Protection is not null || firstVisible.Protection is not null || !firstVisible.EditableRanges.IsEmpty)
                 notices.Add(new("EXPORT-PROTECTION", firstVisible.Name, CompatibilityImpact.PotentialLoss, "分隔文本无法保留工作簿和单元格的编辑保护。"));
             if (!firstVisible.Tables.IsEmpty)
