@@ -47,6 +47,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayoutTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.PictureTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureTools))]
     public PowerPointEditor() : base(DocumentKind.Presentation)
     {
         _tools = new PresentationTools(this);
@@ -66,6 +67,9 @@ public partial class PowerPointEditor : DocumentPane
         _layoutPane?.SetTemplateState(null);
         if (_stage is not null)
         {
+            _stage.CancelPictureCrop();
+            _stage.PictureCropChanged -= _tools.Picture.Refresh;
+            _stage.PictureCropCompleted = null;
             _stage.SelectionChanged -= Picked;
             _stage.MoveCompleted -= MoveObject;
             _stage.TransformCompleted -= TransformObjects;
@@ -111,6 +115,8 @@ public partial class PowerPointEditor : DocumentPane
         _tableTextBox = GetTemplateChild("PART_TableText") as TextBox;
         if (_stage is not null)
         {
+            _stage.PictureCropChanged += _tools.Picture.Refresh;
+            _stage.PictureCropCompleted = ApplyPictureCrop;
             _stage.SelectionChanged += Picked;
             _stage.MoveCompleted += MoveObject;
             _stage.TransformCompleted += TransformObjects;
@@ -142,6 +148,7 @@ public partial class PowerPointEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        _stage?.CancelPictureCrop();
         _show?.Dispose();
         _tools.Sections.Reset();
         _tools.PageSize.Close();
@@ -168,7 +175,8 @@ public partial class PowerPointEditor : DocumentPane
         _searchBox?.SelectAll();
     }
 
-    public override void CommitPendingInput() => TryCommitInput();
+    public override void CommitPendingInput() => TryCommitPendingInput();
+    public override bool TryCommitPendingInput() => TryCommitInput() && (_stage?.CommitPictureCrop() ?? true);
 
     private bool TryCommitInput() =>
         ((!_tools.InspectorDirty && !_tools.Table.Dirty && !_tools.Actions.Dirty && !_tools.Transitions.Dirty) || ApplyInspector()) &&
@@ -210,6 +218,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.RichText.Refresh();
         _tools.Equations.Refresh();
         _tools.Layout.Refresh();
+        _tools.Picture.Refresh();
         _tools.PageSize.Refresh(document, slide);
         _tools.Requery();
     }
@@ -663,6 +672,7 @@ public partial class PowerPointEditor : DocumentPane
             InsertEquationCommand = new(() => owner.ShowEquationPane(edit: false), () => owner._equationPane is not null && owner.CanEdit && owner.CurrentSlide is not null);
             EditEquationCommand = new(() => owner.ShowEquationPane(edit: true), () => owner._equationPane is not null && owner.SelectedObject?.RichText?.EquationCount > 0);
             Layout = new(owner);
+            Picture = new(owner);
             ToggleLayoutCommand = new(owner.ToggleLayoutPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
             ToggleDesignCommand = new(owner.ToggleDesignPane, () => owner._layoutPane is not null && owner.CurrentSlide is not null);
             ResetCropCommand = new(owner.ResetCrop, () => owner.CanEdit && owner.SelectedObject?.Crop is not null);
@@ -818,7 +828,8 @@ public partial class PowerPointEditor : DocumentPane
         public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject?.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group));
         public Visibility TypeVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
         public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null });
-        public Visibility CropVisibility => UiState.Visible(_owner.SelectedObject?.Crop is not null);
+        public PictureTools Picture { get; }
+        public Visibility CropVisibility => UiState.Visible(_owner.SelectedObject?.Crop is not null && !SlidePictureCrop.Supports(_owner.SelectedObject));
         public string ObjectTextLabel => _owner.SelectedObject?.Kind switch
         {
             SlideObjectKind.Group => "组合名称",

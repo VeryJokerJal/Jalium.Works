@@ -13,6 +13,7 @@ public static partial class DocumentOutput
             internal override void Restore() => raster.Restore();
             internal override void Transform(Matrix3x2 value) => raster.Transform(value);
             internal override void ClipRect(FixedPageRect bounds) => raster.Clip(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
+            internal override void ClipEllipse(FixedPageRect bounds) => raster.ClipEllipse(bounds);
 
             internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false)
             {
@@ -63,6 +64,13 @@ public static partial class DocumentOutput
                     _clip = _clip.Intersect(RasterClip.Rectangle(bounds.Left, bounds.Top, bounds.Width, bounds.Height, _transform));
                 // An empty clip suppresses drawing until the current state is restored.
                 if (!_clip.IsEmpty) page.Clip(NativePdfPath.FromSegments(FixedPageShapes.Rectangle(bounds)));
+            }
+
+            internal override void ClipEllipse(FixedPageRect bounds)
+            {
+                _clip = _clip.Intersect(RasterClip.Ellipse(bounds.Left, bounds.Top, bounds.Width, bounds.Height, _transform));
+                if (!_clip.IsEmpty)
+                    page.Clip(NativePdfPath.FromSegments(GraphicsSlideReader.Ellipse(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom)));
             }
 
             internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false)

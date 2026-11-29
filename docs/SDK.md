@@ -296,6 +296,18 @@ PowerPointSdk.RotateObjects(deck, slideId, [shapeId], 31, snapToFifteenDegrees: 
 
 `SlideStage` 的控制点、旋转连接线与尺寸读数位于 `PART_TransformHandles` 模板层。替换模板时可沿用 `PART_ResizeTopLeft` 等八个边角部件，以及 `PART_RotationHandle`、`PART_RotationStem`、`PART_TransformBounds` 和 `PART_TransformReadout`。
 
+### 演示文稿图片裁剪与替换
+
+选中幻灯片上的独立图片，在右侧选择「裁剪图片」。拖动边缘或角部控制点可更新预览，浅色区域显示原图中被遮去的部分。可以切换矩形和椭圆。选择「应用」或按 `Enter` 提交一次可撤销编辑，按 `Esc` 取消。「恢复原图」会清除裁剪并恢复可用的原图范围。
+
+```csharp
+PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, new ImageCrop(.15, .10, .20, 0), SlidePictureMask.Ellipse);
+PowerPointSdk.ReplacePicture(deck, slideId, pictureId, await RasterAsset.OpenAsync(path));
+PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, null, SlidePictureMask.Rectangle);
+```
+
+`ImageCrop` 以原图的左、上、右、下比例描述可见源区域。SDK 可按标识编辑组合成员，并通过 `expectedRevision` 检查并发。替换资源保留对象标识、显示边界、裁剪、翻转、旋转和替代文字。PPTX 使用原生图片源矩形和预设形状，JWORK 保存同一裁剪模型。PDF 和 PNG 按相同的可见区域出图。默认控件模板的裁剪部件沿用变换层位置，以 `PART_CropTopLeft` 等八个部件独立定制外观。
+
 ### 演示文稿对象组合
 
 在桌面的「布局」中使用对象列表多选，再选择「组合对象」。单击组合里的形状或图片可选中整组。选区支持拖动、对齐、翻转及层级操作。关闭布局窗格后，属性面板可编辑组合的名称、位置、尺寸和旋转。「取消组合」释放当前层的成员，保留各成员在幻灯片上的位置、旋转及显示方向。

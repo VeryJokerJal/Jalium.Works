@@ -56,8 +56,7 @@ internal sealed class GraphicsSlidePng(PngPageReceipt receipt, double width, dou
         {
             token.ThrowIfCancellationRequested();
             var transform = item.Transform * pageToDevice;
-            var clip = item.Clip is { } frame
-                ? page.Intersect(RasterClip.Rectangle(frame.X, frame.Y, frame.Width, frame.Height, transform)) : page;
+            var clip = item.ClipRaster(page, transform);
             if (clip.IsEmpty) continue;
             if (item.Raster is { } raster && item.ImageBounds is { } bounds)
             {
@@ -84,8 +83,7 @@ internal static partial class PngPageWriter
         {
             token.ThrowIfCancellationRequested();
             var transform = item.Transform * pageToDevice;
-            var clip = item.Clip is { } frame
-                ? page.Intersect(RasterClip.Rectangle(frame.X, frame.Y, frame.Width, frame.Height, transform)) : page;
+            var clip = item.ClipRaster(page, transform);
             if (clip.IsEmpty) continue;
             if (item.Raster is not null)
             {

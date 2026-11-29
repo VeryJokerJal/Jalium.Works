@@ -1461,7 +1461,10 @@ public static partial class DocumentOutput
                     canvas.Transform(System.Numerics.Matrix3x2.CreateScale(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1,
                         new(bounds.MidX, bounds.MidY)));
                 if (item.Kind == SlideObjectKind.Image)
+                {
+                    if (includeImages && item.PictureMask == SlidePictureMask.Ellipse) canvas.ClipEllipse(bounds);
                     DrawSlideVisual(canvas, deck, item, bounds, includeImages);
+                }
                 else if (item.Kind == SlideObjectKind.Media && item.AssetId is { } assetId)
                 {
                     if (includeImages) DrawRaster(canvas, bounds, deck.Assets[assetId], item.Crop);

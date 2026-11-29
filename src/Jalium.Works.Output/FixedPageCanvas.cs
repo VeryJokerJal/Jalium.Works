@@ -16,6 +16,7 @@ internal abstract class FixedPageCanvas
     internal abstract void Restore();
     internal abstract void Transform(Matrix3x2 value);
     internal abstract void ClipRect(FixedPageRect bounds);
+    internal abstract void ClipEllipse(FixedPageRect bounds);
     internal abstract void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false);
     internal abstract void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity);
     internal abstract void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline);
@@ -136,6 +137,7 @@ internal sealed class FixedPageRecording(CancellationToken token) : FixedPageCan
 
     internal override void Transform(Matrix3x2 value) => Add(target => target.Transform(value));
     internal override void ClipRect(FixedPageRect bounds) => Add(target => target.ClipRect(bounds));
+    internal override void ClipEllipse(FixedPageRect bounds) => Add(target => target.ClipEllipse(bounds));
     internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false) =>
         Add(target => target.DrawPath(path, fill, stroke, evenOdd), path.Length * 32L);
 

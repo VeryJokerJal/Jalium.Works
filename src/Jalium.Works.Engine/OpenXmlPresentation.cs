@@ -226,7 +226,9 @@ internal static partial class OpenXmlFormat
                             ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
                         if (asset is null && media is null && visual is null) continue;
                         var crop = PictureCrop(pictureFill);
-                        if (crop is { IsValid: false } || HasUnsupportedBlipEffects(blip) ||
+                        var mask = ReadPictureMask(properties, out bool limitedMask);
+                        if (crop is { IsValid: false } || HasUnsupportedBlipEffects(blip) || limitedMask ||
+                            (media is not null && mask != SlidePictureMask.Rectangle) ||
                             Child(pictureFill, "tile") is not null)
                             notices.Add(Loss("PPT-IMAGE-STYLE", imagePart ?? slidePart, "图片的高级效果、平铺或特殊裁剪需要在原件中保留。"));
                         bool nativePlayback = Attr(Child(SlideNonVisualProperties(shape), "hlinkClick"), "action") == "ppaction://media";
@@ -234,7 +236,8 @@ internal static partial class OpenXmlFormat
                             media is null ? SlideObjectKind.Image : SlideObjectKind.Media, bounds,
                             Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: asset?.Id,
                             Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
-                            { Media = media, Visual = visual, ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
+                            { Media = media, Visual = visual, PictureMask = media is null ? mask : SlidePictureMask.Rectangle,
+                                ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
                                 Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null }, transform);
                         continue;
                     }
@@ -522,7 +525,8 @@ internal static partial class OpenXmlFormat
                 new XElement(A + "stretch", new XElement(A + "fillRect"))),
             new XElement(P + "spPr",
                 DesignTransform(bounds, rotation, item.FlipHorizontal, item.FlipVertical),
-                new XElement(A + "prstGeom", new XAttribute("prst", "rect"), new XElement(A + "avLst"))));
+                new XElement(A + "prstGeom", new XAttribute("prst", item.PictureMask == SlidePictureMask.Ellipse ? "ellipse" : "rect"),
+                    new XElement(A + "avLst"))));
 
         static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));
     }

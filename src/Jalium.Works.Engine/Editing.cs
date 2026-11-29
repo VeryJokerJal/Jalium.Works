@@ -1027,6 +1027,9 @@ internal static class DocumentValidation
                         group.Children.IsDefaultOrEmpty || item.Text.Length != 0 || item.TextBox is not null || item.Design is not null)) ||
                     (item.Kind == SlideObjectKind.Image && item.AssetId is null && item.Visual is null) ||
                     (item.Visual is not null && item.Kind != SlideObjectKind.Image) ||
+                    (item.PictureMask != SlidePictureMask.Rectangle &&
+                        (item.PictureMask != SlidePictureMask.Ellipse || item.Kind != SlideObjectKind.Image ||
+                         item.Visual?.Kind == SlideVisualKind.Model3D)) ||
                     (item.AssetId is { } assetId && (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Media) || !assets.ContainsKey(assetId))) ||
                     (item.Crop is { } crop && (item.AssetId is null && item.Visual is null || !crop.IsValid)))
                     throw new InvalidDataException("幻灯片对象的几何或文字数据无效。");

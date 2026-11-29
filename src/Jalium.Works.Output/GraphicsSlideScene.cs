@@ -7,7 +7,18 @@ namespace Jalium.Works.Output;
 internal sealed record GraphicsSlidePath(FixedPathSegment[] Segments, Matrix3x2 Transform, uint? Fill, SlideSvgStroke? Stroke, bool EvenOdd = false);
 internal sealed record GraphicsSlideRaster(RasterAsset Asset, int? JpegColorTransform);
 internal sealed record GraphicsSlideItem(Matrix3x2 Transform, LogicalBounds? Clip, GraphicsSlidePath[] Paths,
-    GraphicsSlideRaster? Raster = null, LogicalBounds? ImageBounds = null, SlideObject? Text = null);
+    GraphicsSlideRaster? Raster = null, LogicalBounds? ImageBounds = null, SlideObject? Text = null,
+    SlidePictureMask PictureMask = SlidePictureMask.Rectangle)
+{
+    internal RasterClip ClipRaster(RasterClip page, Matrix3x2 transform)
+    {
+        if (Clip is not { } frame) return page;
+        var picture = PictureMask == SlidePictureMask.Ellipse
+            ? RasterClip.Ellipse(frame.X, frame.Y, frame.Width, frame.Height, transform)
+            : RasterClip.Rectangle(frame.X, frame.Y, frame.Width, frame.Height, transform);
+        return page.Intersect(picture);
+    }
+}
 internal sealed record GraphicsSlideScene(GraphicsSlideItem[] Items, int SegmentCount)
 {
     internal bool HasText => Items.Any(item => item.Text is not null);
@@ -56,7 +67,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         segments += path.Length;
                         if (segments > MaximumSegments) return null;
                     }
-                    items.Add(new(transform, frame, paths));
+                    items.Add(new(transform, frame, paths, PictureMask: item.PictureMask));
                 }
                 else if (item.AssetId is { } id && Image(id) is { } image)
                 {
@@ -67,7 +78,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         destination = new(frame.X - width * crop.Left, frame.Y - height * crop.Top, width, height);
                     }
                     if (!Usable(destination)) return null;
-                    items.Add(new(transform, frame, [], image, destination));
+                    items.Add(new(transform, frame, [], image, destination, PictureMask: item.PictureMask));
                 }
                 else return null;
             }

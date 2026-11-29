@@ -329,14 +329,15 @@ internal static partial class OpenXmlFormat
             var crop = PictureCrop(fill);
             var descriptor = SlideNonVisualProperties(native);
             var shapeProperties = Child(native, "spPr");
+            var mask = ReadPictureMask(shapeProperties, out bool limitedMask);
             Limited |= crop is { IsValid: false } || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
                 Child(fill, "tile") is not null || HasUnsupportedBlipEffects(blip) || blip?.Attribute(R + "link") is not null ||
                 Child(descriptor, "hlinkClick") is not null || Child(descriptor, "hlinkHover") is not null ||
-                Attr(Child(shapeProperties, "prstGeom"), "prst") is not (null or "rect") ||
+                limitedMask ||
                 shapeProperties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom")) == true;
             var picture = new SlideObject(_package.Identity(ArtworkKey(part, index)), SlideObjectKind.Image, bounds,
                 Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: raster?.Id, Crop: crop is { IsValid: true } ? crop : null)
-            { Visual = vector };
+            { Visual = vector, PictureMask = mask };
             return ReadShapeAccessibility(descriptor, picture);
         }
 

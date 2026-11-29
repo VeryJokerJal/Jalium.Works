@@ -66,7 +66,10 @@ internal static class GraphicsSlidePdf
                 token.ThrowIfCancellationRequested();
                 page.Save();
                 if (!item.Transform.IsIdentity) page.Transform(item.Transform);
-                if (item.Clip is { } clip) page.Clip(Rectangle(clip));
+                if (item.Clip is { } clip)
+                    page.Clip(item.PictureMask == SlidePictureMask.Ellipse
+                        ? Path(GraphicsSlideReader.Ellipse((float)clip.X, (float)clip.Y, (float)(clip.X + clip.Width), (float)(clip.Y + clip.Height)))
+                        : Rectangle(clip));
                 if (item.Raster is { } raster && !RecordImage(page, raster, item.ImageBounds!)) return false;
                 foreach (var shape in item.Paths)
                 {

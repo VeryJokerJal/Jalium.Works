@@ -646,11 +646,13 @@ internal readonly struct RasterClip
 {
     private static readonly RasterClip Empty = new([]);
     private readonly RasterPoint[]? _vertices;
+    private readonly EllipseInterval[]? _ellipses;
     private readonly RasterBounds _bounds;
 
-    private RasterClip(RasterPoint[] points)
+    private RasterClip(RasterPoint[] points, EllipseInterval[]? ellipses = null)
     {
         _vertices = points;
+        _ellipses = ellipses;
         _bounds = points.Length == 0 ? default : new(points.Min(point => point.X), points.Min(point => point.Y),
             points.Max(point => point.X), points.Max(point => point.Y));
     }
@@ -661,7 +663,7 @@ internal readonly struct RasterClip
         get
         {
             if (_vertices is null) return true;
-            if (_vertices.Length != 4) return false;
+            if (_ellipses is not null || _vertices.Length != 4) return false;
             foreach (var point in _vertices)
                 if (point.X != _bounds.Left && point.X != _bounds.Right || point.Y != _bounds.Top && point.Y != _bounds.Bottom)
                     return false;
@@ -683,6 +685,22 @@ internal readonly struct RasterClip
             RasterPoint.Transform(left, top, transform), RasterPoint.Transform(right, top, transform),
             RasterPoint.Transform(right, bottom, transform), RasterPoint.Transform(left, bottom, transform)
         ]);
+    }
+
+    internal static RasterClip Ellipse(double left, double top, double width, double height, Matrix3x2 transform)
+    {
+        RasterPoint.CheckTransform(transform);
+        if (width <= 0 || height <= 0) return Empty;
+        var center = RasterPoint.Transform(left + width / 2, top + height / 2, transform);
+        double ax = width / 2 * transform.M11, ay = width / 2 * transform.M12;
+        double bx = height / 2 * transform.M21, by = height / 2 * transform.M22;
+        double radiusX = Math.Sqrt(ax * ax + bx * bx), radiusY = Math.Sqrt(ay * ay + by * by);
+        if (radiusY == 0) return Empty;
+        double halfWidth = Math.Abs(ax * by - ay * bx) / radiusY;
+        if (halfWidth == 0) return Empty;
+        var box = Rectangle(center.X - radiusX, center.Y - radiusY, radiusX * 2, radiusY * 2, Matrix3x2.Identity);
+        // The interval of an affine ellipse at a fixed Y is itself centered on an affine function of Y.
+        return new(box._vertices!, [new(center, radiusY, halfWidth, (ax * ay + bx * by) / radiusY)]);
     }
 
     /// <summary>Creates a clip from convex polygon vertices ordered around its perimeter.</summary>
@@ -733,7 +751,8 @@ internal readonly struct RasterClip
             (current, next) = (next, current);
             next.Clear();
         }
-        return Create(current.ToArray());
+        var ellipses = _ellipses is null ? other._ellipses : other._ellipses is null ? _ellipses : [.. _ellipses, .. other._ellipses];
+        return Create(current.ToArray(), ellipses);
 
         void Add(RasterPoint point)
         {
@@ -766,10 +785,20 @@ internal readonly struct RasterClip
             }
             previous = point;
         }
+        if (_ellipses is not null)
+            foreach (var ellipse in _ellipses)
+            {
+                double ordinate = (y - ellipse.Center.Y) / ellipse.RadiusY;
+                if (ordinate is <= -1 or >= 1) return false;
+                double center = ellipse.Center.X + ellipse.Slope * ordinate;
+                double width = ellipse.HalfWidth * Math.Sqrt(1 - ordinate * ordinate);
+                left = Math.Max(left, center - width);
+                right = Math.Min(right, center + width);
+            }
         return left < right;
     }
 
-    private static RasterClip Create(RasterPoint[] points)
+    private static RasterClip Create(RasterPoint[] points, EllipseInterval[]? ellipses = null)
     {
         if (points.Any(point => !point.IsFinite)) throw new ArgumentException("裁剪区域坐标无效。");
         if (points.Length < 3) return Empty;
@@ -779,8 +808,10 @@ internal readonly struct RasterClip
         if (area == 0) return Empty;
         if (!double.IsFinite(area)) throw new ArgumentException("裁剪区域超出绘图预算。");
         if (area < 0) Array.Reverse(points);
-        return new(points);
+        return new(points, ellipses);
     }
+
+    private readonly record struct EllipseInterval(RasterPoint Center, double RadiusY, double HalfWidth, double Slope);
 
     private static double Side(RasterPoint a, RasterPoint b, RasterPoint point) =>
         (b.X - a.X) * (point.Y - a.Y) - (b.Y - a.Y) * (point.X - a.X);

@@ -399,6 +399,15 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.SlideCropGrip" TargetType="{x:Type Border}">
+    <Setter Property="Width" Value="12" />
+    <Setter Property="Height" Value="12" />
+    <Setter Property="CornerRadius" Value="3" />
+    <Setter Property="Background" Value="{DynamicResource Works.Accent}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderThickness" Value="1.25" />
+  </Style>
+
   <Style TargetType="{x:Type works:SlideStage}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideStage}">
@@ -430,6 +439,14 @@
               <Border x:Name="PART_ResizeBottom" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
               <Border x:Name="PART_ResizeBottomLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
               <Border x:Name="PART_ResizeLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_CropTopLeft" Style="{StaticResource Works.SlideCropGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_CropTop" Style="{StaticResource Works.SlideCropGrip}" Width="17" Height="7" Visibility="Collapsed" />
+              <Border x:Name="PART_CropTopRight" Style="{StaticResource Works.SlideCropGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_CropRight" Style="{StaticResource Works.SlideCropGrip}" Width="7" Height="17" Visibility="Collapsed" />
+              <Border x:Name="PART_CropBottomRight" Style="{StaticResource Works.SlideCropGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_CropBottom" Style="{StaticResource Works.SlideCropGrip}" Width="17" Height="7" Visibility="Collapsed" />
+              <Border x:Name="PART_CropBottomLeft" Style="{StaticResource Works.SlideCropGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_CropLeft" Style="{StaticResource Works.SlideCropGrip}" Width="7" Height="17" Visibility="Collapsed" />
               <ContentControl x:Name="PART_TransformReadout" Style="{StaticResource Works.SlideCanvasReadout}" MaxWidth="124"
                               BorderBrush="{DynamicResource Works.Accent}" Visibility="Collapsed" />
             </Canvas>
@@ -700,6 +717,36 @@
                                   automation:AutomationProperties.Name="打开所选图表编辑" />
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制图片" Command="{Binding CopyPictureCommand}"
                                   Visibility="{Binding SelectedPictureVisibility}" Height="32" Margin="0,0,0,10" />
+                  <StackPanel Visibility="{Binding Picture.Visibility}" Margin="0,0,0,10">
+                    <UniformGrid Columns="2" Visibility="{Binding Picture.LaunchVisibility}">
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="裁剪图片" Command="{Binding Picture.Open}"
+                                      Height="32" Margin="0,0,4,0" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="替换图片" Command="{Binding Picture.Replace}"
+                                      Height="32" Margin="4,0,0,0" />
+                    </UniformGrid>
+                    <Border Visibility="{Binding Picture.CropVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="裁剪形状" Margin="0,0,0,7" />
+                        <UniformGrid Columns="2" Margin="0,0,0,8">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="矩形" IsCurrent="{Binding Picture.Rectangle}"
+                                          Command="{Binding Picture.SetMask}" CommandParameter="Rectangle" Margin="0,0,4,0" Height="30"
+                                          automation:AutomationProperties.Name="裁剪为矩形" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="椭圆" IsCurrent="{Binding Picture.Ellipse}"
+                                          Command="{Binding Picture.SetMask}" CommandParameter="Ellipse" Margin="4,0,0,0" Height="30"
+                                          automation:AutomationProperties.Name="裁剪为椭圆" />
+                        </UniformGrid>
+                        <UniformGrid Columns="2">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Picture.Cancel}"
+                                          Height="31" Margin="0,0,4,0" ToolTip="取消裁剪（Esc）" automation:AutomationProperties.Name="取消裁剪" />
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding Picture.Apply}"
+                                          Height="31" Margin="4,0,0,0" ToolTip="应用裁剪（Enter）" automation:AutomationProperties.Name="应用裁剪" />
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="恢复原图" Command="{Binding Picture.Reset}"
+                                    Visibility="{Binding Picture.ResetVisibility}" HorizontalAlignment="Left" Height="28" Margin="0,7,0,0" />
+                  </StackPanel>
                   <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="媒体设置" Command="{Binding ToggleMediaCommand}"
                                   Visibility="{Binding SelectedMediaVisibility}" Height="32" Margin="0,0,0,10"
                                   automation:AutomationProperties.Name="打开所选媒体设置" />

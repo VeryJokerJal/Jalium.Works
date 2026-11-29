@@ -619,6 +619,7 @@ public readonly record struct CellRange(CellAddress Start, CellAddress End)
 
 public record LogicalBounds(double X, double Y, double Width, double Height);
 public enum SlideObjectKind { Text, Rectangle, Ellipse, Line, Image, Table, Chart, Media, Group }
+public enum SlidePictureMask { Rectangle, Ellipse }
 
 public sealed record SlideObject(
     Guid Id, SlideObjectKind Kind, LogicalBounds Bounds, string Text = "",
@@ -646,6 +647,8 @@ public sealed record SlideObject(
     public bool FlipHorizontal { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool FlipVertical { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SlidePictureMask PictureMask { get; init; }
 
     /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
     public SlideObject WithRichText(SlideRichText value)

@@ -39,7 +39,10 @@ public partial class SlideStage
         _transformBounds = GetTemplateChild("PART_TransformBounds") as FrameworkElement;
         _transformReadout = GetTemplateChild("PART_TransformReadout") as ContentControl;
         for (int i = 0; i < ResizeHandles.Length; i++)
+        {
             _resizeParts[i] = GetTemplateChild($"PART_Resize{ResizeHandles[i]}") as FrameworkElement;
+            _cropParts[i] = GetTemplateChild($"PART_Crop{ResizeHandles[i]}") as FrameworkElement;
+        }
     }
 
     private void ViewportChanged(object? sender, SizeChangedEventArgs e)
@@ -93,7 +96,8 @@ public partial class SlideStage
         base.OnQueryCursor(e);
         if (e.Handled || _artwork is not { } artwork) return;
         var pointer = e.GetPosition(artwork);
-        if (_handleFrame is { } frame && (_transformDrag?.Handle ?? HandleAt(pointer)) is { } handle)
+        var hit = _pictureCropDrag is { } crop ? new TransformHandle(crop.Handle) : _transformDrag?.Handle ?? HandleAt(pointer);
+        if (_handleFrame is { } frame && hit is { } handle)
         {
             if (handle.Resize is not { } resize) e.Cursor = Cursors.Hand;
             else
@@ -107,7 +111,8 @@ public partial class SlideStage
             }
             e.Handled = true;
         }
-        else if ((_guideDrag?.Candidate.Orientation ?? (!IsDragging ? GuideTargetAt(pointer, e.KeyboardModifiers)?.Orientation : null)) is { } axis)
+        else if (!IsCroppingPicture && (_guideDrag?.Candidate.Orientation ??
+            (!IsDragging ? GuideTargetAt(pointer, e.KeyboardModifiers)?.Orientation : null)) is { } axis)
         {
             e.Cursor = axis == SlideGuideOrientation.Vertical ? Cursors.SizeWE : Cursors.SizeNS;
             e.Handled = true;
@@ -135,6 +140,7 @@ public partial class SlideStage
             _slide is not { } slide || _artwork is not { } artwork || artwork.Frame() is not { Scale: > 0 } view)
         {
             foreach (var part in _resizeParts) SetVisible(part, false);
+            foreach (var part in _cropParts) SetVisible(part, false);
             SetVisible(_rotationPart, false);
             SetVisible(_rotationStem, false);
             SetVisible(_transformBounds, false);
@@ -142,7 +148,9 @@ public partial class SlideStage
             return;
         }
 
-        var frame = _objectPreview?.Frame ?? SlideSelectionTransform.Measure(slide.Objects.Where(item => _selection.Contains(item.Id)).ToArray());
+        var crop = PictureCropDraft;
+        var frame = crop is not null ? new SlideTransformFrame(crop.Bounds, crop.Rotation)
+            : _objectPreview?.Frame ?? SlideSelectionTransform.Measure(slide.Objects.Where(item => _selection.Contains(item.Id)).ToArray());
         if (_preview is { } move)
             frame = frame with { Bounds = frame.Bounds with { X = frame.Bounds.X + move.X, Y = frame.Bounds.Y + move.Y } };
         _handleFrame = frame;
@@ -160,11 +168,12 @@ public partial class SlideStage
             var (x, y) = SlideSelectionTransform.Direction(handle);
             bool spaced = width < 14 || height < 14 ? handle == SlideResizeHandle.BottomRight :
                 (x != 0 || width >= 26) && (y != 0 || height >= 26);
-            _resizeAreas[i] = PositionGrip(_resizeParts[i], Screen(frame.Handle(x, y)), spaced);
+            SetVisible(crop is null ? _cropParts[i] : _resizeParts[i], false);
+            _resizeAreas[i] = PositionGrip(crop is null ? _resizeParts[i] : _cropParts[i], Screen(frame.Handle(x, y)), spaced);
         }
         var top = Screen(frame.Handle(0, -1));
         var rotation = Screen(frame.Point(0, -frame.Bounds.Height / 2 - RotationStemLength / scale));
-        _rotationArea = PositionGrip(_rotationPart, rotation, true);
+        _rotationArea = PositionGrip(_rotationPart, rotation, crop is null);
         if (_rotationStem is { } stem)
         {
             stem.Visibility = UiState.Visible(!_rotationArea.IsEmpty && visible.Contains(top));
@@ -172,7 +181,7 @@ public partial class SlideStage
         }
         if (_transformBounds is { } outline)
         {
-            outline.Visibility = UiState.Visible(_selection.Count > 1);
+            outline.Visibility = UiState.Visible(crop is not null || _selection.Count > 1);
             outline.Width = width;
             outline.Height = height;
             var leftTop = Screen((frame.Bounds.X, frame.Bounds.Y));
@@ -182,14 +191,15 @@ public partial class SlideStage
         }
         if (_transformReadout is { } readout)
         {
-            bool show = _transformDrag is not null && _objectPreview is { } preview && !ReferenceEquals(preview.Slide, slide);
+            bool show = _pictureCropDrag is not null ||
+                _transformDrag is not null && _objectPreview is { } preview && !ReferenceEquals(preview.Slide, slide);
             readout.Visibility = UiState.Visible(show);
-            if (show && _transformDrag is { } drag)
+            if (show)
             {
-                readout.Content = drag.Handle.Resize is null
+                readout.Content = _transformDrag is { Handle.Resize: null }
                     ? frame.Rotation.ToString("0.#", CultureInfo.CurrentCulture) + "°"
                     : string.Create(CultureInfo.CurrentCulture, $"{frame.Bounds.Width:0.#} × {frame.Bounds.Height:0.#} pt");
-                var pointer = artwork.TranslatePoint(drag.Pointer, layer);
+                var pointer = artwork.TranslatePoint(_pictureCropDrag?.Pointer ?? _transformDrag!.Pointer, layer);
                 Canvas.SetLeft(readout, Math.Clamp(pointer.X + 13, visible.Left + 4, Math.Max(visible.Left + 4, visible.Right - 124)));
                 Canvas.SetTop(readout, Math.Clamp(pointer.Y + 14, visible.Top + 4, Math.Max(visible.Top + 4, visible.Bottom - 29)));
             }

@@ -101,6 +101,9 @@ internal sealed class WordTableDrawingCache
         internal override void ClipRect(FixedPageRect bounds)
             => Enter(new DrawingGroup { ClipGeometry = new RectangleGeometry(Rectangle(bounds)) });
 
+        internal override void ClipEllipse(FixedPageRect bounds)
+            => Enter(new DrawingGroup { ClipGeometry = new EllipseGeometry(Rectangle(bounds)) });
+
         internal override void Transform(Matrix3x2 matrix) => Enter(new DrawingGroup
         {
             Transform = new MatrixTransform(new Matrix(matrix.M11, matrix.M12, matrix.M21, matrix.M22, matrix.M31, matrix.M32))

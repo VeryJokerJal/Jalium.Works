@@ -47,6 +47,13 @@ internal static partial class OpenXmlFormat
         ? new(Number(Attr(region, "l")) / 100_000, Number(Attr(region, "t")) / 100_000,
             Number(Attr(region, "r")) / 100_000, Number(Attr(region, "b")) / 100_000) : null;
 
+    private static SlidePictureMask ReadPictureMask(XElement? properties, out bool limited)
+    {
+        string? preset = Attr(Child(properties, "prstGeom"), "prst");
+        limited = preset is not (null or "rect" or "ellipse") || Child(properties, "custGeom") is not null;
+        return preset == "ellipse" ? SlidePictureMask.Ellipse : SlidePictureMask.Rectangle;
+    }
+
     private static XElement WriteRasterPicture(PackageWriter package, SlideObject item, RasterAsset asset, int id, XElement? action,
         List<(string Id, string Type, string Target)> relations)
     {
