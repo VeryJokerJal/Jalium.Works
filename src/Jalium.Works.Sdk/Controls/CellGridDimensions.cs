@@ -75,7 +75,11 @@ public partial class CellGrid
         var address = row ? new CellAddress(edge.Index, _anchor.Column) : new CellAddress(_anchor.Row, edge.Index);
         var headerAxis = row ? GridSelectionAxis.Rows : GridSelectionAxis.Columns;
         bool selected = row ? _selectionSet.HasSelectedRow(edge.Index) : _selectionSet.HasSelectedColumn(edge.Index);
-        var selection = _selectionAxis == headerAxis && selected ? _selectionSet
+        // Restored and name-box selections can span the whole axis without the header gesture flag.
+        bool wholeAxis = _selectionAxis == headerAxis ||
+            _selectionSet.CellCount < (long)RowLimit * ColumnLimit && _selectionSet.Areas.All(area =>
+                row ? area.Left == 0 && area.Right == ColumnLimit - 1 : area.Top == 0 && area.Bottom == RowLimit - 1);
+        var selection = wholeAxis && selected ? _selectionSet
             : WorksheetSelection.Single(new CellRange(address, address));
         if (clickCount == 2)
         {
