@@ -151,10 +151,10 @@ public static partial class ExcelSdk
             if (destinationMap is not null && !destinationMap.SameDestination(map))
                 throw new InvalidOperationException("组内工作表的可见目标行列不同。请调整筛选或关闭仅粘贴到可见目标。");
             destinationMap ??= map;
-            foreach (var edit in PlanWorksheetCellPaste(snapshot, sheet, map, source, options).Edit.Edits)
+            foreach (var edit in PlanWorksheetCellPaste(snapshot, sheet, map, source, options, grouped: true).Edit.Edits)
             {
                 if (edit is SetCells cells) cellEdits.Add(cells);
-                else if (edit is DeleteWorksheetMerge) opening.Add(edit);
+                else if (edit is DeleteWorksheetMerge or SetWorkbookName) opening.Add(edit);
                 else finishing.Add(edit);
             }
         }

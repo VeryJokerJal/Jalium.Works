@@ -69,6 +69,8 @@ Excel 审阅窗格可发布线程、回复、插入工作簿内的提及、解�
 
 工作表管理支持同簿复制、移动、重命名、普通隐藏和恢复，以及标签颜色。复制为表格、图表、数据透视表和批注建立独立标识，并保留打印设置。预览会显示冲突名称及新增局部作用域。XLSX 导入保留普通隐藏和 `veryHidden` 状态，标签的主题色和索引色按源调色板解析。默认查找及整簿打印从可见工作表取数据。 [工作表管理接口](SDK.md#excel-工作表管理) · [Excel 隐藏状态](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/how-to-retrieve-a-list-of-the-hidden-worksheets-in-a-spreadsheet)
 
+Excel 名称管理支持相对与混合地址、同表多区域、隐藏定义和备注。公式计算、依赖追踪及定位以调用单元格为起点。复制工作表和同簿粘贴显式保留原名称作用域，跨簿复制的名称在发生冲突时分配新名称。多区域名称和作用域随 XLSX 和 JWORK 保存，部分依赖其他工作表、表格或动态地址的跨簿公式需要源工作簿。 [命名区域与公式 SDK](SDK.md#excel-命名区域与公式)
+
 工作表编组可用 Ctrl 增减成员、用 Shift 选择连续标签、选择全部可见工作表和取消编组。组内输入、格式、清除、粘贴、填充、行列编辑、合并及冻结会在一次提交中应用。数据验证针对整批单元格修改后的候选工作簿执行，任一目标的停止规则或保护会阻止整批提交。跨表填充可选择内容或格式。XLSX、JWORK 与恢复副本保存组内成员和当前工作表。 [编组与跨表编辑接口](SDK.md#工作表编组与跨表编辑) · [Excel 工作表编组](https://support.microsoft.com/en-us/excel/group-worksheets)
 
 图表工作表在标签栏提供独立画布，可从数据选区创建，也可将嵌入图表移至独立标签或移回可见数据表。组内单元格编辑只作用于数据表。原生 XLSX 保存图表页、图表部件、标签颜色、隐藏状态和页面设置。PDF 与 PNG 按选定纸张将图表页绘制为单页。未建模的原生绘图随工作簿保留，可在 Excel 查看。 [图表工作表接口](SDK.md#excel-图表工作表) · [SpreadsheetML 工作表](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-sheets)

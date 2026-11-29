@@ -75,7 +75,7 @@ public sealed class WorksheetManagementTests
         Assert.Equal("=LAMBDA(Budget,Budget)(2)+SUM(Budget_3)", copy.Cells[Address("D7")].Input);
         Assert.Equal(plan.Cells[Address("E7")], copy.Cells[Address("E7")]);
         Assert.Equal("=Budget_3[Amount]", after.DefinedNames.Single(item => item.Name == "TableAmount" && item.WorksheetId == copy.Id).Formula);
-        Assert.Equal("='Planning (2)'!SharedRate+ForeignRate",
+        Assert.Equal("='Planning (2)'!SharedRate+[0]!ForeignRate",
             after.DefinedNames.Single(item => item.Name == "CombinedRate" && item.WorksheetId == copy.Id).Formula);
 
         Assert.True(session.Undo());

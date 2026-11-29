@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 
 namespace Jalium.Works.Engine;
@@ -108,7 +109,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     }
 
     public WorkbookDateSystem DateSystem => document.DateSystem;
-    private WorkbookDocument SourceWorkbook => document;
+    internal WorkbookDocument SourceWorkbook => document;
     public Guid WorkbookId => document.Id;
     internal WorkbookFontTheme FontTheme => document.FontTheme ?? WorkbookFontTheme.Default;
     internal WorkbookGridFont? GridFont => document.GridFont is { } font && FontTheme.Resolve(font.Theme, font.ThemeScript) is { } family &&
@@ -254,8 +255,14 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         }
     }
 
+    private WorkbookDefinedName? FindDefinedName(Worksheet lookup, string name, bool qualified, bool workbookNamesOnly)
+    {
+        var local = qualified || !workbookNamesOnly ? _definedNames.GetValueOrDefault(WorkbookNames.Key(lookup.Id, name)) : null;
+        return local ?? (qualified ? null : _definedNames.GetValueOrDefault(WorkbookNames.Key(null, name)));
+    }
+
     private sealed partial class Evaluation(WorkbookCalculation book, Worksheet sheet, CellAddress? address = null,
-        string? formula = null, Binding? bindings = null, bool fixedArray = false)
+        string? formula = null, Binding? bindings = null, bool fixedArray = false, bool workbookNamesOnly = false)
     {
         internal int EnterExpression() => book._auditRecorder?.EnterExpression() ?? -1;
         internal void FinishExpression(Expression expression, int level, FormulaValue value)
@@ -317,17 +324,22 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         internal NameResolution ResolveName(string name, string? qualifier)
         {
             if (qualifier is null && TryBinding(name, out var local)) return new(null, local.First, local);
-            if (Sheet(qualifier) is not { } lookupSheet)
+            bool explicitWorkbook = qualifier == WorkbookNames.WorkbookQualifier;
+            if (Sheet(explicitWorkbook ? null : qualifier) is not { } lookupSheet)
                 return NameResolution.Error("#REF!");
-            var definition = book._definedNames.GetValueOrDefault(WorkbookNames.Key(lookupSheet.Id, name));
-            if (qualifier is null)
-                definition ??= book._definedNames.GetValueOrDefault(WorkbookNames.Key(null, name));
+            var definition = book.FindDefinedName(lookupSheet, name, qualifier is not null && !explicitWorkbook,
+                workbookNamesOnly || explicitWorkbook);
             if (definition is null)
             {
                 if (qualifier is not null) return NameResolution.Error("#NAME?");
                 var reference = ResolveTable(name, new StructuredTableSelection(TableSection.Data));
                 return new NameResolution(reference.Area, reference.Error);
             }
+            return ResolveDefinition(definition, lookupSheet);
+        }
+
+        internal NameResolution ResolveDefinition(WorkbookDefinedName definition, Worksheet lookupSheet)
+        {
             if (!Charge() || book._evaluating.Count + book._evaluatingNames.Count >= NestingBudget)
                 return NameResolution.Error("#LIMIT!");
             if (!book._evaluatingNames.Add(definition.Id))
@@ -336,12 +348,12 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             {
                 if (!book._nameExpressions.TryGetValue(definition.Id, out var expression))
                 {
-                    expression = WorkbookReferences.UsesRelativeAddresses(definition.Formula)
-                        ? null : new FormulaParser(definition.Formula[1..]).Parse();
+                    expression = new FormulaParser(definition.Formula[1..], definedName: true).Parse();
                     book._nameExpressions.Add(definition.Id, expression);
                 }
                 return expression is null ? NameResolution.Error("#NAME?")
-                    : new Evaluation(book, lookupSheet, address, definition.Formula, fixedArray: fixedArray).ResolveDefinition(expression);
+                    : new Evaluation(book, lookupSheet, address, definition.Formula, fixedArray: fixedArray,
+                        workbookNamesOnly: definition.WorksheetId is null).ResolveDefinition(expression);
             }
             catch (FormulaSyntaxException)
             {
@@ -351,17 +363,22 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             finally { book._evaluatingNames.Remove(definition.Id); }
         }
 
-        private NameResolution ResolveDefinition(Expression expression)
+        internal NameResolution ResolveDefinition(Expression expression)
         {
             switch (expression)
             {
                 case Reference reference:
-                    return Resolve(new CellArea(new CellRange(reference.Address, reference.Address), reference.Sheet));
+                    return Resolve(reference.AreaAt(address));
                 case RangeExpression range:
-                    return Resolve(new CellArea(range.Range, range.Sheet));
+                    return Resolve(range.AreaAt(address));
+                case ReferenceUnion union:
+                    return union.Resolve(this);
                 case StructuredTableReference table:
                     var selected = table.Resolve(this);
                     return new NameResolution(selected.Area, selected.Error);
+                case SpillReference spill:
+                    var spilled = spill.ArrayArea(this);
+                    return new NameResolution(spilled.Area, spilled.Error);
                 case Function { ReturnsReference: true } function:
                     var result = function.ReferenceArea(this);
                     return result.Area is { } area ? Resolve(area) : new NameResolution(null, result.Error);
@@ -377,7 +394,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
         }
 
-        private NameResolution Resolve(CellArea area) => Sheet(area.Sheet) is { IsChartSheet: false } target
+        internal NameResolution Resolve(CellArea area) => Sheet(area.Sheet) is { IsChartSheet: false } target
             ? new NameResolution(area with { Sheet = target.Name }, default)
             : book.ExternalSheet(area.Sheet, track: true) is not null ? new NameResolution(area, default) : NameResolution.Error("#REF!");
 
@@ -419,13 +436,28 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     private sealed record Reference(CellAddress Address, string? Sheet) : Expression
     {
-        protected override FormulaValue EvaluateCore(Evaluation context) => context.Cell(Address, Sheet);
+        internal RelativeNameAxes RelativeAxes { get; init; }
+        internal CellAddress AddressAt(CellAddress? anchor) => OffsetNameAddress(Address, RelativeAxes, anchor);
+        internal CellArea AreaAt(CellAddress? anchor)
+        {
+            var target = AddressAt(anchor);
+            return new(new(target, target), Sheet);
+        }
+        protected override FormulaValue EvaluateCore(Evaluation context) => context.Cell(AddressAt(context.Address), Sheet);
         internal override ArrayResult EvaluateArray(Evaluation context) => ArrayResult.One(Evaluate(context));
     }
 
-    private readonly record struct NameResolution(CellArea? Area, FormulaValue Value, ArrayResult? Result = null)
+    private readonly record struct NameResolution(CellArea? Area, FormulaValue Value, ArrayResult? Result = null,
+        ImmutableArray<CellArea> Union = default)
     {
         internal static NameResolution Error(string code) => new(null, FormulaValue.Error(code));
+        internal int AreaCount => !Union.IsDefaultOrEmpty ? Union.Length : Area.HasValue ? 1 : 0;
+        internal IEnumerable<CellArea> Areas()
+        {
+            if (Area is { } single) yield return single;
+            if (!Union.IsDefaultOrEmpty)
+                foreach (var area in Union) yield return area;
+        }
     }
 
     private sealed record NameReference(string Name, string? Sheet) : Expression
@@ -441,15 +473,17 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         protected override FormulaValue EvaluateCore(Evaluation context)
         {
             var resolved = context.ResolveName(Name, Sheet);
-            return resolved.Area is not { } area ? resolved.Value
-                : context.ScalarReference(area);
+            if (resolved.Area is not { } area) return resolved.Value;
+            var value = context.ScalarReference(area);
+            return value.Kind == FormulaValueKind.Blank ? FormulaValue.Numeric(0) : value;
         }
     }
 
     private sealed record RangeExpression(CellRange Range, string? Sheet) : Expression
     {
-        protected override FormulaValue EvaluateCore(Evaluation context) => context.ScalarReference(new(Range, Sheet));
-        internal IEnumerable<FormulaValue> Values(Evaluation context) => context.Range(Range, Sheet);
+        internal RelativeNameBounds? RelativeBounds { get; init; }
+        internal CellArea AreaAt(CellAddress? anchor) => new(RelativeBounds?.At(anchor) ?? Range, Sheet);
+        protected override FormulaValue EvaluateCore(Evaluation context) => context.ScalarReference(AreaAt(context.Address));
     }
 
     private sealed record StructuredTableReference(string? Name, StructuredTableSelection Selection) : Expression
@@ -559,6 +593,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "IF" or "IFERROR" => FormulaValue.Error("#VALUE!"),
                 "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" => Lookup(context),
                 "INDEX" or "OFFSET" or "INDIRECT" => ReferenceValue(context),
+                "AREAS" => AreaCount(context),
                 "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" => Aggregate(context),
                 "SUBTOTAL" => Subtotal(context),
                 "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" => ConditionalAggregate(context),
@@ -639,8 +674,9 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 }
                 else if (argument is RangeExpression range)
                 {
-                    context.TraceArea(argument, new CellArea(range.Range, range.Sheet));
-                    foreach (var value in range.Values(context))
+                    var area = range.AreaAt(context.Address);
+                    context.TraceArea(argument, area);
+                    foreach (var value in context.Range(area.Range, area.Sheet))
                         yield return (value, true);
                 }
                 else if (argument is StructuredTableReference table)
@@ -665,14 +701,17 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     }
                     else yield return (reference.Error, true);
                 }
-                else if (argument is NameReference named)
+                else if (argument is NameReference or ReferenceUnion)
                 {
-                    var reference = context.ResolveName(named.Name, named.Sheet);
-                    if (reference.Area is { } area)
+                    var reference = ResolveReferences(argument, context);
+                    if (reference.AreaCount != 0)
                     {
-                        context.TraceArea(argument, area);
-                        foreach (var value in context.Range(area.Range, area.Sheet))
-                            yield return (value, true);
+                        foreach (var area in reference.Areas())
+                        {
+                            context.TraceArea(argument, area);
+                            foreach (var value in context.Range(area.Range, area.Sheet))
+                                yield return (value, true);
+                        }
                     }
                     else if (reference.Result?.Values is { } values)
                     {
@@ -812,18 +851,20 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     private sealed class FormulaParser
     {
         private readonly FormulaLexer _lexer;
+        private readonly bool _definedName;
         private int _consumedEnd;
         private Token _current;
 
-        internal FormulaParser(string source, bool german = false)
+        internal FormulaParser(string source, bool german = false, bool definedName = false)
         {
             _lexer = new FormulaLexer(source, german);
+            _definedName = definedName;
             _current = _lexer.Next();
         }
 
         internal Expression Parse()
         {
-            var expression = ParseExpression(0, 0);
+            var expression = _definedName ? ParseUnion(0) : ParseExpression(0, 0);
             return _current.Kind == TokenKind.End ? expression : throw new FormulaSyntaxException();
         }
 
@@ -885,6 +926,12 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 return new Literal(FormulaValue.Error(token.Text));
             if (token.Kind == TokenKind.TableSpecifier)
             {
+                if (token.Text == WorkbookNames.WorkbookQualifier && Take("!"))
+                {
+                    int start = _lexer.TokenStart;
+                    var name = QualifiedReference(Consume(), WorkbookNames.WorkbookQualifier, start);
+                    return name is NameReference ? name : throw new FormulaSyntaxException();
+                }
                 // An external workbook qualifier is a bracketed workbook followed by a sheet name.
                 if (_current.Kind == TokenKind.Word)
                 {
@@ -897,7 +944,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             }
             if (token.Kind == TokenKind.Symbol && token.Text == "(")
             {
-                var group = ParseExpression(0, depth + 1);
+                var group = ParseUnion(depth + 1);
                 Expect(")");
                 return group;
             }
@@ -932,26 +979,60 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 return new Literal(FormulaValue.Error(sheet is null ? "#NAME?" : "#REF!"));
             if (!CellAddress.TryParse(token.Text, out var first))
             {
-                if (Take(":")) return new RangeExpression(WholeAxisRange(token, Consume()), sheet);
+                if (Take(":")) return WholeAxisRange(token, Consume(), sheet);
                 if (token.Kind == TokenKind.Number) throw new FormulaSyntaxException();
                 return new NameReference(token.Text, sheet) { NameStart = nameStart };
             }
             if (!Take(":"))
-                return new Reference(first, sheet);
+                return new Reference(first, sheet) { RelativeAxes = NameAxes(token.Text) };
             var last = Consume();
             if (last.Kind != TokenKind.Word || !CellAddress.TryParse(last.Text, out var end))
                 throw new FormulaSyntaxException();
-            return new RangeExpression(new CellRange(first, end), sheet);
+            return new RangeExpression(new CellRange(first, end), sheet)
+            {
+                RelativeBounds = _definedName ? new(first, end, NameAxes(token.Text), NameAxes(last.Text)) : null
+            };
         }
 
-        private static CellRange WholeAxisRange(Token first, Token last)
+        private RangeExpression WholeAxisRange(Token first, Token last, string? sheet)
         {
             if (first.Kind is not (TokenKind.Number or TokenKind.Word) || last.Kind is not (TokenKind.Number or TokenKind.Word) ||
                 !WorkbookReferences.TryRangeAxis(first.Text, out var axis, out int start) ||
                 !WorkbookReferences.TryRangeAxis(last.Text, out var endAxis, out int end) || axis != endAxis)
                 throw new FormulaSyntaxException();
-            return axis == WorksheetAxis.Row ? new(new(start, 0), new(end, CellAddress.ColumnCount - 1))
-                : new(new(0, start), new(CellAddress.RowCount - 1, end));
+            var a = axis == WorksheetAxis.Row ? new CellAddress(start, 0) : new CellAddress(0, start);
+            var b = axis == WorksheetAxis.Row ? new CellAddress(end, CellAddress.ColumnCount - 1) : new CellAddress(CellAddress.RowCount - 1, end);
+            var shift = axis == WorksheetAxis.Row ? RelativeNameAxes.Row : RelativeNameAxes.Column;
+            return new(new(a, b), sheet)
+            {
+                RelativeBounds = _definedName
+                    ? new(a, b, first.Text.StartsWith('$') ? RelativeNameAxes.None : shift,
+                        last.Text.StartsWith('$') ? RelativeNameAxes.None : shift)
+                    : null
+            };
+        }
+
+        private RelativeNameAxes NameAxes(string token)
+        {
+            if (!_definedName) return RelativeNameAxes.None;
+            var axes = token.StartsWith('$') ? RelativeNameAxes.None : RelativeNameAxes.Column;
+            return token.IndexOf('$', 1) < 0 ? axes | RelativeNameAxes.Row : axes;
+        }
+
+        private Expression ParseUnion(int depth)
+        {
+            var first = ParseExpression(0, depth);
+            if (!Take(",")) return first;
+            var parts = ImmutableArray.CreateBuilder<Expression>();
+            parts.Add(first);
+            do
+            {
+                if (parts.Count >= MaximumReferenceAreas) throw new FormulaSyntaxException();
+                parts.Add(ParseExpression(0, depth));
+            } while (Take(","));
+            var union = new ReferenceUnion(parts.ToImmutable());
+            SetSpan(union, first.Start);
+            return union;
         }
 
         private static Expression TableReference(string? name, Token token) =>

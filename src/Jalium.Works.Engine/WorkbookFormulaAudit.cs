@@ -120,39 +120,43 @@ public sealed partial class WorkbookCalculation
     private bool AddAuditedReferences(FormulaAuditIndex index, WorksheetFormulaCell location, Expression root,
         Worksheet sheet, Dictionary<Guid, Expression?> names, CancellationToken cancellationToken)
     {
-        var pending = new Stack<(Worksheet Sheet, Expression Expression)>();
+        var pending = new Stack<(Worksheet Sheet, Expression Expression, bool WorkbookNamesOnly)>();
         var visitedNames = new HashSet<(Guid Sheet, Guid Definition)>();
-        pending.Push((sheet, root));
+        pending.Push((sheet, root, false));
         bool dynamic = false;
         while (pending.TryPop(out var item))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (scope, expression) = item;
+            var (scope, expression, workbookNamesOnly) = item;
+            void Push(Expression child) => pending.Push((scope, child, workbookNamesOnly));
             switch (expression)
             {
                 case Reference reference:
-                    Add(scope, new(new(reference.Address, reference.Address), reference.Sheet));
+                    Add(scope, reference.AreaAt(location.Address));
                     break;
                 case SpillReference spill:
                     dynamic = true;
-                    pending.Push((scope, spill.Reference));
+                    Push(spill.Reference);
                     break;
                 case ImplicitIntersection intersection:
-                    pending.Push((scope, intersection.Operand));
+                    Push(intersection.Operand);
                     break;
                 case RangeExpression range:
-                    Add(scope, new(range.Range, range.Sheet));
+                    Add(scope, range.AreaAt(location.Address));
+                    break;
+                case ReferenceUnion union:
+                    foreach (var part in union.Parts) Push(part);
                     break;
                 case StructuredTableReference table:
                     if (table.Resolve(new Evaluation(this, scope, location.Address)).Area is { } tableArea)
                         Add(scope, tableArea);
                     break;
                 case NameReference name:
-                    var lookup = name.Sheet is null ? scope : _names.GetValueOrDefault(name.Sheet);
+                    bool explicitWorkbook = name.Sheet == WorkbookNames.WorkbookQualifier;
+                    var lookup = name.Sheet is null || explicitWorkbook ? scope : _names.GetValueOrDefault(name.Sheet);
                     if (lookup is null) break;
-                    var definition = _definedNames.GetValueOrDefault(WorkbookNames.Key(lookup.Id, name.Name));
-                    if (name.Sheet is null)
-                        definition ??= _definedNames.GetValueOrDefault(WorkbookNames.Key(null, name.Name));
+                    var definition = FindDefinedName(lookup, name.Name, name.Sheet is not null && !explicitWorkbook,
+                        workbookNamesOnly || explicitWorkbook);
                     if (definition is null)
                     {
                         if (name.Sheet is null && _tables.TryGetValue(name.Name, out var named) &&
@@ -162,9 +166,8 @@ public sealed partial class WorkbookCalculation
                     else if (visitedNames.Add((lookup.Id, definition.Id)))
                     {
                         if (!names.TryGetValue(definition.Id, out var namedExpression))
-                            names[definition.Id] = namedExpression = WorkbookReferences.UsesRelativeAddresses(definition.Formula)
-                                ? null : ReadAuditExpression(definition.Formula);
-                        if (namedExpression is not null) pending.Push((lookup, namedExpression));
+                            names[definition.Id] = namedExpression = ReadAuditExpression(definition.Formula, definedName: true);
+                        if (namedExpression is not null) pending.Push((lookup, namedExpression, definition.WorksheetId is null));
                     }
                     break;
                 case Function function:
@@ -174,21 +177,20 @@ public sealed partial class WorkbookCalculation
                         break;
                     }
                     dynamic |= function.ReturnsReference || function.IsNamedCall &&
-                        (_definedNames.ContainsKey(WorkbookNames.Key(scope.Id, function.Name)) ||
-                         _definedNames.ContainsKey(WorkbookNames.Key(null, function.Name)));
-                    foreach (var argument in function.Arguments) pending.Push((scope, argument));
+                        FindDefinedName(scope, function.Name, qualified: false, workbookNamesOnly) is not null;
+                    foreach (var argument in function.Arguments) Push(argument);
                     break;
                 case LambdaCall call:
                     dynamic = true;
-                    pending.Push((scope, call.Target));
-                    foreach (var argument in call.Arguments) pending.Push((scope, argument));
+                    Push(call.Target);
+                    foreach (var argument in call.Arguments) Push(argument);
                     break;
                 case Unary unary:
-                    pending.Push((scope, unary.Operand));
+                    Push(unary.Operand);
                     break;
                 case Binary binary:
-                    pending.Push((scope, binary.Right));
-                    pending.Push((scope, binary.Left));
+                    Push(binary.Right);
+                    Push(binary.Left);
                     break;
             }
         }
@@ -201,10 +203,10 @@ public sealed partial class WorkbookCalculation
         }
     }
 
-    private static Expression? ReadAuditExpression(string source)
+    private static Expression? ReadAuditExpression(string source, bool definedName = false)
     {
         if (source.Length <= 1 || source[0] != '=') return null;
-        try { return new FormulaParser(source[1..]).Parse(); }
+        try { return new FormulaParser(source[1..], definedName: definedName).Parse(); }
         catch (FormulaSyntaxException) { return null; }
     }
 

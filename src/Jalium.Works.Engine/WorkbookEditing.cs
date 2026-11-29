@@ -169,8 +169,17 @@ public static partial class WorkbookReferences
         Func<CellAddress, CellAddress?> project) => RewriteCopyAddresses(formula, destination.Row - source.Row,
             destination.Column - source.Column, transpose ? (source, destination) : null, project);
 
+    /// <summary>Displays a defined name at a different anchor, preserving mixed and wrapped relative addresses.</summary>
+    public static string RebaseDefinedNameFormula(string formula, CellAddress from, CellAddress to)
+    {
+        ArgumentNullException.ThrowIfNull(formula);
+        if (!from.IsValid) throw new ArgumentOutOfRangeException(nameof(from));
+        if (!to.IsValid) throw new ArgumentOutOfRangeException(nameof(to));
+        return from == to ? formula : RewriteCopyAddresses(formula, to.Row - from.Row, to.Column - from.Column, null, wrap: true);
+    }
+
     private static string RewriteCopyAddresses(string formula, int rowDelta, int columnDelta,
-        (CellAddress Source, CellAddress Destination)? transpose, Func<CellAddress, CellAddress?>? project = null)
+        (CellAddress Source, CellAddress Destination)? transpose, Func<CellAddress, CellAddress?>? project = null, bool wrap = false)
     {
         if (formula.Length == 0 || formula[0] != '=') return formula;
         var tokens = Scan(formula);
@@ -212,7 +221,7 @@ public static partial class WorkbookReferences
         {
             if (project is not null && local && !original.Contains('$') && project(address) is { } projected)
                 return projected.ToString();
-            if (transpose is not { } pivot) return Shift(original, address, rowDelta, columnDelta);
+            if (transpose is not { } pivot) return Shift(original, address, rowDelta, columnDelta, wrap);
             if (!rotate) return original;
             var rotated = new CellAddress(pivot.Destination.Row + address.Column - pivot.Source.Column,
                 pivot.Destination.Column + address.Row - pivot.Source.Row);
@@ -227,12 +236,14 @@ public static partial class WorkbookReferences
             else output.Append(first).Append(formula.AsSpan(separatorStart, separatorEnd - separatorStart)).Append(last);
         }
 
-        static string ShiftAxis(StructureAddress address, int rows, int columns)
+        string ShiftAxis(StructureAddress address, int rows, int columns)
         {
             if (address.Token.Text.StartsWith('$')) return address.Token.Text;
             bool row = address.Kind == StructureAddressKind.Row;
             long shifted = row ? (long)address.Cell.Row + rows : (long)address.Cell.Column + columns;
-            if (shifted < 0 || shifted >= (row ? CellAddress.RowCount : CellAddress.ColumnCount)) return "#REF!";
+            int limit = row ? CellAddress.RowCount : CellAddress.ColumnCount;
+            if (wrap) shifted = (shifted + limit) % limit;
+            if (shifted < 0 || shifted >= limit) return "#REF!";
             if (shifted == (row ? address.Cell.Row : address.Cell.Column)) return address.Token.Text;
             return row ? (shifted + 1).ToString(CultureInfo.InvariantCulture) : CellAddress.ColumnLabel((int)shifted);
         }
@@ -267,12 +278,17 @@ public static partial class WorkbookReferences
         return CellAddress.TryParse(token.Text, out address);
     }
 
-    private static string Shift(string original, CellAddress address, int rowDelta, int columnDelta)
+    private static string Shift(string original, CellAddress address, int rowDelta, int columnDelta, bool wrap = false)
     {
         bool absoluteColumn = original[0] == '$';
         bool absoluteRow = original.IndexOf('$', absoluteColumn ? 1 : 0) >= 0;
         var row = absoluteRow ? address.Row : (long)address.Row + rowDelta;
         var column = absoluteColumn ? address.Column : (long)address.Column + columnDelta;
+        if (wrap)
+        {
+            row = (row + CellAddress.RowCount) % CellAddress.RowCount;
+            column = (column + CellAddress.ColumnCount) % CellAddress.ColumnCount;
+        }
         if (row is < 0 or >= CellAddress.RowCount || column is < 0 or >= CellAddress.ColumnCount)
             return "#REF!";
         return (absoluteColumn ? "$" : "") + CellAddress.ColumnLabel((int)column)

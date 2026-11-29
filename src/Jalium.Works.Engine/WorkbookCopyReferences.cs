@@ -32,10 +32,64 @@ public static partial class WorkbookReferences
     internal static IEnumerable<string> CopiedNameDependencies(string formula, IReadOnlySet<string> names) =>
         UnqualifiedNames(formula, names).Select(token => token.Text);
 
+    internal readonly record struct ClipboardNameReference(string Name, string? Scope, int Start, int End);
+
+    internal static IEnumerable<ClipboardNameReference> ClipboardNameReferences(string formula, IReadOnlySet<string> names)
+    {
+        if (names.Count == 0) yield break;
+        var tokens = Scan(formula);
+        var bindings = CopyFormulaBindings(formula, tokens, names.Contains);
+        for (int index = 0; index < tokens.Count; index++)
+        {
+            var token = tokens[index];
+            if (token.Kind != ReferenceTokenKind.Word || !names.Contains(token.Text)) continue;
+            var next = index + 1 < tokens.Count ? tokens[index + 1] : default;
+            if (next.Text == "!" || next.Kind == ReferenceTokenKind.Bracket && token.End == next.Start) continue;
+            if (index >= 2 && tokens[index - 1].Text == "!")
+            {
+                var qualifier = tokens[index - 2];
+                if (index >= 3 && tokens[index - 3].Kind == ReferenceTokenKind.Bracket || qualifier.Kind is not
+                    (ReferenceTokenKind.Word or ReferenceTokenKind.Sheet or ReferenceTokenKind.Bracket)) continue;
+                string scope = DecodeSheet(qualifier);
+                if (scope.StartsWith('[') && scope != WorkbookNames.WorkbookQualifier) continue;
+                yield return new(token.Text, scope, qualifier.Start, token.End);
+            }
+            else if ((next.Text != "(" || WorkbookCalculation.MayCallDefinedName(token.Text)) &&
+                     bindings?.Any(binding => binding.Shadows(token.Text, index)) != true)
+                yield return new(token.Text, null, token.Start, token.End);
+        }
+    }
+
+    internal static IEnumerable<string> ExplicitFormulaSheets(string formula)
+    {
+        var tokens = Scan(formula);
+        for (int index = 1; index < tokens.Count; index++)
+            if (tokens[index].Text == "!" && tokens[index - 1].Kind is ReferenceTokenKind.Word or ReferenceTokenKind.Sheet or ReferenceTokenKind.Bracket)
+                yield return DecodeSheet(tokens[index - 1]);
+    }
+
+    internal static bool NeedsSourceWorkbookForName(string formula)
+    {
+        var tokens = Scan(formula);
+        for (int i = 0; i < tokens.Count; i++)
+        {
+            var token = tokens[i];
+            string? next = i + 1 < tokens.Count ? tokens[i + 1].Text : null;
+            if (token.Kind == ReferenceTokenKind.Bracket && (token.Text != WorkbookNames.WorkbookQualifier || next != "!") ||
+                token.Kind == ReferenceTokenKind.Word && next == "(" && token.Text.Equals("INDIRECT", StringComparison.OrdinalIgnoreCase))
+                return true;
+        }
+        return false;
+    }
+
+    private static string DecodeSheet(ReferenceToken token) => token.Kind == ReferenceTokenKind.Sheet
+        ? token.Text[1..^1].Replace("''", "'", StringComparison.Ordinal) : token.Text;
+
     internal static string QualifyCopiedNames(string formula, IReadOnlySet<string> names, string sheet)
     {
         if (names.Count == 0) return formula;
-        string qualifier = "'" + sheet.Replace("'", "''", StringComparison.Ordinal) + "'!";
+        string qualifier = sheet == WorkbookNames.WorkbookQualifier ? WorkbookNames.WorkbookQualifier + "!" :
+            "'" + sheet.Replace("'", "''", StringComparison.Ordinal) + "'!";
         int position = 0;
         StringBuilder? result = null;
         foreach (var token in UnqualifiedNames(formula, names))
@@ -59,6 +113,7 @@ public static partial class WorkbookReferences
             var next = index + 1 < tokens.Count ? tokens[index + 1] : default;
             if (prior.Text == "!" || prior.Kind == ReferenceTokenKind.Bracket && prior.End == token.Start ||
                 next.Text == "!" || next.Kind == ReferenceTokenKind.Bracket && token.End == next.Start ||
+                next.Text == "(" && !WorkbookCalculation.MayCallDefinedName(token.Text) ||
                 bindings?.Any(binding => binding.Shadows(token.Text, index)) == true) continue;
             yield return token;
         }

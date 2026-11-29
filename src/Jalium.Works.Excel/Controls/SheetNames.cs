@@ -15,9 +15,11 @@ public partial class ExcelEditor
     private sealed class DefinedNameTools : Bindable
     {
         private readonly ExcelEditor _owner;
-        private bool _open, _draft, _local, _refreshing;
-        private string _name = "", _formula = "", _status = "";
+        private bool _open, _draft, _local, _refreshing, _hidden, _showHidden;
+        private string _name = "", _formula = "", _comment = "", _search = "", _preview = "", _status = "";
         private DefinedNameRow? _selected;
+        private WorksheetLocation? _location;
+        private CellAddress _anchor;
 
         internal DefinedNameTools(ExcelEditor owner, Action closeSort)
         {
@@ -25,14 +27,28 @@ public partial class ExcelEditor
             Toggle = new(() =>
             {
                 if (IsOpen) { Close(); _owner.Activate(); return; }
+                if (!_owner.TryCommitPendingInput()) return;
                 closeSort();
+                _owner._tools.FontStyles.Close();
+                _owner._tools.Alignment.Close();
+                _owner._tools.Decoration.Close();
                 SetOpen(true);
                 Refresh();
-            });
-            New = new(() => Start(function: false), () => _owner.CanEdit && _owner.ActiveSheet is not null);
-            NewFunction = new(() => Start(function: true), () => _owner.CanEdit && _owner.ActiveSheet is not null);
+            }, () => _owner.ActiveSheet is { IsChartSheet: false });
+            New = new(() => Start(function: false), () => _owner.CanEdit && _owner.ActiveSheet is { IsChartSheet: false });
+            NewFunction = new(() => Start(function: true), () => _owner.CanEdit && _owner.ActiveSheet is { IsChartSheet: false });
             Save = new(Commit, () => CanWrite);
             Delete = new(Remove, () => _owner.CanEdit && Selected is not null);
+            GoTo = new(() =>
+            {
+                if (_location is { } location && _owner.TryCommitPendingInput()) _owner.GoToLocation(location);
+            }, () => _location is not null);
+            ShowHiddenCommand = new(() =>
+            {
+                _showHidden = !_showHidden;
+                Notify(nameof(ShowHidden));
+                Refresh();
+            });
         }
 
         public ObservableCollection<DefinedNameRow> Rows { get; } = [];
@@ -41,6 +57,8 @@ public partial class ExcelEditor
         public WorksCommand NewFunction { get; }
         public WorksCommand Save { get; }
         public WorksCommand Delete { get; }
+        public WorksCommand GoTo { get; }
+        public WorksCommand ShowHiddenCommand { get; }
         public bool IsOpen => _open;
         public Visibility Visibility => UiState.Visible(IsOpen);
         public Visibility EmptyVisibility => UiState.Visible(Rows.Count == 0);
@@ -50,9 +68,24 @@ public partial class ExcelEditor
         public bool NameReadOnly => !_draft || !CanWrite;
         public bool FormulaReadOnly => !CanWrite;
         public bool CanChooseScope => _draft && CanWrite;
+        public bool ShowHidden => _showHidden;
+        public string Search
+        {
+            get => _search;
+            set { if (Set(ref _search, value)) Refresh(); }
+        }
         public string Name { get => _name; set => Set(ref _name, value); }
         public string Formula { get => _formula; set => Set(ref _formula, value); }
+        public string Comment { get => _comment; set => Set(ref _comment, value); }
+        public bool Hidden { get => _hidden; set => Set(ref _hidden, value); }
         public bool Local { get => _local; set => Set(ref _local, value); }
+        public string AnchorLabel => $"相对引用基准 · {_anchor}";
+        public string Preview
+        {
+            get => _preview;
+            private set { if (Set(ref _preview, value)) Notify(nameof(PreviewVisibility)); }
+        }
+        public Visibility PreviewVisibility => UiState.Visible(Preview.Length != 0);
         public string Status { get => _status; private set => Set(ref _status, value); }
 
         public DefinedNameRow? Selected
@@ -62,10 +95,15 @@ public partial class ExcelEditor
             {
                 if (_refreshing || !Set(ref _selected, value)) return;
                 _draft = false;
+                _anchor = _owner._grid?.Anchor ?? default;
                 Name = value?.Definition.Name ?? "";
-                Formula = value?.Formula ?? "";
+                Formula = value is not null && _owner._workbook is { } book
+                    ? DisplayFormula(book, value.Definition.Formula, value.Definition.WorksheetId) : "";
+                Comment = value?.Definition.Comment ?? "";
+                Hidden = value?.Definition.Hidden ?? false;
                 Local = value?.Definition.WorksheetId is not null;
                 Status = "";
+                RefreshPreview();
                 UpdateCommands();
             }
         }
@@ -76,7 +114,9 @@ public partial class ExcelEditor
         {
             if (!IsOpen) return;
             var scope = CurrentScope();
-            string draft = _owner.ChangeFormulaLocale(Formula, previous, scope);
+            string draft = Formula;
+            if (_owner._workbook is { } book && WorkbookCalculation.TryCanonicalDefinedNameFormula(draft, previous, book, scope, out string canonical))
+                draft = WorkbookCalculation.LocalizeDefinedNameFormula(canonical, _owner.FormulaLocale, book, scope);
             Refresh();
             Formula = draft;
         }
@@ -94,14 +134,17 @@ public partial class ExcelEditor
         {
             if (!_open || _owner._workbook is not { } book) return;
             var scopes = book.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
-            var rows = book.DefinedNames.Where(definition => !definition.Hidden &&
-                    !definition.Name.StartsWith("_xlnm.", StringComparison.OrdinalIgnoreCase))
+            string query = _search.Trim();
+            var rows = book.DefinedNames.Where(definition => (_showHidden || !definition.Hidden) &&
+                    !definition.Name.StartsWith("_xlnm.", StringComparison.OrdinalIgnoreCase) &&
+                    (query.Length == 0 || definition.Name.Contains(query, StringComparison.CurrentCultureIgnoreCase) ||
+                        definition.Comment?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true))
                 .OrderBy(definition => definition.Name, StringComparer.OrdinalIgnoreCase)
                 .ThenBy(definition => definition.WorksheetId)
                 .Select(definition => new DefinedNameRow(definition,
-                    definition.WorksheetId is { } id ? scopes[id] : "整个工作簿",
-                    ExcelSdk.LocalizeFormula(definition.Formula, _owner.FormulaLocale, book, definition.WorksheetId))).ToArray();
-            if (Rows.SequenceEqual(rows)) return;
+                    (definition.WorksheetId is { } id ? scopes[id] : "工作簿") + (definition.Hidden ? " · 隐藏" : ""),
+                    WorkbookCalculation.LocalizeDefinedNameFormula(definition.Formula, _owner.FormulaLocale, book, definition.WorksheetId))).ToArray();
+            if (Rows.SequenceEqual(rows)) { RefreshPreview(); return; }
             var selectedId = Selected?.Definition.Id;
             _refreshing = true;
             try
@@ -116,48 +159,100 @@ public partial class ExcelEditor
 
         private void Start(bool function)
         {
-            if (!_owner.CanEdit || _owner.ActiveSheet is not { } sheet) return;
-            _owner.CommitPendingInput();
+            if (!_owner.CanEdit || _owner.ActiveSheet is not { IsChartSheet: false } sheet ||
+                _owner._workbook is not { } book || !_owner.TryCommitPendingInput()) return;
             Selected = null;
             _draft = true;
+            _anchor = _owner._grid?.Anchor ?? default;
             Name = "";
+            Comment = "";
+            Hidden = false;
             Local = false;
+            Preview = "";
             Status = function ? "保存后可在单元格中用 =名称(参数) 调用。" : "";
-            var range = _owner._grid?.Selection ?? new CellRange(default, default);
-            string first = Absolute(range.Top, range.Left), last = Absolute(range.Bottom, range.Right);
-            string scope = sheet.Name.Replace("'", "''", StringComparison.Ordinal);
-            Formula = function ? ExcelSdk.LocalizeFormula("=LAMBDA(value,value)", _owner.FormulaLocale)
-                : first == last ? $"='{scope}'!{first}" : $"='{scope}'!{first}:{last}";
+            var selection = _owner._grid?.SelectionSet ?? WorksheetSelection.Single(new(_anchor, _anchor));
+            string formula = function ? "=LAMBDA(value,value)" : "=" + string.Join(',', selection.Areas.Select(RangeFormula));
+            Formula = DisplayFormula(book, formula, null);
             UpdateCommands();
+
+            string RangeFormula(CellRange range)
+            {
+                string first = Absolute(range.Top, range.Left), last = Absolute(range.Bottom, range.Right);
+                string scope = sheet.Name.Replace("'", "''", StringComparison.Ordinal);
+                return first == last ? $"'{scope}'!{first}" : $"'{scope}'!{first}:{last}";
+            }
         }
+
+        private string DisplayFormula(WorkbookDocument book, string formula, Guid? scope) =>
+            WorkbookCalculation.LocalizeDefinedNameFormula(WorkbookReferences.RebaseDefinedNameFormula(formula, default, _anchor),
+                _owner.FormulaLocale, book, scope);
 
         private static string Absolute(int row, int column)
             => $"${CellAddress.ColumnLabel(column)}${(row + 1).ToString(CultureInfo.InvariantCulture)}";
 
         private void Commit()
         {
-            if (!CanWrite) return;
+            if (!CanWrite || _owner._workbook is not { } book || !_owner.TryCommitPendingInput()) return;
             string expression = Formula.Trim();
             if (Name.Trim().Length == 0 || expression.Length == 0)
             {
                 Status = "请输入名称和引用。";
                 return;
             }
-            _owner.CommitPendingInput();
             if (!expression.StartsWith('=')) expression = "=" + expression;
-            if (!ExcelSdk.TryCanonicalFormula(expression, _owner.FormulaLocale, out expression, _owner._workbook, CurrentScope()))
+            if (!WorkbookCalculation.TryCanonicalDefinedNameFormula(expression, _owner.FormulaLocale, book, CurrentScope(), out expression))
             {
                 Status = "请输入符合所选语言语法的公式。";
                 return;
             }
+            expression = WorkbookReferences.RebaseDefinedNameFormula(expression, _anchor, default);
             var definition = Selected?.Definition;
-            var next = definition is not null ? definition with { Formula = expression }
-                : new WorkbookDefinedName(Guid.NewGuid(), Name.Trim(), Local ? _owner.ActiveSheet?.Id : null, expression);
+            if (definition is null && !Local && _owner.ActiveSheet is { } sheet)
+            {
+                var localNames = book.DefinedNames.Where(item => item.WorksheetId == sheet.Id)
+                    .Select(item => item.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                expression = WorkbookReferences.QualifyCopiedNames(expression, localNames, sheet.Name);
+            }
+            string? comment = string.IsNullOrWhiteSpace(Comment) ? null : Comment;
+            var next = definition is not null ? definition with { Formula = expression, Comment = comment, Hidden = Hidden }
+                : new WorkbookDefinedName(Guid.NewGuid(), Name.Trim(), CurrentScope(), expression, Hidden, comment);
+            if (!WorkbookNames.Valid(next))
+            {
+                Status = "请输入有效的名称、公式和备注。";
+                return;
+            }
             if (_owner.Execute(new SetWorkbookName(next)) || next == definition)
             {
+                if (next.Hidden && !_showHidden)
+                {
+                    _showHidden = true;
+                    Notify(nameof(ShowHidden));
+                    Refresh();
+                }
                 Selected = Rows.FirstOrDefault(row => row.Definition.Id == next.Id);
                 Status = "已保存名称。";
             }
+        }
+
+        private void RefreshPreview()
+        {
+            _location = null;
+            Preview = "";
+            if (Selected is { } selected && _owner._calculation is { } calculation &&
+                _owner._workbook is { } book && _owner.ActiveSheet is { IsChartSheet: false } sheet)
+            {
+                var inspected = calculation.InspectDefinedName(selected.Definition.Id, sheet.Id, _anchor);
+                if (!inspected.Areas.IsEmpty)
+                {
+                    var target = book.Sheets.First(item => item.Id == inspected.Areas[0].SheetId);
+                    if (target.IsVisible)
+                        _location = new(target.Id, WorksheetSelection.Create(inspected.Areas.Select(area => area.Range)));
+                    Preview = inspected.Areas.Length == 1 ? $"{target.Name} · {inspected.Areas[0].Range}" :
+                        $"{target.Name} · {inspected.Areas.Length} 个区域";
+                }
+                else Preview = inspected.IsCallable ? "LAMBDA 函数" : inspected.Value.Display(culture: CultureInfo.CurrentCulture);
+            }
+            GoTo.Requery();
         }
 
         private void Remove()
@@ -173,6 +268,8 @@ public partial class ExcelEditor
             Notify(nameof(NameReadOnly));
             Notify(nameof(FormulaReadOnly));
             Notify(nameof(CanChooseScope));
+            Notify(nameof(AnchorLabel));
+            Toggle.Requery();
             New.Requery();
             NewFunction.Requery();
             Save.Requery();

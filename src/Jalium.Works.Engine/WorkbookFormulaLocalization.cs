@@ -9,7 +9,7 @@ public sealed partial class WorkbookCalculation
 {
     private static readonly Dictionary<string, string> GermanFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["AND"] = "UND", ["AVERAGE"] = "MITTELWERT", ["AVERAGEIF"] = "MITTELWERTWENN",
+        ["AND"] = "UND", ["AREAS"] = "BEREICHE", ["AVERAGE"] = "MITTELWERT", ["AVERAGEIF"] = "MITTELWERTWENN",
         ["AVERAGEIFS"] = "MITTELWERTWENNS", ["CONCAT"] = "TEXTKETTE", ["CONCATENATE"] = "VERKETTEN",
         ["CORREL"] = "KORREL", ["COUNT"] = "ANZAHL", ["COUNTA"] = "ANZAHL2", ["COUNTIF"] = "ZÄHLENWENN",
         ["COUNTIFS"] = "ZÄHLENWENNS", ["COVAR"] = "KOVAR", ["COVARIANCE.P"] = "KOVARIANZ.P",
@@ -80,6 +80,26 @@ public sealed partial class WorkbookCalculation
         catch (FormulaSyntaxException) { return false; }
     }
 
+    internal static bool IsDefinedNameFormulaSyntaxValid(string formula) => ReadAuditExpression(formula, definedName: true) is not null;
+
+    internal static string LocalizeDefinedNameFormula(string formula, WorksheetFormulaLocale locale, WorkbookDocument workbook, Guid? scope)
+    {
+        ValidateFormulaLocale(formula, locale);
+        return locale == WorksheetFormulaLocale.DeDe && formula.StartsWith('=') &&
+            TryTranslateGermanFormula(formula, toCanonical: false, workbook, scope, out string localized, definedName: true)
+            ? localized : formula;
+    }
+
+    internal static bool TryCanonicalDefinedNameFormula(string formula, WorksheetFormulaLocale locale, WorkbookDocument workbook,
+        Guid? scope, out string canonical)
+    {
+        ValidateFormulaLocale(formula, locale);
+        canonical = formula;
+        return formula.StartsWith('=') && (locale == WorksheetFormulaLocale.DeDe
+            ? TryTranslateGermanFormula(formula, toCanonical: true, workbook, scope, out canonical, definedName: true)
+            : IsDefinedNameFormulaSyntaxValid(formula));
+    }
+
     private static void ValidateFormulaLocale(string formula, WorksheetFormulaLocale locale)
     {
         ArgumentNullException.ThrowIfNull(formula);
@@ -88,12 +108,12 @@ public sealed partial class WorkbookCalculation
     }
 
     private static bool TryTranslateGermanFormula(string formula, bool toCanonical, WorkbookDocument? workbook,
-        Guid? sheetId, out string translated)
+        Guid? sheetId, out string translated, bool definedName = false)
     {
         translated = formula;
         string source = formula[1..];
         Expression root;
-        try { root = new FormulaParser(source, german: toCanonical).Parse(); }
+        try { root = new FormulaParser(source, german: toCanonical, definedName: definedName).Parse(); }
         catch (FormulaSyntaxException) { return false; }
 
         var aliases = toCanonical ? CanonicalFunctions : GermanFunctions;
@@ -165,6 +185,9 @@ public sealed partial class WorkbookCalculation
                 case ArrayLiteral array:
                     // References and declarations are disallowed in a literal constant.
                     foreach (var item in array.Items) Visit(item, null);
+                    break;
+                case ReferenceUnion union:
+                    foreach (var part in union.Parts) Visit(part, scope);
                     break;
             }
         }

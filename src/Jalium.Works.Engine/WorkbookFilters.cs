@@ -294,8 +294,10 @@ public sealed partial class WorkbookCalculation
             double sum = 0, min = double.PositiveInfinity, max = double.NegativeInfinity, product = 1, mean = 0, varianceTotal = 0;
             for (int i = 1; i < Arguments.Count; i++)
             {
-                var result = ResolveArea(Arguments[i], context);
-                if (result.Area is not { } area) return result.Error;
+                var result = ResolveReferences(Arguments[i], context);
+                if (result.AreaCount == 0)
+                    return result.Value.Kind == FormulaValueKind.Error ? result.Value : FormulaValue.Error("#VALUE!");
+                foreach (var area in result.Areas())
                 foreach (var value in context.SubtotalValues(area, excludeManual))
                 {
                     if (value.Kind == FormulaValueKind.Blank) continue;

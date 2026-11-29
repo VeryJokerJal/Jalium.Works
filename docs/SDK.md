@@ -103,7 +103,23 @@ await session.ExportAsync(output, "Budget", snapshot.Revision, cancellationToken
 
 `SetFrozenPane` 接受需固定的顶部行数和左侧列数，并随 XLSX 或 JWORK 保存。窗格保持同一语义坐标，用户缩放或调整可见空间时，网格为未冻结区域保留至少一行及一列。
 
-`SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。同名的本地定义优先，跨表使用本地定义时需要加工作表前缀。支持常量、公式和绝对地址的连续区域，并随 XLSX 和 JWORK 保存。相对命名公式保留表达式，重新计算、跨簿引用和多区域定义待完善。[Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
+`SetWorkbookName` 可以创建或更新工作簿级和工作表级名称，`DeleteWorkbookName` 按标识移除名称。定义用 `WorkbookDefinedName` 表示，`WorksheetId` 为空时作用于整个工作簿。单元格公式优先查找同表名称，可用工作表前缀引用其他表的局部名称。工作簿级定义中的非限定名称保持工作簿作用域。[Excel 名称作用域](https://support.microsoft.com/en-us/excel/names-in-formulas)
+
+### Excel 命名区域与公式
+
+相对和混合 A1 地址随公式所在单元格解析。SDK 的 `WorkbookDefinedName.Formula` 和原生 XLSX 以 A1 为基准保存定义。可使用 `WorkbookReferences.RebaseDefinedNameFormula` 在编辑锚点与 A1 之间转换。多区域名称可由 `SUM`、`COUNT`、`SUBTOTAL` 等函数聚合，也可用 `AREAS` 计数或让 `INDEX` 的第四个参数选区。区域的先后及重叠随引用保留。 [Excel 名称管理器](https://support.microsoft.com/en-us/excel/use-the-name-manager-in-excel)
+
+```csharp
+var band = new WorkbookDefinedName(Guid.NewGuid(), "BudgetBand", null,
+    "='Input Data'!$B$1:$B$5,'Input Data'!$D$1:$D$5");
+// 将 new SetWorkbookName(band) 加入会话的编辑事务。
+var info = ExcelSdk.InspectDefinedName(session, band.Id, sheetId, new CellAddress(0, 0));
+var location = ExcelSdk.LocateWorksheetSelection(session, sheetId, "BudgetBand");
+```
+
+名称面板显示实际引用、常量或解析错误，可查看隐藏定义、编辑备注并定位多区域。相对定义按开始编辑时的单元格显示。XLSX 与 JWORK 保存作用域、原始名称、备注和隐藏状态。
+
+同簿跨表粘贴保留源名称绑定。跨簿粘贴打包公式用到的名称及其依赖，随单元格编辑一起提交及撤销。若目标已有同名定义，导入定义使用新的名称。`WorksheetCellPastePreview.ImportedNames` 提供对应关系。引用源选区所在工作表的名称按目标表重新绑定。依赖其他源工作表、结构化表格或动态地址的名称需要这些外部上下文，此时可选择粘贴计算值。
 
 `SetWorksheetValidation` 与 `DeleteWorksheetValidation` 配置或移除 `WorksheetValidation`。同一工作表中的规则区域互不重叠。`FirstFormula` 与 `SecondFormula` 接受以 `=` 开始的规范公式，也可沿用数值边界。日期和时间的数值边界使用工作簿序列号。自定义规则从应用区域的左上角平移相对引用，计算为真时通过验证。插删行列同步调整区域与引用。
 

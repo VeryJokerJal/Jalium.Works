@@ -38,6 +38,7 @@ public sealed record DeleteWorkbookName(Guid NameId) : DocumentEdit
 
 internal static class WorkbookNames
 {
+    internal const string WorkbookQualifier = "[0]";
     internal const int MaximumNames = 4096;
     internal const int MaximumFormulaLength = 8193;
     internal static (Guid? Scope, string Name) Key(Guid? scope, string name) => (scope, name.ToUpperInvariant());

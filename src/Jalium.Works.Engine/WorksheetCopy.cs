@@ -106,22 +106,30 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
         var definitions = workbook.DefinedNames.Where(definition => definition.WorksheetId == source.Id).ToList();
         var localNames = definitions.Select(definition => definition.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var copiedNames = definitions.Select(definition => CopyName(definition, Rewrite(definition.Formula))).ToImmutableArray().ToBuilder();
+        var globalNames = workbook.DefinedNames.Where(definition => definition.WorksheetId is null).Select(item => item.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         var globals = workbook.DefinedNames.Where(definition => definition.WorksheetId is null && !localNames.Contains(definition.Name))
-            .Select(definition => (Original: definition, Formula: Rewrite(definition.Formula))).ToArray();
-        var knownNames = globals.Select(item => item.Original.Name).Concat(localNames).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var dependents = globals.SelectMany(item => WorkbookReferences.CopiedNameDependencies(item.Original.Formula, knownNames)
+            .Select(definition => (Original: definition, Formula: RewriteInScope(definition.Formula, globalNames))).ToArray();
+        var dependents = globals.SelectMany(item => WorkbookReferences.CopiedNameDependencies(item.Original.Formula, globalNames)
             .Distinct(StringComparer.OrdinalIgnoreCase).Select(dependency => (Dependency: dependency, item.Original.Name)))
             .ToLookup(item => item.Dependency, item => item.Name, StringComparer.OrdinalIgnoreCase);
-        var shadowed = new HashSet<string>(localNames, StringComparer.OrdinalIgnoreCase);
-        shadowed.UnionWith(globals.Where(item => item.Formula != item.Original.Formula).Select(item => item.Original.Name));
-        var pending = new Queue<string>(shadowed);
+        var copiedGlobals = globals.Where(item => item.Formula != item.Original.Formula).Select(item => item.Original.Name)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var pending = new Queue<string>(copiedGlobals);
         while (pending.TryDequeue(out string? dependency))
             foreach (var dependent in dependents[dependency])
-                if (shadowed.Add(dependent)) pending.Enqueue(dependent);
+                if (copiedGlobals.Add(dependent)) pending.Enqueue(dependent);
+        var targetNames = new HashSet<string>(localNames, StringComparer.OrdinalIgnoreCase);
+        targetNames.UnionWith(copiedGlobals);
+        for (int i = 0; i < copiedNames.Count; i++)
+            copiedNames[i] = copiedNames[i] with { Formula = WorkbookReferences.QualifyCopiedNames(copiedNames[i].Formula, targetNames, name) };
+        var sharedGlobals = new HashSet<string>(globalNames, StringComparer.OrdinalIgnoreCase);
+        sharedGlobals.ExceptWith(copiedGlobals);
         foreach (var (global, rewritten) in globals)
         {
-            if (!shadowed.Contains(global.Name)) continue;
-            var scoped = CopyName(global, rewritten);
+            if (!copiedGlobals.Contains(global.Name)) continue;
+            string formula = WorkbookReferences.QualifyCopiedNames(rewritten, sharedGlobals, WorkbookNames.WorkbookQualifier);
+            var scoped = CopyName(global, WorkbookReferences.QualifyCopiedNames(formula, copiedGlobals, name));
             copiedNames.Add(scoped);
             changes.Add(new(WorksheetCopyNameKind.DefinedNameScope, global.Id, scoped.Id, global.Name, scoped.Name));
         }
@@ -151,13 +159,11 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
         {
             NativeDrawingCount = source.DrawingPassthrough.Length
         };
-        var finalized = copiedNames.Select(definition => definition with
-        {
-            Formula = WorkbookReferences.QualifyCopiedNames(definition.Formula, shadowed, name)
-        }).ToImmutableArray();
-        return new(source, preview, Rewrite, tables, pivots, finalized, connections);
+        return new(source, preview, Rewrite, tables, pivots, copiedNames.ToImmutable(), connections);
 
-        string Rewrite(string formula) => WorkbookReferences.RemapCopiedTables(WorkbookReferences.Rename(formula, source.Name, name), renamed, localNames);
+        string Rewrite(string formula) => RewriteInScope(formula, localNames);
+        string RewriteInScope(string formula, IReadOnlySet<string> definitionsInScope) =>
+            WorkbookReferences.RemapCopiedTables(WorkbookReferences.Rename(formula, source.Name, name), renamed, definitionsInScope);
         WorkbookDefinedName CopyName(WorkbookDefinedName definition, string formula) =>
             definition with { Id = Identity("name", definition.Id), WorksheetId = NewSheetId, Formula = formula };
     }

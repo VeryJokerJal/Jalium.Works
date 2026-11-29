@@ -19,6 +19,7 @@ public sealed class WorksheetCellPastePreview
     public Guid SheetId { get; }
     public CellRange Range { get; }
     public int WrittenCells { get; }
+    public ImmutableArray<WorksheetPastedName> ImportedNames { get; init; } = [];
 }
 
 public static partial class ExcelSdk
@@ -75,11 +76,13 @@ public static partial class ExcelSdk
                 cell = cell with { Source = cell.Materialize(style) };
             cells.Add(cell);
         }
-        var packet = new WorksheetCellClipboard(rows, columns, cells.MoveToImmutable(), merges, rules,
+        var selectedCells = cells.MoveToImmutable();
+        var packet = new WorksheetCellClipboard(rows, columns, selectedCells, merges, rules,
             [.. spills.Values.OrderBy(range => range.Start)], calculation.DateSystem)
         {
             SourceWorkbookId = calculation.WorkbookId, SourceFontTheme = calculation.FontTheme,
-            SourceCellPalette = calculation.CellPalette
+            SourceCellPalette = calculation.CellPalette, SourceSheetName = sheet.Name,
+            DefinedNames = WorksheetClipboardNames.Capture(calculation.SourceWorkbook, sheet, selectedCells, rules)
         };
         packet.Validate();
         return packet;
@@ -114,7 +117,7 @@ public static partial class ExcelSdk
     }
 
     private static WorksheetCellPastePreview PlanWorksheetCellPaste(DocumentSnapshot snapshot, Worksheet sheet,
-        WorksheetClipboardMap map, WorksheetCellClipboard source, WorksheetCellPasteOptions options)
+        WorksheetClipboardMap map, WorksheetCellClipboard source, WorksheetCellPasteOptions options, bool grouped = false)
     {
         var workbook = WorksheetManagement.Workbook(snapshot.Document);
         var sheetId = sheet.Id;
@@ -124,6 +127,7 @@ public static partial class ExcelSdk
         var newMerges = copyFormats ? PrepareMerges(sheet, source, map, edits) : [];
         var changes = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
         var flattened = FlattenedSpills(source, map, options);
+        var names = new WorksheetClipboardNames(workbook, sheet, source, grouped);
         for (int row = 0; row < source.Rows.Length; row++)
         for (int column = 0; column < source.Columns.Length; column++)
         {
@@ -139,13 +143,16 @@ public static partial class ExcelSdk
             else if (options.Mode == WorksheetCellPasteMode.Values || flattened.Contains(origin))
                 result = cell.Materialize(style);
             else
-                result = CopyInput(cell.Source, style, map, origin, address);
+                result = CopyInput(cell.Source, style, map, origin, address, names);
             if (result != previous) changes.Add(address, result);
         }
         if (changes.Count != 0) edits.Add(new SetCells(sheetId, changes.ToImmutable()));
         foreach (var merge in newMerges) edits.Add(new SetWorksheetMerge(sheetId, merge));
-        if (copyFormats) AddConditionalRules(sheet, source, map, edits, operationId);
-        return new(snapshot, sheetId, operationId, map.Bounds, changes.Count, new EditBatch(edits.ToImmutable()));
+        if (copyFormats) AddConditionalRules(sheet, source, map, edits, operationId, names);
+        return new(snapshot, sheetId, operationId, map.Bounds, changes.Count, new EditBatch([.. names.Edits, .. edits]))
+        {
+            ImportedNames = names.Changes
+        };
     }
 
     private static Cell? WithStyle(Cell? cell, CellStyle? style)
@@ -155,9 +162,10 @@ public static partial class ExcelSdk
         return cell with { Style = style };
     }
 
-    private static Cell? CopyInput(Cell? cell, CellStyle? style, WorksheetClipboardMap map, CellAddress origin, CellAddress destination) =>
+    private static Cell? CopyInput(Cell? cell, CellStyle? style, WorksheetClipboardMap map, CellAddress origin,
+        CellAddress destination, WorksheetClipboardNames names) =>
         cell is { IsFormula: true }
-            ? cell with { Input = map.Relocate(cell.Input, origin, destination), Style = style, ImportedCache = null, ImportedCacheKind = null }
+            ? cell with { Input = names.Rewrite(map.Relocate(cell.Input, origin, destination)), Style = style, ImportedCache = null, ImportedCacheKind = null }
             : WithStyle(cell, style);
 
     private static CellStyle? StyleAtDestination(CellStyle? source, WorksheetCellClipboard clipboard, WorkbookDocument workbook)
@@ -233,7 +241,7 @@ public static partial class ExcelSdk
     }
 
     private static void AddConditionalRules(Worksheet sheet, WorksheetCellClipboard source, WorksheetClipboardMap map,
-        ImmutableArray<DocumentEdit>.Builder edits, Guid operationId)
+        ImmutableArray<DocumentEdit>.Builder edits, Guid operationId, WorksheetClipboardNames names)
     {
         if (source.ConditionalFormats.IsEmpty && sheet.ConditionalFormats.IsEmpty) return;
         var rules = ImmutableArray.CreateBuilder<WorksheetConditionalFormat>();
@@ -241,11 +249,13 @@ public static partial class ExcelSdk
         {
             var areas = map.ProjectRule(rule.Areas);
             if (areas.IsEmpty) continue;
-            if (rule.Condition is FormulaCondition && map.HasGaps)
+            var copied = rule.Condition is FormulaCondition condition
+                ? rule with { Condition = condition with { Formula = names.Rewrite(condition.Formula) } } : rule;
+            if (copied.Condition is FormulaCondition && map.HasGaps)
             {
-                foreach (var area in areas) AddRule(rule, [area], $":{area.Start}");
+                foreach (var area in areas) AddRule(copied, [area], $":{area.Start}");
             }
-            else AddRule(rule, areas, "");
+            else AddRule(copied, areas, "");
         }
         foreach (var rule in sheet.ConditionalFormats)
         {

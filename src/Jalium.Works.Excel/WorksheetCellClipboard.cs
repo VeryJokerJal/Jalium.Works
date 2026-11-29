@@ -36,6 +36,14 @@ public sealed record WorksheetCellClipboard(ImmutableArray<int> Rows, ImmutableA
     public WorkbookFontTheme? SourceFontTheme { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookCellPalette? SourceCellPalette { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? SourceSheetName { get; init; }
+    private readonly ImmutableArray<WorksheetClipboardDefinedName> _definedNames = [];
+    public ImmutableArray<WorksheetClipboardDefinedName> DefinedNames
+    {
+        get => _definedNames;
+        init => _definedNames = value.IsDefault ? [] : value;
+    }
 
     internal CellRange Bounds => new(new(Rows[0], Columns[0]), new(Rows[^1], Columns[^1]));
     internal WorksheetClipboardCell At(int row, int column) => Cells[row * Columns.Length + column];
@@ -88,6 +96,21 @@ public sealed record WorksheetCellClipboard(ImmutableArray<int> Rows, ImmutableA
         foreach (var merge in Merges)
             if (!ContainsWhole(merge.Range, Rows, Columns)) throw InvalidClipboard();
         long characters = 0, spillCells = 0;
+        if (SourceSheetName is not null && !WorksheetManagement.ValidName(SourceSheetName) ||
+            DefinedNames.Length > WorkbookNames.MaximumNames || !DefinedNames.IsEmpty && (SourceSheetName is null || SourceWorkbookId == Guid.Empty))
+            throw InvalidClipboard();
+        var nameKeys = new HashSet<(string?, string)>();
+        var nameIds = new HashSet<Guid>();
+        foreach (var name in DefinedNames)
+        {
+            if (name?.Definition is not { } definition || !WorkbookNames.Valid(definition) ||
+                (name.SheetName is null) != (definition.WorksheetId is null) ||
+                name.SheetName is not null && !WorksheetManagement.ValidName(name.SheetName) ||
+                !nameKeys.Add((name.SheetName?.ToUpperInvariant(), definition.Name.ToUpperInvariant())) || !nameIds.Add(definition.Id))
+                throw InvalidClipboard();
+            characters += definition.Formula.Length + definition.Name.Length + (definition.Comment?.Length ?? 0);
+            if (characters > MaximumCharacters) throw InvalidClipboard();
+        }
         foreach (var range in CompleteSpills)
             if (range.Count < 2 || (spillCells += range.Count) > Cells.Length || !ContainsWhole(range, Rows, Columns)) throw InvalidClipboard();
         for (int index = 0; index < Cells.Length; index++)

@@ -63,10 +63,14 @@ public sealed partial class WorkbookCalculation
             numbers > 0 ? minimum : null, numbers > 0 ? maximum : null, cached);
     }
 
-    public WorksheetLocation LocateWorksheetSelection(Guid contextSheetId, string address)
+    public WorksheetLocation LocateWorksheetSelection(Guid contextSheetId, string address) =>
+        LocateWorksheetSelection(contextSheetId, address, default);
+
+    public WorksheetLocation LocateWorksheetSelection(Guid contextSheetId, string address, CellAddress anchor)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(address);
         if (address.Length > 32_767) throw new ArgumentException("名称框地址过长。", nameof(address));
+        if (!anchor.IsValid) throw new ArgumentOutOfRangeException(nameof(anchor));
         var active = NavigationSheet(contextSheetId);
         Worksheet? destination = null;
         var ranges = ImmutableArray.CreateBuilder<CellRange>();
@@ -80,23 +84,37 @@ public sealed partial class WorkbookCalculation
                 string qualifier = term[..bang].Trim();
                 if (qualifier.Length >= 2 && qualifier[0] == '\'' && qualifier[^1] == '\'')
                     qualifier = qualifier[1..^1].Replace("''", "'", StringComparison.Ordinal);
-                if (!_names.TryGetValue(qualifier, out target!)) throw new ArgumentException($"找不到工作表「{qualifier}」。", nameof(address));
-                term = term[(bang + 1)..].Trim();
+                if (qualifier != WorkbookNames.WorkbookQualifier)
+                {
+                    if (!_names.TryGetValue(qualifier, out target!)) throw new ArgumentException($"找不到工作表「{qualifier}」。", nameof(address));
+                    term = term[(bang + 1)..].Trim();
+                }
             }
-            if (!TrySelectionRange(term, out var range))
+            if (TrySelectionRange(term, out var range))
             {
-                var reference = ResolveSelectionName(target, term);
-                if (reference is not { } resolved || resolved.Sheet is { } name && !_names.TryGetValue(name, out target!))
-                    throw new ArgumentException("请输入单元格、行列范围或引用区域的名称。", nameof(address));
-                range = resolved.Range;
+                Add(target, range);
+                continue;
             }
+            var reference = ResolveSelectionName(destination ?? active, entry, anchor);
+            if (reference.AreaCount == 0)
+                throw new ArgumentException("请输入单元格、行列范围或引用区域的名称。", nameof(address));
+            foreach (var resolved in reference.Areas())
+            {
+                if (resolved.Sheet is { } name && !_names.TryGetValue(name, out target!))
+                    throw new ArgumentException("请输入单元格、行列范围或引用区域的名称。", nameof(address));
+                Add(target, resolved.Range);
+            }
+        }
+        return new((destination ?? active).Id, WorksheetSelection.Create(ranges));
+
+        void Add(Worksheet target, CellRange range)
+        {
             if (!target.IsVisible || target.IsChartSheet) throw new ArgumentException("请选择可见的数据工作表。", nameof(address));
             if (destination is not null && destination.Id != target.Id)
                 throw new ArgumentException("一次请选择同一工作表中的区域。", nameof(address));
             destination = target;
             ranges.Add(range);
         }
-        return new((destination ?? active).Id, WorksheetSelection.Create(ranges));
     }
 
     public WorksheetSelection SelectSpecialCells(Guid sheetId, WorksheetSelection selection, CellAddress anchor,
@@ -166,16 +184,16 @@ public sealed partial class WorkbookCalculation
     private WorksheetRowVisibility CompleteRows(Guid sheetId) => GetRowVisibility(sheetId) is { IsComplete: true } rows
         ? rows : throw new InvalidOperationException("筛选计算尚未完成，无法确定可见选区。");
 
-    private CellArea? ResolveSelectionName(Worksheet sheet, string name)
+    private NameResolution ResolveSelectionName(Worksheet sheet, string name, CellAddress anchor)
     {
         lock (_gate)
         {
             _remaining = EvaluationBudget;
             try
             {
-                return Function.ResolveArea(new FormulaParser(name).Parse(), new Evaluation(this, sheet)).Area;
+                return Function.ResolveReferences(new FormulaParser(name).Parse(), new Evaluation(this, sheet, anchor));
             }
-            catch (FormulaSyntaxException) { return null; }
+            catch (FormulaSyntaxException) { return NameResolution.Error("#NAME?"); }
         }
     }
 

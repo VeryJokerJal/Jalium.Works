@@ -104,7 +104,8 @@ public partial class ExcelEditor
         SubmitValidatedInput(preview.Edit, () =>
         {
             grid.Select(preview.Range.Start, preview.Range.End, scroll: false);
-            SetStatus($"已粘贴到 {preview.Range}");
+            string imported = preview.ImportedNames.IsEmpty ? "" : $" · 导入 {preview.ImportedNames.Length} 个名称";
+            SetStatus($"已粘贴到 {preview.Range}{imported}");
         }, snapshot);
     }
 

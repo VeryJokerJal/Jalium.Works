@@ -556,19 +556,23 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (!TryCommitPendingInput()) return;
         try
         {
-            var result = calculation.LocateWorksheetSelection(sheet.Id, input);
-            if (result.SheetId != sheet.Id) SelectSheet(result.SheetId);
-            if (ActiveSheet?.Id != result.SheetId || _grid is not { } destination) return;
-            destination.SelectAreas(result.Selection, scroll: true);
-            _tools.Address = DisplaySelectionAddress(destination.SelectionSet, destination.Anchor);
-            _tools.Navigation.Close();
-            FocusCurrentSheet();
+            GoToLocation(calculation.LocateWorksheetSelection(sheet.Id, input, grid.Anchor));
         }
         catch (Exception error) when (error is ArgumentException or InvalidOperationException)
         {
             ReportSelectionError(error.Message);
             _addressBox.SelectAll();
         }
+    }
+
+    private void GoToLocation(WorksheetLocation result)
+    {
+        if (result.SheetId != ActiveSheet?.Id) SelectSheet(result.SheetId);
+        if (ActiveSheet?.Id != result.SheetId || _grid is not { } destination) return;
+        destination.SelectAreas(result.Selection, scroll: true);
+        _tools.Address = DisplaySelectionAddress(destination.SelectionSet, destination.Anchor);
+        _tools.Navigation.Close();
+        FocusCurrentSheet();
     }
 
     private void Format(string mode)

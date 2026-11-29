@@ -10,7 +10,8 @@ public sealed partial class WorkbookCalculation
         ? name[LambdaParameterPrefix.Length..] : name;
 
     private sealed record Binding(string Name, ArrayResult Value, Binding? Parent);
-    private sealed record LambdaClosure(string[] Parameters, Expression Body, Worksheet Sheet, string? Formula, Binding? Bindings);
+    private sealed record LambdaClosure(string[] Parameters, Expression Body, Worksheet Sheet, string? Formula, Binding? Bindings,
+        bool WorkbookNamesOnly);
 
     private sealed partial class Evaluation
     {
@@ -27,10 +28,11 @@ public sealed partial class WorkbookCalculation
             return false;
         }
 
-        internal Evaluation Bind(string name, ArrayResult value) => new(book, sheet, address, formula, new(name, value, bindings), fixedArray);
+        internal Evaluation Bind(string name, ArrayResult value) =>
+            new(book, sheet, address, formula, new(name, value, bindings), fixedArray, workbookNamesOnly);
 
         internal ArrayResult Capture(string[] parameters, Expression body) =>
-            ArrayResult.Failure("#CALC!") with { Callable = new(parameters, body, sheet, formula, bindings) };
+            ArrayResult.Failure("#CALC!") with { Callable = new(parameters, body, sheet, formula, bindings, workbookNamesOnly) };
 
         internal ArrayResult Invoke(LambdaClosure lambda, ReadOnlySpan<ArrayResult> values)
         {
@@ -41,7 +43,7 @@ public sealed partial class WorkbookCalculation
             for (int index = 0; index < values.Length; index++)
                 scope = new Binding(lambda.Parameters[index], values[index], scope);
             book._lambdaDepth++;
-            try { return lambda.Body.EvaluateArray(new Evaluation(book, lambda.Sheet, address, lambda.Formula, scope, fixedArray)); }
+            try { return lambda.Body.EvaluateArray(new Evaluation(book, lambda.Sheet, address, lambda.Formula, scope, fixedArray, lambda.WorkbookNamesOnly)); }
             finally { book._lambdaDepth--; }
         }
     }
@@ -85,12 +87,14 @@ public sealed partial class WorkbookCalculation
         return WorkbookNames.ValidName(name) && (!lambda || !name.Contains('.'));
     }
 
+    internal static bool MayCallDefinedName(string name) => new Function(name.ToUpperInvariant(), []).IsNamedCall;
+
     private sealed partial record Function
     {
         internal bool IsNamedCall => !IsArrayFunction && !IsFinancialFunction && !IsStatisticsFunction && !IsNormalDistributionFunction &&
             !IsInformationFunction && Name is not
             ("LAMBDA" or "LET" or "ISOMITTED" or "REDUCE" or "SUMPRODUCT" or "IF" or "IFERROR" or
-             "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" or "INDEX" or "OFFSET" or "INDIRECT" or
+             "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" or "INDEX" or "OFFSET" or "INDIRECT" or "AREAS" or
              "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" or "SUBTOTAL" or
              "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" or "AND" or "OR" or "CONCAT" or "CONCATENATE" or
              "DATE" or "TIME" or "TODAY" or "NOW" or "YEAR" or "MONTH" or "DAY" or "HOUR" or "MINUTE" or "SECOND" or

@@ -2041,9 +2041,9 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="320" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+            <Border DockPanel.Dock="Right" Width="376" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Names.Visibility}">
-              <Grid Margin="14,13,14,13">
+              <Grid Margin="16,14,16,14">
                 <Grid.RowDefinitions>
                   <RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" />
                 </Grid.RowDefinitions>
@@ -2051,39 +2051,61 @@
                   <DockPanel LastChildFill="True">
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
                                       Command="{Binding Names.Toggle}" AccessibleName="关闭名称管理" />
-                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="名称管理" FontSize="17" VerticalAlignment="Center" />
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="名称管理" FontSize="19" VerticalAlignment="Center" />
                   </DockPanel>
-                  <StackPanel Orientation="Horizontal" Margin="0,6,0,8">
-                    <sdk:WorkButton Icon="&#xE710;" Content="从选区新建" Command="{Binding Names.New}" Height="33" Margin="0,0,6,0" />
-                    <sdk:WorkButton Icon="&#xE710;" Content="新建函数" Command="{Binding Names.NewFunction}" Height="33" />
-                  </StackPanel>
+                  <TextBox Style="{StaticResource Works.Field}" Height="33" Margin="0,8,0,6" MaxLength="255" PlaceholderText="搜索名称或备注"
+                           Text="{Binding Names.Search, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="搜索名称或备注" />
+                  <DockPanel LastChildFill="False" Margin="0,0,0,8">
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="从选区新建" Command="{Binding Names.New}" Height="32" Margin="0,0,5,0" />
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="新建函数" Command="{Binding Names.NewFunction}" Height="32" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Content="隐藏名称" Command="{Binding Names.ShowHiddenCommand}" Height="32"
+                                    IsCurrent="{Binding Names.ShowHidden}" AccessibleName="显示隐藏名称" />
+                  </DockPanel>
                 </StackPanel>
-                <Grid Grid.Row="1">
+                <Border Grid.Row="1" MinHeight="41" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="8" Padding="3">
+                  <Grid>
                   <ListBox ItemsSource="{Binding Names.Rows}" ItemTemplate="{StaticResource Works.DefinedName}" ItemContainerStyle="{StaticResource Works.DefinedNameItem}"
                            SelectedItem="{Binding Names.Selected, Mode=TwoWay}" BorderThickness="0" Background="Transparent"
                            automation:AutomationProperties.Name="已定义的名称">
                     <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
                   </ListBox>
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding Names.EmptyVisibility}"
-                             Text="此工作簿暂无可见名称。" Margin="4,5" IsHitTestVisible="False" VerticalAlignment="Top" />
-                </Grid>
+                             Text="没有匹配的名称。" Margin="7,7" IsHitTestVisible="False" VerticalAlignment="Top" />
+                  </Grid>
+                </Border>
                 <Border Grid.Row="2" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
                         Padding="0,10,0,0" Margin="0,8,0,0" Visibility="{Binding Names.FormVisibility}">
                   <StackPanel>
+                    <DockPanel Visibility="{Binding Names.PreviewVisibility}" Margin="0,0,0,7">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="定位" Height="30" Padding="9,0" Margin="6,0,0,0"
+                                      Command="{Binding Names.GoTo}" AccessibleName="定位命名区域" />
+                      <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                 Text="{Binding Names.Preview}" TextTrimming="CharacterEllipsis" />
+                    </DockPanel>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="名称" Margin="0,0,0,4" />
                     <TextBox Style="{StaticResource Works.Field}" Text="{Binding Names.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              IsReadOnly="{Binding Names.NameReadOnly}" MaxLength="255" Height="33" Margin="0,0,0,8"
                              automation:AutomationProperties.Name="命名公式名称" />
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="引用或公式" Margin="0,0,0,4" />
+                    <DockPanel Margin="0,0,0,4">
+                      <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Names.AnchorLabel}" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="引用或公式" />
+                    </DockPanel>
                     <TextBox Style="{StaticResource Works.Field}" Text="{Binding Names.Formula, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             IsReadOnly="{Binding Names.FormulaReadOnly}" MaxLength="8193" Height="35" Margin="0,0,0,8"
+                             IsReadOnly="{Binding Names.FormulaReadOnly}" MaxLength="8193" Height="49" Margin="0,0,0,7"
+                             TextWrapping="Wrap" VerticalContentAlignment="Top"
                              automation:AutomationProperties.Name="命名公式定义" />
-                    <CheckBox Content="仅当前工作表" IsChecked="{Binding Names.Local, Mode=TwoWay}" IsEnabled="{Binding Names.CanChooseScope}"
-                              Visibility="{Binding Names.ScopeVisibility}" Margin="0,0,0,8" />
-                    <DockPanel LastChildFill="True">
-                      <sdk:WorkButton DockPanel.Dock="Right" Content="删除" Command="{Binding Names.Delete}" Height="34" Margin="6,0,0,0" />
-                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存名称" Command="{Binding Names.Save}" Height="34"
-                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="33" Margin="0,0,0,7" MaxLength="255" PlaceholderText="备注（可选）"
+                             Text="{Binding Names.Comment, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             IsReadOnly="{Binding Names.FormulaReadOnly}" automation:AutomationProperties.Name="名称备注" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                      <CheckBox Content="隐藏此名称" IsChecked="{Binding Names.Hidden, Mode=TwoWay}" IsEnabled="{Binding Names.CanWrite}" Margin="0,0,14,0" />
+                      <CheckBox Content="仅当前工作表" IsChecked="{Binding Names.Local, Mode=TwoWay}" IsEnabled="{Binding Names.CanChooseScope}"
+                                Visibility="{Binding Names.ScopeVisibility}" />
+                    </StackPanel>
+                    <DockPanel LastChildFill="False">
+                      <sdk:WorkButton DockPanel.Dock="Left" Content="删除" Command="{Binding Names.Delete}" Height="34" />
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="保存名称" Command="{Binding Names.Save}" Height="34" />
                     </DockPanel>
                   </StackPanel>
                 </Border>

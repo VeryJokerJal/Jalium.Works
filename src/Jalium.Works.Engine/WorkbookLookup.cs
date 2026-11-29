@@ -158,12 +158,21 @@ public sealed partial class WorkbookCalculation
         {
             if (Name == "INDIRECT")
                 return IndirectArea(context);
-            if (Arguments.Count < (Name == "INDEX" ? 2 : 3) || Arguments.Count > (Name == "INDEX" ? 3 : 5))
+            if (Name == "INDEX")
+            {
+                if (Arguments.Count is < 2 or > 4) return AreaResult.Failure("#VALUE!");
+                var indexed = ResolveReferences(Arguments[0], context);
+                if (indexed.AreaCount == 0)
+                    return indexed.Value.Kind == FormulaValueKind.Error ? new(null, indexed.Value) : AreaResult.Failure("#VALUE!");
+                var error = ReadInteger(context, 3, 1, out int index);
+                if (error.Kind == FormulaValueKind.Error) return new(null, error);
+                if (index < 1 || index > indexed.AreaCount) return AreaResult.Failure("#REF!");
+                return IndexArea(context, indexed.Area ?? indexed.Union[index - 1]);
+            }
+            if (Arguments.Count is < 3 or > 5)
                 return AreaResult.Failure("#VALUE!");
             var reference = ResolveArea(Arguments[0], context);
-            if (reference.Area is not { } area)
-                return reference;
-            return Name == "INDEX" ? IndexArea(context, area) : OffsetArea(context, area);
+            return reference.Area is { } area ? OffsetArea(context, area) : reference;
         }
 
         private AreaResult IndexArea(Evaluation context, CellArea area)
@@ -243,8 +252,8 @@ public sealed partial class WorkbookCalculation
             }
             CellArea? candidate = expression switch
             {
-                Reference reference => new(new CellRange(reference.Address, reference.Address), reference.Sheet),
-                RangeExpression range => new(range.Range, range.Sheet),
+                Reference reference => reference.AreaAt(context.Address),
+                RangeExpression range => range.AreaAt(context.Address),
                 _ => null
             };
             if (candidate is { } area)

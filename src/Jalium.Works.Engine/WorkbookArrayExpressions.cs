@@ -104,9 +104,10 @@ public sealed partial class WorkbookCalculation
         internal AreaResult SpillArea(Reference reference)
         {
             if (Sheet(reference.Sheet) is not { } target) return AreaResult.Failure("#REF!");
-            var key = (target.Id, reference.Address);
+            var address = reference.AddressAt(Address);
+            var key = (target.Id, address);
             book._trace?.AddCell(key);
-            book._auditRecorder?.BeforeRead(target.Id, reference.Address, track: true);
+            book._auditRecorder?.BeforeRead(target.Id, address, track: true);
             if (book._evaluating.Contains(key)) return AreaResult.Failure("#CYCLE!");
             return book._spillPlan?.Anchors.GetValueOrDefault(key)?.Spill is { IsBlocked: false, Range: { } range }
                 ? AreaResult.Reference(new(range, target.Name)) : AreaResult.Failure("#REF!");
@@ -124,9 +125,9 @@ public sealed partial class WorkbookCalculation
             switch (this)
             {
                 case Reference reference:
-                    return AreaResult.Reference(new(new(reference.Address, reference.Address), reference.Sheet));
+                    return AreaResult.Reference(reference.AreaAt(context.Address));
                 case RangeExpression range:
-                    return AreaResult.Reference(new(range.Range, range.Sheet));
+                    return AreaResult.Reference(range.AreaAt(context.Address));
                 case StructuredTableReference table:
                     return table.Resolve(context);
                 case NameReference name:

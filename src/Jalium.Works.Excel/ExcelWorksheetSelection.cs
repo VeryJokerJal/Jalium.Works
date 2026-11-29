@@ -8,6 +8,14 @@ public static partial class ExcelSdk
     public static WorksheetLocation LocateWorksheetSelection(WorksSession session, Guid contextSheetId, string address,
         long? revision = null) => new WorkbookCalculation(GetDocument(session, revision)).LocateWorksheetSelection(contextSheetId, address);
 
+    public static WorksheetLocation LocateWorksheetSelection(WorksSession session, Guid contextSheetId, string address,
+        CellAddress anchor, long? revision = null) =>
+        new WorkbookCalculation(GetDocument(session, revision)).LocateWorksheetSelection(contextSheetId, address, anchor);
+
+    public static WorkbookDefinedNameInspection InspectDefinedName(WorksSession session, Guid definitionId, Guid contextSheetId,
+        CellAddress anchor, long? revision = null) =>
+        new WorkbookCalculation(GetDocument(session, revision)).InspectDefinedName(definitionId, contextSheetId, anchor);
+
     public static WorksheetSelection SelectSpecialCells(WorksSession session, Guid sheetId, WorksheetSelection selection,
         CellAddress anchor, WorksheetSelectionCriterion criterion, long? revision = null, CancellationToken cancellationToken = default) =>
         new WorkbookCalculation(GetDocument(session, revision)).SelectSpecialCells(sheetId, selection, anchor, criterion, cancellationToken);

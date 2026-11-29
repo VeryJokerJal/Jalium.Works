@@ -274,7 +274,7 @@ internal static partial class OpenXmlFormat
     {
         var definitions = ImmutableArray.CreateBuilder<WorkbookDefinedName>();
         var keys = new HashSet<(Guid?, string)>();
-        bool lost = false, relative = false;
+        bool lost = false, unsupportedFormula = false;
         int index = 0;
         foreach (var item in Items(source, "definedName"))
         {
@@ -315,13 +315,14 @@ internal static partial class OpenXmlFormat
                 lost = true;
                 continue;
             }
-            relative |= WorkbookReferences.UsesRelativeAddresses(definition.Formula);
+            unsupportedFormula |= !WorkbookCalculation.IsDefinedNameFormulaSyntaxValid(definition.Formula);
             definitions.Add(definition);
         }
         if (lost)
             notices.Add(Loss("XLS-DEFINED-NAME", part, "部分名称的作用域、属性或数量超出支持范围，可在原文件中保留。"));
-        if (relative)
-            notices.Add(new CompatibilityNotice("XLS-NAME-RELATIVE", part, CompatibilityImpact.Limited, "相对地址的命名公式会保留原表达式。当前计算支持绝对地址。"));
+        if (unsupportedFormula)
+            notices.Add(new CompatibilityNotice("XLS-NAME-FORMULA", part, CompatibilityImpact.Limited,
+                "部分名称的公式语法无法计算，XLSX 会保留原表达式。"));
         return definitions.ToImmutable();
     }
 
