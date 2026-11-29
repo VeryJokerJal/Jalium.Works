@@ -14,7 +14,7 @@ namespace Jalium.Works.Desktop;
 public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
-    private const double DetachThreshold = 26;
+    private const double TabBandTolerance = 10;
     private const double ScrollEdge = 24;
     private readonly DispatcherTimer _tabScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(45) };
     private ScrollViewer? _tabScroll;
@@ -40,17 +40,17 @@ public partial class WorkspaceControl
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnPreviewMouseLeftButtonDown(e);
-        if (e.Handled || e.ClickCount != 1 || _tabScroll is null || _tabItems is null || DataContext is not WorkspaceModel model)
+        if (e.Handled || _tabScroll is null || _tabItems is null || DataContext is not WorkspaceModel model)
             return;
 
         var position = e.GetPosition(this);
         if (!TabViewport().Contains(position) ||
-            TabFromSource(e.OriginalSource) is not { } tab || !model.CanMoveTab(tab))
+            TabHeaderFromSource(e.OriginalSource) is not { DataContext: DocumentTab tab } header || !model.CanMoveTab(tab))
             return;
 
         var tabOrigin = _tabItems.ItemContainerGenerator.ContainerFromItem(tab) is FrameworkElement container
             ? container.TranslatePoint(new Point(), this) : position;
-        _tabDrag = new TabDrag(model, tab, position, position.X - tabOrigin.X);
+        _tabDrag = new TabDrag(model, tab, header, position, position.X - tabOrigin.X);
     }
 
     protected override void OnPreviewMouseMove(MouseEventArgs e)
@@ -66,9 +66,7 @@ public partial class WorkspaceControl
         var position = e.GetPosition(this);
         if (!drag.Started)
         {
-            var movement = position - drag.Origin;
-            if (movement.X * movement.X + movement.Y * movement.Y < DragThreshold * DragThreshold)
-                return;
+            if (!drag.HasMoved(position)) return;
             if (!drag.Model.CanMoveTab(drag.Tab) || !CaptureMouse())
             {
                 CancelTabDrag();
@@ -91,20 +89,23 @@ public partial class WorkspaceControl
     {
         base.OnPreviewMouseLeftButtonUp(e);
         if (_tabDrag is not { } drag) return;
-        if (!drag.Started)
+        var position = e.GetPosition(this);
+        if (!drag.Started && !drag.HasMoved(position))
         {
             _tabDrag = null;
             return;
         }
 
-        var position = e.GetPosition(this);
-        UpdateTabDrag(drag, position);
-        Point? windowPosition = drag.Detach ? e.GetPosition(drag.Model.Window) : null;
+        // The release can arrive at a new position before a corresponding move event.
+        var viewport = TabViewport();
+        bool detach = IsDetachedDrop(position, viewport);
+        var windowPosition = detach ? e.GetPosition(drag.Model.Window) : (Point?)null;
+        int destination = detach ? -1 : FindTabSlot(drag, viewport, position.X).Index;
         CancelTabDrag();
         e.Handled = true;
-        _ = drag.Model.Run(() => drag.Detach
+        _ = drag.Model.Run(() => detach
             ? drag.Model.DetachTabAsync(drag.Tab, windowPosition)
-            : drag.Model.ReorderTabAsync(drag.Tab, drag.Index));
+            : drag.Model.ReorderTabAsync(drag.Tab, destination));
     }
 
     protected override void OnLostMouseCapture()
@@ -118,7 +119,7 @@ public partial class WorkspaceControl
         base.OnPreviewKeyDown(e);
         if (e.Handled || e.KeyboardModifiers != (ModifierKeys.Alt | ModifierKeys.Shift) ||
             e.Key is not (Key.Left or Key.Right) || DataContext is not WorkspaceModel model ||
-            TabFromSource(e.OriginalSource) is not { } tab)
+            TabHeaderFromSource(e.OriginalSource) is not { DataContext: DocumentTab tab })
             return;
         int destination = model.Tabs.IndexOf(tab) + (e.Key == Key.Left ? -1 : 1);
         _ = model.Run(() => model.ReorderTabAsync(tab, destination));
@@ -130,7 +131,11 @@ public partial class WorkspaceControl
         if (_tabDrag is not { } drag) return false;
         _tabDrag = null;
         _tabScrollTimer.Stop();
-        if (!drag.Started) return true;
+        if (!drag.Started)
+        {
+            drag.Header.ReleaseMouseCapture();
+            return true;
+        }
         drag.Tab.IsDragging = false;
         if (_tabDragPreview is { } preview)
         {
@@ -138,17 +143,18 @@ public partial class WorkspaceControl
             preview.DataContext = null;
         }
         if (_tabDropMarker is { } marker) marker.Visibility = Visibility.Collapsed;
+        if (_tabDetachHint is { } hint) hint.Visibility = Visibility.Collapsed;
         if (IsMouseCaptured) ReleaseMouseCapture();
         return true;
     }
 
-    private DocumentTab? TabFromSource(object? source)
+    private WorkButton? TabHeaderFromSource(object? source)
     {
         for (var visual = source as Visual; visual is not null && !ReferenceEquals(visual, this);
             visual = VisualTreeHelper.GetParent(visual) as Visual)
         {
             if (visual is WorkButton { DataContext: DocumentTab tab } button)
-                return ReferenceEquals(button.Command, tab.SelectCommand) ? tab : null;
+                return ReferenceEquals(button.Command, tab.SelectCommand) ? button : null;
         }
         return null;
     }
@@ -160,24 +166,29 @@ public partial class WorkspaceControl
         return new Rect(topLeft.X, topLeft.Y, scroll.ActualWidth, scroll.ActualHeight);
     }
 
+    private bool IsDetachedDrop(Point position, Rect viewport) =>
+        position.X < 0 || position.X >= ActualWidth ||
+        position.Y < viewport.Top - TabBandTolerance || position.Y > viewport.Bottom + TabBandTolerance;
+
     private void UpdateTabDrag(TabDrag drag, Point position)
     {
         var viewport = TabViewport();
         drag.Position = position;
-        drag.Detach = position.Y < viewport.Top - DetachThreshold || position.Y > viewport.Bottom + DetachThreshold ||
-            position.X < -DetachThreshold || position.X > ActualWidth + DetachThreshold;
+        drag.Detach = IsDetachedDrop(position, viewport);
 
         if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(drag.Detach);
         if (_tabDragPreview is { } preview)
         {
             double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4, Math.Max(4, ActualWidth - Math.Max(preview.ActualWidth, 144) - 4));
-            double top = drag.Detach ? position.Y - 18 : viewport.Bottom + 7;
+            double height = Math.Max(preview.ActualHeight, 36);
+            double bottom = Math.Max(4, ActualHeight - height - 4);
+            double top = drag.Detach ? position.Y + 12 : viewport.Bottom + 7;
+            if (drag.Detach && top > bottom) top = position.Y - height - 12;
             Canvas.SetLeft(preview, left);
-            Canvas.SetTop(preview, Math.Clamp(top, 4, Math.Max(4, ActualHeight - 46)));
+            Canvas.SetTop(preview, Math.Clamp(top, 4, bottom));
         }
 
         (int index, double edge) = drag.Detach ? (-1, viewport.Left) : FindTabSlot(drag, viewport, position.X);
-        drag.Index = index;
         if (_tabDropMarker is { } marker)
         {
             marker.Visibility = WorkspaceModel.Visible(index >= 0 && index != drag.Model.Tabs.IndexOf(drag.Tab));
@@ -225,15 +236,20 @@ public partial class WorkspaceControl
         UpdateTabDrag(drag, drag.Position);
     }
 
-    private sealed class TabDrag(WorkspaceModel model, DocumentTab tab, Point origin, double grabX)
+    private sealed class TabDrag(WorkspaceModel model, DocumentTab tab, WorkButton header, Point origin, double grabX)
     {
         internal WorkspaceModel Model { get; } = model;
         internal DocumentTab Tab { get; } = tab;
-        internal Point Origin { get; } = origin;
+        internal WorkButton Header { get; } = header;
         internal double GrabX { get; } = grabX;
         internal Point Position { get; set; }
         internal bool Started { get; set; }
         internal bool Detach { get; set; }
-        internal int Index { get; set; }
+
+        internal bool HasMoved(Point position)
+        {
+            var movement = position - origin;
+            return movement.X * movement.X + movement.Y * movement.Y >= DragThreshold * DragThreshold;
+        }
     }
 }

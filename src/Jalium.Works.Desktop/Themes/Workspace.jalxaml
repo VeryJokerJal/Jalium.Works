@@ -272,15 +272,22 @@
             </Border>
           </Grid>
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
-            <Border x:Name="PART_TabDragPreview" MaxWidth="287" Padding="12,8" Visibility="Collapsed"
-                    CornerRadius="8" BorderThickness="1" BorderBrush="{DynamicResource Works.TabActiveEdge}"
+            <Border x:Name="PART_TabDragPreview" MaxWidth="310" Padding="12,7" Visibility="Collapsed"
+                    CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource Works.TabActiveEdge}"
                     Background="{DynamicResource Works.TabActive}">
               <DockPanel LastChildFill="True">
                 <widgets:WorkGlyph DockPanel.Dock="Left" FontSize="17" Margin="0,0,8,0" Text="{Binding Icon}"
                                    Foreground="{DynamicResource Works.TabActiveInk}" />
-                <TextBlock x:Name="PART_TabDetachHint" DockPanel.Dock="Right" Text="新窗口" FontSize="11"
-                           Margin="12,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"
-                           Foreground="{DynamicResource Works.TabActiveInk}" />
+                <Border x:Name="PART_TabDetachHint" DockPanel.Dock="Right" Padding="5,2" Margin="12,0,0,0"
+                        VerticalAlignment="Center" Visibility="Collapsed" CornerRadius="5" BorderThickness="1"
+                        BorderBrush="{DynamicResource Works.TabActiveInk}">
+                  <StackPanel Orientation="Horizontal">
+                    <widgets:WorkGlyph Text="&#xE8A7;" FontSize="11" Margin="0,0,4,0"
+                                       Foreground="{DynamicResource Works.TabActiveInk}" />
+                    <TextBlock Text="新窗口" FontSize="11" VerticalAlignment="Center"
+                               Foreground="{DynamicResource Works.TabActiveInk}" />
+                  </StackPanel>
+                </Border>
                 <TextBlock Text="{Binding ViewTitle}" TextTrimming="CharacterEllipsis" MaxWidth="202" FontSize="13"
                            FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabActiveInk}" />
               </DockPanel>
