@@ -107,6 +107,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DeleteWorkbookName), "deleteWorkbookName")]
 [JsonDerivedType(typeof(InsertWorksheetAxis), "insertWorksheetAxis")]
 [JsonDerivedType(typeof(DeleteWorksheetAxis), "deleteWorksheetAxis")]
+[JsonDerivedType(typeof(MoveWorksheetAxis), "moveWorksheetAxis")]
 [JsonDerivedType(typeof(SetWorksheetValidation), "setWorksheetValidation")]
 [JsonDerivedType(typeof(DeleteWorksheetValidation), "deleteWorksheetValidation")]
 [JsonDerivedType(typeof(SetWorkbookDateSystem), "setWorkbookDateSystem")]
@@ -180,7 +181,7 @@ public abstract record DocumentEdit
         }
         return document is WorkbookDocument before && result is WorkbookDocument after &&
             this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
-                DeleteWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange
+                DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange
             ? WorkbookCharts.PreserveLostSources(before, after) : result;
     }
 }

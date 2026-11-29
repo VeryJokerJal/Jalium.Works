@@ -308,12 +308,22 @@ internal static class WorkbookCharts
     internal static Worksheet Rebase(Worksheet source, Worksheet sheet, WorksheetStructureChange change)
     {
         var charts = sheet.Charts;
+        WorksheetGridLayout? before = null, after = null;
         for (int index = 0; index < charts.Length; index++)
         {
             var chart = charts[index];
             var original = chart.Anchor;
             if (original.Absolute is not null || original.To is not null && original.Behavior == WorksheetChartAnchorBehavior.Fixed) continue;
-            var anchor = original with { From = Move(original.From), To = original.To is { } to ? Move(to) : null };
+            var from = Move(original.From);
+            if (original.To is { } end && change.Reorder is { } rotation &&
+                !rotation.IsTranslation(change.Coordinate(original.From.Cell), change.Coordinate(end.Cell)))
+            {
+                var bounds = (before ??= new(source)).ChartBounds(original);
+                var resized = WithMeasuredExtent(original with { From = from }, after ??= new(sheet), bounds.Width, bounds.Height);
+                if (resized != original) charts = charts.SetItem(index, chart with { Anchor = resized });
+                continue;
+            }
+            var anchor = original with { From = from, To = original.To is { } to ? Move(to) : null };
             if (anchor.To is { } rebased &&
                 (rebased.Cell.Row == anchor.From.Cell.Row && rebased.RowOffset <= anchor.From.RowOffset ||
                  rebased.Cell.Column == anchor.From.Cell.Column && rebased.ColumnOffset <= anchor.From.ColumnOffset))
@@ -329,6 +339,18 @@ internal static class WorkbookCharts
                 throw new InvalidOperationException("插入会将图表锚点移出工作表边界。");
             return marker with { Cell = change.At(marker.Cell, position ?? change.Index) };
         }
+    }
+
+    internal static WorksheetChartAnchor WithMeasuredExtent(WorksheetChartAnchor anchor, WorksheetGridLayout layout, double width, double height)
+    {
+        var (x, y) = layout.MarkerPosition(anchor.From);
+        var adjusted = anchor with { To = layout.MarkerAt(x + width, y + height) };
+        return ValidAnchor(adjusted) ? adjusted : anchor with
+        {
+            To = null,
+            Width = Math.Clamp(WorksheetGridLayout.Emus(width), 1, MaximumEmu),
+            Height = Math.Clamp(WorksheetGridLayout.Emus(height), 1, MaximumEmu)
+        };
     }
 
     internal static Worksheet PreserveAnchorGeometry(Worksheet before, Worksheet after)

@@ -67,6 +67,9 @@ public sealed record WorksheetOutline(ImmutableArray<WorksheetOutlineGroup> Grou
         foreach (var group in Groups)
         {
             if (group.Axis != change.Axis) groups.Add(group);
+            else if (change.Reorder is { } rotation)
+                foreach (var (first, last) in rotation.MapAreas(group.First, group.Last))
+                    groups.Add(group with { First = first, Last = last });
             else if (change.MoveRange(group.First, group.Last) is { } range)
                 groups.Add(group with { First = range.First, Last = range.Last });
         }

@@ -348,6 +348,11 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (!TryCommitPendingInput() || !RequireSingleArea()) return;
         if (!CanEdit || ActiveSheet is not { } sheet || _grid is not { } grid) return;
         var range = grid.Selection;
+        if (operation is "MoveRows" or "MoveColumns")
+        {
+            MoveSelectedAxis(sheet, grid, range, operation == "MoveRows" ? WorksheetAxis.Row : WorksheetAxis.Column);
+            return;
+        }
         int rows = range.Bottom - range.Top + 1, columns = range.Right - range.Left + 1;
         var edit = Plan(sheet);
         if (edit is null) return;
@@ -362,6 +367,40 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             "DeleteColumns" => new DeleteWorksheetAxis(member.Id, WorksheetAxis.Column, range.Left, columns),
             _ => null
         };
+    }
+
+    private void MoveSelectedAxis(Worksheet sheet, CellGrid grid, CellRange selection, WorksheetAxis axis)
+    {
+        bool rows = axis == WorksheetAxis.Row;
+        string label = (rows ? _tools.MoveBeforeRow : _tools.MoveBeforeColumn).Trim();
+        int before;
+        if (label == "末尾") before = rows ? CellAddress.RowCount : CellAddress.ColumnCount;
+        else if (!WorkbookReferences.TryRangeAxis(label, out var parsed, out before) || parsed != axis)
+        {
+            SetStatus(rows ? "请输入有效的目标行号或「末尾」。" : "请输入有效的目标列标或「末尾」。");
+            return;
+        }
+
+        int first = rows ? selection.Top : selection.Left;
+        int count = (rows ? selection.Bottom : selection.Right) - first + 1;
+        var move = new WorksheetAxisMove(first, count, before);
+        if (move.IsIdentity)
+        {
+            SetStatus(rows ? "选中的行已在目标位置。" : "选中的列已在目标位置。");
+            return;
+        }
+        if (Session?.Snapshot is not { } snapshot) return;
+        var edit = new MoveWorksheetAxis(sheet.Id, axis, first, count, before);
+        if (HasSheetGroup) ApplyGroupPlan(snapshot, targets => new EditBatch([.. targets.Select(member => edit with { SheetId = member.Id })]), SelectMoved);
+        else SubmitValidatedInput(edit, SelectMoved, snapshot);
+
+        void SelectMoved()
+        {
+            int start = move.Map(first);
+            grid.SelectAxis(axis, start, start + count - 1);
+            Activate();
+            SetStatus(rows ? "已移动选中的行" : "已移动选中的列");
+        }
     }
 
     private void ApplyRowHeight()
@@ -817,7 +856,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         private string _address = "A1", _formula = "", _toolbar = "Home";
         private bool _freezeOpen, _structureOpen, _formatToolsOpen, _mergeToolsOpen;
         private string _freezeStatus = "未冻结";
-        private string _rowHeightText = "", _columnWidthText = "";
+        private string _rowHeightText = "", _columnWidthText = "", _moveBeforeRow = "", _moveBeforeColumn = "";
         private (Guid Sheet, int Row, double? Height) _rowHeight;
         private (Guid Sheet, int Column, double? Width) _columnWidth;
 
@@ -966,6 +1005,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public WorksCommand ApplyColumnWidthCommand { get; }
         public string RowHeightText { get => _rowHeightText; set => Set(ref _rowHeightText, value); }
         public string ColumnWidthText { get => _columnWidthText; set => Set(ref _columnWidthText, value); }
+        public string MoveBeforeRow { get => _moveBeforeRow; set => Set(ref _moveBeforeRow, value); }
+        public string MoveBeforeColumn { get => _moveBeforeColumn; set => Set(ref _moveBeforeColumn, value); }
         public string Address { get => _address; set => Set(ref _address, value); }
         public string Formula { get => _formula; set => Set(ref _formula, value); }
         internal bool SortOpen { get => Sort.IsOpen; set => Sort.IsOpen = value; }

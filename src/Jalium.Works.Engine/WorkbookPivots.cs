@@ -209,6 +209,12 @@ public static partial class WorkbookPivots
                 var pivot = values[slot];
                 var definition = pivot.Definition;
                 var output = sheet.Id == sheetId ? MoveWhole(pivot.Output) : pivot.Output;
+                if (change.Reorder is { } move && definition.Source.SheetId == sheetId)
+                {
+                    var reordered = ReorderSource(pivot, output, move);
+                    if (reordered != pivot) values = values.SetItem(slot, reordered);
+                    continue;
+                }
                 var source = definition.Source.SheetId == sheetId ? MoveWhole(definition.Source.Range) : definition.Source.Range;
                 int delta = source.Top - definition.Source.Range.Top;
                 if (output == pivot.Output && source == definition.Source.Range) continue;
@@ -223,9 +229,45 @@ public static partial class WorkbookPivots
         }
         return sheets == workbook.Sheets ? workbook : workbook with { Sheets = sheets };
 
+        WorkbookPivotTable ReorderSource(WorkbookPivotTable pivot, CellRange output, WorksheetAxisMove move)
+        {
+            var definition = pivot.Definition;
+            var range = definition.Source.Range;
+            int first = change.Coordinate(range.Start), last = change.Coordinate(range.End);
+            var areas = move.MapAreas(first, last);
+            if (areas.Length != 1 || change.Axis == WorksheetAxis.Row && move.Map(range.Top) != areas[0].First)
+                throw new WorksheetPivotException("移动会拆开透视表源区域或改变其标题行。", range.Start);
+            var source = new CellRange(change.At(range.Start, areas[0].First), change.At(range.End, areas[0].Last));
+            var cache = pivot.Cache;
+            if (change.Axis == WorksheetAxis.Row &&
+                (source.Top != range.Top || !move.IsTranslation(first, last)))
+            {
+                cache = cache with { Records = [.. cache.Records.Select(record => record with { Row = move.Map(record.Row) }).OrderBy(record => record.Row)] };
+            }
+            else if (change.Axis == WorksheetAxis.Column && !move.IsTranslation(first, last))
+            {
+                int[] order = Enumerable.Range(source.Left, cache.Fields.Length).Select(column => move.Unmap(column) - range.Left).ToArray();
+                cache = new(SelectFields(cache.Fields),
+                    [.. cache.Records.Select(record => record with { Values = SelectFields(record.Values) })]);
+                definition = definition with
+                {
+                    RowFields = [.. definition.RowFields.Select(Destination)],
+                    ColumnFields = [.. definition.ColumnFields.Select(Destination)],
+                    Measures = [.. definition.Measures.Select(measure => measure with { Field = Destination(measure.Field) })],
+                    Filters = [.. definition.Filters.Select(filter => filter with { Field = Destination(filter.Field) })]
+                };
+
+                int Destination(int field) => move.Map(range.Left + field) - source.Left;
+                ImmutableArray<T> SelectFields<T>(ImmutableArray<T> original) => [.. order.Select(field => original[field])];
+            }
+            return new(definition with { Source = definition.Source with { Range = source }, Anchor = output.Start }, cache, output);
+        }
+
         CellRange MoveWhole(CellRange range)
         {
             int first = change.Coordinate(range.Start), last = change.Coordinate(range.End);
+            if (change.Reorder is { } move && !move.IsTranslation(first, last))
+                throw new WorksheetPivotException("无法移动透视表输出区域的一部分。", range.Start);
             int? from = change.MoveCoordinate(first), to = change.MoveCoordinate(last);
             if (from is not { } start || to is not { } end || end - start != last - first)
                 throw new WorksheetPivotException("无法插入或删除贯穿透视表源区域或输出区域的行列。", range.Start);

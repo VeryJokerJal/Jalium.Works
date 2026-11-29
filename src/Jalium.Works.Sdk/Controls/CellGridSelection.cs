@@ -65,6 +65,15 @@ public partial class CellGrid
         if (Contains(address)) EnsureVisible(address);
     }
 
+    internal void SelectAxis(WorksheetAxis axis, int first, int last)
+    {
+        bool rows = axis == WorksheetAxis.Row;
+        var start = rows ? new CellAddress(first, _anchor.Column) : new CellAddress(_anchor.Row, first);
+        var end = rows ? new CellAddress(last, _anchor.Column) : new CellAddress(_anchor.Row, last);
+        SetSelection(start, end, rows ? GridSelectionAxis.Rows : GridSelectionAxis.Columns, [], scroll: false);
+        ScrollSelectionCellIntoView(start);
+    }
+
     private void SetSelection(CellAddress anchor, CellAddress edge, GridSelectionAxis axis,
         ImmutableArray<CellRange> additional, bool scroll, WorksheetSelection? prepared = null, CellRange? explicitArea = null)
     {

@@ -243,6 +243,9 @@ public static class WorksheetDrawings
             var bounds = original.ChartBounds(prior);
             var from = prior.Behavior == WorksheetChartAnchorBehavior.Fixed && prior.To is not null
                 ? revised.MarkerAt(bounds.X, bounds.Y) : Move(prior.From);
+            if (prior.To is { } limit && change is { Reorder: { } rotation } operation &&
+                !rotation.IsTranslation(operation.Coordinate(prior.From.Cell), operation.Coordinate(limit.Cell)))
+                return WorkbookCharts.WithMeasuredExtent(prior with { From = from }, revised, bounds.Width, bounds.Height);
             var (x, y) = revised.MarkerPosition(from);
             var to = prior.To is not { } end ? (WorksheetChartMarker?)null :
                 prior.Behavior == WorksheetChartAnchorBehavior.MoveAndResize ? Move(end) :

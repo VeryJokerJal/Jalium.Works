@@ -938,6 +938,21 @@ XLSX 与 JWORK 保留格式代码。高级区域历法、扩展数字系统和�
 
 `ExcelSdk.SetRowHeight` 和 `SetColumnWidth` 接受 `WorksheetSelection`，分别以磅和 XLSX 字符单位批量写入尺寸。传入 `null` 可恢复自动行高或默认列宽。`AutoFitRows` 按当前列宽恢复自动行高，`AutoFitColumns` 按列中的显示值计算宽度。列宽计算包含公式和数组投影、隐藏行里的值及解析后的字体和数字格式。空列保留当前宽度，合并区域的文字不决定单列宽度。`GetEffectiveRowHeight` 返回磅，`GetEffectiveColumnWidth` 返回 96 DPI 下的逻辑像素。修改可指定预期修订，支持撤销，并受工作表格式保护约束。
 
+## Excel 行列移动
+
+在「页面 → 行列」选择连续的源区域，输入原工作表的目标行号或列标，点击「移到行前」或「移到列前」。输入「末尾」会移到工作表边界。夹在源和目标之间的行列填补原位置，整个操作只有一个撤销点。组内工作表使用同一个移动方案。
+
+`ExcelSdk.MoveRows` 和 `MoveColumns` 的起点与目标边界采用从零开始的原坐标，`count` 是源长度。使用 `CellAddress.RowCount` 或 `CellAddress.ColumnCount` 可移动到最后一个位置。目标在源区域内或紧邻其后时返回未更改。也可将 `MoveWorksheetAxis` 放入 `ApplyCommands`，使用预期修订和幂等键提交。
+
+```csharp
+// 将第 2、3 行移到原第 6 行之前。移动后的行号是 4、5。
+ExcelSdk.MoveRows(session, sheetId, firstRow: 1, count: 2, insertBefore: 5);
+// 将原 B 列移到原 A 列之前。
+ExcelSdk.MoveColumns(session, sheetId, firstColumn: 1, count: 1, insertBefore: 0);
+```
+
+跨表公式、绝对引用及命名公式按剪切插入规则更新。表格列定义和筛选条件随数据重排，图表、备注和尺寸随锚点移动，条件格式与验证规则随适用区域移动。合并单元格、固定数组和透视表输出需要整体移动，移动会拆开仍需连续的范围时，操作整体回退。
+
 ## 工作簿和工作表编辑保护
 
 `SetWorkbookProtection`、`SetWorksheetProtection` 和 `SetWorksheetEditableRanges` 通过常规事务提交保护规则。文件和命令仅保存校验值。使用 `SpreadsheetProtectionKey.Create` 从宿主短时持有的密码生成校验信息，或传空校验值启用无需密码的保护。Windows 编辑器提供相同操作以及选区锁定。

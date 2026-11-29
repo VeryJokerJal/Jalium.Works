@@ -198,7 +198,7 @@ internal static class WorksheetSorting
     {
         if (state is null) return null;
         var old = state.Range;
-        if (change.MoveRange(change.Coordinate(old.Start), change.Coordinate(old.End)) is not { } moved)
+        if (change.MoveRange(change.Coordinate(old.Start), change.Coordinate(old.End), requireContiguous: false) is not { } moved)
             return null;
         var range = new CellRange(change.At(old.Start, moved.First), change.At(old.End, moved.Last));
         var fieldAxis = state.Options.Orientation == WorksheetSortOrientation.Rows ? WorksheetAxis.Column : WorksheetAxis.Row;

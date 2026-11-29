@@ -26,6 +26,19 @@ internal static partial class WorkbookTables
                         TotalsFormula = column.TotalsFormula is { } totals ? Rewrite(totals) : null
                     }).ToImmutableArray()
                 };
+                if (move && change.Reorder is { } reorder && change.Axis == WorksheetAxis.Column &&
+                    !reorder.IsTranslation(table.Range.Left, table.Range.Right))
+                {
+                    var columns = new WorkbookTableColumn[table.Columns.Length];
+                    int Destination(int offset) => reorder.Map(table.Range.Left + offset) - range.Left;
+                    for (int col = 0; col < columns.Length; col++)
+                        columns[Destination(col)] = updated.Columns[col];
+                    updated = updated with
+                    {
+                        Columns = columns.ToImmutableArray(),
+                        FilterColumns = [.. table.FilterColumns.Select(filter => filter with { Column = Destination(filter.Column) })]
+                    };
+                }
                 if (move && change is { Axis: WorksheetAxis.Row, Insert: true } &&
                     change.Index >= table.FirstDataRow && change.Index <= table.Range.Bottom)
                 {
@@ -41,9 +54,10 @@ internal static partial class WorkbookTables
                                 inserted.Add(address, new Cell(WorkbookReferences.Relocate(formula, row - updated.FirstDataRow, 0), Style: style));
                             }
                 }
-                if (move && range != table.Range)
+                if (move && (range != table.Range || change.Reorder is not null) && table.SortState is not null)
                     updated = updated with { SortState = WorksheetSorting.ForTable(WorksheetSorting.Rebase(table.SortState, change), updated) };
-                return range == table.Range && updated.Columns.SequenceEqual(table.Columns) ? table : updated;
+                return range == table.Range && updated.Columns.SequenceEqual(table.Columns) &&
+                    updated.FilterColumns.SequenceEqual(table.FilterColumns) && updated.SortState == table.SortState ? table : updated;
 
                 string Rewrite(string formula) => WorkbookReferences.RewriteStructure(formula, sheet.Name, edited.Name, change);
 
@@ -51,6 +65,9 @@ internal static partial class WorkbookTables
                 {
                     if (!moveRows || change.Axis != WorksheetAxis.Row) return Rewrite(formula);
                     int inputRow = old.FirstDataRow;
+                    if (change.Reorder is { } reorder)
+                        return inputRow <= old.LastDataRow
+                            ? Rewrite(WorkbookReferences.Relocate(formula, reorder.Unmap(next.Top + 1) - inputRow, 0)) : Rewrite(formula);
                     if (!change.Insert && inputRow >= change.Index && inputRow < change.Index + change.Count)
                         inputRow = change.Index + change.Count;
                     if (inputRow > old.LastDataRow && !change.Insert) return formula;
@@ -69,6 +86,14 @@ internal static partial class WorkbookTables
         CellRange MoveRange(WorkbookTable table)
         {
             int start = change.Coordinate(table.Range.Start), end = change.Coordinate(table.Range.End);
+            if (change.Reorder is { } reorder)
+            {
+                var moved = change.MoveRange(start, end)!.Value;
+                if (change.Axis == WorksheetAxis.Row &&
+                    (reorder.Map(start) != moved.First || table.HasTotalsRow && reorder.Map(end) != moved.Last))
+                    throw new InvalidOperationException("移动会将表格标题或汇总行移入数据区域。请移动整个表格。");
+                return new(change.At(table.Range.Start, moved.First), change.At(table.Range.End, moved.Last));
+            }
             if (change.Axis == WorksheetAxis.Column &&
                 (change.Insert ? change.Index > start && change.Index <= end :
                     change.Index <= end && change.Index + change.Count > start))

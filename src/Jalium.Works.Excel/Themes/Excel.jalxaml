@@ -915,30 +915,51 @@
               </DockPanel>
             </Border>
             <Border Padding="13,5" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Visibility="{Binding StructureVisibility}">
-              <DockPanel LastChildFill="False">
+              <DockPanel>
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Height="32" Icon="&#xE711;"
-                                  Command="{Binding ToggleStructureCommand}" AccessibleName="关闭行列编辑" />
-                <StackPanel Orientation="Horizontal" DockPanel.Dock="Left">
-                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="选区" Margin="1,0,8,0" VerticalAlignment="Center" />
-                  <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding SelectionRange}" FontWeight="SemiBold"
-                             MaxWidth="128" TextTrimming="CharacterEllipsis" Margin="0,0,13,0" VerticalAlignment="Center" />
-                  <sdk:WorkButton Height="32" Content="插入行" Command="{Binding StructureCommand}" CommandParameter="InsertRows" AccessibleName="插入选中行" />
-                  <sdk:WorkButton Height="32" Content="插入列" Command="{Binding StructureCommand}" CommandParameter="InsertColumns" AccessibleName="插入选中列" />
-                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="6,0" />
-                  <sdk:WorkButton Height="32" Content="删除行" Command="{Binding StructureCommand}" CommandParameter="DeleteRows" AccessibleName="删除选中行" />
-                  <sdk:WorkButton Height="32" Content="删除列" Command="{Binding StructureCommand}" CommandParameter="DeleteColumns" AccessibleName="删除选中列" />
-                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="7,0" />
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="行高（磅）" Margin="0,0,6,0" VerticalAlignment="Center" />
-                  <TextBox Style="{StaticResource Works.Field}" Height="32" Width="70" MaxLength="8" PlaceholderText="默认"
-                           Text="{Binding RowHeightText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           automation:AutomationProperties.Name="当前行高度" />
-                  <sdk:WorkButton Height="32" Content="设定行高" Margin="6,0,0,0" Command="{Binding ApplyRowHeightCommand}" />
-                  <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="8,0" />
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="列宽（字符）" Margin="0,0,6,0" VerticalAlignment="Center" />
-                  <TextBox Style="{StaticResource Works.Field}" Height="32" Width="70" MaxLength="8" PlaceholderText="默认"
-                           Text="{Binding ColumnWidthText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                           automation:AutomationProperties.Name="当前列宽" />
-                  <sdk:WorkButton Height="32" Content="设定列宽" Margin="6,0,0,0" Command="{Binding ApplyColumnWidthCommand}" />
+                                  Command="{Binding ToggleStructureCommand}" AccessibleName="关闭行列编辑" VerticalAlignment="Top" />
+                <StackPanel>
+                  <WrapPanel ItemHeight="34">
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
+                      <sdk:WorkButton Height="32" Content="插入行" Command="{Binding StructureCommand}" CommandParameter="InsertRows" AccessibleName="插入选中行" />
+                      <sdk:WorkButton Height="32" Content="插入列" Command="{Binding StructureCommand}" CommandParameter="InsertColumns" AccessibleName="插入选中列" />
+                      <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="6,0" />
+                      <sdk:WorkButton Height="32" Content="删除行" Command="{Binding StructureCommand}" CommandParameter="DeleteRows" AccessibleName="删除选中行" />
+                      <sdk:WorkButton Height="32" Content="删除列" Command="{Binding StructureCommand}" CommandParameter="DeleteColumns" AccessibleName="删除选中列" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="0,0,12,0">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="行高（磅）" Margin="0,0,6,0" VerticalAlignment="Center" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" Width="70" MaxLength="8" PlaceholderText="默认"
+                               Text="{Binding RowHeightText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="当前行高度" />
+                      <sdk:WorkButton Height="32" Content="设定行高" Margin="6,0,0,0" Command="{Binding ApplyRowHeightCommand}" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="列宽（字符）" Margin="0,0,6,0" VerticalAlignment="Center" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" Width="70" MaxLength="8" PlaceholderText="默认"
+                               Text="{Binding ColumnWidthText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               automation:AutomationProperties.Name="当前列宽" />
+                      <sdk:WorkButton Height="32" Content="设定列宽" Margin="6,0,0,0" Command="{Binding ApplyColumnWidthCommand}" />
+                    </StackPanel>
+                  </WrapPanel>
+                  <Border Height="1" Margin="0,3,8,5" Background="{DynamicResource Works.Line}" />
+                  <WrapPanel ItemHeight="34">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="移动选区" Margin="1,0,12,0" VerticalAlignment="Center" />
+                    <StackPanel Orientation="Horizontal" Margin="0,0,14,0">
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" Width="100" MaxLength="8" PlaceholderText="目标行号"
+                               Text="{Binding MoveBeforeRow, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               ToolTip="输入工作表行号或「末尾」" automation:AutomationProperties.Name="移动行的目标行号" />
+                      <sdk:WorkButton Height="32" Padding="10,0" Margin="6,0,0,0" Content="移到行前" Command="{Binding StructureCommand}"
+                                      CommandParameter="MoveRows" AccessibleName="移动选中行到目标之前" />
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal">
+                      <TextBox Style="{StaticResource Works.Field}" Height="32" Width="100" MaxLength="4" PlaceholderText="目标列标"
+                               Text="{Binding MoveBeforeColumn, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               ToolTip="输入工作表列标或「末尾」" automation:AutomationProperties.Name="移动列的目标列标" />
+                      <sdk:WorkButton Height="32" Padding="10,0" Margin="6,0,0,0" Content="移到列前" Command="{Binding StructureCommand}"
+                                      CommandParameter="MoveColumns" AccessibleName="移动选中列到目标之前" />
+                    </StackPanel>
+                  </WrapPanel>
                 </StackPanel>
               </DockPanel>
             </Border>

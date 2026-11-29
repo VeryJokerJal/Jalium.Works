@@ -133,6 +133,8 @@ internal static class WorkbookLegacyArrays
             var array = arrays[index];
             var range = array.Range;
             int start = change.Coordinate(range.Start), end = change.Coordinate(range.End);
+            if (change.Reorder is { } move && !move.IsTranslation(start, end))
+                throw new WorksheetArrayEditException(range, $"无法移动固定数组 {range} 的一部分。");
             if (change.MoveCoordinate(start) is not { } first || change.MoveCoordinate(end) is not { } last || last - first != end - start)
                 throw new WorksheetArrayEditException(range, $"无法插入或删除贯穿固定数组 {range} 的行列。");
             if (start == first) continue;

@@ -42,7 +42,7 @@ public static partial class WorkbookReferences
             if (!SameSheet(sheet, editedSheet) || !first.Uses(change.Axis)) continue;
 
             int start = first.Coordinate(change), end = last.Coordinate(change);
-            var moved = ranged ? change.MoveRange(start, end)
+            var moved = ranged ? change.MoveReferenceRange(start, end)
                 : change.MoveCoordinate(start) is { } value ? (value, value) : ((int, int)?)null;
             if (moved == (start, end)) continue;
             adjusted ??= new StringBuilder(formula.Length);
