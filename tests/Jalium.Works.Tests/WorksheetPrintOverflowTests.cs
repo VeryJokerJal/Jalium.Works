@@ -45,4 +45,24 @@ public sealed class WorksheetPrintOverflowTests
     }
 
     private static CellAddress At(string text) => CellAddress.TryParse(text, out var address) ? address : throw new ArgumentException(text);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ImpliedPrintAreaIncludesOverflowButAnExplicitAreaClipsIt(bool customWidths)
+    {
+        const string label = "Budget review extends into the next empty cell";
+        var sheet = Worksheet.Create("Text area") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("B1"), new(label)),
+            ColumnWidths = customWidths ? ImmutableDictionary<int, double>.Empty.Add(1, 13) : ImmutableDictionary<int, double>.Empty,
+            PrintSettings = new WorksheetPrintSettings()
+        };
+        var workbook = new WorkbookDocument(Guid.NewGuid(), [sheet]);
+        var result = await DocumentOutput.RenderPdfAsync(new(0, workbook), "Implied print area");
+        Assert.NotEmpty(await DocumentOutput.FindPdfAsync(ImmutableArray.CreateRange(result.Bytes), "empty cell"));
+        var restrained = workbook with { Sheets = [sheet with { PrintSettings = new() { PrintArea = new(At("B1"), At("B1")) } }] };
+        var fixedArea = await DocumentOutput.RenderPdfAsync(new(0, restrained), "Fixed print area");
+        Assert.Empty(await DocumentOutput.FindPdfAsync(ImmutableArray.CreateRange(fixedArea.Bytes), "empty cell"));
+    }
 }

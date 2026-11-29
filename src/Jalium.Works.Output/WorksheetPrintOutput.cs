@@ -12,7 +12,8 @@ public static partial class DocumentOutput
         private void RenderConfiguredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetRowVisibility visibility, WorksheetPrintSettings settings)
         {
-            var area = settings.PrintArea ?? PrintableExtent(sheet, visibility, calculator);
+            var area = settings.PrintArea ?? ExtendPrintAreaForOverflow(sheet, calculator, PrintableExtent(sheet, visibility, calculator),
+                visibility, WorksheetColumnVisibility.All, column => (double)column * PrintCellWidth, settings.Draft);
             var (pageWidth, pageHeight) = settings.PaperPoints();
             var margins = settings.Margins;
             double usableWidth = pageWidth - (margins.Left + margins.Right) * 72;
@@ -222,6 +223,47 @@ public static partial class DocumentOutput
 
         private readonly record struct WorksheetPrintLabel(WorksheetTextPlan Plan, CellStyle? Style, uint Color,
             FixedPageRect Bounds, FixedPageRect Clip);
+
+        private CellRange ExtendPrintAreaForOverflow(Worksheet sheet, WorkbookCalculation calculation, CellRange area,
+            WorksheetRowVisibility rows, WorksheetColumnVisibility columns, Func<int, double> columnPosition, bool draft)
+        {
+            int left = area.Left, right = area.Right;
+            HashSet<CellAddress>? sparklines = null;
+            foreach (var address in sheet.Cells.Keys.Union(calculation.CalculatedDestinations(sheet.Id)))
+            {
+                token.ThrowIfCancellationRequested();
+                if (!area.Contains(address) || !rows.IsVisible(address.Row) || !columns.IsVisible(address.Column) ||
+                    sheet.MergeAt(address) is not null) continue;
+                var value = calculation.Inspect(sheet.Id, address).DisplayValue;
+                if (value.Kind != FormulaValueKind.Text) continue;
+                var appearance = calculation.GetCellAppearance(sheet.Id, address);
+                if ((!appearance.ShowValue && !draft) || !WorksheetCellTextLayout.PermitsOverflow(appearance.Style, value.Kind)) continue;
+                var presentation = value.Present(appearance.Style, culture, calculation.DateSystem);
+                if (presentation.Text.Length == 0) continue;
+                var style = ResolveWorksheetFont(appearance.Style, calculation.GridFont);
+                double start = columnPosition(address.Column);
+                float width = (float)(columnPosition(address.Column + 1) - start);
+                var plan = ArrangeWorksheetCell(presentation, value.Kind, style, width, PrintRowHeight);
+                double textLeft = start + plan.TextLeft, textRight = start + plan.TextRight;
+                if (plan.TextLeft < 0 && textLeft < columnPosition(left))
+                {
+                    int column = address.Column;
+                    while (column > 0 && textLeft < columnPosition(column) && Vacant(column - 1)) column--;
+                    left = Math.Min(left, column);
+                }
+                if (plan.TextRight > width && textRight > columnPosition(right + 1))
+                {
+                    int column = address.Column;
+                    while (column + 1 < CellAddress.ColumnCount && textRight > columnPosition(column + 1) && Vacant(column + 1)) column++;
+                    right = Math.Max(right, column);
+                }
+
+                bool Vacant(int column) => columns.IsVisible(column) &&
+                    WorksheetCellTextLayout.CanOverflowInto(sheet, calculation, new(address.Row, column),
+                        sparklines ??= WorkbookSparklines.Destinations(sheet).ToHashSet());
+            }
+            return new(new(area.Top, left), new(area.Bottom, right));
+        }
 
         private sealed class WorksheetPrintOverflow(Worksheet sheet, WorkbookCalculation calculator,
             int[] columns, Func<int, float> columnRight)

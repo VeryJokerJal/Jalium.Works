@@ -30,7 +30,7 @@ public static partial class DocumentOutput
             double width = paperWidth - (margins.Left + margins.Right) * 72;
             double height = paperHeight - (margins.Top + margins.Bottom) * 72;
             float headingWidth = settings.PrintHeadings ? PrintRowHeadingWidth : 0;
-            float headingHeight = settings.PrintHeadings ? (float)(layout.VisibleRowPosition(1) * point) : 0;
+            float headingHeight = settings.PrintHeadings ? (float)(sheet.DefaultRowHeight ?? WorksheetGridLayout.DefaultRowHeightPoints) : 0;
             var rows = new AnchoredPrintAxis(layout.RowRank(area.Top), layout.RowRank(area.Bottom + 1),
                 settings.RepeatRows is { } rowTitles ? layout.RowRank(rowTitles.First) : 0,
                 settings.RepeatRows is { } endRowTitles ? layout.RowRank(endRowTitles.Last + 1) : 0,
@@ -108,6 +108,8 @@ public static partial class DocumentOutput
             CellRange Extent()
             {
                 var used = PrintableExtent(sheet, visibility, calculation, columnVisibility);
+                used = ExtendPrintAreaForOverflow(sheet, calculation, used, visibility, columnVisibility,
+                    column => layout.ColumnPosition(column) * point, settings.Draft);
                 if (objects.Length == 0 || layout.VisibleRows == 0 || layout.VisibleColumns == 0) return used;
                 bool hasCells = sheet.Cells.Keys.Concat(calculation.CalculatedDestinations(sheet.Id)).Concat(WorkbookSparklines.Destinations(sheet))
                     .Any(address => visibility.IsVisible(address.Row) && columnVisibility.IsVisible(address.Column)) ||
