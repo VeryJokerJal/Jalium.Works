@@ -37,14 +37,14 @@ internal sealed partial class WorkspaceModel
             tab.TransferTo(target);
             target.Tabs.Add(tab);
             target.SelectTab(tab);
+            // Present the remaining workspace before activating the new window.
+            _window.ForceRenderFrame();
             destination.Show();
             destination.Activate();
             tab.Editor.Activate();
             // The editor's retained drawing commands belong to its previous window.
             destination.RequestFullInvalidation();
             tab.Frame.RefreshTransferredVisuals();
-            _window.RequestFullInvalidation();
-            _window.InvalidateWindow();
         }
         catch
         {
