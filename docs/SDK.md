@@ -253,6 +253,19 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 无法计算的导入公式可返回 `CalculatedCell.ImportedStaleValue` 和 `FORMULA_STALE_CACHE`。`Value` 继续代表当前计算，表内引用也使用当前结果。新写出的 XLSX 将保留公式并要求打开方重新计算。
 
+## Word 页面设置
+
+`WordSdk.SetPageSetup` 一次提交指定节的纸张尺寸、页边距和装订线，以及可选的全文版式。各尺寸以磅为单位。省略 `afterParagraphId` 选择首节，其他节通过分节前的正文段落 ID 定位。为后续节传入 `page: null` 可沿用上节页面设置。
+
+```csharp
+var section = WordSdk.GetDocument(word).GetSectionLayouts()[0];
+WordSdk.SetPageSetup(word, section.Page with { Left = 54, Right = 72, Gutter = 18 },
+    binding: TextPageBinding.Mirrored);
+var evenPage = WordSdk.GetDocument(word).GetSectionLayouts()[0].ResolvePage(2);
+```
+
+`TextPageBinding.Standard` 使用固定左右页边距。`Mirrored` 按逻辑页码交替左右页边距和装订侧。`Top` 把装订宽度加到正文上边距。横向装订时，`PageSetup.GutterOnRight` 把普通页或镜像奇数页的装订线放在右侧。`ResolvePage` 返回给定逻辑页码的实际页幅和页边距。 [Word 镜像页边距](https://support.microsoft.com/en-us/word/set-mirror-margins-for-facing-pages)
+
 ## Word 分节页眉页脚
 
 `WordSdk.GetPageBand` 读取常规页、首页或偶数页的有效内容、链接状态及来源节号。用 `null` 选择第一节，其他节以分节前的正文段落 ID 定位。`SetPageBandLink` 可链接到前一节或解除链接。解除链接会把当前有效文本和对齐复制到本节。各类别的页眉和页脚独立保存，链接变更可撤销。 [Word 链接到前一节](https://support.microsoft.com/en-us/word/link-to-previous) · [DOCX 页眉引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/dfac882a-8afa-4381-92d0-e4f2bc164146)

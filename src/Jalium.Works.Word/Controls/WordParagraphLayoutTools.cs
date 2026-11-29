@@ -32,7 +32,7 @@ public partial class WordEditor
 
     private sealed partial class SectionTools
     {
-        private bool _paragraphMode, _formatTabs, _ignoreHangingIndentForNumberingTab;
+        private bool _formatTabs, _ignoreHangingIndentForNumberingTab;
         private TextParagraph? _formatParagraph;
         private TextDocument? _formatDocument;
         private TextListLevel? _formatLevel;
@@ -52,10 +52,6 @@ public partial class WordEditor
         public WorksCommand StoreParagraphTab { get; }
         public WorksCommand RemoveParagraphTab { get; }
 
-        public bool ParagraphLayoutOpen => IsOpen && _paragraphMode;
-        public bool SectionLayoutOpen => IsOpen && !_paragraphMode;
-        public string PaneTitle => ParagraphLayoutOpen ? "段落格式" : "分节与分栏";
-        public Visibility SectionLayoutVisibility => UiState.Visible(SectionLayoutOpen);
         public Visibility ParagraphLayoutVisibility => UiState.Visible(ParagraphLayoutOpen);
         public bool FormatTabs => _formatTabs;
         public bool FormatGeometry => !_formatTabs;
@@ -162,7 +158,7 @@ public partial class WordEditor
                     _inheritedFormat = _inheritedFormat with { LeftIndent = _inheritedFormat.LeftIndent ?? TextNumbering.DefaultTextIndent(selectedLevel.Level),
                         FirstLineIndent = _inheritedFormat.FirstLineIndent ?? -18 };
                 var layout = document.GetSectionLayouts()[IndexAtParagraph(document, paragraph.Id)];
-                _formatWidth = layout.Columns.GetColumns(layout.Page)[0].Width;
+                _formatWidth = layout.Columns.GetColumns(layout.ResolvePage())[0].Width;
                 var direct = selectedLevel is not null ? TextNumbering.LevelLayout(selectedLevel) : paragraph.Layout ?? TextParagraphLayout.Empty;
                 IndentLeft = Format(direct.LeftIndent);
                 IndentFirst = Format(direct.FirstLineIndent);

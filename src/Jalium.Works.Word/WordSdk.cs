@@ -17,6 +17,17 @@ public static partial class WordSdk
     public static WorksSession FromDocument(TextDocument document) => WorksSdk.FromDocument(document);
     public static TextDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<TextDocument>(session, revision);
 
+    /// <summary>Sets the first or anchored section's paper and margins in points. An anchored section inherits when page is null.</summary>
+    /// <param name="binding">Optional document-wide arrangement for margins and gutters.</param>
+    public static EditResult SetPageSetup(WorksSession session, PageSetup? page, Guid? afterParagraphId = null,
+        TextPageBinding? binding = null, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        return session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "word.page-setup",
+            [new SetTextPageSetup(page, afterParagraphId, binding)]));
+    }
+
     public static Task<WorksSession> OpenAsync(string path, CancellationToken cancellationToken = default) =>
         ProductSession.OpenAsync(WorksSdk.OpenAsync(path, cancellationToken), DocumentKind.Text);
 

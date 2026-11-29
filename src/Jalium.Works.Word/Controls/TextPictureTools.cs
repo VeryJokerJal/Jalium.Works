@@ -37,7 +37,8 @@ public partial class WordEditor
                 Report?.Invoke("正文在选择图片时发生变化，请在新位置插入。");
                 return;
             }
-            double width = Math.Min(asset.PixelWidth * .75, Math.Min(360, document.Page.Width - document.Page.Left - document.Page.Right));
+            var page = document.GetSectionLayouts()[CaretSectionIndex(document)].ResolvePage();
+            double width = Math.Min(asset.PixelWidth * .75, Math.Min(360, page.Width - page.Left - page.Right));
             double height = width * asset.PixelHeight / asset.PixelWidth;
             if (height > 360)
             {

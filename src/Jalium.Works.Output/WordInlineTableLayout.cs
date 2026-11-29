@@ -96,7 +96,7 @@ public static partial class DocumentOutput
                 {
                     token.ThrowIfCancellationRequested();
                     var layout = sections[section];
-                    var page = layout.Page;
+                    var page = layout.ResolvePage();
                     double width = Math.Min(availableWidth, layout.Columns.GetColumns(page).Min(column => column.Width));
                     float height = (float)(page.Height - page.Top - page.Bottom);
                     var grid = new TextTableGrid(table);

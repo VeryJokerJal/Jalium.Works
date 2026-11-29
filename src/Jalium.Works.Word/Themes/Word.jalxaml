@@ -6,6 +6,15 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <Style x:Key="Works.WordPageLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
+    <Setter Property="Margin" Value="0,0,0,4" />
+  </Style>
+  <Style x:Key="Works.WordPageOutline" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="3" />
+  </Style>
   <DataTemplate x:Key="Works.TextNavigationRow">
     <StackPanel>
       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -1020,6 +1029,8 @@
                     <sdk:WorkButton Content="A4" Command="{Binding PaperCommand}" CommandParameter="A4" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="Letter" Command="{Binding PaperCommand}" CommandParameter="Letter" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="切换方向" Command="{Binding PaperCommand}" CommandParameter="Rotate" Height="30" Padding="8,0" />
+                    <sdk:WorkButton Content="页面设置" Command="{Binding Sections.TogglePageSetup}" IsCurrent="{Binding Sections.PageSetupOpen}"
+                                    Height="30" Padding="8,0" AccessibleName="页面设置" />
                     <sdk:WorkButton Content="分节与分栏" Command="{Binding Sections.Toggle}" IsCurrent="{Binding Sections.SectionLayoutOpen}"
                                     Height="30" Padding="8,0" AccessibleName="分节与分栏设置" />
                   </StackPanel>
@@ -1593,24 +1604,22 @@
                                   Command="{Binding Sections.ClosePane}" AccessibleName="关闭格式窗格" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Sections.PaneTitle}" FontSize="18" VerticalAlignment="Center" />
                 </DockPanel>
+                <Border DockPanel.Dock="Top" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7"
+                        Padding="6" Margin="0,0,0,8" Visibility="{Binding Sections.SectionNavigatorVisibility}">
+                  <DockPanel>
+                    <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="32" Icon="&#xE76B;"
+                                    Command="{Binding Sections.Previous}" AccessibleName="上一节" />
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Icon="&#xE76C;"
+                                    Command="{Binding Sections.Next}" AccessibleName="下一节" />
+                    <sdk:WorkButton Content="{Binding Sections.Position}" Command="{Binding Sections.FollowCaret}" Height="30"
+                                    HorizontalAlignment="Center" AccessibleName="转到光标所在节" ToolTip="转到光标所在节" />
+                  </DockPanel>
+                </Border>
                 <Grid>
                 <ScrollViewer Visibility="{Binding Sections.SectionLayoutVisibility}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
-                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="6" Margin="0,0,0,8">
-                      <DockPanel>
-                        <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="32" Icon="&#xE76B;"
-                                        Command="{Binding Sections.Previous}" AccessibleName="上一节" />
-                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Icon="&#xE76C;"
-                                        Command="{Binding Sections.Next}" AccessibleName="下一节" />
-                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Sections.Position}" FontWeight="SemiBold"
-                                   HorizontalAlignment="Center" VerticalAlignment="Center" />
-                      </DockPanel>
-                    </Border>
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,13">
-                      <sdk:WorkButton Content="光标所在节" Command="{Binding Sections.FollowCaret}" Height="32" Padding="8,0" />
-                      <sdk:WorkButton Content="在光标段落后分节" Icon="&#xE710;" Style="{StaticResource Works.Primary}"
-                                      Command="{Binding Sections.AddBreak}" Height="32" Padding="8,0" Margin="5,0,0,0" />
-                    </StackPanel>
+                    <sdk:WorkButton Content="在光标段落后分节" Icon="&#xE710;" Style="{StaticResource Works.Primary}"
+                                    Command="{Binding Sections.AddBreak}" Height="32" Padding="8,0" HorizontalAlignment="Left" Margin="0,0,0,13" />
                     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                             BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,12">
                       <StackPanel>
@@ -1825,6 +1834,145 @@
                     </Border>
                   </StackPanel>
                 </ScrollViewer>
+
+                <DockPanel Visibility="{Binding Sections.PageSetupVisibility}">
+                  <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Warn}"
+                                 Text="{Binding Sections.PageSetupError}" Visibility="{Binding Sections.PageSetupErrorVisibility}"
+                                 TextWrapping="Wrap" Margin="0,0,0,8" />
+                      <DockPanel>
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用设置"
+                                        Height="34" Command="{Binding Sections.ApplyPageSetup}" AccessibleName="应用页面设置" />
+                        <sdk:WorkButton DockPanel.Dock="Left" Content="页面预览" Height="34" Command="{Binding Sections.PreviewColumns}" />
+                      </DockPanel>
+                    </StackPanel>
+                  </Border>
+                  <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,0,0,10">
+                      <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                              BorderThickness="1" CornerRadius="9" Margin="0,0,0,12" Padding="9,8" MinHeight="94">
+                        <Grid>
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="116" />
+                            <ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <StackPanel Visibility="{Binding Sections.FacingPageVisibility}" Margin="0,0,6,0">
+                              <Border Style="{StaticResource Works.WordPageOutline}" Width="{Binding Sections.PagePreviewWidth}"
+                                      Height="{Binding Sections.PagePreviewHeight}" Padding="{Binding Sections.LeftPagePadding}">
+                                <Border Background="{DynamicResource Works.Selection}" CornerRadius="1" />
+                              </Border>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Sections.LeftPageLabel}"
+                                         HorizontalAlignment="Center" Margin="0,3,0,0" />
+                            </StackPanel>
+                            <StackPanel>
+                              <Border Style="{StaticResource Works.WordPageOutline}" Width="{Binding Sections.PagePreviewWidth}"
+                                      Height="{Binding Sections.PagePreviewHeight}" Padding="{Binding Sections.RightPagePadding}">
+                                <Border Background="{DynamicResource Works.Selection}" CornerRadius="1" />
+                              </Border>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Sections.RightPageLabel}"
+                                         HorizontalAlignment="Center" Margin="0,3,0,0" />
+                            </StackPanel>
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Margin="7,0,0,0" VerticalAlignment="Center">
+                            <DockPanel Margin="0,0,0,5">
+                              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="全文" />
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="版式" />
+                            </DockPanel>
+                            <ComboBox Style="{StaticResource Works.PictureSelect}" Height="34" IsEnabled="{Binding Sections.IsEditable}"
+                                      SelectedIndex="{Binding Sections.PageBindingChoice, Mode=TwoWay}" automation:AutomationProperties.Name="全文页面版式">
+                              <ComboBoxItem Content="普通页边距" />
+                              <ComboBoxItem Content="镜像页边距" />
+                              <ComboBoxItem Content="顶部装订线" />
+                            </ComboBox>
+                          </StackPanel>
+                        </Grid>
+                      </Border>
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,8">
+                          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="本节 · 磅" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="页边距与装订线" />
+                        </DockPanel>
+                        <UniformGrid Columns="2" Margin="0,0,0,7">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="{Binding Sections.DraftLeftLabel}" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                     Text="{Binding Sections.MarginLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="{Binding Sections.DraftLeftLabel}" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="{Binding Sections.DraftRightLabel}" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                     Text="{Binding Sections.MarginRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="{Binding Sections.DraftRightLabel}" />
+                          </StackPanel>
+                        </UniformGrid>
+                        <UniformGrid Columns="2" Margin="0,0,0,7">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="顶部" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                     Text="{Binding Sections.MarginTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="顶部页边距（磅）" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="底部" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                     Text="{Binding Sections.MarginBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="底部页边距（磅）" />
+                          </StackPanel>
+                        </UniformGrid>
+                        <UniformGrid Columns="2">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="装订线宽度" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                     Text="{Binding Sections.GutterWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="装订线宽度（磅）" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0" Visibility="{Binding Sections.GutterSideVisibility}">
+                            <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="装订侧" />
+                            <ComboBox Style="{StaticResource Works.PictureSelect}" Height="32" IsEnabled="{Binding Sections.IsEditable}"
+                                      SelectedIndex="{Binding Sections.GutterSideChoice, Mode=TwoWay}"
+                                      automation:AutomationProperties.Name="奇数页装订侧">
+                              <ComboBoxItem Content="左侧" />
+                              <ComboBoxItem Content="右侧" />
+                            </ComboBox>
+                          </StackPanel>
+                        </UniformGrid>
+                      </StackPanel>
+
+                      <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,8,0,0" Margin="0,10,0,0">
+                        <StackPanel>
+                          <DockPanel Margin="0,0,0,5">
+                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="本节 · 磅" />
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="纸张" />
+                          </DockPanel>
+                          <UniformGrid Columns="2" Margin="0,0,0,4">
+                            <StackPanel Margin="0,0,4,0">
+                              <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="宽度" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                       Text="{Binding Sections.PageWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="纸张宽度（磅）" />
+                            </StackPanel>
+                            <StackPanel Margin="4,0,0,0">
+                              <TextBlock Style="{StaticResource Works.WordPageLabel}" Text="高度" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" IsReadOnly="{Binding Sections.IsReadOnly}"
+                                       Text="{Binding Sections.PageHeight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="纸张高度（磅）" />
+                            </StackPanel>
+                          </UniformGrid>
+                          <StackPanel Orientation="Horizontal">
+                            <sdk:WorkButton Content="A4" Command="{Binding Sections.ResizePageDraft}" CommandParameter="A4" Height="30" Padding="8,0" />
+                            <sdk:WorkButton Content="Letter" Command="{Binding Sections.ResizePageDraft}" CommandParameter="Letter" Height="30" Padding="8,0" />
+                            <sdk:WorkButton Content="切换方向" Command="{Binding Sections.ResizePageDraft}" CommandParameter="Rotate" Height="30" Padding="8,0" />
+                            <sdk:WorkButton Content="沿用上节" Command="{Binding Sections.InheritPageSetup}" IsCurrent="{Binding Sections.IsPageDraftInherited}"
+                                            Visibility="{Binding Sections.BreakVisibility}" Height="30" Padding="8,0" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                    </StackPanel>
+                  </ScrollViewer>
+                </DockPanel>
 
                 <DockPanel Visibility="{Binding Sections.ParagraphLayoutVisibility}">
                   <DockPanel DockPanel.Dock="Top" Visibility="{Binding Sections.FormatScopeVisibility}" Margin="0,0,0,10">

@@ -96,11 +96,38 @@ public sealed record TextParagraph(
 
 public sealed record PageSetup(
     double Width = 595.28, double Height = 841.89,
-    double Left = 56.7, double Top = 56.7, double Right = 56.7, double Bottom = 56.7);
+    double Left = 56.7, double Top = 56.7, double Right = 56.7, double Bottom = 56.7)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double Gutter { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GutterOnRight { get; init; }
+
+    /// <summary>Resolves physical page margins in points using the logical page number.</summary>
+    public PageSetup ResolveMargins(TextPageBinding binding, int pageNumber)
+    {
+        bool mirroredEven = binding == TextPageBinding.Mirrored && pageNumber % 2 == 0;
+        if (!mirroredEven && Gutter == 0 && !GutterOnRight) return this;
+        double left = mirroredEven ? Right : Left;
+        double right = mirroredEven ? Left : Right;
+        if (binding == TextPageBinding.Top)
+            return new(Width, Height, left, Top + Gutter, right, Bottom);
+        return GutterOnRight != mirroredEven
+            ? new(Width, Height, left, Top, right + Gutter, Bottom)
+            : new(Width, Height, left + Gutter, Top, right, Bottom);
+    }
+}
+
+public enum TextPageBinding { Standard, Mirrored, Top }
 
 public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragraphs, PageSetup Page)
     : OfficeDocument(Id)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public TextPageBinding PageBinding { get; init; }
+
+    public PageSetup GetFirstPageGeometry() => Page.ResolveMargins(PageBinding, FirstPageNumber ?? 1);
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextStyleSheet? Styles { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

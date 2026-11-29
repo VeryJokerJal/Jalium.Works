@@ -52,7 +52,8 @@ public sealed class WordRichPastePreview
         var replacement = new List<TextParagraph> { left };
         var incomingTables = ImmutableArray.CreateBuilder<TextTable>();
         bool firstBlock = true, endsWithTable = false;
-        double width = document.Page.Width - document.Page.Left - document.Page.Right;
+        var page = document.GetFirstPageGeometry();
+        double width = page.Width - page.Left - page.Right;
         foreach (var block in Source.Blocks)
         {
             if (block is WorksRichParagraph source)

@@ -388,7 +388,8 @@ public static partial class DocumentStore
                     "所在页已删除的批注仍可在 JWORK 中保留，但无法写入 PPTX 的幻灯片批注部件。"));
         }
         if (document is TextDocument text && format == DocumentFormat.Text
-            && (text.Page != new PageSetup() || !text.Tables.IsEmpty || !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
+            && (text.Page != new PageSetup() || text.PageBinding != TextPageBinding.Standard || !text.Tables.IsEmpty ||
+                !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
                 || !text.SectionBreaks.IsEmpty || text.FirstPageNumber is not null || !text.Notes.IsEmpty || !text.Figures.IsEmpty
                 || text.Styles is not null || text.Paragraphs.Any(p => p.Role != ParagraphRole.Body || p.Alignment != ParagraphAlignment.Left ||
                     !p.Links.IsEmpty || !p.Bookmarks.IsEmpty || p.Runs.Any(run => run.Equation is not null || run.ContentControl is not null || run.Format != new TextFormat()))))

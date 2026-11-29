@@ -35,8 +35,9 @@ public static partial class DocumentOutput
                 if (paragraph.Id == anchor) break;
             }
         var section = layouts[sectionIndex];
-        double limit = availableWidth ?? section.Columns.GetColumns(section.Page).Min(column => column.Width);
-        float height = (float)(section.Page.Height - section.Page.Top - section.Page.Bottom);
+        var page = section.ResolvePage();
+        double limit = availableWidth ?? section.Columns.GetColumns(page).Min(column => column.Width);
+        float height = (float)(page.Height - page.Top - page.Bottom);
         settings ??= FixedPageSettings.Capture();
         using var renderer = new PageRenderer(new(0, document), cancellationToken, settings.CalculationTime, culture: settings.GetCulture())
         {

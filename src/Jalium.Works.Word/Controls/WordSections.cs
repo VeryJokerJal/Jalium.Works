@@ -24,11 +24,14 @@ public partial class WordEditor
 
     private sealed partial class SectionTools : Bindable
     {
+        private enum Pane { Sections, Paragraph, Page }
+
         private readonly WordEditor _owner;
         private TextDocument? _document;
         private Guid? _anchor;
         private int _index;
         private bool _isOpen;
+        private Pane _pane;
         private string _pageNumber = "";
         private string _columnCount = "1", _columnGap = "36", _customWidths = "", _customGaps = "";
         private bool _columnSeparator, _customColumns;
@@ -37,8 +40,12 @@ public partial class WordEditor
         internal SectionTools(WordEditor owner)
         {
             _owner = owner;
-            Toggle = new(() => TogglePane(paragraph: false), () => _owner.Session is not null);
-            ToggleParagraphLayout = new(() => TogglePane(paragraph: true), () => _owner.Session is not null);
+            Toggle = new(() => TogglePane(Pane.Sections), () => _owner.Session is not null);
+            ToggleParagraphLayout = new(() => TogglePane(Pane.Paragraph), () => _owner.Session is not null);
+            TogglePageSetup = new(() => TogglePane(Pane.Page), () => _owner.Session is not null);
+            ResizePageDraft = new(value => { if (value is string option) ResizeDraftPaper(option); }, _ => _owner.CanEdit);
+            InheritPageSetup = new(InheritPageDraft, () => _owner.CanEdit && _anchor is not null);
+            ApplyPageSetup = new(CommitPageSetup, () => _owner.CanEdit && PageSetupOpen && _layout is not null);
             ClosePane = new(Close, () => IsOpen);
             SelectParagraphLayoutTab = new(value => SelectFormatTab(value is "Tabs"));
             ApplyParagraphLayout = new(() => ApplyFormat(reset: false), () => CanSetParagraphLayout);
@@ -92,6 +99,18 @@ public partial class WordEditor
             }
         }
         public Visibility Visibility => UiState.Visible(IsOpen);
+        public bool ParagraphLayoutOpen => IsOpen && _pane == Pane.Paragraph;
+        public bool SectionLayoutOpen => IsOpen && _pane == Pane.Sections;
+        public bool PageSetupOpen => IsOpen && _pane == Pane.Page;
+        public Visibility SectionLayoutVisibility => UiState.Visible(SectionLayoutOpen);
+        public Visibility PageSetupVisibility => UiState.Visible(PageSetupOpen);
+        public Visibility SectionNavigatorVisibility => UiState.Visible(IsOpen && _pane != Pane.Paragraph);
+        public string PaneTitle => _pane switch
+        {
+            Pane.Paragraph => "段落格式",
+            Pane.Page => "页面设置",
+            _ => "分节与分栏"
+        };
         public Visibility BreakVisibility => UiState.Visible(_anchor is not null);
         public bool IsReadOnly => !_owner.CanEdit;
         public bool IsEditable => _owner.CanEdit;
@@ -125,7 +144,7 @@ public partial class WordEditor
         public bool OneColumn => _layout?.Columns.Count == 1;
         public bool TwoColumns => _layout?.Columns is { Count: 2 } layout && layout.CustomColumns.IsDefaultOrEmpty;
         public bool ThreeColumns => _layout?.Columns is { Count: 3 } layout && layout.CustomColumns.IsDefaultOrEmpty;
-        public string ColumnArea => _layout is { Page: var page } ? $"正文宽 {page.Width - page.Left - page.Right:0.##} 磅" : "";
+        public string ColumnArea => _layout?.ResolvePage() is { } page ? $"正文宽 {page.Width - page.Left - page.Right:0.##} 磅" : "";
 
         internal void Close() => IsOpen = false;
 
@@ -134,7 +153,7 @@ public partial class WordEditor
             bool newDocument = _document?.Id != document.Id;
             _document = document;
             if (newDocument) _anchor = null;
-            if (IsOpen) Select(IndexOf(document, _anchor), refresh: true);
+            if (IsOpen) Select(IndexOf(document, _anchor), refresh: !newDocument);
         }
 
         internal void Requery()
@@ -143,6 +162,10 @@ public partial class WordEditor
             Notify(nameof(IsEditable));
             Toggle.Requery();
             ToggleParagraphLayout.Requery();
+            TogglePageSetup.Requery();
+            ResizePageDraft.Requery();
+            InheritPageSetup.Requery();
+            ApplyPageSetup.Requery();
             ClosePane.Requery();
             Previous.Requery();
             Next.Requery();
@@ -169,9 +192,9 @@ public partial class WordEditor
             ParagraphTypography.Requery();
         }
 
-        private void TogglePane(bool paragraph)
+        private void TogglePane(Pane pane)
         {
-            if (IsOpen && _paragraphMode == paragraph) { Close(); return; }
+            if (IsOpen && _pane == pane) { Close(); return; }
             var tools = _owner._tools;
             if (!tools.PageBands.Close() || !tools.Pictures.Close()) return;
             tools.TablesVisible = false;
@@ -180,7 +203,7 @@ public partial class WordEditor
             tools.Protection.Close();
             tools.MailMerge.Close();
             _owner.CloseReferences();
-            _paragraphMode = paragraph;
+            _pane = pane;
             IsOpen = true;
             NotifyPaneMode();
             SelectCaretSection();
@@ -192,8 +215,11 @@ public partial class WordEditor
             Notify(nameof(PaneTitle));
             Notify(nameof(ParagraphLayoutOpen));
             Notify(nameof(SectionLayoutOpen));
+            Notify(nameof(PageSetupOpen));
             Notify(nameof(ParagraphLayoutVisibility));
             Notify(nameof(SectionLayoutVisibility));
+            Notify(nameof(PageSetupVisibility));
+            Notify(nameof(SectionNavigatorVisibility));
             ClosePane.Requery();
         }
 
@@ -202,15 +228,21 @@ public partial class WordEditor
             if (_document is not { } document || index < 0 || index > document.SectionBreaks.Length) return;
             var next = document.GetSectionLayouts()[index];
             Guid? anchor = index == 0 ? null : document.SectionBreaks[index - 1].AfterParagraphId;
+            bool inherits = index > 0 && document.SectionBreaks[index - 1].Page is null;
+            bool reloadPage = !refresh || _anchor != anchor || _layout?.Page != next.Page ||
+                _layout?.PageBinding != next.PageBinding || _sourcePageInherited != inherits;
             if (!refresh || _anchor != anchor || _layout?.PageNumberStart != next.PageNumberStart)
                 PageNumber = next.PageNumberStart?.ToString(CultureInfo.CurrentCulture) ?? "";
-            if (!refresh || _anchor != anchor || _layout?.Columns != next.Columns || _layout?.Page != next.Page)
+            if (!refresh || _anchor != anchor || _layout?.Columns != next.Columns || _layout?.Page != next.Page ||
+                _layout?.PageBinding != next.PageBinding)
                 PopulateColumns(next);
             if (!refresh || _anchor != anchor || _layout?.LineNumbering != next.LineNumbering || _layout?.DocumentGrid != next.DocumentGrid)
                 PopulateTypography(next);
             _anchor = anchor;
             _index = index;
             _layout = next;
+            if (PageSetupOpen && reloadPage)
+                LoadPageDraft(next.Page, next.PageBinding, inherits);
             Notify(nameof(Position));
             Notify(nameof(PaperSize));
             Notify(nameof(BreakVisibility));
@@ -260,19 +292,9 @@ public partial class WordEditor
         private void ChangePaper(string option)
         {
             if (_layout is not { } layout) return;
-            var page = layout.Page;
-            bool horizontal = page.Width > page.Height;
-            var next = option switch
-            {
-                "A4" => page with { Width = horizontal ? 841.89 : 595.28, Height = horizontal ? 595.28 : 841.89 },
-                "Letter" => page with { Width = horizontal ? 792 : 612, Height = horizontal ? 612 : 792 },
-                "Rotate" => page with { Width = page.Height, Height = page.Width },
-                _ => null
-            };
-            if (ActiveBreak() is { } section)
-                _owner.Execute(new SetTextSectionBreak(section with { Page = next }));
-            else if (next is not null)
-                _owner.Execute(new SetPageSetup(next));
+            var next = ResizePaper(layout.Page, option);
+            if (next is not null || option == "Inherit" && _anchor is not null)
+                _owner.Execute(new SetTextPageSetup(next, _anchor));
         }
 
         private void ApplyPageNumber()
@@ -295,7 +317,7 @@ public partial class WordEditor
         private void PopulateColumns(TextSectionLayout layout)
         {
             var columns = layout.Columns;
-            var geometry = columns.GetColumns(layout.Page);
+            var geometry = columns.GetColumns(layout.ResolvePage());
             ColumnCount = columns.Count.ToString(CultureInfo.CurrentCulture);
             ColumnGap = Measure(columns.Gap);
             ColumnSeparator = columns.Separator;

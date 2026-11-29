@@ -61,6 +61,8 @@ public sealed record SetFirstPageNumber(int? Number) : DocumentEdit
 public sealed record TextSectionLayout(TextSectionStart Start, PageSetup Page, PageHeaderFooter? HeaderFooter, int? PageNumberStart,
     TextPageDecorations? Decorations = null)
 {
+    public TextPageBinding PageBinding { get; init; }
+    public PageSetup ResolvePage(int pageNumber = 1) => Page.ResolveMargins(PageBinding, pageNumber);
     public TextColumnLayout Columns { get; init; } = new();
     public TextLineNumbering? LineNumbering { get; init; }
     public TextDocumentGrid? DocumentGrid { get; init; }
@@ -80,7 +82,7 @@ internal static class TextSections
         var columns = document.Columns ?? new TextColumnLayout();
         layouts.Add(new(TextSectionStart.NextPage, page, bands, document.FirstPageNumber, decorations)
         {
-            Columns = columns, LineNumbering = document.LineNumbering, DocumentGrid = document.DocumentGrid
+            PageBinding = document.PageBinding, Columns = columns, LineNumbering = document.LineNumbering, DocumentGrid = document.DocumentGrid
         });
         foreach (var section in document.SectionBreaks)
         {
@@ -90,7 +92,7 @@ internal static class TextSections
             columns = section.Columns ?? columns;
             layouts.Add(new(section.Start, page, bands, section.PageNumberStart, decorations)
             {
-                Columns = columns, LineNumbering = section.LineNumbering, DocumentGrid = section.DocumentGrid
+                PageBinding = document.PageBinding, Columns = columns, LineNumbering = section.LineNumbering, DocumentGrid = section.DocumentGrid
             });
         }
         return layouts.MoveToImmutable();
@@ -115,7 +117,9 @@ internal static class TextSections
     internal static void Validate(TextDocument document)
     {
         ValidatePageNumber(document.FirstPageNumber);
-        var effectivePage = document.Page;
+        if (!Enum.IsDefined(document.PageBinding))
+            throw new InvalidDataException("未知的页边距装订方式。");
+        var effectivePage = DocumentValidation.TextPage(document.Page, document.PageBinding);
         var effectiveColumns = document.Columns;
         effectiveColumns?.GetColumns(effectivePage);
         TextPageTypography.Validate(document.LineNumbering, document.DocumentGrid);
@@ -133,10 +137,7 @@ internal static class TextSections
             if (document.Paragraphs[position].Runs.Any(run => run.ContentControl?.Block == true))
                 throw new InvalidDataException("块级内容控件与分节符需要分别使用独立段落。");
             if (section.Page is { } page)
-            {
-                DocumentValidation.Page(page);
-                effectivePage = page;
-            }
+                effectivePage = DocumentValidation.TextPage(page, document.PageBinding);
             effectiveColumns = section.Columns ?? effectiveColumns;
             effectiveColumns?.GetColumns(effectivePage);
             TextPageTypography.Validate(section.LineNumbering, section.DocumentGrid);

@@ -195,10 +195,11 @@ public partial class WordEditor : DocumentPane
         RefreshNotes(document);
         RefreshReferences(document);
         if (IsPageViewOpen && !_showingMergePreview) _pageView?.SetSnapshot(snapshot);
-        PaperWidth = document.Page.Width * DipsPerPoint;
-        PaperHeight = document.Page.Height * DipsPerPoint;
-        PaperPadding = new Thickness(document.Page.Left * DipsPerPoint, document.Page.Top * DipsPerPoint,
-            document.Page.Right * DipsPerPoint, document.Page.Bottom * DipsPerPoint);
+        var page = document.GetFirstPageGeometry();
+        PaperWidth = page.Width * DipsPerPoint;
+        PaperHeight = page.Height * DipsPerPoint;
+        PaperPadding = new Thickness(page.Left * DipsPerPoint, page.Top * DipsPerPoint,
+            page.Right * DipsPerPoint, page.Bottom * DipsPerPoint);
         _tools.SetPage(document.Page);
         _tools.Sections.Refresh(document);
         _tools.Equations.Refresh(document);
@@ -382,7 +383,8 @@ public partial class WordEditor : DocumentPane
         Guid? anchor = p is not null && _paragraphMap.TryGetValue(p, out var identity) ? identity.Id : doc.Paragraphs[^1].Id;
         if (anchor is { } id && !doc.Paragraphs.Any(para => para.Id == id))
             anchor = doc.Paragraphs[^1].Id;
-        double width = (doc.Page.Width - doc.Page.Left - doc.Page.Right) / 3;
+        var page = doc.GetSectionLayouts()[CaretSectionIndex(doc)].ResolvePage();
+        double width = (page.Width - page.Left - page.Right) / 3;
         var table = new TextTable(Guid.NewGuid(), anchor, [width, width, width],
             [TextTableRow.Create(3) with { Header = true }, TextTableRow.Create(3), TextTableRow.Create(3)]);
         if (Execute(new ReplaceParagraphs(doc.Paragraphs, doc.Tables.Add(table))))
@@ -811,19 +813,20 @@ public partial class WordEditor : DocumentPane
 
     private void Paper(string change)
     {
-        if (Session?.Snapshot.Document is not TextDocument text)
-            return;
-        var page = text.Page;
-        if (change == "Rotate")
-            page = page with { Width = page.Height, Height = page.Width };
-        else
+        if (Session?.Snapshot.Document is TextDocument text && ResizePaper(text.Page, change) is { } page)
+            Execute(new SetPageSetup(page));
+    }
+
+    private static PageSetup? ResizePaper(PageSetup page, string change)
+    {
+        bool horizontal = page.Width > page.Height;
+        return change switch
         {
-            bool horizontal = page.Width > page.Height;
-            double width = change == "Letter" ? 612 : 595.28;
-            double height = change == "Letter" ? 792 : 841.89;
-            page = page with { Width = horizontal ? height : width, Height = horizontal ? width : height };
-        }
-        Execute(new SetPageSetup(page));
+            "A4" => page with { Width = horizontal ? 841.89 : 595.28, Height = horizontal ? 595.28 : 841.89 },
+            "Letter" => page with { Width = horizontal ? 792 : 612, Height = horizontal ? 612 : 792 },
+            "Rotate" => page with { Width = page.Height, Height = page.Width },
+            _ => null
+        };
     }
 
     private static TextAlignment ToAlignment(ParagraphAlignment alignment) => alignment switch

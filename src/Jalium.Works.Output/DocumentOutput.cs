@@ -326,19 +326,16 @@ public static partial class DocumentOutput
             WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null)
         {
             int sectionIndex = 0;
-            var setup = layouts[0].Page;
-            float pageWidth = (float)(setup.Width - setup.Left - setup.Right);
-            float pageLeft = (float)setup.Left, top = (float)setup.Top, bottom = (float)(setup.Height - setup.Bottom);
-            var columns = layouts[0].Columns.GetColumns(setup);
+            int displayedNumber = layouts[0].PageNumberStart ?? 1;
+            var (setup, pageWidth, pageLeft, top, bottom, columns) = PageGeometry();
             int columnIndex = 0;
             float width = (float)columns[0].Width, left = pageLeft;
             float columnTop = top, bandEnd = top, occupiedEnd = top;
             var floating = !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Picture?.Anchor is not null))
                 ? new FloatingWordPage() : null;
             var pageBands = layouts[0].HeaderFooter;
-            bool alternatingPages = pageBands?.DifferentEvenPages == true;
+            bool alternatingPages = pageBands?.DifferentEvenPages == true || document.PageBinding == TextPageBinding.Mirrored;
             int pageNumber = 1;
-            int displayedNumber = layouts[0].PageNumberStart ?? 1;
             int? nextDisplayedNumber = null;
             int nextLineNumber = layouts[0].LineNumbering?.Start ?? 1;
             bool firstInSection = true;
@@ -690,7 +687,7 @@ public static partial class DocumentOutput
             {
                 var previousNumbering = layouts[sectionIndex].LineNumbering;
                 var next = layouts[sectionIndex + 1];
-                bool samePage = next.Page == setup;
+                bool samePage = next.ResolvePage(displayedNumber) == setup;
                 bool sameColumns = samePage && layouts[sectionIndex].Columns.HasSameGeometry(next.Columns, setup);
                 if (next.Start == TextSectionStart.Continuous && samePage && (sameColumns || Math.Max(position, bandEnd) + 18 <= BodyBottom()))
                 {
@@ -733,12 +730,6 @@ public static partial class DocumentOutput
 
                 sectionIndex++;
                 BeginSectionNumbering(previousNumbering);
-                setup = next.Page;
-                pageLeft = (float)setup.Left;
-                top = (float)setup.Top;
-                pageWidth = (float)(setup.Width - setup.Left - setup.Right);
-                bottom = (float)(setup.Height - setup.Bottom);
-                columns = next.Columns.GetColumns(setup);
                 return OpenPage(true, restart);
             }
 
@@ -761,11 +752,20 @@ public static partial class DocumentOutput
                 if (++pageNumber > PageLimit) throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
                 pageBands = layouts[sectionIndex].HeaderFooter;
                 displayedNumber = restart ?? nextDisplayedNumber ?? displayedNumber + 1;
+                (setup, pageWidth, pageLeft, top, bottom, columns) = PageGeometry();
                 nextDisplayedNumber = null;
                 firstInSection = first;
                 BeginTextPage(showDecorations, continuationOnly);
                 position = top;
                 return true;
+            }
+
+            (PageSetup Setup, float Width, float Left, float Top, float Bottom, ImmutableArray<TextColumn> Columns) PageGeometry()
+            {
+                var layout = layouts[sectionIndex];
+                var page = layout.ResolvePage(displayedNumber);
+                return (page, (float)(page.Width - page.Left - page.Right), (float)page.Left, (float)page.Top,
+                    (float)(page.Height - page.Bottom), layout.Columns.GetColumns(page));
             }
 
             void BeginTextPage(bool showDecorations = true, bool continuationOnly = false)

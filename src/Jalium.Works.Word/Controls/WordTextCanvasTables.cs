@@ -94,7 +94,8 @@ public sealed partial class WordTextCanvas
     private void RequestInlineTableLayout()
     {
         if (!IsLoaded || _inlineTableDocument is not { Tables.IsEmpty: false } document) return;
-        double available = document.Page.Width - document.Page.Left - document.Page.Right;
+        var page = document.GetFirstPageGeometry();
+        double available = page.Width - page.Left - page.Right;
         if (RenderSize.Width > 0)
             available = Math.Min(available, (RenderSize.Width - InlineTableLeft - BorderThickness.Right - Padding.Right) / DipsPerPoint);
         double width = Math.Max(1, Math.Floor(available * 4) / 4);
@@ -138,7 +139,8 @@ public sealed partial class WordTextCanvas
     }
 
     private static bool SameInlineTables(TextDocument previous, TextDocument current) =>
-        previous.Tables == current.Tables && previous.Page == current.Page && previous.SectionBreaks == current.SectionBreaks &&
+        previous.Tables == current.Tables && previous.Page == current.Page && previous.PageBinding == current.PageBinding &&
+        previous.SectionBreaks == current.SectionBreaks &&
         previous.Columns == current.Columns && previous.Styles == current.Styles && previous.Assets == current.Assets &&
         previous.Lists == current.Lists && previous.ListStyles == current.ListStyles && previous.Notes == current.Notes &&
         previous.NoteSettings == current.NoteSettings && previous.PunctuationCompression == current.PunctuationCompression &&

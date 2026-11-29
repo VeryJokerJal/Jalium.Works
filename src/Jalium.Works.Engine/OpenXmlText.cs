@@ -7,6 +7,9 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static readonly Guid NestedTableGap = new("a1530255-975a-4869-adee-88bec06b6c3a");
+    private static readonly Guid InheritedPageSetup = new("f4d17383-ae8f-4777-89ee-641f90f3e429");
+
+    private static string InheritedPageSetupKey(int section) => $"section:{section}:inheritedPageSetup";
 
     private static TextDocument ReadText(PackageReader package, string part, XElement main,
         ImmutableArray<CompatibilityNotice>.Builder notices)
@@ -74,6 +77,11 @@ internal static partial class OpenXmlFormat
         if (Child(settings, "mailMerge") is not null)
             notices.Add(Loss("DOC-MAIL-MERGE-CONNECTION", part, "原生邮件合并连接和查询仍由源文件保留。可在 Jalium Word 中绑定本地数据副本。"));
         bool evenPages = PageFlag(Child(settings, "evenAndOddHeaders"));
+        bool mirrored = PageFlag(Child(settings, "mirrorMargins"));
+        bool topGutter = PageFlag(Child(settings, "gutterAtTop"));
+        if (mirrored && topGutter)
+            notices.Add(Loss("DOC-PAGE-BINDING", part, "源文件同时设置镜像页边距和顶部装订线，预览使用镜像页边距。"));
+        var binding = mirrored ? TextPageBinding.Mirrored : topGutter ? TextPageBinding.Top : TextPageBinding.Standard;
         var protection = ReadWordEditingProtection(settings, part, notices);
         var compression = ReadPunctuationCompression(settings, part, notices);
         var layouts = new TextSectionLayout[sectionEnds.Count + 1];
@@ -86,7 +94,8 @@ internal static partial class OpenXmlFormat
             var fallback = index < sectionEnds.Count && Attr(Child(properties, "type"), "val") is "continuous" or "nextColumn"
                 ? layouts[index + 1].Page : defaults;
             watermarks[index] = [];
-            layouts[index] = ReadTextSection(package, part, properties, fallback, index == 0 && evenPages, notices, index, watermarkReader, watermarks[index]);
+            layouts[index] = ReadTextSection(package, part, properties, fallback, binding, index == 0 && evenPages,
+                notices, index, watermarkReader, watermarks[index]);
         }
         var inheritedDecorations = new TextPageDecorations();
         for (int index = 0; index < layouts.Length; index++)
@@ -104,7 +113,10 @@ internal static partial class OpenXmlFormat
         for (int index = 0; index < sectionEnds.Count; index++)
         {
             var layout = layouts[index + 1];
-            breaks.Add(new(sectionEnds[index].Paragraph, layout.Start, layout.Page, layout.HeaderFooter, layout.PageNumberStart, layout.Decorations)
+            bool inheritsPage = layout.Page == layouts[index].Page &&
+                package.Identity(InheritedPageSetupKey(index + 1)) == InheritedPageSetup;
+            breaks.Add(new(sectionEnds[index].Paragraph, layout.Start, inheritsPage ? null : layout.Page, layout.HeaderFooter,
+                layout.PageNumberStart, layout.Decorations)
             {
                 Columns = layout.Columns == new TextColumnLayout() && layouts[index].Columns == layout.Columns ? null : layout.Columns,
                 LineNumbering = layout.LineNumbering, DocumentGrid = layout.DocumentGrid
@@ -118,6 +130,7 @@ internal static partial class OpenXmlFormat
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {
+            PageBinding = binding,
             Proofing = ReadWordDefaultProofing(package, part),
             Styles = styles,
             DefaultTabWidth = ReadWordDefaultTabWidth(settings, part, notices),
@@ -151,11 +164,12 @@ internal static partial class OpenXmlFormat
     }
 
     private static TextSectionLayout ReadTextSection(PackageReader package, string part, XElement? section, PageSetup inherited,
-        bool evenPages, ImmutableArray<CompatibilityNotice>.Builder notices, int sectionIndex, WordWatermarkReader reader,
+        TextPageBinding binding, bool evenPages, ImmutableArray<CompatibilityNotice>.Builder notices, int sectionIndex, WordWatermarkReader reader,
         Dictionary<TextPageVariant, TextPageWatermark?> watermarks)
     {
         if (section?.Elements().Any(element => element.Name.LocalName is not
-                ("type" or "pgSz" or "pgMar" or "pgBorders" or "lnNumType" or "pgNumType" or "cols" or "docGrid" or "titlePg" or "headerReference" or "footerReference")) == true)
+                ("type" or "pgSz" or "pgMar" or "pgBorders" or "lnNumType" or "pgNumType" or "cols" or "docGrid" or "titlePg" or
+                    "headerReference" or "footerReference" or "rtlGutter")) == true)
             notices.Add(Loss("DOC-SECTION", part, "部分高级分节设置需要保留在源文件中。"));
         var kind = Attr(Child(section, "type"), "val");
         var start = kind switch
@@ -173,15 +187,19 @@ internal static partial class OpenXmlFormat
         var margins = Child(section, "pgMar");
         var page = new PageSetup(Measure(size, "w", inherited.Width), Measure(size, "h", inherited.Height),
             Measure(margins, "left", inherited.Left), Measure(margins, "top", inherited.Top),
-            Measure(margins, "right", inherited.Right), Measure(margins, "bottom", inherited.Bottom));
-        try { DocumentValidation.Page(page); }
+            Measure(margins, "right", inherited.Right), Measure(margins, "bottom", inherited.Bottom))
+        {
+            Gutter = Measure(margins, "gutter", inherited.Gutter),
+            GutterOnRight = PageFlag(Child(section, "rtlGutter"))
+        };
+        PageSetup resolved;
+        try { resolved = DocumentValidation.TextPage(page, binding); }
         catch (InvalidDataException)
         {
             page = inherited;
+            resolved = page.ResolveMargins(binding, 1);
             notices.Add(Loss("DOC-PAGE", part, "源文件的页幅或页边距超出支持范围，预览使用继承的页面设置。"));
         }
-        if (Number(Attr(margins, "gutter"), 0) != 0)
-            notices.Add(Loss("DOC-SECTION-GUTTER", part, "装订线宽度需要保留在源文件中。"));
 
         var pageNumbers = Child(section, "pgNumType");
         string? initial = Attr(pageNumbers, "start");
@@ -194,7 +212,8 @@ internal static partial class OpenXmlFormat
         return new(start, page, ReadPageHeaderFooter(package, part, section, margins, evenPages, notices, sectionIndex, reader, watermarks),
             pageNumberStart, border is null ? null : new TextPageDecorations(border))
         {
-            Columns = ReadWordColumns(Child(section, "cols"), page, part, notices),
+            PageBinding = binding,
+            Columns = ReadWordColumns(Child(section, "cols"), resolved, part, notices),
             LineNumbering = ReadWordLineNumbering(Child(section, "lnNumType"), part, notices),
             DocumentGrid = ReadWordDocumentGrid(Child(section, "docGrid"), part, notices)
         };
@@ -633,7 +652,7 @@ internal static partial class OpenXmlFormat
             relationships.Add(("rIdTheme", "theme", "theme/theme1.xml"));
             package.Add("word/theme/theme1.xml", WriteWordTheme(theme), ThemeMime);
         }
-        WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PunctuationCompression,
+        WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PageBinding, document.PunctuationCompression,
             document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
             notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings),
             theme, document.DefaultTabWidth, document.IgnoreHangingIndentForNumberingTab);
@@ -690,6 +709,8 @@ internal static partial class OpenXmlFormat
             var bands = index == 0 ? document.HeaderFooter : document.SectionBreaks[index - 1].HeaderFooter;
             var explicitDecoration = index == 0 ? document.PageDecorations : document.SectionBreaks[index - 1].Decorations;
             if (explicitDecoration is not null) package.Identity(DecorationKey(index), DecorationMarker);
+            if (index > 0 && document.SectionBreaks[index - 1].Page is null)
+                package.Identity(InheritedPageSetupKey(index), InheritedPageSetup);
             return new XElement(W + "sectPr",
                 WritePageHeaderFooter(package, bands, relationships, index, layout, index == 0 ? null : layouts[index - 1].Decorations, document.Assets),
                 index == 0 || layout.Start == TextSectionStart.NextPage ? null : new XElement(W + "type", new XAttribute(W + "val", layout.Start switch
@@ -701,12 +722,13 @@ internal static partial class OpenXmlFormat
                     page.Width > page.Height ? new XAttribute(W + "orient", "landscape") : null),
                 new XElement(W + "pgMar", Measure("top", page.Top), Measure("right", page.Right), Measure("bottom", page.Bottom),
                     Measure("left", page.Left), Measure("header", layout.HeaderFooter?.HeaderDistance ?? 24),
-                    Measure("footer", layout.HeaderFooter?.FooterDistance ?? 24), Measure("gutter", 0)),
+                    Measure("footer", layout.HeaderFooter?.FooterDistance ?? 24), Measure("gutter", page.Gutter)),
                 WriteWordPageBorder(layout.Decorations?.Border),
                 WriteWordLineNumbering(layout.LineNumbering),
                 layout.PageNumberStart is { } number ? new XElement(W + "pgNumType", new XAttribute(W + "start", number)) : null,
                 WriteWordColumns(layout.Columns),
                 layout.HeaderFooter?.DifferentFirstPage == true ? new XElement(W + "titlePg") : null,
+                page.GutterOnRight ? new XElement(W + "rtlGutter") : null,
                 WriteWordDocumentGrid(layout.DocumentGrid));
         }
 

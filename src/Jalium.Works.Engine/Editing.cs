@@ -54,6 +54,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetParagraphPicture), "setParagraphPicture")]
 [JsonDerivedType(typeof(DeleteParagraphPicture), "deleteParagraphPicture")]
 [JsonDerivedType(typeof(SetPageSetup), "setPageSetup")]
+[JsonDerivedType(typeof(SetTextPageSetup), "setTextPageSetup")]
 [JsonDerivedType(typeof(SetPageHeaderFooter), "setPageHeaderFooter")]
 [JsonDerivedType(typeof(SetTextSectionBreak), "setTextSectionBreak")]
 [JsonDerivedType(typeof(SetTextSectionColumns), "setTextSectionColumns")]
@@ -230,13 +231,33 @@ public sealed record SetPageSetup(PageSetup Page) : DocumentEdit
 {
     public override ImmutableArray<Guid> Targets => [];
 
+    internal override OfficeDocument Apply(OfficeDocument document) => new SetTextPageSetup(Page).Apply(document);
+}
+
+/// <summary>Updates one section's page setup and optionally the binding mode for the document.</summary>
+public sealed record SetTextPageSetup(PageSetup? Page, Guid? AfterParagraphId = null, TextPageBinding? Binding = null) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => AfterParagraphId is { } id ? [id] : [];
+
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         if (document is not TextDocument text)
             throw new InvalidOperationException("当前文档不支持此页面设置。");
-        DocumentValidation.Page(Page);
-        if (text.Page == Page) return text;
-        var updated = text with { Page = Page };
+        var binding = Binding ?? text.PageBinding;
+        TextDocument updated;
+        if (AfterParagraphId is { } id)
+        {
+            var section = text.SectionBreaks.FirstOrDefault(section => section.AfterParagraphId == id)
+                ?? throw new InvalidDataException("所选分节已被移除。");
+            if (section.Page == Page && text.PageBinding == binding) return text;
+            updated = text with { SectionBreaks = text.SectionBreaks.Replace(section, section with { Page = Page }), PageBinding = binding };
+        }
+        else
+        {
+            if (Page is null) throw new InvalidDataException("缺少首节的页面设置。");
+            if (text.Page == Page && text.PageBinding == binding) return text;
+            updated = text with { Page = Page, PageBinding = binding };
+        }
         TextSections.Validate(updated);
         return updated;
     }
@@ -844,10 +865,20 @@ internal static class DocumentValidation
     {
         if (page is null || !Dimension(page.Width) || !Dimension(page.Height)
             || !Margin(page.Left) || !Margin(page.Right) || !Margin(page.Top) || !Margin(page.Bottom)
+            || !Margin(page.Gutter)
             || page.Left + page.Right >= page.Width - 36 || page.Top + page.Bottom >= page.Height - 36)
             throw new InvalidDataException("页幅或页边距无效。");
 
         static bool Margin(double value) => double.IsFinite(value) && value >= 0;
+    }
+
+    internal static PageSetup TextPage(PageSetup page, TextPageBinding binding)
+    {
+        Page(page);
+        var resolved = page.ResolveMargins(binding, 1);
+        if (resolved.Left + resolved.Right >= page.Width - 36 || resolved.Top + resolved.Bottom >= page.Height - 36)
+            throw new InvalidDataException("扣除页边距和装订线后，正文宽度和高度必须大于 36 磅。");
+        return resolved;
     }
 
     internal static void HeaderFooter(PageHeaderFooter? content)

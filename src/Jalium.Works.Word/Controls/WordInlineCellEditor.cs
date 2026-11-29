@@ -193,11 +193,13 @@ public partial class WordEditor
                 new[] { child with { ParentCellId = null } }.Concat(hierarchy.Descendants(child))).ToImmutableArray();
             var paragraphs = nested.SelectMany(child => child.Rows).SelectMany(row => row.Cells).SelectMany(owner => owner.Paragraphs)
                 .Select(para => para.Id).Concat(slot.Cell.Paragraphs.Select(para => para.Id)).ToHashSet();
+            var page = document.GetFirstPageGeometry();
             draft.NestedPreview = document with
             {
                 Paragraphs = slot.Cell.Paragraphs,
                 Tables = nested,
-                Page = new(width / DipsPerPoint, document.Page.Height - document.Page.Top - document.Page.Bottom, 0, 0, 0, 0),
+                Page = new(width / DipsPerPoint, page.Height - page.Top - page.Bottom, 0, 0, 0, 0),
+                PageBinding = TextPageBinding.Standard,
                 SectionBreaks = [], Columns = null,
                 Notes = [.. document.Notes.Where(note => paragraphs.Contains(note.ParagraphId))]
             };

@@ -26,8 +26,9 @@ public static partial class WordSdk
         if (destination.Offset < 0 || destination.Offset > paragraph.Text.Length ||
             !TextNavigation.Boundary(paragraph.Text, destination.Offset))
             throw new ArgumentOutOfRangeException(nameof(destination), "图片位置超出正文范围。");
-        double width = Math.Min(360, text.Page.Width - text.Page.Left - text.Page.Right);
-        double height = Math.Min(360, text.Page.Height - text.Page.Top - text.Page.Bottom);
+        var page = text.GetFirstPageGeometry();
+        double width = Math.Min(360, page.Width - page.Left - page.Right);
+        double height = Math.Min(360, page.Height - page.Top - page.Bottom);
         var edits = images.Select(source =>
         {
             var size = WorksClipboard.FitImage(source, .75, width, height);
