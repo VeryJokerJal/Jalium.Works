@@ -652,6 +652,9 @@ public sealed record SlideObject(
     /// <summary>Multiplies the source picture's alpha. Null preserves the original alpha.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? PictureOpacity { get; init; }
+    /// <summary>The full-resolution raster kept with a compressed picture.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? OriginalPictureAssetId { get; init; }
 
     /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
     public SlideObject WithRichText(SlideRichText value)

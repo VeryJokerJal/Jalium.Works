@@ -94,7 +94,7 @@ internal static partial class OpenXmlFormat
                 _package.Identity(ArtworkKey(part, index), item.Id);
                 int id = index + 2;
                 yield return item.Visual is { } visual ? _visuals.Write(item, visual, id, null, relationships) :
-                    item.AssetId is { } assetId ? WriteRasterPicture(_package, item, _assets[assetId], id, null, relationships) :
+                    item.AssetId is not null ? WriteRasterPicture(_package, item, _assets, id, null, relationships) :
                     WriteSlideObject(item, id);
             }
             for (int index = 0; index < placeholders.Length; index++)

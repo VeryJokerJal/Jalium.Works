@@ -48,6 +48,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.PictureTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PictureCompressionTools))]
     public PowerPointEditor() : base(DocumentKind.Presentation)
     {
         _tools = new PresentationTools(this);
@@ -148,6 +149,7 @@ public partial class PowerPointEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        _tools.Picture.Compression.Close();
         _tools.Picture.CancelTransparency();
         _stage?.CancelPictureCrop();
         _show?.Dispose();

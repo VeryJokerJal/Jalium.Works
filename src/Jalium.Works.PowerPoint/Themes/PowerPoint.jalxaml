@@ -724,6 +724,46 @@
                       <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="替换图片" Command="{Binding Picture.Replace}"
                                       Height="32" Margin="4,0,0,0" />
                     </UniformGrid>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="压缩图片"
+                                    Visibility="{Binding Picture.Compression.LaunchVisibility}" Command="{Binding Picture.Compression.Open}"
+                                    Height="30" HorizontalAlignment="Left" Margin="0,7,0,0" />
+                    <Border Visibility="{Binding Picture.Compression.PanelVisibility}" Margin="0,8,0,0" Padding="10"
+                            Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="8">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="压缩图片" Margin="0,0,0,6" />
+                        <ComboBox ItemsSource="{Binding Picture.Compression.Resolutions}"
+                                  SelectedIndex="{Binding Picture.Compression.ResolutionIndex, Mode=TwoWay}" Height="32" Margin="0,0,0,8"
+                                  automation:AutomationProperties.Name="图片压缩分辨率" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="当前" />
+                        <TextBlock Text="{Binding Picture.Compression.Before}" Foreground="{DynamicResource Works.Ink}" FontSize="12" />
+                        <Border Visibility="{Binding Picture.Compression.ResultVisibility}" Margin="0,7,0,0" Padding="7"
+                                Background="{DynamicResource Works.Surface}" CornerRadius="6">
+                          <StackPanel>
+                            <DockPanel>
+                              <TextBlock DockPanel.Dock="Right" Text="{Binding Picture.Compression.Savings}" FontSize="11"
+                                         FontWeight="SemiBold" Foreground="{DynamicResource Works.Accent}" />
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="压缩后" />
+                            </DockPanel>
+                            <TextBlock Text="{Binding Picture.Compression.After}" Foreground="{DynamicResource Works.Ink}" FontSize="12" />
+                          </StackPanel>
+                        </Border>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Picture.Compression.Status}"
+                                   Visibility="{Binding Picture.Compression.StatusVisibility}" TextWrapping="Wrap" Margin="0,6,0,0" />
+                        <UniformGrid Columns="2" Margin="0,8,0,0">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Picture.Compression.Cancel}"
+                                          Height="30" Margin="0,0,4,0" automation:AutomationProperties.Name="取消压缩图片" />
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding Picture.Compression.Apply}"
+                                          Height="30" Margin="4,0,0,0" automation:AutomationProperties.Name="应用图片压缩" />
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                    <WrapPanel Margin="0,6,0,0">
+                      <sdk:WorkButton Content="恢复压缩前原图" Visibility="{Binding Picture.Compression.RestoreVisibility}"
+                                      Command="{Binding Picture.Compression.Restore}" Height="28" Margin="0,0,4,0" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="保存压缩副本" Visibility="{Binding Picture.Compression.SaveCopyVisibility}"
+                                      Command="{Binding Picture.Compression.SaveCopy}" Height="28" />
+                    </WrapPanel>
                     <Border Visibility="{Binding Picture.LaunchVisibility}" Margin="0,8,0,0" Padding="10,8"
                             Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                             BorderThickness="1" CornerRadius="8">

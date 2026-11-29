@@ -228,6 +228,7 @@ internal static partial class OpenXmlFormat
                         var crop = PictureCrop(pictureFill);
                         var mask = ReadPictureMask(properties, out bool limitedMask);
                         var opacity = ReadPictureOpacity(blip, out bool limitedEffects);
+                        var original = images.ReadOriginal(blip, slidePart, media is null && visual is null ? asset : null);
                         if (crop is { IsValid: false } || limitedEffects || limitedMask ||
                             (media is not null && (mask != SlidePictureMask.Rectangle || opacity is not null)) ||
                             Child(pictureFill, "tile") is not null)
@@ -239,6 +240,7 @@ internal static partial class OpenXmlFormat
                             Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
                             { Media = media, Visual = visual, PictureMask = media is null ? mask : SlidePictureMask.Rectangle,
                                 PictureOpacity = media is null ? opacity : null,
+                                OriginalPictureAssetId = original,
                                 ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
                                 Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null }, transform);
                         continue;
@@ -394,7 +396,7 @@ internal static partial class OpenXmlFormat
                 if (value.Visual is { } visual)
                     return visualWriter.Write(value, visual, index + 2, action, slideRelations);
                 if (value.Kind == SlideObjectKind.Image && value.AssetId is { } assetId)
-                    return WriteRasterPicture(package, value, document.Assets[assetId], index + 2, action, slideRelations);
+                    return WriteRasterPicture(package, value, document.Assets, index + 2, action, slideRelations);
                 var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
                     : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action) : WriteSlideObject(value, index + 2, action: action);
                 var native = WriteShapeAccessibility(shape, value);

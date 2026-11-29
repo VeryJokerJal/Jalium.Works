@@ -14,7 +14,7 @@ public partial class PowerPointEditor
         base.OnPreviewKeyDown(e);
         if (e.Handled || e.Key != Key.Escape) return;
         if (_stage?.IsCroppingPicture == true) _stage.CancelPictureCrop();
-        else if (!_tools.Picture.CancelTransparency()) return;
+        else if (!_tools.Picture.Compression.Close() && !_tools.Picture.CancelTransparency()) return;
         _stage?.Focus();
         e.Handled = true;
     }
@@ -94,6 +94,7 @@ public partial class PowerPointEditor
         internal PictureTools(PowerPointEditor owner)
         {
             _owner = owner;
+            Compression = new(owner);
             Open = new(owner.BeginPictureCrop, () => owner.EditablePicture is not null && !Active);
             Replace = new(() => _ = owner.ReplaceSelectedPictureAsync(), () => owner.EditablePicture is not null && !Active);
             Reset = new(owner.ResetPictureCrop, () => CanReset);
@@ -114,6 +115,7 @@ public partial class PowerPointEditor
         public WorksCommand Apply { get; }
         public WorksCommand Cancel { get; }
         public WorksCommand SetMask { get; }
+        public PictureCompressionTools Compression { get; }
         public WorksCommand ApplyTransparency { get; }
         public WorksCommand DiscardTransparency { get; }
         public Visibility Visibility => UiState.Visible(_owner.EditablePicture is not null);
@@ -173,6 +175,7 @@ public partial class PowerPointEditor
 
         internal void Refresh()
         {
+            Compression.Refresh();
             if (_transparency is { } draft && !IsCurrent(draft)) _transparency = null;
             ShowTransparency();
             Notify(nameof(Visibility)); Notify(nameof(LaunchVisibility)); Notify(nameof(CropVisibility)); Notify(nameof(ResetVisibility));

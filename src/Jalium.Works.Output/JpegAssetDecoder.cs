@@ -8,7 +8,7 @@ internal static partial class RasterAssetDecoder
         new JpegReader(bytes, expectedWidth, expectedHeight).Decode();
 
     // The marker stream is defined in ITU-T T.81. APP0 and APP14 identify common color transforms.
-    private static ReadOnlySpan<byte> JpegZigZag =>
+    internal static ReadOnlySpan<byte> JpegZigZag =>
     [
          0,  1,  8, 16,  9,  2,  3, 10, 17, 24, 32, 25, 18, 11,  4,  5,
         12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13,  6,  7, 14, 21, 28,
@@ -16,6 +16,7 @@ internal static partial class RasterAssetDecoder
         58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63
     ];
     private static readonly float[] JpegBasis = BuildJpegBasis();
+    internal static ReadOnlySpan<float> JpegTransformBasis => JpegBasis;
 
     private ref struct JpegReader(ReadOnlySpan<byte> data, int expectedWidth, int expectedHeight)
     {

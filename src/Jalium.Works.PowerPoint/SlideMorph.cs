@@ -140,7 +140,8 @@ public sealed class SlideMorphPlan
     private static AppearanceIdentity? Appearance(SlideObject item)
     {
         if (item.MorphKey is not null) return null;
-        if (item.Kind == SlideObjectKind.Image && (item.Visual?.AssetId ?? item.AssetId) is { } id) return new(item.Kind, id, null, null, null, null);
+        if (item.Kind == SlideObjectKind.Image && (item.Visual?.AssetId ?? item.OriginalPictureAssetId ?? item.AssetId) is { } id)
+            return new(item.Kind, id, null, null, null, null);
         if (item.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line)) return null;
         return item.Text.Length > 0 ? new(item.Kind, null, item.Text, null, null, null)
             : new(item.Kind, null, null, item.Fill, item.Stroke, item.Color);

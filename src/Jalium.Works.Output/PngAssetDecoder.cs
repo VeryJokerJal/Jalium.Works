@@ -15,7 +15,7 @@ internal static partial class RasterAssetDecoder
     ];
 
     /// <summary>Checks declarations before the pixel data so a caller can retain non-sRGB color management.</summary>
-    internal static bool CanDecodePngAsSrgb(RasterAsset asset)
+    internal static bool CanDecodePngAsSrgb(RasterAsset asset, bool forCompression = false)
     {
         ArgumentNullException.ThrowIfNull(asset);
         var bytes = asset.Bytes.AsSpan();
@@ -33,6 +33,7 @@ internal static partial class RasterAssetDecoder
                 if (type.SequenceEqual("IDAT"u8)) return true;
                 var payload = input.Slice(8, length);
                 if (type.SequenceEqual("iCCP"u8) || type.SequenceEqual("IEND"u8) ||
+                    forCompression && (type.SequenceEqual("acTL"u8) || type.SequenceEqual("eXIf"u8)) ||
                     type.SequenceEqual("gAMA"u8) && (length != 4 || BinaryPrimitives.ReadUInt32BigEndian(payload) != 45455) ||
                     type.SequenceEqual("cHRM"u8) && !StandardPngChromaticity(payload) ||
                     type.SequenceEqual("cICP"u8) && !payload.SequenceEqual(new byte[] { 1, 13, 0, 1 }) ||
@@ -283,7 +284,7 @@ internal static partial class RasterAssetDecoder
         }
     }
 
-    private static int Paeth(int left, int up, int diagonal)
+    internal static int Paeth(int left, int up, int diagonal)
     {
         int prediction = left + up - diagonal;
         int a = Math.Abs(prediction - left), b = Math.Abs(prediction - up), c = Math.Abs(prediction - diagonal);

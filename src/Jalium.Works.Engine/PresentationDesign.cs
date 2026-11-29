@@ -123,9 +123,9 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
         if (previousArtwork.Length != 0 || !AddAssets.IsDefaultOrEmpty || !AddVisualAssets.IsDefaultOrEmpty)
         {
             var objects = PresentationDocument.SourceObjects(slides, Design);
-            var rasterIds = objects.Select(item => item.AssetId).OfType<Guid>().ToHashSet();
+            var rasterIds = SlidePictureAssets.References(objects).ToHashSet();
             var vectorIds = objects.Select(item => item.Visual?.AssetId).OfType<Guid>().ToHashSet();
-            var leaveRaster = previousArtwork.Select(item => item.AssetId).OfType<Guid>()
+            var leaveRaster = SlidePictureAssets.References(previousArtwork)
                 .Concat(AddAssets.IsDefaultOrEmpty ? [] : AddAssets.Select(asset => asset.Id));
             var leaveVector = previousArtwork.Select(item => item.Visual?.AssetId).OfType<Guid>()
                 .Concat(AddVisualAssets.IsDefaultOrEmpty ? [] : AddVisualAssets.Select(asset => asset.Id));

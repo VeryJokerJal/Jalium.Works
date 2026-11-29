@@ -313,6 +313,18 @@ PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, null, SlidePictureMask.Re
 
 PPTX 保存原生源矩形、预设形状和整图透明度，JWORK 保存同一模型。PDF 使用透明度组保留受支持的 SVG 矢量路径，PNG 按图像像素合成。带透明通道的 PNG 会以图片设置乘原始像素透明度。 [DrawingML 图片透明度](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.alphamodulationfixed?view=openxml-3.0.1)
 
+选中 PNG 或 JPEG 可打开「压缩图片」，比较当前和压缩后的像素尺寸与字节数，再选择「应用」。压缩依据显示框和裁剪区域计算像素密度，从原图采样。重复压缩使用同一原图。PPTX 的压缩原图通过图片扩展与嵌入关系保存，JWORK 保存对应的资源引用。「恢复压缩前原图」可恢复字节级原图并保留布局。编辑稿包含原图和压缩图。面向分发时，保存 PPTX 或 JWORK 压缩副本会省去副本里不再使用的原图。
+
+```csharp
+var preview = PowerPointSdk.PreviewPictureCompression(deck, slideId, pictureId, dotsPerInch: 150);
+if (preview.CanApply)
+    PowerPointSdk.ApplyPictureCompression(deck, preview);
+await PowerPointSdk.SaveCompactCopyAsync(deck, output, DocumentFormat.Pptx);
+PowerPointSdk.RestorePictureSource(deck, slideId, pictureId);
+```
+
+SDK 用快照修订验证压缩预览，受支持的组合成员按投影后的画面尺寸压缩。应用和恢复分别提交一次可撤销编辑。PNG 保留透明通道，JPEG 保留受支持的 RGB 色彩配置和方向标记。压缩结果大于或等于当前资源时会保留当前资源。
+
 ### 演示文稿对象组合
 
 在桌面的「布局」中使用对象列表多选，再选择「组合对象」。单击组合里的形状或图片可选中整组。选区支持拖动、对齐、翻转及层级操作。关闭布局窗格后，属性面板可编辑组合的名称、位置、尺寸和旋转。「取消组合」释放当前层的成员，保留各成员在幻灯片上的位置、旋转及显示方向。

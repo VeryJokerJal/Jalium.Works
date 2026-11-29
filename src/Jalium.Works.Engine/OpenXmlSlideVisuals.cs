@@ -178,7 +178,8 @@ internal static partial class OpenXmlFormat
         unsupported = false;
         foreach (var effect in blip?.Elements() ?? [])
         {
-            if (effect.Name == A + "extLst" && effect.Elements().All(extension => Attr(extension, "uri") == SvgExtension ||
+            if (effect.Name == A + "extLst" && effect.Elements().All(extension =>
+                Attr(extension, "uri") is SvgExtension or OriginalPictureExtension ||
                 (Attr(extension, "uri") == PictureDpiExtension && extension.Elements().Count() == 1 &&
                  Attr(extension.Element(PictureDpi + "useLocalDpi"), "val") is "0" or "false")))
                 continue;

@@ -369,7 +369,8 @@ internal sealed class SlideDesignProjection
                 shape.RichText is not null || shape.ClickAction is not null || shape.Table is not null || shape.Chart is not null || shape.Media is not null ||
                 shape.AlternateText is null || shape.AlternateText.Length > 4096 ||
                 (shape.Kind == SlideObjectKind.Image ? !ValidArtworkImage(shape) : shape.AssetId is not null || shape.Visual is not null ||
-                    shape.Crop is not null || shape.PictureOpacity is not null || shape.PictureMask != SlidePictureMask.Rectangle) ||
+                    shape.Crop is not null || shape.PictureOpacity is not null || shape.OriginalPictureAssetId is not null ||
+                    shape.PictureMask != SlidePictureMask.Rectangle) ||
                 shape.Design is { } style && (style.PlaceholderIndex is not null || style.PlaceholderType is not null ||
                     style.Inherited != SlideInheritedFormatting.None ||
                     !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
@@ -390,6 +391,8 @@ internal sealed class SlideDesignProjection
         {
             if (item.AssetId is { } assetId && !assets.ContainsKey(assetId))
                 throw new InvalidDataException("母版或版式图片缺少对应的资源。");
+            if (!SlidePictureAssets.ValidOriginal(item, assets))
+                throw new InvalidDataException("母版或版式图片的原图资源无效。");
             item.Visual?.Validate(visuals);
         }
     }

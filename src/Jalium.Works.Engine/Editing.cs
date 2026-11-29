@@ -408,7 +408,7 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<Rast
         else SlideDesignProjection.ValidateWithoutDesign(slides);
         DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
         var objects = PresentationDocument.SourceObjects(slides, presentation.Design);
-        var references = objects.Select(shape => shape.AssetId).OfType<Guid>().ToHashSet();
+        var references = SlidePictureAssets.References(objects).ToHashSet();
         assets = assets.RemoveRange(assets.Keys.Where(id => !references.Contains(id)));
         var mediaReferences = objects.Select(shape => shape.Media?.EmbeddedAssetId).OfType<Guid>().ToHashSet();
         mediaAssets = mediaAssets.RemoveRange(mediaAssets.Keys.Where(id => !mediaReferences.Contains(id)));
@@ -1033,6 +1033,7 @@ internal static class DocumentValidation
                         (item.PictureMask != SlidePictureMask.Ellipse || item.Kind != SlideObjectKind.Image ||
                          item.Visual?.Kind == SlideVisualKind.Model3D)) ||
                     (item.AssetId is { } assetId && (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Media) || !assets.ContainsKey(assetId))) ||
+                    !SlidePictureAssets.ValidOriginal(item, assets) ||
                     (item.Crop is { } crop && (item.AssetId is null && item.Visual is null || !crop.IsValid)))
                     throw new InvalidDataException("幻灯片对象的几何或文字数据无效。");
                 item.TextBox?.Validate();

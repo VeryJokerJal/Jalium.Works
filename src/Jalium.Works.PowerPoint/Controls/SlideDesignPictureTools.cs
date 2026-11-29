@@ -247,7 +247,8 @@ public partial class PowerPointEditor
                         _design.Status = "读取图片期间编辑范围发生变化。请重新选择图片。";
                         return;
                     }
-                    image = previous is null ? image with { IsDecorative = true } : previous with { AssetId = image.AssetId, Visual = image.Visual };
+                    image = previous is null ? image with { IsDecorative = true } : previous with
+                        { AssetId = image.AssetId, Visual = image.Visual, OriginalPictureAssetId = null };
                     var artwork = previous is null ? Artwork.Add(image) : Artwork.Replace(previous, image);
                     Commit(artwork, image.Id, raster, vector, replace ? "已替换装饰图片。" : "已添加装饰图片。");
                 }

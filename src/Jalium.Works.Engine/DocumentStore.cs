@@ -188,14 +188,28 @@ public static partial class DocumentStore
         }
     }
 
-    public static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
-        bool allowLoss = false, CancellationToken cancellationToken = default)
+    public static Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
+        bool allowLoss = false, CancellationToken cancellationToken = default) =>
+        WriteCopyAsync(session, output, format, allowLoss, null, false, cancellationToken);
+
+    internal static Task<WriteReceipt> WriteCompactPresentationCopyAsync(DocumentSession session, Stream output,
+        DocumentFormat format, long? expectedRevision, bool allowLoss, CancellationToken token)
+    {
+        if (format is not (DocumentFormat.Pptx or DocumentFormat.Works)) throw new ArgumentOutOfRangeException(nameof(format));
+        return WriteCopyAsync(session, output, format, allowLoss, expectedRevision, true, token);
+    }
+
+    private static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
+        bool allowLoss, long? expectedRevision, bool compact, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
             throw new ArgumentException("输出流需要可写。", nameof(output));
         var capture = session.Capture();
-        var document = capture.Snapshot.Document;
+        if (expectedRevision is { } revision && revision != capture.Snapshot.Revision)
+            throw new EditConflictException("文档已变化，请重新确认压缩副本。");
+        var document = compact ? SlidePictureAssets.CompactCopy(capture.Snapshot.Document as PresentationDocument ??
+            throw new InvalidOperationException("当前文档不是演示文稿。")) : capture.Snapshot.Document;
         var preview = Preview(document, capture.Source, session.Notices, format, capture.View);
         if (preview.RequiresConfirmation && !allowLoss)
             throw new CompatibilityException(preview);
