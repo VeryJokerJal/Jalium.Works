@@ -14,10 +14,33 @@ public sealed record SetWorksheetRowHeight(Guid SheetId, int Row, double? Height
         int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
         var sheet = workbook.Sheets[index];
         var heights = HeightPoints is { } value ? sheet.RowHeights.SetItem(Row, value) : sheet.RowHeights.Remove(Row);
-        if (ReferenceEquals(heights, sheet.RowHeights)) return workbook;
+        var automatic = sheet.AutomaticRowHeights?.Remove(Row);
+        if (ReferenceEquals(heights, sheet.RowHeights) && ReferenceEquals(automatic, sheet.AutomaticRowHeights)) return workbook;
         if (heights.Count > WorksheetGridLayout.MaximumRowHeights) throw new InvalidDataException("自定义行高数量超出预算。");
-        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet, sheet with { RowHeights = heights }));
+        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet,
+            sheet with { RowHeights = heights, AutomaticRowHeights = automatic is { Count: > 0 } ? automatic : null }));
         return workbook with { Sheets = workbook.Sheets.SetItem(index, revised) };
+    }
+}
+
+/// <summary>Clears explicit heights for all rows intersecting the given areas.</summary>
+public sealed record RestoreWorksheetAutomaticRowHeight(Guid SheetId, ImmutableArray<CellRange> Areas) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [SheetId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
+        if (Areas.IsDefaultOrEmpty) throw new ArgumentException("请选择要恢复自动行高的行。", nameof(Areas));
+        var selection = WorksheetSelection.Create(Areas);
+        int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
+        var sheet = workbook.Sheets[index];
+        var heights = sheet.RowHeights.RemoveRange(sheet.RowHeights.Keys.Where(selection.HasSelectedRow));
+        var automatic = sheet.AutomaticRowHeights?.RemoveRange(sheet.AutomaticRowHeights.Keys.Where(selection.HasSelectedRow));
+        if (ReferenceEquals(heights, sheet.RowHeights) && ReferenceEquals(automatic, sheet.AutomaticRowHeights)) return workbook;
+        var updated = sheet with { RowHeights = heights, AutomaticRowHeights = automatic is { Count: > 0 } ? automatic : null };
+        updated = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet, updated));
+        return workbook with { Sheets = workbook.Sheets.SetItem(index, updated) };
     }
 }
 
@@ -35,7 +58,8 @@ public sealed record SetWorksheetColumnWidth(Guid SheetId, int Column, double? W
         var sheet = workbook.Sheets[index];
         var widths = Width is { } value ? sheet.ColumnWidths.SetItem(Column, value) : sheet.ColumnWidths.Remove(Column);
         if (ReferenceEquals(widths, sheet.ColumnWidths)) return workbook;
-        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet, sheet with { ColumnWidths = widths }));
+        var revised = WorksheetDrawings.Rebase(sheet, WorkbookCharts.PreserveAnchorGeometry(sheet,
+            sheet with { ColumnWidths = widths, AutomaticRowHeights = null }));
         return workbook with { Sheets = workbook.Sheets.SetItem(index, revised) };
     }
 }
@@ -61,12 +85,19 @@ public sealed class WorksheetGridLayout
     private readonly double[] _columnAdjustment;
 
     public WorksheetGridLayout(Worksheet worksheet, WorksheetRowVisibility? visibility = null, WorksheetColumnVisibility? columns = null)
+        : this(worksheet, visibility, columns, null) { }
+
+    internal WorksheetGridLayout(Worksheet worksheet, WorksheetRowVisibility? visibility, WorksheetColumnVisibility? columns,
+        IReadOnlyDictionary<int, double>? calculatedRowHeights, int digitWidth = 7)
     {
         ArgumentNullException.ThrowIfNull(worksheet);
         _visibility = visibility ?? WorksheetRowVisibility.All;
         _columns = columns ?? WorksheetColumnVisibility.All;
         _base = (worksheet.DefaultRowHeight ?? DefaultRowHeightPoints) / PointsPerPixel;
-        var overrides = worksheet.RowHeights.Where(item => _visibility.IsVisible(item.Key)).OrderBy(item => item.Key).ToArray();
+        var heights = worksheet.AutomaticRowHeights ?? ImmutableDictionary<int, double>.Empty;
+        if (calculatedRowHeights is { Count: > 0 }) heights = heights.SetItems(calculatedRowHeights);
+        if (!worksheet.RowHeights.IsEmpty) heights = heights.SetItems(worksheet.RowHeights);
+        var overrides = heights.Where(item => _visibility.IsVisible(item.Key)).OrderBy(item => item.Key).ToArray();
         _heights = new int[overrides.Length];
         _adjustment = new double[overrides.Length + 1];
         for (int index = 0; index < overrides.Length; index++)
@@ -80,7 +111,7 @@ public sealed class WorksheetGridLayout
         for (int index = 0; index < widthOverrides.Length; index++)
         {
             _widths[index] = _columns.CountBefore(widthOverrides[index].Key);
-            _columnAdjustment[index + 1] = _columnAdjustment[index] + WidthInPixels(widthOverrides[index].Value) - ColumnWidth;
+            _columnAdjustment[index + 1] = _columnAdjustment[index] + WidthInPixels(widthOverrides[index].Value, digitWidth) - ColumnWidth;
         }
         VisibleRows = _visibility.CountBefore(CellAddress.RowCount);
     }
@@ -181,14 +212,16 @@ public sealed class WorksheetGridLayout
     internal static bool ValidHeight(double? height) => height is null or (>= 1 and <= 409);
     internal static bool ValidWidth(double? width) => width is null or (>= 0 and <= 256);
 
-    // The XLSX width uses the maximum digit width at 96 DPI. Seven pixels is the standard 11-point grid font metric.
-    private static double WidthInPixels(double width)
-        => Math.Max(1, Math.Floor((width + Math.Floor(128d / 7) / 256) * 7));
+    // The XLSX width uses the Normal style font's widest digit at 96 DPI.
+    private static double WidthInPixels(double width, int digitWidth)
+        => Math.Max(1, Math.Floor((width + Math.Floor(128d / digitWidth) / 256) * digitWidth));
 
     internal static void Validate(Worksheet sheet)
     {
         if (!ValidHeight(sheet.DefaultRowHeight) || sheet.RowHeights is null || sheet.RowHeights.Count > MaximumRowHeights ||
-            sheet.RowHeights.Any(item => item.Key is < 0 or >= CellAddress.RowCount || !ValidHeight(item.Value)))
+            sheet.RowHeights.Any(item => item.Key is < 0 or >= CellAddress.RowCount || !ValidHeight(item.Value)) ||
+            sheet.AutomaticRowHeights is { } automatic && (sheet.RowHeights.Count + automatic.Count > MaximumRowHeights ||
+                automatic.Any(item => item.Key is < 0 or >= CellAddress.RowCount || !ValidHeight(item.Value))))
             throw new InvalidDataException("工作表默认行高或自定义行高无效。");
         if (sheet.ColumnWidths.Any(item => item.Key is < 0 or >= CellAddress.ColumnCount || !ValidWidth(item.Value)))
             throw new InvalidDataException("工作表自定义列宽无效。");

@@ -523,6 +523,8 @@
                     <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE7E6;" Command="{Binding FormatCommand}" CommandParameter="Fill"
                                     automation:AutomationProperties.Name="淡绿填充" ToolTip="淡绿填充" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数字格式" Command="{Binding ToggleFormatTools}" IsCurrent="{Binding FormatToolsOpen}" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="文字布局" Command="{Binding Alignment.Toggle}"
+                                    IsCurrent="{Binding Alignment.IsOpen}" AccessibleName="单元格文字布局" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="合并" IsCurrent="{Binding MergeToolsOpen}" Command="{Binding ToggleMergeTools}"
                                     AccessibleName="合并单元格设置" />
                   </StackPanel>
@@ -1104,6 +1106,105 @@
                   </Grid>
                 </StackPanel>
               </Grid>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="326" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Alignment.PanelVisibility}">
+              <DockPanel Margin="16,14,16,14">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Height="31" Icon="&#xE711;"
+                                  Command="{Binding Alignment.Toggle}" AccessibleName="关闭文字布局" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="文字布局" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                  <StackPanel>
+                    <TextBlock Text="{Binding Alignment.Error}" Style="{StaticResource Works.SecondaryText}"
+                               Foreground="{DynamicResource Works.Warn}" Visibility="{Binding Alignment.ErrorVisibility}"
+                               TextWrapping="Wrap" Margin="0,0,0,8" />
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34" Content="应用布局"
+                                      Command="{Binding Alignment.Commit}" AccessibleName="应用单元格文字布局" />
+                      <sdk:WorkButton DockPanel.Dock="Left" Height="34" Padding="8,0" Content="恢复自动行高" Command="{Binding Alignment.RestoreRowHeight}" />
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="0,0,0,10">
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="8" Padding="10,8" Margin="0,0,0,13">
+                      <DockPanel>
+                        <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="选区" Margin="0,0,10,0" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" HorizontalAlignment="Right"
+                                   Text="{Binding Alignment.SelectionLabel}" TextTrimming="CharacterEllipsis" />
+                      </DockPanel>
+                    </Border>
+                    <UniformGrid Columns="2" Margin="0,0,0,13">
+                      <StackPanel Margin="0,0,4,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="水平对齐" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" IsEnabled="{Binding Alignment.CanFormat}"
+                                  SelectedIndex="{Binding Alignment.Horizontal, Mode=TwoWay}" automation:AutomationProperties.Name="水平对齐">
+                          <ComboBoxItem Content="常规" />
+                          <ComboBoxItem Content="左对齐" />
+                          <ComboBoxItem Content="居中" />
+                          <ComboBoxItem Content="右对齐" />
+                          <ComboBoxItem Content="跨列居中" />
+                          <ComboBoxItem Content="填充" />
+                          <ComboBoxItem Content="两端对齐" />
+                          <ComboBoxItem Content="分散对齐" />
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Margin="4,0,0,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="垂直对齐" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" IsEnabled="{Binding Alignment.CanFormat}"
+                                  SelectedIndex="{Binding Alignment.Vertical, Mode=TwoWay}" automation:AutomationProperties.Name="垂直对齐">
+                          <ComboBoxItem Content="靠下" />
+                          <ComboBoxItem Content="居中" />
+                          <ComboBoxItem Content="靠上" />
+                          <ComboBoxItem Content="两端对齐" />
+                          <ComboBoxItem Content="分散对齐" />
+                        </ComboBox>
+                      </StackPanel>
+                    </UniformGrid>
+                    <Grid Margin="0,0,0,13">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="2*" />
+                        <ColumnDefinition Width="*" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,4,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="内容适应" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" IsEnabled="{Binding Alignment.CanFormat}"
+                                  SelectedIndex="{Binding Alignment.Fit, Mode=TwoWay}" automation:AutomationProperties.Name="内容适应">
+                          <ComboBoxItem Content="原字号" />
+                          <ComboBoxItem Content="自动换行" />
+                          <ComboBoxItem Content="缩小填充" />
+                        </ComboBox>
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Margin="4,0,0,0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="缩进级别" Margin="0,0,0,5" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="34" IsReadOnly="{Binding Alignment.IsReadOnly}" MaxLength="3"
+                                 Text="{Binding Alignment.Indent, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="缩进级别" />
+                      </StackPanel>
+                    </Grid>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文字方向" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" IsEnabled="{Binding Alignment.CanFormat}"
+                                  SelectedIndex="{Binding Alignment.Orientation, Mode=TwoWay}" automation:AutomationProperties.Name="文字方向">
+                          <ComboBoxItem Content="水平" />
+                          <ComboBoxItem Content="旋转角度" />
+                          <ComboBoxItem Content="竖排字符" />
+                        </ComboBox>
+                        <DockPanel Margin="0,8,0,0" Visibility="{Binding Alignment.AngleVisibility}">
+                          <TextBox DockPanel.Dock="Right" Width="84" Style="{StaticResource Works.Field}" Height="34" MaxLength="3"
+                                   IsReadOnly="{Binding Alignment.IsReadOnly}" Text="{Binding Alignment.Angle, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="文字旋转角度" />
+                          <TextBlock VerticalAlignment="Center" Text="角度 · 正值向上" Style="{StaticResource Works.SecondaryText}" />
+                        </DockPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
             </Border>
             <Border DockPanel.Dock="Right" Width="316" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Protection.Visibility}">

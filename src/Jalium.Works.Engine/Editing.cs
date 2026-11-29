@@ -130,6 +130,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetCommentThread), "setWorksheetCommentThread")]
 [JsonDerivedType(typeof(SetWorkbookCommentTexts), "setWorkbookCommentTexts")]
 [JsonDerivedType(typeof(SetWorksheetRowHeight), "setWorksheetRowHeight")]
+[JsonDerivedType(typeof(RestoreWorksheetAutomaticRowHeight), "restoreWorksheetAutomaticRowHeight")]
 [JsonDerivedType(typeof(SetWorksheetColumnWidth), "setWorksheetColumnWidth")]
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
 [JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
@@ -304,7 +305,8 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             var updated = cells.ToImmutable();
             if (ReferenceEquals(updated, sheet.Cells)) continue;
             WorksheetMerges.CheckEdits(sheet, effective);
-            sheets[index] = sheet with { Cells = updated };
+            var automatic = sheet.AutomaticRowHeights?.RemoveRange(effective.Keys.Select(address => address.Row));
+            sheets[index] = sheet with { Cells = updated, AutomaticRowHeights = automatic is { Count: > 0 } ? automatic : null };
             staged.Add(new(index, effective));
         }
         if (staged.Count == 0) return workbook;
@@ -734,6 +736,9 @@ internal static class DocumentValidation
                 TextPageDecorationValidation.CheckColor(text.PageBackgroundColor);
                 break;
             case WorkbookDocument workbook:
+                if (workbook.GridFont is { } gridFont && (string.IsNullOrWhiteSpace(gridFont.Family) ||
+                    gridFont.Family.Length > 255 || gridFont.Points is not (>= 1 and <= 409)))
+                    throw new InvalidDataException("工作簿默认网格字体无效。");
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
                 Sheets(workbook.Sheets);
@@ -943,7 +948,7 @@ internal static class DocumentValidation
     {
         if (!address.IsValid || (cell != null && (cell.Input is null || cell.Input.Length > 32_767
             || !Enum.IsDefined(cell.ValueKind) || cell.Style is { } style &&
-            (!Enum.IsDefined(style.NumberFormat) || !Enum.IsDefined(style.HorizontalAlignment) || !WorksheetNumberFormatting.IsValid(style))
+            (!Enum.IsDefined(style.NumberFormat) || !style.IsTextLayoutValid() || !WorksheetNumberFormatting.IsValid(style))
             || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
     }

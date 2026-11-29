@@ -277,6 +277,9 @@ public sealed record TextTableMargins(double? Left = null, double? Top = null, d
     private static bool Side(double? value) => value is null or >= 0 and <= 14_400;
 }
 
+/// <summary>The Normal style font used to interpret spreadsheet column widths.</summary>
+public sealed record WorkbookGridFont(string Family, double Points);
+
 public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets) : OfficeDocument(Id)
 {
     private readonly ImmutableArray<WorkbookExternalLink> _externalLinks = [];
@@ -284,6 +287,8 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     private readonly ImmutableDictionary<Guid, WorksheetCommentPerson> _commentPeople = ImmutableDictionary<Guid, WorksheetCommentPerson>.Empty;
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookGridFont? GridFont { get; init; }
     /// <summary>Worksheet tabs selected in the saved workbook view.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetTabSelection? TabSelection { get; init; }
@@ -391,7 +396,11 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<WorksheetSparklineGroup> SparklineGroups { get; init; } = [];
     public double? DefaultRowHeight { get; init; }
+    /// <summary>Rows whose size was set explicitly. Other rows can grow as their contents are laid out.</summary>
     public ImmutableDictionary<int, double> RowHeights { get; init; } = ImmutableDictionary<int, double>.Empty;
+    /// <summary>Automatic row heights cached by the application that last saved an XLSX file.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public ImmutableDictionary<int, double>? AutomaticRowHeights { get; init; }
     /// <summary>Explicit column widths in the native spreadsheet character units.</summary>
     public ImmutableDictionary<int, double> ColumnWidths
     {
@@ -446,7 +455,8 @@ public readonly record struct FrozenWorksheetPane(int Rows, int Columns)
 
 public enum CellValueKind { Auto, Text, Number, Boolean, Error }
 public enum CellNumberFormat { General, Decimal, Percent, Currency, Date, Time, DateTime }
-public enum CellHorizontalAlignment { General, Left, Center, Right, CenterAcross }
+public enum CellHorizontalAlignment { General, Left, Center, Right, CenterAcross, Fill, Justify, Distributed }
+public enum CellVerticalAlignment { Bottom, Center, Top, Justify, Distributed }
 
 public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.Auto, CellStyle? Style = null, string? ImportedCache = null)
 {
@@ -464,16 +474,37 @@ public sealed record CellStyle(
     bool Bold = false, string? Color = null, string? Fill = null,
     CellNumberFormat NumberFormat = CellNumberFormat.General, bool Italic = false)
 {
+    public const int StackedTextRotation = 255;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NumberFormatCode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? BuiltInNumberFormatId { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public CellHorizontalAlignment HorizontalAlignment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public CellVerticalAlignment VerticalAlignment { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int Indent { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool WrapText { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ShrinkToFit { get; init; }
+    /// <summary>Degrees above the horizontal, from -90 to 90, or 255 for stacked characters.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int TextRotation { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? FontFamily { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? PointSize { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public bool? Locked { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool HiddenFormula { get; init; }
+
+    internal bool IsTextLayoutValid() => Enum.IsDefined(HorizontalAlignment) && Enum.IsDefined(VerticalAlignment) &&
+        Indent is >= 0 and <= 250 && TextRotation is >= -90 and <= 90 or StackedTextRotation &&
+        (FontFamily is null || FontFamily.Length is > 0 and <= 255 && !string.IsNullOrWhiteSpace(FontFamily)) &&
+        PointSize is null or (>= 1 and <= 409);
 }
 
 [JsonConverter(typeof(CellAddressJsonConverter))]

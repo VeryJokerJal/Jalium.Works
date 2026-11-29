@@ -203,7 +203,10 @@ public static partial class ExcelSdk
             string.Equals(left.Color, right.Color, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(left.Fill, right.Fill, StringComparison.OrdinalIgnoreCase) && left.NumberFormat == right.NumberFormat &&
             left.NumberFormatCode == right.NumberFormatCode && left.BuiltInNumberFormatId == right.BuiltInNumberFormatId &&
-            left.HorizontalAlignment == right.HorizontalAlignment;
+            left.HorizontalAlignment == right.HorizontalAlignment && left.VerticalAlignment == right.VerticalAlignment &&
+            left.Indent == right.Indent && left.WrapText == right.WrapText && left.ShrinkToFit == right.ShrinkToFit &&
+            left.TextRotation == right.TextRotation && left.PointSize == right.PointSize &&
+            string.Equals(left.FontFamily, right.FontFamily, StringComparison.OrdinalIgnoreCase);
 
         private static IEnumerable<CellAddress> Enumerate(CellRange range)
         {

@@ -175,81 +175,83 @@ public static partial class DocumentOutput
             CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column,
             bool suppressFormatColor = false)
         {
-            var value = calculator.Value(sheetId, address);
-            var alignment = style?.HorizontalAlignment switch
-            {
-                CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => ParagraphAlignment.Center,
-                CellHorizontalAlignment.Right => ParagraphAlignment.Right,
-                CellHorizontalAlignment.Left => ParagraphAlignment.Left,
-                _ => value.Kind == FormulaValueKind.Number ? ParagraphAlignment.Right : ParagraphAlignment.Left
-            };
+            if (bounds.Width <= 0 || bounds.Height <= 0) return;
+            var value = calculator.Inspect(sheetId, address).DisplayValue;
             var presented = value.Present(style, culture, calculator.DateSystem);
+            if (presented.Text.Length == 0) return;
             if (!suppressFormatColor && presented.Color is { } sectionColor)
                 color = FixedPageColor.Parse(calculator.GetCellAppearance(sheetId, address).ConditionalColor ?? sectionColor, color);
-            var type = new TextPiece("", null, 9.5f, color, style?.Bold ?? false, style?.Italic ?? false);
-            float left = bounds.Left + 4, top = bounds.Top + 3, width = bounds.Width - 8;
-            string text = presented.HasFill
-                ? presented.Fit(width, part => Lines([type with { Text = part }], float.PositiveInfinity, type.Points).First().Width)
-                : presented.Text;
-            if (value.Kind != FormulaValueKind.Text || alignment != ParagraphAlignment.Left ||
-                !overflow.CanExtend(column) || text.AsSpan().IndexOfAny('\r', '\n') >= 0)
-            {
-                drawing.DrawSingle(text, left, top, width, type, alignment);
-                return;
-            }
-            drawing.ReserveText(text);
-            var line = Lines([type with { Text = text }], float.PositiveInfinity, type.Points).First();
-            var label = new WorksheetOverflowLabel(line, left, top, width, Math.Min(line.Height, bounds.Bottom - top));
-            if (line.Width > width && overflow.TryQueue(address, column, bounds.Right, label)) return;
-            DrawWorksheetPrintLine(drawing, label with { Height = line.Height });
+            style = ResolveWorksheetFont(style, calculator.GridFont);
+            var plan = ArrangeWorksheetCell(presented, value.Kind, style, bounds.Width, bounds.Height);
+            var label = new WorksheetPrintLabel(plan, style, color, bounds, bounds);
+            if ((plan.TextLeft < 0 || plan.TextRight > bounds.Width) && WorksheetCellTextLayout.PermitsOverflow(style, value.Kind) &&
+                overflow.TryQueue(address, column, label)) return;
+            DrawWorksheetPlan(drawing, label);
         }
 
         private void DrawWorksheetOverflow(WorksheetPageDrawing drawing, WorksheetPrintOverflow overflow)
         {
-            foreach (var label in overflow.Labels) DrawWorksheetPrintLine(drawing, label);
+            foreach (var label in overflow.Labels) DrawWorksheetPlan(drawing, label);
         }
 
-        private static void DrawWorksheetPrintLine(WorksheetPageDrawing drawing, WorksheetOverflowLabel label)
+        private void DrawWorksheetPlan(WorksheetPageDrawing drawing, WorksheetPrintLabel label)
         {
-            if (label.Width <= 0 || label.Height <= 0) return;
-            drawing.DrawLine(label.Line, label.Left, label.Top, label.Width, ParagraphAlignment.Left,
-                FixedPageRect.Create(label.Left, label.Top, label.Width, label.Height));
+            var plan = label.Plan;
+            if (plan.Runs.IsEmpty) return;
+            float originX = label.Bounds.Left + plan.Origin.X;
+            float originY = label.Bounds.Top + plan.Origin.Y;
+            drawing.Save();
+            drawing.ClipRect(label.Clip);
+            drawing.Translate(originX, originY);
+            if (plan.Rotation != 0) drawing.Rotate(plan.Rotation, 0, 0);
+            var type = WorksheetFont(label.Style, plan.Points, label.Color);
+            var cellClip = new FixedPageRect(label.Clip.Left - originX, label.Clip.Top - originY,
+                label.Clip.Right - originX, label.Clip.Bottom - originY);
+            foreach (var run in plan.Runs)
+            {
+                drawing.ReserveText(run.Text);
+                var line = Lines([type with { Text = run.Text }], float.PositiveInfinity, plan.Points).First();
+                float left = run.Baseline.X, top = run.Baseline.Y - line.Ascent;
+                var clip = plan.Rotation == 0 ? cellClip : FixedPageRect.Create(left - 4, top - 4, line.Width + 8, line.Height + 8);
+                if (plan.Rotation == 0 && (top >= clip.Bottom || top + line.Height <= clip.Top)) continue;
+                drawing.DrawLine(line, left, top, line.Width, ParagraphAlignment.Left,
+                    clip);
+            }
+            drawing.Restore();
         }
 
-        private readonly record struct WorksheetOverflowLabel(TextLine Line, float Left, float Top, float Width, float Height);
+        private readonly record struct WorksheetPrintLabel(WorksheetTextPlan Plan, CellStyle? Style, uint Color,
+            FixedPageRect Bounds, FixedPageRect Clip);
 
         private sealed class WorksheetPrintOverflow(Worksheet sheet, WorkbookCalculation calculator,
             int[] columns, Func<int, float> columnRight)
         {
             private HashSet<CellAddress>? _sparklines;
-            internal List<WorksheetOverflowLabel> Labels { get; } = [];
+            internal List<WorksheetPrintLabel> Labels { get; } = [];
 
-            internal bool CanExtend(int column) => column >= 0 && column + 1 < columns.Length &&
-                columns[column + 1] == columns[column] + 1;
-
-            internal bool TryQueue(CellAddress address, int column, float originalRight, WorksheetOverflowLabel label)
+            internal bool TryQueue(CellAddress address, int column, WorksheetPrintLabel label)
             {
-                float right = originalRight;
-                float desired = label.Left + label.Line.Width + 4;
-                for (int next = column + 1; next < columns.Length && right < desired; next++)
+                if (column < 0) return false;
+                float left = label.Bounds.Left;
+                float right = label.Bounds.Right;
+                float desiredLeft = label.Bounds.Left + label.Plan.TextLeft;
+                float desiredRight = label.Bounds.Left + label.Plan.TextRight;
+                for (int next = column - 1; next >= 0 && left > desiredLeft; next--)
                 {
-                    if (columns[next] != columns[next - 1] + 1 || !Vacant(new(address.Row, columns[next]))) break;
+                    if (columns[next] != columns[next + 1] - 1 || !Vacant(next)) break;
+                    left = columnRight(next - 1);
+                }
+                for (int next = column + 1; next < columns.Length && right < desiredRight; next++)
+                {
+                    if (columns[next] != columns[next - 1] + 1 || !Vacant(next)) break;
                     right = columnRight(next);
                 }
-                if (right == originalRight) return false;
-                Labels.Add(label with { Width = right - label.Left - 4 });
+                if (left == label.Bounds.Left && right == label.Bounds.Right) return false;
+                Labels.Add(label with { Clip = label.Bounds with { Left = left, Right = right } });
                 return true;
-            }
 
-            private bool Vacant(CellAddress address)
-            {
-                if (sheet.Cells.GetValueOrDefault(address) is { } cell &&
-                    (cell.Input.Length != 0 || cell.ValueKind != CellValueKind.Auto) ||
-                    sheet.MergeAt(address) is not null || sheet.PivotAt(address) is not null ||
-                    calculator.IsCalculatedDestination(sheet.Id, address) ||
-                    (_sparklines ??= WorkbookSparklines.Destinations(sheet).ToHashSet()).Contains(address)) return false;
-                var appearance = calculator.GetCellAppearance(sheet.Id, address);
-                return appearance.Style?.Fill is null && appearance.Icon is null && appearance.DataBar is null;
+                bool Vacant(int index) => WorksheetCellTextLayout.CanOverflowInto(sheet, calculator,
+                    new(address.Row, columns[index]), _sparklines ??= WorkbookSparklines.Destinations(sheet).ToHashSet());
             }
         }
 

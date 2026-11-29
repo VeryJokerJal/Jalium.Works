@@ -107,6 +107,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     public WorkbookDateSystem DateSystem => document.DateSystem;
     private WorkbookDocument SourceWorkbook => document;
+    internal WorkbookGridFont? GridFont => document.GridFont;
 
     public FormulaValue Value(Guid sheetId, CellAddress address) => Read(sheetId, address, includeCache: false).Value;
 

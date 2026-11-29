@@ -133,16 +133,20 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
             : source.ManuallyHiddenColumns;
         var outline = moveCells ? source.Outline?.Rebase(this) : source.Outline;
         var heights = moveCells && Axis == WorksheetAxis.Row ? MoveAxisSizes(source.RowHeights) : source.RowHeights;
+        var automatic = !moveCells || source.AutomaticRowHeights is not { } auto ? source.AutomaticRowHeights :
+            Axis == WorksheetAxis.Row ? MoveAxisSizes(auto) : null;
         var widths = moveCells && Axis == WorksheetAxis.Column ? MoveAxisSizes(source.ColumnWidths) : source.ColumnWidths;
         var updated = cells.ToImmutable();
         var revised = ReferenceEquals(updated, source.Cells) && pane == source.FrozenPane && rules == source.Validations &&
             merges == source.Merges && conditional == source.ConditionalFormats && editable == source.EditableRanges &&
             filter == source.AutoFilter && advanced == source.AdvancedFilter && sort == source.SortState && print == source.PrintSettings &&
-            heights == source.RowHeights && widths == source.ColumnWidths && outline == source.Outline && hiddenColumns.SequenceEqual(source.ManuallyHiddenColumns) &&
+            heights == source.RowHeights && automatic == source.AutomaticRowHeights && widths == source.ColumnWidths &&
+            outline == source.Outline && hiddenColumns.SequenceEqual(source.ManuallyHiddenColumns) &&
             (hidden == source.ManuallyHiddenRows || hidden.SequenceEqual(source.ManuallyHiddenRows))
             ? source : source with { Cells = updated, FrozenPane = pane, Validations = rules, Merges = merges,
                 ConditionalFormats = conditional, EditableRanges = editable, AutoFilter = filter, AdvancedFilter = advanced, SortState = sort, ManuallyHiddenRows = hidden,
-                PrintSettings = print, RowHeights = heights, ColumnWidths = widths, ManuallyHiddenColumns = hiddenColumns, Outline = outline };
+                PrintSettings = print, RowHeights = heights, AutomaticRowHeights = automatic,
+                ColumnWidths = widths, ManuallyHiddenColumns = hiddenColumns, Outline = outline };
         var change = this;
         revised = WorkbookCharts.RewriteSources(revised, formula => WorkbookReferences.RewriteStructure(formula, source.Name, edited.Name, change));
         revised = WorkbookSparklines.Rebase(revised, edited.Id, change);

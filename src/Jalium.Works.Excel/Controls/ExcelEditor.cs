@@ -86,6 +86,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PasteTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RangeFillTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NumberFormatTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AlignmentTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NavigationTools))]
@@ -178,6 +179,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         CancelCut();
         _tools.RangeFill.Close();
         _tools.NumberFormats.Close();
+        _tools.Alignment.Close();
         _tools.SortOpen = false;
         _tools.Protection.Close();
         _tools.Cleanup.Close();
@@ -268,6 +270,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.FreezeOpen = false;
         _tools.SplitOptionsOpen = false;
         _tools.NumberFormats.Close();
+        _tools.Alignment.Close();
         BindGrid(resetView: true);
         _tools.RefreshSheets(workbook.Sheets, _selectedSheet);
         _tools.Conditions.Refresh();
@@ -438,6 +441,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.PasteSpecial.RefreshTarget();
         _tools.RangeFill.Refresh();
         _tools.NumberFormats.RefreshSelection();
+        _tools.Alignment.RefreshSelection();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
@@ -843,6 +847,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Sparklines = new SparklineTools(owner);
             Drawings = new DrawingTools(owner);
             NumberFormats = new NumberFormatTools(owner);
+            Alignment = new AlignmentTools(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
@@ -902,6 +907,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public SparklineTools Sparklines { get; }
         public DrawingTools Drawings { get; }
         public NumberFormatTools NumberFormats { get; }
+        public AlignmentTools Alignment { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public ManagementTools Management { get; }

@@ -11,6 +11,9 @@ public static partial class ExcelSdk
         var style = previous?.Style;
         if (text.Length == 0)
             return style is null ? null : new Cell("", Style: style);
+        if (text != previous?.Input && (kind == CellValueKind.Text || kind == CellValueKind.Auto && !text.StartsWith('=')) &&
+            text.AsSpan().IndexOfAny('\r', '\n') >= 0)
+            style = (style ?? new CellStyle()) with { WrapText = true, ShrinkToFit = false };
         if (kind != CellValueKind.Auto)
             return new Cell(text, kind, style);
 

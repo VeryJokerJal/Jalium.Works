@@ -5,6 +5,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Jalium.Works.Sdk" />
+    <InternalsVisibleTo Include="Jalium.Works.Excel" />
     <InternalsVisibleTo Include="Jalium.Works.Word" />
     <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
     <InternalsVisibleTo Include="Jalium.Works.Pdf" />

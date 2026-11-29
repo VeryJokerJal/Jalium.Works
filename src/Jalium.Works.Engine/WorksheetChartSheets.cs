@@ -80,7 +80,8 @@ internal static class WorksheetChartSheets
             !sheet.Cells.IsEmpty || !sheet.Tables.IsEmpty || !sheet.Merges.IsEmpty || !sheet.Validations.IsEmpty ||
             !sheet.ArrayFormulas.IsEmpty || !sheet.PivotTables.IsEmpty || !sheet.SparklineGroups.IsEmpty ||
             !sheet.ConditionalFormats.IsEmpty || !sheet.Notes.IsEmpty || !sheet.CommentThreads.IsEmpty ||
-            sheet.Outline is not null || sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.ColumnWidths.IsEmpty ||
+            sheet.Outline is not null || sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty ||
+            sheet.AutomaticRowHeights is { Count: > 0 } || !sheet.ColumnWidths.IsEmpty ||
             !sheet.ManuallyHiddenRows.IsEmpty || !sheet.ManuallyHiddenColumns.IsEmpty || sheet.FrozenPane.IsActive ||
             sheet.SplitView is not null || sheet.RightToLeft ||
             !sheet.EditableRanges.IsEmpty || sheet.Protection is not null || sheet.AutoFilter is not null ||

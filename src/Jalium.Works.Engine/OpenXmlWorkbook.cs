@@ -19,9 +19,10 @@ internal static partial class OpenXmlFormat
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
         var stylePart = package.Related(part, "styles");
         var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
+        var gridFont = ReadWorkbookGridFont(styleDocument);
         var themePart = package.Related(part, "theme");
         var palette = new WorkbookColors(themePart is null ? null : package.TryXml(themePart), styleDocument);
-        var styles = ReadCellStyles(styleDocument, palette, stylePart ?? part, notices);
+        var styles = ReadCellStyles(styleDocument, gridFont, palette, stylePart ?? part, notices);
         if (styles.Length > 0 && styles[0]?.Locked == false)
             notices.Add(Loss("XLS-DEFAULT-PROTECTION", stylePart ?? part, "默认未锁定样式仅应用于显式单元格，空白位置在保护模式下保持锁定。"));
         var differentialFormats = Child(styleDocument, "dxfs");
@@ -97,6 +98,7 @@ internal static partial class OpenXmlFormat
             var legacyRanges = new List<CellRange>();
             var hiddenRows = new SortedSet<int>();
             var rowHeights = ImmutableDictionary.CreateBuilder<int, double>();
+            var automaticHeights = ImmutableDictionary.CreateBuilder<int, double>();
             double? defaultHeight = ReadRowHeight(Child(sheet, "sheetFormatPr"), "defaultRowHeight", sheetPart, notices);
             int nextRow = 0;
             foreach (var row in Items(Child(sheet, "sheetData"), "row"))
@@ -108,9 +110,10 @@ internal static partial class OpenXmlFormat
                     hiddenRows.Add(rowIndex);
                 if (rowIndex is >= 0 and < CellAddress.RowCount && ReadRowHeight(row, "ht", sheetPart, notices) is { } height)
                 {
-                    if (rowHeights.Count >= WorksheetGridLayout.MaximumRowHeights)
-                        throw new InvalidDataException("工作表自定义行高超出预算。");
-                    rowHeights[rowIndex] = height;
+                    if (rowHeights.Count + automaticHeights.Count >= WorksheetGridLayout.MaximumRowHeights)
+                        throw new InvalidDataException("工作表行高超出预算。");
+                    if (Attr(row, "customHeight") is "1" or "true") rowHeights[rowIndex] = height;
+                    else automaticHeights[rowIndex] = height;
                 }
                 int column = 0;
                 foreach (var cell in Items(row, "c"))
@@ -203,6 +206,7 @@ internal static partial class OpenXmlFormat
                 DrawingPassthrough = worksheetDrawing.Passthrough,
                 Notes = annotations.Notes, CommentThreads = annotations.Threads,
                 DefaultRowHeight = defaultHeight, RowHeights = rowHeights.ToImmutable(), ColumnWidths = outline.ColumnWidths,
+                AutomaticRowHeights = automaticHeights.Count > 0 ? automaticHeights.ToImmutable() : null,
                 ConditionalFormats = ReadConditionalFormats(package, Items(sheet, "conditionalFormatting"),
                     extensions.FirstOrDefault(IsConditionalFormatExtension)?.Elements().FirstOrDefault(),
                     differential, palette, sheets.Count, sheetPart, notices)
@@ -229,6 +233,7 @@ internal static partial class OpenXmlFormat
         var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
         var workbook = new WorkbookDocument(package.Identity("document"), withPivots)
         {
+            GridFont = gridFont,
             CommentPeople = commentPeople,
             ExternalLinks = ReadExternalWorkbookLinks(package, part, main, notices),
             DateSystem = dateSystem,
@@ -363,7 +368,18 @@ internal static partial class OpenXmlFormat
             "t" => node.Value, "r" => Child(node, "t")?.Value ?? "", _ => ""
         }) ?? []);
 
-    private static CellStyle?[] ReadCellStyles(XElement? source, WorkbookColors palette, string part,
+    private static WorkbookGridFont? ReadWorkbookGridFont(XElement? styles)
+    {
+        var normal = Items(Child(styles, "cellStyles"), "cellStyle").FirstOrDefault(style => Attr(style, "builtinId") == "0");
+        var format = Items(Child(styles, "cellStyleXfs"), "xf").ElementAtOrDefault(Math.Max(0, Integer(Attr(normal, "xfId"))));
+        var font = Items(Child(styles, "fonts"), "font").ElementAtOrDefault(Math.Max(0, Integer(Attr(format, "fontId"))));
+        string? family = Attr(Child(font, "name"), "val");
+        double points = Number(Attr(Child(font, "sz"), "val"), 11);
+        return family is { Length: > 0 and <= 255 } && !string.IsNullOrWhiteSpace(family) && points is >= 1 and <= 409 &&
+            (family != "Aptos" || points != 11) ? new(family, points) : null;
+    }
+
+    private static CellStyle?[] ReadCellStyles(XElement? source, WorkbookGridFont? gridFont, WorkbookColors palette, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         if (source is null)
@@ -410,24 +426,28 @@ internal static partial class OpenXmlFormat
             if (rawCode is "yyyy-mm-dd" or "hh:mm:ss" or "yyyy-mm-dd hh:mm:ss")
                 rawCode = null;
             var alignment = Child(xf, "alignment");
-            var horizontal = Attr(alignment, "horizontal") switch
-            {
-                "left" => CellHorizontalAlignment.Left, "center" => CellHorizontalAlignment.Center, "right" => CellHorizontalAlignment.Right,
-                "centerContinuous" => CellHorizontalAlignment.CenterAcross,
-                _ => CellHorizontalAlignment.General
-            };
+            string? applyAlignment = Attr(xf, "applyAlignment");
+            if (baseIndex >= 0 && baseIndex < inherited.Length &&
+                (applyAlignment is "0" or "false" || alignment is null && applyAlignment is not ("1" or "true")))
+                alignment = Child(inherited[baseIndex], "alignment");
+            var layout = ReadWorkbookAlignment(alignment, part, notices);
+            string? family = Attr(Child(font, "name"), "val");
+            double points = Number(Attr(Child(font, "sz"), "val"), 11);
             if (Integer(Attr(xf, "borderId")) > 0
-                || alignment is not null && (Attr(alignment, "horizontal") is not (null or "general" or "left" or "center" or "right" or "centerContinuous") ||
-                    alignment.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != "horizontal"))
                 || font?.Elements().Any(element => element.Name.LocalName is not ("name" or "sz" or "family" or "color" or "scheme" or "charset" or "b" or "i")) == true
                 || !automaticFont && fontRgb is null || fillIndex > 1 && pattern != "none" && (pattern != "solid" || fillRgb is null))
-                notices.Add(Loss("XLS-FORMATTING", part, "主题样式、边框或特殊对齐以受支持的样式呈现。"));
+                notices.Add(Loss("XLS-FORMATTING", part, "主题样式、字体效果或边框以受支持的样式呈现。"));
             var protection = ReadCellProtection(xf, inherited);
             var style = new CellStyle(Child(font, "b") is { } bold && Attr(bold, "val") is not ("0" or "false"),
                 fontRgb, fillRgb,
                 numeric, Child(font, "i") is { } italic && Attr(italic, "val") is not ("0" or "false"))
             {
-                HorizontalAlignment = horizontal, Locked = protection.Locked, HiddenFormula = protection.Hidden,
+                HorizontalAlignment = layout.HorizontalAlignment, VerticalAlignment = layout.VerticalAlignment,
+                Indent = layout.Indent, WrapText = layout.WrapText, ShrinkToFit = layout.ShrinkToFit, TextRotation = layout.TextRotation,
+                FontFamily = family is { Length: > 0 and <= 255 } && !string.IsNullOrWhiteSpace(family) &&
+                    family != (gridFont?.Family ?? "Aptos") ? family : null,
+                PointSize = points is >= 1 and <= 409 && points != (gridFont?.Points ?? 11) ? points : null,
+                Locked = protection.Locked, HiddenFormula = protection.Hidden,
                 NumberFormatCode = rawCode, BuiltInNumberFormatId = builtIn
             };
             return style == new CellStyle() ? null : style;
@@ -503,7 +523,8 @@ internal static partial class OpenXmlFormat
                     rowOutline.Level(row.Index) is > 0 and var level ? new XAttribute("outlineLevel", level) : null,
                     rowOutline.IsSummary(row.Index) ? new XAttribute("collapsed", 1) : null,
                     sheet.RowHeights.TryGetValue(row.Index, out double height)
-                        ? new object[] { new XAttribute("ht", height), new XAttribute("customHeight", 1) } : null,
+                        ? new object[] { new XAttribute("ht", height), new XAttribute("customHeight", 1) }
+                        : sheet.AutomaticRowHeights?.TryGetValue(row.Index, out double automatic) == true ? new XAttribute("ht", automatic) : null,
                     row.Cells.Select(item =>
                 {
                     var (address, cell) = item;
@@ -618,7 +639,7 @@ internal static partial class OpenXmlFormat
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
             WriteWorkbookExtensions(document)));
         package.Relationships(part, relationship.ToArray());
-        package.Add("xl/styles.xml", WriteCellStyles(styles, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
+        package.Add("xl/styles.xml", WriteCellStyles(styles, document.GridFont, differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
             filterDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
             sortDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
     }
@@ -662,7 +683,7 @@ internal static partial class OpenXmlFormat
         _ => value.Text ?? ""
     };
 
-    private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, IReadOnlyList<ConditionalCellFormat> differential,
+    private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, WorkbookGridFont? gridFont, IReadOnlyList<ConditionalCellFormat> differential,
         IReadOnlyList<WorksheetColorFilter> filterDifferential, IReadOnlyList<WorksheetColorFilter> sortDifferential)
     {
         var codes = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -676,9 +697,9 @@ internal static partial class OpenXmlFormat
         {
             var style = styles[index];
             var font = new XElement(S + "font", style.Bold ? new XElement(S + "b") : null,
-                style.Italic ? new XElement(S + "i") : null, new XElement(S + "sz", new XAttribute("val", 11)),
+                style.Italic ? new XElement(S + "i") : null, new XElement(S + "sz", new XAttribute("val", style.PointSize ?? gridFont?.Points ?? 11)),
                 HexColor(style.Color) is { } color ? new XElement(S + "color", new XAttribute("rgb", "FF" + color[1..])) : null,
-                new XElement(S + "name", new XAttribute("val", "Aptos")));
+                new XElement(S + "name", new XAttribute("val", style.FontFamily ?? gridFont?.Family ?? "Aptos")));
             fonts.Add(font);
             int fillId = 0;
             if (HexColor(style.Fill) is { } fill)
@@ -688,19 +709,14 @@ internal static partial class OpenXmlFormat
                     new XElement(S + "fgColor", new XAttribute("rgb", "FF" + fill[1..])), new XElement(S + "bgColor", new XAttribute("indexed", 64)))));
             }
             int number = NumberFormatId(style);
-            var alignment = style.HorizontalAlignment switch
-            {
-                CellHorizontalAlignment.Left => "left", CellHorizontalAlignment.Center => "center", CellHorizontalAlignment.Right => "right",
-                CellHorizontalAlignment.CenterAcross => "centerContinuous",
-                _ => null
-            };
+            var alignment = WriteWorkbookAlignment(style);
             formats.Add(new XElement(S + "xf", new XAttribute("numFmtId", number), new XAttribute("fontId", index),
                 new XAttribute("fillId", fillId), new XAttribute("borderId", 0), new XAttribute("xfId", 0),
                 index > 0 ? new XAttribute("applyFont", 1) : null, fillId > 0 ? new XAttribute("applyFill", 1) : null,
                 number > 0 ? new XAttribute("applyNumberFormat", 1) : null,
                 alignment is null ? null : new XAttribute("applyAlignment", 1),
                 style.Locked.HasValue || style.HiddenFormula ? new XAttribute("applyProtection", 1) : null,
-                alignment is null ? null : new XElement(S + "alignment", new XAttribute("horizontal", alignment)),
+                alignment,
                 WriteCellProtection(style)));
         }
         fills.SetAttributeValue("count", fills.Elements().Count());

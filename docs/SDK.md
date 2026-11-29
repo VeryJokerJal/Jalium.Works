@@ -830,6 +830,19 @@ if (userAcceptedConversion && conversion.Note is not null)
 
 转换按预览修订一次提交。正文、作者与时间合并为传统备注，回复层级、解决状态及提及关联会丢失。正文超出备注容量时预览报告阻塞原因。行列编辑、排序及同簿剪切移动会更新锚点。导出分隔文本时，`PreviewSave` 报告相应的批注损失。 [原生 XLSX 线程和备注占位规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/6383f002-c90b-401c-a1d7-66b97b14cb3e)
 
+## Excel 文字布局
+
+`SetCellAlignment` 按值更新指定范围暴露的文字布局属性，支持水平和垂直对齐、缩进、换行、缩小填充及方向。角度从 −90 到 90，正值向上。使用 `CellStyle.StackedTextRotation` 竖排字符。每次调用提交一个可撤销编辑。
+
+```csharp
+ExcelSdk.SetCellAlignment(excel, sheetId, range,
+    new(Vertical: CellVerticalAlignment.Top, WrapText: true));
+ExcelSdk.RestoreAutomaticRowHeight(excel, sheetId, range);
+double rowHeightInPoints = ExcelSdk.GetEffectiveRowHeight(excel, sheetId, range.Top);
+```
+
+网格、PDF 和 PNG 共用文字换行、字号、旋转及自动行高计算。打印预览显示该 PDF 的版式。XLSX 保存原生对齐属性和明确设置的行高，JWORK 可重开继续编辑。自动行高基于显示值和当前列宽，显式行高与纵向合并区域可决定可见范围。不同字体和 Excel 的行距算法会影响跨应用的精确行高。 [Excel 单元格换行与自动行高](https://support.microsoft.com/en-us/excel/wrap-text-in-a-cell-in-excel)
+
 ## Excel 数字格式
 
 `ExcelSdk.SetNumberFormat(session, sheetId, selection, code)` 在一次可撤销的编辑中为选区应用原生格式代码。传入 `null` 恢复常规格式。现有数字、文本、公式和其他单元格样式保留。`ExcelSdk.GetCellPresentation(session, sheetId, address, culture)` 可在指定修订中读取相同的显示文字和格式颜色。

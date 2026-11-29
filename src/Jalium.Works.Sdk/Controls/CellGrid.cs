@@ -8,6 +8,7 @@ using Jalium.UI.Input;
 using Jalium.UI.Interop;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.Sdk.UI;
 
@@ -234,7 +235,7 @@ public partial class CellGrid : Control
         _rows = sheet is not null && calculation is not null ? calculation.GetRowVisibility(sheet.Id) : WorksheetRowVisibility.All;
         _columns = sheet is not null && calculation is not null ? calculation.GetColumnVisibility(sheet.Id) : WorksheetColumnVisibility.All;
         if (sheet is null) _layout = null;
-        else _layout = new WorksheetGridLayout(sheet, _rows, _columns);
+        else _layout = DocumentOutput.CreateWorksheetGeometry(sheet, calculation, _rows, _columns);
         _visibleRowCount = _rows.CountBefore(RowLimit);
         _visibleColumnCount = _columns.CountBefore(ColumnLimit);
         UpdateColumnStops(columnWidths);
@@ -813,6 +814,8 @@ public sealed class CellSurface : FrameworkElement
     private readonly Dictionary<string, Brush> _colors = new(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<TextKey, FormattedText> _textLayouts = [];
     private readonly Queue<TextKey> _textOrder = [];
+    private readonly Dictionary<CellTextPlanKey, WorksheetTextPlan> _cellTextPlans = [];
+    private readonly Dictionary<CellGlyphKey, FormattedText> _cellGlyphs = [];
     internal CellGrid? Owner { get; set; }
 
     public static readonly DependencyProperty PaperProperty = BrushProperty(nameof(Paper), "#FFFFFF");
@@ -873,6 +876,8 @@ public sealed class CellSurface : FrameworkElement
         var headerLine = new Pen(HeaderLine, 1);
         var ink = new Pen(SelectionLine, 1.6);
         var acrossValues = new List<(CellAddress Address, CellStyle? Style, Rect Bounds)>();
+        var overflowing = new List<(WorksheetTextPlan Plan, CellStyle? Style, Brush Brush, Rect Bounds, Rect Clip)>();
+        HashSet<CellAddress>? sparklineDestinations = null;
         List<Rect>? validationMarks = grid.HasValidationMarks ? [] : null;
         var rowLabels = new int[rows];
         var columnLabels = new int[columns];
@@ -935,7 +940,7 @@ public sealed class CellSurface : FrameworkElement
                     sheet.CenteredAcrossRange(address) is { Count: > 1 } centered)
                     acrossValues.Add((address, style, InsetLeft(grid.VisibleBounds(centered, rows, columns), inset)));
                 else
-                    DrawValue(address, style, InsetLeft(textBounds, inset));
+                    DrawValue(address, style, InsetLeft(textBounds, inset), textBounds.Width == rect.Width ? c : -1);
             }
         }
 
@@ -987,6 +992,8 @@ public sealed class CellSurface : FrameworkElement
         }
         foreach (var (address, style, bounds) in acrossValues)
             DrawValue(address, style, bounds);
+        foreach (var item in overflowing)
+            DrawCellText(context, item.Plan, item.Style, item.Brush, item.Bounds, item.Clip, zoom);
         if (validationMarks is { Count: > 0 })
         {
             var marker = new Pen(ValidationCircle, 1.4);
@@ -1125,8 +1132,9 @@ public sealed class CellSurface : FrameworkElement
             Point At(double x, double y) => new(left + x * width, top + y * height);
         }
 
-        void DrawValue(CellAddress address, CellStyle? style, Rect rect)
+        void DrawValue(CellAddress address, CellStyle? style, Rect rect, int column = -1)
         {
+            if (rect.Width <= 0 || rect.Height <= 0) return;
             if (grid.VisibleFormula(address) is { } formula)
             {
                 string source = formula.Length > 200 ? formula[..200] : formula;
@@ -1141,30 +1149,85 @@ public sealed class CellSurface : FrameworkElement
                 ? calc.GetCellAppearance(sheet.Id, address).ConditionalColor ?? sectionColor : style?.Color;
             var foreground = reading.ImportedStaleValue.HasValue ? DocumentSecondary : value.Kind == FormulaValueKind.Error
                 ? ColorBrush("#984A50") : color is not null ? ColorBrush(color) : Ink;
-            double size = 12.8 * zoom;
-            var text = presented.HasFill ? presented.Fit(rect.Width - 12, MeasureNumber) : presented.Text;
-            text = text.ReplaceLineEndings(" ");
-            if (text.Length > 200) text = text[..(char.IsHighSurrogate(text[199]) ? 199 : 200)];
+            if (presented.Text.Length == 0) return;
             if (reading.ImportedStaleValue.HasValue)
                 context.DrawRectangle(StaleCacheIndicator, null, new Rect(rect.Left + 3, rect.Top + 3, 3, 3));
-            var alignment = style?.HorizontalAlignment switch
+            style = DocumentOutput.ResolveWorksheetFont(style, calc.GridFont);
+            double point = WorksheetGridLayout.PointsPerPixel / zoom;
+            var key = new CellTextPlanKey(presented, value.Kind, style, (float)(rect.Width * point), (float)(rect.Height * point));
+            if (!_cellTextPlans.TryGetValue(key, out var plan))
             {
-                CellHorizontalAlignment.Left => TextAlignment.Left,
-                CellHorizontalAlignment.Center or CellHorizontalAlignment.CenterAcross => TextAlignment.Center,
-                CellHorizontalAlignment.Right => TextAlignment.Right, _ => value.Kind == FormulaValueKind.Number ? TextAlignment.Right : TextAlignment.Left
-            };
-            bool custom = style is { NumberFormatCode: not null } or { BuiltInNumberFormatId: not null };
-            DrawText(context, text, rect, size, foreground, alignment, style?.Bold ?? false, style?.Italic ?? false,
-                clipToCell: grid.ClipCellText || custom, overflowHashes: custom && value.Kind == FormulaValueKind.Number);
+                plan = DocumentOutput.ArrangeWorksheetCell(presented, value.Kind, style, key.Width, key.Height);
+                if (presented.Text.Length <= 2048)
+                {
+                    if (_cellTextPlans.Count >= TextCacheCapacity) _cellTextPlans.Clear();
+                    _cellTextPlans.Add(key, plan);
+                }
+            }
+            if (column >= 0 && !grid.ClipCellText && WorksheetCellTextLayout.PermitsOverflow(style, value.Kind) &&
+                (plan.TextLeft < 0 || plan.TextRight > key.Width))
+            {
+                double left = rect.Left, right = rect.Right;
+                double desiredLeft = rect.Left + plan.TextLeft / point, desiredRight = rect.Left + plan.TextRight / point;
+                for (int next = column - 1; next >= 0 && left > desiredLeft; next--)
+                {
+                    if (columnLabels[next] != columnLabels[next + 1] - 1 || !Vacant(next)) break;
+                    left = grid.ColumnLeftAtSlot(next);
+                }
+                for (int next = column + 1; next < columns && right < desiredRight; next++)
+                {
+                    if (columnLabels[next] != columnLabels[next - 1] + 1 || !Vacant(next)) break;
+                    right = grid.ColumnLeftAtSlot(next) + grid.ColumnWidthAtSlot(next);
+                }
+                if (left != rect.Left || right != rect.Right)
+                {
+                    overflowing.Add((plan, style, foreground, rect, new Rect(left, rect.Top, right - left, rect.Height)));
+                    return;
+                }
+            }
+            DrawCellText(context, plan, style, foreground, rect, rect, zoom);
 
-            double MeasureNumber(string part)
+            bool Vacant(int slot)
             {
-                var formatted = new FormattedText(part, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-                    CellTypeface(style?.Bold ?? false, style?.Italic ?? false), size, foreground, 1);
-                TextMeasurement.MeasureText(formatted);
-                return formatted.WidthIncludingTrailingWhitespace;
+                var other = new CellAddress(address.Row, columnLabels[slot]);
+                return !grid.TryFilterHeader(other, out _) && WorksheetCellTextLayout.CanOverflowInto(sheet, calc, other,
+                    sparklineDestinations ??= WorkbookSparklines.Destinations(sheet).ToHashSet());
             }
         }
+    }
+
+    private void DrawCellText(DrawingContext context, WorksheetTextPlan plan, CellStyle? style, Brush brush, Rect bounds, Rect clip, double zoom)
+    {
+        if (plan.Runs.IsEmpty || clip.IsEmpty) return;
+        double scale = zoom / WorksheetGridLayout.PointsPerPixel;
+        var origin = new Point(bounds.Left + plan.Origin.X * scale, bounds.Top + plan.Origin.Y * scale);
+        context.PushClip(new RectangleGeometry(clip));
+        if (plan.Rotation != 0) context.PushTransform(new RotateTransform(plan.Rotation, origin.X, origin.Y));
+        foreach (var run in plan.Runs)
+        {
+            var key = new CellGlyphKey(run.Text, style?.FontFamily, plan.Points * scale, brush, CultureInfo.CurrentCulture,
+                style?.Bold ?? false, style?.Italic ?? false);
+            if (!_cellGlyphs.TryGetValue(key, out var glyphs))
+            {
+                glyphs = new FormattedText(key.Text, key.Culture, FlowDirection.LeftToRight,
+                    CellTypeface(key.Bold, key.Italic, key.FontFamily), key.Size, brush, 1);
+                TextMeasurement.MeasureText(glyphs);
+                if (key.Text.Length <= 2048)
+                {
+                    if (_cellGlyphs.Count >= TextCacheCapacity) _cellGlyphs.Clear();
+                    _cellGlyphs.Add(key, glyphs);
+                }
+            }
+            var position = new Point(origin.X + run.Baseline.X * scale, origin.Y + run.Baseline.Y * scale - glyphs.Baseline);
+            double targetWidth = run.Width * scale;
+            double measuredWidth = glyphs.WidthIncludingTrailingWhitespace;
+            bool adjust = targetWidth > 0 && measuredWidth > 0 && Math.Abs(targetWidth - measuredWidth) > .05;
+            if (adjust) context.PushTransform(new ScaleTransform(targetWidth / measuredWidth, 1, position.X, position.Y));
+            context.DrawText(glyphs, position);
+            if (adjust) context.Pop();
+        }
+        if (plan.Rotation != 0) context.Pop();
+        context.Pop();
     }
 
     private static IEnumerable<(int Start, int Count)> SelectionSlots(int[] addresses, int frozen, int first, int last)
@@ -1219,8 +1282,11 @@ public sealed class CellSurface : FrameworkElement
         if (clipToCell) context.Pop();
     }
 
-    private static Typeface CellTypeface(bool bold, bool italic) => new(new FontFamily("Segoe UI"),
+    private static Typeface CellTypeface(bool bold, bool italic, string? family = null) => new(new FontFamily(family ?? "Segoe UI"),
         italic ? FontStyles.Italic : FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
+
+    private readonly record struct CellTextPlanKey(WorksheetNumberPresentation Text, FormulaValueKind Kind, CellStyle? Style, float Width, float Height);
+    private readonly record struct CellGlyphKey(string Text, string? FontFamily, double Size, Brush Brush, CultureInfo Culture, bool Bold, bool Italic);
 
     private static FormattedText FitCellPreview(TextKey key, Typeface typeface)
     {

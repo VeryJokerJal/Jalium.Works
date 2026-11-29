@@ -196,7 +196,8 @@ internal static partial class OpenXmlFormat
         Worksheet sheet, ImmutableArray<int> hidden, OutlineAxisExport outline, IReadOnlySet<CellAddress> spillDestinations)
     {
         int cursor = 0;
-        var explicitRows = hidden.Concat(sheet.RowHeights.Keys).Concat(outline.Coordinates).Distinct().Order().ToArray();
+        var explicitRows = hidden.Concat(sheet.RowHeights.Keys).Concat(sheet.AutomaticRowHeights?.Keys ?? [])
+            .Concat(outline.Coordinates).Distinct().Order().ToArray();
         var blank = new Cell("");
         var records = sheet.Cells.Concat(sheet.Notes.Keys.Union(sheet.CommentThreads.Keys).Union(spillDestinations).Where(address => !sheet.Cells.ContainsKey(address))
             .Select(address => KeyValuePair.Create(address, blank)));
