@@ -17,7 +17,8 @@ public static partial class DocumentOutput
             void End(FloatingWordPage? floating);
             void BeginClip(float left, float top, float right, float bottom);
             void EndClip();
-            void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null);
+            void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null,
+                Func<int, int>? sourceOffset = null);
             void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment);
             void DrawColumnRule(float x, float top, float bottom);
             void BeginTableCell(WordTableCellPaint paint);
@@ -36,7 +37,7 @@ public static partial class DocumentOutput
             => DrawNoteBody(null, anchors, note, x, top, width, page, label);
 
         private void DrawWordParagraphFragment(FixedPageCanvas canvas, ParagraphLine line, float x, float y, float width,
-            float baselineOffset, PdfWordTagPlan? tags = null)
+            float baselineOffset, PdfWordTagPlan? tags = null, Func<int, int>? sourceOffset = null)
         {
             if (line.ClipLineBox)
             {
@@ -65,6 +66,25 @@ public static partial class DocumentOutput
                 {
                     DrawLine(canvas, fragment, left, top, measure, alignment);
                     return;
+                }
+                if (!label && tags.HasInlineTags(line.ParagraphId))
+                {
+                    PdfTagNode? current = null;
+                    try { DrawLine(canvas, fragment, left, top, measure, alignment, BeginSpan); }
+                    finally { if (current is not null) canvas.EndTag(); }
+                    return;
+
+                    void BeginSpan(GlyphPiece span)
+                    {
+                        int offset = sourceOffset?.Invoke(span.SourceStart) ?? span.SourceStart;
+                        var node = tags.ResolveInline(line.ParagraphId, offset);
+                        if (ReferenceEquals(current, node)) return;
+                        if (current is not null) canvas.EndTag();
+                        current = null;
+                        tags.Record(_pageCount, node);
+                        canvas.BeginTag();
+                        current = node;
+                    }
                 }
                 tags.Record(_pageCount, line.ParagraphId, label);
                 canvas.BeginTag();
@@ -140,10 +160,11 @@ public static partial class DocumentOutput
 
             public void EndClip() => _body?.Restore();
 
-            public void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null)
+            public void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null,
+                Func<int, int>? sourceOffset = null)
             {
                 if (_body is { } canvas) renderer.DrawWordParagraphFragment(canvas, line, x, y, width, ascent ?? line.Ascent,
-                    _repeatedHeader ? null : renderer.WordTags);
+                    _repeatedHeader ? null : renderer.WordTags, sourceOffset);
             }
 
             public void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment)

@@ -410,7 +410,7 @@
       <ControlTemplate TargetType="{x:Type works:PdfTaggedExportSettings}">
         <StackPanel MinWidth="326" MaxWidth="458">
           <TextBlock Style="{StaticResource Works.BodyText}" TextWrapping="Wrap"
-                     Text="标题、列表、表格及图片描述会写入 PDF 标签。请选择正文主要使用的语言。" Margin="0,0,0,13" />
+                     Text="标题、列表、表头、链接和图片描述会写入 PDF 标签。请选择正文主要使用的语言。" Margin="0,0,0,13" />
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="1" CornerRadius="9" Padding="13,11">
             <StackPanel>

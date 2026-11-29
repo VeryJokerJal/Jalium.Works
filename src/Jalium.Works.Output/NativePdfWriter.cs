@@ -283,12 +283,28 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
             links[i] = pdf.Reserve();
             string flags = archival ? " /F 4" : "";
             string description = string.IsNullOrWhiteSpace(link.Description) ? "" : $" /Contents {UnicodeString(link.Description)}";
-            pdf.Object(links[i], $"<< /Type /Annot /Subtype /Link /Rect {area} /Border [0 0 0] /P {pageId} 0 R{flags}{description} {target} >>");
+            string quads = link.Quads.IsDefaultOrEmpty ? "" : LinkQuadPoints(link.Quads, page.Height);
+            pdf.Object(links[i], $"<< /Type /Annot /Subtype /Link /Rect {area}{quads} /Border [0 0 0] /P {pageId} 0 R{flags}{description} {target} >>");
         }
         string annotations = links.Length == 0 ? "" : $" /Annots [{References(links)}]";
         string group = transparency ? " /Group << /Type /Group /S /Transparency /CS /DeviceRGB >>" : "";
         pdf.Object(pageId, $"<< /Type /Page /Parent {pages} 0 R /MediaBox [0 0 {Number(page.Width)} {Number(page.Height)}] " +
             $"/Resources {shared} 0 R /Contents {stream} 0 R{annotations}{group} >>");
+    }
+
+    private static string LinkQuadPoints(IEnumerable<NativePdfRect> areas, double pageHeight)
+    {
+        var result = new StringBuilder(" /QuadPoints [");
+        foreach (var area in areas)
+        {
+            string left = Number(area.Left), right = Number(area.Left + area.Width);
+            string low = Number(pageHeight - area.Top - area.Height), high = Number(pageHeight - area.Top);
+            result.Append(left).Append(' ').Append(low).Append(' ')
+                .Append(right).Append(' ').Append(low).Append(' ')
+                .Append(right).Append(' ').Append(high).Append(' ')
+                .Append(left).Append(' ').Append(high).Append(' ');
+        }
+        return result.Append(']').ToString();
     }
 
     private static string References(IEnumerable<int> ids) => string.Join(' ', ids.Select(id => $"{id} 0 R"));

@@ -89,7 +89,7 @@ Windows 和 Linux 无窗口 SDK 使用 Works 的排版、矢量和光栅绘制�
 
 Word 的列表、表格、脚注、数学公式、页面装饰及图片环绕使用同一套固定版式布局。表格窗格支持命名样式、首末行列、交替底纹和选区边框。表格可按文本、数值和日期进行多级排序，保留整行内容、子表和样式。单元格支持原生 Word 公式域，可引用其他单元格，按数字格式显示计算结果。编辑数据或排序时会更新受影响的结果，随编辑一起撤销。DOCX 与 JWORK 保存公式和结果，正文、打印预览、PDF 和 PNG 使用相同的文档内容。 [Word 表格 SDK](docs/SDK.md#word-表格)
 
-工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。 [渲染与第三方依赖](docs/ThirdParty.md)
+工作表保留打印区域、重复标题、图表和图片，幻灯片保留矢量图形、富文本、表格和图表。宿主指定本地 veraPDF 后，可校验并保存 PDF/A-2b 或 Word PDF/UA-1。Word 的带标签输出保留书签大纲，并把可读链接文字与实际页面上的点击区域关联起来。 [渲染与第三方依赖](docs/ThirdParty.md) · [归档与可访问性导出](docs/SDK.md#pdf-归档与合规验证)
 
 `Jalium.Works.Output` 和独立 CLI 的运行时没有第三方库依赖。Output 的 NuGet 包只依赖仓库内的 `Jalium.Works.Engine`，渲染使用 .NET 和操作系统 API。Output 自行完成固定版式绘制、图片解码和 PDF 写入，并解析 PDF 文字与字形位置，供复制、搜索、DOCX 文字恢复及页面报告使用。发布检查核对直接和传递 NuGet 依赖、包内动态库及程序集引用。 [PDF 支持范围](docs/ThirdParty.md)
 

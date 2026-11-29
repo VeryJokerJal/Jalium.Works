@@ -244,7 +244,7 @@ public static partial class DocumentOutput
                 page.FillRectangle(new(0, 0, width, height), FixedPageColor.Pdf(background));
                 return new PdfPageCanvas(output, page, number, fonts, images, requireSubsets: !FontAssets.IsDefaultOrEmpty);
             }, static () => { }));
-            _wordPdfNavigation?.WriteTo(output);
+            _wordPdfNavigation?.WriteTo(output, WordTags);
             if (!output.TryWrite(stream, 64 * 1024 * 1024, token, archival))
                 throw new InvalidDataException("固定版式 PDF 超出字体程序或归档元数据的支持范围。");
             return new PdfArtifact(snapshot.Revision, _pageCount, stream.ToArray());
@@ -422,7 +422,8 @@ public static partial class DocumentOutput
             {
                 if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
                 var cursor = new WordColumnCursor(fragment.Pieces.Where(piece => piece.Picture?.Model.Anchor is null));
-                Func<int, int>? sourceOffset = navigation?.NeedsOffsets(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
+                Func<int, int>? sourceOffset = navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
+                    WordTags?.HasInlineTags(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
                 bool started = false, anchorsPending = true;
                 bool sameWidth = columns.All(column => column.Width == columns[0].Width);
                 using var measured = sameWidth ? new WordBodyLineBuffer() : null;
@@ -600,7 +601,7 @@ public static partial class DocumentOutput
                     DrawNativeParagraphLine(line, x, y, available, ascent, clip);
                 if (drawing?.IsDrawing != true) return;
                 drawing.BeginClip(clipLeft, columnTop, clipRight, BodyBottom());
-                drawing.DrawParagraphLine(line, x, y, available, ascent);
+                drawing.DrawParagraphLine(line, x, y, available, ascent, sourceOffset);
                 drawing.EndClip();
             }
 
@@ -1677,16 +1678,18 @@ public static partial class DocumentOutput
             return (x + shift, y + line.Ascent, line.Expansion(alignment, free));
         }
 
-        private void DrawLine(FixedPageCanvas canvas, TextLine line, float x, float y, float width, ParagraphAlignment alignment)
+        private void DrawLine(FixedPageCanvas canvas, TextLine line, float x, float y, float width, ParagraphAlignment alignment,
+            Action<GlyphPiece>? beginSpan = null)
         {
             (x, float baseline, float expansion) = LineOrigin(line, x, y, width, alignment);
             if (line.Complex is { } complex)
             {
-                DrawComplexLine(canvas, complex, x, baseline, expansion);
+                DrawComplexLine(canvas, complex, x, baseline, expansion, beginSpan);
                 return;
             }
             foreach (var span in line.Spans)
             {
+                beginSpan?.Invoke(span);
                 if (span.Picture is { } picture)
                 {
                     DrawTextPicture(canvas, x, baseline - (float)picture.Frame.Height, picture);

@@ -239,7 +239,7 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `SetParagraphNavigation` 设置单段的 `ParagraphLink` 和书签。链接目标可以是书签名或外部地址。打开链接前，宿主可调用 `TextNavigation.TryBrowserTarget` 解析 HTTP、HTTPS 和 mailto 地址，或调用 `TextNavigation.TryFileTarget` 按源文档目录解析 Works 支持的本地文件。解析过程只计算目标地址。`WordEditor.FileLinkRequested` 响应用户在侧栏的打开操作，宿主用自己的文件打开方式处理事件，并可调用目标编辑器的 `NavigateToBookmark`。
 
-`session.ExportAsync` 和 `PdfSdk.ExportArchiveAsync` 把 Word 的书签起点写为 PDF 命名目的地，并把可见书签按正文顺序加入 PDF 大纲。内部链接和 HTTP、HTTPS、mailto 地址保留可点击区域，范围与固定页面实际绘制的文字一致。选中的 PDF 文档可以经 `PdfSdk.ReadNavigationAsync` 读取大纲、目标页码和位置。缺失书签或本地文件地址的链接以原文字样式呈现，其目标随可编辑文档保存。
+`session.ExportAsync`、`PdfSdk.ExportArchiveAsync` 和 `PdfSdk.ExportTaggedAsync` 把 Word 的书签起点写为 PDF 命名目的地，并把可见书签按正文顺序加入 PDF 大纲。内部链接和 HTTP、HTTPS、mailto 地址保留可点击区域，范围与固定页面实际绘制的文字一致。选中的 PDF 文档可以经 `PdfSdk.ReadNavigationAsync` 读取大纲、目标页码和位置。缺失书签或本地文件地址的链接以原文字样式呈现，其目标随可编辑文档保存。
 
 `SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、JWORK 和 PDF 支持这一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
@@ -346,7 +346,7 @@ PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留
 
 符合托管固定页面配置的 Word、Excel 和 PowerPoint 文档可使用自有写入器生成归档候选。归档保留支持的字体、透明度及可搜索文字，写入 PDF/A 标识和嵌入式 sRGB 配置。验证结果包含最终候选文件的 SHA-256。
 
-`PdfSdk.ExportTaggedAsync` 从 Word 修订导出带标签的 PDF，调用方须提供正文语言，例如 `zh-CN`。支持标题、跨页段落、单级列表、有表头的表格和带替代文字的独立图片。输出保留绘制位置和可搜索文字，验证通过才写入。有嵌套列表、链接、域、脚注、公式或内容控件的文档会提示当前限制。[带标签 PDF 示例](../samples/Jalium.Works.Sdk.Headless/PdfTaggedExample.cs)
+`PdfSdk.ExportTaggedAsync` 从 Word 修订导出带标签的 PDF，调用方须提供正文语言，例如 `zh-CN`。支持标题、跨页段落、单级列表、有表头的表格和带替代文字的独立图片。链接标签按正文顺序组织可见文字，并关联各页的点击区域和可读名称。简单 `REF` 和 `PAGEREF` 域使用已显示的结果，保留其中可解析的内部跳转。输出保留可搜索文字，验证通过才写入。嵌套列表、其他域、脚注、公式和内容控件会提示当前限制。 [带标签 PDF 示例](../samples/Jalium.Works.Sdk.Headless/PdfTaggedExample.cs)
 
 `PdfSdk.ValidateConformanceAsync` 验证现有 PDF 的 PDF/A-2b 或 PDF/UA-1 规则。`PdfValidationReport.SaveAsync` 写出包含版本、规则和文件 SHA-256 的 JSON。桌面宿主可加载 PDF SDK 的默认 `PdfConformanceCard` 和 `PdfTaggedExportSettings` 模板，或替换模板。[PDF/UA 检查规则](https://pdfa.org/resource/the-matterhorn-protocol/)
 

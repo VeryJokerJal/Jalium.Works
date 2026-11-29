@@ -499,13 +499,15 @@ public static partial class DocumentOutput
             }
         }
 
-        private void DrawComplexLine(FixedPageCanvas canvas, ComplexLine line, float left, float baseline, float expansion)
+        private void DrawComplexLine(FixedPageCanvas canvas, ComplexLine line, float left, float baseline, float expansion,
+            Action<GlyphPiece>? beginSpan)
         {
             var offsets = line.Offsets(expansion);
             for (int index = 0; index < line.Clusters.Length; index++)
             {
                 var cluster = line.Clusters[index];
                 var span = cluster.Span;
+                beginSpan?.Invoke(span);
                 float x = left + offsets[index];
                 if (span.Text == "\t")
                 {

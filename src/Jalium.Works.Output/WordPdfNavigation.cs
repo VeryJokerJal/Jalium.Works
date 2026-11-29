@@ -1,6 +1,18 @@
+using System.Collections.Immutable;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
+
+internal readonly record struct WordPdfLinkTarget(string? Destination, Uri? Address, string? Description)
+{
+    internal static WordPdfLinkTarget? Resolve(ParagraphLink link, IReadOnlyDictionary<string, string> bookmarks)
+    {
+        if (link.Kind == TextLinkKind.Bookmark && bookmarks.TryGetValue(link.Target, out var name))
+            return new(name, null, link.ScreenTip);
+        return TextNavigation.TryBrowserTarget(link, out var address) && address is not null
+            ? new(null, address, link.ScreenTip) : null;
+    }
+}
 
 public static partial class DocumentOutput
 {
@@ -11,7 +23,7 @@ public static partial class DocumentOutput
         private sealed class WordPdfNavigation
         {
             private readonly Dictionary<Guid, ParagraphBookmarks> _paragraphs = [];
-            private readonly Dictionary<Guid, LinkTarget> _targets = [];
+            private readonly Dictionary<Guid, WordPdfLinkTarget> _targets = [];
             private readonly Dictionary<string, Location> _locations = new(StringComparer.Ordinal);
             private readonly List<string> _bookmarkOrder = [];
             private readonly List<LinkRegion> _regions = [];
@@ -31,12 +43,8 @@ public static partial class DocumentOutput
                     }
                 }
                 foreach (var link in annotated.SelectMany(paragraph => paragraph.Links))
-                {
-                    if (link.Kind == TextLinkKind.Bookmark && names.TryGetValue(link.Target, out var name))
-                        _targets.Add(link.Id, new(name, null, link.ScreenTip));
-                    else if (TextNavigation.TryBrowserTarget(link, out var address) && address is not null)
-                        _targets.Add(link.Id, new(null, address, link.ScreenTip));
-                }
+                    if (WordPdfLinkTarget.Resolve(link, names) is { } target)
+                        _targets.Add(link.Id, target);
             }
 
             internal static WordPdfNavigation? Create(TextDocument document)
@@ -63,7 +71,7 @@ public static partial class DocumentOutput
                 var body = line.PlaceBody(x, y, width, ascent);
                 var (left, baseline, expansion) = LineOrigin(text, body.Left, body.Top, body.Width, line.Alignment);
                 if (book is not null) LocateBookmarks(book, text, page, left, body.Top, expansion, clip, sourceOffset);
-                if (hasLinks) AddLinkRegions(text, page, left, baseline, expansion, clip);
+                if (hasLinks) AddLinkRegions(text, page, left, baseline, expansion, clip, repeated);
             }
 
             private void LocateBookmarks(ParagraphBookmarks book, TextLine text, int page, float left, float top,
@@ -109,10 +117,10 @@ public static partial class DocumentOutput
                 }
             }
 
-            private void AddLinkRegions(TextLine text, int page, float left, float baseline, float expansion, FixedPageRect clip)
+            private void AddLinkRegions(TextLine text, int page, float left, float baseline, float expansion, FixedPageRect clip,
+                bool repeated)
             {
                 ParagraphLink? open = null;
-                LinkTarget target = default;
                 FixedPageRect previous = default;
                 int[]? visual = text.Complex?.VisualOrder;
                 for (int index = 0; index < text.Spans.Count; index++)
@@ -120,7 +128,7 @@ public static partial class DocumentOutput
                     var span = text.Spans[visual?[index] ?? index];
                     float x = left;
                     left += span.Advance(expansion);
-                    if (span.Link is not { } link || !_targets.TryGetValue(link.Id, out var linkTarget))
+                    if (span.Link is not { } link || !_targets.ContainsKey(link.Id))
                     {
                         Close();
                         continue;
@@ -134,7 +142,6 @@ public static partial class DocumentOutput
                     {
                         Close();
                         open = link;
-                        target = linkTarget;
                         previous = rect;
                     }
                     else previous = new(Math.Min(previous.Left, rect.Left), Math.Min(previous.Top, rect.Top),
@@ -145,12 +152,12 @@ public static partial class DocumentOutput
                 void Close()
                 {
                     if (open is null) return;
-                    _regions.Add(new(page, previous, target));
+                    _regions.Add(new(page, open.Id, previous, repeated));
                     open = null;
                 }
             }
 
-            internal void WriteTo(NativePdfWriter writer)
+            internal void WriteTo(NativePdfWriter writer, PdfWordTagPlan? tags = null)
             {
                 foreach (var book in _paragraphs.Values)
                     if (book.Last is { } last)
@@ -162,16 +169,47 @@ public static partial class DocumentOutput
                     writer.AddDestination(name, at.Page, Math.Clamp(at.Left, 0, page.Width), Math.Clamp(at.Top, 0, page.Height));
                     if (name[0] != '_') writer.AddOutlineItem(name, name);
                 }
-                foreach (var region in _regions)
+                var regions = VisibleRegions();
+                if (tags is null)
                 {
-                    var page = writer.PageAt(region.Page);
-                    var bounds = Intersect(region.Bounds, FixedPageRect.Create((float)page.Width, (float)page.Height));
-                    if (bounds.Width <= 0 || bounds.Height <= 0) continue;
-                    var rectangle = new NativePdfRect(bounds.Left, bounds.Top, bounds.Width, bounds.Height);
-                    if (region.Target.Destination is { } name && _locations.ContainsKey(name))
-                        page.AddNamedLink(rectangle, name, region.Target.Description);
-                    else if (region.Target.Address is { } address)
-                        page.AddWebLink(rectangle, address, region.Target.Description);
+                    foreach (var region in regions)
+                        WriteLink(region.Page, _targets[region.Link], region.Bounds);
+                    return;
+                }
+
+                // A logical link has one focus stop per page, with a separate hit region for each
+                // wrapped or bidirectional fragment. Repeated table headers are page artifacts.
+                foreach (var group in regions.GroupBy(region => (region.Page, region.Link)))
+                {
+                    var (page, link) = group.Key;
+                    if (tags.InteractiveLink(link) is not { } tag) continue;
+                    var quads = group.Select(region => region.Bounds).ToImmutableArray();
+                    double left = quads.Min(rect => rect.Left), top = quads.Min(rect => rect.Top);
+                    double right = quads.Max(rect => rect.Left + rect.Width), bottom = quads.Max(rect => rect.Top + rect.Height);
+                    WriteLink(page, _targets[link], new(left, top, right - left, bottom - top),
+                        quads.Length > 1 ? quads : default);
+                    tags.RecordLink(page, tag);
+                }
+
+                IEnumerable<(int Page, Guid Link, NativePdfRect Bounds)> VisibleRegions()
+                {
+                    foreach (var region in _regions)
+                    {
+                        if (tags is not null && region.Repeated) continue;
+                        var target = _targets[region.Link];
+                        if (target.Destination is { } name && !_locations.ContainsKey(name)) continue;
+                        var page = writer.PageAt(region.Page);
+                        var bounds = Intersect(region.Bounds, FixedPageRect.Create((float)page.Width, (float)page.Height));
+                        if (bounds.Width > 0 && bounds.Height > 0)
+                            yield return (region.Page, region.Link, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+                    }
+                }
+
+                void WriteLink(int page, WordPdfLinkTarget target, NativePdfRect bounds, ImmutableArray<NativePdfRect> quads = default)
+                {
+                    var native = writer.PageAt(page);
+                    if (target.Destination is { } name) native.AddNamedLink(bounds, name, target.Description, quads);
+                    else native.AddWebLink(bounds, target.Address!, target.Description, quads);
                 }
             }
 
@@ -184,8 +222,7 @@ public static partial class DocumentOutput
             }
 
             private readonly record struct Location(int Page, float Left, float Top);
-            private readonly record struct LinkTarget(string? Destination, Uri? Address, string? Description);
-            private readonly record struct LinkRegion(int Page, FixedPageRect Bounds, LinkTarget Target);
+            private readonly record struct LinkRegion(int Page, Guid Link, FixedPageRect Bounds, bool Repeated);
         }
 
         private static FixedPageRect Intersect(FixedPageRect first, FixedPageRect second) =>

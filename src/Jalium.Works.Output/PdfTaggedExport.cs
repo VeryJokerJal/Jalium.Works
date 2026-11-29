@@ -29,14 +29,21 @@ public static partial class DocumentOutput
         cancellationToken.ThrowIfCancellationRequested();
         var tags = PdfWordTagPlan.Create(document, cancellationToken);
         var verifier = VeraPdfValidation.Prepare(validator, PdfValidationProfile.PdfUa1);
-        settings ??= FixedPageSettings.Capture();
-        var artifact = await RenderPdfCoreAsync(snapshot, title, settings.CalculationTime, settings.GetCulture(), null,
-            settings.FontAssets, null, cancellationToken, settings.WorksheetSource, wordTags: tags).ConfigureAwait(false);
-        var bytes = await Task.Run(() => PdfWordTagWriter.Write(artifact.Bytes, tags, title.Trim(), canonicalLanguage, cancellationToken),
-            cancellationToken).ConfigureAwait(false);
-        var validation = await verifier.CheckAsync(bytes, cancellationToken).ConfigureAwait(false);
+        var artifact = await RenderTaggedWordAsync(snapshot, tags, title, canonicalLanguage,
+            settings ?? FixedPageSettings.Capture(), cancellationToken).ConfigureAwait(false);
+        var validation = await verifier.CheckAsync(artifact.Bytes, cancellationToken).ConfigureAwait(false);
         if (validation.IsCompliant)
-            await AtomicFile.WriteAsync(destination, bytes, overwrite, cancellationToken).ConfigureAwait(false);
+            await AtomicFile.WriteAsync(destination, artifact.Bytes, overwrite, cancellationToken).ConfigureAwait(false);
         return new(validation.IsCompliant ? destination : null, artifact.Revision, artifact.PageCount, validation);
+    }
+
+    internal static async Task<PdfArtifact> RenderTaggedWordAsync(DocumentSnapshot snapshot, PdfWordTagPlan tags, string title,
+        string language, FixedPageSettings settings, CancellationToken token = default)
+    {
+        var artifact = await RenderPdfCoreAsync(snapshot, title, settings.CalculationTime, settings.GetCulture(), null,
+            settings.FontAssets, null, token, settings.WorksheetSource, wordTags: tags).ConfigureAwait(false);
+        var bytes = await Task.Run(() => PdfWordTagWriter.Write(artifact.Bytes, tags, title.Trim(), language, token),
+            token).ConfigureAwait(false);
+        return artifact with { Bytes = bytes };
     }
 }

@@ -22,7 +22,9 @@ internal sealed partial class NativePdfStructure
             source._entries.Values.Any(entry => entry.InUse && entry.Generation != 0))
             throw Invalid();
         var catalog = source.GetPageObject(source.ReadReference(Required(trailer, "Root")));
-        if (catalog.Keys.Any(key => key is not ("Type" or "Pages"))) throw Invalid();
+        if (catalog.Keys.Any(key => key is not ("Type" or "Pages" or "Names" or "Outlines")) ||
+            catalog.TryGetValue("Names", out var names) && source.ReadDictionary(names).Keys.Any(key => key != "Dests"))
+            throw Invalid();
         return new TaggedWordObjects(source, plan, token).Write(title, language, metadata, catalog);
     }
 
@@ -31,8 +33,9 @@ internal sealed partial class NativePdfStructure
         private static readonly HashSet<string> PageReplacementKeys = new(StringComparer.Ordinal) { "Contents", "StructParents", "Tabs" };
         private static readonly HashSet<string> FormReplacementKeys = new(StringComparer.Ordinal) { "Length", "DL", "Filter", "DecodeParms" };
         private static readonly HashSet<string> InfoReplacementKeys = new(StringComparer.Ordinal) { "Title", "Producer" };
+        private static readonly HashSet<string> LinkReplacementKeys = new(StringComparer.Ordinal) { "Contents" };
         private readonly Dictionary<PdfTagNode, Tag> _nodes = [];
-        private readonly List<int> _parents = [];
+        private readonly List<ParentEntry> _parents = [];
         private readonly HashSet<int> _written = [];
         private readonly HashSet<int> _pageContentStreams = [];
         private readonly ArrayBufferWriter<byte> _dictionary = new();
@@ -52,14 +55,23 @@ internal sealed partial class NativePdfStructure
             _writer.Begin();
 
             for (int index = 0; index < source._pageReferences.Count; index++)
-                WritePage(source._pageReferences[index], plan.Fragments(index + 1));
-            if (_parents.Count == 0 || _parents.Count != _nodes.Keys.Sum(node => node.FragmentCount))
+                WritePage(source._pageReferences[index], plan.Fragments(index + 1), plan.Links(index + 1));
+            int forms = _parents.Count(parent => parent.IsForm);
+            if (forms == 0 || forms != _nodes.Keys.Sum(node => node.FragmentCount) ||
+                _parents.Count - forms != _nodes.Keys.Sum(node => node.AnnotationCount))
                 throw PdfWordTagWriter.MissingFragments();
 
             WriteStructureNodes();
             var numbers = new StringBuilder("<< /Nums [");
             for (int key = 0; key < _parents.Count; key++)
-                numbers.Append(key).Append(" [").Append(_parents[key]).Append(" 0 R] ");
+            {
+                var parent = _parents[key];
+                numbers.Append(key).Append(' ');
+                if (parent.IsForm) numbers.Append('[');
+                numbers.Append(parent.Id).Append(" 0 R");
+                if (parent.IsForm) numbers.Append(']');
+                numbers.Append(' ');
+            }
             _writer.Object(parentTree, numbers.Append("] >>").ToString());
             _writer.Object(structure,
                 $"<< /Type /StructTreeRoot /K {document} 0 R /ParentTree {parentTree} 0 R /ParentTreeNextKey {_parents.Count} >>");
@@ -97,11 +109,12 @@ internal sealed partial class NativePdfStructure
             return info;
         }
 
-        private void WritePage(NativePdfReference page, IReadOnlyList<PdfTagNode> fragments)
+        private void WritePage(NativePdfReference page, IReadOnlyList<PdfTagNode> fragments, IReadOnlyList<PdfTagNode> links)
         {
             token.ThrowIfCancellationRequested();
             var fields = source.GetPageObject(page);
-            if (fields.TryGetValue("Annots", out var annotations)) VerifyEmptyAnnotations(annotations);
+            if (fields.TryGetValue("Annots", out var annotations)) WriteLinks(page, annotations, links);
+            else if (links.Count != 0) throw PdfWordTagWriter.MissingFragments();
             var forms = PageXObjects(fields);
             var content = new StringBuilder("/Artifact BMC\n");
             List<NativePdfReference> streams = fields.TryGetValue("Contents", out var contentValue) ? ReadContentReferences(contentValue) : [];
@@ -146,14 +159,42 @@ internal sealed partial class NativePdfStructure
                 ? (reference, definition.Fields, definition.Stream) : null;
         }
 
-        private void VerifyEmptyAnnotations(NativePdfValueRange value)
+        private void WriteLinks(NativePdfReference page, NativePdfValueRange value, IReadOnlyList<PdfTagNode> links)
         {
             var cursor = source.CursorFor(value);
             bool indirect = cursor.Next != '[';
             if (indirect) cursor = source.OpenEntry(source.GetEntry(source.ReadReference(value)));
             cursor.OpenArray();
+            foreach (var node in links)
+            {
+                token.ThrowIfCancellationRequested();
+                if (cursor.Next == ']' || node.LinkName is not { } name) throw PdfWordTagWriter.MissingFragments();
+                var reference = cursor.ReadReference();
+                var annotation = source.ReadObject(reference);
+                var fields = annotation.Fields;
+                if (annotation.Stream is not null ||
+                    fields.Keys.Any(key => key is not ("Type" or "Subtype" or "Rect" or "QuadPoints" or "Border" or "P" or "Contents" or "Dest" or "A")) ||
+                    source.ReadName(Required(fields, "Type")) != "Annot" ||
+                    source.ReadName(Required(fields, "Subtype")) != "Link" ||
+                    source.ReadReference(Required(fields, "P")) != page ||
+                    fields.ContainsKey("Dest") == fields.ContainsKey("A"))
+                    throw Invalid();
+                if (fields.TryGetValue("A", out var action))
+                {
+                    var uri = source.ReadDictionary(action);
+                    if (uri.Count != 2 || !uri.ContainsKey("URI") || source.ReadName(Required(uri, "S")) != "URI")
+                        throw Invalid();
+                }
+
+                int key = _parents.Count;
+                var tag = _nodes[node];
+                tag.Annotations.Add((page.Object, reference.Object));
+                _parents.Add(new(tag.Id, IsForm: false));
+                WriteDictionary(reference.Object, fields, LinkReplacementKeys,
+                    $" /Contents {NativePdfSyntax.UnicodeString(name)} /StructParent {key}");
+            }
             if (!cursor.TryCloseArray())
-                throw new NotSupportedException("当前带标签导出无法为页面批注建立可访问关系。");
+                throw PdfWordTagWriter.MissingFragments();
             if (indirect) cursor.ExpectKeyword("endobj"u8);
             if (!cursor.AtEnd) throw Invalid();
         }
@@ -193,7 +234,7 @@ internal sealed partial class NativePdfStructure
                 throw PdfWordTagWriter.MissingFragments();
             MarkWritten(form.Object);
             using var decoded = source.ReadStructuralStream(fields, payload, maximumDecodedBytes: TaggedDecodedByteLimit);
-            byte[] prefix = Encoding.ASCII.GetBytes(node.Role + " << /MCID 0 >> BDC\n");
+            byte[] prefix = Encoding.ASCII.GetBytes(node.RenderedRole + " << /MCID 0 >> BDC\n");
             ReadOnlySpan<byte> suffix = "\nEMC\n"u8;
             int length = (int)decoded.Length;
             var bytes = GC.AllocateUninitializedArray<byte>(prefix.Length + length + suffix.Length);
@@ -204,7 +245,7 @@ internal sealed partial class NativePdfStructure
             int key = _parents.Count;
             var tag = _nodes[node];
             tag.Forms.Add((page.Object, form.Object));
-            _parents.Add(tag.Id);
+            _parents.Add(new(tag.Id, IsForm: true));
             _dictionary.Clear();
             AppendFields(fields, FormReplacementKeys);
             Ascii($" /StructParents {key}");
@@ -225,7 +266,7 @@ internal sealed partial class NativePdfStructure
         {
             foreach (var (node, tag) in _nodes)
             {
-                var body = new StringBuilder("<< /Type /StructElem /S ").Append(node.Role).Append(" /P ").Append(tag.Parent).Append(" 0 R");
+                var body = new StringBuilder("<< /Type /StructElem /S ").Append(node.RenderedRole).Append(" /P ").Append(tag.Parent).Append(" 0 R");
                 if (node.AlternateText is { } alt) body.Append(" /Alt ").Append(NativePdfSyntax.UnicodeString(alt));
                 if (node.Role == "/TH" || node.ColumnSpan > 1 || node.RowSpan > 1)
                 {
@@ -241,6 +282,8 @@ internal sealed partial class NativePdfStructure
                 foreach (int child in tag.Children) body.Append(child).Append(" 0 R ");
                 foreach (var (page, form) in tag.Forms)
                     body.Append("<< /Type /MCR /Pg ").Append(page).Append(" 0 R /Stm ").Append(form).Append(" 0 R /MCID 0 >> ");
+                foreach (var (page, annotation) in tag.Annotations)
+                    body.Append("<< /Type /OBJR /Pg ").Append(page).Append(" 0 R /Obj ").Append(annotation).Append(" 0 R >> ");
                 _writer.Object(tag.Id, body.Append("] >>").ToString());
             }
         }
@@ -298,6 +341,9 @@ internal sealed partial class NativePdfStructure
         {
             internal List<int> Children { get; } = [];
             internal List<(int Page, int Form)> Forms { get; } = [];
+            internal List<(int Page, int Annotation)> Annotations { get; } = [];
         }
+
+        private readonly record struct ParentEntry(int Id, bool IsForm);
     }
 }

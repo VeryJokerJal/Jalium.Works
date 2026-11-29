@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Numerics;
 using System.Text;
@@ -270,11 +271,12 @@ internal sealed class NativePdfPage
         if (actualText is not null) _commands.Append("EMC\n");
     }
 
-    internal void AddNamedLink(NativePdfRect bounds, string destination, string? description = null)
+    internal void AddNamedLink(NativePdfRect bounds, string destination, string? description = null,
+        ImmutableArray<NativePdfRect> quads = default)
     {
         NativePdfSyntax.ValidateRectangle(bounds);
         NativePdfSyntax.ValidateName(destination);
-        _links.Add(new(bounds, destination, null, description));
+        _links.Add(new(bounds, destination, null, description, quads));
     }
 
     internal void FinishTaggedContent(int start)
@@ -285,13 +287,14 @@ internal sealed class NativePdfPage
         _commands.Append("/T").Append(form).Append(" Do\n");
     }
 
-    internal void AddWebLink(NativePdfRect bounds, Uri target, string? description = null)
+    internal void AddWebLink(NativePdfRect bounds, Uri target, string? description = null,
+        ImmutableArray<NativePdfRect> quads = default)
     {
         NativePdfSyntax.ValidateRectangle(bounds);
         ArgumentNullException.ThrowIfNull(target);
         if (!TextNavigation.IsBrowserAddress(target))
             throw new ArgumentException("Only HTTP, HTTPS or mail links are supported.", nameof(target));
-        _links.Add(new(bounds, null, target, description));
+        _links.Add(new(bounds, null, target, description, quads));
     }
 
     private void SetColor(NativePdfColor color, bool stroke)
@@ -304,7 +307,8 @@ internal sealed class NativePdfPage
     }
 }
 
-internal readonly record struct NativePdfLink(NativePdfRect Bounds, string? Destination, Uri? Uri, string? Description);
+internal readonly record struct NativePdfLink(NativePdfRect Bounds, string? Destination, Uri? Uri, string? Description,
+    ImmutableArray<NativePdfRect> Quads);
 
 internal static class NativePdfSyntax
 {
