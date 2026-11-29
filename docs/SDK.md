@@ -264,6 +264,24 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
+### 演示文稿参考线
+
+在「布局 → 网格与参考线」启用标尺。从上方标尺的空白处向幻灯片拖动可添加水平参考线，从左侧标尺可添加竖直参考线。可直接拖动已有参考线或它在标尺上的刻记。拖动时显示坐标，`Alt` 临时跳过网格与对象吸附，`Esc` 取消预览。松手后提交一次可撤销编辑。
+
+单击参考线后，沿垂直于线的方向按方向键可微调。步长为一个网格间距或 1 点，按住 `Shift` 则移动十步。按 `Delete` 移除参考线。也可将水平线拖回上方标尺，或将竖直线拖回左侧标尺。参考线在整份演示文稿中共用，同方向的参考线各占一个位置。
+
+`PowerPointSdk.SetGuide` 按标识添加或更新精准位置，精度为八分之一点。`PlaceGuide` 在当前页范围内使用网格与对象边缘或中心吸附。`NudgeGuide` 使用相同的坐标计算，`RemoveGuide` 按标识移除。通过 `GetViewSettings` 可读取参考线列表。
+
+```csharp
+var guide = new SlideGuide(Guid.NewGuid(), SlideGuideOrientation.Vertical, 125.5);
+PowerPointSdk.PlaceGuide(deck, slideId, guide);
+PowerPointSdk.NudgeGuide(deck, slideId, guide.Id, direction: 1, bypassSnapping: true);
+PowerPointSdk.SetGuide(deck, guide with { Position = 140.125 });
+PowerPointSdk.RemoveGuide(deck, guide.Id);
+```
+
+`SlideStage` 的参考线预览、标尺刻记和读数使用 `PART_GuideOverlay`、`PART_GuideLine`、`PART_GuideMarker` 与 `PART_GuideReadout` 模板部件。
+
 ### 演示文稿画布变换
 
 选中对象后，拖动边角控制点即可缩放。按住 `Shift` 保持比例，按住 `Ctrl` 以中心为锚点，两键可同时使用。缩放可吸附到网格、参考线和其他对象，按住 `Alt` 可临时跳过吸附。拖动圆形控制点可旋转选区，按住 `Shift` 时按 15° 步进。按 `Esc` 取消预览，松手后提交一次可撤销编辑。

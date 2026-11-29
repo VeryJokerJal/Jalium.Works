@@ -385,6 +385,20 @@
     <Setter Property="BorderThickness" Value="1.25" />
   </Style>
 
+  <Style x:Key="Works.SlideCanvasReadout" TargetType="{x:Type ContentControl}">
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ContentControl}">
+        <Border CornerRadius="6" Padding="8,4" BorderThickness="1" BorderBrush="{TemplateBinding BorderBrush}"
+                Background="{DynamicResource Works.Surface}">
+          <ContentPresenter Content="{TemplateBinding Content}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:SlideStage}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideStage}">
@@ -393,6 +407,13 @@
             <works:SlideArtwork x:Name="PART_SlideArtwork" Inset="26" SelectionBrush="{DynamicResource Works.Accent}"
                                 GridBrush="{DynamicResource Works.DocumentGridLine}" GuideBrush="{DynamicResource Works.Blue}"
                                 RulerBackground="{DynamicResource Works.Rail}" RulerForeground="{DynamicResource Works.Secondary}" />
+            <Canvas x:Name="PART_GuideOverlay" IsHitTestVisible="False" ClipToBounds="True">
+              <Line x:Name="PART_GuideLine" Stroke="{DynamicResource Works.Blue}" StrokeThickness="1.5" Visibility="Collapsed" />
+              <Border x:Name="PART_GuideMarker" Width="7" Height="7" CornerRadius="2"
+                      Background="{DynamicResource Works.Blue}" Visibility="Collapsed" />
+              <ContentControl x:Name="PART_GuideReadout" Style="{StaticResource Works.SlideCanvasReadout}" MaxWidth="155"
+                              BorderBrush="{DynamicResource Works.Blue}" Visibility="Collapsed" />
+            </Canvas>
             <Canvas x:Name="PART_TransformHandles" IsHitTestVisible="False" ClipToBounds="True">
               <Border x:Name="PART_TransformBounds" BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1"
                       RenderTransformOrigin="0.5,0.5" Visibility="Collapsed" />
@@ -409,20 +430,18 @@
               <Border x:Name="PART_ResizeBottom" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
               <Border x:Name="PART_ResizeBottomLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
               <Border x:Name="PART_ResizeLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
-              <ContentControl x:Name="PART_TransformReadout" MaxWidth="124" Foreground="{DynamicResource Works.Ink}"
-                              FontSize="12" FontWeight="SemiBold" Visibility="Collapsed">
-                <ContentControl.Template>
-                  <ControlTemplate TargetType="{x:Type ContentControl}">
-                    <Border CornerRadius="6" Padding="8,4" BorderThickness="1" BorderBrush="{DynamicResource Works.Accent}"
-                            Background="{DynamicResource Works.Surface}">
-                      <ContentPresenter Content="{TemplateBinding Content}" />
-                    </Border>
-                  </ControlTemplate>
-                </ContentControl.Template>
-              </ContentControl>
+              <ContentControl x:Name="PART_TransformReadout" Style="{StaticResource Works.SlideCanvasReadout}" MaxWidth="124"
+                              BorderBrush="{DynamicResource Works.Accent}" Visibility="Collapsed" />
             </Canvas>
           </Grid>
         </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsGuideWarning" Value="True">
+            <Setter TargetName="PART_GuideLine" Property="Stroke" Value="{DynamicResource Works.Warn}" />
+            <Setter TargetName="PART_GuideMarker" Property="Background" Value="{DynamicResource Works.Warn}" />
+            <Setter TargetName="PART_GuideReadout" Property="BorderBrush" Value="{DynamicResource Works.Warn}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
   </Style>
@@ -1039,7 +1058,8 @@
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="显示" Margin="0,0,0,6" />
                     <WrapPanel>
                       <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="网格" IsCurrent="{Binding Grid}" Command="{Binding ToggleSetting}" CommandParameter="grid" />
-                      <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="标尺" IsCurrent="{Binding Rulers}" Command="{Binding ToggleSetting}" CommandParameter="rulers" />
+                      <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="标尺" IsCurrent="{Binding Rulers}" Command="{Binding ToggleSetting}"
+                                      CommandParameter="rulers" ToolTip="打开标尺后可拖出参考线" />
                       <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="参考线" IsCurrent="{Binding Guides}" Command="{Binding ToggleSetting}" CommandParameter="guides" />
                     </WrapPanel>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="吸附" Margin="0,6,0,6" />

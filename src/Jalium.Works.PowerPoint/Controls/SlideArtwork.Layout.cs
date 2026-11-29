@@ -16,6 +16,7 @@ public sealed partial class SlideArtwork
     public Brush GuideBrush { get => (Brush)GetValue(GuideBrushProperty)!; set => SetValue(GuideBrushProperty, value); }
     public Brush RulerBackground { get => (Brush)GetValue(RulerBackgroundProperty)!; set => SetValue(RulerBackgroundProperty, value); }
     public Brush RulerForeground { get => (Brush)GetValue(RulerForegroundProperty)!; set => SetValue(RulerForegroundProperty, value); }
+    internal Guid? GuideInEditor { get; set; }
 
     private void DrawGrid(DrawingContext context, Rect area, double scale)
     {
@@ -47,7 +48,8 @@ public sealed partial class SlideArtwork
         var active = new Pen(SelectionBrush, 1.5);
         if (view.ShowGuides)
             foreach (var guide in view.Guides)
-                Paint(guide.Position, guide.Orientation == SlideGuideOrientation.Vertical, persistent, dashes: true);
+                if (guide.Id != GuideInEditor)
+                    Paint(guide.Position, guide.Orientation == SlideGuideOrientation.Vertical, persistent, dashes: true);
         if (preview?.VerticalGuide is { } x) Paint(x, true, active, dashes: false);
         if (preview?.HorizontalGuide is { } y) Paint(y, false, active, dashes: false);
 
@@ -70,6 +72,7 @@ public sealed partial class SlideArtwork
         if (ActualWidth <= RulerDepth || ActualHeight <= RulerDepth) return;
         var edge = new Pen(GridBrush, 1);
         var tick = new Pen(RulerForeground, .75);
+        var guideTick = new Pen(GuideBrush, 2);
         var font = new Typeface("Segoe UI");
         context.DrawRectangle(RulerBackground, edge, new(0, 0, ActualWidth, RulerDepth));
         context.DrawRectangle(RulerBackground, edge, new(0, RulerDepth, RulerDepth, ActualHeight - RulerDepth));
@@ -98,6 +101,15 @@ public sealed partial class SlideArtwork
                 var text = Label((index * minor).ToString("0", CultureInfo.CurrentCulture));
                 context.DrawText(text, horizontal ? new(at + 3, 2) : new(Math.Max(0, RulerDepth - text.Width - 3), at + 2));
             }
+            if (EditingView is { ShowGuides: true } settings)
+                foreach (var guide in settings.Guides)
+                {
+                    if (guide.Id == GuideInEditor || horizontal != (guide.Orientation == SlideGuideOrientation.Vertical) ||
+                        guide.Position < 0 || guide.Position > documentLength) continue;
+                    double at = origin + guide.Position * scale;
+                    if (horizontal) context.DrawLine(guideTick, new(at, RulerDepth - 7), new(at, RulerDepth));
+                    else context.DrawLine(guideTick, new(RulerDepth - 7, at), new(RulerDepth, at));
+                }
             context.Pop();
         }
 

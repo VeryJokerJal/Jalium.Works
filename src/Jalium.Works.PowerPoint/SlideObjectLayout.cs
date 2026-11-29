@@ -67,7 +67,7 @@ internal sealed class SlideSnapLayout
 
     internal SlideTranslation ResizeHandle(double x, double y, (double X, double Y) movement, bool constrained)
     {
-        double? vertical = Nearest(_vertical, x), horizontal = Nearest(_horizontal, y);
+        double? vertical = NearestCoordinate(_vertical, x, _tolerance), horizontal = NearestCoordinate(_horizontal, y, _tolerance);
         if (!constrained)
         {
             bool changesX = Math.Abs(movement.X) > 1e-8, changesY = Math.Abs(movement.Y) > 1e-8;
@@ -96,7 +96,7 @@ internal sealed class SlideSnapLayout
             ? (line - value) / component : double.PositiveInfinity;
     }
 
-    private double? Nearest(double[] coordinates, double value)
+    internal static double? NearestCoordinate(double[] coordinates, double value, double tolerance)
     {
         if (coordinates.Length == 0) return null;
         int index = Array.BinarySearch(coordinates, value);
@@ -105,7 +105,7 @@ internal sealed class SlideSnapLayout
         double above = index < coordinates.Length ? coordinates[index] : double.PositiveInfinity;
         double below = index > 0 ? coordinates[index - 1] : double.NegativeInfinity;
         double closest = value - below <= above - value ? below : above;
-        return Math.Abs(closest - value) <= _tolerance ? closest : null;
+        return Math.Abs(closest - value) <= tolerance ? closest : null;
     }
 
     private (double Motion, double? Guide) ResolveAxis(double start, double size, double desired, double slideExtent,

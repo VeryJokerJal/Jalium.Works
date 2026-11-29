@@ -33,6 +33,7 @@ public partial class SlideStage : Control
     private SlideSnapLayout? _dragSnap;
     private Point _start;
     private SlideTranslation? _preview;
+    private bool IsDragging => _dragged is not null || _transformDrag is not null || _guideDrag is not null;
 
     static SlideStage() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideStage), new FrameworkPropertyMetadata(typeof(SlideStage)));
 
@@ -71,13 +72,16 @@ public partial class SlideStage : Control
     {
         StopMorphPreview();
         if (IsDragging) CancelDrag();
-        if (_artwork is not null) _artwork.SizeChanged -= TransformViewportChanged;
-        if (_transformLayer is not null) _transformLayer.SizeChanged -= TransformViewportChanged;
+        if (_artwork is not null) _artwork.SizeChanged -= ViewportChanged;
+        if (_transformLayer is not null) _transformLayer.SizeChanged -= ViewportChanged;
+        if (_guideLayer is not null) _guideLayer.SizeChanged -= ViewportChanged;
         base.OnApplyTemplate();
         _artwork = GetTemplateChild("PART_SlideArtwork") as SlideArtwork;
         BindTransformParts();
-        if (_artwork is not null) _artwork.SizeChanged += TransformViewportChanged;
-        if (_transformLayer is not null) _transformLayer.SizeChanged += TransformViewportChanged;
+        BindGuideParts();
+        if (_artwork is not null) _artwork.SizeChanged += ViewportChanged;
+        if (_transformLayer is not null) _transformLayer.SizeChanged += ViewportChanged;
+        if (_guideLayer is not null) _guideLayer.SizeChanged += ViewportChanged;
         DrawScene();
     }
 
@@ -94,6 +98,7 @@ public partial class SlideStage : Control
         _slide = slide; _width = width; _height = height; _selected = selected; _readOnly = readOnly;
         _selection = selection;
         _view = view;
+        if (previousSlide?.Id != slide.Id || ActiveGuide() is null) _activeGuideId = null;
         _cell = cell;
         _cellFocus = focus;
         _images = images;
@@ -117,6 +122,7 @@ public partial class SlideStage : Control
         _artwork.SelectedCells = _cell;
         _artwork.EditingView = _view;
         _artwork.PreviewTransform = _preview ?? _objectPreview?.Guides;
+        RefreshGuideOverlay();
         RefreshTransformHandles();
         _artwork.InvalidateVisual();
     }
@@ -128,14 +134,16 @@ public partial class SlideStage : Control
             return;
         StopMorphPreview();
         var point = e.GetPosition(_artwork);
-        if (_view.ShowRulers && (point.X < SlideArtwork.RulerDepth || point.Y < SlideArtwork.RulerDepth)) return;
-        if (StartTransform(point, e.ClickCount))
+        bool ruler = _view.ShowRulers && (point.X < SlideArtwork.RulerDepth || point.Y < SlideArtwork.RulerDepth);
+        if ((!ruler && StartTransform(point, e.ClickCount)) || StartGuide(point, e))
         {
             e.Handled = true;
             return;
         }
+        if (ruler) return;
         var frame = _artwork.Frame();
         Focus();
+        SelectGuide(null);
         _dragged = null;
         if (frame.Scale > 0 && frame.Bounds.Contains(point))
         {
@@ -181,6 +189,12 @@ public partial class SlideStage : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (_guideDrag is not null && IsMouseCaptured && _artwork is not null)
+        {
+            UpdateGuide(e.GetPosition(_artwork), e.KeyboardModifiers);
+            e.Handled = true;
+            return;
+        }
         if (_transformDrag is not null && IsMouseCaptured && _artwork is not null)
         {
             UpdateTransform(e.GetPosition(_artwork), e.KeyboardModifiers);
@@ -200,6 +214,13 @@ public partial class SlideStage : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (_guideDrag is { } guide && _artwork is not null)
+        {
+            UpdateGuide(e.GetPosition(_artwork), e.KeyboardModifiers);
+            if (ReferenceEquals(_guideDrag, guide)) CompleteGuide(guide);
+            e.Handled = true;
+            return;
+        }
         if (_transformDrag is { } drag && _artwork is not null)
         {
             UpdateTransform(e.GetPosition(_artwork), e.KeyboardModifiers);
@@ -226,6 +247,7 @@ public partial class SlideStage : Control
         _preview = null;
         _transformDrag = null;
         _objectPreview = null;
+        _guideDrag = null;
         if (IsMouseCaptured) ReleaseMouseCapture();
         DrawScene();
     }
@@ -254,6 +276,7 @@ public partial class SlideStage : Control
             StopMorphPreview();
             if (e.Key == Key.Escape) { e.Handled = true; return; }
         }
+        if (HandleGuideKey(e)) { e.Handled = true; return; }
         if (!_readOnly && e.Key == Key.V && e.KeyboardModifiers == ModifierKeys.Control && PasteRequested is { } paste)
         {
             paste(this, EventArgs.Empty);
@@ -318,14 +341,21 @@ public partial class SlideStage : Control
     protected override void OnKeyUp(KeyEventArgs e)
     {
         base.OnKeyUp(e);
-        if (_transformDrag is { } drag)
+        if (_guideDrag is { } guide)
+        {
+            UpdateGuide(guide.Pointer, e.KeyboardModifiers);
+            e.Handled = true;
+        }
+        else if (_transformDrag is { } drag)
         {
             UpdateTransform(drag.Pointer, e.KeyboardModifiers);
             e.Handled = true;
         }
     }
 
-    private SlideSnapLayout Snap(double scale) => new(_slide!, _selection, _view, _width, _height, Math.Clamp(6 / Math.Max(.01, scale), .125, 24));
+    private SlideSnapLayout Snap(double scale) => new(_slide!, _selection, _view, _width, _height, SnapTolerance(scale));
+
+    private static double SnapTolerance(double scale) => Math.Clamp(6 / Math.Max(.01, scale), .125, 24);
 }
 
 internal readonly record struct SlideMotion(Slide Outgoing, ImmutableDictionary<Guid, double> OutgoingOpacity, Guid Incoming,

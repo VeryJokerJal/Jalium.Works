@@ -29,8 +29,7 @@ public partial class SlideStage
     private SlideTransformPreview? _objectPreview;
 
     internal event Action<Slide, Slide>? TransformCompleted;
-    internal Func<bool>? CommitTransformInput { get; set; }
-    private bool IsDragging => _dragged is not null || _transformDrag is not null;
+    internal Func<bool>? CommitCanvasInput { get; set; }
 
     private void BindTransformParts()
     {
@@ -43,16 +42,16 @@ public partial class SlideStage
             _resizeParts[i] = GetTemplateChild($"PART_Resize{ResizeHandles[i]}") as FrameworkElement;
     }
 
-    private void TransformViewportChanged(object? sender, SizeChangedEventArgs e)
+    private void ViewportChanged(object? sender, SizeChangedEventArgs e)
     {
         if (IsDragging) CancelDrag();
-        else RefreshTransformHandles();
+        else DrawScene();
     }
 
     private bool StartTransform(Point pointer, int clickCount)
     {
         if (HandleAt(pointer) is null) return false;
-        if (clickCount != 1 || CommitTransformInput?.Invoke() == false ||
+        if (clickCount != 1 || CommitCanvasInput?.Invoke() == false ||
             _slide is not { } slide || _artwork is not { } artwork || HandleAt(pointer) is not { } handle) return true;
         Focus();
         if (CaptureMouse())
@@ -92,19 +91,27 @@ public partial class SlideStage
     protected override void OnQueryCursor(QueryCursorEventArgs e)
     {
         base.OnQueryCursor(e);
-        if (e.Handled || _artwork is not { } artwork || _handleFrame is not { } frame ||
-            (_transformDrag?.Handle ?? HandleAt(e.GetPosition(artwork))) is not { } handle) return;
-        if (handle.Resize is not { } resize) e.Cursor = Cursors.Hand;
-        else
+        if (e.Handled || _artwork is not { } artwork) return;
+        var pointer = e.GetPosition(artwork);
+        if (_handleFrame is { } frame && (_transformDrag?.Handle ?? HandleAt(pointer)) is { } handle)
         {
-            var (x, y) = SlideSelectionTransform.Direction(resize);
-            double angle = SlideObjectTree.NormalizeAngle(Math.Atan2(y, x) * 180 / Math.PI + frame.Rotation);
-            e.Cursor = ((int)Math.Floor((angle + 22.5) / 45) % 4) switch
+            if (handle.Resize is not { } resize) e.Cursor = Cursors.Hand;
+            else
             {
-                0 => Cursors.SizeWE, 1 => Cursors.SizeNWSE, 2 => Cursors.SizeNS, _ => Cursors.SizeNESW
-            };
+                var (x, y) = SlideSelectionTransform.Direction(resize);
+                double angle = SlideObjectTree.NormalizeAngle(Math.Atan2(y, x) * 180 / Math.PI + frame.Rotation);
+                e.Cursor = ((int)Math.Floor((angle + 22.5) / 45) % 4) switch
+                {
+                    0 => Cursors.SizeWE, 1 => Cursors.SizeNWSE, 2 => Cursors.SizeNS, _ => Cursors.SizeNESW
+                };
+            }
+            e.Handled = true;
         }
-        e.Handled = true;
+        else if ((_guideDrag?.Candidate.Orientation ?? (!IsDragging ? GuideTargetAt(pointer, e.KeyboardModifiers)?.Orientation : null)) is { } axis)
+        {
+            e.Cursor = axis == SlideGuideOrientation.Vertical ? Cursors.SizeWE : Cursors.SizeNS;
+            e.Handled = true;
+        }
     }
 
     private TransformHandle? HandleAt(Point artworkPoint)
@@ -124,7 +131,7 @@ public partial class SlideStage
         _rotationArea = Rect.Empty;
         Array.Fill(_resizeAreas, Rect.Empty);
         if (_transformLayer is not { } layer) return;
-        if (_readOnly || TransformCompleted is null || IsMorphPreviewRunning || _selection.IsEmpty ||
+        if (_readOnly || TransformCompleted is null || IsMorphPreviewRunning || _selection.IsEmpty || _guideDrag is not null || ActiveGuide() is not null ||
             _slide is not { } slide || _artwork is not { } artwork || artwork.Frame() is not { Scale: > 0 } view)
         {
             foreach (var part in _resizeParts) SetVisible(part, false);

@@ -15,10 +15,11 @@ public static partial class PowerPointSdk
     {
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(settings);
-        var snapshot = session.GetSnapshot(expectedRevision);
-        return session.ApplyCommands(new(session.DocumentId, snapshot.Revision, Guid.NewGuid(), "powerpoint.view",
-            [new SetPresentationView(settings)]));
+        return ApplyViewSettings(session, settings, session.GetSnapshot(expectedRevision).Revision);
     }
+
+    private static EditResult ApplyViewSettings(WorksSession session, SlideViewSettings settings, long revision) =>
+        session.ApplyCommands(new(session.DocumentId, revision, Guid.NewGuid(), "powerpoint.view", [new SetPresentationView(settings)]));
 
     /// <summary>Moves selected objects as one group using the presentation's snap and guide settings.</summary>
     public static EditResult MoveObjects(WorksSession session, Guid slideId, ImmutableArray<Guid> objectIds,

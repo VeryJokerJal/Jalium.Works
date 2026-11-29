@@ -219,8 +219,13 @@ public partial class PowerPointEditor
             {
                 if (_view is null || _view.GridWidth != View.GridWidth) GridWidth = Number(View.GridWidth);
                 if (_view is null || _view.GridHeight != View.GridHeight) GridHeight = Number(View.GridHeight);
+                var previous = _view;
                 _view = View;
-                if (_guideId is { } id && !View.Guides.Any(guide => guide.Id == id)) ResetGuide();
+                if (_guideId is { } id)
+                {
+                    if (SlideGuideLayout.Find(View, id) is not { } guide) ResetGuide();
+                    else if (previous is not null && SlideGuideLayout.Find(previous, id) != guide) LoadGuide(guide);
+                }
                 GuideRows = View.Guides.Select(guide => new GuideEntry(this, guide)).ToArray();
                 foreach (string property in new[] { nameof(Grid), nameof(Rulers), nameof(Guides), nameof(GridSnap), nameof(GuideSnap), nameof(ObjectSnap) }) Notify(property);
             }
@@ -343,12 +348,8 @@ public partial class PowerPointEditor
         {
             if (GuideAxis is < 0 or > 1 || !InspectorNumber(GuideLocation, out double position) || position is < -14_400 or > 14_400)
             { Status = "请输入参考线位置，范围为 −14,400 至 14,400 磅。"; return; }
-            var view = View;
-            var guide = new SlideGuide(_guideId ?? Guid.NewGuid(), (SlideGuideOrientation)GuideAxis,
-                SlideViewSettings.NativeCoordinate(position) / 8d);
-            var index = view.Guides.FirstOrDefault(item => item.Id == _guideId);
-            var guides = index is null ? view.Guides.Add(guide) : view.Guides.Replace(index, guide);
-            if (Save(view with { Guides = guides, ShowGuides = true }, "已保存参考线。")) ResetGuide();
+            var guide = new SlideGuide(_guideId ?? Guid.NewGuid(), (SlideGuideOrientation)GuideAxis, position);
+            if (Save(SlideGuideLayout.SetGuide(View, guide), "已保存参考线。")) ResetGuide();
         }
 
         private void AddCenterGuides()
@@ -381,6 +382,7 @@ public partial class PowerPointEditor
             _guideId = guide.Id;
             GuideAxis = (int)guide.Orientation;
             GuideLocation = Number(guide.Position);
+            _owner._stage?.SelectGuide(guide.Id);
             Notify(nameof(GuideAction)); SaveGuide.Requery(); NewGuide.Requery();
         }
 
@@ -400,7 +402,7 @@ public partial class PowerPointEditor
             {
                 Label = $"{(guide.Orientation == SlideGuideOrientation.Vertical ? "竖直" : "水平")} · {Number(guide.Position)} pt";
                 Edit = new(() => owner.LoadGuide(guide));
-                Remove = new(() => owner.Save(owner.View with { Guides = owner.View.Guides.Remove(guide) }, "已移除参考线。"), () => owner.CanEdit);
+                Remove = new(() => owner.Save(SlideGuideLayout.RemoveGuide(owner.View, guide.Id), "已移除参考线。"), () => owner.CanEdit);
             }
             public string Label { get; }
             public WorksCommand Edit { get; }

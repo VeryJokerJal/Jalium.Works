@@ -83,7 +83,9 @@ public partial class SlideStage
         internal bool Current(ObjectPeer child) => ReferenceEquals(_objects.GetValueOrDefault(child.Id), child);
         internal int ObjectCount => _order.Length;
         protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Pane;
-        protected override string GetHelpTextCore() => "按 Alt 加左右方向键，按阅读顺序选择对象。";
+        protected override string GetHelpTextCore() => _stage.ActiveGuide() is null ? "按 Alt 加左右方向键，按阅读顺序选择对象。"
+            : "按方向键微调参考线，按 Delete 移除，按 Esc 结束选择。";
+        protected override string GetItemStatusCore() => _stage.ActiveGuide() is { } guide ? GuideLabel(guide) : base.GetItemStatusCore();
         protected override List<AutomationPeer> GetChildrenCore() => _order.Select(id => (AutomationPeer)_objects[id]).ToList();
         protected override object? GetPatternCore(PatternInterface patternInterface) =>
             patternInterface == PatternInterface.Selection ? this : base.GetPatternCore(patternInterface);
