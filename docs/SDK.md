@@ -1009,6 +1009,14 @@ Linux 托管排版可从系统及 XDG 用户字体目录匹配已安装的静态
 
 调用 `PdfSdk.ReadNavigationAsync(session, revision, cancellationToken)` 可在无界面应用中读取多级书签和命名目的地。托管路径支持 PDFDocEncoding、带 BOM 的 UTF-16BE 和符合条件的 PDF 2.0 UTF-8 字符串。目标页码从 1 开始。`Left` 和 `Top` 使用裁剪及旋转后页面左上角为原点，按页宽和页高使用 0 到 1 的比例。外部动作会保留书签标题，页内跳转目标为空。
 
+## PDF 页面链接
+
+`PdfSdk.ReadPageLinksAsync(session, pageNumber, revision, cancellationToken)` 读取指定修订和一基页码上的可见链接。加密文件先用 `PdfSdk.AuthorizeAsync` 取得 `PdfReadAccess`，再调用 `access.ReadPageLinksAsync(pageNumber)`。链接可用于授权阅读，正文复制仍按文件权限执行。
+
+`PdfPageLink` 包含可读名称、当前修订的批注地址、内部 `Destination` 或外部 `ExternalUri`。`Regions` 采用旋转和裁切后的页面坐标，左上角为原点。换行或双向文字可能有多个多边形，`PdfPageLinkRegion.Contains(x, y)` 可判断每块区域。缺少有效四边形时使用链接矩形。 [PDF 链接区域定义](https://pdf-issues.pdfa.org/32000-2-2020/clause12.html#12565-link-annotations)
+
+自定义 `PdfReader` 模板可在页面预览上方放置 `PART_PdfPageLinks`（`PdfPageLinksPanel`），并绑定 `TemplateState.PageLinksVisibility`。每个链接通过 `PdfPageLinkButton` 的 `LinkGeometry` 模板属性绘制焦点和悬停样式。内部跳转由阅读器处理。外部链接激活时触发 `ExternalLinkRequested`，由嵌入应用处理目标地址。
+
 ## PDF 批注
 
 `PdfSdk.ReadAnnotationsAsync(session, pageNumber, revision)` 从指定页读取高亮、下划线、便笺、手绘及图章，包括作者、内容和同页回复关系。`PdfAnnotationBox` 使用旋转后可见页的归一化坐标，左上角为原点。地址仅针对当前 PDF 版本，保存或重新打开后应重新读取。

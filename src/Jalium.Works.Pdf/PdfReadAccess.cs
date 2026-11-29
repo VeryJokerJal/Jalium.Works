@@ -142,27 +142,34 @@ public sealed class PdfReadAccess : IDisposable
     }
 
     public Task<string> ReadPageTextAsync(int pageNumber, CancellationToken cancellationToken = default)
-        => WithTextPassword(password => DocumentOutput.ReadPdfTextCoreAsync(_bytes, pageNumber, cancellationToken, password));
+        => WithPassword(password => DocumentOutput.ReadPdfTextCoreAsync(_bytes, pageNumber, cancellationToken, password), forText: true);
 
     public Task<ImmutableArray<PdfSearchHit>> FindTextAsync(string query, CancellationToken cancellationToken = default)
-        => WithTextPassword(password => DocumentOutput.FindPdfCoreAsync(_bytes, query, cancellationToken, password));
+        => WithPassword(password => DocumentOutput.FindPdfCoreAsync(_bytes, query, cancellationToken, password), forText: true);
 
     public Task<PdfTextSearchReport> SearchTextAsync(string query, CancellationToken cancellationToken = default)
-        => WithTextPassword(password => DocumentOutput.SearchPdfTextCoreAsync(_bytes, query, cancellationToken, password));
+        => WithPassword(password => DocumentOutput.SearchPdfTextCoreAsync(_bytes, query, cancellationToken, password), forText: true);
 
     /// <summary>Recovers editable paragraphs using this revision's text extraction permission.</summary>
     public Task<PdfTextRecoveryResult> RecoverTextAsync(PdfTextRecoveryOptions? options = null, IProgress<int>? progress = null,
         CancellationToken cancellationToken = default)
-        => WithTextPassword(password => DocumentOutput.RecoverPdfTextCoreAsync(_bytes, _revision, options, progress,
-            cancellationToken, password));
+        => WithPassword(password => DocumentOutput.RecoverPdfTextCoreAsync(_bytes, _revision, options, progress,
+            cancellationToken, password), forText: true);
 
-    private Task<T> WithTextPassword<T>(Func<ReadOnlyMemory<char>?, Task<T>> operation)
+    /// <summary>Reads the visible navigation links on a one-based page of this authorized revision.</summary>
+    public Task<ImmutableArray<PdfPageLink>> ReadPageLinksAsync(int pageNumber, CancellationToken cancellationToken = default)
+    {
+        if (pageNumber < 1 || pageNumber > Info.PageCount) throw new ArgumentOutOfRangeException(nameof(pageNumber));
+        return WithPassword(password => PdfPageLinkReader.ReadAsync(_bytes, pageNumber, password, cancellationToken));
+    }
+
+    private Task<T> WithPassword<T>(Func<ReadOnlyMemory<char>?, Task<T>> operation, bool forText = false)
     {
         char[]? copy;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_password is null, this);
-            if (!Info.MayExtract) throw PdfAccessException.DeniedExtraction();
+            if (forText && !Info.MayExtract) throw PdfAccessException.DeniedExtraction();
             copy = Info.IsEncrypted ? (char[])_password.Clone() : null;
         }
         return copy is null ? operation(null) : RunWithPassword(copy);

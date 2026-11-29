@@ -6,6 +6,31 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <Style TargetType="{x:Type works:PdfPageLinkButton}">
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfPageLinkButton}">
+        <Grid IsHitTestVisible="False">
+          <Path x:Name="LinkHighlight" Data="{TemplateBinding LinkGeometry}" Stretch="Fill"
+                Fill="{DynamicResource Works.DocumentSelection}" Opacity="0" />
+          <Path x:Name="LinkOutline" Data="{TemplateBinding LinkGeometry}" Stretch="Fill" StrokeThickness="1.5"
+                Stroke="{DynamicResource Works.DocumentFocus}" Opacity="0" />
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="LinkHighlight" Property="Opacity" Value="0.28" />
+            <Setter TargetName="LinkOutline" Property="Opacity" Value="0.62" />
+          </Trigger>
+          <Trigger Property="IsPressed" Value="True">
+            <Setter TargetName="LinkHighlight" Property="Opacity" Value="0.42" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="LinkOutline" Property="Opacity" Value="1" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.PdfAnnotationRow">
     <StackPanel>
       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -956,6 +981,7 @@
                     <Grid ClipToBounds="True">
                       <Image x:Name="PART_PdfImage" Source="{Binding PageImage}" Width="{Binding PageWidth}" Height="{Binding PageHeight}" Stretch="Uniform"
                              automation:AutomationProperties.Name="PDF 页面预览" />
+                      <works:PdfPageLinksPanel x:Name="PART_PdfPageLinks" Visibility="{Binding PageLinksVisibility}" />
                       <ItemsControl IsHitTestVisible="False" ItemsSource="{Binding FindCues}" ItemTemplate="{StaticResource Works.PdfFindCue}">
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       </ItemsControl>

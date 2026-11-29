@@ -150,6 +150,14 @@ public static class PdfSdk
         CancellationToken cancellationToken = default) =>
         PdfNavigationReader.ReadAsync(GetDocument(session, revision), cancellationToken);
 
+    /// <summary>Reads the visible links on a one-based page of an unprotected PDF revision.</summary>
+    public static async Task<ImmutableArray<PdfPageLink>> ReadPageLinksAsync(WorksSession session, int pageNumber,
+        long? revision = null, CancellationToken cancellationToken = default)
+    {
+        using var access = await PdfReadAccess.OpenAsync(GetDocument(session, revision).Bytes, null, cancellationToken).ConfigureAwait(false);
+        return await access.ReadPageLinksAsync(pageNumber, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Validates PDF byte ranges and supported detached signatures, and checks the local certificate chain offline.</summary>
     public static Task<PdfSignatureReport> ValidateSignaturesAsync(WorksSession session, long? revision = null,
         CancellationToken cancellationToken = default) =>

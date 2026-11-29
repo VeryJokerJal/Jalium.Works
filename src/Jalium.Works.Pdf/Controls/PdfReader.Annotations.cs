@@ -281,7 +281,12 @@ public partial class PdfReader
         internal bool AnnotationsVisible
         {
             get => _annotationsVisible;
-            set { if (Set(ref _annotationsVisible, value)) Notify(nameof(AnnotationVisibility)); }
+            set
+            {
+                if (!Set(ref _annotationsVisible, value)) return;
+                Notify(nameof(AnnotationVisibility));
+                PageLinksChanged();
+            }
         }
 
         internal void AnnotationPartChanged()

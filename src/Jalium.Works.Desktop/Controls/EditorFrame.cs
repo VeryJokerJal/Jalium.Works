@@ -64,6 +64,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         {
             reader.PageCopySaved += OpenPdfCopy;
             reader.TextCopySaved += OpenPdfCopy;
+            reader.ExternalLinkRequested += OpenPdfLink;
         }
         Frame = new EditorFrame { Content = Editor, DataContext = this };
 
@@ -210,6 +211,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
     }
     private void OnProofingWordAdded(object? sender, TextProofingTerm term) => _workspace.AddPersonalProofingWord(sender, term);
     private void OpenPdfCopy(object? sender, string path) => _ = _workspace.Run(() => _workspace.OpenPathAsync(path));
+
+    private void OpenPdfLink(object? sender, Uri address) => _ = _workspace.Run(() => _workspace.OpenPdfLinkAsync(this, address));
     private void OpenWordFileLink(object? sender, TextFileLinkTarget target) => _ = _workspace.Run(() => _workspace.OpenWordFileLinkAsync(target));
     private void OnZoomChanged(object? sender, EventArgs e)
     {
@@ -253,6 +256,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         {
             reader.PageCopySaved -= OpenPdfCopy;
             reader.TextCopySaved -= OpenPdfCopy;
+            reader.ExternalLinkRequested -= OpenPdfLink;
         }
         Editor.Dispose();
         if (PresentationPages is { } pages)

@@ -44,7 +44,7 @@ internal static class PdfNavigationReader
         new CompatibilityPdfNavigationReader(token).Read(source);
 }
 
-internal sealed class CompatibilityPdfNavigationReader
+internal sealed partial class CompatibilityPdfNavigationReader
 {
     private const int MaximumEntries = 4096;
     private const int MaximumDepth = 32;
@@ -70,24 +70,8 @@ internal sealed class CompatibilityPdfNavigationReader
         if (outline is null && names is null && legacy is null)
             return new PdfNavigation([], []);
 
-        for (int index = 0; index < file.PageCount; index++)
-        {
-            _token.ThrowIfCancellationRequested();
-            var page = file.Pages[index];
-            if (page.Reference is { } reference)
-                _pages.TryAdd(reference.ObjectID, (index + 1, page));
-        }
-
-        _remaining = MaximumEntries;
-        ReadNameTree(names, 0);
-        if (legacy is not null)
-            foreach (string key in legacy.Elements.Keys)
-            {
-                CheckBudget();
-                if (legacy.Elements[key] is { } target)
-                    _legacyNames.TryAdd(key[1..], target);
-            }
-
+        InitializePageIndex(file);
+        ReadNamedDestinations(names, legacy);
         var destinations = ImmutableArray.CreateBuilder<PdfNamedDestination>();
         foreach (string name in _named.Keys.Concat(_legacyNames.Keys).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal))
         {
@@ -99,6 +83,30 @@ internal sealed class CompatibilityPdfNavigationReader
         _remaining = MaximumEntries;
         _seen.Clear();
         return new PdfNavigation(ReadOutline(Dictionary(outline?.Elements["/First"]), 0), destinations.ToImmutable());
+    }
+
+    private void InitializePageIndex(PdfDocument file)
+    {
+        for (int index = 0; index < file.PageCount; index++)
+        {
+            _token.ThrowIfCancellationRequested();
+            var page = file.Pages[index];
+            if (page.Reference is { } reference)
+                _pages.TryAdd(reference.ObjectID, (index + 1, page));
+        }
+    }
+
+    private void ReadNamedDestinations(PdfDictionary? names, PdfDictionary? legacy)
+    {
+        _remaining = MaximumEntries;
+        ReadNameTree(names, 0);
+        if (legacy is not null)
+            foreach (string key in legacy.Elements.Keys)
+            {
+                CheckBudget();
+                if (legacy.Elements[key] is { } target)
+                    _legacyNames.TryAdd(key[1..], target);
+            }
     }
 
     private void ReadNameTree(PdfDictionary? tree, int depth)
@@ -132,12 +140,7 @@ internal sealed class CompatibilityPdfNavigationReader
             PdfItem? destination = fields["/Dest"];
             if (destination is null && action?.Elements.GetName("/S") == "/GoTo")
                 destination = action.Elements["/D"];
-            var target = Direct(destination) switch
-            {
-                PdfString textName => ResolveName(textName.Value, preferLegacy: false),
-                PdfName name => ResolveName(name.Value.TrimStart('/'), preferLegacy: true),
-                _ => ReadDestination(destination)
-            };
+            var target = ResolveTarget(destination);
             var children = ReadOutline(Dictionary(fields["/First"]), depth + 1);
             bool expanded = Direct(fields["/Count"]) is PdfInteger { Value: > 0 };
             if (title.Length > 0)
@@ -148,6 +151,13 @@ internal sealed class CompatibilityPdfNavigationReader
         }
         return entries.ToImmutable();
     }
+
+    private PdfPageDestination? ResolveTarget(PdfItem? destination) => Direct(destination) switch
+    {
+        PdfString textName => ResolveName(textName.Value, preferLegacy: false),
+        PdfName name => ResolveName(name.Value.TrimStart('/'), preferLegacy: true),
+        _ => ReadDestination(destination)
+    };
 
     private PdfPageDestination? ResolveName(string name, bool preferLegacy)
     {
@@ -165,7 +175,6 @@ internal sealed class CompatibilityPdfNavigationReader
             destination.Elements[0] is not PdfReference reference || !_pages.TryGetValue(reference.ObjectID, out var page))
             return null;
 
-        var bounds = page.Page.EffectiveCropBoxReadOnly;
         double? left = null, top = null;
         double? Position(int index)
         {
@@ -193,10 +202,22 @@ internal sealed class CompatibilityPdfNavigationReader
                 left = Position(2);
                 top = Position(5);
                 break;
+            case PdfName { Value: "/Fit" or "/FitB" }:
+                break;
+            default:
+                return null;
         }
         int rotation = (page.Page.Rotate % 360 + 360) % 360;
         return PdfNavigationReader.Adapt(NativePdfStructure.ProjectNavigationDestination(page.Number,
-            new(bounds.X1, bounds.Y1, bounds.X2, bounds.Y2), rotation, left, top));
+            VisiblePageBounds(page.Page), rotation, left, top));
+    }
+
+    private static NativePdfBox VisiblePageBounds(PdfPage page)
+    {
+        var crop = page.EffectiveCropBoxReadOnly;
+        var media = page.MediaBoxReadOnly;
+        return new(Math.Max(crop.X1, media.X1), Math.Max(crop.Y1, media.Y1),
+            Math.Min(crop.X2, media.X2), Math.Min(crop.Y2, media.Y2));
     }
 
     private void CheckBudget(int depth = 0)

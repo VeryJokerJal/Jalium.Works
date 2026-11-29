@@ -69,6 +69,7 @@ public partial class PdfReader : DocumentPane
         DetachOcr();
         DetachRedaction();
         DetachAnnotations();
+        DetachPageLinks();
         DetachNavigation();
         DetachSignatures();
         base.OnApplyTemplate();
@@ -78,6 +79,7 @@ public partial class PdfReader : DocumentPane
         _scroll = GetTemplateChild("PART_PdfScroll") as ScrollViewer;
         _organizer = GetTemplateChild("PART_PdfOrganizer") as PdfPageOrganizer;
         AttachNavigation();
+        AttachPageLinks();
         AttachSignatures();
         AttachAnnotations();
         AttachForms();
@@ -148,6 +150,7 @@ public partial class PdfReader : DocumentPane
         ResetRedaction();
         DismissTextRecovery();
         ResetNavigation();
+        ResetPageLinks();
         ResetSignatures();
         ResetAccess();
         var previous = _pdf;
@@ -232,6 +235,7 @@ public partial class PdfReader : DocumentPane
         if (_page != page)
         {
             _copy.Cancel();
+            ResetPageLinks();
             ReplaceBitmap(null);
             _organizer?.SetActivePage(page + 1);
         }
@@ -249,6 +253,7 @@ public partial class PdfReader : DocumentPane
                 ReplaceBitmap(image);
                 _tools.Message = "";
                 ApplyPendingDestination();
+                LoadPageLinks();
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -268,6 +273,7 @@ public partial class PdfReader : DocumentPane
         _bitmap = image;
         _tools.PageImage = image;
         _tools.NotifySearchGeometry();
+        _tools.PageLinksChanged();
         previous?.Dispose();
     }
 
@@ -468,6 +474,7 @@ public partial class PdfReader : DocumentPane
         _copy.Dispose();
         PreviewKeyDown -= StepFindShortcut;
         _navigationWork.Dispose();
+        _pageLinkWork.Dispose();
         _signatureWork.Dispose();
         DismissAnnotations();
         _annotationRead.Dispose();
@@ -491,6 +498,7 @@ public partial class PdfReader : DocumentPane
         _redaction.Dispose();
         _textRecoveryWork.Dispose();
         DetachAnnotations();
+        DetachPageLinks();
         DetachNavigation();
         DetachSignatures();
         _scroll = null;

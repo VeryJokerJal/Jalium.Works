@@ -242,7 +242,12 @@ public partial class PdfReader
         internal bool RedactionVisible
         {
             get => _redactionVisible;
-            set { if (Set(ref _redactionVisible, value)) Notify(nameof(RedactionVisibility)); }
+            set
+            {
+                if (!Set(ref _redactionVisible, value)) return;
+                Notify(nameof(RedactionVisibility));
+                PageLinksChanged();
+            }
         }
 
         public ImmutableArray<RedactionOverlay> RedactionBoxes

@@ -932,12 +932,22 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     internal Task ShowNoticesAsync(DocumentTab tab) => Prompt("格式与兼容性", "打开文件时检测到以下格式差异。", null, null, "关闭",
         string.Join(Environment.NewLine, tab.Session.Notices.Select(notice => $"• {notice.Message}（{notice.Location}）")));
 
-    private Task<ContentDialogResult> Prompt(string title, string message, string? primary, string? secondary, string close, string detail = "")
+    internal async Task OpenPdfLinkAsync(DocumentTab tab, Uri address)
+    {
+        if (!ReferenceEquals(ActiveTab, tab) || !TextNavigation.IsBrowserAddress(address)) return;
+        var answer = await Prompt("打开外部链接", "此链接将交给系统浏览器或邮件应用。", "打开链接", null, "取消",
+            address.AbsoluteUri, ContentDialogButton.Close);
+        if (answer == ContentDialogResult.Primary && !_window.IsClosingWorkspace && ReferenceEquals(ActiveTab, tab))
+            Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true });
+    }
+
+    private Task<ContentDialogResult> Prompt(string title, string message, string? primary, string? secondary, string close, string detail = "",
+        ContentDialogButton? defaultButton = null)
         => _window.ShowContentDialogAsync(new ContentDialog
         {
             Title = title, Content = new PromptContent { DataContext = new PromptModel(message, detail) },
             PrimaryButtonText = primary ?? "", SecondaryButtonText = secondary ?? "", CloseButtonText = close,
-            DefaultButton = primary is null ? ContentDialogButton.Close : ContentDialogButton.Primary
+            DefaultButton = defaultButton ?? (primary is null ? ContentDialogButton.Close : ContentDialogButton.Primary)
         });
 
     private async Task WriteRecoveryAsync()
