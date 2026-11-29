@@ -5,7 +5,7 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    private const double EmuPerPoint = 12_700;
+    private const double EmuPerPoint = PresentationPageSize.EmuPerPoint;
     private const string DeckMime = "application/vnd.openxmlformats-officedocument.presentationml.";
     private const string ThemeMime = "application/vnd.openxmlformats-officedocument.theme+xml";
 
@@ -423,7 +423,7 @@ internal static partial class OpenXmlFormat
         package.Main(part, DeckMime + "presentation.main+xml", new XElement(P + "presentation", DeckNamespaces(),
             masters,
             hasNotes ? new XElement(P + "notesMasterIdLst", new XElement(P + "notesMasterId", new XAttribute(R + "id", "rIdNotes"))) : null,
-            slideList, new XElement(P + "sldSz", new XAttribute("cx", Emu(document.Width)), new XAttribute("cy", Emu(document.Height)), new XAttribute("type", "custom")),
+            slideList, SlideSize(document.Width, document.Height),
             new XElement(P + "notesSz", new XAttribute("cx", Emu(540)), new XAttribute("cy", Emu(720))),
             WritePresentationSections(document.Sections, slideNumbers)));
         package.Relationships(part, relations.ToArray());
@@ -442,6 +442,18 @@ internal static partial class OpenXmlFormat
 
     private static XAttribute[] DeckNamespaces() => [new(XNamespace.Xmlns + "p", P), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "r", R)];
     private static long Emu(double point) => (long)Math.Round(point * EmuPerPoint);
+
+    private static XElement SlideSize(double width, double height)
+    {
+        long cx = Emu(width), cy = Emu(height);
+        string type = (cx, cy) switch
+        {
+            (9_144_000, 6_858_000) => "screen4x3",
+            (12_192_000, 6_858_000) or (9_144_000, 5_143_500) => "screen16x9",
+            _ => "custom"
+        };
+        return new(P + "sldSz", new XAttribute("cx", cx), new XAttribute("cy", cy), new XAttribute("type", type));
+    }
 
     private static XElement CommonSlide(IEnumerable<XElement> shapes, string? background = null)
         => DesignCommonSlide(shapes, background is null ? null : new SlidePaint(background));

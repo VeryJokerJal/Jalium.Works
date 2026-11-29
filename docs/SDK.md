@@ -329,6 +329,19 @@ PowerPointSdk.MoveSection(session, sectionId, destination: 0);
 
 `SetPresentationSections` 接受覆盖全部幻灯片的有序分节，也可以用空列表取消分节。通过 `PowerPointSdk.DuplicateSlide` 或命令 `DuplicatePresentationSlide` 复制幻灯片时，副本有独立的对象、动画、批注和回复标识。原页的隐藏状态及备注随页复制。 [PPTX 原生分节结构](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/5bd8a237-8753-4d05-b757-c5e84e5d1ba6)
 
+## 演示文稿页面尺寸
+
+从工具栏打开「页面尺寸」。可选宽屏或标准 4:3，也可用厘米输入宽高、交换横竖方向。当前页的预览随参数更新，应用时整份演示文稿共用新尺寸。
+
+`PowerPointSdk.GetPageSize(session, revision)` 返回点单位的宽高。`SetPageSize` 接收各为 72 至 4,032 点的宽高和缩放方式。`Fit` 等比缩放并居中显示原页面，`Fill` 居中铺满并裁切超出页面的显示区域，`CanvasOnly` 保留对象位置和大小。缩放会更新母版、版式、对象及参考线。尺寸与内容变换作为一次可撤销编辑保存到 PPTX 或 JWORK。也可通过 `SetPresentationPageSize` 提交命令。
+
+```csharp
+var snapshot = session.GetSnapshot();
+var original = PowerPointSdk.GetPageSize(session, snapshot.Revision);
+PowerPointSdk.SetPageSize(session, 720, 540, PresentationResizeMode.Fit,
+    expectedRevision: snapshot.Revision);
+```
+
 ## 演示文稿母版与主题
 
 `PowerPointSdk.GetDesign()` 读取指定修订上的 `PresentationDesign`，其中的主题、母版和版式各有稳定标识。`Slide.Design.LayoutId` 指向当前版式。`SlideObject.Design` 记录占位符标识、继承字段和颜色或字体绑定，`Slide.Objects` 提供解析后的页面对象。母版和版式的基础图形位于 `Slide.InheritedArtwork`，在可编辑对象下方绘制。

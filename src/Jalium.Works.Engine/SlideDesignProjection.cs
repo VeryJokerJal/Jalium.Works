@@ -102,19 +102,19 @@ internal sealed class SlideDesignProjection
             throw new InvalidDataException("幻灯片引用了缺失的母版和版式。");
     }
 
-    internal ImmutableArray<Slide> Resolve(ImmutableArray<Slide> slides, double slideWidth)
+    internal ImmutableArray<Slide> Resolve(ImmutableArray<Slide> slides, double slideWidth, bool preserveFallbackGeometry = false)
     {
         ImmutableArray<Slide>.Builder? changed = null;
         for (int index = 0; index < slides.Length; index++)
         {
             var slide = slides[index];
-            var resolved = Resolve(slide, slideWidth);
+            var resolved = Resolve(slide, slideWidth, preserveFallbackGeometry);
             if (!ReferenceEquals(resolved, slide)) (changed ??= slides.ToBuilder())[index] = resolved;
         }
         return changed is null ? slides : changed.MoveToImmutable();
     }
 
-    internal Slide Resolve(Slide slide, double slideWidth)
+    internal Slide Resolve(Slide slide, double slideWidth, bool preserveFallbackGeometry = false)
     {
         if (slide.Design is not { } binding) return slide;
         var layout = _layouts[binding.LayoutId];
@@ -126,7 +126,8 @@ internal sealed class SlideDesignProjection
         for (int index = 0; index < slide.Objects.Length; index++)
         {
             var shape = slide.Objects[index];
-            var resolved = shape.Design is { } style ? ResolveObject(shape, style, layout, master, theme, map, slideWidth, index) : shape;
+            var resolved = shape.Design is { } style
+                ? ResolveObject(shape, style, layout, master, theme, map, slideWidth, index, preserveFallbackGeometry) : shape;
             if (shape.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
                 resolved = resolved with { RichText = text };
             if (resolved != shape) (changed ??= slide.Objects.ToBuilder())[index] = resolved;
@@ -182,9 +183,23 @@ internal sealed class SlideDesignProjection
     }
 
     private static SlideObject ResolveObject(SlideObject shape, SlideObjectDesign style, SlideLayoutDesign layout,
-        SlideMasterDesign master, SlideThemeDesign theme, ImmutableDictionary<string, string>? map, double width, int index)
+        SlideMasterDesign master, SlideThemeDesign theme, ImmutableDictionary<string, string>? map, double width, int index,
+        bool preserveFallbackGeometry = false)
     {
         var inherited = GetFormatting(style, layout, master);
+        var bounds = Has(SlideInheritedFormatting.Bounds)
+            ? inherited.Bounds ?? new(40, 25 + index * 60, Math.Max(1, width - 80), 55) : shape.Bounds;
+        double points = inherited.PointSize ?? (IsTitle(style.PlaceholderType) ? 36 : 22);
+        if (preserveFallbackGeometry)
+        {
+            // Undeclared geometry has no parent value to resize. Store the effective value on this slide.
+            var fields = style.Inherited;
+            if (inherited.Bounds is null && Has(SlideInheritedFormatting.Bounds) && shape.Bounds != bounds)
+                fields &= ~SlideInheritedFormatting.Bounds;
+            if (inherited.PointSize is null && Has(SlideInheritedFormatting.PointSize) && shape.PointSize != points)
+                fields &= ~SlideInheritedFormatting.PointSize;
+            if (fields != style.Inherited) style = style with { Inherited = fields };
+        }
         var box = shape.TextBox ?? SlideTextBox.DefaultFor(shape.Kind);
         if (style.LatinFont is not null || style.EastAsianFont is not null ||
             Has(SlideInheritedFormatting.LatinFont) || Has(SlideInheritedFormatting.EastAsianFont))
@@ -197,9 +212,10 @@ internal sealed class SlideDesignProjection
         }
         return shape with
         {
-            Bounds = Has(SlideInheritedFormatting.Bounds) ? inherited.Bounds ?? new(40, 25 + index * 60, Math.Max(1, width - 80), 55) : shape.Bounds,
+            Design = style,
+            Bounds = Has(SlideInheritedFormatting.Bounds) ? bounds : shape.Bounds,
             Rotation = Has(SlideInheritedFormatting.Rotation) ? inherited.Rotation ?? 0 : shape.Rotation,
-            PointSize = Has(SlideInheritedFormatting.PointSize) ? inherited.PointSize ?? (IsTitle(style.PlaceholderType) ? 36 : 22) : shape.PointSize,
+            PointSize = Has(SlideInheritedFormatting.PointSize) ? points : shape.PointSize,
             Bold = Has(SlideInheritedFormatting.Bold) ? inherited.Bold ?? false : shape.Bold,
             Alignment = Has(SlideInheritedFormatting.Alignment) ? inherited.Alignment ?? ParagraphAlignment.Left : shape.Alignment,
             Color = Paint(style.TextColor, inherited.TextColor, shape.Color, SlideInheritedFormatting.TextColor, "#172A24") ?? "#172A24",

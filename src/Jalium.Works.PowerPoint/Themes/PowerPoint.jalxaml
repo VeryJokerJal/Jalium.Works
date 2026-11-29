@@ -482,6 +482,8 @@
                                   automation:AutomationProperties.Name="打开布局和选择窗格" />
                   <sdk:WorkButton Height="30" Content="母版与主题" IsCurrent="{Binding Layout.DesignOpen}" Command="{Binding ToggleDesignCommand}"
                                   automation:AutomationProperties.Name="编辑幻灯片母版和主题" />
+                  <sdk:WorkButton Height="30" Content="页面尺寸" IsCurrent="{Binding PageSize.IsOpen}" Command="{Binding PageSize.Toggle}"
+                                  AccessibleName="设置幻灯片页面尺寸" />
                 </StackPanel>
                 <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                   <sdk:WorkButton Height="30" Content="文本框" Command="{Binding ObjectCommand}" CommandParameter="Text" />
@@ -506,16 +508,70 @@
               </WrapPanel>
             </DockPanel>
           </Border>
-          <Border Grid.Row="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
-                  Padding="14,5" Visibility="{Binding SearchVisibility}">
-            <StackPanel Orientation="Horizontal">
-              <TextBox x:Name="PART_DeckSearch" Style="{StaticResource Works.Field}" Width="230" Height="32" Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                       PlaceholderText="查找幻灯片和备注" automation:AutomationProperties.Name="查找幻灯片" />
-              <sdk:WorkButton Content="查找下一个" Command="{Binding FindCommand}" Height="32" />
-              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SearchStatus}" VerticalAlignment="Center" Margin="8,0" />
-              <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding DismissSearchCommand}" automation:AutomationProperties.Name="关闭查找" />
-            </StackPanel>
-          </Border>
+          <StackPanel Grid.Row="1">
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1"
+                    Padding="14,5" Visibility="{Binding SearchVisibility}">
+              <StackPanel Orientation="Horizontal">
+                <TextBox x:Name="PART_DeckSearch" Style="{StaticResource Works.Field}" Width="230" Height="32" Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="查找幻灯片和备注" automation:AutomationProperties.Name="查找幻灯片" />
+                <sdk:WorkButton Content="查找下一个" Command="{Binding FindCommand}" Height="32" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SearchStatus}" VerticalAlignment="Center" Margin="8,0" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding DismissSearchCommand}" automation:AutomationProperties.Name="关闭查找" />
+              </StackPanel>
+            </Border>
+            <Border Visibility="{Binding PageSize.PanelVisibility}" Background="{DynamicResource Works.Surface}"
+                    BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,10">
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <Border Width="170" Height="100" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                        BorderThickness="1" CornerRadius="9" VerticalAlignment="Top" automation:AutomationProperties.Name="页面尺寸预览">
+                  <Border Width="{Binding PageSize.PreviewWidth}" Height="{Binding PageSize.PreviewHeight}" HorizontalAlignment="Center"
+                          VerticalAlignment="Center" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" ClipToBounds="True">
+                    <works:SlideArtwork Scene="{Binding PageSize.Preview}" SceneWidth="{Binding PageSize.SceneWidth}" SceneHeight="{Binding PageSize.SceneHeight}"
+                                        Images="{Binding PageSize.Images}" VisualAssets="{Binding PageSize.VisualAssets}" IsHitTestVisible="False" />
+                  </Border>
+                </Border>
+                <StackPanel Grid.Column="1" Margin="16,0,0,0" VerticalAlignment="Center">
+                  <WrapPanel>
+                    <StackPanel Width="146" Margin="0,0,10,7">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="预设" FontSize="12" Margin="0,0,0,3" />
+                      <ComboBox ItemsSource="{Binding PageSize.PresetNames}" SelectedIndex="{Binding PageSize.PresetIndex, Mode=TwoWay}"
+                                Height="36" IsEnabled="{Binding PageSize.CanEdit}" automation:AutomationProperties.Name="幻灯片尺寸预设" />
+                    </StackPanel>
+                    <StackPanel Width="105" Margin="0,0,10,7">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="宽度（厘米）" FontSize="12" Margin="0,0,0,3" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="36" TextAlignment="Right" IsReadOnly="{Binding PageSize.IsReadOnly}"
+                               Text="{Binding PageSize.WidthText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="16" automation:AutomationProperties.Name="幻灯片宽度（厘米）" />
+                    </StackPanel>
+                    <StackPanel Width="105" Margin="0,0,10,7">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="高度（厘米）" FontSize="12" Margin="0,0,0,3" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="36" TextAlignment="Right" IsReadOnly="{Binding PageSize.IsReadOnly}"
+                               Text="{Binding PageSize.HeightText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" MaxLength="16" automation:AutomationProperties.Name="幻灯片高度（厘米）" />
+                    </StackPanel>
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="交换宽高" Height="36" VerticalAlignment="Bottom"
+                                    Margin="0,0,0,7" Command="{Binding PageSize.Swap}" ToolTip="交换宽度与高度" />
+                  </WrapPanel>
+                  <WrapPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="内容" FontSize="12" VerticalAlignment="Center" Margin="0,0,9,0" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="等比适应" Height="31" Margin="0,0,4,0"
+                                    IsCurrent="{Binding PageSize.FitsContent}" Command="{Binding PageSize.SetMode}" CommandParameter="Fit"
+                                    ToolTip="等比缩放并居中，让原页面完整显示" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="等比铺满" Height="31" Margin="0,0,4,0"
+                                    IsCurrent="{Binding PageSize.FillsPage}" Command="{Binding PageSize.SetMode}" CommandParameter="Fill"
+                                    ToolTip="等比缩放并铺满页面，边缘内容可能被裁切" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="保留位置" Height="31" Margin="0,0,14,0"
+                                    IsCurrent="{Binding PageSize.KeepsPositions}" Command="{Binding PageSize.SetMode}" CommandParameter="CanvasOnly"
+                                    ToolTip="保留现有对象的位置和大小" />
+                    <sdk:WorkButton Content="取消" Height="31" Margin="0,0,5,0" Command="{Binding PageSize.Cancel}" AccessibleName="关闭页面尺寸设置" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用尺寸" Height="31" Command="{Binding PageSize.Apply}"
+                                    AccessibleName="应用幻灯片页面尺寸" />
+                  </WrapPanel>
+                  <TextBlock Text="{Binding PageSize.Message}" Visibility="{Binding PageSize.MessageVisibility}" Margin="0,5,0,0"
+                             FontSize="12" Foreground="{DynamicResource Works.Red}" TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+            </Border>
+          </StackPanel>
           <Grid Grid.Row="2">
             <Grid.ColumnDefinitions><ColumnDefinition Width="178" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">

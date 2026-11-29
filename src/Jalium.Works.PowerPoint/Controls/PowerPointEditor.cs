@@ -32,6 +32,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideThumbnail))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools.SectionGroup))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageSizeTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideActionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTransitionTools))]
@@ -136,6 +137,7 @@ public partial class PowerPointEditor : DocumentPane
     {
         _show?.Dispose();
         _tools.Sections.Reset();
+        _tools.PageSize.Close();
         _tools.Review.Close();
         _tools.Comments.Close(resetDraft: true);
         _tools.Animations.Close();
@@ -201,6 +203,7 @@ public partial class PowerPointEditor : DocumentPane
         _tools.RichText.Refresh();
         _tools.Equations.Refresh();
         _tools.Layout.Refresh();
+        _tools.PageSize.Refresh(document, slide);
         _tools.Requery();
     }
 
@@ -601,6 +604,7 @@ public partial class PowerPointEditor : DocumentPane
             Charts = new ChartTools(owner);
             ReadingOrder = new ReadingOrderTools(owner);
             Sections = new(owner);
+            PageSize = new(owner);
             NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
             DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
             DeleteCommand = new(owner.RemoveSlide, () => owner.CanEdit && owner._document?.Slides.Length > 1);
@@ -704,6 +708,7 @@ public partial class PowerPointEditor : DocumentPane
 
         private List<SlideThumbnail> Slides { get; } = [];
         public SectionTools Sections { get; }
+        public PageSizeTools PageSize { get; }
         public SlideTableTools Table { get; }
         public SlideActionTools Actions { get; } = new();
         public SlideTransitionTools Transitions { get; }
@@ -856,6 +861,8 @@ public partial class PowerPointEditor : DocumentPane
             else
                 for (int i = 0; i < Slides.Count; i++)
                 {
+                    Slides[i].Width = model.Width;
+                    Slides[i].Height = model.Height;
                     Slides[i].VisualAssets = model.VisualAssets;
                     Slides[i].Slide = model.Slides[i];
                 }
@@ -873,6 +880,7 @@ public partial class PowerPointEditor : DocumentPane
         IReadOnlyDictionary<Guid, SlideVisualAsset> assets, Action select) : Bindable
     {
         private bool _current;
+        private double _width = width, _height = height;
         private Slide _slide = slide;
         public Slide Slide
         {
@@ -881,8 +889,8 @@ public partial class PowerPointEditor : DocumentPane
         }
         public string Number => number.ToString("00", CultureInfo.InvariantCulture);
         public string Label => Slide.Label + (Slide.Hidden ? " · 隐藏" : "");
-        public double Width { get; } = width;
-        public double Height { get; } = height;
+        public double Width { get => _width; set => Set(ref _width, value); }
+        public double Height { get => _height; set => Set(ref _height, value); }
         public RasterImageStore Images { get; } = images;
         private IReadOnlyDictionary<Guid, SlideVisualAsset> _visualAssets = assets;
         public IReadOnlyDictionary<Guid, SlideVisualAsset> VisualAssets { get => _visualAssets; set => Set(ref _visualAssets, value); }
