@@ -84,6 +84,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     private const int EvaluationBudget = 250_000;
     private const int NestingBudget = 128;
     private readonly Dictionary<Guid, Worksheet> _sheets = document.Sheets.ToDictionary(sheet => sheet.Id);
+    private readonly Dictionary<string, WorksheetNamedStyle> _namedCellStyles =
+        document.NamedCellStyles.ToDictionary(style => style.Name, WorksheetNamedStyles.NameComparer);
     private readonly Dictionary<string, Worksheet> _names = document.Sheets.ToDictionary(sheet => sheet.Name, StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, (Worksheet Sheet, WorkbookTable Table)> _tables = document.Sheets
         .SelectMany(sheet => sheet.Tables.Select(table => (Sheet: sheet, Table: table)))
@@ -107,7 +109,10 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
 
     public WorkbookDateSystem DateSystem => document.DateSystem;
     private WorkbookDocument SourceWorkbook => document;
-    internal WorkbookGridFont? GridFont => document.GridFont;
+    public Guid WorkbookId => document.Id;
+    internal WorkbookFontTheme FontTheme => document.FontTheme ?? WorkbookFontTheme.Default;
+    internal WorkbookGridFont? GridFont => document.GridFont is { } font && FontTheme.Resolve(font.Theme, font.ThemeScript) is { } family &&
+        family != font.Family ? font with { Family = family } : document.GridFont;
 
     public FormulaValue Value(Guid sheetId, CellAddress address) => Read(sheetId, address, includeCache: false).Value;
 

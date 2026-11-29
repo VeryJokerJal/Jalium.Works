@@ -166,7 +166,14 @@ public static class WorksheetProtectionPolicy
         if (content && !CanWriteCell(sheet, address)) throw Locked(sheet, address);
         var style = replacement?.Style ?? previous?.Style;
         if (style is not null)
-            style = style with { Locked = previous?.Style?.Locked, HiddenFormula = previous?.Style?.HiddenFormula == true };
+        {
+            bool? locked = previous?.Style?.Locked;
+            bool hidden = previous?.Style?.HiddenFormula == true;
+            var link = style.NamedStyle;
+            if (link is not null && (style.Locked != locked || style.HiddenFormula != hidden))
+                link = link with { Inherited = link.Inherited & ~WorksheetStyleParts.Protection };
+            style = style with { Locked = locked, HiddenFormula = hidden, NamedStyle = link };
+        }
         if (style == new CellStyle()) style = null;
         var priorStyle = previous?.Style == new CellStyle() ? null : previous?.Style;
         if (style != priorStyle && !protection.AllowFormatting)

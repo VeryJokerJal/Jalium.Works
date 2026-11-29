@@ -60,7 +60,7 @@ internal static partial class OpenXmlFormat
         return new XElement(S + element, reference, color.Tint == 0 ? null : new XAttribute("tint", color.Tint));
     }
 
-    private static XElement WriteWorkbookCellTheme(WorkbookCellPalette? palette, WorkbookGridFont? font)
+    private static XElement WriteWorkbookCellTheme(WorkbookCellPalette? palette, WorkbookFontTheme? fontTheme, WorkbookGridFont? font)
     {
         var theme = DeckTheme();
         var elements = Child(theme, "themeElements")!;
@@ -70,8 +70,25 @@ internal static partial class OpenXmlFormat
             string value = (palette ?? WorkbookCellPalette.Default).Resolve(new(WorksheetColorSource.Theme, Index: index));
             Child(colors, WorkbookThemeKeys[index])!.ReplaceNodes(new XElement(A + "srgbClr", new XAttribute("val", value[1..])));
         }
-        if (font is not null)
-            Child(Child(Child(elements, "fontScheme"), "minorFont"), "latin")?.SetAttributeValue("typeface", font.Family);
+        var scheme = Child(elements, "fontScheme")!;
+        var fonts = fontTheme ?? WorkbookFontTheme.Default;
+        Family("majorFont", fonts.Major);
+        Family("minorFont", fonts.Minor);
         return theme;
+
+        void Family(string name, WorksheetThemeFontFamily family)
+        {
+            var element = Child(scheme, name)!;
+            Child(element, "latin")?.SetAttributeValue("typeface",
+                fontTheme is null && font is { Theme: WorksheetThemeFontRole.None } && name == "minorFont" ? font.Family : family.Latin);
+            Child(element, "ea")?.SetAttributeValue("typeface", family.EastAsian ?? "");
+            Child(element, "cs")?.SetAttributeValue("typeface", family.ComplexScript ?? "");
+            if (fontTheme is not null)
+            {
+                Items(element, "font").Remove();
+                element.Add(family.Scripts.OrderBy(pair => pair.Key, StringComparer.Ordinal).Select(pair => new XElement(A + "font",
+                    new XAttribute("script", pair.Key), new XAttribute("typeface", pair.Value))));
+            }
+        }
     }
 }

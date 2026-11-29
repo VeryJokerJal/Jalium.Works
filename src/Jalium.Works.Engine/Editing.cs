@@ -79,6 +79,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetCells), "setCells")]
 [JsonDerivedType(typeof(SetWorkbookCells), "setWorkbookCells")]
 [JsonDerivedType(typeof(SetWorkbookCellPalette), "setWorkbookCellPalette")]
+[JsonDerivedType(typeof(SetWorksheetNamedStyle), "setWorksheetNamedStyle")]
+[JsonDerivedType(typeof(SetWorkbookFontTheme), "setWorkbookFontTheme")]
 [JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
 [JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
@@ -292,7 +294,8 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             foreach (var (address, cell) in edit.Values)
             {
                 DocumentValidation.Cell(address, cell);
-                var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, cell);
+                var prepared = WorksheetNamedStyles.PrepareCell(workbook, sheet.Cells.GetValueOrDefault(address), cell);
+                var replacement = WorksheetProtectionPolicy.CheckCellChange(sheet, address, prepared);
                 if (changes is not null) changes[address] = replacement;
                 if (replacement is null) cells.Remove(address);
                 else cells[address] = replacement;
@@ -737,14 +740,16 @@ internal static class DocumentValidation
                 TextPageDecorationValidation.CheckColor(text.PageBackgroundColor);
                 break;
             case WorkbookDocument workbook:
-                if (workbook.GridFont is { } gridFont && (string.IsNullOrWhiteSpace(gridFont.Family) ||
-                    gridFont.Family.Length > 255 || gridFont.Points is not (>= 1 and <= 409)))
+                if (workbook.GridFont is { } gridFont && (!WorksheetThemeFontFamily.ValidFamily(gridFont.Family) ||
+                    gridFont.Points is not (>= 1 and <= 409) || !Enum.IsDefined(gridFont.Theme) || gridFont.Color?.IsValid == false ||
+                    gridFont.ThemeScript is { } script && (gridFont.Theme == WorksheetThemeFontRole.None || !WorksheetThemeFontFamily.ValidScript(script))))
                     throw new InvalidDataException("工作簿默认网格字体无效。");
                 if (workbook.CellPalette is { IsValid: false })
                     throw new InvalidDataException("工作簿配色无效。");
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
                 Sheets(workbook.Sheets);
+                WorksheetNamedStyles.Validate(workbook);
                 WorkbookWindowViews.Validate(workbook);
                 WorksheetCommentRules.Validate(workbook);
                 WorksheetProtectionPolicy.Validate(workbook.Protection);
@@ -952,7 +957,8 @@ internal static class DocumentValidation
         if (!address.IsValid || (cell != null && (cell.Input is null || cell.Input.Length > 32_767
             || !Enum.IsDefined(cell.ValueKind) || cell.Style is { } style &&
             (!Enum.IsDefined(style.NumberFormat) || !style.IsTextLayoutValid() || !WorksheetNumberFormatting.IsValid(style) ||
-                style.PatternFill?.IsValid == false || style.Borders?.IsValid == false)
+                style.PatternFill?.IsValid == false || style.Borders?.IsValid == false || style.FontDetails?.IsValid == false ||
+                style.NamedStyle is { } link && (!WorksheetNamedStyles.ValidName(link.Name) || !WorksheetNamedStyles.ValidParts(link.Inherited)))
             || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
     }

@@ -22,6 +22,29 @@ public static partial class DocumentOutput
     internal static WorksheetTextPlan ArrangeWorksheetCell(WorksheetNumberPresentation text, FormulaValueKind kind, CellStyle? style,
         float width, float height) => WorksheetCellTextLayout.Arrange(text, style, kind, width, height, MeasureWorksheetText);
 
+    internal static (WorksheetTextPlan Plan, System.Collections.Immutable.ImmutableArray<FixedPageFontUse> Fonts, bool Complete)
+        InspectWorksheetTypeface(WorksheetNumberPresentation text, FormulaValueKind kind, CellStyle? style, float width, float height)
+    {
+        try { return Read(SheetFontMetrics.Value); }
+        catch (ManagedWordFontUnavailableException) { return Read(FallbackSheetFontMetrics.Value); }
+
+        (WorksheetTextPlan, System.Collections.Immutable.ImmutableArray<FixedPageFontUse>, bool) Read(PageRenderer renderer)
+        {
+            lock (renderer)
+            {
+                var collector = new FixedPageFontCollector();
+                var prior = renderer.FontUsage;
+                renderer.FontUsage = collector;
+                try
+                {
+                    var plan = WorksheetCellTextLayout.Arrange(text, style, kind, width, height, renderer.MeasureWorksheetLines);
+                    return (plan, collector.Snapshot(), collector.IsComplete);
+                }
+                finally { renderer.FontUsage = prior; }
+            }
+        }
+    }
+
     internal static CellStyle? ResolveWorksheetFont(CellStyle? style, WorkbookGridFont? font) => font is null ? style :
         (style ?? new CellStyle()) with { FontFamily = style?.FontFamily ?? font.Family, PointSize = style?.PointSize ?? font.Points };
 
@@ -58,8 +81,8 @@ public static partial class DocumentOutput
         foreach (var (address, cell) in sheet.Cells)
         {
             token.ThrowIfCancellationRequested();
-            if (cell.Style is not { } style || !WorksheetCellTextLayout.NeedsAutoHeight(style) ||
-                sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row) || !columns.IsVisible(address.Column) ||
+            if (cell.Style is null || sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row) || !columns.IsVisible(address.Column) ||
+                calculation.BaseCellStyle(sheet.Id, address) is not { } style || !WorksheetCellTextLayout.NeedsAutoHeight(style) ||
                 sheet.MergeAt(address) is not null) continue;
             var value = calculation.Inspect(sheet.Id, address).DisplayValue;
             var display = value.Present(style, CultureInfo.CurrentCulture, calculation.DateSystem);

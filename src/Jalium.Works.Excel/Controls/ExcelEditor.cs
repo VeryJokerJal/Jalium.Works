@@ -89,6 +89,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AlignmentTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DecorationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DecorationColorInput))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleOption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NavigationTools))]
@@ -183,6 +185,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.NumberFormats.Close();
         _tools.Alignment.Close();
         _tools.Decoration.Close();
+        _tools.FontStyles.Close();
         _tools.SortOpen = false;
         _tools.Protection.Close();
         _tools.Cleanup.Close();
@@ -275,6 +278,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.NumberFormats.Close();
         _tools.Alignment.Close();
         _tools.Decoration.Close();
+        _tools.FontStyles.Close();
         BindGrid(resetView: true);
         _tools.RefreshSheets(workbook.Sheets, _selectedSheet);
         _tools.Conditions.Refresh();
@@ -447,6 +451,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.NumberFormats.RefreshSelection();
         _tools.Alignment.RefreshSelection();
         _tools.Decoration.RefreshSelection();
+        _tools.FontStyles.RefreshSelection();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
@@ -854,6 +859,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             NumberFormats = new NumberFormatTools(owner);
             Alignment = new AlignmentTools(owner);
             Decoration = new DecorationTools(owner);
+            FontStyles = new FontStyleTools(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
@@ -915,6 +921,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public NumberFormatTools NumberFormats { get; }
         public AlignmentTools Alignment { get; }
         public DecorationTools Decoration { get; }
+        public FontStyleTools FontStyles { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public ManagementTools Management { get; }
@@ -999,6 +1006,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             PasteSpecial.Requery();
             RangeFill.Requery();
             Decoration.Toggle.Requery();
+            FontStyles.Toggle.Requery();
             ToggleMergeTools.Requery(); EditMergeCommand.Requery();
             FillCommand.Requery();
             Sort.RefreshSnapshot();

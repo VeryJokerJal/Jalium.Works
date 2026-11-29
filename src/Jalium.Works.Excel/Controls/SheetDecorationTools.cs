@@ -191,6 +191,7 @@ public partial class ExcelEditor
             if (!_owner.TryCommitPendingInput()) return;
             var tools = _owner._tools;
             tools.Alignment.Close();
+            tools.FontStyles.Close();
             tools.NumberFormats.Close();
             tools.Search.Close(restoreFocus: false);
             tools.Protection.Close();
@@ -267,15 +268,17 @@ public partial class ExcelEditor
     {
         private readonly string _fallback;
         private readonly Action _changed;
+        private readonly string _tintFormat;
         private WorkbookCellPalette _palette = WorkbookCellPalette.Default;
         private int _source;
         private string _code, _index = "0", _tint = "0";
         private bool _enabled;
 
-        internal DecorationColorInput(string fallback, Action changed)
+        internal DecorationColorInput(string fallback, Action changed, string tintFormat = "0.########")
         {
             _code = _fallback = fallback;
             _changed = changed;
+            _tintFormat = tintFormat;
         }
 
         public int Source
@@ -317,7 +320,7 @@ public partial class ExcelEditor
             };
             Code = color?.Rgb ?? _fallback;
             Index = (color?.Index ?? 0).ToString(CultureInfo.CurrentCulture);
-            Tint = ((color?.Tint ?? 0) * 100).ToString("0.########", CultureInfo.CurrentCulture);
+            Tint = ((color?.Tint ?? 0) * 100).ToString(_tintFormat, CultureInfo.CurrentCulture);
             Notify(nameof(Swatch));
         }
 

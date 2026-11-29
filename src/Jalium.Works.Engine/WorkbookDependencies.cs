@@ -59,7 +59,8 @@ public sealed partial class WorkbookCalculation
             if (Candidates(SourceWorkbook).Length != 0 || Candidates(workbook).Length != 0 ||
                 SourceWorkbook.Sheets.Any(sheet => !sheet.ArrayFormulas.IsEmpty) || workbook.Sheets.Any(sheet => !sheet.ArrayFormulas.IsEmpty) ||
                 workbook.LegacyImplicitIntersection != SourceWorkbook.LegacyImplicitIntersection ||
-                workbook.CellPalette != SourceWorkbook.CellPalette)
+                workbook.CellPalette != SourceWorkbook.CellPalette || workbook.FontTheme != SourceWorkbook.FontTheme ||
+                workbook.NamedCellStyles != SourceWorkbook.NamedCellStyles)
             {
                 next._invalidatedFormulas = _cache.Count;
                 next._invalidatedConditionalAppearances = _formatCache.Count;

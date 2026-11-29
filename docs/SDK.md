@@ -860,6 +860,31 @@ ExcelSdk.SetCellDecoration(session, sheetId, selection,
 
 XLSX 的边框、图案、主题色索引和色调随保存保留。JWORK 同时保存可继续编辑的引用。渐变填充及部分高级绘图主题有独立兼容限制。 [Open XML 图案填充](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.patternfill?view=openxml-3.0.1)
 
+## Excel 字体与样式
+
+`SetCellFont` 只修改传入的字体属性。字体支持 1 至 409 磅、粗体、斜体、四种下划线（含两种会计下划线）、删除线、上下标及 RGB、主题、索引和自动颜色。`SetNamedCellStyle` 定义样式及其包含的格式项。应用命名样式后仍可以直接修改字体、填充或其他格式项。`ClearCellFormatOverrides` 可按格式项恢复样式继承。
+
+```csharp
+var color = new WorksheetCellColor(WorksheetColorSource.Theme, Index: 4, Tint: -.2);
+var format = new CellStyle(Bold: true, Fill: "#E9F3EE")
+{
+    PointSize = 15,
+    FontDetails = new(WorksheetUnderline.Single, Theme: WorksheetThemeFontRole.Major, Color: color)
+    {
+        ThemeScript = "Hans"
+    }
+};
+ExcelSdk.SetNamedCellStyle(session, new("季度标题", format, WorksheetStyleParts.Font | WorksheetStyleParts.Fill));
+ExcelSdk.ApplyNamedCellStyle(session, sheetId, range, "季度标题");
+ExcelSdk.SetCellFont(session, sheetId, range, new(Family: "Arial", StrikeThrough: true));
+ExcelSdk.ClearCellFormatOverrides(session, sheetId, range, WorksheetStyleParts.Font);
+var report = ExcelSdk.GetCellFontReport(session, sheetId, range.Start);
+```
+
+`SetFontTheme` 修改工作簿的标题和正文字族，支持西文、东亚、复杂文字和按脚本映射的字族。引用主题字体的单元格随主题更新。直接选择的字族继续生效。XLSX 写出原生样式引用、继承标记和去重后的格式记录。当前范围覆盖命名样式和单元格级字体，高级 Normal 样式和单元格内部混排仍有保真限制。 [Open XML 的样式继承规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/68362a4b-5589-4504-b566-e8154dce1de3)
+
+`GetCellFontReport` 按修订返回固定页面布局使用的字族、缺失与替代字体、排版宽度和所需高度。尺寸以磅计，空白格用示例文本测量并设置 `IsSample`。编辑器的「字体与样式」可实时预览选区样式和检查字体。网格与固定页面共用上下标和装饰线定位。 [Excel 下划线格式](https://support.microsoft.com/en-us/excel/underline-cell-contents-entire-cells-or-rows-on-a-worksheet)
+
 ## Excel 数字格式
 
 `ExcelSdk.SetNumberFormat(session, sheetId, selection, code)` 在一次可撤销的编辑中为选区应用原生格式代码。传入 `null` 恢复常规格式。现有数字、文本、公式和其他单元格样式保留。`ExcelSdk.GetCellPresentation(session, sheetId, address, culture)` 可在指定修订中读取相同的显示文字和格式颜色。

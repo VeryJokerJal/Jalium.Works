@@ -1252,6 +1252,10 @@ public sealed class CellSurface : FrameworkElement
             context.DrawText(glyphs, position);
             if (adjust) context.Pop();
         }
+        foreach (var rule in WorksheetCellTextLayout.DecorationRules(plan, style, (float)(bounds.Width / scale)))
+            context.DrawLine(new Pen(brush, Math.Max(.65, rule.Width * scale)),
+                new Point(origin.X + rule.Start.X * scale, origin.Y + rule.Start.Y * scale),
+                new Point(origin.X + rule.End.X * scale, origin.Y + rule.End.Y * scale));
         if (plan.Rotation != 0) context.Pop();
         context.Pop();
     }
@@ -1308,7 +1312,7 @@ public sealed class CellSurface : FrameworkElement
         if (clipToCell) context.Pop();
     }
 
-    private static Typeface CellTypeface(bool bold, bool italic, string? family = null) => new(new FontFamily(family ?? "Segoe UI"),
+    internal static Typeface CellTypeface(bool bold, bool italic, string? family = null) => new(new FontFamily(family ?? "Segoe UI"),
         italic ? FontStyles.Italic : FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
 
     private readonly record struct CellTextPlanKey(WorksheetNumberPresentation Text, FormulaValueKind Kind, CellStyle? Style, float Width, float Height);

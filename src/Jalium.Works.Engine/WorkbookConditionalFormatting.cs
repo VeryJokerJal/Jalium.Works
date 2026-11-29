@@ -11,12 +11,31 @@ public sealed partial class WorkbookCalculation
     public CellStyle? DisplayStyle(Guid sheetId, CellAddress address) => GetCellAppearance(sheetId, address).Style;
     public WorkbookCellPalette CellPalette => document.CellPalette ?? WorkbookCellPalette.Default;
 
+    /// <summary>Resolves a cell's named style, theme font and colors before conditional or table formatting.</summary>
+    public CellStyle? BaseCellStyle(Guid sheetId, CellAddress address) =>
+        _sheets.TryGetValue(sheetId, out var sheet) ? ResolveStoredStyle(sheet.Cells.GetValueOrDefault(address)?.Style) : null;
+
+    private CellStyle? ResolveStoredStyle(CellStyle? style)
+    {
+        if (style?.NamedStyle is { } link)
+            style = WorksheetNamedStyles.Resolve(style, _namedCellStyles.GetValueOrDefault(link.Name));
+        if (style?.PatternFill is { } pattern && pattern.BaseColor(CellPalette) is { } fill && style.Fill != fill)
+            style = style with { Fill = fill };
+        if (style?.FontDetails is { } font && FontTheme.Resolve(font.Theme, font.ThemeScript) is { } family && family != style.FontFamily)
+            style = style with { FontFamily = family };
+        var reference = style?.FontDetails?.Color ?? (style?.Color is null ? document.GridFont?.Color : null);
+        if (reference is { } color)
+        {
+            string? rgb = color.Source == WorksheetColorSource.Automatic && color.Tint == 0 ? null : CellPalette.Resolve(color);
+            if (rgb != style?.Color) style = (style ?? new CellStyle()) with { Color = rgb };
+        }
+        return style;
+    }
+
     public WorksheetCellAppearance GetCellAppearance(Guid sheetId, CellAddress address)
     {
         if (!_sheets.TryGetValue(sheetId, out var sheet) || !address.IsValid) return default;
-        var original = sheet.Cells.GetValueOrDefault(address)?.Style;
-        if (original?.PatternFill is { } pattern && pattern.BaseColor(CellPalette) is { } fill && original.Fill != fill)
-            original = original with { Fill = fill };
+        var original = sheet.Cells.TryGetValue(address, out var cell) ? ResolveStoredStyle(cell.Style) : null;
         original = WorkbookTables.DisplayStyle(sheet, address, original);
         original = WorkbookPivots.DisplayStyle(sheet, address, original);
         if (sheet.ConditionalFormats.IsEmpty) return new(original, null, null);

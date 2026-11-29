@@ -76,7 +76,11 @@ public static partial class ExcelSdk
             cells.Add(cell);
         }
         var packet = new WorksheetCellClipboard(rows, columns, cells.MoveToImmutable(), merges, rules,
-            [.. spills.Values.OrderBy(range => range.Start)], calculation.DateSystem);
+            [.. spills.Values.OrderBy(range => range.Start)], calculation.DateSystem)
+        {
+            SourceWorkbookId = calculation.WorkbookId, SourceFontTheme = calculation.FontTheme,
+            SourceCellPalette = calculation.CellPalette
+        };
         packet.Validate();
         return packet;
     }
@@ -112,6 +116,7 @@ public static partial class ExcelSdk
     private static WorksheetCellPastePreview PlanWorksheetCellPaste(DocumentSnapshot snapshot, Worksheet sheet,
         WorksheetClipboardMap map, WorksheetCellClipboard source, WorksheetCellPasteOptions options)
     {
+        var workbook = WorksheetManagement.Workbook(snapshot.Document);
         var sheetId = sheet.Id;
         var edits = ImmutableArray.CreateBuilder<DocumentEdit>();
         var operationId = Guid.NewGuid();
@@ -127,7 +132,7 @@ public static partial class ExcelSdk
             var address = map.DestinationAt(row, column);
             var origin = new CellAddress(source.Rows[row], source.Columns[column]);
             var previous = sheet.Cells.GetValueOrDefault(address);
-            var style = copyFormats ? CopyStyle(cell.Source?.Style, previous?.Style) : previous?.Style;
+            var style = copyFormats ? CopyStyle(StyleAtDestination(cell.Source?.Style, source, workbook), previous?.Style) : previous?.Style;
             Cell? result;
             if (options.Mode == WorksheetCellPasteMode.Formats)
                 result = WithStyle(previous, style);
@@ -155,10 +160,37 @@ public static partial class ExcelSdk
             ? cell with { Input = map.Relocate(cell.Input, origin, destination), Style = style, ImportedCache = null, ImportedCacheKind = null }
             : WithStyle(cell, style);
 
+    private static CellStyle? StyleAtDestination(CellStyle? source, WorksheetCellClipboard clipboard, WorkbookDocument workbook)
+    {
+        if (source is null) return null;
+        if (clipboard.SourceWorkbookId != workbook.Id) return CopyForeignFont(source, clipboard);
+        if (source.NamedStyle is not { } named) return source;
+        return WorksheetNamedStyles.Find(workbook, named.Name) is { } loaded
+            ? WorksheetNamedStyles.Resolve(source, loaded) : source with { NamedStyle = null };
+    }
+
     private static CellStyle? CopyStyle(CellStyle? source, CellStyle? destination)
     {
-        var style = (source ?? new CellStyle()) with { Locked = destination?.Locked, HiddenFormula = destination?.HiddenFormula == true };
+        var link = source?.NamedStyle;
+        if (link is not null) link = link with { Inherited = link.Inherited & ~WorksheetStyleParts.Protection };
+        var style = (source ?? new CellStyle()) with
+        {
+            Locked = destination?.Locked, HiddenFormula = destination?.HiddenFormula == true, NamedStyle = link
+        };
         return style == new CellStyle() ? null : style;
+    }
+
+    private static CellStyle CopyForeignFont(CellStyle source, WorksheetCellClipboard clipboard)
+    {
+        var font = source.FontDetails;
+        if (font is null) return source with { NamedStyle = null };
+        var theme = clipboard.SourceFontTheme ?? WorkbookFontTheme.Default;
+        string? family = theme.Resolve(font.Theme, font.ThemeScript) ?? source.FontFamily;
+        var color = font.Color is { } reference && reference is not { Source: WorksheetColorSource.Automatic, Tint: 0 }
+            ? (clipboard.SourceCellPalette ?? WorkbookCellPalette.Default).Resolve(reference) : source.Color;
+        var direct = font with { Theme = WorksheetThemeFontRole.None, ThemeScript = null,
+            Color = font.Color is { Source: WorksheetColorSource.Automatic, Tint: 0 } ? font.Color : null };
+        return source with { NamedStyle = null, FontFamily = family, Color = color, FontDetails = direct.IsDefault ? null : direct };
     }
 
     private static HashSet<CellAddress> FlattenedSpills(WorksheetCellClipboard source, WorksheetClipboardMap map,

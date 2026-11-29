@@ -264,6 +264,8 @@ public static partial class DocumentOutput
                 drawing.DrawLine(line, left, top, line.Width, ParagraphAlignment.Left,
                     clip);
             }
+            foreach (var rule in WorksheetCellTextLayout.DecorationRules(plan, label.Style, label.Bounds.Width))
+                drawing.Line(rule.Start, rule.End, label.Color, rule.Width);
             drawing.Restore();
         }
 

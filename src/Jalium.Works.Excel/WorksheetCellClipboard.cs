@@ -30,6 +30,13 @@ public sealed record WorksheetCellClipboard(ImmutableArray<int> Rows, ImmutableA
     private const int MaximumBytes = 24 * 1024 * 1024;
     private const int MaximumCharacters = 4_000_000;
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid SourceWorkbookId { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookFontTheme? SourceFontTheme { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookCellPalette? SourceCellPalette { get; init; }
+
     internal CellRange Bounds => new(new(Rows[0], Columns[0]), new(Rows[^1], Columns[^1]));
     internal WorksheetClipboardCell At(int row, int column) => Cells[row * Columns.Length + column];
 
@@ -73,7 +80,8 @@ public sealed record WorksheetCellClipboard(ImmutableArray<int> Rows, ImmutableA
     {
         if (!ValidAxis(Rows, CellAddress.RowCount) || !ValidAxis(Columns, CellAddress.ColumnCount) ||
             Cells.IsDefault || (long)Rows.Length * Columns.Length > MaximumCells || Cells.Length != Rows.Length * Columns.Length ||
-            !Enum.IsDefined(DateSystem) || CompleteSpills.IsDefault || CompleteSpills.Length > Cells.Length)
+            !Enum.IsDefined(DateSystem) || CompleteSpills.IsDefault || CompleteSpills.Length > Cells.Length ||
+            SourceFontTheme is { IsValid: false } || SourceCellPalette is { IsValid: false })
             throw InvalidClipboard();
         WorksheetMerges.Validate(Merges);
         WorksheetConditionalFormats.Validate(ConditionalFormats);

@@ -19,10 +19,12 @@ internal static partial class OpenXmlFormat
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
         var stylePart = package.Related(part, "styles");
         var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
-        var gridFont = ReadWorkbookGridFont(styleDocument);
         var themePart = package.Related(part, "theme");
-        var palette = new WorkbookColors(themePart is null ? null : package.TryXml(themePart), styleDocument);
-        var styles = ReadCellStyles(styleDocument, gridFont, palette, stylePart ?? part, notices);
+        var theme = themePart is null ? null : package.TryXml(themePart);
+        var palette = new WorkbookColors(theme, styleDocument);
+        var fontTheme = ReadWorkbookFontTheme(theme);
+        var gridFont = ReadWorkbookGridFont(styleDocument, fontTheme);
+        var styles = ReadCellStyles(styleDocument, gridFont, fontTheme, palette, stylePart ?? part, notices, out var namedStyles);
         if (styles.Length > 0 && styles[0]?.Locked == false)
             notices.Add(Loss("XLS-DEFAULT-PROTECTION", stylePart ?? part, "默认未锁定样式仅应用于显式单元格，空白位置在保护模式下保持锁定。"));
         var differentialFormats = Child(styleDocument, "dxfs");
@@ -235,6 +237,8 @@ internal static partial class OpenXmlFormat
         {
             GridFont = gridFont,
             CellPalette = palette.Palette,
+            FontTheme = fontTheme,
+            NamedCellStyles = namedStyles,
             CommentPeople = commentPeople,
             ExternalLinks = ReadExternalWorkbookLinks(package, part, main, notices),
             DateSystem = dateSystem,
@@ -368,106 +372,6 @@ internal static partial class OpenXmlFormat
         {
             "t" => node.Value, "r" => Child(node, "t")?.Value ?? "", _ => ""
         }) ?? []);
-
-    private static WorkbookGridFont? ReadWorkbookGridFont(XElement? styles)
-    {
-        var normal = Items(Child(styles, "cellStyles"), "cellStyle").FirstOrDefault(style => Attr(style, "builtinId") == "0");
-        var format = Items(Child(styles, "cellStyleXfs"), "xf").ElementAtOrDefault(Math.Max(0, Integer(Attr(normal, "xfId"))));
-        var font = Items(Child(styles, "fonts"), "font").ElementAtOrDefault(Math.Max(0, Integer(Attr(format, "fontId"))));
-        string? family = Attr(Child(font, "name"), "val");
-        double points = Number(Attr(Child(font, "sz"), "val"), 11);
-        return family is { Length: > 0 and <= 255 } && !string.IsNullOrWhiteSpace(family) && points is >= 1 and <= 409 &&
-            (family != "Aptos" || points != 11) ? new(family, points) : null;
-    }
-
-    private static CellStyle?[] ReadCellStyles(XElement? source, WorkbookGridFont? gridFont, WorkbookColors palette, string part,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
-    {
-        if (source is null)
-            return [];
-        var fonts = Items(Child(source, "fonts"), "font").ToArray();
-        var defaultColor = Child(fonts.FirstOrDefault(), "color");
-        var fills = Items(Child(source, "fills"), "fill").ToArray();
-        var borders = Items(Child(source, "borders"), "border").ToArray();
-        var inherited = Items(Child(source, "cellStyleXfs"), "xf").ToArray();
-        var customFormats = new Dictionary<int, string>();
-        bool lostNumberFormat = false, limitedNumberFormat = false, limitedDecorations = false;
-        foreach (var element in Items(Child(source, "numFmts"), "numFmt"))
-        {
-            if (Attr(element, "formatCode") is { } code && WorksheetNumberFormatting.IsStoredCode(code))
-                customFormats.TryAdd(Integer(Attr(element, "numFmtId"), -1), code);
-            else lostNumberFormat = true;
-        }
-        var result = Items(Child(source, "cellXfs"), "xf").Select(xf =>
-        {
-            int fontIndex = Integer(Attr(xf, "fontId"));
-            int baseIndex = Integer(Attr(xf, "xfId"), -1);
-            var baseStyle = baseIndex >= 0 && baseIndex < inherited.Length ? inherited[baseIndex] : null;
-            int fillIndex = Facet("fillId", "applyFill"), borderIndex = Facet("borderId", "applyBorder");
-            int number = Facet("numFmtId", "applyNumberFormat");
-            var font = fontIndex >= 0 && fontIndex < fonts.Length ? fonts[fontIndex] : null;
-            var pattern = ReadWorksheetCellFill(fillIndex >= 0 && fillIndex < fills.Length ? fills[fillIndex] : null, ref limitedDecorations);
-            var edges = ReadWorksheetCellBorders(borderIndex >= 0 && borderIndex < borders.Length ? borders[borderIndex] : null, ref limitedDecorations);
-            var fontColor = Child(font, "color");
-            bool automaticFont = fontColor is null || WorkbookColors.IsAutomatic(fontColor) ||
-                Attr(fontColor, "theme") is not null && XNode.DeepEquals(fontColor, defaultColor);
-            string? fontRgb = automaticFont ? null : palette.Resolve(fontColor);
-            string? fillRgb = pattern?.BaseColor(palette.Palette ?? WorkbookCellPalette.Default);
-            string? rawCode = customFormats.GetValueOrDefault(number);
-            string? builtInCode = rawCode is null ? WorksheetNumberFormatting.BuiltInCode(number) : null;
-            var numeric = (rawCode, number) switch
-            {
-                (null, 4) => CellNumberFormat.Decimal, (null, 10) => CellNumberFormat.Percent, (null, 7) => CellNumberFormat.Currency,
-                _ => WorksheetNumberFormatting.Category(rawCode ?? builtInCode)
-            };
-            int? builtIn = rawCode is null && number is > 0 and < 164 and not (4 or 7 or 10) ? number : null;
-            if (rawCode is not null && !WorksheetNumberFormatting.SupportsCode(rawCode) || builtIn is not null && builtInCode is null)
-                limitedNumberFormat = true;
-            if (number >= 164 && rawCode is null) lostNumberFormat = true;
-            if (rawCode is "yyyy-mm-dd" or "hh:mm:ss" or "yyyy-mm-dd hh:mm:ss")
-                rawCode = null;
-            var alignment = Child(xf, "alignment");
-            string? applyAlignment = Attr(xf, "applyAlignment");
-            if (baseIndex >= 0 && baseIndex < inherited.Length &&
-                (applyAlignment is "0" or "false" || alignment is null && applyAlignment is not ("1" or "true")))
-                alignment = Child(inherited[baseIndex], "alignment");
-            var layout = ReadWorkbookAlignment(alignment, part, notices);
-            string? family = Attr(Child(font, "name"), "val");
-            double points = Number(Attr(Child(font, "sz"), "val"), 11);
-            limitedDecorations |= font?.Elements().Any(element => element.Name.LocalName is not ("name" or "sz" or "family" or "color" or "scheme" or "charset" or "b" or "i")) == true ||
-                !automaticFont && fontRgb is null;
-            var protection = ReadCellProtection(xf, inherited);
-            var style = new CellStyle(Child(font, "b") is { } bold && Attr(bold, "val") is not ("0" or "false"),
-                fontRgb, fillRgb,
-                numeric, Child(font, "i") is { } italic && Attr(italic, "val") is not ("0" or "false"))
-            {
-                PatternFill = pattern is { Pattern: WorksheetFillPattern.Solid, Foreground: { Source: WorksheetColorSource.Rgb, Tint: 0 } }
-                    ? null : pattern,
-                Borders = edges,
-                HorizontalAlignment = layout.HorizontalAlignment, VerticalAlignment = layout.VerticalAlignment,
-                Indent = layout.Indent, WrapText = layout.WrapText, ShrinkToFit = layout.ShrinkToFit, TextRotation = layout.TextRotation,
-                FontFamily = family is { Length: > 0 and <= 255 } && !string.IsNullOrWhiteSpace(family) &&
-                    family != (gridFont?.Family ?? "Aptos") ? family : null,
-                PointSize = points is >= 1 and <= 409 && points != (gridFont?.Points ?? 11) ? points : null,
-                Locked = protection.Locked, HiddenFormula = protection.Hidden,
-                NumberFormatCode = rawCode, BuiltInNumberFormatId = builtIn
-            };
-            return style == new CellStyle() ? null : style;
-
-            int Facet(string id, string apply)
-            {
-                var local = Attr(xf, id);
-                return Integer(baseStyle is not null && (local is null || Attr(xf, apply) is "0" or "false") ? Attr(baseStyle, id) : local);
-            }
-        }).ToArray();
-        if (limitedDecorations)
-            notices.Add(Loss("XLS-FORMATTING", part, "存在尚未支持的填充、边框或字体效果。"));
-        if (limitedNumberFormat)
-            notices.Add(new("XLS-NUMBER-FORMAT-DISPLAY", part, CompatibilityImpact.Limited, "部分数字格式以可读样式显示，格式代码或内置编号随 XLSX 保存。"));
-        if (lostNumberFormat)
-            notices.Add(Loss("XLS-NUMBER-FORMAT-INVALID", part, "缺失或超过格式代码长度限制的数字格式可能无法重写。"));
-        return result;
-    }
 
     private static void WriteWorkbook(PackageWriter package, WorkbookDocument document)
     {
@@ -627,9 +531,11 @@ internal static partial class OpenXmlFormat
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
         }
         relationship.Add(("rIdStyles", "styles", "styles.xml"));
-        if (document.CellPalette is not null || styles.Any(style => style.PatternFill is not null || style.Borders is not null))
+        if (document.CellPalette is not null || document.FontTheme is not null || document.GridFont?.Theme is WorksheetThemeFontRole.Major or WorksheetThemeFontRole.Minor ||
+            styles.Concat(document.NamedCellStyles.Select(style => style.Format)).Any(style => style.PatternFill is not null || style.Borders is not null ||
+                style.FontDetails?.Theme is WorksheetThemeFontRole.Major or WorksheetThemeFontRole.Minor || style.FontDetails?.Color?.Source == WorksheetColorSource.Theme))
         {
-            package.Add("xl/theme/theme1.xml", WriteWorkbookCellTheme(document.CellPalette, document.GridFont), ThemeMime);
+            package.Add("xl/theme/theme1.xml", WriteWorkbookCellTheme(document.CellPalette, document.FontTheme, document.GridFont), ThemeMime);
             relationship.Add(("rIdTheme", "theme", "theme/theme1.xml"));
         }
         WriteWorkbookCommentPeople(package, document, relationship);
@@ -654,7 +560,7 @@ internal static partial class OpenXmlFormat
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
             WriteWorkbookExtensions(document)));
         package.Relationships(part, relationship.ToArray());
-        package.Add("xl/styles.xml", WriteCellStyles(styles, document.GridFont, document.CellPalette,
+        package.Add("xl/styles.xml", WriteCellStyles(styles, document,
             differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
             filterDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
             sortDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
@@ -698,97 +604,4 @@ internal static partial class OpenXmlFormat
         FormulaValueKind.Number => value.Number.ToString("G17", CultureInfo.InvariantCulture),
         _ => value.Text ?? ""
     };
-
-    private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, WorkbookGridFont? gridFont, WorkbookCellPalette? palette,
-        IReadOnlyList<ConditionalCellFormat> differential,
-        IReadOnlyList<WorksheetColorFilter> filterDifferential, IReadOnlyList<WorksheetColorFilter> sortDifferential)
-    {
-        var codes = new Dictionary<string, int>(StringComparer.Ordinal);
-        var numberFormats = new XElement(S + "numFmts");
-        var fontIds = new Dictionary<(bool Bold, bool Italic, string Family, double Points, string? Color), int>();
-        var fonts = new XElement(S + "fonts");
-        var fillIds = new Dictionary<WorksheetPatternFill, int>
-        {
-            [new(WorksheetFillPattern.None)] = 0,
-            [new(WorksheetFillPattern.Gray125)] = 1
-        };
-        var fills = new XElement(S + "fills", fillIds.Keys.Select(WriteWorksheetCellFill));
-        var emptyBorder = new WorksheetCellBorders();
-        var borderIds = new Dictionary<WorksheetCellBorders, int> { [emptyBorder] = 0 };
-        var borders = new XElement(S + "borders", WriteWorksheetCellBorders(emptyBorder));
-        var formats = new XElement(S + "cellXfs", new XAttribute("count", styles.Count));
-        for (int index = 0; index < styles.Count; index++)
-        {
-            var style = styles[index];
-            var font = (style.Bold, style.Italic, Family: style.FontFamily ?? gridFont?.Family ?? "Aptos",
-                Points: style.PointSize ?? gridFont?.Points ?? 11, Color: HexColor(style.Color));
-            if (!fontIds.TryGetValue(font, out int fontId))
-            {
-                fontId = fontIds.Count;
-                fontIds.Add(font, fontId);
-                fonts.Add(new XElement(S + "font", font.Bold ? new XElement(S + "b") : null,
-                    font.Italic ? new XElement(S + "i") : null, new XElement(S + "sz", new XAttribute("val", font.Points)),
-                    font.Color is { } color ? new XElement(S + "color", new XAttribute("rgb", "FF" + color[1..])) : null,
-                    new XElement(S + "name", new XAttribute("val", font.Family))));
-            }
-            int fillId = 0;
-            var fill = style.PatternFill ?? (HexColor(style.Fill) is { } colorValue
-                ? new WorksheetPatternFill(WorksheetFillPattern.Solid, new(WorksheetColorSource.Rgb, colorValue),
-                    new(WorksheetColorSource.Indexed, Index: 64)) : null);
-            if (fill is not null && !fillIds.TryGetValue(fill, out fillId))
-            {
-                fillId = fillIds.Count;
-                fillIds.Add(fill, fillId);
-                fills.Add(WriteWorksheetCellFill(fill));
-            }
-            int borderId = 0;
-            if (style.Borders is { IsEmpty: false } edge && !borderIds.TryGetValue(edge, out borderId))
-            {
-                borderId = borderIds.Count;
-                borderIds.Add(edge, borderId);
-                borders.Add(WriteWorksheetCellBorders(edge));
-            }
-            int number = NumberFormatId(style);
-            var alignment = WriteWorkbookAlignment(style);
-            formats.Add(new XElement(S + "xf", new XAttribute("numFmtId", number), new XAttribute("fontId", fontId),
-                new XAttribute("fillId", fillId), new XAttribute("borderId", borderId), new XAttribute("xfId", 0),
-                index > 0 ? new XAttribute("applyFont", 1) : null, fillId > 0 ? new XAttribute("applyFill", 1) : null,
-                borderId > 0 ? new XAttribute("applyBorder", 1) : null,
-                number > 0 ? new XAttribute("applyNumberFormat", 1) : null,
-                alignment is null ? null : new XAttribute("applyAlignment", 1),
-                style.Locked.HasValue || style.HiddenFormula ? new XAttribute("applyProtection", 1) : null,
-                alignment,
-                WriteCellProtection(style)));
-        }
-        fonts.SetAttributeValue("count", fontIds.Count);
-        fills.SetAttributeValue("count", fillIds.Count);
-        borders.SetAttributeValue("count", borderIds.Count);
-        numberFormats.SetAttributeValue("count", codes.Count);
-        return new XElement(S + "styleSheet", numberFormats.HasElements ? numberFormats : null, fonts, fills, borders,
-            new XElement(S + "cellStyleXfs", new XAttribute("count", 1), new XElement(S + "xf", new XAttribute("numFmtId", 0),
-                new XAttribute("fontId", 0), new XAttribute("fillId", 0), new XAttribute("borderId", 0))),
-            formats, new XElement(S + "cellStyles", new XAttribute("count", 1), new XElement(S + "cellStyle",
-                new XAttribute("name", "Normal"), new XAttribute("xfId", 0), new XAttribute("builtinId", 0))),
-            WriteDifferentialFormats(differential, filterDifferential, sortDifferential), WriteWorkbookIndexedColors(palette));
-
-        int NumberFormatId(CellStyle style)
-        {
-            if (style.BuiltInNumberFormatId is { } id) return id;
-            string? code = style.NumberFormatCode;
-            if (code is null)
-            {
-                if (style.NumberFormat is CellNumberFormat.General or CellNumberFormat.Decimal or CellNumberFormat.Percent or CellNumberFormat.Currency)
-                    return style.NumberFormat switch
-                    {
-                        CellNumberFormat.Decimal => 4, CellNumberFormat.Percent => 10, CellNumberFormat.Currency => 7, _ => 0
-                    };
-                code = WorksheetNumberFormatting.PresetCode(style.NumberFormat);
-            }
-            if (codes.TryGetValue(code, out int existing)) return existing;
-            int number = 164 + codes.Count;
-            codes.Add(code, number);
-            numberFormats.Add(new XElement(S + "numFmt", new XAttribute("numFmtId", number), new XAttribute("formatCode", code)));
-            return number;
-        }
-    }
 }

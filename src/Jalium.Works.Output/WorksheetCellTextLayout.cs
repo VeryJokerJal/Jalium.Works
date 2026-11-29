@@ -7,6 +7,7 @@ namespace Jalium.Works.Output;
 
 internal readonly record struct WorksheetMeasuredLine(string Text, float Width, float Ascent, float Height);
 internal readonly record struct WorksheetTextRun(string Text, Vector2 Baseline, float Width);
+internal readonly record struct WorksheetTextRule(Vector2 Start, Vector2 End, float Width);
 
 internal sealed record WorksheetTextPlan(ImmutableArray<WorksheetTextRun> Runs, float Points, float Rotation,
     Vector2 Origin, float RequiredHeight, float TextLeft, float TextRight);
@@ -27,10 +28,11 @@ internal static class WorksheetCellTextLayout
     internal static bool UsesLayout(CellStyle? style) => style is not null &&
         (style.HorizontalAlignment != CellHorizontalAlignment.General || style.VerticalAlignment != CellVerticalAlignment.Bottom ||
             style.Indent != 0 || style.WrapText || style.ShrinkToFit || style.TextRotation != 0 ||
-            style.FontFamily is not null || style.PointSize is not null);
+            style.FontFamily is not null || style.PointSize is not null || style.FontDetails is not null || style.NamedStyle is not null);
 
     internal static bool NeedsAutoHeight(CellStyle? style) => style is not null &&
-        (Wraps(style) || style.TextRotation != 0 || style.PointSize.HasValue);
+        (Wraps(style) || style.TextRotation != 0 || style.PointSize.HasValue || style.FontFamily is not null ||
+            style.FontDetails is { Baseline: not WorksheetFontBaseline.Baseline } or { Underline: not WorksheetUnderline.None });
 
     internal static bool PermitsOverflow(CellStyle? style, FormulaValueKind kind) =>
         kind == FormulaValueKind.Text && (style is null || !Wraps(style) && !style.ShrinkToFit && style.TextRotation == 0 &&
@@ -50,7 +52,10 @@ internal static class WorksheetCellTextLayout
         FormulaValueKind kind, float width, float height, Measure measure, bool preview = false)
     {
         var style = cellStyle ?? new CellStyle();
-        float points = (float)(style.PointSize ?? DefaultPoints);
+        var font = style.FontDetails;
+        var script = font?.Baseline ?? WorksheetFontBaseline.Baseline;
+        float factor = script == WorksheetFontBaseline.Baseline ? 1 : .70f;
+        float points = Math.Max(1, (float)(style.PointSize ?? DefaultPoints) * factor);
         bool stacked = style.TextRotation == CellStyle.StackedTextRotation;
         var horizontal = stacked && style.HorizontalAlignment == CellHorizontalAlignment.General
             ? CellHorizontalAlignment.Center : ResolveHorizontal(style.HorizontalAlignment, kind);
@@ -72,7 +77,7 @@ internal static class WorksheetCellTextLayout
             : presentation.Text;
         text = text.ReplaceLineEndings(wrap ? "\n" : "").Replace("\t", "    ", StringComparison.Ordinal);
         if (stacked) text = string.Join('\n', TextElements(text.Replace("\n", "", StringComparison.Ordinal)));
-        var lines = measure(text, wrap ? wrapWidth : float.PositiveInfinity, points, style).Take(512).ToArray();
+        var lines = Measured(text, wrap ? wrapWidth : float.PositiveInfinity, points).Take(512).ToArray();
         if (lines.Length == 0)
             return new([], points, rotation, default, 0, 0, 0);
 
@@ -153,7 +158,35 @@ internal static class WorksheetCellTextLayout
             leftOffset, leftOffset + visibleWidth + leftPadding + rightPadding);
 
         WorksheetMeasuredLine Single(string span, float size) =>
-            measure(span, float.PositiveInfinity, size, style).FirstOrDefault();
+            Measured(span, float.PositiveInfinity, size).FirstOrDefault();
+
+        IEnumerable<WorksheetMeasuredLine> Measured(string span, float field, float size)
+        {
+            float nominal = size / factor;
+            float shift = script switch
+            {
+                WorksheetFontBaseline.Superscript => -.26f * nominal,
+                WorksheetFontBaseline.Subscript => .15f * nominal,
+                _ => 0
+            };
+            var underline = font?.Underline ?? WorksheetUnderline.None;
+            foreach (var line in measure(span, field, size, style))
+            {
+                if (factor == 1 && underline == WorksheetUnderline.None)
+                {
+                    yield return line;
+                    continue;
+                }
+                float ascent = Math.Max(line.Ascent, line.Ascent / factor + shift);
+                float height = Math.Max(line.Height / factor, ascent + line.Height - line.Ascent);
+                if (underline != WorksheetUnderline.None)
+                {
+                    var (offset, gap) = UnderlineOffsets(underline, size);
+                    height = Math.Max(height, ascent + offset + gap + RuleThickness(size) / 2);
+                }
+                yield return line with { Ascent = ascent, Height = height };
+            }
+        }
 
         void Add(WorksheetMeasuredLine line, float left, float baseline) =>
             runs.Add(new(line.Text, new(left, baseline), line.Width));
@@ -174,6 +207,42 @@ internal static class WorksheetCellTextLayout
                 position += word.Width + gap;
             }
         }
+    }
+
+    internal static IEnumerable<WorksheetTextRule> DecorationRules(WorksheetTextPlan plan, CellStyle? style, float width)
+    {
+        if (style?.FontDetails is not { } font || plan.Runs.IsEmpty ||
+            (!font.StrikeThrough && font.Underline == WorksheetUnderline.None)) yield break;
+        float weight = RuleThickness(plan.Points);
+        bool accounting = font.Underline is WorksheetUnderline.SingleAccounting or WorksheetUnderline.DoubleAccounting;
+        var (underline, gap) = UnderlineOffsets(font.Underline, plan.Points);
+        foreach (var run in plan.Runs)
+        {
+            float x = run.Baseline.X, right = x + run.Width, baseline = run.Baseline.Y;
+            if (font.StrikeThrough) yield return Rule(x, right, baseline - plan.Points * .28f);
+            if (font.Underline == WorksheetUnderline.None || accounting && plan.Rotation == 0) continue;
+            yield return Rule(x, right, baseline + underline);
+            if (gap > 0) yield return Rule(x, right, baseline + underline + gap);
+        }
+        if (accounting && plan.Rotation == 0)
+        {
+            float x = HorizontalPadding - plan.Origin.X;
+            float right = Math.Max(x, width - HorizontalPadding - plan.Origin.X);
+            float baseline = plan.Runs[^1].Baseline.Y;
+            yield return Rule(x, right, baseline + underline);
+            if (gap > 0) yield return Rule(x, right, baseline + underline + gap);
+        }
+
+        WorksheetTextRule Rule(float from, float to, float y) => new(new(from, y), new(to, y), weight);
+    }
+
+    private static float RuleThickness(float points) => Math.Clamp(points * .053f, .42f, 2.7f);
+
+    private static (float Offset, float Gap) UnderlineOffsets(WorksheetUnderline line, float points)
+    {
+        float offset = (line is WorksheetUnderline.SingleAccounting or WorksheetUnderline.DoubleAccounting ? .24f : .105f) * points;
+        float gap = line is WorksheetUnderline.Double or WorksheetUnderline.DoubleAccounting ? Math.Max(.75f, points * .13f) : 0;
+        return (offset, gap);
     }
 
     private static CellHorizontalAlignment ResolveHorizontal(CellHorizontalAlignment alignment, FormulaValueKind kind) =>

@@ -27,6 +27,7 @@ public partial class ExcelEditor
                 if (!owner.TryCommitPendingInput()) return;
                 owner._tools.FormatToolsOpen = false;
                 owner._tools.Decoration.Close();
+                owner._tools.FontStyles.Close();
                 owner._tools.Search.Close(restoreFocus: false);
                 owner._tools.Protection.Close();
                 owner._tools.Validation.Close();

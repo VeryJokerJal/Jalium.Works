@@ -278,7 +278,15 @@ public sealed record TextTableMargins(double? Left = null, double? Top = null, d
 }
 
 /// <summary>The Normal style font used to interpret spreadsheet column widths.</summary>
-public sealed record WorkbookGridFont(string Family, double Points);
+public sealed record WorkbookGridFont(string Family, double Points)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorksheetThemeFontRole Theme { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? ThemeScript { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetCellColor? Color { get; init; }
+}
 
 public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets) : OfficeDocument(Id)
 {
@@ -291,6 +299,14 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     public WorkbookGridFont? GridFont { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookCellPalette? CellPalette { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookFontTheme? FontTheme { get; init; }
+    private readonly ImmutableArray<WorksheetNamedStyle> _namedCellStyles = [];
+    public ImmutableArray<WorksheetNamedStyle> NamedCellStyles
+    {
+        get => _namedCellStyles;
+        init => _namedCellStyles = value.IsDefault ? [] : value;
+    }
     /// <summary>Worksheet tabs selected in the saved workbook view.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetTabSelection? TabSelection { get; init; }
@@ -481,6 +497,10 @@ public sealed record CellStyle(
     public WorksheetPatternFill? PatternFill { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetCellBorders? Borders { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetStyleLink? NamedStyle { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetFontDetails? FontDetails { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NumberFormatCode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
