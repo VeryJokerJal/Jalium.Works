@@ -23,6 +23,28 @@
     </sdk:WorkButton>
   </DataTemplate>
 
+  <DataTemplate x:Key="Works.PresentationSection">
+    <StackPanel>
+      <Border Visibility="{Binding HeaderVisibility}" Background="{DynamicResource Works.Surface}"
+              BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Margin="0,2,0,6">
+        <DockPanel>
+          <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="25" Height="30"
+                          Icon="{Binding CollapseGlyph}" Command="{Binding Collapse}"
+                          AccessibleName="{Binding CollapseName}" ToolTip="{Binding CollapseName}" />
+          <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Style="{StaticResource Works.SecondaryText}" FontSize="11"
+                     Margin="5,0,8,0" VerticalAlignment="Center" />
+          <sdk:WorkButton Height="30" Padding="4,0" HorizontalContentAlignment="Stretch"
+                          IsCurrent="{Binding IsSelected}" Command="{Binding Select}"
+                          AccessibleName="{Binding AccessibleTitle}" ToolTip="{Binding Title}">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" FontSize="12"
+                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </sdk:WorkButton>
+        </DockPanel>
+      </Border>
+      <sdk:WorkItemsControl ItemsSource="{Binding Thumbnails}" ItemTemplate="{StaticResource Works.Thumbnail}" />
+    </StackPanel>
+  </DataTemplate>
+
   <DataTemplate x:Key="Works.SlideReviewFinding">
     <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
             CornerRadius="7" Padding="8" Margin="0,0,0,6">
@@ -498,9 +520,46 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="178" /><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
               <DockPanel LastChildFill="True">
-                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.GroupLabel}" Text="幻灯片" Margin="14,14,0,9" />
+                <DockPanel DockPanel.Dock="Top" Margin="13,9,9,6">
+                  <sdk:WorkButton DockPanel.Dock="Right" Content="分节" Height="27" Padding="8,0"
+                                  IsCurrent="{Binding Sections.IsOpen}" Command="{Binding Sections.Toggle}"
+                                  AccessibleName="管理幻灯片分节" />
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="幻灯片" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border DockPanel.Dock="Top" Visibility="{Binding Sections.PanelVisibility}" Margin="7,0,7,6" Padding="7"
+                        Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8">
+                  <StackPanel>
+                    <Grid>
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <sdk:WorkButton Content="在此分节" Height="28" Padding="4,0" Command="{Binding Sections.Add}"
+                                      AccessibleName="在当前幻灯片前新建节" ToolTip="在当前幻灯片前新建节" />
+                      <sdk:WorkButton Grid.Column="1" Content="末尾空节" Height="28" Padding="4,0" Command="{Binding Sections.AddEmpty}"
+                                      AccessibleName="在末尾新建空节" />
+                    </Grid>
+                    <StackPanel Visibility="{Binding Sections.SelectionVisibility}">
+                      <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,5" />
+                      <DockPanel>
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="改名" Height="28" Padding="5,0" Margin="4,0,0,0"
+                                        Command="{Binding Sections.Rename}" AccessibleName="重命名所选节" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="255" PlaceholderText="节名称"
+                                 Text="{Binding Sections.Name, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="节名称" />
+                      </DockPanel>
+                      <DockPanel Margin="0,4,0,0">
+                        <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="28" Height="27"
+                                        Icon="&#xE74A;" Command="{Binding Sections.Earlier}" AccessibleName="上移所选节" ToolTip="上移所选节" />
+                        <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Width="28" Height="27"
+                                        Icon="&#xE74B;" Command="{Binding Sections.Later}" AccessibleName="下移所选节" ToolTip="下移所选节" />
+                        <sdk:WorkButton Content="移除节" Height="27" Padding="4,0" Command="{Binding Sections.Remove}"
+                                        AccessibleName="移除所选节并保留幻灯片" ToolTip="移除所选节并保留幻灯片" />
+                      </DockPanel>
+                      <sdk:WorkButton Content="将当前页移入本节" Height="27" Padding="4,0" Margin="0,3,0,0"
+                                      Command="{Binding Sections.MoveCurrent}" AccessibleName="将当前幻灯片移入所选节" />
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                  <sdk:WorkItemsControl Margin="7,1,7,9" ItemsSource="{Binding Slides}" ItemTemplate="{StaticResource Works.Thumbnail}"
+                  <sdk:WorkItemsControl Margin="7,1,7,9" ItemsSource="{Binding Sections.Rows}" ItemTemplate="{StaticResource Works.PresentationSection}"
                                         automation:AutomationProperties.Name="幻灯片导航" />
                 </ScrollViewer>
               </DockPanel>

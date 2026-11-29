@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -22,19 +21,6 @@ public static partial class PowerPointSdk
     public static WorksSession FromDocument(PresentationDocument document) => WorksSdk.FromDocument(document);
     public static PresentationDocument GetDocument(WorksSession session, long? revision = null) =>
         ProductSession.Read<PresentationDocument>(session, revision);
-
-    internal static Slide DuplicateSlide(Slide slide)
-    {
-        var ids = slide.Objects.ToDictionary(item => item.Id, _ => Guid.NewGuid());
-        return slide with
-        {
-            Id = Guid.NewGuid(),
-            Hidden = false,
-            Objects = slide.Objects.Select(item => item with { Id = ids[item.Id] }).ToImmutableArray(),
-            Animations = slide.Animations.Select(effect => effect with { Id = Guid.NewGuid(), ObjectId = ids[effect.ObjectId] }).ToImmutableArray(),
-            ReadingOrder = slide.ReadingOrder.Select(id => ids[id]).ToImmutableArray()
-        };
-    }
 
     /// <summary>Inspects a fixed presentation revision without changing the document.</summary>
     public static Task<SlideInspectionPreview> InspectAsync(WorksSession session, double minimumImageDpi = 150,

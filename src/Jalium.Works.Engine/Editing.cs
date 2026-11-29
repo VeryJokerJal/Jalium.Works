@@ -144,6 +144,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DeleteWorksheetPivot), "deleteWorksheetPivot")]
 [JsonDerivedType(typeof(ConvertWorkbookTableToRange), "convertWorkbookTableToRange")]
 [JsonDerivedType(typeof(SetSlides), "setSlides")]
+[JsonDerivedType(typeof(SetPresentationSections), "setPresentationSections")]
+[JsonDerivedType(typeof(DuplicatePresentationSlide), "duplicatePresentationSlide")]
 [JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
 [JsonDerivedType(typeof(SetPresentationSlideLayout), "setPresentationSlideLayout")]
 [JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
@@ -411,7 +413,8 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<Rast
         if (!ReferenceEquals(visualAssets, presentation.VisualAssets)) SlideVisualAsset.ValidateAssets(visualAssets);
         return presentation.Slides.SequenceEqual(slides) && ReferenceEquals(assets, presentation.Assets) &&
             ReferenceEquals(mediaAssets, presentation.MediaAssets) && ReferenceEquals(visualAssets, presentation.VisualAssets)
-            ? presentation : presentation with { Slides = slides, Assets = assets, MediaAssets = mediaAssets, VisualAssets = visualAssets };
+            ? presentation : presentation with { Slides = slides, Assets = assets, MediaAssets = mediaAssets, VisualAssets = visualAssets,
+                Sections = PresentationSections.Rebase(presentation, slides) };
     }
 }
 
@@ -775,6 +778,7 @@ internal static class DocumentValidation
                 SlideMediaAsset.ValidateAssets(presentation.MediaAssets);
                 SlideVisualAsset.ValidateAssets(presentation.VisualAssets);
                 Slides(presentation.Slides, presentation.Assets, presentation.MediaAssets, presentation.VisualAssets);
+                PresentationSections.Validate(presentation.Sections, presentation.Slides);
                 if (presentation.Design is { } design)
                     new SlideDesignProjection(design).ValidateSlides(presentation.Slides);
                 else SlideDesignProjection.ValidateWithoutDesign(presentation.Slides);

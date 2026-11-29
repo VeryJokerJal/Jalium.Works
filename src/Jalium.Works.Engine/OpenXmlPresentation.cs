@@ -32,6 +32,7 @@ internal static partial class OpenXmlFormat
         long assetBytes = 0;
         var slideParts = new List<(string Part, Guid Id)>();
         var slideIds = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
+        var nativeSlideIds = new Dictionary<uint, Guid>();
         var usedMasters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         bool completeMasterMapping = true;
         foreach (var item in Items(Child(main, "sldIdLst"), "sldId"))
@@ -43,6 +44,7 @@ internal static partial class OpenXmlFormat
                 throw new InvalidDataException("演示文件含有缺失的幻灯片关系。");
             Guid id = package.Identity($"slide:{slideParts.Count}");
             if (!slideIds.TryAdd(slidePart, id)) throw new InvalidDataException("演示文件含有重复的幻灯片关系。");
+            if (TryPresentationSlideId(item, out uint nativeId)) nativeSlideIds.TryAdd(nativeId, id);
             slideParts.Add((slidePart, id));
         }
         Guid[] slideOrder = slideParts.Select(entry => entry.Id).ToArray();
@@ -317,7 +319,8 @@ internal static partial class OpenXmlFormat
         }
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = assets.ToImmutable(), MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
-                CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design };
+                CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
+                Sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder.Length, pages, notices) };
 
         static XElement? MatchPlaceholder(XElement? candidates, XElement target) => Items(candidates, "sp").FirstOrDefault(shape =>
             SlideShapePlaceholder(shape) is { } candidate &&
@@ -356,7 +359,7 @@ internal static partial class OpenXmlFormat
             var slide = document.Slides[i];
             package.Identity($"slide:{i}", slide.Id);
             string id = $"rIdSlide{i + 1}", target = $"slides/slide{i + 1}.xml", slidePart = "ppt/" + target;
-            slideList.Add(new XElement(P + "sldId", new XAttribute("id", 256 + i), new XAttribute(R + "id", id)));
+            slideList.Add(new XElement(P + "sldId", new XAttribute("id", NativePresentationSlideId(i + 1)), new XAttribute(R + "id", id)));
             relations.Add((id, "slide", target));
             var slideRelations = new List<(string Id, string Type, string Target)>
             {
@@ -421,7 +424,8 @@ internal static partial class OpenXmlFormat
             masters,
             hasNotes ? new XElement(P + "notesMasterIdLst", new XElement(P + "notesMasterId", new XAttribute(R + "id", "rIdNotes"))) : null,
             slideList, new XElement(P + "sldSz", new XAttribute("cx", Emu(document.Width)), new XAttribute("cy", Emu(document.Height)), new XAttribute("type", "custom")),
-            new XElement(P + "notesSz", new XAttribute("cx", Emu(540)), new XAttribute("cy", Emu(720)))));
+            new XElement(P + "notesSz", new XAttribute("cx", Emu(540)), new XAttribute("cy", Emu(720))),
+            WritePresentationSections(document.Sections, slideNumbers)));
         package.Relationships(part, relations.ToArray());
 
         if (design is not null) return;

@@ -703,6 +703,7 @@ public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides,
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideViewSettings? ViewSettings { get; init; }
     public ImmutableArray<SlideCommentThread> CommentThreads { get; init; } = [];
+    public ImmutableArray<PresentationSection> Sections { get; init; } = [];
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Presentation;
 }

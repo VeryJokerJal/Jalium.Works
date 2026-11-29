@@ -1,0 +1,80 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private const string SectionListExtensionUri = "{521415D9-36F7-43E2-AB2F-B90AF26B5E84}";
+    private static readonly XNamespace SectionNamespace = "http://schemas.microsoft.com/office/powerpoint/2010/main";
+
+    private static ImmutableArray<PresentationSection> ReadPresentationSections(PackageReader package, string part, XElement main,
+        IReadOnlyDictionary<uint, Guid> nativeSlideIds, int nativeSlideCount, ImmutableArray<Slide> slides,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        var extensions = Items(Child(main, "extLst"), "ext").Where(item =>
+            string.Equals(Attr(item, "uri"), SectionListExtensionUri, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (extensions.Length == 0) return [];
+        try
+        {
+            if (extensions.Length != 1 || extensions[0].Element(SectionNamespace + "sectionLst") is not { } list ||
+                nativeSlideIds.Count != nativeSlideCount)
+                throw new InvalidDataException("演示文稿的节扩展或原生幻灯片标识无效。");
+            var sections = ImmutableArray.CreateBuilder<PresentationSection>();
+            bool hasAdditionalProperties = false;
+            int remaining = nativeSlideCount;
+            foreach (var element in list.Elements(SectionNamespace + "section"))
+            {
+                if (sections.Count == PresentationSections.MaximumSections ||
+                    element.Element(SectionNamespace + "sldIdLst") is not { } members)
+                    throw new InvalidDataException("节的数量或幻灯片列表无效。");
+                var ids = ImmutableArray.CreateBuilder<Guid>();
+                foreach (var member in members.Elements(SectionNamespace + "sldId"))
+                {
+                    if (remaining-- <= 0 || !TryPresentationSlideId(member, out uint key) || !nativeSlideIds.TryGetValue(key, out Guid id))
+                        throw new InvalidDataException("节引用了无法识别的幻灯片。");
+                    ids.Add(id);
+                }
+                string? identifier = Attr(element, "id");
+                Guid sectionId = identifier is null ? package.Identity($"section:{sections.Count}") :
+                    Guid.TryParse(identifier, out Guid parsed) ? parsed : Guid.Empty;
+                hasAdditionalProperties |= element.Elements().Any(child => child != members);
+                sections.Add(new(sectionId, Attr(element, "name") ?? "", ids.ToImmutable()));
+            }
+            if (sections.Count == 0) throw new InvalidDataException("节列表为空。");
+            if (nativeSlideCount == 0)
+                sections[0] = sections[0] with { SlideIds = [slides[0].Id] };
+            var result = sections.ToImmutable();
+            PresentationSections.Validate(result, slides);
+            if (hasAdditionalProperties)
+                notices.Add(Loss("PPT-SECTION-EXTENSIONS", part, "节的其他扩展属性仅随原件保留。"));
+            return result;
+        }
+        catch (InvalidDataException error)
+        {
+            notices.Add(Loss("PPT-SECTION-LIST", part, error.Message));
+            return [];
+        }
+    }
+
+    private static bool TryPresentationSlideId(XElement element, out uint id)
+        => uint.TryParse(element.Attribute("id")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out id);
+
+    private static int NativePresentationSlideId(int number) => 255 + number;
+
+    private static XElement? WritePresentationSections(ImmutableArray<PresentationSection> sections, IReadOnlyDictionary<Guid, int> slideNumbers)
+    {
+        if (sections.IsEmpty) return null;
+        var list = new XElement(SectionNamespace + "sectionLst", new XAttribute(XNamespace.Xmlns + "p14", SectionNamespace));
+        foreach (var section in sections)
+        {
+            var members = section.SlideIds.Select(id => new XElement(SectionNamespace + "sldId",
+                new XAttribute("id", NativePresentationSlideId(slideNumbers[id]))));
+            list.Add(new XElement(SectionNamespace + "section",
+                new XAttribute("name", section.Name), new XAttribute("id", section.Id.ToString("B").ToUpperInvariant()),
+                new XElement(SectionNamespace + "sldIdLst", members)));
+        }
+        return new XElement(P + "extLst", new XElement(P + "ext", new XAttribute("uri", SectionListExtensionUri), list));
+    }
+}

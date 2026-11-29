@@ -314,6 +314,21 @@ WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, li
 
 `SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 用同一规则处理奇偶页分节及启用「奇偶页不同」时的页码重启。实际插入的补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
 
+## 演示文稿分节
+
+从左侧幻灯片导航打开「分节」。可在当前页前分节、追加空节、重命名和移动整节。点击节标题可选中节，再用「将当前页移入本节」调整归属。折叠节只影响当前导航视图，PPTX 和 JWORK 保存实际的分节与页序。
+
+`PowerPointSdk.GetDocument(session, revision).Sections` 返回顺序、名称、节标识和所属幻灯片标识。`AddSection` 指定新节的标识和起始页，省略起始页会在末尾建立空节。`MoveSection` 和 `MoveSlide` 使用从零开始的目标位置。`MoveSlideToSection` 把整页移到目标节末尾。`RemoveSection` 保留其中的幻灯片，将其归入相邻节。所有编辑支持撤销和预期修订。
+
+```csharp
+var deck = PowerPointSdk.GetDocument(session);
+var sectionId = Guid.NewGuid();
+PowerPointSdk.AddSection(session, sectionId, "结论", beforeSlideId: deck.Slides[^1].Id);
+PowerPointSdk.MoveSection(session, sectionId, destination: 0);
+```
+
+`SetPresentationSections` 接受覆盖全部幻灯片的有序分节，也可以用空列表取消分节。通过 `PowerPointSdk.DuplicateSlide` 或命令 `DuplicatePresentationSlide` 复制幻灯片时，副本有独立的对象、动画、批注和回复标识。原页的隐藏状态及备注随页复制。 [PPTX 原生分节结构](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-pptx/5bd8a237-8753-4d05-b757-c5e84e5d1ba6)
+
 ## 演示文稿母版与主题
 
 `PowerPointSdk.GetDesign()` 读取指定修订上的 `PresentationDesign`，其中的主题、母版和版式各有稳定标识。`Slide.Design.LayoutId` 指向当前版式。`SlideObject.Design` 记录占位符标识、继承字段和颜色或字体绑定，`Slide.Objects` 提供解析后的页面对象。母版和版式的基础图形位于 `Slide.InheritedArtwork`，在可编辑对象下方绘制。

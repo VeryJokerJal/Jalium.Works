@@ -151,15 +151,16 @@ public sealed class SlideRehearsalTests
             Hidden = true, Rehearsal = take, ReadingOrder = [unrecorded.Objects.Single().Id],
             Transition = unrecorded.Transition! with { AdvanceAfterMilliseconds = take.AdvanceDelay(unrecorded.Animations) }
         };
-        var copy = PowerPointSdk.DuplicateSlide(first);
-        Assert.False(copy.Hidden);
+        await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [first]));
+        PowerPointSdk.DuplicateSlide(session, first.Id, Guid.NewGuid());
+        var copy = PowerPointSdk.GetDocument(session).Slides[1];
+        Assert.True(copy.Hidden);
         Assert.NotEqual(first.Id, copy.Id);
         Assert.NotEqual(first.Objects[0].Id, copy.Objects[0].Id);
         Assert.NotEqual(first.Animations[0].Id, copy.Animations[0].Id);
         Assert.Equal(copy.Objects[0].Id, copy.Animations[0].ObjectId);
         Assert.Equal(copy.Objects[0].Id, copy.ReadingOrder.Single());
         Assert.Equal(take, copy.Rehearsal);
-        await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), [first, copy]));
         PowerPointSdk.SetRehearsal(session, [new(copy.Id, new(1200, [700]))]);
         Assert.Equal(1900u, PowerPointSdk.GetRehearsal(session)[0].Take?.DurationMilliseconds);
         Assert.Equal(1200u, PowerPointSdk.GetRehearsal(session)[1].Take?.DurationMilliseconds);

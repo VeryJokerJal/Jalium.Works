@@ -30,6 +30,8 @@ public partial class PowerPointEditor : DocumentPane
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresentationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideThumbnail))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools.SectionGroup))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideActionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideTransitionTools))]
@@ -133,6 +135,7 @@ public partial class PowerPointEditor : DocumentPane
     protected override void SessionChanged()
     {
         _show?.Dispose();
+        _tools.Sections.Reset();
         _tools.Review.Close();
         _tools.Comments.Close(resetDraft: true);
         _tools.Animations.Close();
@@ -203,13 +206,18 @@ public partial class PowerPointEditor : DocumentPane
 
     private void Select(int index)
     {
-        if (_document is null || index < 0 || index >= _document.Slides.Length || _index == index)
+        if (_document is null || index < 0 || index >= _document.Slides.Length) return;
+        if (_index == index)
+        {
+            _tools.Sections.RevealSlide(CurrentSlide?.Id);
             return;
+        }
         if (!TryCommitInput())
             return;
         _index = index;
         _picked = null;
         _tableSelection = _tableFocus = _tableAnchor = null;
+        _tools.Sections.RevealSlide(CurrentSlide?.Id);
         UpdateStage(refreshThumbnails: false);
     }
 
@@ -221,12 +229,16 @@ public partial class PowerPointEditor : DocumentPane
 
     private void AddSlide(bool duplicate)
     {
-        CommitPendingInput();
-        if (_document is not { } doc || CurrentSlide is not { } slide)
+        if (!TryCommitInput() || _document is not { } doc || CurrentSlide is not { } slide)
             return;
+        if (duplicate)
+        {
+            Guid id = Guid.NewGuid();
+            if (Execute(new DuplicatePresentationSlide(slide.Id, id))) Select(id);
+            return;
+        }
         var layout = doc.Design?.Layouts.FirstOrDefault(item => item.Id == slide.Design?.LayoutId);
-        var next = duplicate ? PowerPointSdk.DuplicateSlide(slide)
-            : layout is not null ? PowerPointSdk.CreateFromLayout(layout) : DocumentFactory.CreateSlide();
+        var next = layout is not null ? PowerPointSdk.CreateFromLayout(layout) : DocumentFactory.CreateSlide();
         if (Execute(new SetSlides(doc.Slides.Insert(_index + 1, next))))
             Select(next.Id);
     }
@@ -244,10 +256,9 @@ public partial class PowerPointEditor : DocumentPane
 
     private void Reorder(int delta)
     {
-        CommitPendingInput();
-        if (_document is not { } doc || CurrentSlide is not { } current || _index + delta < 0 || _index + delta >= doc.Slides.Length)
+        if (!TryCommitInput() || _document is not { } doc || CurrentSlide is not { } current || _index + delta < 0 || _index + delta >= doc.Slides.Length)
             return;
-        Execute(new SetSlides(doc.Slides.RemoveAt(_index).Insert(_index + delta, current)));
+        if (Execute(PowerPointSdk.PlanMoveSlide(doc, current.Id, _index + delta))) _tools.Sections.RevealSlide(current.Id);
     }
 
     private void ToggleHidden()
@@ -589,6 +600,7 @@ public partial class PowerPointEditor : DocumentPane
             Animations = new AnimationTools(owner);
             Charts = new ChartTools(owner);
             ReadingOrder = new ReadingOrderTools(owner);
+            Sections = new(owner);
             NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
             DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
             DeleteCommand = new(owner.RemoveSlide, () => owner.CanEdit && owner._document?.Slides.Length > 1);
@@ -690,7 +702,8 @@ public partial class PowerPointEditor : DocumentPane
             DismissSearchCommand = new(() => { SearchVisible = false; owner.Activate(); });
         }
 
-        public ObservableCollection<SlideThumbnail> Slides { get; } = [];
+        private List<SlideThumbnail> Slides { get; } = [];
+        public SectionTools Sections { get; }
         public SlideTableTools Table { get; }
         public SlideActionTools Actions { get; } = new();
         public SlideTransitionTools Transitions { get; }
@@ -822,6 +835,7 @@ public partial class PowerPointEditor : DocumentPane
             PasteChartCommand.Requery();
             CopyPictureCommand.Requery();
             ToggleReadingOrderCommand.Requery();
+            Sections.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
                 ToggleLayoutCommand, ToggleDesignCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })
@@ -846,6 +860,7 @@ public partial class PowerPointEditor : DocumentPane
                     Slides[i].Slide = model.Slides[i];
                 }
             Highlight(selected);
+            Sections.Refresh(model, Slides);
         }
 
         internal void Highlight(int selected)
