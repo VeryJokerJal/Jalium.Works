@@ -149,6 +149,7 @@ public partial class WordEditor : DocumentPane
             _editor.IsUndoEnabled = false;
         }
         BindInlineCellEditor();
+        BindViewScroll(GetTemplateChild("PART_TextScroll") as ScrollViewer);
         OnZoomChanged();
         if (Session is { } session) Refresh(session.Snapshot);
         if (_pendingBookmark is { } bookmark && _editor is not null)
@@ -157,10 +158,12 @@ public partial class WordEditor : DocumentPane
             NavigateToBookmark(bookmark);
         }
         _tools.Refresh();
+        QueueRestoredView();
     }
 
     protected override void SessionChanged()
     {
+        _restoredView = null;
         _pendingBookmark = null;
         _tools.Search.Close(restoreFocus: false);
         _tools.PageBands.ChangeSession();
@@ -314,6 +317,7 @@ public partial class WordEditor : DocumentPane
         else if (_inlineCellDraft is not null) _inlineCellEditor?.Focus();
         else if (!_tools.Search.IsOpen)
             _editor?.Focus();
+        QueueRestoredView();
     }
 
     public override void Find()
@@ -858,6 +862,8 @@ public partial class WordEditor : DocumentPane
 
     public override void Dispose()
     {
+        _restoredView = null;
+        BindViewScroll(null);
         UnbindComments();
         UnbindProofing();
         UnbindChartData();

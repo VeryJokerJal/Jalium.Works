@@ -25,6 +25,7 @@ public sealed class WordPageView : Control, IDisposable
     private ScrollViewer? _scroll;
     private int _page;
     private int? _outlinePage;
+    private FixedPageViewport? _restoredViewport;
     private double _zoom = 1;
     private bool _disposed;
 
@@ -44,6 +45,7 @@ public sealed class WordPageView : Control, IDisposable
 
     public override void OnApplyTemplate()
     {
+        if (_scroll is not null) _scroll.ScrollChanged -= PageScrollChanged;
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
         base.OnApplyTemplate();
@@ -51,9 +53,11 @@ public sealed class WordPageView : Control, IDisposable
             surface.DataContext = _tools;
         _pageInput = GetTemplateChild("PART_PageInput") as TextBox;
         _scroll = GetTemplateChild("PART_PageScroll") as ScrollViewer;
+        if (_scroll is not null) _scroll.ScrollChanged += PageScrollChanged;
         _pageImage = GetTemplateChild("PART_PageImage") as Image;
         if (_pageInput is not null) _pageInput.KeyDown += PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown += PressedPagePoint;
+        QueueRestoredViewport();
     }
 
     internal void SetSnapshot(DocumentSnapshot? snapshot)
@@ -87,7 +91,7 @@ public sealed class WordPageView : Control, IDisposable
             {
                 _pages = loaded;
                 opened = null;
-                int requested = _outlinePage ?? page;
+                int requested = _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view) : page);
                 _outlinePage = null;
                 _ = RenderAsync(Math.Min(requested, loaded.PageCount - 1));
             }).ConfigureAwait(false);
@@ -120,6 +124,7 @@ public sealed class WordPageView : Control, IDisposable
                 _tools.PageHeight = frame.DisplaySize.Height;
                 ReplaceImage(image);
                 _tools.Message = "";
+                ApplyRestoredViewport();
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -133,6 +138,7 @@ public sealed class WordPageView : Control, IDisposable
     private void Navigate(int page)
     {
         if (_pages is null || page < 0 || page >= _pages.PageCount || page == _page) return;
+        _restoredViewport = null;
         _scroll?.ScrollToVerticalOffset(0);
         _scroll?.ScrollToHorizontalOffset(0);
         _ = RenderAsync(page);
@@ -141,8 +147,38 @@ public sealed class WordPageView : Control, IDisposable
     internal void NavigateOutlinePage(int pageNumber)
     {
         if (_snapshot is null || pageNumber < 1) return;
+        _restoredViewport = null;
         if (_pages is null) _outlinePage = pageNumber - 1;
         else Navigate(pageNumber - 1);
+    }
+
+    internal FixedPageViewport CaptureViewport() => _restoredViewport ?? new(_page + 1, EditorViewport.Capture(_scroll));
+
+    internal void RestoreViewport(FixedPageViewport view)
+    {
+        if (_snapshot is null) return;
+        _outlinePage = null;
+        _restoredViewport = view;
+        if (_pages is not null) _ = RenderAsync(PageIndex(view));
+    }
+
+    private int PageIndex(FixedPageViewport view) => Math.Clamp(view.PageNumber, 1, _pages!.PageCount) - 1;
+
+    private void PageScrollChanged(object sender, ScrollChangedEventArgs e) => QueueRestoredViewport();
+
+    private void QueueRestoredViewport()
+    {
+        if (_restoredViewport.HasValue) _ = Dispatcher.BeginInvoke(ApplyRestoredViewport);
+    }
+
+    private void ApplyRestoredViewport()
+    {
+        if (_restoredViewport is not { } view || _tools.PageImage is null || _tools.Message.Length != 0 ||
+            _scroll is not { } scroll) return;
+        scroll.UpdateLayout();
+        if (!EditorViewport.CanApply(scroll)) return;
+        _restoredViewport = null;
+        view.Scroll.Apply(scroll);
     }
 
     private void PressedPagePoint(object sender, MouseButtonEventArgs args)
@@ -206,6 +242,7 @@ public sealed class WordPageView : Control, IDisposable
         _pages = null;
         _page = 0;
         _outlinePage = null;
+        _restoredViewport = null;
         ReplaceImage(null);
         _scroll?.ScrollToVerticalOffset(0);
         _scroll?.ScrollToHorizontalOffset(0);
@@ -224,6 +261,7 @@ public sealed class WordPageView : Control, IDisposable
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
         PreviewKeyDown -= NavigationKey;
+        if (_scroll is not null) _scroll.ScrollChanged -= PageScrollChanged;
     }
 
     private sealed class PageTools : Bindable

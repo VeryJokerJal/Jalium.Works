@@ -76,7 +76,7 @@ public partial class PdfReader : DocumentPane
         if (_disposed) return;
         _pageBox = GetTemplateChild("PART_PdfPage") as TextBox;
         _searchBox = GetTemplateChild("PART_PdfSearch") as TextBox;
-        _scroll = GetTemplateChild("PART_PdfScroll") as ScrollViewer;
+        BindViewScroll(GetTemplateChild("PART_PdfScroll") as ScrollViewer);
         _organizer = GetTemplateChild("PART_PdfOrganizer") as PdfPageOrganizer;
         AttachNavigation();
         AttachPageLinks();
@@ -139,6 +139,7 @@ public partial class PdfReader : DocumentPane
 
     private void ResetDocument()
     {
+        _restoredView = null;
         _opening.Cancel();
         _render.Cancel();
         _search.Cancel();
@@ -187,7 +188,7 @@ public partial class PdfReader : DocumentPane
                 authorized = null;
                 _tools.ShowSecurity(false, false, "", PermissionSummary(_access!.Info));
                 UpdateOrganizer();
-                _ = RenderAsync(0);
+                _ = RenderAsync(PageForView(_pdf.PageCount));
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -253,6 +254,7 @@ public partial class PdfReader : DocumentPane
                 ReplaceBitmap(image);
                 _tools.Message = "";
                 ApplyPendingDestination();
+                ApplyRestoredView();
                 LoadPageLinks();
             }).ConfigureAwait(false);
         }
@@ -282,6 +284,7 @@ public partial class PdfReader : DocumentPane
         if (_pdf is null || next == _page || next < 0 || next >= _pdf.PageCount)
             return;
         _pendingDestination = null;
+        _restoredView = null;
         _scroll?.ScrollToVerticalOffset(0);
         _ = RenderAsync(next);
     }
@@ -300,7 +303,7 @@ public partial class PdfReader : DocumentPane
         _tools.Requery();
     }
 
-    protected override void OnZoomChanged() { if (_pdf is not null) _ = RenderAsync(_page); }
+    protected override void OnZoomChanged() { if (_pdf is { } pdf) _ = RenderAsync(PageForView(pdf.PageCount)); }
 
     public override void Find()
     {
@@ -501,7 +504,7 @@ public partial class PdfReader : DocumentPane
         DetachPageLinks();
         DetachNavigation();
         DetachSignatures();
-        _scroll = null;
+        BindViewScroll(null);
         DetachOrganizer();
         ResetDocument();
         base.Dispose();

@@ -2222,7 +2222,7 @@
             <Border DockPanel.Dock="Right" Width="400" Visibility="{Binding TableVisibility}">
               <works:WordTables x:Name="PART_Tables" />
             </Border>
-            <ScrollViewer Background="{DynamicResource Works.Stage}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
+            <ScrollViewer x:Name="PART_TextScroll" Background="{DynamicResource Works.Stage}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
               <Grid Margin="28,24,28,28">
                 <Border x:Name="PART_Paper" Margin="0,0,0,2" Background="White" BorderBrush="#CFD9D1" BorderThickness="1"
                         Width="{TemplateBinding PaperWidth}" MinHeight="{TemplateBinding PaperHeight}" Padding="{TemplateBinding PaperPadding}"

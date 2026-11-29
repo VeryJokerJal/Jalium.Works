@@ -19,6 +19,19 @@ SDK 包版本为 `0.38.0`，文档接口契约号为 `WorksSdk.ProtocolVersion =
 
 无窗口宿主可通过 `PublishAot` 发布。命令摘要、JWORK、恢复记录与 HTTP 契约使用生成的 JSON 元数据。桌面宿主可同时设置 `UseJaliumNativeAot`，链接 Jalium 原生归档。替换控件模板时，如果宿主添加了自己的字符串路径绑定，应保留这些路径访问的公开属性。[发布配置和示例](Aot.md)
 
+## 编辑器视图
+
+图形宿主可以调用编辑器的 `CaptureViewState()`，将返回的产品视图对象保存到自己的设置。在新编辑器绑定 `SdkSession` 后调用 `RestoreViewState(state)`。缩放以 1 表示 100%，页码和幻灯片序号从 1 开始。滚动位置使用捕获时缩放比例下的设备无关像素。
+
+| 控件 | 视图对象 | 可恢复的位置 |
+| --- | --- | --- |
+| `WordEditor` | `WordViewState` | 正文滚动位置、段落内光标、分页模式及当前页 |
+| `ExcelEditor` | `ExcelViewState` | 活动工作表、工作表组、单元格选区和当前工作簿窗口的滚动位置 |
+| `PowerPointEditor` | `PowerPointViewState` | 编辑中的幻灯片，优先按幻灯片标识恢复 |
+| `PdfReader` | `PdfViewState` | 当前页和页内位置，受保护文件在授权后定位 |
+
+Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageView` 提供分页位置。PDF 使用 `PART_PdfScroll`。宿主采用 Native AOT 时，可在自己的 JSON 源生成上下文中登记用到的视图类型。桌面应用把这些数据写进本机工作区设置，重启时按文件或恢复副本加载。
+
 ## 本地笔记和邮件
 
 `NotesSdk.OpenOrCreateAsync` 接受一个宿主指定的 `.jnotes` 文件路径。`NotesSession` 读写修订快照。`NotesSdk.CreateLink` 和 `ResolveLink` 使用稳定的页面及对象 ID。`NotesSdk.Search` 返回页面、对象及匹配来源，`ExportPageText` 返回可编辑的文本表示。Windows 宿主在创建 `NotesWorkspace` 时设置 `StoragePath`，可在结束时调用 `FlushAsync` 再释放控件。

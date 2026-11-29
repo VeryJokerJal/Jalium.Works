@@ -12,6 +12,8 @@ internal sealed record WorkspacePreferences(bool RecoveryEnabled = true, bool In
     WorksAppearanceMode DisplayMode = WorksAppearanceMode.Light, bool ReduceMotion = false)
 {
     public ImmutableArray<TextProofingTerm> ProofingDictionary { get; init; } = [];
+    public List<StoredEditorView>? EditorViews { get; init; }
+    public WorkspaceDocumentKey? ActiveDocument { get; init; }
 }
 
 internal sealed class WorkspaceStorage

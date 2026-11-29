@@ -107,6 +107,7 @@ public partial class PdfReader
     {
         if (_pdf is not { } document || destination.PageNumber < 1 || destination.PageNumber > document.PageCount)
             return;
+        _restoredView = null;
         _pendingDestination = destination;
         if (destination.PageNumber != _page + 1) _ = RenderAsync(destination.PageNumber - 1);
         else ApplyPendingDestination();

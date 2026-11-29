@@ -14,6 +14,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
     internal long RecoveryRevision { get; set; } = -1;
     internal WorkbookDocument? RecoveryWorkbookView { get; set; }
     internal IEnumerable<DocumentTab> Views => _views.Where(tab => !tab.Workspace.CloseCommitted);
+    internal bool IsPrimaryView(DocumentTab tab) => ReferenceEquals(_views.FirstOrDefault(), tab);
 
     internal bool Busy
     {

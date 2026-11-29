@@ -21,6 +21,7 @@ internal enum WorkspacePage { Home, Files, Templates, Settings, Editor, Notes, M
 
 internal sealed partial class WorkspaceModel : Bindable, IDisposable
 {
+    private const int MaximumTabs = 24;
     private readonly WorksWindow _window;
     private readonly WorkspaceGroup _group;
     private WorkspaceStorage Storage => _group.Storage;
@@ -48,6 +49,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private int _untitledSequence;
     private bool _initialized;
     private bool _closing;
+    private bool _checkpointRunning;
     private PdfValidationOptions? _selectedPdfValidator;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkspaceModel))]
@@ -124,7 +126,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             new("年度经营预算", "电子表格 · 含公式", DocumentKind.Workbook, () => ApplyTemplate("年度经营预算", WorkspaceSamples.Budget)),
             new("品牌方案评审", "演示文稿 · 3 张幻灯片", DocumentKind.Presentation, () => ApplyTemplate("品牌方案评审", WorkspaceSamples.Proposal))
         ];
-        _recoveryTimer.Tick += (_, _) => _ = Run(WriteRecoveryAsync);
+        _recoveryTimer.Tick += (_, _) => _ = Run(CheckpointAsync);
         Tabs.CollectionChanged += (_, _) =>
         {
             for (int index = 0; index < Tabs.Count; index++) Tabs[index].IsLeading = index == 0;
@@ -316,21 +318,25 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             var loaded = await Storage.LoadAsync();
-            Preferences = Enum.IsDefined(loaded.DisplayMode) ? loaded : loaded with { DisplayMode = WorksAppearanceMode.Light };
+            _group.LoadPreferences(Enum.IsDefined(loaded.DisplayMode) ? loaded : loaded with { DisplayMode = WorksAppearanceMode.Light });
         }
         catch (System.Text.Json.JsonException) { Inform("工作区设置无法读取。文件可从设备重新打开。"); }
         if (!Preferences.Initialized)
             await SeedAsync();
         InitializeWindow();
 
-        foreach (string path in Preferences.OpenPaths?.Take(12).ToArray() ?? [])
+        var activeOnStartup = Preferences.ActiveDocument;
+        var recoveryPaths = Storage.RecoveryPaths().Take(12).ToArray();
+        var openPaths = Preferences.OpenPaths?.Take(MaximumTabs).ToArray() ?? [];
+        int savedSlots = MaximumTabs - recoveryPaths.Length;
+        foreach (string path in openPaths.Take(savedSlots))
         {
             if (!File.Exists(path))
                 continue;
             await Run(() => OpenPathAsync(path, activate: false, remember: false));
         }
         int recoveredCount = 0;
-        foreach (var path in Storage.RecoveryPaths().Take(12))
+        foreach (var path in recoveryPaths)
         {
             await Run(async () =>
             {
@@ -341,8 +347,14 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 recoveredCount++;
             });
         }
+        foreach (string path in openPaths.Skip(savedSlots).Take(MaximumTabs - Tabs.Count))
+        {
+            if (!File.Exists(path)) continue;
+            await Run(() => OpenPathAsync(path, activate: false, remember: false));
+        }
         if (recoveredCount > 0)
             Inform($"已载入 {recoveredCount} 份未保存的恢复副本。保存时可以选择新的文件位置。");
+        RestoreActiveDocument(activeOnStartup);
         _recoveryTimer.Start();
         DetachTabCommand.Requery();
         if (Application.Current is WorksApplication application)
@@ -350,6 +362,15 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             foreach (var file in application.InitialFiles)
                 await Run(() => OpenPathAsync(file));
         }
+    }
+
+    private void RestoreActiveDocument(WorkspaceDocumentKey? selection)
+    {
+        if (selection is null) return;
+        var tab = selection.RecoveryId is { } id
+            ? _group.Tabs.FirstOrDefault(view => view.Session.Path is null && WorkspaceDocumentKey.ReadRecoveryId(view) == id) : null;
+        if (tab is null && selection.Path is { } path) tab = FindOpenTab(path);
+        if (tab is not null) tab.Workspace.SelectTab(tab);
     }
 
     private void InitializeWindow()
@@ -563,12 +584,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     private void AddSession(DocumentSession session, string title, bool activate = true, string? recoveryPath = null)
     {
-        if (Tabs.Count >= 24)
+        if (Tabs.Count >= MaximumTabs)
             throw new InvalidOperationException("当前最多打开 24 个标签。");
         var document = new WorkspaceDocument(session, title, recoveryPath ?? Storage.RecoveryPath(session.Snapshot.Document.Id));
         var windows = session.Snapshot.Document is WorkbookDocument ? session.GetWorkbookWindows() : [];
         var primary = windows.FirstOrDefault(view => view.Visibility == WorkbookWindowVisibility.Visible) ?? windows.FirstOrDefault();
         var tab = new DocumentTab(this, document, primary?.Id);
+        _group.ApplyEditorView(tab, recoveryPath is not null);
         Tabs.Add(tab);
         if (activate) SelectTab(tab);
         else Notify(nameof(TabVisibility));
@@ -860,6 +882,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 await _group.RecoveryGate.WaitAsync(_lifetime.Token);
                 try
                 {
+                    _group.CaptureFileView(tab);
                     if (!tab.Document.Views.Any(view => view != tab)) File.Delete(tab.Document.RecoveryPath);
                     CloseWorkbookView(tab);
                     RemoveTab(tab);
@@ -950,6 +973,18 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             DefaultButton = defaultButton ?? (primary is null ? ContentDialogButton.Close : ContentDialogButton.Primary)
         });
 
+    private async Task CheckpointAsync()
+    {
+        if (!_initialized || _closing || _checkpointRunning) return;
+        _checkpointRunning = true;
+        try
+        {
+            await Run(WriteRecoveryAsync);
+            if (!_closing && !_lifetime.IsCancellationRequested) await _group.PersistAsync(onlyViewChanges: true);
+        }
+        finally { _checkpointRunning = false; }
+    }
+
     private async Task WriteRecoveryAsync()
     {
         if (!_initialized || !Preferences.RecoveryEnabled || _closing || !await _group.RecoveryGate.WaitAsync(0))
@@ -963,13 +998,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 var document = tab.Document;
                 document.CaptureWorkbookBounds();
                 var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
+                var position = WorkspaceEditorView.Capture(tab);
                 var workbook = record.Document as WorkbookDocument;
                 var previous = document.RecoveryWorkbookView;
-                if (record.Revision == document.RecoveryRevision && SameRecoveryView(workbook, previous))
-                    continue;
-                await DocumentStore.WriteRecoveryAsync(document.RecoveryPath, record, _lifetime.Token);
-                document.RecoveryRevision = record.Revision;
-                document.RecoveryWorkbookView = workbook;
+                if (record.Revision != document.RecoveryRevision || !SameRecoveryView(workbook, previous))
+                {
+                    await DocumentStore.WriteRecoveryAsync(document.RecoveryPath, record, _lifetime.Token);
+                    document.RecoveryRevision = record.Revision;
+                    document.RecoveryWorkbookView = workbook;
+                }
+                _group.CaptureRecoveryView(tab, position);
             }
         }
         finally { _group.RecoveryGate.Release(); }

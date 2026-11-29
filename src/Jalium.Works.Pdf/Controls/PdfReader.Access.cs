@@ -56,7 +56,9 @@ public partial class PdfReader
     private void LockPdf()
     {
         if (_model is not { } model || _access?.Info.IsEncrypted != true) return;
+        var view = CaptureViewState();
         ResetDocument();
+        _restoredView = view;
         _model = model;
         _tools.ShowSecurity(true, false, "已锁定此 PDF。", "");
         UpdateOrganizer();
