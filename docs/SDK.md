@@ -264,7 +264,7 @@ var inherited = WordSdk.GetPageBand(session, anchor, header: true, TextPageVaria
 WordSdk.SetPageBandLink(session, anchor, header: true, TextPageVariant.First, linked: false);
 ```
 
-`SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 使用同一分页规则，页码重启时会根据奇偶位置插入补位页。补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
+`SetPageHeaderFooter` 修改第一节的页眉页脚，后续节可用 `SetTextSectionBreak` 指定局部内容。`RunningPageText` 使用 `{PAGE}` 表示页码，`{NUMPAGES}` 表示总页数。双花括号表示字面花括号。DOCX 保留原生字段与跨节引用。预览、打印、PDF 和 PNG 用同一规则处理奇偶页分节及启用「奇偶页不同」时的页码重启。实际插入的补位页计入总页数。 [Word 分节类型](https://support.microsoft.com/en-us/word/use-section-breaks-to-change-the-layout-or-formatting-in-one-section-of-your-document)
 
 ## 演示文稿母版与主题
 

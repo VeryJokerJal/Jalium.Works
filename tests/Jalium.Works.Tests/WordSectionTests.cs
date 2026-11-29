@@ -197,20 +197,24 @@ public sealed class WordSectionTests
     }
 
     [Theory]
-    [InlineData(1, 8, TextSectionStart.NextPage, 4, 2, 8, 9, false)]
-    [InlineData(2, 7, TextSectionStart.NextPage, 4, 2, 7, 8, false)]
-    [InlineData(2, 8, TextSectionStart.NextPage, 5, 3, 8, 9, false)]
-    [InlineData(1, 8, TextSectionStart.OddPage, 5, 3, 9, 10, false)]
-    [InlineData(1, 7, TextSectionStart.EvenPage, 4, 2, 8, 9, false)]
-    [InlineData(2, null, TextSectionStart.OddPage, 4, 2, 3, 4, false)]
-    [InlineData(2, null, TextSectionStart.EvenPage, 5, 3, 4, 5, false)]
-    [InlineData(1, 7, TextSectionStart.Continuous, 3, 1, 1, 8, false)]
-    [InlineData(1, 8, TextSectionStart.Continuous, 3, 1, 1, 8, false)]
-    [InlineData(2, 7, TextSectionStart.Continuous, 3, 1, 2, 7, true)]
-    [InlineData(1, 7, TextSectionStart.NextColumn, 3, 1, 1, 2, true)]
-    [InlineData(1, 7, TextSectionStart.NextColumn, 5, 3, 7, 8, false)]
+    [InlineData(1, 8, TextSectionStart.NextPage, 4, 2, 8, 9, false, true)]
+    [InlineData(2, 7, TextSectionStart.NextPage, 4, 2, 7, 8, false, true)]
+    [InlineData(2, 8, TextSectionStart.NextPage, 5, 3, 8, 9, false, true)]
+    [InlineData(1, 8, TextSectionStart.OddPage, 5, 3, 9, 10, false, true)]
+    [InlineData(1, 7, TextSectionStart.EvenPage, 4, 2, 8, 9, false, true)]
+    [InlineData(2, null, TextSectionStart.OddPage, 4, 2, 3, 4, false, true)]
+    [InlineData(2, null, TextSectionStart.EvenPage, 5, 3, 4, 5, false, true)]
+    [InlineData(1, 7, TextSectionStart.Continuous, 3, 1, 1, 8, false, true)]
+    [InlineData(1, 8, TextSectionStart.Continuous, 3, 1, 1, 8, false, true)]
+    [InlineData(2, 7, TextSectionStart.Continuous, 3, 1, 2, 7, true, true)]
+    [InlineData(1, 7, TextSectionStart.NextColumn, 3, 1, 1, 2, true, true)]
+    [InlineData(1, 7, TextSectionStart.NextColumn, 5, 3, 7, 8, false, true)]
+    [InlineData(1, 7, TextSectionStart.NextPage, 4, 2, 7, 8, false, false)]
+    [InlineData(1, 8, TextSectionStart.OddPage, 4, 2, 9, 10, false, false)]
+    [InlineData(1, null, TextSectionStart.OddPage, 5, 3, 3, 4, false, false)]
+    [InlineData(1, 8, TextSectionStart.Continuous, 3, 1, 1, 9, false, false)]
     public async Task WordSectionPageNumbersRespectParityAndSharedPages(int firstNumber, int? restart, TextSectionStart start,
-        int pages, int sectionPage, int sectionNumber, int followingNumber, bool twoColumns)
+        int pages, int sectionPage, int sectionNumber, int followingNumber, bool twoColumns, bool alternatingPages)
     {
         var source = CreateLinkedDocument();
         var section = source.SectionBreaks[0] with { Start = start, PageNumberStart = restart };
@@ -218,6 +222,7 @@ public sealed class WordSectionTests
         {
             FirstPageNumber = firstNumber,
             Columns = twoColumns ? new TextColumnLayout(2) : null,
+            HeaderFooter = source.HeaderFooter! with { DifferentEvenPages = alternatingPages },
             SectionBreaks = source.SectionBreaks.SetItem(0, section)
         };
         var pdf = await DocumentOutput.RenderPdfAsync(new DocumentSnapshot(0, document), "Section numbering");

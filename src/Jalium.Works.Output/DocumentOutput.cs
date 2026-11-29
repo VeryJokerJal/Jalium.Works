@@ -336,6 +336,7 @@ public static partial class DocumentOutput
             var floating = !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Picture?.Anchor is not null))
                 ? new FloatingWordPage() : null;
             var pageBands = layouts[0].HeaderFooter;
+            bool alternatingPages = pageBands?.DifferentEvenPages == true;
             int pageNumber = 1;
             int displayedNumber = layouts[0].PageNumberStart ?? 1;
             int? nextDisplayedNumber = null;
@@ -720,10 +721,11 @@ public static partial class DocumentOutput
                 {
                     TextSectionStart.OddPage => 1,
                     TextSectionStart.EvenPage => 0,
-                    _ => restart % 2
+                    _ => alternatingPages ? restart % 2 : null
                 };
-                if (restart is { } number && number % 2 != parity) restart = number + 1;
-                if (parity == displayedNumber % 2)
+                if (restart is { } number && parity is { } required && number % 2 != required)
+                    restart = number + 1;
+                if ((alternatingPages || restart is null) && parity == displayedNumber % 2)
                 {
                     if (!OpenPage(false, showDecorations: false)) return false;
                     FinishPage(showBands: false);
@@ -744,7 +746,7 @@ public static partial class DocumentOutput
             {
                 // The current page keeps its number when a section starts within it.
                 if (restart is { } number)
-                    nextDisplayedNumber = number % 2 == displayedNumber % 2 ? number + 1 : number;
+                    nextDisplayedNumber = !alternatingPages || number % 2 == displayedNumber % 2 ? number + 1 : number;
             }
 
             void BeginSectionNumbering(TextLineNumbering? previous)
