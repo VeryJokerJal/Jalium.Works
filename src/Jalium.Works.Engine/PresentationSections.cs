@@ -38,16 +38,16 @@ public sealed record DuplicatePresentationSlide(Guid SourceSlideId, Guid CopyId)
             throw new ArgumentException("复制页的标识无效。", nameof(CopyId));
         var slide = deck.Slides[source];
         string scope = CopyId.ToString("N");
-        var ids = slide.Objects.ToDictionary(item => item.Id, item => StableIds.From(scope, $"shape:{item.Id:N}"));
+        var ids = SlideObjectTree.All(slide.Objects).ToDictionary(item => item.Id, item => StableIds.From(scope, $"shape:{item.Id:N}"));
         var copy = slide with
         {
             Id = CopyId,
-            Objects = [.. slide.Objects.Select(item => item with { Id = ids[item.Id] })],
+            Objects = SlideObjectTree.Map(slide.Objects, item => item with { Id = ids[item.Id] }),
             Animations = [.. slide.Animations.Select(effect => effect with
             {
                 Id = StableIds.From(scope, $"animation:{effect.Id:N}"), ObjectId = ids[effect.ObjectId]
             })],
-            ReadingOrder = [.. slide.ReadingOrder.Select(id => ids[id])]
+            ReadingOrder = [.. slide.ReadingOrder.Where(ids.ContainsKey).Select(id => ids[id])]
         };
         var updated = (PresentationDocument)new SetSlides(deck.Slides.Insert(source + 1, copy)).Apply(deck);
         var comments = deck.CommentThreads.Where(thread => thread.Anchor.SlideId == slide.Id).Select(thread => thread with

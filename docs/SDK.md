@@ -264,6 +264,21 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
+### 演示文稿对象组合
+
+在桌面的「布局」中使用对象列表多选，再选择「组合对象」。单击组合里的形状或图片可选中整组。选区支持拖动、对齐、翻转及层级操作。关闭布局窗格后，属性面板可编辑组合的名称、位置、尺寸和旋转。「取消组合」释放当前层的成员，保留各成员在幻灯片上的位置、旋转及显示方向。
+
+```csharp
+var groupId = Guid.NewGuid();
+PowerPointSdk.GroupObjects(deck, slideId, groupId, [shapeId, pictureId], "项目标识");
+PowerPointSdk.SetGroupGeometry(deck, slideId, groupId, new LogicalBounds(40, 60, 240, 120),
+    rotation: 16, flipHorizontal: true);
+var hit = PowerPointSdk.HitTestObject(deck, slideId, x: 140, y: 100);
+PowerPointSdk.UngroupObject(deck, slideId, groupId);
+```
+
+`SlideObject.Group` 保存名称、成员坐标系和有序成员。`HitTestObject` 同时返回顶层选区和命中的成员 ID。组合与取消组合各提交一次可撤销编辑。PPTX 保存原生分组及成员关系，JWORK 保存同一结构。嵌套组合的编辑画布、PDF 和 PNG 共用位置计算。组合容纳受支持的独立对象，版式占位符保留与版式的关系。高级组合效果和母版上的组合装饰仍有兼容限制。 [PowerPoint 组合与坐标变换](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/9ce071a0-4053-4714-9025-1951253cab2a)
+
 `PowerPointSdk.SetMorphKey` 为对象设置跨页匹配名。`CreateMorphPlan` 使用指定修订的起止页，返回确定的匹配列表以及多义匹配提示。通过 `SlideMorphPlan.Evaluate(progress)` 读取 0 到 1 的中间帧，桌面放映与预览使用同一计划。[变形示例](../samples/Jalium.Works.Sdk.Headless/SlideMorphExample.cs)
 
 `PowerPointSdk.InsertEquation` 插入独立公式，`SetInlineEquation` 按文本框段落和 UTF-16 偏移设置行内公式，`GetEquations` 返回位置和 `MathExpression` 结构。PPTX 保存原生 DrawingML OMML 和旧版文字回退。放映和固定页面使用相同的分式、根式、上下标等结构及文本基线。[PowerPoint 公式示例](../samples/Jalium.Works.Sdk.Headless/SlideEquationExample.cs)

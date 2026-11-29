@@ -104,6 +104,14 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
     {
         var bounds = Resize(shape.Bounds);
         if (Scale == 1) return shape with { Bounds = bounds };
+        if (shape.Group is { } group)
+            return shape with { Bounds = bounds, Group = group with { Children = SlideObjectTree.Map(group.Children, ResizeTypography) } };
+        return ResizeTypography(shape) with { Bounds = bounds, Table = shape.Table is null ? null : Resize(shape.Table) };
+    }
+
+    private SlideObject ResizeTypography(SlideObject shape)
+    {
+        if (shape.Group is not null) return shape;
         var box = shape.TextBox;
         if (box is not null || shape.Kind == SlideObjectKind.Text || shape.Text.Length > 0 || shape.RichText is not null)
         {
@@ -117,9 +125,8 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         }
         return shape with
         {
-            Bounds = bounds, PointSize = Font(shape.PointSize), TextBox = box,
-            RichText = shape.RichText is null ? null : Resize(shape.RichText),
-            Table = shape.Table is null ? null : Resize(shape.Table)
+            PointSize = Font(shape.PointSize), TextBox = box,
+            RichText = shape.RichText is null ? null : Resize(shape.RichText)
         };
     }
 

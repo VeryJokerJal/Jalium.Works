@@ -87,17 +87,17 @@ public static partial class PowerPointSdk
 
     private static Dictionary<Guid, SlideObjectRevisionState> ObjectStates(PresentationDocument deck)
     {
-        if (deck.Slides.Sum(slide => (long)slide.Objects.Length) > MaximumComparedObjects)
-            throw new InvalidDataException("演示文稿超出可比较对象的数量预算。");
         var states = new Dictionary<Guid, SlideObjectRevisionState>();
         foreach (var slide in deck.Slides)
         {
             var order = SlideReadingOrder.Resolve(slide).Select((item, index) => (item.Id, index))
                 .ToDictionary(entry => entry.Id, entry => entry.index);
-            for (int index = 0; index < slide.Objects.Length; index++)
+            int index = 0;
+            foreach (var item in SlideObjectTree.Project(slide.Objects, includeGroups: true))
             {
-                var item = slide.Objects[index];
-                states.Add(item.Id, new SlideObjectRevisionState(slide.Id, index, item) { ReadingIndex = order[item.Id] });
+                if (states.Count == MaximumComparedObjects)
+                    throw new InvalidDataException("演示文稿超出可比较对象的数量预算。");
+                states.Add(item.Id, new SlideObjectRevisionState(slide.Id, index++, item) { ReadingIndex = order.GetValueOrDefault(item.Id, -1) });
             }
         }
         return states;
@@ -108,6 +108,10 @@ public static partial class PowerPointSdk
         if (left == right) return true;
         if (left is null || right is null || left.SlideId != right.SlideId || left.Layer != right.Layer || left.ReadingIndex != right.ReadingIndex)
             return false;
+        if (left.Item.Group is { } before && right.Item.Group is { } after)
+            return before.Name == after.Name && before.ChildBounds == after.ChildBounds &&
+                before.Children.Select(item => item.Id).SequenceEqual(after.Children.Select(item => item.Id)) &&
+                (left.Item with { Group = null }) == (right.Item with { Group = null });
         if (left.Item.Chart is { } firstChart && right.Item.Chart is { } secondChart)
             return (left.Item with { Chart = null }) == (right.Item with { Chart = null }) && firstChart.HasSameData(secondChart);
         if (left.Item.Table is not { } first || right.Item.Table is not { } second ||

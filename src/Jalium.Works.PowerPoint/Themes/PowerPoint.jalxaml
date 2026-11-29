@@ -727,9 +727,11 @@
                   </StackPanel>
                   <StackPanel Visibility="{Binding ObjectVisibility}">
                     <TextBox Style="{StaticResource Works.Field}" Text="{Binding Text, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                             IsReadOnly="{Binding IsReadOnly}" AcceptsReturn="True" TextWrapping="Wrap" Height="73" Padding="6"
+                             IsReadOnly="{Binding IsReadOnly}" AcceptsReturn="{Binding ObjectTextMultiline}" TextWrapping="Wrap"
+                             Height="{Binding ObjectTextHeight}" Padding="6"
                              Visibility="{Binding ObjectTextVisibility}"
-                             VerticalContentAlignment="Top" PlaceholderText="{Binding ObjectTextLabel}" automation:AutomationProperties.Name="对象文字或替代文字" />
+                             VerticalContentAlignment="Top" PlaceholderText="{Binding ObjectTextLabel}"
+                             automation:AutomationProperties.Name="{Binding ObjectTextAutomationName}" />
                     <Grid Margin="0,9,0,6">
                       <Grid.RowDefinitions><RowDefinition Height="31" /><RowDefinition Height="31" /><RowDefinition Height="31" /></Grid.RowDefinitions>
                       <Grid.ColumnDefinitions><ColumnDefinition Width="34" /><ColumnDefinition Width="*" /><ColumnDefinition Width="32" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -966,6 +968,19 @@
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.SlideLayoutAction}" Content="全选对象" Command="{Binding SelectAll}" />
                 <TextBlock Style="{StaticResource Works.GroupLabel}" Text="对象" VerticalAlignment="Center" />
               </DockPanel>
+              <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="1" CornerRadius="8" Padding="8,8,3,3" Margin="0,0,0,8" Visibility="{Binding ObjectActionsVisibility}">
+                <UniformGrid Columns="2">
+                  <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="组合对象" Command="{Binding Group}" />
+                  <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="取消组合" Command="{Binding Ungroup}" />
+                  <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="水平翻转" Command="{Binding FlipHorizontal}"
+                                  IsCurrent="{Binding IsFlippedHorizontally}" />
+                  <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="垂直翻转" Command="{Binding FlipVertical}"
+                                  IsCurrent="{Binding IsFlippedVertically}" />
+                  <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="上移一层" Command="{Binding BringForward}" />
+                  <sdk:WorkButton Style="{StaticResource Works.SlideLayoutAction}" Content="下移一层" Command="{Binding SendBackward}" />
+                </UniformGrid>
+              </Border>
               <DockPanel DockPanel.Dock="Bottom" Visibility="{Binding PagesVisibility}" LastChildFill="True" Margin="0,4,0,0">
                 <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}" automation:AutomationProperties.Name="上一组对象" />
                 <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}" automation:AutomationProperties.Name="下一组对象" />

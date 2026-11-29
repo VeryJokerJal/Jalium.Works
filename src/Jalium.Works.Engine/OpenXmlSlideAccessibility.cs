@@ -65,12 +65,12 @@ internal static partial class OpenXmlFormat
     private static XElement? WriteSlideReadingOrder(Slide slide)
     {
         if (slide.ReadingOrder.IsDefaultOrEmpty) return null;
-        var nativeIds = slide.Objects.Select((item, index) => (item.Id, Index: index + 2))
+        var nativeIds = SlideObjectTree.All(slide.Objects).Select((item, index) => (item.Id, Index: index + 2))
             .ToDictionary(item => item.Id, item => item.Index);
+        var order = slide.ReadingOrder.Where(nativeIds.ContainsKey).Concat(slide.Objects.Select(item => item.Id)).Distinct();
         return new XElement(P + "ext", new XAttribute("uri", ReadingOrderExtensionUri),
             new XElement(SlideAccessibilityNamespace + "readingOrder",
                 new XAttribute(XNamespace.Xmlns + "jwa", SlideAccessibilityNamespace),
-                SlideReadingOrder.Resolve(slide).Select(item =>
-                    new XElement(SlideAccessibilityNamespace + "object", new XAttribute("spid", nativeIds[item.Id])))));
+                order.Select(id => new XElement(SlideAccessibilityNamespace + "object", new XAttribute("spid", nativeIds[id])))));
     }
 }

@@ -81,10 +81,11 @@ public static class WorksLayout
             var content = ImmutableArray.CreateBuilder<LayoutNode>();
             if (slides is not null && i < slides.Length)
             {
-                var readingOrder = SlideReadingOrder.Resolve(slides[i]).Select((shape, index) => (shape.Id, index))
+                var readingOrder = SlideReadingOrder.Resolve(slides[i]).SelectMany(shape => SlideObjectTree.Project(shape))
+                    .Select((shape, index) => (shape.Id, index))
                     .ToDictionary(entry => entry.Id, entry => entry.index);
                 int layer = 1;
-                foreach (var shape in slides[i].Objects)
+                foreach (var shape in SlideObjectTree.Project(slides[i].Objects))
                 {
                     var bounds = Rotate(shape.Bounds, shape.Rotation).Intersect(paper);
                     int paintLayer = layer++;

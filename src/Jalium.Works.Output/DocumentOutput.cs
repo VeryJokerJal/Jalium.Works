@@ -1457,6 +1457,9 @@ public static partial class DocumentOutput
                 canvas.Save();
                 if (Math.Abs(item.Rotation) > 0.001)
                     canvas.Rotate((float)item.Rotation, bounds.MidX, bounds.MidY);
+                if (SlideObjectTree.ReflectArtwork(item))
+                    canvas.Transform(System.Numerics.Matrix3x2.CreateScale(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1,
+                        new(bounds.MidX, bounds.MidY)));
                 if (item.Kind == SlideObjectKind.Image)
                     DrawSlideVisual(canvas, deck, item, bounds, includeImages);
                 else if (item.Kind == SlideObjectKind.Media && item.AssetId is { } assetId)

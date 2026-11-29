@@ -113,6 +113,7 @@ public partial class SlideStage
             SlideObjectKind.Image or SlideObjectKind.Media => AutomationControlType.Image,
             SlideObjectKind.Table => AutomationControlType.Table,
             SlideObjectKind.Text => AutomationControlType.Text,
+            SlideObjectKind.Group => AutomationControlType.Group,
             _ => AutomationControlType.Custom
         };
         protected override string GetClassNameCore() => nameof(SlideObject);
@@ -133,7 +134,9 @@ public partial class SlideStage
         protected override Rect GetBoundingRectangleCore() => parent.Current(this) && _item is { } item ? owner.ObjectScreenBounds(item) : Rect.Empty;
         protected override Point GetClickablePointCore()
         {
-            var bounds = GetBoundingRectangleCore();
+            var bounds = _item is { Group: not null } group && parent.Current(this)
+                ? SlideObjectTree.Project(group).Reverse().Select(owner.ObjectScreenBounds).FirstOrDefault(rect => !rect.IsEmpty, Rect.Empty)
+                : GetBoundingRectangleCore();
             return bounds.IsEmpty ? new Point(double.NaN, double.NaN) : new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
         }
         protected override AutomationOrientation GetOrientationCore() => AutomationOrientation.None;

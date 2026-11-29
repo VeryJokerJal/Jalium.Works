@@ -65,7 +65,7 @@ internal static class GraphicsSlidePdf
             {
                 token.ThrowIfCancellationRequested();
                 page.Save();
-                if (!item.Rotation.IsIdentity) page.Transform(item.Rotation);
+                if (!item.Transform.IsIdentity) page.Transform(item.Transform);
                 if (item.Clip is { } clip) page.Clip(Rectangle(clip));
                 if (item.Raster is { } raster && !RecordImage(page, raster, item.ImageBounds!)) return false;
                 foreach (var shape in item.Paths)

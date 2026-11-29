@@ -47,7 +47,7 @@ internal static class SlideAnimations
     {
         if (effects.IsDefault || effects.Length > MaximumEffects) throw new InvalidDataException("幻灯片动画超出支持数量。");
         if (effects.IsEmpty) return;
-        var shapes = objects.Where(item => item is not null).Select(item => item.Id).ToHashSet();
+        var shapes = SlideObjectTree.All(objects).Select(item => item.Id).ToHashSet();
         var ids = new HashSet<Guid>();
         foreach (var effect in effects)
             if (effect is null || !IsValid(effect) || !shapes.Contains(effect.ObjectId) || !ids.Add(effect.Id))
@@ -65,8 +65,8 @@ internal static class SlideAnimations
         {
             var slide = current[index];
             if (slide is null || slide.Objects.IsDefault || slide.Animations.IsDefaultOrEmpty || !old.TryGetValue(slide.Id, out var previousSlide)) continue;
-            var remaining = slide.Objects.Where(item => item is not null).Select(item => item.Id).ToHashSet();
-            var removed = previousSlide.Objects.Select(item => item.Id).Where(id => !remaining.Contains(id)).ToHashSet();
+            var remaining = SlideObjectTree.All(slide.Objects).Select(item => item.Id).ToHashSet();
+            var removed = SlideObjectTree.All(previousSlide.Objects).Select(item => item.Id).Where(id => !remaining.Contains(id)).ToHashSet();
             if (removed.Count == 0) continue;
             var effects = slide.Animations.Where(item => item is null || !removed.Contains(item.ObjectId) ||
                 !previousSlide.Animations.Contains(item)).ToImmutableArray();

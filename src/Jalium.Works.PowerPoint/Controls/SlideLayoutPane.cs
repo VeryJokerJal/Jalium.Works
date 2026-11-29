@@ -96,6 +96,12 @@ public partial class PowerPointEditor
             Next = new(() => { _page++; Refresh(); }, () => (_page + 1) * PageSize < Count);
             SelectAll = new(ChooseAll, () => Count > 0);
             Deselect = new(() => owner.Picked(null, new SlidePick(null)), () => !owner._selection.IsEmpty);
+            Group = new(GroupSelection, CanGroup);
+            Ungroup = new(UngroupSelection, () => CanEdit && owner._selection.Count == 1 && owner.SelectedObject?.Group is not null);
+            FlipHorizontal = new(() => Flip(horizontal: true), CanFlip);
+            FlipVertical = new(() => Flip(horizontal: false), CanFlip);
+            BringForward = new(() => MoveLayer(1), () => CanMoveLayer(1));
+            SendBackward = new(() => MoveLayer(-1), () => CanMoveLayer(-1));
             Arrange = new(value => { if (Operation(value, out var kind)) ApplyArrangement(kind); }, value =>
                 CanEdit && Operation(value, out var operation) && owner._selection.Count >=
                 (SlideObjectLayout.IsDistribution(operation) ? 3 : Target == 1 ? 1 : 2));
@@ -124,6 +130,7 @@ public partial class PowerPointEditor
         public Visibility SummaryVisibility => UiState.Visible(!IsDesignTab);
         public Visibility PagesVisibility => UiState.Visible(Count > PageSize);
         public Visibility EmptyVisibility => UiState.Visible(Count == 0);
+        public Visibility ObjectActionsVisibility => UiState.Visible(Count > 0);
         public string Summary => $"已选 {_owner._selection.Count} 项 · 共 {Count} 项";
         public string PageLabel => $"{_page + 1} / {Math.Max(1, (Count + PageSize - 1) / PageSize)}";
         public int Target { get => _target; set { if (Set(ref _target, value)) Arrange.Requery(); } }
@@ -150,6 +157,14 @@ public partial class PowerPointEditor
         public WorksCommand Next { get; }
         public WorksCommand SelectAll { get; }
         public WorksCommand Deselect { get; }
+        public WorksCommand Group { get; }
+        public WorksCommand Ungroup { get; }
+        public WorksCommand FlipHorizontal { get; }
+        public WorksCommand FlipVertical { get; }
+        public WorksCommand BringForward { get; }
+        public WorksCommand SendBackward { get; }
+        public bool IsFlippedHorizontally => _owner.SelectedObject?.FlipHorizontal == true;
+        public bool IsFlippedVertically => _owner.SelectedObject?.FlipVertical == true;
         public WorksCommand Arrange { get; }
         public WorksCommand ToggleSetting { get; }
         public WorksCommand SaveGrid { get; }
@@ -209,8 +224,11 @@ public partial class PowerPointEditor
                 GuideRows = View.Guides.Select(guide => new GuideEntry(this, guide)).ToArray();
                 foreach (string property in new[] { nameof(Grid), nameof(Rulers), nameof(Guides), nameof(GridSnap), nameof(GuideSnap), nameof(ObjectSnap) }) Notify(property);
             }
-            foreach (string property in new[] { nameof(Summary), nameof(PageLabel), nameof(PagesVisibility), nameof(EmptyVisibility), nameof(CanEdit), nameof(IsReadOnly) }) Notify(property);
-            foreach (var action in new[] { Previous, Next, SelectAll, Deselect, Arrange, ToggleSetting, SaveGrid, SaveGuide, AddCenter, NewGuide }) action.Requery();
+            foreach (string property in new[] { nameof(Summary), nameof(PageLabel), nameof(PagesVisibility), nameof(EmptyVisibility),
+                nameof(ObjectActionsVisibility), nameof(CanEdit), nameof(IsReadOnly) }) Notify(property);
+            Notify(nameof(IsFlippedHorizontally)); Notify(nameof(IsFlippedVertically));
+            foreach (var action in new[] { Previous, Next, SelectAll, Deselect, Group, Ungroup, FlipHorizontal, FlipVertical,
+                BringForward, SendBackward, Arrange, ToggleSetting, SaveGrid, SaveGuide, AddCenter, NewGuide }) action.Requery();
         }
 
         private void SetTab(LayoutTab tab)
@@ -231,6 +249,61 @@ public partial class PowerPointEditor
             _owner._picked = slide.Objects.LastOrDefault()?.Id;
             _owner._tableSelection = _owner._tableFocus = _owner._tableAnchor = null;
             _owner.UpdateStage(refreshThumbnails: false);
+        }
+
+        private bool CanGroup() => CanEdit && _owner._selection.Count >= 2 && _owner.CurrentSlide is { } slide &&
+            slide.Objects.Where(item => _owner._selection.Contains(item.Id)).All(item => item.Design?.PlaceholderIndex is null);
+
+        private void GroupSelection()
+        {
+            if (!_owner.TryCommitInput() || !CanGroup() || _owner.CurrentSlide is not { } slide) return;
+            var id = Guid.NewGuid();
+            var names = SlideObjectTree.All(slide.Objects).Select(item => item.Group?.Name).OfType<string>().ToHashSet(StringComparer.Ordinal);
+            int number = 1;
+            while (names.Contains($"组合 {number}")) number++;
+            if (!_owner.Execute(new GroupSlideObjects(slide.Id, id, [.. _owner._selection], $"组合 {number}"))) return;
+            _owner.Picked(null, new SlidePick(id));
+            Status = "已组合所选对象。";
+        }
+
+        private void UngroupSelection()
+        {
+            if (!_owner.TryCommitInput() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { Group: { } group } item)
+                return;
+            if (!_owner.Execute(new UngroupSlideObject(slide.Id, item.Id))) return;
+            _owner._selection = group.Children.Select(child => child.Id).ToImmutableHashSet();
+            _owner._picked = group.Children[^1].Id;
+            _owner.UpdateStage(refreshThumbnails: false);
+            Status = "已取消组合。";
+        }
+
+        private bool CanFlip() => CanEdit && _owner._selection.Count == 1 &&
+            _owner.SelectedObject is { Kind: not (SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) };
+
+        private void Flip(bool horizontal)
+        {
+            if (!_owner.TryCommitInput() || !CanFlip() || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { } item)
+                return;
+            var flipped = item with
+            {
+                FlipHorizontal = horizontal ^ item.FlipHorizontal,
+                FlipVertical = !horizontal ^ item.FlipVertical
+            };
+            if (_owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(item, flipped) }))
+                Status = horizontal ? "已水平翻转。" : "已垂直翻转。";
+        }
+
+        private bool CanMoveLayer(int movement) => CanEdit && _owner._selection.Count == 1 &&
+            _owner.CurrentSlide is { } slide && _owner.SelectedObject is { } item &&
+            (uint)(slide.Objects.IndexOf(item) + movement) < (uint)slide.Objects.Length;
+
+        private void MoveLayer(int movement)
+        {
+            if (!_owner.TryCommitInput() || !CanMoveLayer(movement) || _owner.CurrentSlide is not { } slide || _owner.SelectedObject is not { } item)
+                return;
+            int index = slide.Objects.IndexOf(item);
+            if (_owner.ChangeSlide(slide with { Objects = slide.Objects.RemoveAt(index).Insert(index + movement, item) }))
+                Status = movement > 0 ? "已上移一层。" : "已下移一层。";
         }
 
         private void ApplyArrangement(SlideArrangeKind kind)
@@ -353,7 +426,8 @@ public partial class PowerPointEditor
 
             internal void Update(SlideObject item, bool selected)
             {
-                Label = SlideReadingOrder.GetName(item).ReplaceLineEndings(" ");
+                Label = item.Group is { } group ? $"{group.Name} · {group.Children.Length} 项" :
+                    SlideReadingOrder.GetName(item).ReplaceLineEndings(" ");
                 IsSelected = selected;
             }
         }

@@ -55,7 +55,7 @@ internal sealed class GraphicsSlidePng(PngPageReceipt receipt, double width, dou
         foreach (var item in scene.Items)
         {
             token.ThrowIfCancellationRequested();
-            var transform = item.Rotation * pageToDevice;
+            var transform = item.Transform * pageToDevice;
             var clip = item.Clip is { } frame
                 ? page.Intersect(RasterClip.Rectangle(frame.X, frame.Y, frame.Width, frame.Height, transform)) : page;
             if (clip.IsEmpty) continue;
@@ -83,7 +83,7 @@ internal static partial class PngPageWriter
         foreach (var item in scene.Items)
         {
             token.ThrowIfCancellationRequested();
-            var transform = item.Rotation * pageToDevice;
+            var transform = item.Transform * pageToDevice;
             var clip = item.Clip is { } frame
                 ? page.Intersect(RasterClip.Rectangle(frame.X, frame.Y, frame.Width, frame.Height, transform)) : page;
             if (clip.IsEmpty) continue;

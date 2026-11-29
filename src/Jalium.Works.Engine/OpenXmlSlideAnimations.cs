@@ -200,10 +200,11 @@ internal static partial class OpenXmlFormat
 
     private static XElement? WriteSlideAnimations(Slide slide, int slideIndex, PackageWriter package)
     {
-        var media = slide.Objects.Select((item, index) => (item.Media, Shape: index + 2))
+        var objects = SlideObjectTree.All(slide.Objects).Select((item, index) => (item, Number: index + 2)).ToArray();
+        var media = objects.Select(entry => (entry.item.Media, Shape: entry.Number))
             .Where(item => item.Media is { } medium && (medium.EmbeddedAssetId is not null || medium.LinkedSource is not null)).ToArray();
         if (slide.Animations.IsEmpty && media.Length == 0) return null;
-        var shapes = slide.Objects.Select((item, index) => (item, Number: index + 2)).ToDictionary(entry => entry.item.Id);
+        var shapes = objects.ToDictionary(entry => entry.item.Id);
         int id = 2, ordinal = 0;
         var groups = SlideAnimations.Schedule(slide.Animations).GroupBy(step => step.ClickGroup).Select(group =>
         {

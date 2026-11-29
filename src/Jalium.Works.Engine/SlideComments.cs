@@ -69,7 +69,7 @@ internal static class SlideComments
     {
         var slide = deck.Slides.FirstOrDefault(item => item.Id == slideId)
             ?? throw new EditConflictException("批注所在的幻灯片已变更。");
-        var shape = objectId is { } id ? slide.Objects.FirstOrDefault(item => item.Id == id)
+        var shape = objectId is { } id ? SlideObjectTree.Project(slide.Objects, includeGroups: true).FirstOrDefault(item => item.Id == id)
             ?? throw new EditConflictException("批注目标对象已变更。") : null;
         if (shape is null) return new(slideId, null, new(Math.Min(24, deck.Width), Math.Min(24, deck.Height)));
         string text = shape.Text.Length == 0 ? shape.AlternateText : shape.Text;

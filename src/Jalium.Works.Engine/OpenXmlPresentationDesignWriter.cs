@@ -154,9 +154,10 @@ internal static partial class OpenXmlFormat
             }), new XAttribute("val", adjustment.Amount)))));
     }
 
-    private static XElement? DesignTransform(LogicalBounds? bounds, double? rotation)
-        => bounds is null && rotation is null ? null : new(A + "xfrm",
+    private static XElement? DesignTransform(LogicalBounds? bounds, double? rotation, bool flipHorizontal = false, bool flipVertical = false)
+        => bounds is null && rotation is null && !flipHorizontal && !flipVertical ? null : new(A + "xfrm",
             rotation is { } angle ? new XAttribute("rot", (int)Math.Round(angle % 360 * 60_000)) : null,
+            flipHorizontal ? new XAttribute("flipH", 1) : null, flipVertical ? new XAttribute("flipV", 1) : null,
             bounds is null ? null : XY("off", bounds.X, bounds.Y), bounds is null ? null : Ext("ext", bounds.Width, bounds.Height));
 
     private static XElement WritePlaceholder(uint index, string type) => new(P + "ph",

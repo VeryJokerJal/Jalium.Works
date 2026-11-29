@@ -6,7 +6,7 @@ namespace Jalium.Works.Output;
 
 internal sealed record GraphicsSlidePath(FixedPathSegment[] Segments, Matrix3x2 Transform, uint? Fill, SlideSvgStroke? Stroke, bool EvenOdd = false);
 internal sealed record GraphicsSlideRaster(RasterAsset Asset, int? JpegColorTransform);
-internal sealed record GraphicsSlideItem(Matrix3x2 Rotation, LogicalBounds? Clip, GraphicsSlidePath[] Paths,
+internal sealed record GraphicsSlideItem(Matrix3x2 Transform, LogicalBounds? Clip, GraphicsSlidePath[] Paths,
     GraphicsSlideRaster? Raster = null, LogicalBounds? ImageBounds = null, SlideObject? Text = null);
 internal sealed record GraphicsSlideScene(GraphicsSlideItem[] Items, int SegmentCount)
 {
@@ -33,10 +33,13 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
             token.ThrowIfCancellationRequested();
             var frame = item.Bounds;
             if (!Usable(frame)) return null;
-            var rotation = Math.Abs(item.Rotation) > .001
-                ? Matrix3x2.CreateRotation((float)(item.Rotation * Math.PI / 180), Center(frame, includeText))
+            var center = Center(frame, includeText);
+            var transform = Math.Abs(item.Rotation) > .001
+                ? Matrix3x2.CreateRotation((float)(item.Rotation * Math.PI / 180), center)
                 : Matrix3x2.Identity;
-            if (!Usable(rotation)) return null;
+            if (SlideObjectTree.ReflectArtwork(item))
+                transform = Matrix3x2.CreateScale(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1, center) * transform;
+            if (!Usable(transform)) return null;
             if (item.Kind == SlideObjectKind.Image || item.Kind == SlideObjectKind.Media && item.AssetId is not null)
             {
                 if (item.Visual is { Kind: SlideVisualKind.Svg } svg && Vector(svg.AssetId) is { } vector)
@@ -47,13 +50,13 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                     {
                         var appearance = vector.Drawing.Paths[index];
                         var path = vector.Paths[index];
-                        var transform = appearance.Transform * projection;
-                        if (!Usable(transform)) return null;
-                        paths[index] = new(path, transform, appearance.Fill, appearance.Stroke, appearance.EvenOdd);
+                        var pathTransform = appearance.Transform * projection;
+                        if (!Usable(pathTransform)) return null;
+                        paths[index] = new(path, pathTransform, appearance.Fill, appearance.Stroke, appearance.EvenOdd);
                         segments += path.Length;
                         if (segments > MaximumSegments) return null;
                     }
-                    items.Add(new(rotation, frame, paths));
+                    items.Add(new(transform, frame, paths));
                 }
                 else if (item.AssetId is { } id && Image(id) is { } image)
                 {
@@ -64,7 +67,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         destination = new(frame.X - width * crop.Left, frame.Y - height * crop.Top, width, height);
                     }
                     if (!Usable(destination)) return null;
-                    items.Add(new(rotation, frame, [], image, destination));
+                    items.Add(new(transform, frame, [], image, destination));
                 }
                 else return null;
             }
@@ -77,7 +80,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                 if (path is null && !hasText) continue;
                 segments += path?.Segments.Length ?? 0;
                 if (segments > MaximumSegments) return null;
-                items.Add(new(rotation, null, path is null ? [] : [path], Text: hasText ? item : null));
+                items.Add(new(transform, null, path is null ? [] : [path], Text: hasText ? item : null));
             }
         }
         return new(items.ToArray(), segments);

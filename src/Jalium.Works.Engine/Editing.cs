@@ -149,6 +149,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(DuplicatePresentationSlide), "duplicatePresentationSlide")]
 [JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
 [JsonDerivedType(typeof(SetPresentationArtwork), "setPresentationArtwork")]
+[JsonDerivedType(typeof(GroupSlideObjects), "groupSlideObjects")]
+[JsonDerivedType(typeof(UngroupSlideObject), "ungroupSlideObject")]
 [JsonDerivedType(typeof(SetPresentationSlideLayout), "setPresentationSlideLayout")]
 [JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
 [JsonDerivedType(typeof(SetSlideTable), "setSlideTable")]
@@ -996,26 +998,33 @@ internal static class DocumentValidation
         int equations = 0;
         foreach (var slide in slides)
         {
-            if (slide is null || slide.Id == Guid.Empty || !ids.Add(slide.Id) || slide.Objects.IsDefault || slide.Objects.Length > 5_000
+            if (slide is null || slide.Id == Guid.Empty || !ids.Add(slide.Id) || slide.Objects.IsDefault || slide.Objects.Length > SlideObjectTree.MaximumObjects
                 || slide.Notes is null || slide.Notes.Length > 100_000)
                 throw new InvalidDataException("幻灯片结构无效。");
             slide.Transition?.Validate();
             SlideAnimations.Validate(slide.Animations, slide.Objects);
             if (slide.Rehearsal is { } rehearsal && rehearsal.AdvanceDelay(slide.Animations) != slide.Transition?.AdvanceAfterMilliseconds)
                 throw new InvalidDataException("排练计时与当前的推进时间不一致。");
-            foreach (var item in slide.Objects)
+            int objectCount = 0;
+            foreach (var item in SlideObjectTree.All(slide.Objects))
             {
+                if (++objectCount > SlideObjectTree.MaximumObjects)
+                    throw new InvalidDataException("幻灯片对象数量超出支持范围。");
                 if (item?.ClickAction is { } action && (!action.IsValid || action.TargetSlideId is { } target && !slideIds.Contains(target)))
                     throw new InvalidDataException("放映动作或目标幻灯片无效。");
                 if (item?.Bounds is not { } bounds || item.Id == Guid.Empty || !ids.Add(item.Id) || item.Text is null
                     || item.Text.Length > 65_535 || !double.IsFinite(item.PointSize) || item.PointSize is < 1 or > 400
                     || !Enum.IsDefined(item.Kind) || !Enum.IsDefined(item.Alignment)
-                    || !double.IsFinite(bounds.X) || !double.IsFinite(bounds.Y) || !Dimension(bounds.Width)
-                    || !Dimension(bounds.Height) || !double.IsFinite(item.Rotation) || item.AlternateText is null
+                    || !double.IsFinite(bounds.X) || !double.IsFinite(bounds.Y) ||
+                    (item.Kind == SlideObjectKind.Group ? !SlideObjectTree.ValidFrame(bounds) : !Dimension(bounds.Width) || !Dimension(bounds.Height))
+                    || !double.IsFinite(item.Rotation) || item.AlternateText is null
                     || item.AlternateText.Length > 4096 || item.MorphKey is { } morphKey && !SlideMorphKeys.IsValid(morphKey) ||
                     (item.Kind == SlideObjectKind.Table) != (item.Table is not null) ||
                     (item.Kind == SlideObjectKind.Chart) != (item.Chart is not null) ||
                     (item.Kind == SlideObjectKind.Media) != (item.Media is not null) ||
+                    (item.Kind == SlideObjectKind.Group) != (item.Group is not null) ||
+                    (item.Group is { } group && (!SlideObjectTree.ValidName(group.Name) || !SlideObjectTree.ValidFrame(group.ChildBounds) ||
+                        group.Children.IsDefaultOrEmpty || item.Text.Length != 0 || item.TextBox is not null || item.Design is not null)) ||
                     (item.Kind == SlideObjectKind.Image && item.AssetId is null && item.Visual is null) ||
                     (item.Visual is not null && item.Kind != SlideObjectKind.Image) ||
                     (item.AssetId is { } assetId && (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Media) || !assets.ContainsKey(assetId))) ||

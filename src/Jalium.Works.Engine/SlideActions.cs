@@ -32,14 +32,10 @@ public sealed record SlideAction(SlideActionKind Kind, Guid? TargetSlideId = nul
         for (int i = 0; i < incoming.Length; i++)
         {
             var slide = incoming[i];
-            ImmutableArray<SlideObject>.Builder? objects = null;
-            for (int j = 0; j < slide.Objects.Length; j++)
-            {
-                var item = slide.Objects[j];
-                if (item?.ClickAction is not { TargetSlideId: { } target, Kind: SlideActionKind.Slide } || !deleted.Contains(target)) continue;
-                (objects ??= slide.Objects.ToBuilder())[j] = item with { ClickAction = null };
-            }
-            if (objects is not null) slides[i] = slide with { Objects = objects.MoveToImmutable() };
+            var objects = SlideObjectTree.Map(slide.Objects, item =>
+                item.ClickAction is { TargetSlideId: { } target, Kind: SlideActionKind.Slide } && deleted.Contains(target)
+                    ? item with { ClickAction = null } : item);
+            if (objects != slide.Objects) slides[i] = slide with { Objects = objects };
         }
         return slides.MoveToImmutable();
     }

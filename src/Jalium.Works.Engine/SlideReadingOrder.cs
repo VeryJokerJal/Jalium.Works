@@ -24,6 +24,7 @@ public static class SlideReadingOrder
     {
         ArgumentNullException.ThrowIfNull(item);
         if (!string.IsNullOrWhiteSpace(item.AlternateText)) return item.AlternateText;
+        if (item.Group is { } group) return group.Name;
         if (!string.IsNullOrWhiteSpace(item.Text)) return item.RichText?.AccessibleText ?? item.Text;
         if (item.Chart is { Title.Length: > 0 } chart) return chart.Title;
         return item.Kind switch

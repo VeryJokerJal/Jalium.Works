@@ -148,6 +148,7 @@ public sealed class SlideMorphPlan
         if (!Movable(from) || !Movable(to) || from.Kind != to.Kind && !(IsRoundedShape(from) && IsRoundedShape(to)))
             return SlideMorphTreatment.Fade;
         bool same = from.AssetId == to.AssetId && from.Visual == to.Visual && from.Text == to.Text && from.Bold == to.Bold && from.Alignment == to.Alignment &&
+            from.FlipHorizontal == to.FlipHorizontal && from.FlipVertical == to.FlipVertical &&
             from.TextBox == to.TextBox && SameRichText(from.RichText, to.RichText) &&
             Blendable(from.Color, to.Color) && Blendable(from.Fill, to.Fill) && Blendable(from.Stroke, to.Stroke);
         return same ? SlideMorphTreatment.Interpolate : SlideMorphTreatment.InterpolateWithFade;

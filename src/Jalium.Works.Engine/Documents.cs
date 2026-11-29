@@ -618,7 +618,7 @@ public readonly record struct CellRange(CellAddress Start, CellAddress End)
 }
 
 public record LogicalBounds(double X, double Y, double Width, double Height);
-public enum SlideObjectKind { Text, Rectangle, Ellipse, Line, Image, Table, Chart, Media }
+public enum SlideObjectKind { Text, Rectangle, Ellipse, Line, Image, Table, Chart, Media, Group }
 
 public sealed record SlideObject(
     Guid Id, SlideObjectKind Kind, LogicalBounds Bounds, string Text = "",
@@ -640,6 +640,12 @@ public sealed record SlideObject(
     public SlideRichText? RichText { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideObjectDesign? Design { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideObjectGroup? Group { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FlipHorizontal { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FlipVertical { get; init; }
 
     /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
     public SlideObject WithRichText(SlideRichText value)
@@ -664,7 +670,7 @@ public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObje
     /// <summary>Resolved master and layout graphics, painted beneath editable slide objects.</summary>
     [JsonIgnore]
     public ImmutableArray<SlideObject> InheritedArtwork { get; internal init; } = [];
-    internal IEnumerable<SlideObject> DrawingObjects => InheritedArtwork.IsEmpty ? Objects : InheritedArtwork.Concat(Objects);
+    internal IEnumerable<SlideObject> DrawingObjects => InheritedArtwork.Concat(SlideObjectTree.Project(Objects));
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideTransition? Transition { get; init; }
     public ImmutableArray<SlideAnimation> Animations { get; init; } = [];
@@ -677,7 +683,7 @@ public sealed record Slide(Guid Id, string? Background, ImmutableArray<SlideObje
     {
         get
         {
-            var content = Objects.Where(item => !item.IsDecorative);
+            var content = SlideObjectTree.All(Objects).Where(item => !item.IsDecorative);
             return content.Where(item => item.Kind != SlideObjectKind.Image && !string.IsNullOrWhiteSpace(item.Text))
                 .OrderByDescending(item => item.PointSize).Select(item => FirstLine(item.Text)).FirstOrDefault()
                 ?? content.SelectMany(item => item.Table?.Rows.SelectMany(row => row.Cells) ?? [])
@@ -708,7 +714,7 @@ public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides,
     public override DocumentKind Kind => DocumentKind.Presentation;
 
     internal static IEnumerable<SlideObject> SourceObjects(ImmutableArray<Slide> slides, PresentationDesign? design) =>
-        slides.SelectMany(slide => slide.Objects).Concat(design?.ArtworkObjects() ?? []);
+        slides.SelectMany(slide => SlideObjectTree.All(slide.Objects)).Concat(design?.ArtworkObjects() ?? []);
 }
 
 public sealed record PdfDocument(Guid Id, ImmutableArray<byte> Bytes)

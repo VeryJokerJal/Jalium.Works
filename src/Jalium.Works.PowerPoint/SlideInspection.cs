@@ -85,10 +85,11 @@ internal static class SlideInspection
         var incompleteFixes = SlideCleanupOperations.None;
         foreach (var slide in deck.Slides)
         {
-            foreach (var item in slide.Objects)
+            var roots = slide.Objects.Select(item => item.Id).ToHashSet();
+            foreach (var item in SlideObjectTree.Project(slide.Objects, includeGroups: true))
             {
                 token.ThrowIfCancellationRequested();
-                if (SlideCleanup.Outside(item, deck))
+                if (roots.Contains(item.Id) && SlideCleanup.Outside(item, deck))
                 {
                     var fit = SlideCleanup.Fit(item, deck);
                     Add(new(SlideInspectionKind.OutsideSlide, fit is null ? "对象超出页面，无法仅通过移动完整移入。"

@@ -79,157 +79,15 @@ internal static partial class OpenXmlFormat
             string? background = Solid(Child(Child(content, "bg"), "bgPr"), scheme)
                 ?? Solid(Child(Child(Child(layout, "cSld"), "bg"), "bgPr"), scheme)
                 ?? Solid(Child(Child(Child(master, "cSld"), "bg"), "bgPr"), scheme);
-            if (tree?.Elements().Any(el => el.Name.LocalName is not ("nvGrpSpPr" or "grpSpPr" or "sp" or "cxnSp" or "pic") &&
-                    SlideTableElement(el) is null && SlideChartElement(el) is null && NativeMathShape(el) is null &&
-                    NativeModelShape(el) is null && ModelElement(el) is null) == true
-                || Items(Child(slide, "extLst"), "ext").Any(extension =>
-                    Attr(extension, "uri") is not (ReadingOrderExtensionUri or RehearsalExtensionUri)))
-                notices.Add(Loss("PPT-OBJECTS", slidePart, "分组和其他高级对象可能无法呈现或随编辑副本保存。"));
-
-            var shapes = ImmutableArray.CreateBuilder<SlideObject>();
+            bool limited = false;
             var nativeShapeIds = new Dictionary<uint, Guid>();
             var ambiguousShapeIds = new HashSet<uint>();
-            int sourceIndex = -1;
-            foreach (var shape in tree?.Elements().Select(element => NativeMathShape(element) ?? NativeModelShape(element) ?? element)
-                         .Where(el => el.Name.LocalName is "sp" or "cxnSp" or "pic" ||
-                             SlideTableElement(el) is not null || SlideChartElement(el) is not null || ModelElement(el) is not null) ?? [])
-            {
-                sourceIndex++;
-                var properties = Child(shape, "spPr");
-                var text = Child(shape, "txBody");
-                var placeholder = SlideShapePlaceholder(shape);
-                var fallback = placeholder is not null ? MatchPlaceholder(layoutTree, placeholder) ?? MatchPlaceholder(masterTree, placeholder) : null;
-                var localTransform = Child(shape, "xfrm") ?? Child(properties, "xfrm");
-                var transform = localTransform ?? Child(Child(fallback, "spPr"), "xfrm");
-                var location = Child(transform, "off");
-                var size = Child(transform, "ext");
-                int index = sourceIndex;
-                var bounds = new LogicalBounds(Number(Attr(location, "x"), 40 * EmuPerPoint) / EmuPerPoint,
-                    Number(Attr(location, "y"), (25 + index * 60) * EmuPerPoint) / EmuPerPoint,
-                    Math.Clamp(Number(Attr(size, "cx"), Math.Max(1, width - 80) * EmuPerPoint) / EmuPerPoint, 1, 14_400),
-                    Math.Clamp(Number(Attr(size, "cy"), 55 * EmuPerPoint) / EmuPerPoint, 1, 14_400));
-                if (SlideChartElement(shape) is { } chartElement)
-                {
-                    string identity = $"slide:{slides.Count}:shape:{index}";
-                    try
-                    {
-                        var chart = ReadSlideChart(package, slidePart, chartElement, identity, notices);
-                        if (chart is null)
-                            throw new InvalidDataException("当前图表类型、数据或关系超出可编辑范围。");
-                        chartCells += (long)chart.Categories.Length * (chart.Series.Length + 1);
-                        if (chartCells > SlideChart.MaximumDocumentCells)
-                            throw new InvalidDataException("演示文稿超出图表数据预算。");
-                        AppendShape(shape, new SlideObject(package.Identity(identity), SlideObjectKind.Chart, bounds,
-                            Rotation: Number(Attr(transform, "rot")) / 60_000)
-                            { Chart = chart, ClickAction = actionReader.Read(shape) });
-                    }
-                    catch (InvalidDataException error)
-                    {
-                        notices.Add(Loss("PPT-CHART-UNMODELED", slidePart, error.Message));
-                    }
-                    continue;
-                }
-                if (SlideTableElement(shape) is { } tableElement)
-                {
-                    try
-                    {
-                        var (table, limited) = tableReader.Read(tableElement, SlideTable.MaximumDocumentCells - tableCells);
-                        tableCells += (long)table.RowCount * table.ColumnCount;
-                        if (limited || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true")
-                            notices.Add(Loss("PPT-TABLE-STYLE", slidePart, "部分表格主题效果、混合文字格式或其他绘图属性仅随原件保留。"));
-                        AppendShape(shape, new SlideObject(package.Identity($"slide:{slides.Count}:shape:{index}"), SlideObjectKind.Table,
-                            bounds with { Width = table.Width, Height = table.Height },
-                            Rotation: Number(Attr(transform, "rot")) / 60_000)
-                            { Table = table, ClickAction = actionReader.Read(shape) });
-                    }
-                    catch (InvalidDataException error)
-                    {
-                        notices.Add(Loss("PPT-TABLE-GRID", slidePart, error.Message));
-                    }
-                    continue;
-                }
-                if (ModelElement(shape) is { } model)
-                {
-                    var (visual, posterPart) = visualReader.Model(shape, model, slidePart);
-                    var poster = images.Read(posterPart, slidePart, required: true);
-                    if (poster is not null || visual is not null)
-                        AppendShape(shape, new SlideObject(package.Identity($"slide:{slides.Count}:shape:{index}"), SlideObjectKind.Image, bounds,
-                            Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: poster?.Id)
-                            { Visual = visual, ClickAction = actionReader.Read(shape) });
-                    continue;
-                }
-                if (shape.Name.LocalName == "pic")
-                {
-                    var media = mediaReader.Read(shape, slidePart, mediaTiming);
-                    var pictureFill = Child(shape, "blipFill");
-                    var blip = Child(pictureFill, "blip");
-                    var imageId = EmbedId(blip);
-                    var imagePart = imageId is null ? null : package.Related(slidePart, "image", imageId);
-                    var visual = media is null ? visualReader.Svg(blip, slidePart) : null;
-                    var asset = imagePart?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true && visual is not null
-                        ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
-                    if (asset is null && media is null && visual is null) continue;
-                    var crop = PictureCrop(pictureFill);
-                    if (crop is { IsValid: false } || HasUnsupportedBlipEffects(blip) ||
-                        Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" || Child(pictureFill, "tile") is not null)
-                        notices.Add(Loss("PPT-IMAGE-STYLE", imagePart ?? slidePart, "图片的高级效果、平铺、翻转或特殊裁剪需要在原件中保留。"));
-                    bool nativePlayback = Attr(Child(SlideNonVisualProperties(shape), "hlinkClick"), "action") == "ppaction://media";
-                    AppendShape(shape, new SlideObject(package.Identity($"slide:{slides.Count}:shape:{index}"),
-                        media is null ? SlideObjectKind.Image : SlideObjectKind.Media, bounds,
-                        Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: asset?.Id,
-                        Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
-                        { Media = media, Visual = visual, ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
-                            Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null });
-                    continue;
-                }
-                string? geometry = Attr(Child(properties, "prstGeom"), "prst");
-                var kind = geometry switch
-                {
-                    "ellipse" => SlideObjectKind.Ellipse,
-                    "line" => SlideObjectKind.Line,
-                    _ when shape.Name.LocalName == "cxnSp" => SlideObjectKind.Line,
-                    _ when Attr(Child(Child(shape, "nvSpPr"), "cNvSpPr"), "txBox") is "1" or "true" || placeholder is not null => SlideObjectKind.Text,
-                    _ => SlideObjectKind.Rectangle
-                };
-                if (properties?.Elements().Any(el => el.Name.LocalName is "custGeom" or "gradFill" or "blipFill" or "pattFill" or "effectLst") == true ||
-                    geometry is not (null or "rect" or "ellipse" or "line"))
-                    notices.Add(Loss("PPT-SHAPE", slidePart, "自定义路径、渐变或特殊图形按基础几何显示。"));
-                var defaults = SlideTextDefaultParagraph(text) ?? Child(Child(text, "lstStyle"), "lvl1pPr");
-                var paragraph = defaults ?? ChildrenDeep(text, "pPr").FirstOrDefault();
-                bool richText = text is not null && HasRichSlideText(text);
-                var font = Child(defaults, "defRPr") ?? (designBinding is not null && richText ? Child(paragraph, "defRPr") :
-                    ChildrenDeep(text, "rPr").FirstOrDefault() ?? ChildrenDeep(text, "defRPr").FirstOrDefault());
-                var align = ReadSlideTextAlignment(Attr(paragraph, "algn")) ?? ParagraphAlignment.Left;
-                var contentText = string.Join('\n', Items(text, "p").Select(para => string.Concat(para.Elements().Select(run =>
-                    run.Name.LocalName == "br" ? "\n" : Child(run, "t")?.Value ?? ""))));
-                var defaultTextSize = Attr(placeholder, "type") is "title" or "ctrTitle" ? 36 : 22;
-                var color = Solid(font, scheme) ?? "#172A24";
-                var fill = Solid(properties, scheme);
-                var outline = Solid(Child(properties, "ln"), scheme);
-                var textBox = ReadSlideTextBox(text, Child(fallback, "txBody"), font, fontScheme, kind, placeholder,
-                    out bool limitedTextBox);
-                var item = new SlideObject(package.Identity($"slide:{slides.Count}:shape:{index}"), kind, bounds, contentText,
-                    Math.Clamp(Number(Attr(font, "sz"), defaultTextSize * 100) / 100, 1, 400), color, fill,
-                    Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
-                    { TextBox = textBox, ClickAction = actionReader.Read(shape),
-                        Design = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font) };
-                if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
-                    (richText || textBox is { Columns: > 1 }))
-                {
-                    try
-                    {
-                        var rich = ReadSlideRichText(text, properties => Solid(properties, scheme), slidePart, notices, ref equations,
-                            out bool limitedRich, designBinding is not null ? properties => designs.Paint(properties) : null);
-                        limitedTextBox |= limitedRich;
-                        item = item.WithRichText(rich);
-                    }
-                    catch (InvalidDataException)
-                    { limitedTextBox = true; }
-                }
-                if (limitedTextBox)
-                    notices.Add(Loss("PPT-TEXT-BOX", slidePart, "部分复杂项目符号、字段、纵排、特殊文字效果或段落属性仅随原件保留。"));
-                AppendShape(shape, item);
-            }
+            int sourceIndex = 0;
+            var shapes = ReadObjects(tree, 0);
+            if (limited || Items(Child(slide, "extLst"), "ext").Any(extension =>
+                    Attr(extension, "uri") is not (ReadingOrderExtensionUri or RehearsalExtensionUri)))
+                notices.Add(Loss("PPT-OBJECTS", slidePart, "部分高级对象、组合属性或扩展仅随原件保留。"));
+
             string notes = "";
             if (package.Related(slidePart, "notesSlide") is { } notesPart && package.TryXml(notesPart) is { } notesContent)
             {
@@ -238,11 +96,11 @@ internal static partial class OpenXmlFormat
                     .Select(p => string.Concat(ChildrenDeep(p, "t").Select(t => t.Value))));
             }
             var transition = ReadSlideTransition(slide, slidePart, notices);
-            var mediaObjects = shapes.Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
+            var mediaObjects = SlideObjectTree.All(shapes).Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
             var mediaIds = nativeShapeIds.Where(entry => mediaObjects.Contains(entry.Value))
                 .Select(entry => entry.Key).ToHashSet();
             var animations = ReadSlideAnimations(slide, slidePart, slides.Count, nativeShapeIds, mediaIds, package, notices);
-            slides.Add(new Slide(slideId, background ?? "#FFFFFF", shapes.ToImmutable(), notes, Attr(slide, "show") is "0" or "false")
+            slides.Add(new Slide(slideId, background ?? "#FFFFFF", shapes, notes, Attr(slide, "show") is "0" or "false")
             {
                 Design = designBinding,
                 Transition = transition,
@@ -252,10 +110,193 @@ internal static partial class OpenXmlFormat
             });
             comments.Read(slidePart, slideId);
 
-            void AppendShape(XElement native, SlideObject shape)
+            ImmutableArray<SlideObject> ReadObjects(XElement? container, int depth)
+            {
+                var items = ImmutableArray.CreateBuilder<SlideObject>();
+                foreach (var element in container?.Elements() ?? [])
+                {
+                    var shape = NativeMathShape(element) ?? NativeModelShape(element) ?? element;
+                    if (shape.Name.LocalName is "nvGrpSpPr" or "grpSpPr") continue;
+                    if (shape.Name.LocalName != "grpSp" && shape.Name.LocalName is not ("sp" or "cxnSp" or "pic") &&
+                        SlideTableElement(shape) is null && SlideChartElement(shape) is null && ModelElement(shape) is null)
+                    {
+                        limited = true;
+                        continue;
+                    }
+
+                    package.CheckCancellation();
+                    int index = sourceIndex++;
+                    if (sourceIndex > SlideObjectTree.MaximumObjects)
+                        throw new InvalidDataException("幻灯片对象数量超出支持范围。");
+                    string shapeIdentity = $"slide:{slides.Count}:shape:{index}";
+                    if (shape.Name.LocalName == "grpSp")
+                    {
+                        if (depth == SlideObjectTree.MaximumDepth)
+                        {
+                            limited = true;
+                            continue;
+                        }
+                        var children = ReadObjects(shape, depth + 1);
+                        if (children.IsEmpty) { limited = true; continue; }
+                        var groupProperties = Child(shape, "grpSpPr");
+                        var groupTransform = Child(groupProperties, "xfrm");
+                        if (groupProperties?.Elements().Any(item => item.Name.LocalName != "xfrm") == true ||
+                            Child(shape, "extLst") is not null) limited = true;
+                        var fallbackFrame = SlideObjectTree.Frame(children);
+                        var childSpace = ReadGroupFrame(groupTransform, "chOff", "chExt", fallbackFrame);
+                        var frame = ReadGroupFrame(groupTransform, "off", "ext", childSpace);
+                        string? name = Attr(SlideNonVisualProperties(shape), "name");
+                        if (!SlideObjectTree.ValidName(name)) name = $"组合 {index + 1}";
+                        AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Group, frame,
+                            Rotation: Number(Attr(groupTransform, "rot")) / 60_000)
+                            { Group = new(name!, childSpace, children), ClickAction = actionReader.Read(shape) }, groupTransform);
+                        continue;
+                    }
+
+                    var properties = Child(shape, "spPr");
+                    var text = Child(shape, "txBody");
+                    var placeholder = depth == 0 ? SlideShapePlaceholder(shape) : null;
+                    var fallback = placeholder is not null ? MatchPlaceholder(layoutTree, placeholder) ?? MatchPlaceholder(masterTree, placeholder) : null;
+                    var localTransform = Child(shape, "xfrm") ?? Child(properties, "xfrm");
+                    var transform = localTransform ?? Child(Child(fallback, "spPr"), "xfrm");
+                    var location = Child(transform, "off");
+                    var size = Child(transform, "ext");
+                    var bounds = new LogicalBounds(Number(Attr(location, "x"), 40 * EmuPerPoint) / EmuPerPoint,
+                        Number(Attr(location, "y"), (25 + index * 60) * EmuPerPoint) / EmuPerPoint,
+                        Math.Clamp(Number(Attr(size, "cx"), Math.Max(1, width - 80) * EmuPerPoint) / EmuPerPoint, 1, 14_400),
+                        Math.Clamp(Number(Attr(size, "cy"), 55 * EmuPerPoint) / EmuPerPoint, 1, 14_400));
+                    if (SlideChartElement(shape) is { } chartElement)
+                    {
+                        try
+                        {
+                            var chart = ReadSlideChart(package, slidePart, chartElement, shapeIdentity, notices);
+                            if (chart is null)
+                                throw new InvalidDataException("当前图表类型、数据或关系超出可编辑范围。");
+                            chartCells += (long)chart.Categories.Length * (chart.Series.Length + 1);
+                            if (chartCells > SlideChart.MaximumDocumentCells)
+                                throw new InvalidDataException("演示文稿超出图表数据预算。");
+                            AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Chart, bounds,
+                                Rotation: Number(Attr(transform, "rot")) / 60_000)
+                                { Chart = chart, ClickAction = actionReader.Read(shape) }, transform);
+                        }
+                        catch (InvalidDataException error)
+                        {
+                            notices.Add(Loss("PPT-CHART-UNMODELED", slidePart, error.Message));
+                        }
+                        continue;
+                    }
+                    if (SlideTableElement(shape) is { } tableElement)
+                    {
+                        try
+                        {
+                            var (table, limitedStyle) = tableReader.Read(tableElement, SlideTable.MaximumDocumentCells - tableCells);
+                            tableCells += (long)table.RowCount * table.ColumnCount;
+                            if (limitedStyle || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true")
+                                notices.Add(Loss("PPT-TABLE-STYLE", slidePart, "部分表格主题效果、混合文字格式或其他绘图属性仅随原件保留。"));
+                            AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Table,
+                                bounds with { Width = table.Width, Height = table.Height },
+                                Rotation: Number(Attr(transform, "rot")) / 60_000)
+                                { Table = table, ClickAction = actionReader.Read(shape) }, transform);
+                        }
+                        catch (InvalidDataException error)
+                        {
+                            notices.Add(Loss("PPT-TABLE-GRID", slidePart, error.Message));
+                        }
+                        continue;
+                    }
+                    if (ModelElement(shape) is { } model)
+                    {
+                        var (visual, posterPart) = visualReader.Model(shape, model, slidePart);
+                        var poster = images.Read(posterPart, slidePart, required: true);
+                        if (poster is not null || visual is not null)
+                            AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Image, bounds,
+                                Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: poster?.Id)
+                                { Visual = visual, ClickAction = actionReader.Read(shape) }, transform);
+                        continue;
+                    }
+                    if (shape.Name.LocalName == "pic")
+                    {
+                        var media = mediaReader.Read(shape, slidePart, mediaTiming);
+                        var pictureFill = Child(shape, "blipFill");
+                        var blip = Child(pictureFill, "blip");
+                        var imageId = EmbedId(blip);
+                        var imagePart = imageId is null ? null : package.Related(slidePart, "image", imageId);
+                        var visual = media is null ? visualReader.Svg(blip, slidePart) : null;
+                        var asset = imagePart?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true && visual is not null
+                            ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
+                        if (asset is null && media is null && visual is null) continue;
+                        var crop = PictureCrop(pictureFill);
+                        if (crop is { IsValid: false } || HasUnsupportedBlipEffects(blip) ||
+                            Child(pictureFill, "tile") is not null)
+                            notices.Add(Loss("PPT-IMAGE-STYLE", imagePart ?? slidePart, "图片的高级效果、平铺或特殊裁剪需要在原件中保留。"));
+                        bool nativePlayback = Attr(Child(SlideNonVisualProperties(shape), "hlinkClick"), "action") == "ppaction://media";
+                        AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity),
+                            media is null ? SlideObjectKind.Image : SlideObjectKind.Media, bounds,
+                            Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: asset?.Id,
+                            Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
+                            { Media = media, Visual = visual, ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
+                                Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null }, transform);
+                        continue;
+                    }
+                    string? geometry = Attr(Child(properties, "prstGeom"), "prst");
+                    var kind = geometry switch
+                    {
+                        "ellipse" => SlideObjectKind.Ellipse,
+                        "line" => SlideObjectKind.Line,
+                        _ when shape.Name.LocalName == "cxnSp" => SlideObjectKind.Line,
+                        _ when Attr(Child(Child(shape, "nvSpPr"), "cNvSpPr"), "txBox") is "1" or "true" || placeholder is not null => SlideObjectKind.Text,
+                        _ => SlideObjectKind.Rectangle
+                    };
+                    if (properties?.Elements().Any(el => el.Name.LocalName is "custGeom" or "gradFill" or "blipFill" or "pattFill" or "effectLst") == true ||
+                        geometry is not (null or "rect" or "ellipse" or "line"))
+                        notices.Add(Loss("PPT-SHAPE", slidePart, "自定义路径、渐变或特殊图形按基础几何显示。"));
+                    var defaults = SlideTextDefaultParagraph(text) ?? Child(Child(text, "lstStyle"), "lvl1pPr");
+                    var paragraph = defaults ?? ChildrenDeep(text, "pPr").FirstOrDefault();
+                    bool richText = text is not null && HasRichSlideText(text);
+                    var font = Child(defaults, "defRPr") ?? (designBinding is not null && richText ? Child(paragraph, "defRPr") :
+                        ChildrenDeep(text, "rPr").FirstOrDefault() ?? ChildrenDeep(text, "defRPr").FirstOrDefault());
+                    var align = ReadSlideTextAlignment(Attr(paragraph, "algn")) ?? ParagraphAlignment.Left;
+                    var contentText = string.Join('\n', Items(text, "p").Select(para => string.Concat(para.Elements().Select(run =>
+                        run.Name.LocalName == "br" ? "\n" : Child(run, "t")?.Value ?? ""))));
+                    var defaultTextSize = Attr(placeholder, "type") is "title" or "ctrTitle" ? 36 : 22;
+                    var color = Solid(font, scheme) ?? "#172A24";
+                    var fill = Solid(properties, scheme);
+                    var outline = Solid(Child(properties, "ln"), scheme);
+                    var textBox = ReadSlideTextBox(text, Child(fallback, "txBody"), font, fontScheme, kind, placeholder,
+                        out bool limitedTextBox);
+                    var item = new SlideObject(package.Identity(shapeIdentity), kind, bounds, contentText,
+                        Math.Clamp(Number(Attr(font, "sz"), defaultTextSize * 100) / 100, 1, 400), color, fill,
+                        Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
+                        { TextBox = textBox, ClickAction = actionReader.Read(shape),
+                            Design = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font) };
+                    if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
+                        (richText || textBox is { Columns: > 1 }))
+                    {
+                        try
+                        {
+                            var rich = ReadSlideRichText(text, properties => Solid(properties, scheme), slidePart, notices, ref equations,
+                                out bool limitedRich, designBinding is not null ? properties => designs.Paint(properties) : null);
+                            limitedTextBox |= limitedRich;
+                            item = item.WithRichText(rich);
+                        }
+                        catch (InvalidDataException)
+                        { limitedTextBox = true; }
+                    }
+                    if (limitedTextBox)
+                        notices.Add(Loss("PPT-TEXT-BOX", slidePart, "部分复杂项目符号、字段、纵排、特殊文字效果或段落属性仅随原件保留。"));
+                    AppendShape(items, shape, item, transform);
+                }
+                return items.ToImmutable();
+            }
+
+            void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform)
             {
                 var properties = SlideNonVisualProperties(native);
-                shapes.Add(ReadShapeAccessibility(properties, shape));
+                owner.Add(ReadShapeAccessibility(properties, shape with
+                {
+                    FlipHorizontal = Attr(transform, "flipH") is "1" or "true",
+                    FlipVertical = Attr(transform, "flipV") is "1" or "true"
+                }));
                 if (uint.TryParse(Attr(properties, "id"), System.Globalization.NumberStyles.None,
                        System.Globalization.CultureInfo.InvariantCulture, out uint key) && !ambiguousShapeIds.Contains(key) &&
                     !nativeShapeIds.TryAdd(key, shape.Id))
@@ -334,10 +375,15 @@ internal static partial class OpenXmlFormat
                 ("rId1", "slideLayout", design?.LayoutTarget(slide) ?? "../slideLayouts/slideLayout1.xml")
             };
             var external = new List<(string Id, string Type, string Target)>();
-            var objects = slide.Objects.Select((value, index) =>
+            int objectIndex = 0;
+            var objects = slide.Objects.Select(WriteObject);
+            XElement WriteObject(SlideObject value)
             {
+                int index = objectIndex++;
                 package.Identity($"slide:{i}:shape:{index}", value.Id);
                 var action = WriteSlideAction(value.ClickAction, index, slideNumbers, slideRelations, external);
+                if (value.Group is { } group)
+                    return WriteShapeAccessibility(WriteGroup(value, group, index + 2, action, group.Children.Select(WriteObject)), value);
                 if (value.Media is { } media)
                     return WriteShapeAccessibility(mediaWriter.Write(package, value, media, index + 2, action, slideRelations, external), value);
                 if (value.Visual is { } visual)
@@ -349,7 +395,7 @@ internal static partial class OpenXmlFormat
                 var native = WriteShapeAccessibility(shape, value);
                 return value.RichText?.EquationCount > 0 ? WrapSlideMath(native,
                     WriteShapeAccessibility(WriteSlideObject(value, index + 2, action: action, nativeEquations: false), value)) : native;
-            });
+            }
             var orderExtension = WriteSlideReadingOrder(slide);
             var rehearsalExtension = WriteSlideRehearsal(slide.Rehearsal);
             bool showInheritedArtwork = slide.Design?.ShowMasterArtwork ?? design is null;
@@ -434,6 +480,28 @@ internal static partial class OpenXmlFormat
     private static XElement Ext(string name, double width, double height) => new(A + name, new XAttribute("cx", Emu(width)), new XAttribute("cy", Emu(height)));
     private static XElement SolidFill(string color) => new(A + "solidFill", new XElement(A + "srgbClr", new XAttribute("val", ColorValue(color))));
 
+    private static LogicalBounds ReadGroupFrame(XElement? transform, string position, string size, LogicalBounds fallback)
+    {
+        var offset = Child(transform, position);
+        var extent = Child(transform, size);
+        return new(Number(Attr(offset, "x"), fallback.X * EmuPerPoint) / EmuPerPoint,
+            Number(Attr(offset, "y"), fallback.Y * EmuPerPoint) / EmuPerPoint,
+            Number(Attr(extent, "cx"), fallback.Width * EmuPerPoint) / EmuPerPoint,
+            Number(Attr(extent, "cy"), fallback.Height * EmuPerPoint) / EmuPerPoint);
+    }
+
+    private static XElement WriteGroup(SlideObject item, SlideObjectGroup group, int id, XElement? action, IEnumerable<XElement> children)
+    {
+        var child = group.ChildBounds;
+        var transform = DesignTransform(item.Bounds, item.Rotation != 0 ? item.Rotation : null, item.FlipHorizontal, item.FlipVertical)!;
+        transform.Add(XY("chOff", child.X, child.Y), Ext("chExt", child.Width, child.Height));
+        return new XElement(P + "grpSp",
+            new XElement(P + "nvGrpSpPr",
+                new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", group.Name), action),
+                new XElement(P + "cNvGrpSpPr"), new XElement(P + "nvPr")),
+            new XElement(P + "grpSpPr", transform), children);
+    }
+
     private static XElement WritePicture(SlideObject item, string? relationship, int id, XElement? action)
     {
         var bounds = Writes(item, SlideInheritedFormatting.Bounds) ? item.Bounds : null;
@@ -453,7 +521,7 @@ internal static partial class OpenXmlFormat
                     Percent("r", crop.Right), Percent("b", crop.Bottom)) : null,
                 new XElement(A + "stretch", new XElement(A + "fillRect"))),
             new XElement(P + "spPr",
-                DesignTransform(bounds, rotation),
+                DesignTransform(bounds, rotation, item.FlipHorizontal, item.FlipVertical),
                 new XElement(A + "prstGeom", new XAttribute("prst", "rect"), new XElement(A + "avLst"))));
 
         static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));
@@ -465,7 +533,8 @@ internal static partial class OpenXmlFormat
         var design = item.Design;
         var drawing = new XElement(P + "spPr",
             DesignTransform(Writes(item, SlideInheritedFormatting.Bounds) ? item.Bounds : null,
-                Writes(item, SlideInheritedFormatting.Rotation) && (item.Rotation != 0 || !Writes(item, SlideInheritedFormatting.Bounds)) ? item.Rotation : null),
+                Writes(item, SlideInheritedFormatting.Rotation) && (item.Rotation != 0 || !Writes(item, SlideInheritedFormatting.Bounds)) ? item.Rotation : null,
+                item.FlipHorizontal, item.FlipVertical),
             new XElement(A + "prstGeom", new XAttribute("prst", item.Kind switch { SlideObjectKind.Ellipse => "ellipse", SlideObjectKind.Line => "line", _ => "rect" }),
                 new XElement(A + "avLst")),
             Writes(item, SlideInheritedFormatting.Fill) ? DesignFill(design?.Fill ?? new SlidePaint(item.Fill)) : null,

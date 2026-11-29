@@ -4,36 +4,60 @@ namespace Jalium.Works.PowerPoint;
 
 internal static class SlideActionHitTest
 {
+    internal readonly record struct Hit(SlideObject Root, SlideObject Object, SlideObject? Action);
+
     internal static SlideObject? ObjectAt(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null)
+    {
+        var hit = Find(slide, x, y, lineTolerance, isVisible);
+        return hit?.Action ?? hit?.Object;
+    }
+
+    internal static Hit? Find(Slide slide, double x, double y, double lineTolerance, Func<Guid, bool>? isVisible = null,
+        bool boundsForRoot = false)
     {
         for (int index = slide.Objects.Length - 1; index >= 0; index--)
         {
-            var item = slide.Objects[index];
-            if (isVisible?.Invoke(item.Id) == false) continue;
-            var bounds = item.Bounds;
-            double cx = bounds.X + bounds.Width / 2, cy = bounds.Y + bounds.Height / 2;
-            double dx = x - cx, dy = y - cy;
-            if (item.Rotation != 0)
-            {
-                double angle = -item.Rotation * Math.PI / 180;
-                double cosine = Math.Cos(angle), sine = Math.Sin(angle);
-                (dx, dy) = (dx * cosine - dy * sine, dx * sine + dy * cosine);
-            }
-            double nx = dx / (bounds.Width / 2), ny = dy / (bounds.Height / 2);
-            bool contains = item.Kind switch
-            {
-                SlideObjectKind.Ellipse => nx * nx + ny * ny <= 1,
-                SlideObjectKind.Line => OnLine(dx + bounds.Width / 2, dy + bounds.Height / 2, bounds.Width, bounds.Height, lineTolerance),
-                _ => Math.Abs(nx) <= 1 && Math.Abs(ny) <= 1
-            };
-            if (contains) return item;
+            var root = slide.Objects[index];
+            if (Visit(root, root) is { } hit) return hit;
         }
         return null;
+
+        Hit? Visit(SlideObject root, SlideObject item)
+        {
+            if (isVisible?.Invoke(item.Id) == false) return null;
+            if (item.Group is { } group)
+            {
+                for (int index = group.Children.Length - 1; index >= 0; index--)
+                    if (Visit(root, SlideObjectTree.Place(item, group.Children[index])) is { } hit)
+                        return hit.Action is null && item.ClickAction is not null ? hit with { Action = item } : hit;
+                return null;
+            }
+            if (!Contains(item, x, y, lineTolerance, boundsForRoot && root.Id == item.Id)) return null;
+            return new(root, item, item.ClickAction is not null || item.Media is not null ? item : null);
+        }
+    }
+
+    private static bool Contains(SlideObject item, double x, double y, double lineTolerance, bool useBounds)
+    {
+        var bounds = item.Bounds;
+        double halfWidth = bounds.Width / 2, halfHeight = bounds.Height / 2;
+        var (dx, dy) = SlideObjectTree.Rotate(x - bounds.X - halfWidth, y - bounds.Y - halfHeight, -item.Rotation);
+        if (useBounds) return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
+        if (item.Kind == SlideObjectKind.Line)
+        {
+            if (item.FlipHorizontal) dx = -dx;
+            if (item.FlipVertical) dy = -dy;
+            return OnLine(dx + halfWidth, dy + halfHeight, bounds.Width, bounds.Height, lineTolerance);
+        }
+        if (item.Kind != SlideObjectKind.Ellipse) return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
+        double nx = dx / halfWidth, ny = dy / halfHeight;
+        return nx * nx + ny * ny <= 1;
     }
 
     private static bool OnLine(double x, double y, double width, double height, double tolerance)
     {
-        double along = Math.Clamp((x * width + y * height) / (width * width + height * height), 0, 1);
+        double length = width * width + height * height;
+        double along = length > 0 ? Math.Clamp((x * width + y * height) / length, 0, 1) : 0;
         double dx = x - along * width, dy = y - along * height;
         return dx * dx + dy * dy <= tolerance * tolerance;
     }

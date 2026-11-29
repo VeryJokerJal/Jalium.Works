@@ -26,7 +26,7 @@ public static partial class PowerPointSdk
         return deck.Slides.Select((slide, index) =>
         {
             int open = 0, resolved = 0, detached = 0;
-            var objects = slide.Objects.Select(item => item.Id).ToHashSet();
+            var objects = SlideObjectTree.All(slide.Objects).Select(item => item.Id).ToHashSet();
             foreach (var thread in threads[slide.Id])
             {
                 if (thread.Resolved) resolved++;
@@ -82,7 +82,7 @@ public static partial class PowerPointSdk
             if (slide.Id != anchor.SlideId) continue;
             if (anchor.ObjectId is not { } id)
                 return new(slide.Id, index + 1, null, SlideCommentAnchorState.Slide, anchor.OriginalPosition);
-            var item = slide.Objects.FirstOrDefault(value => value.Id == id);
+            var item = SlideObjectTree.Project(slide.Objects, includeGroups: true).FirstOrDefault(value => value.Id == id);
             return item is null ? new(slide.Id, index + 1, id, SlideCommentAnchorState.ObjectRemoved, anchor.OriginalPosition)
                 : new(slide.Id, index + 1, id, SlideCommentAnchorState.Object, SlideComments.Position(deck, item));
         }

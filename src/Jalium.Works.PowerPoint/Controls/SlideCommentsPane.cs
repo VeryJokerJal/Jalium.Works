@@ -110,7 +110,7 @@ public partial class PowerPointEditor
                 var anchor = thread.Anchor;
                 bool hasSlide = slides.TryGetValue(anchor.SlideId, out var location);
                 var targetShape = hasSlide && anchor.ObjectId is { } objectId
-                    ? location.slide.Objects.FirstOrDefault(item => item.Id == objectId) : null;
+                    ? SlideObjectTree.All(location.slide.Objects).FirstOrDefault(item => item.Id == objectId) : null;
                 string place = hasSlide ? $"第 {location.Number} 张" : "所在页已删除";
                 if (anchor.ObjectId is not null)
                     place += targetShape is null ? " · 对象已移除" : " · " + ObjectCaption(targetShape, anchor.ObjectLabel);
@@ -146,7 +146,7 @@ public partial class PowerPointEditor
             if (!_owner.TryCommitInput()) return;
             _owner.Select(thread.Anchor.SlideId);
             if (_owner.CurrentSlide is not { } slide || slide.Id != thread.Anchor.SlideId) return;
-            _owner._picked = thread.Anchor.ObjectId is { } id && slide.Objects.Any(item => item.Id == id) ? id : null;
+            _owner._picked = thread.Anchor.ObjectId is { } id ? SlideObjectTree.RootOf(slide.Objects, id) : null;
             _owner.UpdateStage(refreshThumbnails: false);
         }
 

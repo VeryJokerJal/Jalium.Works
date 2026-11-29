@@ -41,7 +41,7 @@ public static partial class DocumentOutput
                 {
                     token.ThrowIfCancellationRequested();
                     raster.Save();
-                    raster.Transform(item.Rotation);
+                    raster.Transform(item.Transform);
                     if (item.Clip is { } clip) raster.Clip(clip.X, clip.Y, clip.Width, clip.Height);
                     if (item.Raster is { } image && item.ImageBounds is { } destination)
                         raster.Image(images[image.Asset.Id], destination);

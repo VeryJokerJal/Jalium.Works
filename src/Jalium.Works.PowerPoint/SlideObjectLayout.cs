@@ -105,6 +105,7 @@ internal static class SlideObjectLayout
 {
     internal static LogicalBounds Outline(SlideObject item)
     {
+        if (item.Group is not null) return Union(SlideObjectTree.Project(item).Select(Outline));
         var bounds = item.Bounds;
         if (item.Rotation % 360 == 0) return bounds;
         double angle = item.Rotation % 360 * Math.PI / 180;

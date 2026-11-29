@@ -394,19 +394,21 @@ public partial class PowerPointEditor : DocumentPane
         try
         {
             var item = SelectedObject;
-            _tools.Text = item?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? item.AlternateText : item?.Text ?? "";
+            _tools.Text = item?.Group?.Name ??
+                (item?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? item.AlternateText : item?.Text ?? "");
             _tools.MorphKey = item?.MorphKey ?? "";
-            _tools.Left = Format(item?.Bounds.X);
-            _tools.Top = Format(item?.Bounds.Y);
-            _tools.Width = Format(item?.Bounds.Width);
-            _tools.Height = Format(item?.Bounds.Height);
-            _tools.FontSize = Format(item?.PointSize);
-            _tools.Rotation = Format(item?.Rotation);
+            _tools.Left = InspectorText(item?.Bounds.X);
+            _tools.Top = InspectorText(item?.Bounds.Y);
+            _tools.Width = InspectorText(item?.Bounds.Width);
+            _tools.Height = InspectorText(item?.Bounds.Height);
+            _tools.FontSize = InspectorText(item?.PointSize);
+            _tools.Rotation = InspectorText(item?.Rotation);
             _tools.Notes = CurrentSlide?.Notes ?? "";
             _tools.InspectorTitle = item?.Kind switch
             {
                 SlideObjectKind.Image => "图片", SlideObjectKind.Text => "文本对象", SlideObjectKind.Table => "表格", SlideObjectKind.Chart => "图表",
                 SlideObjectKind.Media => item?.Media?.Kind == SlideMediaKind.Audio ? "音频对象" : "视频对象",
+                SlideObjectKind.Group => "对象组合",
                 null => "幻灯片", _ => "形状对象"
             };
             _tools.Table.Load(_selection.Count == 1 ? item : null, _tableSelection);
@@ -416,8 +418,6 @@ public partial class PowerPointEditor : DocumentPane
             _tools.InspectorDirty = false;
         }
         finally { _updatingInspector = false; }
-
-        static string Format(double? value) => value?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
     }
 
     private bool ApplyInspector()
@@ -445,17 +445,28 @@ public partial class PowerPointEditor : DocumentPane
                     Report?.Invoke("变形匹配名最多 180 个字符，请使用不含前缀感叹号的名称。");
                     return false;
                 }
-                if (!InspectorNumber(_tools.Left, out double x) || !InspectorNumber(_tools.Top, out double y)
-                    || !InspectorNumber(_tools.Width, out double w) || !InspectorNumber(_tools.Height, out double h)
-                    || !InspectorNumber(_tools.FontSize, out double size) || !InspectorNumber(_tools.Rotation, out double rotation)
-                    || w is < 1 or > 14_400 || h is < 1 or > 14_400 || size is < 1 or > 400)
+                double minimum = item.Group is null ? 1 : 0;
+                if (!InspectorNumber(_tools.Left, item.Bounds.X, out double x) || !InspectorNumber(_tools.Top, item.Bounds.Y, out double y)
+                    || !InspectorNumber(_tools.Width, item.Bounds.Width, out double w) || !InspectorNumber(_tools.Height, item.Bounds.Height, out double h)
+                    || !InspectorNumber(_tools.FontSize, item.PointSize, out double size) || !InspectorNumber(_tools.Rotation, item.Rotation, out double rotation)
+                    || w < minimum || w > 14_400 || h < minimum || h > 14_400 || size is < 1 or > 400)
                 {
                     Report?.Invoke("请输入有效的坐标、尺寸、字号和旋转角度。");
                     return false;
                 }
                 shape = item with { Bounds = new(x, y, w, h), PointSize = size, Rotation = rotation % 360, MorphKey = key };
             }
-            if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media)
+            if (item.Group is { } group)
+            {
+                string name = _tools.Text;
+                if (!SlideObjectTree.ValidName(name))
+                {
+                    Report?.Invoke("组合名称需要填写 1–255 个有效字符。");
+                    return false;
+                }
+                shape = shape with { Group = group with { Name = name } };
+            }
+            else if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media)
                 shape = shape with { AlternateText = _tools.Text };
             else if (shape.Table is not null && _tools.Table.Dirty)
             {
@@ -491,12 +502,20 @@ public partial class PowerPointEditor : DocumentPane
     private static bool InspectorNumber(string value, out double number) =>
         double.TryParse(value, NumberStyles.Float, CultureInfo.CurrentCulture, out number) && double.IsFinite(number);
 
+    private static string InspectorText(double? value) => value?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";
+
+    private static bool InspectorNumber(string value, double original, out double number)
+    {
+        number = original;
+        return value == InspectorText(original) || InspectorNumber(value, out number);
+    }
+
     private void Fill(string value)
     {
         CommitPendingInput();
         if (SelectedObject is { } item)
         {
-            if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media)
+            if (item.Kind is SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group)
                 return;
             if (value == "Bold")
                 ChangeShape(item with { Bold = !item.Bold });
@@ -513,7 +532,7 @@ public partial class PowerPointEditor : DocumentPane
             return;
         var found = Enumerable.Range(0, deck.Slides.Length).Where(i =>
             deck.Slides[i].Notes.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase) ||
-            deck.Slides[i].Objects.Any(shape => (shape.RichText?.AccessibleText ?? shape.Text).Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
+            SlideObjectTree.All(deck.Slides[i].Objects).Any(shape => (shape.RichText?.AccessibleText ?? shape.Text).Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
                 || shape.AlternateText.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
                 || shape.Chart?.Title.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase) == true
                 || shape.Table?.Rows.Any(row => row.Cells.Any(cell => cell.Text.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase))) == true)).ToList();
@@ -777,11 +796,19 @@ public partial class PowerPointEditor : DocumentPane
                 _ => "已保留原始资源。此图形缺少可用的预览。"
             } : "";
         public Visibility ObjectVisibility => UiState.Visible(_owner.SelectedObject is not null);
-        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject?.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media));
-        public Visibility TypeVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) });
+        public Visibility FillVisibility => UiState.Visible(_owner.SelectedObject?.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group));
+        public Visibility TypeVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media or SlideObjectKind.Group) });
         public Visibility ObjectTextVisibility => UiState.Visible(_owner.SelectedObject is { Kind: not SlideObjectKind.Table, RichText: null });
         public Visibility CropVisibility => UiState.Visible(_owner.SelectedObject?.Crop is not null);
-        public string ObjectTextLabel => _owner.SelectedObject?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? "替代文字" : "对象文字";
+        public string ObjectTextLabel => _owner.SelectedObject?.Kind switch
+        {
+            SlideObjectKind.Group => "组合名称",
+            SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media => "替代文字",
+            _ => "对象文字"
+        };
+        public bool ObjectTextMultiline => _owner.SelectedObject?.Group is null;
+        public double ObjectTextHeight => ObjectTextMultiline ? 73 : 31;
+        public string ObjectTextAutomationName => ObjectTextMultiline ? "对象文字或替代文字" : "组合名称";
         public string InspectorTitle { get => _inspector; set => Set(ref _inspector, value); }
         public string SlideLabel { get => _slideLabel; set => Set(ref _slideLabel, value); }
         public string HiddenLabel { get => _hidden; set => Set(ref _hidden, value); }
@@ -809,7 +836,8 @@ public partial class PowerPointEditor : DocumentPane
         {
             Notify(nameof(ObjectVisibility)); Notify(nameof(FillVisibility)); Notify(nameof(TypeVisibility));
             Notify(nameof(CropVisibility)); Notify(nameof(ObjectTextLabel));
-            Notify(nameof(ObjectTextVisibility));
+            Notify(nameof(ObjectTextVisibility)); Notify(nameof(ObjectTextMultiline)); Notify(nameof(ObjectTextHeight));
+            Notify(nameof(ObjectTextAutomationName));
             Notify(nameof(SelectedChartVisibility));
             Notify(nameof(SelectedPictureVisibility));
             Notify(nameof(SelectedMediaVisibility));

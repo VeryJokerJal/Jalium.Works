@@ -81,7 +81,7 @@ internal sealed class SlideDesignProjection
                 binding.UseMasterColorMap && binding.ColorMap is not null))
                 throw new InvalidDataException("幻灯片的原生版式关系或颜色映射无效。");
             if (slide is null || slide.Objects.IsDefault) continue;
-            foreach (var shape in slide.Objects)
+            foreach (var shape in SlideObjectTree.All(slide.Objects))
             {
                 if (shape?.Design is not { } style) continue;
                 if (slide.Design is null || (style.Inherited & ~SlideInheritedFormatting.All) != 0 ||
@@ -98,7 +98,7 @@ internal sealed class SlideDesignProjection
     internal static void ValidateWithoutDesign(ImmutableArray<Slide> slides)
     {
         if (!slides.IsDefault && slides.Any(slide => slide is not null &&
-            (slide.Design is not null || !slide.Objects.IsDefault && slide.Objects.Any(shape => shape?.Design is not null))))
+            (slide.Design is not null || !slide.Objects.IsDefault && SlideObjectTree.All(slide.Objects).Any(shape => shape.Design is not null))))
             throw new InvalidDataException("幻灯片引用了缺失的母版和版式。");
     }
 
@@ -122,20 +122,20 @@ internal sealed class SlideDesignProjection
         var theme = _themes[master.ThemeId];
         var map = binding.UseMasterColorMap ? master.ColorMap : binding.ColorMap ?? layout.ColorMap ?? master.ColorMap;
         string? background = ResolveColor(binding.Background ?? layout.Background ?? master.Background, theme, map) ?? "#FFFFFF";
-        ImmutableArray<SlideObject>.Builder? changed = null;
-        for (int index = 0; index < slide.Objects.Length; index++)
+        int index = -1;
+        var objects = SlideObjectTree.Map(slide.Objects, shape =>
         {
-            var shape = slide.Objects[index];
+            index++;
             var resolved = shape.Design is { } style
                 ? ResolveObject(shape, style, layout, master, theme, map, slideWidth, index, preserveFallbackGeometry) : shape;
             if (shape.RichText is { } rich && ResolveRichText(rich, theme, map) is { } text)
                 resolved = resolved with { RichText = text };
-            if (resolved != shape) (changed ??= slide.Objects.ToBuilder())[index] = resolved;
-        }
+            return resolved == shape ? shape : resolved;
+        });
         var artwork = binding.ShowMasterArtwork
             ? ResolveArtwork(slide.InheritedArtwork, layout.ShowMasterArtwork, layout, master, theme, slideWidth) : [];
-        return changed is null && background == slide.Background && artwork == slide.InheritedArtwork ? slide :
-            slide with { Background = background, Objects = changed is null ? slide.Objects : changed.MoveToImmutable(), InheritedArtwork = artwork };
+        return objects == slide.Objects && background == slide.Background && artwork == slide.InheritedArtwork ? slide :
+            slide with { Background = background, Objects = objects, InheritedArtwork = artwork };
     }
 
     private ImmutableArray<SlideObject> ResolveArtwork(ImmutableArray<SlideObject> previous, bool showMaster,
@@ -263,7 +263,7 @@ internal sealed class SlideDesignProjection
             matched.Add(target.Index);
             return shape with { Design = style with { PlaceholderIndex = target.Index, PlaceholderType = target.Type } };
         }).ToImmutableArray();
-        var ids = shapes.Select(shape => shape.Id).ToHashSet();
+        var ids = SlideObjectTree.All(shapes).Select(shape => shape.Id).ToHashSet();
         return slide with { Design = binding, Objects = shapes.AddRange(CreatePlaceholders(slide.Id, layout, matched, ids)) };
     }
 
@@ -293,13 +293,11 @@ internal sealed class SlideDesignProjection
             edited = edited with { Design = edited.Design with { Background = new SlidePaint(edited.Background) } };
         if (edited.Objects == previous.Objects || edited.Objects.IsDefault) return edited;
         var old = new Dictionary<Guid, SlideObject>(previous.Objects.Length);
-        foreach (var shape in previous.Objects) old.TryAdd(shape.Id, shape);
-        ImmutableArray<SlideObject>.Builder? changed = null;
-        for (int index = 0; index < edited.Objects.Length; index++)
+        foreach (var shape in SlideObjectTree.All(previous.Objects)) old.TryAdd(shape.Id, shape);
+        var objects = SlideObjectTree.Map(edited.Objects, shape =>
         {
-            var shape = edited.Objects[index];
-            if (shape?.Design is not { } style || !old.TryGetValue(shape.Id, out var original) || style != original.Design)
-                continue;
+            if (shape.Design is not { } style || !old.TryGetValue(shape.Id, out var original) || style != original.Design)
+                return shape;
             var fields = style.Inherited;
             Clear(shape.Bounds != original.Bounds, SlideInheritedFormatting.Bounds);
             Clear(shape.Rotation != original.Rotation, SlideInheritedFormatting.Rotation);
@@ -320,14 +318,14 @@ internal sealed class SlideDesignProjection
                 LatinFont = shape.TextBox?.LatinFont == original.TextBox?.LatinFont ? style.LatinFont : shape.TextBox?.LatinFont,
                 EastAsianFont = shape.TextBox?.EastAsianFont == original.TextBox?.EastAsianFont ? style.EastAsianFont : shape.TextBox?.EastAsianFont
             };
-            if (local != style) (changed ??= edited.Objects.ToBuilder())[index] = shape with { Design = local };
+            return local == style ? shape : shape with { Design = local };
 
             void Clear(bool editedField, SlideInheritedFormatting field)
             {
                 if (editedField) fields &= ~field;
             }
-        }
-        return changed is null ? edited : edited with { Objects = changed.MoveToImmutable() };
+        });
+        return objects == edited.Objects ? edited : edited with { Objects = objects };
     }
 
     internal static bool IsTitle(string? type) => type is "title" or "ctrTitle";

@@ -180,7 +180,7 @@ internal static partial class OpenXmlFormat
         {
             if (!_threads.Contains(slide.Id)) return;
             string file = $"comments/comment{number}.xml";
-            var shapes = slide.Objects.ToDictionary(item => item.Id);
+            var shapes = SlideObjectTree.Project(slide.Objects, includeGroups: true).ToDictionary(item => item.Id);
             var list = new XElement(P + "cmLst", new XAttribute(XNamespace.Xmlns + "p", P),
                 new XAttribute(XNamespace.Xmlns + "jr", ReviewNamespace));
             foreach (var (thread, order) in _threads[slide.Id])

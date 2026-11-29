@@ -30,12 +30,14 @@ public sealed record CleanPresentation(SlideCleanupOperations Operations) : Docu
                     var updated = item;
                     if (fitObjects && SlideCleanup.Fit(item, deck) is { } fit)
                         updated = updated with { Bounds = fit };
-                    if (removeLinks && item.ClickAction?.Kind == SlideActionKind.External)
-                        updated = updated with { ClickAction = null };
                     if (!ReferenceEquals(item, updated)) (objects ??= slide.Objects.ToBuilder())[itemIndex] = updated;
                 }
-                if (objects is not null)
-                    (slides ??= deck.Slides.ToBuilder())[index] = slide with { Objects = objects.MoveToImmutable() };
+                var updatedObjects = objects?.MoveToImmutable() ?? slide.Objects;
+                if (removeLinks)
+                    updatedObjects = SlideObjectTree.Map(updatedObjects, item => item.ClickAction?.Kind != SlideActionKind.External
+                        ? item : item with { ClickAction = null });
+                if (updatedObjects != slide.Objects)
+                    (slides ??= deck.Slides.ToBuilder())[index] = slide with { Objects = updatedObjects };
             }
         }
         var assets = Operations.HasFlag(SlideCleanupOperations.RemoveUnusedImages)
@@ -75,21 +77,30 @@ internal static class SlideCleanup
         if (paint.Width > deck.Width || paint.Height > deck.Height || !Outside(item, deck)) return null;
         var bounds = item.Bounds with
         {
-            X = Math.Clamp(paint.X, 0, deck.Width - paint.Width) + (paint.Width - item.Bounds.Width) / 2,
-            Y = Math.Clamp(paint.Y, 0, deck.Height - paint.Height) + (paint.Height - item.Bounds.Height) / 2
+            X = item.Bounds.X + Math.Clamp(paint.X, 0, deck.Width - paint.Width) - paint.X,
+            Y = item.Bounds.Y + Math.Clamp(paint.Y, 0, deck.Height - paint.Height) - paint.Y
         };
         return double.IsFinite(bounds.X) && double.IsFinite(bounds.Y) && !Outside(item with { Bounds = bounds }, deck) ? bounds : null;
     }
 
     private static LogicalBounds PaintedBounds(SlideObject item)
     {
+        if (item.Group is not null)
+        {
+            var children = SlideObjectTree.Project(item).Select(PaintedBounds).ToArray();
+            double left = children.Min(bounds => bounds.X), top = children.Min(bounds => bounds.Y);
+            return new(left, top, children.Max(bounds => bounds.X + bounds.Width) - left,
+                children.Max(bounds => bounds.Y + bounds.Height) - top);
+        }
         var bounds = item.Bounds;
         if (item.Rotation % 360 == 0 && item.Stroke is null && item.Kind != SlideObjectKind.Line) return bounds;
         double angle = item.Rotation % 360 * (Math.PI / 180);
         double cos = Math.Cos(angle), sin = Math.Sin(angle);
+        double lineX = item.FlipHorizontal ? -bounds.Width : bounds.Width;
+        double lineY = item.FlipVertical ? -bounds.Height : bounds.Height;
         var (width, height) = item.Kind switch
         {
-            SlideObjectKind.Line => (Math.Abs(bounds.Width * cos - bounds.Height * sin), Math.Abs(bounds.Width * sin + bounds.Height * cos)),
+            SlideObjectKind.Line => (Math.Abs(lineX * cos - lineY * sin), Math.Abs(lineX * sin + lineY * cos)),
             SlideObjectKind.Ellipse when item.Text.Length == 0 =>
                 (Math.Sqrt(Math.Pow(bounds.Width * cos, 2) + Math.Pow(bounds.Height * sin, 2)),
                     Math.Sqrt(Math.Pow(bounds.Width * sin, 2) + Math.Pow(bounds.Height * cos, 2))),

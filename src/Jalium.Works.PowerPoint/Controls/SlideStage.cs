@@ -124,7 +124,7 @@ public partial class SlideStage : Control
         if (frame.Scale > 0 && frame.Bounds.Contains(point))
         {
             var local = frame.DocumentPoint(point);
-            var selected = _slide.Objects.Reverse().FirstOrDefault(shape => Hit(shape, local));
+            var selected = SlideActionHitTest.Find(_slide, local.X, local.Y, 5 / frame.Scale, boundsForRoot: true)?.Root;
             var target = selected is null ? local : Unrotate(selected, local);
             bool toggle = (e.KeyboardModifiers & ModifierKeys.Control) != 0;
             bool preserve = !toggle && selected is not null && _selection.Count > 1 && _selection.Contains(selected.Id);
@@ -146,8 +146,6 @@ public partial class SlideStage : Control
             SelectionChanged?.Invoke(this, new SlidePick(null));
         e.Handled = true;
     }
-
-    private static bool Hit(SlideObject item, Point point) => AsRect(item.Bounds).Contains(Unrotate(item, point));
 
     private static Rect AsRect(LogicalBounds bounds) => new(bounds.X, bounds.Y, bounds.Width, bounds.Height);
 
@@ -494,7 +492,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         {
             double opacity = opacities?.GetValueOrDefault(item.Id, 1) ?? 1;
             bool selected = SelectedObjects.Contains(item.Id);
-            DrawObject(context, item, area, scale, opacity, selected, selected ? PreviewTransform : null, null);
+            DrawObject(context, item, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities);
         }
         if (EditingView is { } view) DrawGuides(context, area, scale, view, PreviewTransform);
         context.Pop();
@@ -522,14 +520,32 @@ public sealed partial class SlideArtwork : FrameworkElement
     }
 
     private void DrawObject(DrawingContext context, SlideObject item, Rect area, double scale, double opacity,
-        bool selected, SlideTranslation? preview, double? corner)
+        bool selected, SlideTranslation? preview, double? corner, ImmutableDictionary<Guid, double>? opacities = null)
     {
         if (opacity <= 0) return;
+        if (item.Group is { } group)
+        {
+            foreach (var child in group.Children)
+                DrawObject(context, SlideObjectTree.Place(item, child), area, scale,
+                    opacity * (opacities?.GetValueOrDefault(child.Id, 1) ?? 1), false, preview, null, opacities);
+            if (selected)
+            {
+                var frame = ScreenBounds();
+                bool rotated = item.Rotation != 0;
+                if (rotated) context.PushTransform(new RotateTransform(item.Rotation, frame.Left + frame.Width / 2, frame.Top + frame.Height / 2));
+                var pen = new Pen(SelectionBrush, 1.5) { DashStyle = new DashStyle([5d, 3d], 0) };
+                context.DrawRectangle(null, pen, frame);
+                if (rotated) context.Pop();
+            }
+            return;
+        }
         if (opacity < 1) context.PushOpacity(opacity);
-        var bounds = new Rect(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
-            area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);
+        var bounds = ScreenBounds();
         var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
         if (item.Rotation != 0) context.PushTransform(new RotateTransform(item.Rotation, center.X, center.Y));
+        bool reflected = SlideObjectTree.ReflectArtwork(item);
+        if (reflected)
+            context.PushTransform(new ScaleTransform(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1, center.X, center.Y));
         var brush = ColorOf(item.Fill, null);
         var outline = item.Stroke is { } stroke ? new Pen(ColorOf(stroke, DefaultInk)!, Math.Max(.65, scale)) : null;
         if (corner is { } radius)
@@ -571,9 +587,13 @@ public sealed partial class SlideArtwork : FrameworkElement
             Text(context, item with { Text = prompt, Color = "#5C6E64",
                 Bold = false, PointSize = Math.Min(16, item.PointSize) }, bounds, scale);
         }
+        if (reflected) context.Pop();
         if (selected) context.DrawRectangle(null, new Pen(SelectionBrush, 1.5), bounds);
         if (item.Rotation != 0) context.Pop();
         if (opacity < 1) context.Pop();
+
+        Rect ScreenBounds() => new(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
+            area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);
     }
 
     private void DrawChart(DrawingContext context, SlideObject item, Rect bounds)
