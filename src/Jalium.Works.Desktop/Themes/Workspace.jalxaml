@@ -261,6 +261,9 @@
                   <ScrollViewer MaxHeight="250" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <widgets:WorkItemsControl ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.OpenDocumentMenuRow}" />
                   </ScrollViewer>
+                  <Border Height="1" Background="{DynamicResource Works.TabEdge}" Margin="4,5" />
+                  <widgets:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE8BB;" Content="退出工作区"
+                                      Command="{Binding ExitWorkspaceCommand}" />
                 </StackPanel>
               </Grid>
             </Border>

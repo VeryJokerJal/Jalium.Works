@@ -25,6 +25,7 @@ public partial class WorksWindow : Window
             throw new InvalidOperationException("工作区窗口布局缺少 Workspace。");
         if (restoreWorkspace) Shown += InitializeWorkspace;
         else _model.InitializeDetachedWindow();
+        Activated += (_, _) => group.WindowActivated(_model);
         Deactivated += (_, _) => Workspace.CancelTabDrag();
         Closing += OnClosing;
         SystemParameters.StaticPropertyChanged += SystemAppearanceChanged;
@@ -42,10 +43,16 @@ public partial class WorksWindow : Window
     internal WorkspaceModel Model => _model;
     internal bool IsClosingWorkspace => _closing || _approvedClose;
 
-    internal void CloseFailedTransfer()
+    internal void CloseApproved()
     {
         _approvedClose = true;
         Close();
+    }
+
+    internal void SetWorkspaceInputEnabled(bool enabled)
+    {
+        if (!enabled) Workspace.CancelTabDrag();
+        Workspace.IsEnabled = enabled;
     }
 
     internal Task<ContentDialogResult> ShowContentDialogAsync(ContentDialog dialog)
@@ -122,6 +129,7 @@ public partial class WorksWindow : Window
             return;
         switch (e.Key)
         {
+            case Key.Q when modifiers == (ModifierKeys.Control | ModifierKeys.Shift): _model.ExitWorkspaceCommand.Execute(null); break;
             case Key.V when modifiers == ModifierKeys.Control && TryOpenClipboardFiles(): break;
             case Key.S: _model.SaveActive(shift); break;
             case Key.O: _model.OpenCommand.Execute(null); break;

@@ -14,6 +14,38 @@ internal sealed record WorkspacePreferences(bool RecoveryEnabled = true, bool In
     public ImmutableArray<TextProofingTerm> ProofingDictionary { get; init; } = [];
     public List<StoredEditorView>? EditorViews { get; init; }
     public WorkspaceDocumentKey? ActiveDocument { get; init; }
+    public StoredWorkspaceLayout? Layout { get; init; }
+}
+
+internal sealed record WorkspaceWindowPlacement(double ScreenLeft, double ScreenTop, double Width, double Height, bool Maximized);
+
+internal sealed record StoredWorkspaceTab(WorkspaceDocumentKey Key, int? WorkbookWindowIndex = null,
+    WorkspaceEditorView? WorkbookView = null)
+{
+    internal bool SameAs(StoredWorkspaceTab other) => WorkspaceGroup.SameKey(Key, other.Key) &&
+        WorkbookWindowIndex == other.WorkbookWindowIndex &&
+        (WorkbookView is null ? other.WorkbookView is null : WorkbookView.SameAs(other.WorkbookView));
+}
+
+internal sealed record StoredWorkspaceWindow(WorkspaceWindowPlacement? Placement, List<StoredWorkspaceTab> Tabs, int ActiveTabIndex);
+
+internal sealed record StoredWorkspaceLayout(List<StoredWorkspaceWindow> Windows, int ActiveWindowIndex)
+{
+    internal bool SameAs(StoredWorkspaceLayout? prior)
+    {
+        if (prior?.Windows is not { } windows || ActiveWindowIndex != prior.ActiveWindowIndex || Windows.Count != windows.Count)
+            return false;
+        for (int index = 0; index < Windows.Count; index++)
+        {
+            var current = Windows[index];
+            if (windows[index] is not { Tabs: not null } other || current.Placement != other.Placement ||
+                current.ActiveTabIndex != other.ActiveTabIndex || current.Tabs.Count != other.Tabs.Count)
+                return false;
+            for (int slot = 0; slot < current.Tabs.Count; slot++)
+                if (other.Tabs[slot] is not { } tab || !current.Tabs[slot].SameAs(tab)) return false;
+        }
+        return true;
+    }
 }
 
 internal sealed class WorkspaceStorage

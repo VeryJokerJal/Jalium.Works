@@ -119,6 +119,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             if (ActiveTab is { } tab) _ = Run(() => DetachTabAsync(tab, null));
         }, () => ActiveTab is { } tab && CanMoveTab(tab));
+        ExitWorkspaceCommand = new(() => _ = Run(ExitWorkspaceAsync));
         Templates =
         [
             new("项目交付简报", "文字文档 · 交付与复盘", DocumentKind.Text, () => ApplyTemplate("项目交付简报", WorkspaceSamples.Brief)),
@@ -144,6 +145,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand TemplatesCommand { get; }
     public WorksCommand TabMenuCommand { get; }
     public WorksCommand DismissTabMenuCommand { get; }
+    public WorksCommand ExitWorkspaceCommand { get; }
     public WorksCommand SettingsCommand { get; }
     public WorksCommand NotesCommand { get; }
     public WorksCommand MailCommand { get; }
@@ -315,6 +317,24 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     {
         if (_initialized)
             return;
+        _group.Restoring = true;
+        WorkspaceModel activeWindow;
+        try { activeWindow = await InitializeWorkspaceAsync(); }
+        finally { _group.Restoring = false; }
+
+        _recoveryTimer.Start();
+        foreach (var workspace in _group.Windows) workspace.DetachTabCommand.Requery();
+        activeWindow._window.Activate();
+        _group.WindowActivated(activeWindow);
+        activeWindow.ActiveTab?.Editor.Activate();
+        await Run(PersistAsync);
+        if (Application.Current is WorksApplication application)
+            foreach (var file in application.InitialFiles)
+                await Run(() => activeWindow.OpenPathAsync(file));
+    }
+
+    private async Task<WorkspaceModel> InitializeWorkspaceAsync()
+    {
         try
         {
             var loaded = await Storage.LoadAsync();
@@ -326,6 +346,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         InitializeWindow();
 
         var activeOnStartup = Preferences.ActiveDocument;
+        var restoredRecovery = new HashSet<string>(PathComparer);
+        if (Preferences.Layout is { Windows.Count: > 0 } layout)
+        {
+            var activeWindow = await RestoreWindowLayoutAsync(layout, restoredRecovery);
+            int unplaced = await RestoreRecoveryAsync(Storage.RecoveryPaths().Where(path => !restoredRecovery.Contains(path))
+                .Take(Math.Min(12, MaximumTabs - Tabs.Count)), activate: ActiveTab is null);
+            ReportRecovered(restoredRecovery.Count + unplaced);
+            return activeWindow;
+        }
+
         var recoveryPaths = Storage.RecoveryPaths().Take(12).ToArray();
         var openPaths = Preferences.OpenPaths?.Take(MaximumTabs).ToArray() ?? [];
         int savedSlots = MaximumTabs - recoveryPaths.Length;
@@ -335,42 +365,43 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 continue;
             await Run(() => OpenPathAsync(path, activate: false, remember: false));
         }
-        int recoveredCount = 0;
-        foreach (var path in recoveryPaths)
-        {
-            await Run(async () =>
-            {
-                var session = await DocumentStore.RecoverAsync(path, _lifetime.Token);
-                string title = session.DisplayName ?? "未命名";
-                AddSession(session, title.EndsWith("（恢复）", StringComparison.Ordinal) ? title : title + "（恢复）",
-                    activate: true, recoveryPath: path);
-                recoveredCount++;
-            });
-        }
+        int recoveredCount = await RestoreRecoveryAsync(recoveryPaths, activate: true);
         foreach (string path in openPaths.Skip(savedSlots).Take(MaximumTabs - Tabs.Count))
         {
             if (!File.Exists(path)) continue;
             await Run(() => OpenPathAsync(path, activate: false, remember: false));
         }
-        if (recoveredCount > 0)
-            Inform($"已载入 {recoveredCount} 份未保存的恢复副本。保存时可以选择新的文件位置。");
-        RestoreActiveDocument(activeOnStartup);
-        _recoveryTimer.Start();
-        DetachTabCommand.Requery();
-        if (Application.Current is WorksApplication application)
-        {
-            foreach (var file in application.InitialFiles)
-                await Run(() => OpenPathAsync(file));
-        }
+        ReportRecovered(recoveredCount);
+        return RestoreActiveDocument(activeOnStartup) ?? this;
     }
 
-    private void RestoreActiveDocument(WorkspaceDocumentKey? selection)
+    private async Task<int> RestoreRecoveryAsync(IEnumerable<string> paths, bool activate)
     {
-        if (selection is null) return;
+        int count = 0;
+        foreach (var path in paths.ToArray())
+        {
+            await Run(async () =>
+            {
+                AddSession(await RecoverDocumentAsync(path), activate, recovery: true);
+                count++;
+            });
+        }
+        return count;
+    }
+
+    private void ReportRecovered(int count)
+    {
+        if (count > 0) Inform($"已载入 {count} 份未保存的恢复副本。保存时可以选择新的文件位置。");
+    }
+
+    private WorkspaceModel? RestoreActiveDocument(WorkspaceDocumentKey? selection)
+    {
+        if (selection is null) return null;
         var tab = selection.RecoveryId is { } id
             ? _group.Tabs.FirstOrDefault(view => view.Session.Path is null && WorkspaceDocumentKey.ReadRecoveryId(view) == id) : null;
         if (tab is null && selection.Path is { } path) tab = FindOpenTab(path);
         if (tab is not null) tab.Workspace.SelectTab(tab);
+        return tab?.Workspace;
     }
 
     private void InitializeWindow()
@@ -510,6 +541,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     internal async Task OpenPathAsync(string path, bool activate = true, bool remember = true)
     {
+        if (_group.Quitting || _group.Restoring && remember || _window.IsClosingWorkspace) return;
         path = Path.GetFullPath(path);
         string extension = Path.GetExtension(path).ToLowerInvariant();
         if (extension is ".eml" or ".jnotes" or ".ics" or ".vcf" &&
@@ -582,15 +614,19 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             tab.Workspace.Inform($"已打开目标文件，未找到书签 {name}。");
     }
 
-    private void AddSession(DocumentSession session, string title, bool activate = true, string? recoveryPath = null)
+    private void AddSession(DocumentSession session, string title, bool activate = true) =>
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate);
+
+    private void AddSession(WorkspaceDocument document, bool activate, bool recovery = false)
     {
+        if (_group.Quitting || _group.Restoring && activate && !recovery) return;
         if (Tabs.Count >= MaximumTabs)
             throw new InvalidOperationException("当前最多打开 24 个标签。");
-        var document = new WorkspaceDocument(session, title, recoveryPath ?? Storage.RecoveryPath(session.Snapshot.Document.Id));
+        var session = document.Session;
         var windows = session.Snapshot.Document is WorkbookDocument ? session.GetWorkbookWindows() : [];
         var primary = windows.FirstOrDefault(view => view.Visibility == WorkbookWindowVisibility.Visible) ?? windows.FirstOrDefault();
         var tab = new DocumentTab(this, document, primary?.Id);
-        _group.ApplyEditorView(tab, recoveryPath is not null);
+        _group.ApplyEditorView(tab, recovery);
         Tabs.Add(tab);
         if (activate) SelectTab(tab);
         else Notify(nameof(TabVisibility));
@@ -614,9 +650,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             _ = Run(() => SaveAsync(active, asCopy));
     }
 
-    internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false)
+    internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false, bool confirmExit = false)
     {
-        if (tab.Busy || !Tabs.Contains(tab) || !tab.Document.TryCommitInput())
+        if (_group.IsChangingWindows && !confirmExit || tab.Busy || !Tabs.Contains(tab) || !tab.Document.TryCommitInput())
             return false;
         tab.Busy = true;
         try { return await SaveDocumentAsync(tab, saveAs); }
@@ -868,7 +904,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     internal async Task CloseTabAsync(DocumentTab tab)
     {
         DismissTabMenu();
-        if (_window.IsClosingWorkspace || tab.Busy || !Tabs.Contains(tab) || !_closingTabs.Add(tab))
+        if (_group.IsChangingWindows || _window.IsClosingWorkspace || tab.Busy || !Tabs.Contains(tab) || !_closingTabs.Add(tab))
             return;
         DetachTabCommand.Requery();
         try
@@ -909,7 +945,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     private async Task<bool> ConfirmWindowCloseAsync()
     {
-        if (_closingTabs.Count != 0 || Tabs.Any(tab => tab.Busy))
+        if (_group.IsChangingWindows || _closingTabs.Count != 0 || Tabs.Any(tab => tab.Busy) || _group.PendingPaths.Count != 0)
         {
             Inform("文件操作正在进行，请在完成后关闭窗口。");
             return false;
@@ -917,8 +953,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         foreach (var tab in Tabs.ToArray())
             if (!await ConfirmClose(tab, !tab.Document.Views.Any(view => view.Workspace != this)))
                 return false;
-        if (_notes is not null) await _notes.FlushAsync(_lifetime.Token);
-        if (_mail is not null) await _mail.FlushAsync(_lifetime.Token);
+        await FlushPersonalWorkspacesAsync();
         _closing = true;
         _recoveryTimer.Stop();
         try
@@ -926,11 +961,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
             try
             {
+                await _group.PersistAsync(closing: this);
                 foreach (var tab in Tabs)
                     if (!tab.Document.Views.Any()) File.Delete(tab.Document.RecoveryPath);
             }
             finally { _group.RecoveryGate.Release(); }
-            await _group.PersistAsync(closing: this);
             foreach (var tab in Tabs) CloseWorkbookView(tab);
             return true;
         }
@@ -943,13 +978,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         }
     }
 
-    private async Task<bool> ConfirmClose(DocumentTab tab, bool lastView)
+    private async Task<bool> ConfirmClose(DocumentTab tab, bool lastView, bool confirmExit = false)
     {
         if (!tab.Editor.TryCommitPendingInput()) return false;
         if (!lastView || !tab.Session.IsDirty || tab.Session.IsReadOnly)
             return true;
         var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");
-        return answer == ContentDialogResult.Secondary || answer == ContentDialogResult.Primary && await SaveAsync(tab);
+        return answer == ContentDialogResult.Secondary || answer == ContentDialogResult.Primary && await SaveAsync(tab, confirmExit: confirmExit);
     }
 
     internal Task ShowNoticesAsync(DocumentTab tab) => Prompt("格式与兼容性", "打开文件时检测到以下格式差异。", null, null, "关闭",
@@ -975,7 +1010,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
 
     private async Task CheckpointAsync()
     {
-        if (!_initialized || _closing || _checkpointRunning) return;
+        if (!_initialized || _closing || _checkpointRunning || _group.IsChangingWindows) return;
         _checkpointRunning = true;
         try
         {

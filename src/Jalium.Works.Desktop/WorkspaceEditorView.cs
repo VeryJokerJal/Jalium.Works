@@ -37,7 +37,8 @@ internal sealed record WorkspaceEditorView(WordViewState? Word = null, ExcelView
         }
     }
 
-    internal bool SameAs(WorkspaceEditorView prior) => Word == prior.Word && PowerPoint == prior.PowerPoint && Pdf == prior.Pdf &&
+    internal bool SameAs(WorkspaceEditorView? prior) => prior is not null && Word == prior.Word &&
+        PowerPoint == prior.PowerPoint && Pdf == prior.Pdf &&
         SameExcelView(Excel, prior.Excel);
 
     private static bool SameExcelView(ExcelViewState? left, ExcelViewState? right) =>

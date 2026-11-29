@@ -4,7 +4,7 @@ namespace Jalium.Works.Desktop;
 
 internal sealed partial class WorkspaceModel
 {
-    internal bool CanMoveTab(DocumentTab tab) => _initialized && !_window.IsClosingWorkspace &&
+    internal bool CanMoveTab(DocumentTab tab) => _initialized && !_group.IsChangingWindows && !_window.IsClosingWorkspace &&
         !tab.Busy && !_closingTabs.Contains(tab) && Tabs.Contains(tab);
 
     internal Task ReorderTabAsync(DocumentTab tab, int destination)
@@ -54,7 +54,7 @@ internal sealed partial class WorkspaceModel
             _page = previousPage;
             _active = previousTab;
             RefreshRoute();
-            destination.CloseFailedTransfer();
+            destination.CloseApproved();
             throw;
         }
         return PersistAsync();

@@ -9,6 +9,8 @@ internal sealed class WorkspaceGroup
     private readonly List<StoredEditorView> _editorViews = [];
     private WorkspacePreferences _preferences = new();
     private WorkspaceDocumentKey? _savedSelection;
+    private StoredWorkspaceLayout? _savedLayout;
+    private WorkspaceModel? _lastActive;
     private long _viewVersion, _savedViewVersion;
 
     internal WorkspaceStorage Storage { get; } = new();
@@ -16,7 +18,11 @@ internal sealed class WorkspaceGroup
     internal SemaphoreSlim RecoveryGate { get; } = new(1, 1);
     internal HashSet<string> PendingPaths { get; } = new(WorkspaceModel.PathComparer);
     internal WorkspaceModel? Primary => _workspaces.FirstOrDefault();
+    internal IReadOnlyList<WorkspaceModel> Windows => _workspaces;
     internal IEnumerable<DocumentTab> Tabs => _workspaces.SelectMany(workspace => workspace.Tabs);
+    internal bool Restoring { get; set; }
+    internal bool Quitting { get; set; }
+    internal bool IsChangingWindows => Restoring || Quitting;
 
     internal WorkspacePreferences Preferences
     {
@@ -31,6 +37,7 @@ internal sealed class WorkspaceGroup
     }
 
     internal void Register(WorkspaceModel workspace) => _workspaces.Add(workspace);
+    internal void WindowActivated(WorkspaceModel workspace) => _lastActive = workspace;
 
     internal void LoadPreferences(WorkspacePreferences settings)
     {
@@ -40,6 +47,7 @@ internal sealed class WorkspaceGroup
                 (key.Path is { Length: > 0 } && System.IO.Path.IsPathFullyQualified(key.Path) || key is { Path: null, RecoveryId: not null }))
                 _editorViews.Add(entry);
         _savedSelection = settings.ActiveDocument;
+        _savedLayout = settings.Layout;
         Preferences = settings;
     }
 
@@ -76,13 +84,14 @@ internal sealed class WorkspaceGroup
         _viewVersion++;
     }
 
-    private static bool SameKey(WorkspaceDocumentKey? left, WorkspaceDocumentKey? right) =>
+    internal static bool SameKey(WorkspaceDocumentKey? left, WorkspaceDocumentKey? right) =>
         left is null || right is null ? left == right :
         left.RecoveryId == right.RecoveryId && WorkspaceModel.PathComparer.Equals(left.Path, right.Path);
 
     internal void Unregister(WorkspaceModel workspace)
     {
         if (!_workspaces.Remove(workspace)) return;
+        if (ReferenceEquals(_lastActive, workspace)) _lastActive = null;
         if (Primary is { } primary)
         {
             if (Application.Current is { } application && ReferenceEquals(application.MainWindow, workspace.Window))
@@ -91,23 +100,28 @@ internal sealed class WorkspaceGroup
         }
     }
 
-    internal async Task PersistAsync(WorkspaceModel? closing = null, bool onlyViewChanges = false)
+    internal async Task PersistAsync(WorkspaceModel? closing = null, bool onlyViewChanges = false, WorkspaceModel? exiting = null)
     {
+        if (Restoring || Quitting && exiting is null) return;
         foreach (var tab in Tabs) CaptureFileView(tab);
 
         var workspaces = _workspaces.Where(workspace => !workspace.CloseCommitted && !ReferenceEquals(workspace, closing)).ToArray();
+        bool keepRecovery = Preferences.RecoveryEnabled && exiting is null && (workspaces.Length > 0 || closing is null);
         if (workspaces.Length == 0 && closing is not null) workspaces = [closing];
-        var active = (workspaces.FirstOrDefault(workspace => workspace.Window.IsActive) ?? workspaces.FirstOrDefault())?.ActiveTab;
-        var selection = active is null ? null :
-            new WorkspaceDocumentKey(active.Session.Path,
-                active.Session.IsDirty ? WorkspaceDocumentKey.ReadRecoveryId(active) : null);
+        int activeIndex = Array.IndexOf(workspaces, exiting ?? _lastActive);
+        if (activeIndex < 0) activeIndex = Math.Max(0, Array.FindIndex(workspaces, workspace => workspace.Window.IsActive));
+        var layout = new StoredWorkspaceLayout(workspaces.Select(workspace => workspace.CaptureWindow(keepRecovery)).ToList(), activeIndex);
+        var selected = workspaces.ElementAtOrDefault(activeIndex)?.ActiveTab;
+        var selection = selected is null ? null : WorkspaceModel.StoredKey(selected, keepRecovery);
         long version = _viewVersion;
-        if (onlyViewChanges && version == _savedViewVersion && SameKey(selection, _savedSelection)) return;
+        if (onlyViewChanges && version == _savedViewVersion && SameKey(selection, _savedSelection) && layout.SameAs(_savedLayout))
+            return;
 
         var paths = workspaces.SelectMany(workspace => workspace.Tabs)
             .Select(tab => tab.Session.Path).OfType<string>().Distinct(WorkspaceModel.PathComparer).ToList();
-        await Storage.SaveAsync(Preferences with { OpenPaths = paths, ActiveDocument = selection, EditorViews = [.. _editorViews] });
+        await Storage.SaveAsync(Preferences with { OpenPaths = paths, ActiveDocument = selection, EditorViews = [.. _editorViews], Layout = layout });
         _savedViewVersion = version;
         _savedSelection = selection;
+        _savedLayout = layout;
     }
 }

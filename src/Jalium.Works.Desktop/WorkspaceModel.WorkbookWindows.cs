@@ -62,7 +62,7 @@ internal sealed partial class WorkspaceModel
                 target.RemoveTab(tab);
                 tab.Dispose();
             }
-            window.CloseFailedTransfer();
+            window.CloseApproved();
             throw;
         }
     }

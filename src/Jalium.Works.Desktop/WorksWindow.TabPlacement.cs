@@ -53,6 +53,48 @@ public partial class WorksWindow
 
     private const double TwipsPerDip = 15;
 
+    internal WorkspaceWindowPlacement? CaptureWorkspacePlacement()
+    {
+        if (Handle == 0) return null;
+        var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        if (bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
+            !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height) || bounds.Width <= 0 || bounds.Height <= 0)
+            return null;
+        return new(bounds.Left * DpiScale, bounds.Top * DpiScale, bounds.Width, bounds.Height, WindowState == WindowState.Maximized);
+    }
+
+    internal void PlaceWorkspaceWindow(WorkspaceWindowPlacement saved)
+    {
+        if (!double.IsFinite(saved.ScreenLeft) || !double.IsFinite(saved.ScreenTop) || !double.IsFinite(saved.Width) ||
+            !double.IsFinite(saved.Height) || saved.Width <= 0 || saved.Height <= 0)
+            return;
+        var anchor = new Point(Math.Clamp(saved.ScreenLeft, int.MinValue, int.MaxValue), Math.Clamp(saved.ScreenTop, int.MinValue, int.MaxValue));
+        var preferred = new Size(saved.Width, saved.Height);
+        var minimum = new Size(MinWidth, MinHeight);
+        double scale = OperatingSystem.IsWindows() ? Math.Max(1, GetDpiForSystem() / 96.0) :
+            OperatingSystem.IsLinux() ? GetPlatformDpiScale() : DpiScale;
+        var workArea = OperatingSystem.IsWindows() ? GetWindowsWorkArea(anchor, scale) :
+            OperatingSystem.IsLinux() && GetPlatform() == LinuxX11 ? GetX11WorkArea(anchor) : Rect.Empty;
+        if (workArea.IsEmpty || scale <= 0)
+        {
+            Width = Math.Clamp(saved.Width, MinWidth, Math.Max(MinWidth, SystemParameters.WorkArea.Width));
+            Height = Math.Clamp(saved.Height, MinHeight, Math.Max(MinHeight, SystemParameters.WorkArea.Height));
+        }
+        else
+        {
+            PlaceWithin(workArea, anchor, preferred, minimum, scale, offsetX: 0, offsetY: 0);
+            if (Handle == 0) SourceInitialized += CompletePlacement;
+            else if (DpiScale != scale) PlaceWithin(workArea, anchor, preferred, minimum, DpiScale, offsetX: 0, offsetY: 0);
+        }
+        if (saved.Maximized) WindowState = WindowState.Maximized;
+
+        void CompletePlacement(object? sender, EventArgs args)
+        {
+            SourceInitialized -= CompletePlacement;
+            if (DpiScale != scale) PlaceWithin(workArea, anchor, preferred, minimum, DpiScale, offsetX: 0, offsetY: 0);
+        }
+    }
+
     internal WorkbookWindowBounds? CaptureWorkbookWindowBounds()
     {
         if (WindowState != WindowState.Normal || ActualWidth <= 0 || ActualHeight <= 0) return null;
@@ -89,7 +131,7 @@ public partial class WorksWindow
         }
     }
 
-    private void PlaceWithin(Rect area, Point anchor, Size preferred, Size minimum, double scale)
+    private void PlaceWithin(Rect area, Point anchor, Size preferred, Size minimum, double scale, double offsetX = 108, double offsetY = 35)
     {
         WindowStartupLocation = WindowStartupLocation.Manual;
         double availableWidth = area.Width / scale;
@@ -100,8 +142,8 @@ public partial class WorksWindow
         Height = Math.Clamp(preferred.Height, MinHeight, availableHeight);
         double left = area.Left / scale;
         double top = area.Top / scale;
-        Left = Math.Clamp(anchor.X / scale - 108, left, left + (availableWidth - Width));
-        Top = Math.Clamp(anchor.Y / scale - 35, top, top + (availableHeight - Height));
+        Left = Math.Clamp(anchor.X / scale - offsetX, left, left + (availableWidth - Width));
+        Top = Math.Clamp(anchor.Y / scale - offsetY, top, top + (availableHeight - Height));
     }
 
     private static Rect GetWindowsWorkArea(Point anchor, double scale)
