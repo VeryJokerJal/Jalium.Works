@@ -42,6 +42,7 @@ public partial class WorksWindow
             if (!workArea.IsEmpty && scale > 0)
             {
                 PlaceWithin(workArea, anchor, preferred, minimum, scale);
+                if (windowPosition.HasValue) SourceInitialized += MarkX11UserPosition;
                 return;
             }
         }
@@ -49,6 +50,25 @@ public partial class WorksWindow
         // On Wayland the compositor places top-level windows.
         Width = preferred.Width;
         Height = preferred.Height;
+    }
+
+    private void MarkX11UserPosition(object? sender, EventArgs args)
+    {
+        SourceInitialized -= MarkX11UserPosition;
+        if (Handle == 0) return;
+        var display = XOpenDisplay(0);
+        if (display == 0) return;
+        try
+        {
+            // The window manager reads this hint on the first map. Preserve the toolkit's size hints.
+            var window = (nuint)Handle;
+            if (XGetWMNormalHints(display, window, out var hints, out _) == 0) hints = default;
+            hints.Flags |= X11UserPosition;
+            hints.X = (int)Math.Round(Left * DpiScale);
+            hints.Y = (int)Math.Round(Top * DpiScale);
+            XSetWMNormalHints(display, window, in hints);
+        }
+        finally { _ = XCloseDisplay(display); }
     }
 
     private const double TwipsPerDip = 15;
@@ -180,7 +200,9 @@ public partial class WorksWindow
 
     private const uint MonitorDefaultToNearest = 2;
     private const int LinuxX11 = 2;
+    private const int X11UserPosition = 1;
     private const string PlatformLibrary = "jalium.native.platform";
+    private const string X11Library = "libX11.so.6";
 
     [LibraryImport("user32.dll")]
     private static partial uint GetDpiForSystem();
@@ -202,6 +224,29 @@ public partial class WorksWindow
 
     [LibraryImport(PlatformLibrary, EntryPoint = "jalium_platform_get_monitor_info")]
     private static partial int GetPlatformMonitorInfo(int index, out PlatformMonitor info);
+
+    [LibraryImport(X11Library)]
+    private static partial nint XOpenDisplay(nint displayName);
+
+    [LibraryImport(X11Library)]
+    private static partial int XCloseDisplay(nint display);
+
+    [LibraryImport(X11Library)]
+    private static partial int XGetWMNormalHints(nint display, nuint window, out XSizeHints hints, out nint supplied);
+
+    [LibraryImport(X11Library)]
+    private static partial void XSetWMNormalHints(nint display, nuint window, in XSizeHints hints);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct XSizeHints
+    {
+        internal nint Flags;
+        internal int X, Y, Width, Height;
+        internal int MinWidth, MinHeight, MaxWidth, MaxHeight;
+        internal int WidthIncrement, HeightIncrement;
+        internal int MinAspectX, MinAspectY, MaxAspectX, MaxAspectY;
+        internal int BaseWidth, BaseHeight, Gravity;
+    }
 
     [StructLayout(LayoutKind.Sequential)]
     private struct ScreenPoint { internal int X, Y; }
