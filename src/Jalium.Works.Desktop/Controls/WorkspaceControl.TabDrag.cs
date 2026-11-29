@@ -172,6 +172,14 @@ public partial class WorkspaceControl
 
     private void UpdateTabDrag(TabDrag drag, Point position)
     {
+        // MouseEnter can queue a tooltip before PreviewMouseMove reaches the drag handler.
+        for (var hovered = Mouse.DirectlyOver as Visual; hovered is not null && !ReferenceEquals(hovered, this);
+            hovered = VisualTreeHelper.GetParent(hovered) as Visual)
+        {
+            if (hovered is FrameworkElement { ToolTip: not null } owner)
+                ToolTipService.HideToolTip(owner);
+        }
+
         var viewport = TabViewport();
         drag.Position = position;
         drag.Detach = IsDetachedDrop(position, viewport);

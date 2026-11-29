@@ -20,7 +20,12 @@ public partial class WorkspaceControl : Control
 
     internal void RevealTab(DocumentTab tab, bool restoreFocus = false) => Dispatcher.BeginInvoke(() =>
     {
-        if (_tabItems?.ItemContainerGenerator.ContainerFromItem(tab) is not FrameworkElement item)
+        if (_tabItems is not { } items)
+            return;
+
+        // A collection move can leave containers at their old positions until the next layout.
+        items.UpdateLayout();
+        if (items.ItemContainerGenerator.ContainerFromItem(tab) is not FrameworkElement item)
             return;
 
         item.BringIntoView();
