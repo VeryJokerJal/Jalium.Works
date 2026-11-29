@@ -56,8 +56,8 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
             {
                 byte opacity = PictureAlpha(item);
                 if (opacity == 0) continue;
-                var outline = item.PictureMask is SlidePictureMask.Rectangle or SlidePictureMask.Ellipse ? null
-                    : SlidePictureGeometry.Outline(item.PictureMask, frame, item.PictureMaskAdjustments);
+                var outline = item.HasPictureOutline && item.PictureMask != SlidePictureMask.Ellipse
+                    ? SlidePictureGeometry.Outline(item, frame) : null;
                 segments += outline?.Length ?? 0;
                 if (segments > MaximumSegments) return null;
                 if (item.Visual is { Kind: SlideVisualKind.Svg } svg && Vector(svg.AssetId) is { } vector)

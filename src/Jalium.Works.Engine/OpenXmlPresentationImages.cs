@@ -67,10 +67,17 @@ internal static partial class OpenXmlFormat
             Number(Attr(region, "r")) / 100_000, Number(Attr(region, "b")) / 100_000) : null;
 
     private static SlidePictureMask ReadPictureMask(XElement? properties, out ImmutableArray<SlidePictureMaskAdjustment> adjustments,
-        out bool limited)
+        out SlidePicturePath? outline, out bool limited)
     {
         adjustments = default;
-        limited = Child(properties, "custGeom") is not null;
+        outline = null;
+        limited = false;
+        if (Child(properties, "custGeom") is { } custom)
+        {
+            outline = ReadPictureOutline(properties!, custom);
+            limited = outline is null || Child(properties, "prstGeom") is not null;
+            return SlidePictureMask.Rectangle;
+        }
         if (Child(properties, "prstGeom") is not { } geometry) return SlidePictureMask.Rectangle;
         if (!SlidePictureGeometry.TryReadMask(Attr(geometry, "prst") ?? "", out var mask))
         {
@@ -97,7 +104,7 @@ internal static partial class OpenXmlFormat
         return mask;
     }
 
-    private static XElement WritePictureMask(SlideObject item) =>
+    private static XElement WritePictureMask(SlideObject item) => item.PictureOutline is { } outline ? WritePictureOutline(outline) :
         new(A + "prstGeom", new XAttribute("prst", SlidePictureGeometry.NativeName(item.PictureMask)),
             new XElement(A + "avLst", item.PictureMaskAdjustments.IsDefaultOrEmpty ? null :
                 item.PictureMaskAdjustments.Select(adjustment => new XElement(A + "gd",

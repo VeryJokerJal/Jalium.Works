@@ -34,8 +34,8 @@ public partial class SlideStage
 
     internal void SetPictureCropMask(SlidePictureMask mask)
     {
-        if (_pictureCrop is not { } mode || mode.Draft.PictureMask == mask) return;
-        mode.Draft = mode.Draft with { PictureMask = mask, PictureMaskAdjustments = default };
+        if (_pictureCrop is not { } mode || mode.Draft.PictureMask == mask && mode.Draft.PictureOutline is null) return;
+        mode.Draft = mode.Draft with { PictureMask = mask, PictureMaskAdjustments = default, PictureOutline = null };
         Focus();
         UpdatePictureCrop();
     }
@@ -50,6 +50,7 @@ public partial class SlideStage
 
     internal bool CommitPictureCrop()
     {
+        if (IsDrawingPictureOutline) return false;
         if (_pictureCrop is not { } mode) return true;
         var draft = mode.Draft;
         if (draft != mode.Original && PictureCropCompleted?.Invoke(mode.Slide, draft) != true) return false;
@@ -61,7 +62,9 @@ public partial class SlideStage
     {
         if (_pictureCrop is null) return;
         _pictureCrop = null;
-        if (_pictureCropDrag is not null) CancelDrag();
+        bool heldOutlineGrip = _pictureOutline?.Drag is not null;
+        _pictureOutline = null;
+        if (_pictureCropDrag is not null || heldOutlineGrip) CancelDrag();
         UpdatePictureCrop();
     }
 

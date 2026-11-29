@@ -31,22 +31,29 @@ internal sealed class SlidePictureCrop
 
     internal SlideObject Source => _picture with
     {
-        Bounds = _source, Crop = null, PictureMask = SlidePictureMask.Rectangle, PictureMaskAdjustments = default
+        Bounds = _source, Crop = null, PictureMask = SlidePictureMask.Rectangle,
+        PictureMaskAdjustments = default, PictureOutline = null
     };
 
-    internal SlideObject WithCrop(ImageCrop? crop, SlidePictureMask mask) =>
-        WithCrop(crop, mask, mask == _picture.PictureMask ? _picture.PictureMaskAdjustments : default);
+    internal SlideObject WithCrop(ImageCrop? crop, SlidePictureMask? mask = null) => WithCrop(crop, mask ?? _picture.PictureMask,
+        mask is null || mask == _picture.PictureMask ? _picture.PictureMaskAdjustments : default,
+        mask is null ? _picture.PictureOutline : null);
 
-    internal SlideObject WithCrop(ImageCrop? crop, SlidePictureMask mask, ImmutableArray<SlidePictureMaskAdjustment> adjustments)
+    internal SlideObject WithCrop(ImageCrop? crop, SlidePictureMask mask, ImmutableArray<SlidePictureMaskAdjustment> adjustments,
+        SlidePicturePath? outline = null)
     {
         if (!Enum.IsDefined(mask)) throw new ArgumentOutOfRangeException(nameof(mask));
         if (!SlidePictureGeometry.ValidAdjustments(mask, adjustments))
             throw new ArgumentException("图片形状参数与所选形状不匹配。", nameof(adjustments));
+        if (outline is not null && (mask != SlidePictureMask.Rectangle || !outline.IsValid()))
+            throw new ArgumentException("图片轮廓必须包含有效的闭合路径。", nameof(outline));
         if (adjustments.IsDefaultOrEmpty) adjustments = default;
+        if (_picture.PictureOutline?.SameAs(outline) == true) outline = _picture.PictureOutline;
+        var updated = _picture with { PictureMask = mask, PictureMaskAdjustments = adjustments, PictureOutline = outline };
         if (crop == Uncropped) crop = null;
         if ((_picture.Crop ?? Uncropped) == (crop ?? Uncropped))
-            return _picture.PictureMask == mask && _picture.PictureMaskAdjustments.AsSpan().SequenceEqual(adjustments.AsSpan())
-                ? _picture : _picture with { PictureMask = mask, PictureMaskAdjustments = adjustments };
+            return _picture.PictureMask == mask && _picture.PictureMaskAdjustments.AsSpan().SequenceEqual(adjustments.AsSpan()) &&
+                _picture.PictureOutline == outline ? _picture : updated;
         if (crop is { } range && !CanSave(range))
             throw new ArgumentException("裁剪必须在原图范围内，并保留可见区域。", nameof(crop));
 
@@ -59,7 +66,7 @@ internal sealed class SlidePictureCrop
         // An imported crop can describe an uncropped image larger than the maximum object extent.
         if (crop is null && !ValidBounds(bounds)) bounds = _picture.Bounds;
         if (!ValidBounds(bounds)) throw new ArgumentException("裁剪后的图片超出支持的几何范围。", nameof(crop));
-        return _picture with { Bounds = bounds, Crop = crop, PictureMask = mask, PictureMaskAdjustments = adjustments };
+        return updated with { Bounds = bounds, Crop = crop };
     }
 
     internal SlideObject Drag(SlideObject start, SlideResizeHandle handle, double slideX, double slideY)
@@ -70,7 +77,7 @@ internal sealed class SlidePictureCrop
         var (left, right) = ClipAxis(crop.Left, crop.Right, x * _horizontal, dx * _horizontal, _source.Width);
         var (top, bottom) = ClipAxis(crop.Top, crop.Bottom, y * _vertical, dy * _vertical, _source.Height);
         var updated = new ImageCrop(left, top, right, bottom);
-        return CanSave(updated) ? WithCrop(updated, start.PictureMask, start.PictureMaskAdjustments) : start;
+        return CanSave(updated) ? WithCrop(updated, start.PictureMask, start.PictureMaskAdjustments, start.PictureOutline) : start;
     }
 
     private (double X, double Y) Offset(double x, double y, double width, double height) =>

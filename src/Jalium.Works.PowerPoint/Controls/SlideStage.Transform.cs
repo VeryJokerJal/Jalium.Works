@@ -95,6 +95,12 @@ public partial class SlideStage
     {
         base.OnQueryCursor(e);
         if (e.Handled || _artwork is not { } artwork) return;
+        if (_pictureOutline is { } outline)
+        {
+            e.Cursor = outline.Drag is null ? Cursors.Cross : Cursors.SizeAll;
+            e.Handled = true;
+            return;
+        }
         var pointer = e.GetPosition(artwork);
         var hit = _pictureCropDrag is { } crop ? new TransformHandle(crop.Handle) : _transformDrag?.Handle ?? HandleAt(pointer);
         if (_handleFrame is { } frame && hit is { } handle)
@@ -169,7 +175,8 @@ public partial class SlideStage
             bool spaced = width < 14 || height < 14 ? handle == SlideResizeHandle.BottomRight :
                 (x != 0 || width >= 26) && (y != 0 || height >= 26);
             SetVisible(crop is null ? _cropParts[i] : _resizeParts[i], false);
-            _resizeAreas[i] = PositionGrip(crop is null ? _resizeParts[i] : _cropParts[i], Screen(frame.Handle(x, y)), spaced);
+            _resizeAreas[i] = PositionGrip(crop is null ? _resizeParts[i] : _cropParts[i], Screen(frame.Handle(x, y)),
+                spaced && !IsDrawingPictureOutline);
         }
         var top = Screen(frame.Handle(0, -1));
         var rotation = Screen(frame.Point(0, -frame.Bounds.Height / 2 - RotationStemLength / scale));

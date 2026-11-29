@@ -329,17 +329,18 @@ internal static partial class OpenXmlFormat
             var crop = PictureCrop(fill);
             var descriptor = SlideNonVisualProperties(native);
             var shapeProperties = Child(native, "spPr");
-            var mask = ReadPictureMask(shapeProperties, out var maskAdjustments, out bool limitedMask);
+            var mask = ReadPictureMask(shapeProperties, out var maskAdjustments, out var outline, out bool limitedMask);
             var opacity = ReadPictureOpacity(blip, out bool limitedEffects);
             var original = _images.ReadOriginal(blip, part, vector is null ? raster : null);
             Limited |= crop is { IsValid: false } || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
                 Child(fill, "tile") is not null || limitedEffects || blip?.Attribute(R + "link") is not null ||
                 Child(descriptor, "hlinkClick") is not null || Child(descriptor, "hlinkHover") is not null ||
                 limitedMask ||
-                shapeProperties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom")) == true;
+                shapeProperties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom" or "custGeom")) == true;
             var picture = new SlideObject(_package.Identity(ArtworkKey(part, index)), SlideObjectKind.Image, bounds,
                 Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: raster?.Id, Crop: crop is { IsValid: true } ? crop : null)
-            { Visual = vector, PictureMask = mask, PictureMaskAdjustments = maskAdjustments, PictureOpacity = opacity, OriginalPictureAssetId = original };
+            { Visual = vector, PictureMask = mask, PictureMaskAdjustments = maskAdjustments, PictureOutline = outline,
+                PictureOpacity = opacity, OriginalPictureAssetId = original };
             return ReadShapeAccessibility(descriptor, picture);
         }
 

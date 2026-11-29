@@ -300,6 +300,8 @@ PowerPointSdk.RotateObjects(deck, slideId, [shapeId], 31, snapToFifteenDegrees: 
 
 选中幻灯片上的独立图片，在右侧选择「裁剪图片」。拖动边缘或角部可更新预览，浅色区域显示被遮去的部分。可选矩形、圆角矩形、斜切角矩形、椭圆、三角形、直角三角形、菱形、平行四边形、梯形、五边形、六边形、八边形、箭头、燕尾、五角星、心形、十字和圆环。选择「应用」或按 `Enter` 提交一次可撤销编辑，按 `Esc` 取消。「重置裁剪」会清除裁剪范围和形状。
 
+选择「自由轮廓」后，在图片上点击添加顶点，拖动顶点可微调。按 `Backspace` 移除末点，按 `Enter` 封闭轮廓，再应用裁剪。绘制时按 `Esc` 可返回形状选择。单一多边形可重新进入编辑，曲线或镂空轮廓可在此重绘。自定义 `SlideStage` 模板时，`PART_PictureOutlineEdges`、`PART_PictureOutlineNodes` 和 `PART_PictureOutlineGuide` 对应边界、顶点及指针引导线。
+
 ```csharp
 PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, new ImageCrop(.15, .10, .20, 0), SlidePictureMask.Ellipse);
 PowerPointSdk.SetPictureOpacity(deck, slideId, pictureId, .65);
@@ -307,7 +309,14 @@ PowerPointSdk.ReplacePicture(deck, slideId, pictureId, await RasterAsset.OpenAsy
 PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, null, SlidePictureMask.Rectangle);
 ```
 
-`SetPictureCropWithAdjustments` 可在同一次编辑中设置裁剪、形状和该预设支持的 DrawingML 参数。例如，右箭头的 `adj1` 控制箭杆宽度，`adj2` 控制箭头长度。PPTX 和 JWORK 保留已识别的参数。自定义轮廓和未识别的预设会在 PPTX 打开时给出兼容提示。
+`SetPictureCropWithAdjustments` 可在同一次编辑中设置裁剪、形状和该预设支持的 DrawingML 参数。例如，右箭头的 `adj1` 控制箭杆宽度，`adj2` 控制箭头长度。PPTX 和 JWORK 保留已识别的参数。
+
+`SetPictureCropWithOutline` 将 `SlidePicturePath` 的整数坐标映射到裁剪后的边框，保留当前图片资源。每个子路径始于 `MoveTo`，终于 `Close`，可包含直线和二次或三次贝塞尔曲线。最多 256 条路径命令。使用与外轮廓相反的绕行方向可挖出镂空区域。PPTX 用原生 `a:custGeom` 保存单条填充路径中的多个子路径，JWORK 保留相同命令。含公式引导、圆弧命令、多条分层填充路径或未知预设的源轮廓会给出兼容提示。 [DrawingML 自定义几何](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.customgeometry?view=openxml-3.0.1)
+
+```csharp
+var outline = SlidePicturePath.Polygon(1000, 1000, [new(50, 600), new(230, 50), new(950, 200), new(780, 950)]);
+PowerPointSdk.SetPictureCropWithOutline(deck, slideId, pictureId, new ImageCrop(.08, .11, .04, .09), outline);
+```
 
 ```csharp
 PowerPointSdk.SetPictureCropWithAdjustments(deck, slideId, pictureId, null,

@@ -1463,10 +1463,10 @@ public static partial class DocumentOutput
                 if (item.Kind == SlideObjectKind.Image)
                 {
                     if (includeImages && item.PictureMask == SlidePictureMask.Ellipse) canvas.ClipEllipse(bounds);
-                    else if (includeImages && item.PictureMask != SlidePictureMask.Rectangle)
+                    else if (includeImages && item.HasPictureOutline)
                     {
                         canvas.ClipRect(bounds);
-                        canvas.ClipOutline(SlidePictureGeometry.Outline(item.PictureMask, item.Bounds, item.PictureMaskAdjustments));
+                        canvas.ClipOutline(SlidePictureGeometry.Outline(item, item.Bounds));
                     }
                     DrawSlideVisual(canvas, deck, item, bounds, includeImages);
                 }

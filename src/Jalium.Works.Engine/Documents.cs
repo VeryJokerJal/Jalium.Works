@@ -674,6 +674,10 @@ public sealed record SlideObject(
     public SlidePictureMask PictureMask { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<SlidePictureMaskAdjustment> PictureMaskAdjustments { get; init; }
+    /// <summary>A custom picture outline, used with the default rectangular preset and no preset adjustments.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlidePicturePath? PictureOutline { get; init; }
+    internal bool HasPictureOutline => PictureOutline is not null || PictureMask != SlidePictureMask.Rectangle;
     /// <summary>Multiplies the source picture's alpha. Null preserves the original alpha.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? PictureOpacity { get; init; }

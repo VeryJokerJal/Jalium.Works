@@ -1,4 +1,3 @@
-using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
@@ -7,14 +6,20 @@ namespace Jalium.Works.PowerPoint;
 
 internal static class SlidePictureVisuals
 {
-    internal static Geometry Outline(SlidePictureMask mask, Rect bounds,
-        ImmutableArray<SlidePictureMaskAdjustment> adjustments = default)
+    internal static Geometry Outline(SlidePictureMask mask, Rect bounds) => mask == SlidePictureMask.Rectangle
+        ? new RectangleGeometry(bounds) : Geometry(SlidePictureGeometry.Outline(mask, Frame(bounds)));
+
+    internal static Geometry Outline(SlideObject item, Rect bounds) => item.HasPictureOutline
+        ? Geometry(SlidePictureGeometry.Outline(item, Frame(bounds))) : new RectangleGeometry(bounds);
+
+    private static LogicalBounds Frame(Rect bounds) => new(bounds.X, bounds.Y, bounds.Width, bounds.Height);
+
+    private static PathGeometry Geometry(FixedPathSegment[] segments)
     {
-        if (mask == SlidePictureMask.Rectangle) return new RectangleGeometry(bounds);
         // The native clip consumes PathGeometry figures, including the opposite winding of holes.
         var geometry = new PathGeometry { FillRule = FillRule.Nonzero };
         PathFigure? figure = null;
-        foreach (var segment in SlidePictureGeometry.Outline(mask, new(bounds.X, bounds.Y, bounds.Width, bounds.Height), adjustments))
+        foreach (var segment in segments)
         {
             var end = new Point(segment.End.X, segment.End.Y);
             switch (segment.Verb)

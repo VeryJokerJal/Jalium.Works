@@ -53,8 +53,7 @@ internal static class SlideActionHitTest
         {
             if (item.FlipHorizontal) dx = -dx;
             if (item.FlipVertical) dy = -dy;
-            return SlidePictureGeometry.Contains(item.PictureMask, bounds.Width, bounds.Height,
-                dx + halfWidth, dy + halfHeight, item.PictureMaskAdjustments);
+            return SlidePictureGeometry.Contains(item, dx + halfWidth, dy + halfHeight);
         }
         if (item.Kind != SlideObjectKind.Ellipse) return Math.Abs(dx) <= halfWidth && Math.Abs(dy) <= halfHeight;
         double nx = dx / halfWidth, ny = dy / halfHeight;

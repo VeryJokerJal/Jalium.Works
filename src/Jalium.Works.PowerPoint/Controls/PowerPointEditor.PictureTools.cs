@@ -14,7 +14,10 @@ public partial class PowerPointEditor
     {
         base.OnPreviewKeyDown(e);
         if (e.Handled || e.Key != Key.Escape) return;
-        if (_stage?.IsCroppingPicture == true) _stage.CancelPictureCrop();
+        if (_stage?.IsCroppingPicture == true)
+        {
+            if (!_stage.CancelPictureOutline()) _stage.CancelPictureCrop();
+        }
         else if (!_tools.Picture.Compression.Close() && !_tools.Picture.CancelTransparency()) return;
         _stage?.Focus();
         e.Handled = true;
@@ -90,6 +93,7 @@ public partial class PowerPointEditor
         private readonly PowerPointEditor _owner;
         private TransparencyDraft? _transparency;
         private bool Active => _owner._stage?.IsCroppingPicture == true;
+        private bool DrawingOutline => _owner._stage?.IsDrawingPictureOutline == true;
         private SlideObject? Current => _owner._stage?.PictureCropDraft ?? _owner.EditablePicture;
 
         internal PictureTools(PowerPointEditor owner)
@@ -101,6 +105,10 @@ public partial class PowerPointEditor
             Reset = new(owner.ResetPictureCrop, () => CanReset);
             Apply = new(() => owner._stage?.CommitPictureCrop(), () => Active);
             Cancel = new(() => owner._stage?.CancelPictureCrop(), () => Active);
+            DrawOutline = new(() => owner._stage?.BeginPictureOutline(), () => owner._stage?.CanDrawPictureOutline == true);
+            RemoveOutlineVertex = new(() => owner._stage?.RemoveLastPictureOutlineVertex(), () => OutlineVertices > 0);
+            FinishOutline = new(() => owner._stage?.FinishPictureOutline(), () => owner._stage?.CanFinishPictureOutline == true);
+            CancelOutline = new(() => owner._stage?.CancelPictureOutline(), () => DrawingOutline);
             ApplyTransparency = new(() => owner.TryCommitPendingInput(), () => _transparency is not null);
             DiscardTransparency = new(() => CancelTransparency(), () => _transparency is not null);
             SetMask = new(command =>
@@ -140,6 +148,10 @@ public partial class PowerPointEditor
         public WorksCommand Apply { get; }
         public WorksCommand Cancel { get; }
         public WorksCommand SetMask { get; }
+        public WorksCommand DrawOutline { get; }
+        public WorksCommand RemoveOutlineVertex { get; }
+        public WorksCommand FinishOutline { get; }
+        public WorksCommand CancelOutline { get; }
         public IReadOnlyList<PictureMaskChoice> Masks { get; }
         public PictureCompressionTools Compression { get; }
         public WorksCommand ApplyTransparency { get; }
@@ -147,6 +159,11 @@ public partial class PowerPointEditor
         public Visibility Visibility => UiState.Visible(_owner.EditablePicture is not null);
         public Visibility LaunchVisibility => UiState.Visible(!Active);
         public Visibility CropVisibility => UiState.Visible(Active);
+        public Visibility MaskGalleryVisibility => UiState.Visible(Active && !DrawingOutline);
+        public Visibility OutlineEditorVisibility => UiState.Visible(DrawingOutline);
+        public Visibility DrawOutlineVisibility => UiState.Visible(_owner._stage?.CanDrawPictureOutline == true);
+        public bool CustomOutlineSelected => Current?.PictureOutline is not null;
+        public string OutlineVertexStatus => OutlineVertices == 0 ? "至少添加三个顶点" : $"{OutlineVertices} 个顶点";
         public Visibility ResetVisibility => UiState.Visible(CanReset);
         public Visibility TransparencyActions => UiState.Visible(_transparency is not null);
         public string TransparencyLabel => $"{Transparency:0.###}%";
@@ -161,7 +178,8 @@ public partial class PowerPointEditor
                 ShowTransparency();
             }
         }
-        private bool CanReset => Current is { } picture && (picture.Crop is not null || picture.PictureMask != SlidePictureMask.Rectangle);
+        private int OutlineVertices => _owner._stage?.PictureOutlineVertexCount ?? 0;
+        private bool CanReset => !DrawingOutline && Current is { } picture && (picture.Crop is not null || picture.HasPictureOutline);
 
         private static double Percent(SlideObject? picture) => Math.Round((1 - (picture?.PictureOpacity ?? 1)) * 100, 3);
 
@@ -203,9 +221,12 @@ public partial class PowerPointEditor
             if (_transparency is { } draft && !IsCurrent(draft)) _transparency = null;
             ShowTransparency();
             Notify(nameof(Visibility)); Notify(nameof(LaunchVisibility)); Notify(nameof(CropVisibility)); Notify(nameof(ResetVisibility));
-            var selected = Current?.PictureMask;
+            Notify(nameof(MaskGalleryVisibility)); Notify(nameof(OutlineEditorVisibility)); Notify(nameof(DrawOutlineVisibility));
+            Notify(nameof(CustomOutlineSelected)); Notify(nameof(OutlineVertexStatus));
+            var selected = Current is { PictureOutline: null } picture ? picture.PictureMask : (SlidePictureMask?)null;
             foreach (var mask in Masks) mask.IsCurrent = mask.Mask == selected;
             Open.Requery(); Replace.Requery(); Reset.Requery(); Apply.Requery(); Cancel.Requery(); SetMask.Requery();
+            DrawOutline.Requery(); RemoveOutlineVertex.Requery(); FinishOutline.Requery(); CancelOutline.Requery();
         }
 
         private sealed record TransparencyDraft(DocumentSession Session, Guid Slide, Guid Picture, double? Original, double Percent)

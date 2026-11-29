@@ -9,7 +9,7 @@ internal sealed record FixedPathContour(List<Vector2> Points, bool Closed);
 
 internal static class FixedDrawingPath
 {
-    internal static List<FixedPathContour> Flatten(ReadOnlySpan<FixedPathSegment> path, Matrix3x2 transform, int maximumPoints)
+    internal static List<FixedPathContour> Flatten(ReadOnlySpan<FixedPathSegment> path, Matrix3x2 transform, int maximumPoints, int maximumDepth = 12)
     {
         var contours = new List<FixedPathContour>();
         List<Vector2>? points = null;
@@ -49,7 +49,7 @@ internal static class FixedDrawingPath
         {
             var first = Vector2.TransformNormal(b - Vector2.Lerp(a, d, 1f / 3), transform);
             var second = Vector2.TransformNormal(c - Vector2.Lerp(a, d, 2f / 3), transform);
-            if (depth == 12 || MathF.Max(first.LengthSquared(), second.LengthSquared()) <= .16f * .16f)
+            if (depth == maximumDepth || MathF.Max(first.LengthSquared(), second.LengthSquared()) <= .16f * .16f)
             {
                 Add(d);
                 return;

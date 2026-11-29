@@ -459,6 +459,11 @@
               <Border x:Name="PART_CropBottom" Style="{StaticResource Works.SlideCropGrip}" Width="17" Height="7" Visibility="Collapsed" />
               <Border x:Name="PART_CropBottomLeft" Style="{StaticResource Works.SlideCropGrip}" Visibility="Collapsed" />
               <Border x:Name="PART_CropLeft" Style="{StaticResource Works.SlideCropGrip}" Width="7" Height="17" Visibility="Collapsed" />
+              <Path x:Name="PART_PictureOutlineGuide" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5"
+                    StrokeDashArray="3,3" Visibility="Collapsed" />
+              <Path x:Name="PART_PictureOutlineEdges" Stroke="{DynamicResource Works.Accent}" StrokeThickness="2" Visibility="Collapsed" />
+              <Path x:Name="PART_PictureOutlineNodes" Fill="{DynamicResource Works.Surface}" Stroke="{DynamicResource Works.Accent}"
+                    StrokeThickness="2" Visibility="Collapsed" />
               <ContentControl x:Name="PART_TransformReadout" Style="{StaticResource Works.SlideCanvasReadout}" MaxWidth="124"
                               BorderBrush="{DynamicResource Works.Accent}" Visibility="Collapsed" />
             </Canvas>
@@ -799,21 +804,44 @@
                     </Border>
                     <Border Visibility="{Binding Picture.CropVisibility}" Background="{DynamicResource Works.Paper}"
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10">
-                      <StackPanel>
-                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="裁剪形状" Margin="0,0,0,7" />
-                        <sdk:WorkItemsControl ItemsSource="{Binding Picture.Masks}" ItemTemplate="{StaticResource Works.PictureMaskOption}"
-                                              Margin="-2,0,-2,8" automation:AutomationProperties.Name="图片裁剪形状">
-                          <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
-                          </ItemsControl.ItemsPanel>
-                        </sdk:WorkItemsControl>
-                        <UniformGrid Columns="2">
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Picture.Cancel}"
-                                          Height="31" Margin="0,0,4,0" ToolTip="取消裁剪（Esc）" automation:AutomationProperties.Name="取消裁剪" />
-                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding Picture.Apply}"
-                                          Height="31" Margin="4,0,0,0" ToolTip="应用裁剪（Enter）" automation:AutomationProperties.Name="应用裁剪" />
-                        </UniformGrid>
-                      </StackPanel>
+                      <Grid>
+                        <StackPanel Visibility="{Binding Picture.MaskGalleryVisibility}">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="裁剪形状" Margin="0,0,0,7" />
+                          <sdk:WorkItemsControl ItemsSource="{Binding Picture.Masks}" ItemTemplate="{StaticResource Works.PictureMaskOption}"
+                                                Margin="-2,0,-2,8" automation:AutomationProperties.Name="图片裁剪形状">
+                            <ItemsControl.ItemsPanel>
+                              <ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                          </sdk:WorkItemsControl>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="自由轮廓" Icon="&#xE70F;"
+                                          Command="{Binding Picture.DrawOutline}" IsCurrent="{Binding Picture.CustomOutlineSelected}"
+                                          Visibility="{Binding Picture.DrawOutlineVisibility}" Height="31" Margin="0,0,0,8"
+                                          automation:AutomationProperties.Name="绘制或编辑自由裁剪轮廓" />
+                          <UniformGrid Columns="2">
+                            <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Picture.Cancel}"
+                                            Height="31" Margin="0,0,4,0" ToolTip="取消裁剪（Esc）" automation:AutomationProperties.Name="取消裁剪" />
+                            <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding Picture.Apply}"
+                                            Height="31" Margin="4,0,0,0" ToolTip="应用裁剪（Enter）" automation:AutomationProperties.Name="应用裁剪" />
+                          </UniformGrid>
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Picture.OutlineEditorVisibility}">
+                          <DockPanel LastChildFill="True">
+                            <TextBlock DockPanel.Dock="Right" Text="{Binding Picture.OutlineVertexStatus}" FontSize="11"
+                                       Foreground="{DynamicResource Works.Accent}" FontWeight="SemiBold" />
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="自由轮廓" />
+                          </DockPanel>
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="在图片上点击添加顶点，拖动顶点可微调。"
+                                     TextWrapping="Wrap" Margin="0,6,0,5" />
+                          <sdk:WorkButton Content="移除末点" Command="{Binding Picture.RemoveOutlineVertex}" Icon="&#xE7A7;"
+                                          Height="29" HorizontalAlignment="Left" ToolTip="移除末点（Backspace）" Margin="0,0,0,7" />
+                          <UniformGrid Columns="2">
+                            <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="返回" Command="{Binding Picture.CancelOutline}"
+                                            Height="31" Margin="0,0,4,0" ToolTip="返回形状（Esc）" />
+                            <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="封闭轮廓" Command="{Binding Picture.FinishOutline}"
+                                            Height="31" Margin="4,0,0,0" ToolTip="封闭轮廓（Enter）" />
+                          </UniformGrid>
+                        </StackPanel>
+                      </Grid>
                     </Border>
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="重置裁剪" Command="{Binding Picture.Reset}"
                                     Visibility="{Binding Picture.ResetVisibility}" HorizontalAlignment="Left" Height="28" Margin="0,7,0,0" />

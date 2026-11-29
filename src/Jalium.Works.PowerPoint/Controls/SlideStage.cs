@@ -34,7 +34,8 @@ public partial class SlideStage : Control
     private Point _start;
     private SlideTranslation? _preview;
     private (Guid Picture, double Opacity)? _pictureOpacityPreview;
-    private bool IsDragging => _dragged is not null || _transformDrag is not null || _guideDrag is not null || _pictureCropDrag is not null;
+    private bool IsDragging => _dragged is not null || _transformDrag is not null || _guideDrag is not null ||
+        _pictureCropDrag is not null || _pictureOutline?.Drag is not null;
 
     static SlideStage() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideStage), new FrameworkPropertyMetadata(typeof(SlideStage)));
 
@@ -84,6 +85,7 @@ public partial class SlideStage : Control
         base.OnApplyTemplate();
         _artwork = GetTemplateChild("PART_SlideArtwork") as SlideArtwork;
         BindTransformParts();
+        BindPictureOutlineParts();
         BindGuideParts();
         if (_artwork is not null) _artwork.SizeChanged += ViewportChanged;
         if (_transformLayer is not null) _transformLayer.SizeChanged += ViewportChanged;
@@ -127,7 +129,7 @@ public partial class SlideStage : Control
         _artwork.Images = _images;
         _artwork.VisualAssets = _visualAssets;
         _artwork.CropSource = _pictureCrop?.Crop.Source;
-        _artwork.CropDraft = _pictureCrop?.Draft;
+        _artwork.CropDraft = PictureCropPreview;
         _artwork.PictureOpacityPreview = _pictureOpacityPreview;
         _artwork.SelectedObject = _selected;
         _artwork.SelectedObjects = _selection;
@@ -136,6 +138,7 @@ public partial class SlideStage : Control
         _artwork.PreviewTransform = _preview ?? _objectPreview?.Guides;
         RefreshGuideOverlay();
         RefreshTransformHandles();
+        RefreshPictureOutlineOverlay();
         _artwork.InvalidateVisual();
     }
 
@@ -155,7 +158,7 @@ public partial class SlideStage : Control
             return;
         StopMorphPreview();
         var point = e.GetPosition(_artwork);
-        if (StartPictureCropGrip(point, e.ClickCount))
+        if (StartPictureOutlinePoint(point, e.ClickCount) || StartPictureCropGrip(point, e.ClickCount))
         {
             e.Handled = true;
             return;
@@ -215,6 +218,12 @@ public partial class SlideStage : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+        if (IsDrawingPictureOutline && _artwork is not null)
+        {
+            MovePictureOutlinePointer(e.GetPosition(_artwork));
+            e.Handled = true;
+            return;
+        }
         if (_pictureCropDrag is not null && IsMouseCaptured && _artwork is not null)
         {
             DragPictureCrop(e.GetPosition(_artwork));
@@ -246,6 +255,12 @@ public partial class SlideStage : Control
     protected override void OnMouseLeftButtonUp(MouseButtonEventArgs e)
     {
         base.OnMouseLeftButtonUp(e);
+        if (IsDrawingPictureOutline && _artwork is not null)
+        {
+            EndPictureOutlineDrag(e.GetPosition(_artwork));
+            e.Handled = true;
+            return;
+        }
         if (_pictureCropDrag is not null && _artwork is not null)
         {
             DragPictureCrop(e.GetPosition(_artwork));
@@ -281,7 +296,7 @@ public partial class SlideStage : Control
 
     private void CancelDrag()
     {
-        bool cropped = _pictureCropDrag is { } && _pictureCrop is { };
+        bool cropped = CancelPictureOutlineDrag() || _pictureCropDrag is not null && _pictureCrop is not null;
         if (_pictureCropDrag is { } cropDrag && _pictureCrop is { } crop) crop.Draft = cropDrag.Before;
         _pictureCropDrag = null;
         _dragged = null;
@@ -302,6 +317,14 @@ public partial class SlideStage : Control
             CancelDrag();
     }
 
+    protected override void OnMouseLeave(MouseEventArgs e)
+    {
+        base.OnMouseLeave(e);
+        if (_pictureOutline is not { Hover: not null } edit) return;
+        edit.Hover = null;
+        RefreshPictureOutlineOverlay();
+    }
+
     protected override void OnKeyDown(KeyEventArgs e)
     {
         base.OnKeyDown(e);
@@ -309,8 +332,22 @@ public partial class SlideStage : Control
             return;
         if (IsCroppingPicture)
         {
-            if (e.Key == Key.Escape) { CancelPictureCrop(); e.Handled = true; }
-            else if (e.Key == Key.Enter) { CommitPictureCrop(); e.Handled = true; }
+            if (e.Key == Key.Escape)
+            {
+                if (!CancelPictureOutline()) CancelPictureCrop();
+                e.Handled = true;
+            }
+            else if (e.Key == Key.Enter)
+            {
+                if (IsDrawingPictureOutline) FinishPictureOutline();
+                else CommitPictureCrop();
+                e.Handled = true;
+            }
+            else if (IsDrawingPictureOutline && e.Key == Key.Back)
+            {
+                RemoveLastPictureOutlineVertex();
+                e.Handled = true;
+            }
             return;
         }
         if (_transformDrag is { } drag)
@@ -626,7 +663,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             double opacity = opacities?.GetValueOrDefault(item.Id, 1) ?? 1;
             if (CropDraft is { } cropped && CropSource is { } source && item.Id == cropped.Id)
             {
-                if (cropped.Crop is not null || cropped.PictureMask != SlidePictureMask.Rectangle)
+                if (cropped.Crop is not null || cropped.HasPictureOutline)
                 {
                     var sourceGeometry = PictureGeometry(source, area, scale);
                     var cropGeometry = PictureGeometry(cropped, area, scale);
@@ -650,7 +687,9 @@ public sealed partial class SlideArtwork : FrameworkElement
     {
         var bounds = item.Bounds;
         var rect = new Rect(area.X + bounds.X * scale, area.Y + bounds.Y * scale, bounds.Width * scale, bounds.Height * scale);
-        var geometry = SlidePictureVisuals.Outline(item.PictureMask, rect, item.PictureMaskAdjustments);
+        var outline = SlidePictureVisuals.Outline(item, rect);
+        var geometry = item.PictureOutline is null ? outline
+            : new CombinedGeometry(GeometryCombineMode.Intersect, new RectangleGeometry(rect), outline);
         double cx = rect.X + rect.Width / 2, cy = rect.Y + rect.Height / 2;
         if (SlideObjectTree.ReflectArtwork(item))
         {
@@ -728,10 +767,10 @@ public sealed partial class SlideArtwork : FrameworkElement
                 DrawChart(context, item, bounds);
                 break;
             case SlideObjectKind.Image:
-                if (item.PictureMask != SlidePictureMask.Rectangle)
-                    context.PushClip(SlidePictureVisuals.Outline(item.PictureMask, bounds, item.PictureMaskAdjustments));
+                if (item.HasPictureOutline)
+                    context.PushClip(SlidePictureVisuals.Outline(item, bounds));
                 DrawImage(context, item, bounds, opacity * (item.PictureOpacity ?? 1));
-                if (item.PictureMask != SlidePictureMask.Rectangle) context.Pop();
+                if (item.HasPictureOutline) context.Pop();
                 break;
             case SlideObjectKind.Media:
                 DrawMedia(context, item, bounds, scale);

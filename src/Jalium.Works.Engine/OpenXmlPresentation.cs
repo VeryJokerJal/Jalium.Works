@@ -226,11 +226,11 @@ internal static partial class OpenXmlFormat
                             ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
                         if (asset is null && media is null && visual is null) continue;
                         var crop = PictureCrop(pictureFill);
-                        var mask = ReadPictureMask(properties, out var maskAdjustments, out bool limitedMask);
+                        var mask = ReadPictureMask(properties, out var maskAdjustments, out var pictureOutline, out bool limitedMask);
                         var opacity = ReadPictureOpacity(blip, out bool limitedEffects);
                         var original = images.ReadOriginal(blip, slidePart, media is null && visual is null ? asset : null);
                         if (crop is { IsValid: false } || limitedEffects || limitedMask ||
-                            (media is not null && (mask != SlidePictureMask.Rectangle || opacity is not null)) ||
+                            (media is not null && (mask != SlidePictureMask.Rectangle || pictureOutline is not null || opacity is not null)) ||
                             Child(pictureFill, "tile") is not null)
                             notices.Add(Loss("PPT-IMAGE-STYLE", imagePart ?? slidePart, "图片的高级效果、平铺或特殊裁剪需要在原件中保留。"));
                         bool nativePlayback = Attr(Child(SlideNonVisualProperties(shape), "hlinkClick"), "action") == "ppaction://media";
@@ -240,6 +240,7 @@ internal static partial class OpenXmlFormat
                             Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
                             { Media = media, Visual = visual, PictureMask = media is null ? mask : SlidePictureMask.Rectangle,
                                 PictureMaskAdjustments = media is null ? maskAdjustments : default,
+                                PictureOutline = media is null ? pictureOutline : null,
                                 PictureOpacity = media is null ? opacity : null,
                                 OriginalPictureAssetId = original,
                                 ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),

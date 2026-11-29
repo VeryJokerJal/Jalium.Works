@@ -7,17 +7,26 @@ namespace Jalium.Works.PowerPoint;
 public static partial class PowerPointSdk
 {
     /// <summary>Changes the visible source region and optional mask of a slide picture, including a member of a group.</summary>
-    /// <remarks>Source insets are fractions of the original. A null crop restores the full source. The original asset is kept.</remarks>
+    /// <remarks>Source insets are fractions of the original. A null crop restores the full source. A null mask keeps the current outline.</remarks>
     public static EditResult SetPictureCrop(WorksSession session, Guid slideId, Guid pictureId, ImageCrop? crop,
         SlidePictureMask? mask = null, long? expectedRevision = null) =>
         ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) => PictureChange(deck, slide,
-            new SlidePictureCrop(picture).WithCrop(crop, mask ?? picture.PictureMask)), expectedRevision);
+            new SlidePictureCrop(picture).WithCrop(crop, mask)), expectedRevision);
 
     /// <summary>Changes the crop and the native DrawingML adjustment values of its preset mask.</summary>
     public static EditResult SetPictureCropWithAdjustments(WorksSession session, Guid slideId, Guid pictureId, ImageCrop? crop,
         SlidePictureMask mask, ImmutableArray<SlidePictureMaskAdjustment> adjustments, long? expectedRevision = null) =>
         ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) => PictureChange(deck, slide,
             new SlidePictureCrop(picture).WithCrop(crop, mask, adjustments)), expectedRevision);
+
+    /// <summary>Sets the visible source region and a custom outline while keeping the original picture asset.</summary>
+    public static EditResult SetPictureCropWithOutline(WorksSession session, Guid slideId, Guid pictureId, ImageCrop? crop,
+        SlidePicturePath outline, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(outline);
+        return ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) => PictureChange(deck, slide,
+            new SlidePictureCrop(picture).WithCrop(crop, SlidePictureMask.Rectangle, default, outline)), expectedRevision);
+    }
 
     /// <summary>Changes picture opacity from zero (transparent) to one (original opacity), including group members.</summary>
     public static EditResult SetPictureOpacity(WorksSession session, Guid slideId, Guid pictureId, double opacity,

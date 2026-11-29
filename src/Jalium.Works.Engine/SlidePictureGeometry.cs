@@ -34,8 +34,11 @@ internal static class SlidePictureGeometry
 
     internal static bool ValidMask(SlideObject item) =>
         ValidAdjustments(item.PictureMask, item.PictureMaskAdjustments) &&
-        (item.PictureMask == SlidePictureMask.Rectangle ||
-         item.Kind == SlideObjectKind.Image && item.Visual?.Kind != SlideVisualKind.Model3D);
+        (!item.HasPictureOutline || item.Kind == SlideObjectKind.Image && item.Visual?.Kind != SlideVisualKind.Model3D) &&
+        (item.PictureOutline is null || item.PictureMask == SlidePictureMask.Rectangle && item.PictureOutline.IsValid());
+
+    internal static FixedPathSegment[] Outline(SlideObject item, LogicalBounds bounds) =>
+        item.PictureOutline?.ToDrawingPath(bounds) ?? Outline(item.PictureMask, bounds, item.PictureMaskAdjustments);
 
     internal static bool ValidAdjustments(SlidePictureMask mask, ImmutableArray<SlidePictureMaskAdjustment> adjustments)
     {
@@ -160,29 +163,30 @@ internal static class SlidePictureGeometry
         }
     }
 
-    internal static bool Contains(SlidePictureMask mask, double width, double height, double x, double y,
-        ImmutableArray<SlidePictureMaskAdjustment> adjustments)
+    internal static bool Contains(SlideObject item, double x, double y)
     {
+        double width = item.Bounds.Width, height = item.Bounds.Height;
         if (x < 0 || x > width || y < 0 || y > height) return false;
-        if (mask == SlidePictureMask.Rectangle) return true;
-        if (mask == SlidePictureMask.Ellipse)
+        if (!item.HasPictureOutline) return true;
+        if (item.PictureMask == SlidePictureMask.Ellipse)
         {
             double nx = x * 2 / width - 1, ny = y * 2 / height - 1;
             return nx * nx + ny * ny <= 1;
         }
-        if (mask == SlidePictureMask.Donut)
+        if (item.PictureMask == SlidePictureMask.Donut)
         {
             double radiusX = width / 2, radiusY = height / 2;
             double band = Math.Min(radiusX, radiusY) / 2;
-            if (!adjustments.IsDefaultOrEmpty) band = Math.Min(width, height) * Math.Clamp(adjustments[0].Value, 0, 50_000) / 100_000;
+            if (!item.PictureMaskAdjustments.IsDefaultOrEmpty)
+                band = Math.Min(width, height) * Math.Clamp(item.PictureMaskAdjustments[0].Value, 0, 50_000) / 100_000;
             double dx = x - radiusX, dy = y - radiusY;
             if (!InEllipse(radiusX, radiusY, dx, dy)) return false;
             return band >= Math.Min(radiusX, radiusY) || !InEllipse(radiusX - band, radiusY - band, dx, dy);
         }
 
         int winding = 0;
-        var outline = Outline(mask, new(0, 0, width, height), adjustments);
-        foreach (var contour in FixedDrawingPath.Flatten(outline, Matrix3x2.CreateScale(2), 32_768))
+        var outline = Outline(item, new(0, 0, width, height));
+        foreach (var contour in FixedDrawingPath.Flatten(outline, Matrix3x2.CreateScale(2), 32_768, maximumDepth: 7))
         {
             Vector2 previous = contour.Points[^1];
             foreach (var point in contour.Points)
