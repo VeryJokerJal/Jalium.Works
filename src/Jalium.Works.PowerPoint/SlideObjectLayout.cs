@@ -65,6 +65,49 @@ internal sealed class SlideSnapLayout
         }
     }
 
+    internal SlideTranslation ResizeHandle(double x, double y, (double X, double Y) movement, bool constrained)
+    {
+        double? vertical = Nearest(_vertical, x), horizontal = Nearest(_horizontal, y);
+        if (!constrained)
+        {
+            bool changesX = Math.Abs(movement.X) > 1e-8, changesY = Math.Abs(movement.Y) > 1e-8;
+            return new(changesX ? (vertical ?? Grid(x, _view.GridWidth)) - x : 0,
+                changesY ? (horizontal ?? Grid(y, _view.GridHeight)) - y : 0,
+                changesX ? vertical : null, changesY ? horizontal : null);
+        }
+
+        double length = Math.Sqrt(movement.X * movement.X + movement.Y * movement.Y);
+        if (length < 1e-8) return default;
+        double axisX = movement.X / length, axisY = movement.Y / length;
+        double offsetX = Along(vertical, x, axisX), offsetY = Along(horizontal, y, axisY);
+        if (Math.Min(Math.Abs(offsetX), Math.Abs(offsetY)) <= _tolerance)
+        {
+            bool useX = Math.Abs(offsetX) <= Math.Abs(offsetY);
+            double amount = useX ? offsetX : offsetY;
+            return new(axisX * amount, axisY * amount, useX ? vertical : null, useX ? null : horizontal);
+        }
+        bool snapX = Math.Abs(axisX) >= Math.Abs(axisY);
+        double distance = snapX ? (Grid(x, _view.GridWidth) - x) / axisX : (Grid(y, _view.GridHeight) - y) / axisY;
+        return new(axisX * distance, axisY * distance);
+
+        double Grid(double value, double spacing) => _view.SnapToGrid ? Math.Round(value / spacing, MidpointRounding.AwayFromZero) * spacing : value;
+
+        static double Along(double? guide, double value, double component) => guide is { } line && Math.Abs(component) > 1e-8
+            ? (line - value) / component : double.PositiveInfinity;
+    }
+
+    private double? Nearest(double[] coordinates, double value)
+    {
+        if (coordinates.Length == 0) return null;
+        int index = Array.BinarySearch(coordinates, value);
+        if (index >= 0) return coordinates[index];
+        index = ~index;
+        double above = index < coordinates.Length ? coordinates[index] : double.PositiveInfinity;
+        double below = index > 0 ? coordinates[index - 1] : double.NegativeInfinity;
+        double closest = value - below <= above - value ? below : above;
+        return Math.Abs(closest - value) <= _tolerance ? closest : null;
+    }
+
     private (double Motion, double? Guide) ResolveAxis(double start, double size, double desired, double slideExtent,
         double grid, double[] guides, bool bypass)
     {

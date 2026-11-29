@@ -24,6 +24,7 @@ public partial class SlideStage
             Unloaded += (_, _) => StopMorphPreview();
         }
         _morphPreview = (from, to.Id, effect, plan);
+        RefreshTransformHandles();
         _morphPreviewClock.Restart();
         UpdateMorphPreview(this, EventArgs.Empty);
         _morphPreviewTimer.Start();
@@ -37,6 +38,7 @@ public partial class SlideStage
         _morphPreviewTimer?.Stop();
         _morphPreviewClock.Stop();
         _artwork?.ShowMotion(null);
+        RefreshTransformHandles();
     }
 
     private void UpdateMorphPreview(object? sender, EventArgs args)

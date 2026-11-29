@@ -376,13 +376,52 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.SlideResizeGrip" TargetType="{x:Type Border}">
+    <Setter Property="Width" Value="9" />
+    <Setter Property="Height" Value="9" />
+    <Setter Property="CornerRadius" Value="2" />
+    <Setter Property="Background" Value="{DynamicResource Works.Surface}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+    <Setter Property="BorderThickness" Value="1.25" />
+  </Style>
+
   <Style TargetType="{x:Type works:SlideStage}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideStage}">
         <Border Background="{DynamicResource Works.Stage}" ClipToBounds="True">
-          <works:SlideArtwork x:Name="PART_SlideArtwork" Inset="26" SelectionBrush="{DynamicResource Works.Accent}"
-                              GridBrush="{DynamicResource Works.DocumentGridLine}" GuideBrush="{DynamicResource Works.Blue}"
-                              RulerBackground="{DynamicResource Works.Rail}" RulerForeground="{DynamicResource Works.Secondary}" />
+          <Grid>
+            <works:SlideArtwork x:Name="PART_SlideArtwork" Inset="26" SelectionBrush="{DynamicResource Works.Accent}"
+                                GridBrush="{DynamicResource Works.DocumentGridLine}" GuideBrush="{DynamicResource Works.Blue}"
+                                RulerBackground="{DynamicResource Works.Rail}" RulerForeground="{DynamicResource Works.Secondary}" />
+            <Canvas x:Name="PART_TransformHandles" IsHitTestVisible="False" ClipToBounds="True">
+              <Border x:Name="PART_TransformBounds" BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1"
+                      RenderTransformOrigin="0.5,0.5" Visibility="Collapsed" />
+              <Line x:Name="PART_RotationStem" Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.25" Visibility="Collapsed" />
+              <Border x:Name="PART_RotationHandle" Width="20" Height="20" CornerRadius="10" BorderThickness="1.25"
+                      Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Accent}" Visibility="Collapsed">
+                <sdk:WorkGlyph Text="&#xE7AD;" FontSize="12" Foreground="{DynamicResource Works.Accent}" />
+              </Border>
+              <Border x:Name="PART_ResizeTopLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeTop" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeTopRight" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeRight" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeBottomRight" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeBottom" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeBottomLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <Border x:Name="PART_ResizeLeft" Style="{StaticResource Works.SlideResizeGrip}" Visibility="Collapsed" />
+              <ContentControl x:Name="PART_TransformReadout" MaxWidth="124" Foreground="{DynamicResource Works.Ink}"
+                              FontSize="12" FontWeight="SemiBold" Visibility="Collapsed">
+                <ContentControl.Template>
+                  <ControlTemplate TargetType="{x:Type ContentControl}">
+                    <Border CornerRadius="6" Padding="8,4" BorderThickness="1" BorderBrush="{DynamicResource Works.Accent}"
+                            Background="{DynamicResource Works.Surface}">
+                      <ContentPresenter Content="{TemplateBinding Content}" />
+                    </Border>
+                  </ControlTemplate>
+                </ContentControl.Template>
+              </ContentControl>
+            </Canvas>
+          </Grid>
         </Border>
       </ControlTemplate>
     </Setter>

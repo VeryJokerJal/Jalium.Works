@@ -137,29 +137,30 @@ internal static class SlideObjectTree
                 yield return leaf;
     }
 
-    internal static SlideObject Place(SlideObject parent, SlideObject child)
+    internal static SlideObject Place(SlideObject parent, SlideObject child) =>
+        Place(child, parent.Group!.ChildBounds, parent.Bounds, parent.Rotation, parent.FlipHorizontal, parent.FlipVertical);
+
+    internal static SlideObject Place(SlideObject child, LogicalBounds space, LogicalBounds frame, double rotation,
+        bool flipHorizontal = false, bool flipVertical = false)
     {
-        var space = parent.Group!.ChildBounds;
-        var frame = parent.Bounds;
-        if (space == frame && parent.Rotation % 360 == 0 && !parent.FlipHorizontal && !parent.FlipVertical) return child;
+        if (space == frame && rotation % 360 == 0 && !flipHorizontal && !flipVertical) return child;
         var local = child.Bounds;
         double scaleX = space.Width == 0 ? 1 : frame.Width / space.Width;
         double scaleY = space.Height == 0 ? 1 : frame.Height / space.Height;
-        double dx = (local.X + local.Width / 2 - (space.X + space.Width / 2)) * (parent.FlipHorizontal ? -scaleX : scaleX);
-        double dy = (local.Y + local.Height / 2 - (space.Y + space.Height / 2)) * (parent.FlipVertical ? -scaleY : scaleY);
-        (dx, dy) = Rotate(dx, dy, parent.Rotation);
+        double dx = (local.X + local.Width / 2 - (space.X + space.Width / 2)) * (flipHorizontal ? -scaleX : scaleX);
+        double dy = (local.Y + local.Height / 2 - (space.Y + space.Height / 2)) * (flipVertical ? -scaleY : scaleY);
+        (dx, dy) = Rotate(dx, dy, rotation);
 
         // Office scales the child frame in the closest quarter-turn orientation.
-        double angle = NormalizeAngle(child.Rotation);
-        bool swapAxes = angle is >= 45 and < 135 or >= 225 and < 315;
+        bool swapAxes = SwapsScaleAxes(child.Rotation);
         double width = local.Width * (swapAxes ? scaleY : scaleX), height = local.Height * (swapAxes ? scaleX : scaleY);
         var bounds = new LogicalBounds(frame.X + frame.Width / 2 + dx - width / 2, frame.Y + frame.Height / 2 + dy - height / 2, width, height);
         return child with
         {
             Bounds = bounds,
-            Rotation = NormalizeAngle(parent.Rotation + (parent.FlipHorizontal != parent.FlipVertical ? -child.Rotation : child.Rotation)),
-            FlipHorizontal = parent.FlipHorizontal ^ child.FlipHorizontal,
-            FlipVertical = parent.FlipVertical ^ child.FlipVertical
+            Rotation = NormalizeAngle(rotation + (flipHorizontal != flipVertical ? -child.Rotation : child.Rotation)),
+            FlipHorizontal = flipHorizontal ^ child.FlipHorizontal,
+            FlipVertical = flipVertical ^ child.FlipVertical
         };
     }
 
@@ -174,5 +175,7 @@ internal static class SlideObjectTree
         return (x * cos - y * sin, x * sin + y * cos);
     }
 
-    private static double NormalizeAngle(double angle) => (angle % 360 + 360) % 360;
+    internal static bool SwapsScaleAxes(double rotation) => NormalizeAngle(rotation) is >= 45 and < 135 or >= 225 and < 315;
+
+    internal static double NormalizeAngle(double angle) => (angle % 360 + 360) % 360;
 }

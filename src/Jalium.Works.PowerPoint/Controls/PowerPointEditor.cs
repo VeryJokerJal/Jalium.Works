@@ -68,6 +68,8 @@ public partial class PowerPointEditor : DocumentPane
         {
             _stage.SelectionChanged -= Picked;
             _stage.MoveCompleted -= MoveObject;
+            _stage.TransformCompleted -= TransformObjects;
+            _stage.CommitTransformInput = null;
             _stage.RemoveRequested -= DeleteObject;
             _stage.ClearCellRequested -= ClearTableCell;
             _stage.PasteRequested -= PasteRequested;
@@ -110,6 +112,8 @@ public partial class PowerPointEditor : DocumentPane
         {
             _stage.SelectionChanged += Picked;
             _stage.MoveCompleted += MoveObject;
+            _stage.TransformCompleted += TransformObjects;
+            _stage.CommitTransformInput = TryCommitInput;
             _stage.RemoveRequested += DeleteObject;
             _stage.ClearCellRequested += ClearTableCell;
             _stage.PasteRequested += PasteRequested;
@@ -367,6 +371,12 @@ public partial class PowerPointEditor : DocumentPane
     {
         if (TryCommitInput() && CurrentSlide is { } slide && _picked == change.Id)
             ChangeSlide(SlideObjectLayout.Translate(slide, _selection, change.Translation));
+    }
+
+    private void TransformObjects(Slide before, Slide after)
+    {
+        if (ReferenceEquals(CurrentSlide, before) && TryCommitInput() && ReferenceEquals(CurrentSlide, before))
+            ChangeSlide(after);
     }
 
     private void DeleteObject(object? sender, EventArgs e)

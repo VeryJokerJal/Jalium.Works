@@ -264,6 +264,20 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
+### 演示文稿画布变换
+
+选中对象后，拖动边角控制点即可缩放。按住 `Shift` 保持比例，按住 `Ctrl` 以中心为锚点，两键可同时使用。缩放可吸附到网格、参考线和其他对象，按住 `Alt` 可临时跳过吸附。拖动圆形控制点可旋转选区，按住 `Shift` 时按 15° 步进。按 `Esc` 取消预览，松手后提交一次可撤销编辑。
+
+`ResizeObjects` 接收控制点及相对拖动起点的幻灯片坐标位移，单位为点。单个对象沿自己的旋转坐标轴缩放，多选共用选区的外接框。`RotateObjects` 接收沿顺时针方向增加的角度，旋转轴心为当前选区的中心。两项操作均可传入 `expectedRevision`，提交后保留对象的标识、层级和组合关系。
+
+```csharp
+PowerPointSdk.ResizeObjects(deck, slideId, [shapeId], SlideResizeHandle.BottomRight,
+    deltaX: 32, deltaY: 18, preserveAspectRatio: true, fromCenter: true);
+PowerPointSdk.RotateObjects(deck, slideId, [shapeId], 31, snapToFifteenDegrees: true);
+```
+
+`SlideStage` 的控制点、旋转连接线与尺寸读数位于 `PART_TransformHandles` 模板层。替换模板时可沿用 `PART_ResizeTopLeft` 等八个边角部件，以及 `PART_RotationHandle`、`PART_RotationStem`、`PART_TransformBounds` 和 `PART_TransformReadout`。
+
 ### 演示文稿对象组合
 
 在桌面的「布局」中使用对象列表多选，再选择「组合对象」。单击组合里的形状或图片可选中整组。选区支持拖动、对齐、翻转及层级操作。关闭布局窗格后，属性面板可编辑组合的名称、位置、尺寸和旋转。「取消组合」释放当前层的成员，保留各成员在幻灯片上的位置、旋转及显示方向。

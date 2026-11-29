@@ -40,6 +40,28 @@ public static partial class PowerPointSdk
         return ApplyLayout(session, edit, SlideObjectLayout.Translate(edit.Slide, edit.Ids, plan));
     }
 
+    /// <summary>Resizes from a selection handle with a pointer displacement in slide points.</summary>
+    public static EditResult ResizeObjects(WorksSession session, Guid slideId, ImmutableArray<Guid> objectIds,
+        SlideResizeHandle handle, double deltaX, double deltaY, bool preserveAspectRatio = false, bool fromCenter = false,
+        bool bypassSnapping = false, double snapTolerance = 6, long? expectedRevision = null)
+    {
+        if (!double.IsFinite(deltaX) || !double.IsFinite(deltaY)) throw new ArgumentOutOfRangeException(nameof(deltaX));
+        var edit = LayoutChange(session, slideId, objectIds, expectedRevision);
+        var snap = LayoutSnap(edit, snapTolerance);
+        var transform = new SlideSelectionTransform(edit.Slide, edit.Ids);
+        return ApplyLayout(session, edit,
+            transform.Resize(handle, deltaX, deltaY, preserveAspectRatio, fromCenter, bypassSnapping ? null : snap).Slide);
+    }
+
+    /// <summary>Turns one or more selected objects clockwise around the center of the selection.</summary>
+    public static EditResult RotateObjects(WorksSession session, Guid slideId, ImmutableArray<Guid> objectIds,
+        double deltaDegrees, bool snapToFifteenDegrees = false, long? expectedRevision = null)
+    {
+        if (!double.IsFinite(deltaDegrees)) throw new ArgumentOutOfRangeException(nameof(deltaDegrees));
+        var edit = LayoutChange(session, slideId, objectIds, expectedRevision);
+        return ApplyLayout(session, edit, new SlideSelectionTransform(edit.Slide, edit.Ids).Rotate(deltaDegrees, snapToFifteenDegrees).Slide);
+    }
+
     /// <summary>Aligns projected edges or centers, or equalizes edge-to-edge gaps, in one undoable revision.</summary>
     public static EditResult ArrangeObjects(WorksSession session, Guid slideId, ImmutableArray<Guid> objectIds,
         SlideArrangeKind operation, SlideAlignmentTarget target = SlideAlignmentTarget.Selection, long? expectedRevision = null)
