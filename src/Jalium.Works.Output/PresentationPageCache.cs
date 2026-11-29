@@ -74,9 +74,9 @@ public static partial class DocumentOutput
         private void Remember(PresentationDocument deck, Slide slide, (Guid, Guid, bool) key, long drawingBytes,
             RecordedPresentationPage? drawing, GraphicsSlideScene? graphics)
         {
-            var raster = slide.Objects.Where(item => item.AssetId.HasValue).Select(item => item.AssetId!.Value)
+            var raster = slide.DrawingObjects.Where(item => item.AssetId.HasValue).Select(item => item.AssetId!.Value)
                 .Distinct().Select(id => (Id: id, Asset: deck.Assets[id])).ToArray();
-            var vector = slide.Objects.Where(item => item.Visual is not null).Select(item => item.Visual!.AssetId)
+            var vector = slide.DrawingObjects.Where(item => item.Visual is not null).Select(item => item.Visual!.AssetId)
                 .Distinct().Select(id => (Id: id, Asset: deck.VisualAssets[id])).ToArray();
             long bytes = drawingBytes + raster.Sum(pair => pair.Asset.Bytes.Length +
                 (drawing is null ? 0 : 4L * pair.Asset.PixelWidth * pair.Asset.PixelHeight)) +

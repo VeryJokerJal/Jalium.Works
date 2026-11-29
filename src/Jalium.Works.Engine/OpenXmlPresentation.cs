@@ -17,7 +17,9 @@ internal static partial class OpenXmlFormat
         var slideSize = Child(main, "sldSz");
         var width = Number(Attr(slideSize, "cx"), 960 * EmuPerPoint) / EmuPerPoint;
         var height = Number(Attr(slideSize, "cy"), 540 * EmuPerPoint) / EmuPerPoint;
-        var designs = new PresentationDesignReader(package, part, main);
+        var images = new PresentationImageReader(package, notices);
+        var visualReader = new SlideVisualReader(package, notices);
+        var designs = new PresentationDesignReader(package, part, main, images, visualReader);
         if (package.UsesWorksIdentities && package.Related(part, "notesMaster") is { } notesMaster &&
             package.Related(notesMaster, "theme") is { } notesTheme)
             _ = package.TryXml(notesTheme);
@@ -27,9 +29,6 @@ internal static partial class OpenXmlFormat
         long tableCells = 0;
         long chartCells = 0;
         int equations = 0;
-        var assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
-        var assetsByPath = new Dictionary<string, RasterAsset>(StringComparer.OrdinalIgnoreCase);
-        long assetBytes = 0;
         var slideParts = new List<(string Part, Guid Id)>();
         var slideIds = new Dictionary<string, Guid>(StringComparer.OrdinalIgnoreCase);
         var nativeSlideIds = new Dictionary<uint, Guid>();
@@ -50,7 +49,6 @@ internal static partial class OpenXmlFormat
         Guid[] slideOrder = slideParts.Select(entry => entry.Id).ToArray();
         var comments = new PresentationCommentReader(package, part, notices);
         var mediaReader = new PresentationMediaReader(package, notices);
-        var visualReader = new SlideVisualReader(package, notices);
         foreach (var (slidePart, slideId) in slideParts)
         {
             package.CheckCancellation();
@@ -101,7 +99,8 @@ internal static partial class OpenXmlFormat
                 var text = Child(shape, "txBody");
                 var placeholder = SlideShapePlaceholder(shape);
                 var fallback = placeholder is not null ? MatchPlaceholder(layoutTree, placeholder) ?? MatchPlaceholder(masterTree, placeholder) : null;
-                var transform = Child(shape, "xfrm") ?? Child(properties, "xfrm") ?? Child(Child(fallback, "spPr"), "xfrm");
+                var localTransform = Child(shape, "xfrm") ?? Child(properties, "xfrm");
+                var transform = localTransform ?? Child(Child(fallback, "spPr"), "xfrm");
                 var location = Child(transform, "off");
                 var size = Child(transform, "ext");
                 int index = sourceIndex;
@@ -152,7 +151,7 @@ internal static partial class OpenXmlFormat
                 if (ModelElement(shape) is { } model)
                 {
                     var (visual, posterPart) = visualReader.Model(shape, model, slidePart);
-                    var poster = ReadPictureAsset(posterPart, true);
+                    var poster = images.Read(posterPart, slidePart, required: true);
                     if (poster is not null || visual is not null)
                         AppendShape(shape, new SlideObject(package.Identity($"slide:{slides.Count}:shape:{index}"), SlideObjectKind.Image, bounds,
                             Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: poster?.Id)
@@ -168,12 +167,10 @@ internal static partial class OpenXmlFormat
                     var imagePart = imageId is null ? null : package.Related(slidePart, "image", imageId);
                     var visual = media is null ? visualReader.Svg(blip, slidePart) : null;
                     var asset = imagePart?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true && visual is not null
-                        ? null : ReadPictureAsset(imagePart, media is null && visual is null || imageId is not null);
+                        ? null : images.Read(imagePart, slidePart, media is null && visual is null || imageId is not null);
                     if (asset is null && media is null && visual is null) continue;
-                    var region = Child(pictureFill, "srcRect");
-                    var crop = region is null ? null : new ImageCrop(Number(Attr(region, "l")) / 100_000, Number(Attr(region, "t")) / 100_000,
-                        Number(Attr(region, "r")) / 100_000, Number(Attr(region, "b")) / 100_000);
-                    if (crop is { IsValid: false } || HasNonSvgBlipEffects(blip) ||
+                    var crop = PictureCrop(pictureFill);
+                    if (crop is { IsValid: false } || HasUnsupportedBlipEffects(blip) ||
                         Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" || Child(pictureFill, "tile") is not null)
                         notices.Add(Loss("PPT-IMAGE-STYLE", imagePart ?? slidePart, "图片的高级效果、平铺、翻转或特殊裁剪需要在原件中保留。"));
                     bool nativePlayback = Attr(Child(SlideNonVisualProperties(shape), "hlinkClick"), "action") == "ppaction://media";
@@ -181,7 +178,8 @@ internal static partial class OpenXmlFormat
                         media is null ? SlideObjectKind.Image : SlideObjectKind.Media, bounds,
                         Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: asset?.Id,
                         Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
-                        { Media = media, Visual = visual, ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape) });
+                        { Media = media, Visual = visual, ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
+                            Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null });
                     continue;
                 }
                 string? geometry = Attr(Child(properties, "prstGeom"), "prst");
@@ -214,8 +212,7 @@ internal static partial class OpenXmlFormat
                     Math.Clamp(Number(Attr(font, "sz"), defaultTextSize * 100) / 100, 1, 400), color, fill,
                     Attr(font, "b") is "1" or "true", outline, Number(Attr(transform, "rot")) / 60_000, align)
                     { TextBox = textBox, ClickAction = actionReader.Read(shape),
-                        Design = designBinding is null ? null : designs.BindShape(shape, placeholder,
-                            Child(shape, "xfrm") ?? Child(properties, "xfrm"), paragraph, font) };
+                        Design = designBinding is null ? null : designs.BindShape(shape, placeholder, localTransform, paragraph, font) };
                 if (text is not null && kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse &&
                     (richText || textBox is { Columns: > 1 }))
                 {
@@ -255,35 +252,6 @@ internal static partial class OpenXmlFormat
             });
             comments.Read(slidePart, slideId);
 
-            RasterAsset? ReadPictureAsset(string? imagePart, bool required)
-            {
-                if (imagePart is null)
-                {
-                    if (required) notices.Add(Loss("PPT-PICTURE", slidePart, "链接图片或封面仅随原件保留。"));
-                    return null;
-                }
-                if (assetsByPath.TryGetValue(imagePart, out var existing)) return existing;
-                RasterAsset asset;
-                try { asset = package.ReadRaster(imagePart); }
-                catch (Exception error) when (error is NotSupportedException or InvalidDataException)
-                {
-                    notices.Add(Loss("PPT-IMAGE-FORMAT", imagePart, error.Message));
-                    return null;
-                }
-                if (!assets.ContainsKey(asset.Id))
-                {
-                    if (assetBytes + asset.Bytes.Length > RasterAsset.MaximumTotalBytes)
-                    {
-                        notices.Add(Loss("PPT-IMAGE-BUDGET", imagePart, "部分图片超出文档的资源预算，仅随原件保留。"));
-                        return null;
-                    }
-                    assetBytes += asset.Bytes.Length;
-                    assets.Add(asset.Id, asset);
-                }
-                assetsByPath.Add(imagePart, asset);
-                return asset;
-            }
-
             void AppendShape(XElement native, SlideObject shape)
             {
                 var properties = SlideNonVisualProperties(native);
@@ -318,11 +286,11 @@ internal static partial class OpenXmlFormat
             pages = projection.Resolve(pages, width);
         }
         return new PresentationDocument(package.Identity("document"), pages, width, height)
-            { Assets = assets.ToImmutable(), MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
+            { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
                 Sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder.Length, pages, notices) };
 
-        static XElement? MatchPlaceholder(XElement? candidates, XElement target) => Items(candidates, "sp").FirstOrDefault(shape =>
+        static XElement? MatchPlaceholder(XElement? candidates, XElement target) => candidates?.Elements().FirstOrDefault(shape =>
             SlideShapePlaceholder(shape) is { } candidate &&
             (Attr(target, "idx") is { } key ? Attr(candidate, "idx") == key : Attr(candidate, "type") == Attr(target, "type")));
 
@@ -345,7 +313,8 @@ internal static partial class OpenXmlFormat
         const string part = "ppt/presentation.xml";
         bool hasNotes = document.Slides.Any(slide => slide.Notes.Length != 0);
         var relations = new List<(string Id, string Type, string Target)>();
-        var design = document.Design is { } catalog ? new PresentationDesignWriter(package, catalog) : null;
+        var visualWriter = new SlideVisualWriter(package, document);
+        var design = document.Design is { } catalog ? new PresentationDesignWriter(package, catalog, document.Assets, visualWriter) : null;
         var masters = design?.WriteMasterList(relations) ?? new XElement(P + "sldMasterIdLst",
             new XElement(P + "sldMasterId", new XAttribute("id", 2_147_483_648L), new XAttribute(R + "id", "rIdMaster")));
         if (design is null) relations.Add(("rIdMaster", "slideMaster", "slideMasters/slideMaster1.xml"));
@@ -353,7 +322,6 @@ internal static partial class OpenXmlFormat
         var slideList = new XElement(P + "sldIdLst");
         var comments = new PresentationCommentWriter(document);
         var mediaWriter = new PresentationMediaWriter(document);
-        var visualWriter = new SlideVisualWriter(package, document);
         for (int i = 0; i < document.Slides.Length; i++)
         {
             var slide = document.Slides[i];
@@ -375,12 +343,7 @@ internal static partial class OpenXmlFormat
                 if (value.Visual is { } visual)
                     return visualWriter.Write(value, visual, index + 2, action, slideRelations);
                 if (value.Kind == SlideObjectKind.Image && value.AssetId is { } assetId)
-                {
-                    string assetRelation = $"rIdImage{index + 1}";
-                    string file = package.Raster("ppt/media", document.Assets[assetId]);
-                    slideRelations.Add((assetRelation, "image", "../media/" + file));
-                    return WriteShapeAccessibility(WritePicture(value, assetRelation, index + 2, action), value);
-                }
+                    return WriteRasterPicture(package, value, document.Assets[assetId], index + 2, action, slideRelations);
                 var shape = value.Chart is { } chart ? WriteSlideChart(package, value, chart, i + 1, index + 2, action, slideRelations)
                     : value.Table is { } table ? WriteSlideTable(value, table, index + 2, action) : WriteSlideObject(value, index + 2, action: action);
                 var native = WriteShapeAccessibility(shape, value);
@@ -389,10 +352,12 @@ internal static partial class OpenXmlFormat
             });
             var orderExtension = WriteSlideReadingOrder(slide);
             var rehearsalExtension = WriteSlideRehearsal(slide.Rehearsal);
+            bool showInheritedArtwork = slide.Design?.ShowMasterArtwork ?? design is null;
             var slideRoot = new XElement(P + "sld", DeckNamespaces(),
                 slide.Hidden ? new XAttribute("show", 0) : null,
-                slide.Design is { ShowMasterArtwork: false } ? new XAttribute("showMasterSp", 0) : null,
-                slide.Design is { } slideDesign ? DesignCommonSlide(objects, slideDesign.Background) : CommonSlide(objects, slide.Background),
+                showInheritedArtwork ? null : new XAttribute("showMasterSp", 0),
+                slide.Design is { } slideDesign ? DesignCommonSlide(objects, slideDesign.Background)
+                    : CommonSlide(objects, slide.Background ?? (design is null ? null : "#FFFFFF")),
                 slide.Design is { } mapping ? DesignColorMapOverride(mapping.ColorMap, mapping.UseMasterColorMap) : ColorMapOverride(),
                 WriteSlideTransition(slide.Transition), WriteSlideAnimations(slide, i, package),
                 orderExtension is null && rehearsalExtension is null ? null : new XElement(P + "extLst", orderExtension, rehearsalExtension));
@@ -471,21 +436,24 @@ internal static partial class OpenXmlFormat
 
     private static XElement WritePicture(SlideObject item, string? relationship, int id, XElement? action)
     {
-        var bounds = item.Bounds;
+        var bounds = Writes(item, SlideInheritedFormatting.Bounds) ? item.Bounds : null;
+        var placeholder = item.Design is { PlaceholderIndex: { } index, PlaceholderType: { } type } ? WritePlaceholder(index, type) : null;
+        double? rotation = (bounds is not null || Writes(item, SlideInheritedFormatting.Rotation)) &&
+            (item.Rotation != 0 || placeholder is not null && bounds is null)
+            ? item.Rotation : null;
         return new XElement(P + "pic",
             new XElement(P + "nvPicPr",
                 new XElement(P + "cNvPr", new XAttribute("id", id), new XAttribute("name", $"Picture {id - 1}"),
                     item.AlternateText.Length > 0 ? new XAttribute("descr", item.AlternateText) : null, action),
                 new XElement(P + "cNvPicPr", new XElement(A + "picLocks", new XAttribute("noChangeAspect", 1))),
-                new XElement(P + "nvPr")),
+                new XElement(P + "nvPr", placeholder)),
             new XElement(P + "blipFill",
                 new XElement(A + "blip", relationship is null ? null : new XAttribute(R + "embed", relationship)),
                 item.Crop is { } crop ? new XElement(A + "srcRect", Percent("l", crop.Left), Percent("t", crop.Top),
                     Percent("r", crop.Right), Percent("b", crop.Bottom)) : null,
                 new XElement(A + "stretch", new XElement(A + "fillRect"))),
             new XElement(P + "spPr",
-                new XElement(A + "xfrm", item.Rotation != 0 ? new XAttribute("rot", (int)Math.Round(item.Rotation % 360 * 60_000)) : null,
-                    XY("off", bounds.X, bounds.Y), Ext("ext", bounds.Width, bounds.Height)),
+                DesignTransform(bounds, rotation),
                 new XElement(A + "prstGeom", new XAttribute("prst", "rect"), new XElement(A + "avLst"))));
 
         static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));

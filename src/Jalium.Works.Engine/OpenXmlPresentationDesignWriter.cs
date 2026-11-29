@@ -9,14 +9,19 @@ internal static partial class OpenXmlFormat
     {
         private readonly PackageWriter _package;
         private readonly PresentationDesign _design;
+        private readonly ImmutableDictionary<Guid, RasterAsset> _assets;
+        private readonly SlideVisualWriter _visuals;
         private readonly Dictionary<Guid, int> _layoutNumbers;
         private readonly Dictionary<Guid, int> _masterNumbers;
         private readonly Dictionary<Guid, int> _themeNumbers;
 
-        internal PresentationDesignWriter(PackageWriter package, PresentationDesign design)
+        internal PresentationDesignWriter(PackageWriter package, PresentationDesign design, ImmutableDictionary<Guid, RasterAsset> assets,
+            SlideVisualWriter visuals)
         {
             _package = package;
             _design = design;
+            _assets = assets;
+            _visuals = visuals;
             _themeNumbers = design.Themes.Select((theme, index) => (theme.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
             _layoutNumbers = design.Layouts.Select((layout, index) => (layout.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
             _masterNumbers = design.Masters.Select((master, index) => (master.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
@@ -60,14 +65,18 @@ internal static partial class OpenXmlFormat
                     layoutList.Add(new XElement(P + "sldLayoutId", new XAttribute("id", 2_147_500_000L + layoutNumber),
                         new XAttribute(R + "id", layoutRelationship)));
                     _package.Identity(DesignKey("layout", layoutPart), layout.Id);
+                    var layoutRelationships = new List<(string Id, string Type, string Target)>
+                    {
+                        ("rIdMaster", "slideMaster", "../" + masterTarget)
+                    };
                     _package.Add(layoutPart, new XElement(P + "sldLayout", DeckNamespaces(), new XAttribute("type", layout.Type),
                         new XAttribute("preserve", 1), layout.ShowMasterArtwork ? null : new XAttribute("showMasterSp", 0),
-                        DesignCommonSlide(TemplateShapes(layoutPart, layout.Placeholders, layout.Artwork), layout.Background, layout.Name),
+                        DesignCommonSlide(TemplateShapes(layoutPart, layout.Placeholders, layout.Artwork, layoutRelationships), layout.Background, layout.Name),
                         DesignColorMapOverride(layout.ColorMap, useMaster: true)), DeckMime + "slideLayout+xml");
-                    _package.Relationships(layoutPart, ("rIdMaster", "slideMaster", "../" + masterTarget));
+                    _package.Relationships(layoutPart, layoutRelationships.ToArray());
                 }
                 _package.Add(masterPart, new XElement(P + "sldMaster", DeckNamespaces(),
-                    DesignCommonSlide(TemplateShapes(masterPart, master.Placeholders, master.Artwork), master.Background, master.Name),
+                    DesignCommonSlide(TemplateShapes(masterPart, master.Placeholders, master.Artwork, masterRelationships), master.Background, master.Name),
                     new XElement(P + "clrMap", ColorMapAttributes(master.ColorMap)), layoutList,
                     new XElement(P + "txStyles", MasterTextStyle("titleStyle", master.TitleStyle), MasterTextStyle("bodyStyle", master.BodyStyle),
                         MasterTextStyle("otherStyle", master.OtherStyle))), DeckMime + "slideMaster+xml");
@@ -77,12 +86,16 @@ internal static partial class OpenXmlFormat
         }
 
         private IEnumerable<XElement> TemplateShapes(string part, ImmutableArray<SlidePlaceholderDefinition> placeholders,
-            ImmutableArray<SlideObject> artwork)
+            ImmutableArray<SlideObject> artwork, List<(string Id, string Type, string Target)> relationships)
         {
             for (int index = 0; index < artwork.Length; index++)
             {
-                _package.Identity(ArtworkKey(part, index), artwork[index].Id);
-                yield return WriteSlideObject(artwork[index], index + 2);
+                var item = artwork[index];
+                _package.Identity(ArtworkKey(part, index), item.Id);
+                int id = index + 2;
+                yield return item.Visual is { } visual ? _visuals.Write(item, visual, id, null, relationships) :
+                    item.AssetId is { } assetId ? WriteRasterPicture(_package, item, _assets[assetId], id, null, relationships) :
+                    WriteSlideObject(item, id);
             }
             for (int index = 0; index < placeholders.Length; index++)
                 yield return WriteTemplatePlaceholder(placeholders[index], artwork.Length + index);

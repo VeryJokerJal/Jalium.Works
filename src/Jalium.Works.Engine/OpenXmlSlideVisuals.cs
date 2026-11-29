@@ -8,8 +8,10 @@ internal static partial class OpenXmlFormat
 {
     private static readonly XNamespace Model3D = "http://schemas.microsoft.com/office/drawing/2017/model3d";
     private static readonly XNamespace SvgDrawing = "http://schemas.microsoft.com/office/drawing/2016/SVG/main";
+    private static readonly XNamespace PictureDpi = "http://schemas.microsoft.com/office/drawing/2010/main";
     private const string Model3DRelationship = "http://schemas.microsoft.com/office/2017/06/relationships/model3d";
     private const string SvgExtension = "{96DAC541-7B7A-43D3-8B79-37D633B846F1}";
+    private const string PictureDpiExtension = "{28A0092B-C50C-407E-A947-70E740481C1C}";
     private const string ModelAssetToken = "model";
     private const string ModelPosterToken = "poster";
     private const int ModelMarkupLimit = 32_768;
@@ -170,8 +172,10 @@ internal static partial class OpenXmlFormat
     private static XElement ModelDirection(string name, int x, int y, int z) => new(Model3D + name, new XAttribute("dx", x), new XAttribute("dy", y), new XAttribute("dz", z));
     private static XElement ModelRatio(string name, int n) => new(Model3D + name, new XAttribute("n", n), new XAttribute("d", 1_000_000));
 
-    private static bool HasNonSvgBlipEffects(XElement? blip) => blip?.Elements().Any(child => child.Name != A + "extLst" ||
-        child.Elements().Any(extension => Attr(extension, "uri") != SvgExtension)) == true;
+    private static bool HasUnsupportedBlipEffects(XElement? blip) => blip?.Elements().Any(child => child.Name != A + "extLst" ||
+        child.Elements().Any(extension => Attr(extension, "uri") != SvgExtension &&
+            !(Attr(extension, "uri") == PictureDpiExtension && extension.Elements().Count() == 1 &&
+              Attr(extension.Element(PictureDpi + "useLocalDpi"), "val") is "0" or "false"))) == true;
 
     internal static XElement ReadProtectedModelMarkup(string source)
     {

@@ -55,7 +55,11 @@ public sealed record SlideLayoutDesign(Guid Id, string Name, Guid MasterId,
 }
 
 public sealed record PresentationDesign(ImmutableArray<SlideThemeDesign> Themes,
-    ImmutableArray<SlideMasterDesign> Masters, ImmutableArray<SlideLayoutDesign> Layouts);
+    ImmutableArray<SlideMasterDesign> Masters, ImmutableArray<SlideLayoutDesign> Layouts)
+{
+    internal IEnumerable<SlideObject> ArtworkObjects() => Masters.SelectMany(master => master.Artwork)
+        .Concat(Layouts.SelectMany(layout => layout.Artwork));
+}
 
 public sealed record SlideDesignBinding(Guid LayoutId, SlidePaint? Background = null,
     ImmutableDictionary<string, string>? ColorMap = null, bool UseMasterColorMap = false, bool ShowMasterArtwork = true);
@@ -86,6 +90,11 @@ public sealed record SlideObjectDesign(uint? PlaceholderIndex = null, string? Pl
 /// <summary>Updates the design catalog and the slides that use it in one undoable edit.</summary>
 public sealed record SetPresentationDesign(PresentationDesign Design, Guid? InitialLayoutId = null) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<RasterAsset> AddAssets { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<SlideVisualAsset> AddVisualAssets { get; init; }
+
     public override ImmutableArray<Guid> Targets => [];
 
     internal override OfficeDocument Apply(OfficeDocument document)
@@ -94,6 +103,12 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
             throw new InvalidOperationException("当前文档不是演示文稿。");
         ArgumentNullException.ThrowIfNull(Design);
         var projector = new SlideDesignProjection(Design);
+        if (!AddAssets.IsDefaultOrEmpty)
+            foreach (var asset in AddAssets) asset.Validate();
+        var assets = AddAssets.IsDefaultOrEmpty ? deck.Assets : deck.Assets.SetItems(AddAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
+        var visuals = AddVisualAssets.IsDefaultOrEmpty ? deck.VisualAssets
+            : deck.VisualAssets.SetItems(AddVisualAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
+        SlideDesignProjection.ValidateArtworkResources(Design, assets, visuals);
         var slides = deck.Slides;
         if (InitialLayoutId is { } id)
         {
@@ -104,7 +119,62 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
         }
         projector.ValidateSlides(slides);
         slides = projector.Resolve(slides, deck.Width);
-        return deck.Design == Design && deck.Slides.SequenceEqual(slides) ? deck : deck with { Design = Design, Slides = slides };
+        var previousArtwork = deck.Design?.ArtworkObjects().Where(item => item.Kind == SlideObjectKind.Image).ToArray() ?? [];
+        if (previousArtwork.Length != 0 || !AddAssets.IsDefaultOrEmpty || !AddVisualAssets.IsDefaultOrEmpty)
+        {
+            var objects = PresentationDocument.SourceObjects(slides, Design);
+            var rasterIds = objects.Select(item => item.AssetId).OfType<Guid>().ToHashSet();
+            var vectorIds = objects.Select(item => item.Visual?.AssetId).OfType<Guid>().ToHashSet();
+            var leaveRaster = previousArtwork.Select(item => item.AssetId).OfType<Guid>()
+                .Concat(AddAssets.IsDefaultOrEmpty ? [] : AddAssets.Select(asset => asset.Id));
+            var leaveVector = previousArtwork.Select(item => item.Visual?.AssetId).OfType<Guid>()
+                .Concat(AddVisualAssets.IsDefaultOrEmpty ? [] : AddVisualAssets.Select(asset => asset.Id));
+            assets = assets.RemoveRange(leaveRaster.Where(id => !rasterIds.Contains(id)));
+            visuals = visuals.RemoveRange(leaveVector.Where(id => !vectorIds.Contains(id)));
+        }
+        if (!ReferenceEquals(assets, deck.Assets)) DocumentValidation.AssetBudget(assets);
+        if (!ReferenceEquals(visuals, deck.VisualAssets)) SlideVisualAsset.ValidateAssets(visuals);
+        DocumentValidation.Slides(slides, assets, deck.MediaAssets, visuals);
+        return deck.Design == Design && deck.Slides.SequenceEqual(slides) && ReferenceEquals(assets, deck.Assets) &&
+            ReferenceEquals(visuals, deck.VisualAssets) ? deck : deck with { Design = Design, Slides = slides, Assets = assets, VisualAssets = visuals };
+    }
+}
+
+public enum SlideArtworkLayer { Master, Layout }
+
+/// <summary>Replaces a master or layout's ordered artwork and publishes its image assets in one revision.</summary>
+public sealed record SetPresentationArtwork(Guid DesignId, SlideArtworkLayer Layer, ImmutableArray<SlideObject> Artwork,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<RasterAsset> AddAssets = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<SlideVisualAsset> AddVisualAssets = default) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [DesignId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not PresentationDocument { Design: { } design } deck)
+            throw new InvalidOperationException("演示文稿没有可用的母版和版式。");
+        if (Artwork.IsDefault) throw new InvalidDataException("缺少母版或版式的装饰列表。");
+        var updated = Layer switch
+        {
+            SlideArtworkLayer.Master => ReplaceMaster(design),
+            SlideArtworkLayer.Layout => ReplaceLayout(design),
+            _ => throw new InvalidDataException("母版图片的编辑范围无效。")
+        };
+        return new SetPresentationDesign(updated) { AddAssets = AddAssets, AddVisualAssets = AddVisualAssets }.Apply(deck);
+    }
+
+    private PresentationDesign ReplaceMaster(PresentationDesign design)
+    {
+        var master = design.Masters.FirstOrDefault(item => item.Id == DesignId)
+            ?? throw new EditConflictException("指定的幻灯片母版不存在。");
+        return master.Artwork.SequenceEqual(Artwork) ? design : design with { Masters = design.Masters.Replace(master, master with { Artwork = Artwork }) };
+    }
+
+    private PresentationDesign ReplaceLayout(PresentationDesign design)
+    {
+        var layout = design.Layouts.FirstOrDefault(item => item.Id == DesignId)
+            ?? throw new EditConflictException("指定的幻灯片版式不存在。");
+        return layout.Artwork.SequenceEqual(Artwork) ? design : design with { Layouts = design.Layouts.Replace(layout, layout with { Artwork = Artwork }) };
     }
 }
 

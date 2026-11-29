@@ -148,6 +148,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetPresentationSections), "setPresentationSections")]
 [JsonDerivedType(typeof(DuplicatePresentationSlide), "duplicatePresentationSlide")]
 [JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
+[JsonDerivedType(typeof(SetPresentationArtwork), "setPresentationArtwork")]
 [JsonDerivedType(typeof(SetPresentationSlideLayout), "setPresentationSlideLayout")]
 [JsonDerivedType(typeof(SetPresentationView), "setPresentationView")]
 [JsonDerivedType(typeof(SetSlideTable), "setSlideTable")]
@@ -399,15 +400,17 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<Rast
                 ? SlideDesignProjection.TrackLocalEdits(slide, previous) : slide).ToImmutableArray();
             var projection = new SlideDesignProjection(design);
             projection.ValidateSlides(slides);
+            SlideDesignProjection.ValidateArtworkResources(design, assets, visualAssets);
             slides = projection.Resolve(slides, presentation.Width);
         }
         else SlideDesignProjection.ValidateWithoutDesign(slides);
         DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
-        var references = slides.SelectMany(slide => slide.Objects).Select(shape => shape.AssetId).OfType<Guid>().ToHashSet();
+        var objects = PresentationDocument.SourceObjects(slides, presentation.Design);
+        var references = objects.Select(shape => shape.AssetId).OfType<Guid>().ToHashSet();
         assets = assets.RemoveRange(assets.Keys.Where(id => !references.Contains(id)));
-        var mediaReferences = slides.SelectMany(slide => slide.Objects).Select(shape => shape.Media?.EmbeddedAssetId).OfType<Guid>().ToHashSet();
+        var mediaReferences = objects.Select(shape => shape.Media?.EmbeddedAssetId).OfType<Guid>().ToHashSet();
         mediaAssets = mediaAssets.RemoveRange(mediaAssets.Keys.Where(id => !mediaReferences.Contains(id)));
-        var visualReferences = slides.SelectMany(slide => slide.Objects).Select(shape => shape.Visual?.AssetId).OfType<Guid>().ToHashSet();
+        var visualReferences = objects.Select(shape => shape.Visual?.AssetId).OfType<Guid>().ToHashSet();
         visualAssets = visualAssets.RemoveRange(visualAssets.Keys.Where(id => !visualReferences.Contains(id)));
         DocumentValidation.AssetBudget(assets);
         if (!ReferenceEquals(mediaAssets, presentation.MediaAssets)) SlideMediaAsset.ValidateAssets(mediaAssets);
@@ -781,7 +784,10 @@ internal static class DocumentValidation
                 Slides(presentation.Slides, presentation.Assets, presentation.MediaAssets, presentation.VisualAssets);
                 PresentationSections.Validate(presentation.Sections, presentation.Slides);
                 if (presentation.Design is { } design)
+                {
                     new SlideDesignProjection(design).ValidateSlides(presentation.Slides);
+                    SlideDesignProjection.ValidateArtworkResources(design, presentation.Assets, presentation.VisualAssets);
+                }
                 else SlideDesignProjection.ValidateWithoutDesign(presentation.Slides);
                 SlideComments.Validate(presentation.CommentThreads);
                 break;

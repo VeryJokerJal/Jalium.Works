@@ -12,15 +12,19 @@ internal static partial class OpenXmlFormat
     private sealed class PresentationDesignReader
     {
         private readonly PackageReader _package;
+        private readonly PresentationImageReader _images;
+        private readonly SlideVisualReader _visuals;
         private readonly Dictionary<string, XElement?> _xml = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, Guid> _layoutIds = new(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, SlideThemeDesign> _themeParts = new(StringComparer.OrdinalIgnoreCase);
         private readonly List<SlideMasterDesign> _masters = [];
         private readonly List<SlideLayoutDesign> _layouts = [];
 
-        internal PresentationDesignReader(PackageReader package, string part, XElement main)
+        internal PresentationDesignReader(PackageReader package, string part, XElement main, PresentationImageReader images, SlideVisualReader visuals)
         {
             _package = package;
+            _images = images;
+            _visuals = visuals;
             if (package.UsesWorksIdentities && package.Identity(PresentationDesignIdentity) != PresentationDesignMarker)
                 return;
 
@@ -42,6 +46,18 @@ internal static partial class OpenXmlFormat
             }
             else if (!package.UsesWorksIdentities)
                 Limited = true;
+        }
+
+        internal static SlideObjectDesign? BindPicture(XElement? placeholder, XElement? transform)
+        {
+            if (!TryPlaceholder(placeholder, out uint index, out string type)) return null;
+            var inherited = SlideInheritedFormatting.None;
+            if (Child(transform, "off") is null || Child(transform, "ext") is null)
+            {
+                inherited |= SlideInheritedFormatting.Bounds;
+                if (Attr(transform, "rot") is null) inherited |= SlideInheritedFormatting.Rotation;
+            }
+            return new(index, type, inherited);
         }
 
         internal PresentationDesign? Design { get; }
@@ -227,7 +243,7 @@ internal static partial class OpenXmlFormat
                     Fill = Paint(properties),
                     Line = Paint(Child(properties, "ln"))
                 }));
-                Limited |= Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
+                Limited |= shape.Name.LocalName == "pic" || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
                     properties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom" or "solidFill" or "noFill" or "ln")) == true ||
                     Child(shape, "style") is not null;
             }
@@ -242,9 +258,18 @@ internal static partial class OpenXmlFormat
                 if (native.Name.LocalName is "nvGrpSpPr" or "grpSpPr" || SlideShapePlaceholder(native) is not null) continue;
                 var properties = Child(native, "spPr");
                 var transform = Child(properties, "xfrm");
+                if (objects.Count == 512 || ReadBounds(transform) is not { } bounds)
+                {
+                    Limited = true;
+                    continue;
+                }
+                if (native.Name.LocalName == "pic")
+                {
+                    if (ReadArtworkPicture(native, part, objects.Count, bounds, transform) is { } picture) objects.Add(picture);
+                    continue;
+                }
                 string? geometry = Attr(Child(properties, "prstGeom"), "prst");
-                if (objects.Count == 512 || native.Name.LocalName is not ("sp" or "cxnSp") ||
-                    geometry is not ("rect" or "ellipse" or "line") || ReadBounds(transform) is not { } bounds)
+                if (native.Name.LocalName is not ("sp" or "cxnSp") || geometry is not ("rect" or "ellipse" or "line"))
                 {
                     Limited = true;
                     continue;
@@ -285,6 +310,34 @@ internal static partial class OpenXmlFormat
                 objects.Add(item);
             }
             return objects.ToImmutable();
+        }
+
+        private SlideObject? ReadArtworkPicture(XElement native, string part, int index, LogicalBounds bounds, XElement? transform)
+        {
+            var fill = Child(native, "blipFill");
+            var blip = Child(fill, "blip");
+            var imageId = EmbedId(blip);
+            var imagePart = imageId is null ? null : _package.Related(part, "image", imageId);
+            var vector = _visuals.Svg(blip, part);
+            var raster = imagePart?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true && vector is not null
+                ? null : _images.Read(imagePart, part, required: vector is null || imageId is not null);
+            if (raster is null && vector is null)
+            {
+                Limited = true;
+                return null;
+            }
+            var crop = PictureCrop(fill);
+            var descriptor = SlideNonVisualProperties(native);
+            var shapeProperties = Child(native, "spPr");
+            Limited |= crop is { IsValid: false } || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true" ||
+                Child(fill, "tile") is not null || HasUnsupportedBlipEffects(blip) || blip?.Attribute(R + "link") is not null ||
+                Child(descriptor, "hlinkClick") is not null || Child(descriptor, "hlinkHover") is not null ||
+                Attr(Child(shapeProperties, "prstGeom"), "prst") is not (null or "rect") ||
+                shapeProperties?.Elements().Any(item => item.Name.LocalName is not ("xfrm" or "prstGeom")) == true;
+            var picture = new SlideObject(_package.Identity(ArtworkKey(part, index)), SlideObjectKind.Image, bounds,
+                Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: raster?.Id, Crop: crop is { IsValid: true } ? crop : null)
+            { Visual = vector };
+            return ReadShapeAccessibility(descriptor, picture);
         }
 
         private static LogicalBounds? ReadBounds(XElement? transform)
@@ -400,7 +453,8 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static XElement? SlideShapePlaceholder(XElement shape) => Child(Child(Child(shape, "nvSpPr"), "nvPr"), "ph");
+    private static XElement? SlideShapePlaceholder(XElement shape) =>
+        Child(Child(Child(shape, "nvSpPr") ?? Child(shape, "nvPicPr"), "nvPr"), "ph");
     private static string DesignKey(string kind, string part) => $"presentation:{kind}:{part.ToLowerInvariant()}";
     private static string ArtworkKey(string part, int index) => $"{DesignKey("artwork", part)}:{index}";
     private static bool MasterArtworkVisible(XElement element) => Attr(element, "showMasterSp") is not ("0" or "false");

@@ -1059,6 +1059,95 @@
                       </Border>
                       <Border Style="{StaticResource Works.SlideDesignCard}">
                         <StackPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="图片装饰" Height="34" IsCurrent="{Binding Pictures.IsOpen}"
+                                          Command="{Binding Pictures.Toggle}" AccessibleName="管理母版和版式装饰图片" />
+                          <StackPanel Visibility="{Binding Pictures.PanelVisibility}" Margin="0,9,0,0">
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="母版" Height="32" Margin="0,0,4,0"
+                                              Command="{Binding Pictures.Master}" IsCurrent="{Binding Pictures.IsMaster}" AccessibleName="编辑母版图片" />
+                              <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="版式" Height="32" Margin="4,0,0,0"
+                                              Command="{Binding Pictures.Layout}" IsCurrent="{Binding Pictures.IsLayout}" AccessibleName="编辑版式图片" />
+                            </Grid>
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pictures.TargetName}" Margin="1,6,0,5" TextTrimming="CharacterEllipsis" />
+                            <DockPanel LastChildFill="True" Margin="0,0,0,7">
+                              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="添加" Height="36" Margin="6,0,0,0"
+                                              Command="{Binding Pictures.Add}" AccessibleName="添加装饰图片" />
+                              <Grid>
+                                <ComboBox ItemsSource="{Binding Pictures.Names}" SelectedIndex="{Binding Pictures.Index, Mode=TwoWay}" Height="36"
+                                          Visibility="{Binding Pictures.SelectionVisibility}" automation:AutomationProperties.Name="装饰图片列表" />
+                                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="暂无装饰图片" VerticalAlignment="Center"
+                                           Visibility="{Binding Pictures.EmptyVisibility}" />
+                              </Grid>
+                            </DockPanel>
+                            <StackPanel Visibility="{Binding Pictures.SelectionVisibility}">
+                              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" ClipToBounds="True">
+                                <works:SlideArtwork Height="78" Inset="8" Scene="{Binding Pictures.Preview}" SceneWidth="{Binding Pictures.PreviewWidth}"
+                                                    SceneHeight="{Binding Pictures.PreviewHeight}" Images="{Binding Pictures.Images}"
+                                                    VisualAssets="{Binding Pictures.VisualAssets}" IsHitTestVisible="False" />
+                              </Border>
+                              <WrapPanel Margin="0,6,0,7">
+                                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="替换" Height="29" Margin="0,0,5,0"
+                                                Command="{Binding Pictures.Replace}" AccessibleName="替换所选装饰图片" />
+                                <sdk:WorkButton Content="移除" Height="29" Command="{Binding Pictures.Remove}" AccessibleName="移除所选装饰图片" />
+                              </WrapPanel>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="位置与尺寸（磅）" />
+                              <Grid Margin="0,2,0,4">
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <TextBox Style="{StaticResource Works.SlideDesignField}" Margin="0,3,4,3" PlaceholderText="左"
+                                         Text="{Binding Pictures.Left, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                         automation:AutomationProperties.Name="装饰图片左侧位置" />
+                                <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,4,3" PlaceholderText="上"
+                                         Text="{Binding Pictures.Top, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                         automation:AutomationProperties.Name="装饰图片顶部位置" />
+                                <TextBox Grid.Column="2" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,4,3" PlaceholderText="宽"
+                                         Text="{Binding Pictures.Width, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                         automation:AutomationProperties.Name="装饰图片宽度" />
+                                <TextBox Grid.Column="3" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,0,3" PlaceholderText="高"
+                                         Text="{Binding Pictures.Height, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                         automation:AutomationProperties.Name="装饰图片高度" />
+                              </Grid>
+                              <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="82" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <StackPanel Margin="0,0,6,0">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="旋转（°）" />
+                                  <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding Pictures.Rotation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="装饰图片旋转角度" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="1">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="替代文字" />
+                                  <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding Pictures.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           MaxLength="4096" IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="装饰图片替代文字" />
+                                </StackPanel>
+                              </Grid>
+                              <StackPanel Visibility="{Binding Pictures.CropVisibility}" Margin="0,0,0,4">
+                                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="裁剪比例（%）" />
+                                <Grid>
+                                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                  <TextBox Style="{StaticResource Works.SlideDesignField}" Margin="0,3,4,3" PlaceholderText="左" Text="{Binding Pictures.CropLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="裁剪图片左侧百分比" />
+                                  <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,4,3" PlaceholderText="上" Text="{Binding Pictures.CropTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="裁剪图片顶部百分比" />
+                                  <TextBox Grid.Column="2" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,4,3" PlaceholderText="右" Text="{Binding Pictures.CropRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="裁剪图片右侧百分比" />
+                                  <TextBox Grid.Column="3" Style="{StaticResource Works.SlideDesignField}" Margin="0,3,0,3" PlaceholderText="下" Text="{Binding Pictures.CropBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="裁剪图片底部百分比" />
+                                </Grid>
+                              </StackPanel>
+                              <WrapPanel>
+                                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用图片" Height="32" Margin="0,0,5,0" Command="{Binding Pictures.Apply}" />
+                                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="裁剪" Height="32" Command="{Binding Pictures.ToggleCrop}" IsCurrent="{Binding Pictures.IsCropOpen}"
+                                                AccessibleName="设置装饰图片裁剪" />
+                              </WrapPanel>
+                            </StackPanel>
+                            <Border Height="1" Background="{DynamicResource Works.Line}" Margin="0,8,0,5" />
+                            <sdk:WorkButton Content="{Binding Pictures.SlideArtworkLabel}" Command="{Binding Pictures.ToggleSlideArtwork}"
+                                            IsCurrent="{Binding Pictures.SlideArtworkHidden}" Height="31" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
+                      <Border Style="{StaticResource Works.SlideDesignCard}">
+                        <StackPanel>
                           <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="14" Text="主题颜色和字体" />
                           <Grid Margin="0,7,0,0">
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="98" /><ColumnDefinition Width="25" /></Grid.ColumnDefinitions>

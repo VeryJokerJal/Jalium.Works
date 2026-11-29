@@ -706,6 +706,9 @@ public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides,
     public ImmutableArray<PresentationSection> Sections { get; init; } = [];
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Presentation;
+
+    internal static IEnumerable<SlideObject> SourceObjects(ImmutableArray<Slide> slides, PresentationDesign? design) =>
+        slides.SelectMany(slide => slide.Objects).Concat(design?.ArtworkObjects() ?? []);
 }
 
 public sealed record PdfDocument(Guid Id, ImmutableArray<byte> Bytes)

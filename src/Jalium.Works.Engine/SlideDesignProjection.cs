@@ -132,7 +132,8 @@ internal sealed class SlideDesignProjection
                 resolved = resolved with { RichText = text };
             if (resolved != shape) (changed ??= slide.Objects.ToBuilder())[index] = resolved;
         }
-        var artwork = ResolveArtwork(slide.InheritedArtwork, binding.ShowMasterArtwork && layout.ShowMasterArtwork, layout, master, theme, slideWidth);
+        var artwork = binding.ShowMasterArtwork
+            ? ResolveArtwork(slide.InheritedArtwork, layout.ShowMasterArtwork, layout, master, theme, slideWidth) : [];
         return changed is null && background == slide.Background && artwork == slide.InheritedArtwork ? slide :
             slide with { Background = background, Objects = changed is null ? slide.Objects : changed.MoveToImmutable(), InheritedArtwork = artwork };
     }
@@ -364,16 +365,32 @@ internal sealed class SlideDesignProjection
         foreach (var shape in artwork)
         {
             if (shape is null || shape.Id == Guid.Empty || !ids.Add(shape.Id) || shape.Bounds is null ||
-                shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line) ||
+                shape.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line or SlideObjectKind.Image) ||
                 shape.Text is null || shape.Text.Length > 8192 || !IsRgb(shape.Color) ||
                 shape.Fill is { } fill && !IsRgb(fill) || shape.Stroke is { } line && !IsRgb(line) ||
-                shape.AssetId is not null || shape.RichText is not null || shape.ClickAction is not null ||
+                shape.RichText is not null || shape.ClickAction is not null || shape.Table is not null || shape.Chart is not null || shape.Media is not null ||
+                shape.AlternateText is null || shape.AlternateText.Length > 4096 ||
+                (shape.Kind == SlideObjectKind.Image ? !ValidArtworkImage(shape) : shape.AssetId is not null || shape.Visual is not null || shape.Crop is not null) ||
                 shape.Design is { } style && (style.PlaceholderIndex is not null || style.PlaceholderType is not null ||
                     style.Inherited != SlideInheritedFormatting.None ||
                     !ValidPaint(style.TextColor) || !ValidPaint(style.Fill) || !ValidPaint(style.Line) ||
                     !Font(style.LatinFont, true) || !Font(style.EastAsianFont, true)))
                 throw new InvalidDataException("母版装饰的几何或格式无效。");
             ValidateFormatting(new(shape.Bounds, shape.Rotation, shape.PointSize, shape.Bold, shape.Alignment));
+        }
+    }
+
+    private static bool ValidArtworkImage(SlideObject shape) => (shape.AssetId is not null || shape.Visual is not null) &&
+        (shape.Visual is null || shape.Visual.Kind == SlideVisualKind.Svg) && (shape.Crop is null || shape.Crop.IsValid);
+
+    internal static void ValidateArtworkResources(PresentationDesign design, ImmutableDictionary<Guid, RasterAsset> assets,
+        ImmutableDictionary<Guid, SlideVisualAsset> visuals)
+    {
+        foreach (var item in design.ArtworkObjects())
+        {
+            if (item.AssetId is { } assetId && !assets.ContainsKey(assetId))
+                throw new InvalidDataException("母版或版式图片缺少对应的资源。");
+            item.Visual?.Validate(visuals);
         }
     }
 

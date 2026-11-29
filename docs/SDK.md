@@ -362,6 +362,23 @@ if (PowerPointSdk.GetDesign(session, revision) is { } design)
 
 PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留同一语义模型。桌面、放映和固定页面解析相同的主题颜色、西文和受支持的东亚字体、背景及基础母版图形。直接指定的颜色与本地几何继续使用本地值。高级主题效果、变体、复杂占位符属性和母版图片仍有保真限制。 [PowerPoint 母版的文件结构](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
 
+### 母版和版式图片
+
+`SlideMasterDesign.Artwork` 与 `SlideLayoutDesign.Artwork` 保存各层的装饰顺序，可包含引用 `RasterAsset` 的 PNG、JPEG 及引用 `SlideVisualAsset` 的 SVG。`SetMasterArtwork` 或 `SetLayoutArtwork` 将装饰与新资源放进同一次可撤销编辑，可用 `expectedRevision` 防止覆盖并行修改。恢复或保存时，共用资源仍供所有引用者使用，页面中独立放置的副本保留自己的原始资料。
+
+```csharp
+var snapshot = session.GetSnapshot();
+var catalog = PowerPointSdk.GetDesign(session, snapshot.Revision)!;
+var master = catalog.Masters[0];
+var asset = await RasterAsset.OpenAsync("logo.png");
+var logo = new SlideObject(Guid.NewGuid(), SlideObjectKind.Image, new(762, 34, 128, 64),
+    AssetId: asset.Id, AlternateText: "工作室标志") { IsDecorative = true };
+PowerPointSdk.SetMasterArtwork(session, master.Id, master.Artwork.Add(logo),
+    addAssets: [asset], expectedRevision: snapshot.Revision);
+```
+
+PPTX 在母版或版式对应的部件中保存原生图片和嵌入关系。放映、PDF 和 PNG 按母版、版式与幻灯片自身对象的顺序绘制。版式可隐藏母版的装饰，幻灯片的「隐藏本页背景图形」同时隐藏两层继承装饰。图片占位符继承版式的几何，移动页面上的图片可保留为局部位置。 [PresentationML 母版与版式](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-slide-masters)
+
 ## 会话和数据交付
 
 - `OpenAsync` 通过容器内容识别 OOXML 和 PDF。流参数的文件名提示用于识别 TXT、CSV 和 TSV。流从当前位置读取，所有权留给宿主。

@@ -46,6 +46,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(EquationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayoutTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools.PictureTools))]
     public PowerPointEditor() : base(DocumentKind.Presentation)
     {
         _tools = new PresentationTools(this);

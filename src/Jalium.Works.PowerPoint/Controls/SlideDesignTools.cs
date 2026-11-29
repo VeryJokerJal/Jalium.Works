@@ -7,7 +7,7 @@ namespace Jalium.Works.PowerPoint;
 
 public partial class PowerPointEditor
 {
-    private sealed class DesignTools : Bindable
+    private sealed partial class DesignTools : Bindable
     {
         private static readonly string[] SlotNames = ["深色 1", "浅色 1", "深色 2", "浅色 2",
             "强调色 1", "强调色 2", "强调色 3", "强调色 4", "强调色 5", "强调色 6", "链接", "访问过的链接"];
@@ -21,6 +21,7 @@ public partial class PowerPointEditor
         internal DesignTools(PowerPointEditor owner)
         {
             _owner = owner;
+            Pictures = new(this);
             Initialize = new(CreateDesign, () => CanEdit && _design is null);
             ApplyLayout = new(ChangeLayout, () => CanEdit && Layout is { } layout && _assignedLayout != layout.Id);
             UseInheritedBackground = new(ResetBackground, () => CanEdit && HasLocalBackground);
@@ -33,6 +34,7 @@ public partial class PowerPointEditor
         public WorksCommand UseInheritedBackground { get; }
         public WorksCommand ApplyTheme { get; }
         public WorksCommand ApplyMaster { get; }
+        public PictureTools Pictures { get; }
         public bool CanEdit => _owner.CanEdit;
         public bool IsReadOnly => !CanEdit;
         public Visibility Empty => UiState.Visible(_design is null);
@@ -115,10 +117,15 @@ public partial class PowerPointEditor
             Notify(nameof(BackgroundOverrideVisibility));
             Notify(nameof(CanEdit));
             Notify(nameof(IsReadOnly));
+            Pictures.Refresh();
             Requery();
         }
 
-        internal void Clear() => Status = "";
+        internal void Clear()
+        {
+            Status = "";
+            Pictures.Close();
+        }
 
         private void LoadLayout()
         {
@@ -133,6 +140,7 @@ public partial class PowerPointEditor
             BackgroundValue = Master?.Background?.Value ?? "";
             Notify(nameof(Context));
             Notify(nameof(Usage));
+            Pictures.Refresh();
             Requery();
         }
 

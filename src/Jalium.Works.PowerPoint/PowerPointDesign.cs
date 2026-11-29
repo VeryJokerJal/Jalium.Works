@@ -22,6 +22,16 @@ public static partial class PowerPointSdk
     public static EditResult SetSlideLayout(WorksSession session, Guid slideId, Guid layoutId, long? expectedRevision = null)
         => ApplyDesignEdit(session, new SetPresentationSlideLayout(slideId, layoutId), expectedRevision);
 
+    /// <summary>Replaces master artwork and applies the result to associated layouts and slides.</summary>
+    public static EditResult SetMasterArtwork(WorksSession session, Guid masterId, ImmutableArray<SlideObject> artwork,
+        ImmutableArray<RasterAsset> addAssets = default, ImmutableArray<SlideVisualAsset> addVisualAssets = default, long? expectedRevision = null)
+        => ApplyDesignEdit(session, new SetPresentationArtwork(masterId, SlideArtworkLayer.Master, artwork, addAssets, addVisualAssets), expectedRevision);
+
+    /// <summary>Replaces artwork shared by all slides using the named layout.</summary>
+    public static EditResult SetLayoutArtwork(WorksSession session, Guid layoutId, ImmutableArray<SlideObject> artwork,
+        ImmutableArray<RasterAsset> addAssets = default, ImmutableArray<SlideVisualAsset> addVisualAssets = default, long? expectedRevision = null)
+        => ApplyDesignEdit(session, new SetPresentationArtwork(layoutId, SlideArtworkLayer.Layout, artwork, addAssets, addVisualAssets), expectedRevision);
+
     private static EditResult ApplyDesignEdit(WorksSession session, DocumentEdit edit, long? expectedRevision)
     {
         ArgumentNullException.ThrowIfNull(session);
