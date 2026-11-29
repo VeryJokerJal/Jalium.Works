@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text;
+using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
@@ -269,11 +270,11 @@ internal sealed class NativePdfPage
         if (actualText is not null) _commands.Append("EMC\n");
     }
 
-    internal void AddNamedLink(NativePdfRect bounds, string destination)
+    internal void AddNamedLink(NativePdfRect bounds, string destination, string? description = null)
     {
         NativePdfSyntax.ValidateRectangle(bounds);
         NativePdfSyntax.ValidateName(destination);
-        _links.Add(new(bounds, destination, null));
+        _links.Add(new(bounds, destination, null, description));
     }
 
     internal void FinishTaggedContent(int start)
@@ -284,13 +285,13 @@ internal sealed class NativePdfPage
         _commands.Append("/T").Append(form).Append(" Do\n");
     }
 
-    internal void AddWebLink(NativePdfRect bounds, Uri target)
+    internal void AddWebLink(NativePdfRect bounds, Uri target, string? description = null)
     {
         NativePdfSyntax.ValidateRectangle(bounds);
         ArgumentNullException.ThrowIfNull(target);
-        if (!target.IsAbsoluteUri || target.Scheme is not ("https" or "http" or "mailto") || !string.IsNullOrEmpty(target.UserInfo))
+        if (!TextNavigation.IsBrowserAddress(target))
             throw new ArgumentException("Only HTTP, HTTPS or mail links are supported.", nameof(target));
-        _links.Add(new(bounds, null, target));
+        _links.Add(new(bounds, null, target, description));
     }
 
     private void SetColor(NativePdfColor color, bool stroke)
@@ -303,7 +304,7 @@ internal sealed class NativePdfPage
     }
 }
 
-internal readonly record struct NativePdfLink(NativePdfRect Bounds, string? Destination, Uri? Uri);
+internal readonly record struct NativePdfLink(NativePdfRect Bounds, string? Destination, Uri? Uri, string? Description);
 
 internal static class NativePdfSyntax
 {

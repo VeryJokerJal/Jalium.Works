@@ -102,12 +102,14 @@ public static partial class TextNavigation
     internal static bool TryBrowserAddress(string text, out Uri? target)
     {
         target = null;
-        if (!Uri.TryCreate(text, UriKind.Absolute, out var address) ||
-            (address.Scheme is "http" or "https" ? address.Host.Length == 0 || address.UserInfo.Length != 0 : address.Scheme != "mailto"))
+        if (!Uri.TryCreate(text, UriKind.Absolute, out var address) || !IsBrowserAddress(address))
             return false;
         target = address;
         return true;
     }
+
+    internal static bool IsBrowserAddress(Uri address) => address.IsAbsoluteUri &&
+        (address.Scheme is "http" or "https" ? address.Host.Length != 0 && address.UserInfo.Length == 0 : address.Scheme == "mailto");
 
     public static IEnumerable<(int Offset, TextRun Run, ParagraphLink? Link)> Segments(TextParagraph paragraph) => Segments(paragraph, []);
 

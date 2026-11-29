@@ -18,6 +18,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     private readonly List<(double Width, double Height, string Contents)> _taggedForms = [];
     private readonly SortedSet<byte> _alphas = [];
     private readonly SortedDictionary<string, (int Page, double X, double Y)> _destinations = new(StringComparer.Ordinal);
+    private readonly List<(string Title, string Destination)> _outline = [];
 
     internal NativePdfPage AddPage(double width, double height)
     {
@@ -39,6 +40,15 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     internal void AddFirstDestination(string name, int page, double x, double y)
     {
         if (!_destinations.ContainsKey(name)) AddDestination(name, page, x, y);
+    }
+
+    internal NativePdfPage PageAt(int number) => _pages[number - 1];
+
+    internal void AddOutlineItem(string title, string destination)
+    {
+        if (!_destinations.ContainsKey(destination))
+            throw new ArgumentException("The outline requires a registered destination.", nameof(destination));
+        _outline.Add((title, destination));
     }
 
     internal NativePdfFontUse RegisterFont(NativePdfFont font)
@@ -122,9 +132,11 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         int[] pageIds = _pages.Select(_ => pdf.Reserve()).ToArray();
         pdf.Begin();
         int? names = _destinations.Count == 0 ? null : WriteDestinations(pdf, pageIds);
+        int? outline = _outline.Count == 0 ? null : WriteOutline(pdf);
         string archiveEntries = metadata is null ? "" : NativePdfArchive.WriteCatalogEntries(pdf, metadata);
         pdf.Object(root, $"<< /Type /Catalog /Pages {pageTree} 0 R" +
-            (names is { } tree ? $" /Names << /Dests {tree} 0 R >>" : "") + archiveEntries + " >>");
+            (names is { } tree ? $" /Names << /Dests {tree} 0 R >>" : "") +
+            (outline is { } bookmarks ? $" /Outlines {bookmarks} 0 R" : "") + archiveEntries + " >>");
         string subjectEntry = subject is null ? "" : $" /Subject {UnicodeString(subject)}";
         pdf.Object(info, $"<< /Title {UnicodeString(title)} /Creator (Jalium Works) /Producer (Jalium Works){subjectEntry} >>");
         pdf.Object(pageTree, $"<< /Type /Pages /Count {pageIds.Length} /Kids [{References(pageIds)}] >>");
@@ -170,6 +182,21 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         int id = pdf.Reserve();
         pdf.Object(id, entries.Append("] >>").ToString());
         return id;
+    }
+
+    private int WriteOutline(NativePdfObjects pdf)
+    {
+        int root = pdf.Reserve();
+        var ids = _outline.Select(_ => pdf.Reserve()).ToArray();
+        pdf.Object(root, $"<< /Type /Outlines /First {ids[0]} 0 R /Last {ids[^1]} 0 R /Count {ids.Length} >>");
+        for (int index = 0; index < ids.Length; index++)
+        {
+            var (title, destination) = _outline[index];
+            string previous = index == 0 ? "" : $" /Prev {ids[index - 1]} 0 R";
+            string next = index == ids.Length - 1 ? "" : $" /Next {ids[index + 1]} 0 R";
+            pdf.Object(ids[index], $"<< /Title {UnicodeString(title)} /Parent {root} 0 R /Dest {DestinationString(destination)}{previous}{next} >>");
+        }
+        return root;
     }
 
     private void WriteResources(NativePdfObjects pdf, int shared,
@@ -255,7 +282,8 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
                 : $"/A << /S /URI /URI {EncodeUri(link.Uri!)} >>";
             links[i] = pdf.Reserve();
             string flags = archival ? " /F 4" : "";
-            pdf.Object(links[i], $"<< /Type /Annot /Subtype /Link /Rect {area} /Border [0 0 0] /P {pageId} 0 R{flags} {target} >>");
+            string description = string.IsNullOrWhiteSpace(link.Description) ? "" : $" /Contents {UnicodeString(link.Description)}";
+            pdf.Object(links[i], $"<< /Type /Annot /Subtype /Link /Rect {area} /Border [0 0 0] /P {pageId} 0 R{flags}{description} {target} >>");
         }
         string annotations = links.Length == 0 ? "" : $" /Annots [{References(links)}]";
         string group = transparency ? " /Group << /Type /Group /S /Transparency /CS /DeviceRGB >>" : "";

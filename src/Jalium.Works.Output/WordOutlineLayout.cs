@@ -72,21 +72,21 @@ public static partial class DocumentOutput
         internal int LocateWordAnchors(TextDocument document, WordAnchorLocator locator) =>
             LayoutText(null, document, document.GetSectionLayouts(), 0, locator);
 
-        private static IEnumerable<(string Value, int End)> SourceElements(TextPiece piece)
+        private static IEnumerable<(string Value, int Start, int End)> SourceElements(TextPiece piece)
         {
             if (piece.NoteId.HasValue)
             {
-                yield return (piece.Text, piece.SourceStart);
+                yield return (piece.Text, piece.SourceStart, piece.SourceStart);
                 yield break;
             }
             var elements = StringInfo.GetTextElementEnumerator(piece.Text);
             while (elements.MoveNext())
             {
                 string source = elements.GetTextElement();
-                int end = piece.SourceStart < 0 ? -1 : piece.SourceStart + elements.ElementIndex + source.Length;
+                int start = piece.SourceStart < 0 ? -1 : piece.SourceStart + elements.ElementIndex;
                 string value = source[0] is '\r' or '\n' or TextColumnLayout.Break or TextParagraphPagination.PageBreak or '\u0085' or '\u2028' or '\u2029'
                     ? "\n" : source;
-                yield return (value, end);
+                yield return (value, start, start < 0 ? -1 : start + source.Length);
             }
         }
     }

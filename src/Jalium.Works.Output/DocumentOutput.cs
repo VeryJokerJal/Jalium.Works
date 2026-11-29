@@ -221,6 +221,7 @@ public static partial class DocumentOutput
         private FixedPagePaint _paint;
         private Dictionary<(Guid Id, bool Monochrome), DecodedRaster>? _decodedImages;
         private int _pageCount;
+        private WordPdfNavigation? _wordPdfNavigation;
         private CancellationToken Cancellation => token;
         internal PdfWordTagPlan? WordTags { private get; init; }
 
@@ -231,6 +232,8 @@ public static partial class DocumentOutput
                 return positioned;
             using var stream = new MemoryStream();
             var output = new NativePdfWriter(title, $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}");
+            if (snapshot.Document is TextDocument word)
+                _wordPdfNavigation = WordPdfNavigation.Create(word);
             var fonts = new Dictionary<ManagedOpenTypeFace, NativePdfFont>();
             var images = new Dictionary<DecodedRaster, NativePdfImage>();
             if (snapshot.Document is WorkbookDocument && WorksheetSource is null && !string.IsNullOrEmpty(title))
@@ -241,6 +244,7 @@ public static partial class DocumentOutput
                 page.FillRectangle(new(0, 0, width, height), FixedPageColor.Pdf(background));
                 return new PdfPageCanvas(output, page, number, fonts, images, requireSubsets: !FontAssets.IsDefaultOrEmpty);
             }, static () => { }));
+            _wordPdfNavigation?.WriteTo(output);
             if (!output.TryWrite(stream, 64 * 1024 * 1024, token, archival))
                 throw new InvalidDataException("固定版式 PDF 超出字体程序或归档元数据的支持范围。");
             return new PdfArtifact(snapshot.Revision, _pageCount, stream.ToArray());
@@ -319,11 +323,12 @@ public static partial class DocumentOutput
         {
             var layouts = document.GetSectionLayouts();
             var drawing = new FixedWordDrawing(this, target);
-            LayoutText(drawing, document, layouts, CountPagesForRunningText(document, layouts));
+            LayoutText(drawing, document, layouts, CountPagesForRunningText(document, layouts), navigation: _wordPdfNavigation);
         }
 
         private int LayoutText(IWordCompatibilityDrawing? drawing, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,
-            WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null)
+            WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null,
+            WordPdfNavigation? navigation = null)
         {
             int sectionIndex = 0;
             int displayedNumber = layouts[0].PageNumberStart ?? 1;
@@ -417,6 +422,7 @@ public static partial class DocumentOutput
             {
                 if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
                 var cursor = new WordColumnCursor(fragment.Pieces.Where(piece => piece.Picture?.Model.Anchor is null));
+                Func<int, int>? sourceOffset = navigation?.NeedsOffsets(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
                 bool started = false, anchorsPending = true;
                 bool sameWidth = columns.All(column => column.Width == columns[0].Width);
                 using var measured = sameWidth ? new WordBodyLineBuffer() : null;
@@ -458,7 +464,7 @@ public static partial class DocumentOutput
                         {
                             var line = part.Line;
                             line = line with { Body = line.Body with { SourceEnd = cursor.SourceOffset(line.Body.SourceEnd) } };
-                            DrawBodyLine(line, part.Region.Left, part.Region.Width, row.Top, row.Ascent);
+                            DrawBodyLine(line, part.Region.Left, part.Region.Width, row.Top, row.Ascent, sourceOffset);
                         }
                         cursor.Advance(row.Lines.Max(part => part.Line.Body.SourceEnd));
                         position = row.End;
@@ -583,13 +589,15 @@ public static partial class DocumentOutput
                 return ReserveBodyNotes(notes, y + plan.Height, first: false, commit: false);
             }
 
-            void DrawBodyLine(ParagraphLine line, float x, float available, float y, float? ascent = null)
+            void DrawBodyLine(ParagraphLine line, float x, float available, float y, float ascent, Func<int, int>? sourceOffset)
             {
                 LocateLine(line, y);
                 float clipLeft = Math.Max(0, x + Math.Min(0, line.Indent));
                 float clipRight = Math.Min((float)setup.Width, x + available - Math.Min(0, line.RightIndent));
+                var clip = new FixedPageRect(clipLeft, columnTop, clipRight, BodyBottom());
+                navigation?.AddLine(pageNumber, line, x, y, available, ascent, clip, sourceOffset: sourceOffset);
                 if (nativeOutput is not null)
-                    DrawNativeParagraphLine(line, x, y, available, ascent ?? line.Ascent, new(clipLeft, columnTop, clipRight, BodyBottom()));
+                    DrawNativeParagraphLine(line, x, y, available, ascent, clip);
                 if (drawing?.IsDrawing != true) return;
                 drawing.BeginClip(clipLeft, columnTop, clipRight, BodyBottom());
                 drawing.DrawParagraphLine(line, x, y, available, ascent);
@@ -1043,7 +1051,8 @@ public static partial class DocumentOutput
                     }
                 }
 
-                bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated, int? repeatedHeaderRows = null)
+                bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated,
+                    int? repeatedHeaderRows = null, FixedPageRect? containingClip = null)
                 {
                     if (anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
                     foreach (var slice in slices)
@@ -1051,6 +1060,8 @@ public static partial class DocumentOutput
                         var cell = slice.Cell;
                         float x = rowLeft + cell.X;
                         float cellHeight = slice.Height ?? height;
+                        var cellClip = FixedPageRect.Create(x, y, cell.Width, cellHeight);
+                        var navigationClip = containingClip is { } parent ? Intersect(parent, cellClip) : cellClip;
                         var paint = nativeOutput is not null || drawing?.IsDrawing == true
                             ? WordTableCellPaint.Create(slice, x, y, cellHeight, repeatedHeaderRows) : default;
                         nativeOutput?.DrawTableCell(paint);
@@ -1064,15 +1075,16 @@ public static partial class DocumentOutput
                             {
                                 if (item.Band is { } band)
                                 {
-                                    if (!DrawBand(band, textX, textY, repeated)) return false;
+                                    if (!DrawBand(band, textX, textY, repeated, navigationClip)) return false;
                                 }
                                 else if (item.Line is { } line)
                                 {
                                     if (!repeated) LocateLine(line, textY);
+                                    navigation?.AddLine(pageNumber, line, textX, textY, cell.TextWidth, line.Ascent, navigationClip, repeated);
                                     if (nativeOutput is not null)
                                     {
                                         DrawNativeParagraphLine(line, textX, textY, cell.TextWidth, line.Ascent,
-                                            FixedPageRect.Create(x, y, cell.Width, cellHeight));
+                                            cellClip);
                                         if (nativeOutput.Failed) return false;
                                     }
                                     drawing?.DrawParagraphLine(line, textX, textY, cell.TextWidth);
@@ -1085,29 +1097,29 @@ public static partial class DocumentOutput
                     return true;
                 }
 
-                bool DrawBand(WordNestedBand band, float x, float y, bool repeated)
+                bool DrawBand(WordNestedBand band, float x, float y, bool repeated, FixedPageRect clip)
                 {
                     int? repeatedRows = null;
                     if (band.PageHeader is { } header)
                     {
-                        if (!DrawNestedHeader(header, x, y, repeated)) return false;
+                        if (!DrawNestedHeader(header, x, y, repeated, clip)) return false;
                         y += header.Height;
                         repeatedRows = header.Rows.Length;
                     }
                     foreach (var row in band.Rows)
                     {
-                        if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated, repeatedRows)) return false;
+                        if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated, repeatedRows, clip)) return false;
                         repeatedRows = null;
                     }
                     return true;
                 }
 
-                bool DrawNestedHeader(WordNestedBand band, float x, float y, bool alreadyRepeated)
+                bool DrawNestedHeader(WordNestedBand band, float x, float y, bool alreadyRepeated, FixedPageRect clip)
                 {
-                    if (alreadyRepeated) return DrawBand(band, x, y, repeated: true);
+                    if (alreadyRepeated) return DrawBand(band, x, y, repeated: true, clip);
                     drawing?.BeginTableHeaderRepeat();
                     nativeOutput?.BeginTableHeaderRepeat();
-                    try { return DrawBand(band, x, y, repeated: true); }
+                    try { return DrawBand(band, x, y, repeated: true, clip); }
                     finally
                     {
                         drawing?.EndTableHeaderRepeat();
@@ -1611,7 +1623,7 @@ public static partial class DocumentOutput
                         last = segment.Offset;
                     }
                     if (Include(segment.Run))
-                        foreach (var piece in Pieces(segment.Run, segment.Link is not null, segment.Offset)) yield return piece;
+                        foreach (var piece in Pieces(segment.Run, segment.Link, segment.Offset)) yield return piece;
                     end = segment.Offset + segment.Run.Text.Length;
                 }
                 if (end != last)
@@ -1622,7 +1634,7 @@ public static partial class DocumentOutput
             foreach (var run in paragraph.Runs)
             {
                 if (Include(run))
-                    foreach (var piece in Pieces(run, false, source)) yield return piece;
+                    foreach (var piece in Pieces(run, null, source)) yield return piece;
                 source += run.Text.Length;
             }
 
@@ -1635,15 +1647,16 @@ public static partial class DocumentOutput
                     yield return new TextPiece(entry.Label, null, Math.Max(6, defaultSize * .65f), NoteInk, SourceStart: at, NoteId: entry.Note.Id);
             }
 
-            IEnumerable<TextPiece> Pieces(TextRun run, bool linked, int offset)
+            IEnumerable<TextPiece> Pieces(TextRun run, ParagraphLink? link, int offset)
             {
-                var format = styles.EffectiveRun(run.Format, baseline, linked);
+                var format = styles.EffectiveRun(run.Format, baseline, linked: link is not null);
                 var picture = run.Picture ?? run.ContentControl?.Picture;
                 var image = picture is null ? null : new InlinePicture(picture, assets[picture.AssetId]);
                 foreach (var range in TextScriptFontLayout.Split(run.Text, format))
                     yield return new TextPiece(range.Text, range.Family, (float?)format.PointSize ?? defaultSize,
                         FixedPageColor.Parse(format.Color, 0xff1b2823), format.Bold, format.Italic, format.Underline, image,
-                        offset + range.Offset, SnapToGrid: format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl);
+                        offset + range.Offset, SnapToGrid: format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl,
+                        Link: link);
             }
         }
 
@@ -1721,7 +1734,8 @@ public static partial class DocumentOutput
                         equation = original.Fit(limit, pictureHeight);
                     }
                     line.Add(new GlyphPiece("", equation.Width, null, piece.Color, false,
-                        SourceEnd: piece.SourceStart < 0 ? -1 : piece.SourceStart + 1, Equation: equation));
+                        SourceEnd: piece.SourceStart < 0 ? -1 : piece.SourceStart + 1, Equation: equation,
+                        SourceStart: piece.SourceStart, Link: piece.Link));
                     width += equation.Width;
                     breakIndex = line.Count;
                     continue;
@@ -1742,12 +1756,13 @@ public static partial class DocumentOutput
                         }
                     }
                     line.Add(new GlyphPiece("", (float)frame.Width, null, FixedPageColor.Transparent, false, picture with { Frame = frame },
-                        SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart));
+                        SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart,
+                        SourceStart: piece.SourceStart, Link: piece.Link));
                     width += (float)frame.Width;
                     breakIndex = line.Count;
                     continue;
                 }
-                foreach (var (value, sourceEnd) in SourceElements(piece))
+                foreach (var (value, sourceStart, sourceEnd) in SourceElements(piece))
                 {
                     if ((++count & 4095) == 0)
                         token.ThrowIfCancellationRequested();
@@ -1765,7 +1780,7 @@ public static partial class DocumentOutput
                         element = "    ";
                     var font = Font(piece, element);
                     var next = ApplyCharacterGrid(new GlyphPiece(element, font.MeasureText(element), font, piece.Color, piece.Underline,
-                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid), characterGrid);
+                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link), characterGrid);
                     while (width + next.Advance(0) > limit && line.Count > 0)
                     {
                         int cutoff = breakIndex > 0 ? breakIndex : line.Count;
@@ -1802,6 +1817,7 @@ public static partial class DocumentOutput
             int sourceEnd = -1;
             var buffer = new StringBuilder();
             GlyphPiece? previous = null;
+            int spanStart = -1;
             foreach (var source in glyphs)
             {
                 sourceEnd = Math.Max(sourceEnd, source.SourceEnd);
@@ -1827,8 +1843,9 @@ public static partial class DocumentOutput
                     continue;
                 }
                 if (previous is { } old && (old.Font != glyph.Font || old.Color != glyph.Color || old.Underline != glyph.Underline || old.NoteId != glyph.NoteId ||
-                    old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
+                    !ReferenceEquals(old.Link, glyph.Link) || old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
                     Flush();
+                if (buffer.Length == 0) spanStart = glyph.SourceStart;
                 previous = glyph;
                 buffer.Append(glyph.Text);
             }
@@ -1842,7 +1859,7 @@ public static partial class DocumentOutput
                 string text = buffer.ToString();
                 var font = span.Font!;
                 float measured = font.MeasureText(text);
-                spans.Add(span with { Text = text, Width = measured });
+                spans.Add(span with { Text = text, Width = measured, SourceStart = spanStart });
                 width += measured + span.GapAfter;
                 var metrics = font.Metrics;
                 ascent = Math.Max(ascent, -metrics.Ascent);
@@ -1858,10 +1875,10 @@ public static partial class DocumentOutput
 
         private record TextPiece(string Text, string? Family, float Points, uint Color, bool Bold = false, bool Italic = false, bool Underline = false,
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
-            TextContentControl? ContentControl = null);
+            TextContentControl? ContentControl = null, ParagraphLink? Link = null);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
-            InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None)
+            InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }

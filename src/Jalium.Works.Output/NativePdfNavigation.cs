@@ -35,7 +35,8 @@ internal sealed partial class NativePdfStructure
 
     private sealed class NavigationGraph(NativePdfStructure source, Dictionary<string, NativePdfValueRange> catalog)
     {
-        private const int MaximumEntries = 4096, MaximumStringBytes = 64 * 1024, MaximumDecodedBytes = 4 * 1024 * 1024;
+        // A Works export can carry 8,192 Word bookmarks and two destinations for each of its 4,096 notes.
+        private const int MaximumEntries = 16_384, MaximumStringBytes = 64 * 1024, MaximumDecodedBytes = 4 * 1024 * 1024;
         private readonly Dictionary<NativePdfReference, int> _pages = [];
         private readonly Dictionary<string, NativePdfValueRange> _named = new(StringComparer.Ordinal);
         private readonly Dictionary<string, NativePdfValueRange> _legacyNames = new(StringComparer.Ordinal);

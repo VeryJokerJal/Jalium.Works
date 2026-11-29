@@ -239,6 +239,8 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `SetParagraphNavigation` 设置单段的 `ParagraphLink` 和书签。链接目标可以是书签名或外部地址。打开链接前，宿主可调用 `TextNavigation.TryBrowserTarget` 解析 HTTP、HTTPS 和 mailto 地址，或调用 `TextNavigation.TryFileTarget` 按源文档目录解析 Works 支持的本地文件。解析过程只计算目标地址。`WordEditor.FileLinkRequested` 响应用户在侧栏的打开操作，宿主用自己的文件打开方式处理事件，并可调用目标编辑器的 `NavigateToBookmark`。
 
+`session.ExportAsync` 和 `PdfSdk.ExportArchiveAsync` 把 Word 的书签起点写为 PDF 命名目的地，并把可见书签按正文顺序加入 PDF 大纲。内部链接和 HTTP、HTTPS、mailto 地址保留可点击区域，范围与固定页面实际绘制的文字一致。选中的 PDF 文档可以经 `PdfSdk.ReadNavigationAsync` 读取大纲、目标页码和位置。缺失书签或本地文件地址的链接以原文字样式呈现，其目标随可编辑文档保存。
+
 `SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、JWORK 和 PDF 支持这一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
 `TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。[浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)

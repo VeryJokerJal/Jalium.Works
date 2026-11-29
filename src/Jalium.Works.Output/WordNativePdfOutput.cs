@@ -51,10 +51,11 @@ public static partial class DocumentOutput
             var pictures = managed && !document.Assets.IsEmpty ? new NativeWordPdfPictures(token) : null;
             var sink = new NativeTextPdfSink(title, $"Document {document.Id:D}, revision {snapshot.Revision}", managed, remainingCharacters,
                 _managedWordFonts?.UsesRegisteredAssets ?? false, pictures, allowShapedText: managed);
-            int pages = LayoutText(null, document, sections, total, nativeOutput: sink);
+            var navigation = WordPdfNavigation.Create(document);
+            int pages = LayoutText(null, document, sections, total, nativeOutput: sink, navigation: navigation);
             if (sink.Failed) return null;
             using var output = new MemoryStream();
-            if (!sink.TryWrite(output, token, archival)) return null;
+            if (!sink.TryWrite(output, token, archival, navigation)) return null;
             return new(snapshot.Revision, pages, output.ToArray())
             {
                 RendererVersion = managed ? NativeWordManagedPdfVersion : NativeWordPdfVersion,
@@ -85,7 +86,7 @@ public static partial class DocumentOutput
             {
                 foreach (var paragraph in paragraphs)
                 {
-                    if (!managed && paragraph.Numbering is not null || !paragraph.Fields.IsEmpty || !paragraph.Links.IsEmpty)
+                    if (!managed && paragraph.Numbering is not null || !paragraph.Fields.IsEmpty)
                         return false;
                     foreach (var run in paragraph.Runs)
                     {
@@ -430,8 +431,11 @@ public static partial class DocumentOutput
             }
 
             private static double PdfNumber(double points) => double.Parse(NativePdfSyntax.Number(points), CultureInfo.InvariantCulture);
-            internal bool TryWrite(Stream output, CancellationToken cancellationToken, bool archival = false) =>
-                _writer.TryWrite(output, FontByteBudget, cancellationToken, archival);
+            internal bool TryWrite(Stream output, CancellationToken cancellationToken, bool archival = false, WordPdfNavigation? navigation = null)
+            {
+                navigation?.WriteTo(_writer);
+                return _writer.TryWrite(output, FontByteBudget, cancellationToken, archival);
+            }
         }
 
         private sealed class NativeWordPdfPictures(CancellationToken token)

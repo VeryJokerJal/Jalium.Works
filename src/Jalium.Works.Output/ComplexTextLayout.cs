@@ -109,18 +109,20 @@ public static partial class DocumentOutput
                 {
                     var equation = EquationLayout(piece);
                     inputs.Add(new(text.Length, 1, new GlyphPiece("", equation.Width, null, piece.Color, false,
-                        SourceEnd: piece.SourceStart < 0 ? -1 : piece.SourceStart + 1, Equation: equation), 0));
+                        SourceEnd: piece.SourceStart < 0 ? -1 : piece.SourceStart + 1, Equation: equation,
+                        SourceStart: piece.SourceStart, Link: piece.Link), 0));
                     text.Append(TextEquation.Anchor);
                     continue;
                 }
                 if (piece.Picture is { } picture)
                 {
                     inputs.Add(new(text.Length, 1, new GlyphPiece("", 0, null, FixedPageColor.Transparent, false, picture,
-                        SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart), 0));
+                        SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart,
+                        SourceStart: piece.SourceStart, Link: piece.Link), 0));
                     text.Append('\uFFFC');
                     continue;
                 }
-                foreach (var (value, sourceEnd) in SourceElements(piece))
+                foreach (var (value, sourceStart, sourceEnd) in SourceElements(piece))
                 {
                     if ((++seen & 4095) == 0) token.ThrowIfCancellationRequested();
                     var element = value;
@@ -134,7 +136,7 @@ public static partial class DocumentOutput
                     if (element == "\t" && !preserveTabs) element = "    ";
                     var font = Font(piece, element == "\t" ? " " : element, shaping: true);
                     inputs.Add(new(text.Length, element.Length, new GlyphPiece(element, 0, font, piece.Color, piece.Underline,
-                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid), ScriptGroup(element)));
+                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link), ScriptGroup(element)));
                     text.Append(element);
                 }
             }
@@ -161,7 +163,7 @@ public static partial class DocumentOutput
                 {
                     var next = parts[finish];
                     if (next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color || next.Span.Underline != source.Span.Underline ||
-                        next.Span.SnapToGrid != source.Span.SnapToGrid ||
+                        next.Span.SnapToGrid != source.Span.SnapToGrid || !ReferenceEquals(next.Span.Link, source.Span.Link) ||
                         (levels?[next.Start] ?? 0) != level || script != 0 && next.Script != 0 && next.Script != script)
                         break;
                     if (script == 0) script = next.Script;
@@ -373,9 +375,11 @@ public static partial class DocumentOutput
                 var item = result[index];
                 int start = index == begin ? parts[firstPart].Start : item.Start;
                 int next = index + 1 < result.Count ? result[index + 1].Start : end;
+                while (logicalPart + 1 < endPart && parts[logicalPart + 1].Start <= start) logicalPart++;
+                int sourceStart = parts[logicalPart].Span.SourceStart;
                 while (logicalPart + 1 < endPart && parts[logicalPart + 1].Start < next) logicalPart++;
                 result[index] = item with { Start = start, Length = next - start,
-                    Span = item.Span with { Text = text[start..next], SourceEnd = parts[logicalPart].Span.SourceEnd } };
+                    Span = item.Span with { Text = text[start..next], SourceStart = sourceStart, SourceEnd = parts[logicalPart].Span.SourceEnd } };
             }
         }
 

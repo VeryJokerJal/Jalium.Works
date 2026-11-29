@@ -130,7 +130,8 @@ public static partial class DocumentOutput
                     var equation = EquationLayout(piece);
                     previousPair = 0;
                     yield return new(new GlyphPiece("", equation.Width, null, piece.Color, false,
-                        SourceEnd: piece.SourceStart < 0 ? -1 : piece.SourceStart + 1, Equation: equation), WordCharacter.Picture);
+                        SourceEnd: piece.SourceStart < 0 ? -1 : piece.SourceStart + 1, Equation: equation,
+                        SourceStart: piece.SourceStart, Link: piece.Link), WordCharacter.Picture);
                     continue;
                 }
                 if (piece.Picture is { } picture)
@@ -138,11 +139,12 @@ public static partial class DocumentOutput
                     token.ThrowIfCancellationRequested();
                     previousPair = 0;
                     yield return new(new GlyphPiece("", 0, null, FixedPageColor.Transparent, false, picture,
-                        SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart), WordCharacter.Picture);
+                        SourceEnd: piece.ContentControl is not null && piece.SourceStart >= 0 ? piece.SourceStart + 1 : piece.SourceStart,
+                        SourceStart: piece.SourceStart, Link: piece.Link), WordCharacter.Picture);
                     continue;
                 }
 
-                foreach (var (value, sourceEnd) in SourceElements(piece))
+                foreach (var (value, sourceStart, sourceEnd) in SourceElements(piece))
                 {
                     if ((++count & 4095) == 0) token.ThrowIfCancellationRequested();
                     string element = value;
@@ -165,7 +167,7 @@ public static partial class DocumentOutput
                     bool compressible = Contains(CompressiblePunctuation, rune);
                     float width = compressible ? font.MeasureText(element, out ink) : font.MeasureText(element);
                     var glyph = ApplyCharacterGrid(new GlyphPiece(element, width, font, piece.Color, piece.Underline,
-                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid), characterGrid);
+                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link), characterGrid);
                     yield return new(glyph,
                         ClassifyWordCharacter(rune, isChinese, pairContinuation), isChinese, compressible, ink);
                 }
