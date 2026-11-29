@@ -756,7 +756,7 @@ ExcelSdk.UpdateWorksheetSplitViewport(session, sheetId, view with { LowerRight =
 
 `ExcelEditor` 的 `PART_Formula` 与 `CellGrid` 的 `PART_InlineEditor` 是可通过模板替换的 `TextBox` 部件。两个部件共享当前窗格和活动单元格的草稿。`F2` 在部件之间转移文本、插入点和选区。`Alt+Enter` 在草稿内换行。确认提交、切换单元格或保存时，编辑通过工作表命令进行校验和计算。
 
-选词期间暂存合成文本。取消选词会恢复合成前的草稿和选区。`TryCommitPendingInput` 在合成期间或数据验证等待确认时返回 `false`。宿主可在输入法或验证完成后再次请求保存。Windows 的候选锚点在格内编辑器滚动、缩放或布局更新后按所属窗口的 DPI 刷新。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
+选词期间暂存合成文本。取消选词会恢复合成前的草稿和选区。`TryCommitPendingInput` 在 Jalium 上报合成状态或数据验证等待确认时返回 `false`。X11 输入法将合成留在输入法进程时，保存会提交编辑框里已有的草稿。Windows 的候选锚点在格内编辑器滚动、缩放或布局更新后按所属窗口的 DPI 刷新。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
 
 ## Excel 工作簿多窗口
 

@@ -79,7 +79,7 @@ Excel 审阅窗格可发布线程、回复、插入工作簿内的提及、解�
 
 格内编辑和公式栏共享草稿、插入点和选区。用 `F2` 切换编辑入口，用 `Alt+Enter` 换行。两个入口均按文字簇移动光标和删除，提交时统一校验、重算和记入撤销历史。已在 Windows 和 Ubuntu 桌面验证组合字符、双向文本与表情的编辑和 XLSX 往返。Linux X11 验收使用 Noto Color Emoji 提供表情字形。 [单元格编辑接口](SDK.md#excel-单元格编辑) · [Unicode 文字簇边界](https://unicode.org/reports/tr29/)
 
-取消选词时恢复合成前的草稿和选区。Windows x64 的 IMM32 检查覆盖右下窗格滚动和缩放后的候选锚点。Weston 的 Wayland 文本输入协议日志也记录了光标矩形更新。Ubuntu 24.04 WSL 的 X11 会话用 Fcitx5 拼音验证取消、选词和 XLSX 保存，候选列表仍显示在窗口下沿。Wayland 候选界面、混合 DPI 及更多输入法待验收。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
+取消选词时恢复合成前的草稿和选区。Windows x64 的 IMM32 检查覆盖右下窗格滚动和缩放后的候选锚点。Weston 的 Wayland 文本输入协议日志也记录了光标矩形更新。Ubuntu 24.04 WSL 的 X11 会话用 Fcitx5 拼音验证取消、选词和 XLSX 保存。候选列表仍可能显示在窗口下沿。合成留在输入法进程时，`Ctrl+S` 会保存编辑框中已有的内容。Wayland 候选界面、混合 DPI 及更多输入法待验收。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
 
 工作簿的新窗口共享单元格内容、跨表计算和撤销历史。活动表、选区、缩放、滚动和窗格按窗口保存，开启同步滚动时各窗口保持相对滚动位置。关闭最后一个视图时处理未保存的修改。XLSX 使用原生索引关联工作簿窗口与各工作表视图，JWORK 和恢复副本也保存多个视图。 [多窗口接口](SDK.md#excel-工作簿多窗口) · [Excel 多窗口](https://support.microsoft.com/en-us/excel/compare-two-or-more-worksheets-at-the-same-time)
 
