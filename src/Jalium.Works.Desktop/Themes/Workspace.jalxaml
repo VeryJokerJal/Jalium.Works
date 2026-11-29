@@ -53,6 +53,9 @@
     </Setter>
   </Style>
   <Style x:Key="Works.DocumentTabClose" TargetType="{x:Type widgets:WorkButton}">
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="MinHeight" Value="0" />
+    <Setter Property="Padding" Value="0" />
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type widgets:WorkButton}">
         <Grid x:Name="CloseTarget" Background="Transparent">
