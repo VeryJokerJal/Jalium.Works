@@ -77,6 +77,9 @@ public static partial class DocumentOutput
             var ink = settings.Monochrome || settings.Draft ? FixedPageColor.Black : FixedPageColor.Rgb(24, 40, 33);
             var across = new List<(CellAddress Address, CellStyle Style, FixedPageRect Bounds)>();
             var overflow = new WorksheetPrintOverflow(sheet, calculator, columns, column => headingWidth + ColumnAt(column + 1));
+            var palette = calculator.CellPalette;
+            WorksheetCellDecorationDrawing.FillRectangle paint = (bounds, color) => drawing.Fill(bounds, DecorationColor(color));
+            WorksheetCellDecorationDrawing.DrawLine stroke = (start, end, color, weight) => drawing.Line(start, end, DecorationColor(color), weight);
             if (settings.PrintHeadings)
             {
                 DrawHeading("", FixedPageRect.Create(0, 0, headingWidth, headingHeight));
@@ -97,8 +100,7 @@ public static partial class DocumentOutput
                     if (sheet.MergeAt(address) is not null) continue;
                     var appearance = calculator.GetCellAppearance(sheet.Id, address);
                     var style = appearance.Style;
-                    DrawFill(style, bounds);
-                    if (settings.PrintGridLines) drawing.Stroke(bounds, line, .45f);
+                    DrawSurface(style, bounds);
                     if (!settings.Draft) DrawPrintedSparkline(drawing, calculator.CalculateSparkline(sheet.Id, address), bounds, settings.Monochrome);
                     if (!sheet.Cells.ContainsKey(address) && !calculator.IsCalculatedDestination(sheet.Id, address)) continue;
                     float inset = settings.Draft ? 0 : DrawWorksheetDecorations(drawing, bounds, appearance, settings.Monochrome);
@@ -123,8 +125,8 @@ public static partial class DocumentOutput
                 foreach (var column in VisibleRuns(columns, merge.Range.Left, merge.Range.Right))
                 {
                     var bounds = Bounds(row.Start, column.Start, row.Length, column.Length);
-                    DrawFill(style, bounds);
-                    if (settings.PrintGridLines) drawing.Stroke(bounds, line, .45f);
+                    DrawSurface(style, bounds, diagonal: anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
+                        anchorColumn >= column.Start && anchorColumn < column.Start + column.Length);
                     if (anchorRow >= row.Start && anchorRow < row.Start + row.Length &&
                         anchorColumn >= column.Start && anchorColumn < column.Start + column.Length)
                     {
@@ -142,6 +144,8 @@ public static partial class DocumentOutput
             foreach (var (address, style, bounds) in across) DrawValue(address, style, bounds);
             DrawWorksheetOverflow(drawing, overflow);
             DrawSpillContinuations();
+            WorksheetCellDecorationDrawing.Edges(sheet, rows, columns, (row, column) => Bounds(row, column, 1, 1),
+                palette, 1, .25f, stroke);
 
             FixedPageRect Bounds(int row, int column, int rowCount, int columnCount) => FixedPageRect.Create(
                 headingWidth + ColumnAt(column), headingHeight + RowAt(row),
@@ -158,12 +162,20 @@ public static partial class DocumentOutput
                     new TextPiece("", null, 9, ink), ParagraphAlignment.Center);
             }
 
-            void DrawFill(CellStyle? style, FixedPageRect bounds)
+            void DrawSurface(CellStyle? style, FixedPageRect bounds, bool diagonal = true)
             {
-                if (settings.Draft || style?.Fill is not { } fill) return;
-                var color = FixedPageColor.Parse(fill, FixedPageColor.White);
-                if (settings.Monochrome) color = FixedPageColor.Grayscale(color);
-                drawing.Fill(bounds, color);
+                if (settings.Draft || !WorksheetCellDecorationDrawing.HasFill(style))
+                {
+                    if (settings.PrintGridLines) drawing.Stroke(bounds, line, .45f);
+                }
+                else WorksheetCellDecorationDrawing.Fill(style, bounds, palette, 1, paint);
+                if (diagonal) WorksheetCellDecorationDrawing.Diagonals(style, bounds, palette, 1, .25f, stroke);
+            }
+
+            uint DecorationColor(string color)
+            {
+                uint rgb = FixedPageColor.Parse(color, FixedPageColor.Black);
+                return settings.Monochrome || settings.Draft ? FixedPageColor.Grayscale(rgb) : rgb;
             }
 
             void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1, FixedPageRect? clip = null)

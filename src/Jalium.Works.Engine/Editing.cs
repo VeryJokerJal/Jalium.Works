@@ -78,6 +78,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextPageBackground), "setTextPageBackground")]
 [JsonDerivedType(typeof(SetCells), "setCells")]
 [JsonDerivedType(typeof(SetWorkbookCells), "setWorkbookCells")]
+[JsonDerivedType(typeof(SetWorkbookCellPalette), "setWorkbookCellPalette")]
 [JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
 [JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
@@ -739,6 +740,8 @@ internal static class DocumentValidation
                 if (workbook.GridFont is { } gridFont && (string.IsNullOrWhiteSpace(gridFont.Family) ||
                     gridFont.Family.Length > 255 || gridFont.Points is not (>= 1 and <= 409)))
                     throw new InvalidDataException("工作簿默认网格字体无效。");
+                if (workbook.CellPalette is { IsValid: false })
+                    throw new InvalidDataException("工作簿配色无效。");
                 if (!Enum.IsDefined(workbook.DateSystem))
                     throw new InvalidDataException("工作簿的日期系统无效。");
                 Sheets(workbook.Sheets);
@@ -948,7 +951,8 @@ internal static class DocumentValidation
     {
         if (!address.IsValid || (cell != null && (cell.Input is null || cell.Input.Length > 32_767
             || !Enum.IsDefined(cell.ValueKind) || cell.Style is { } style &&
-            (!Enum.IsDefined(style.NumberFormat) || !style.IsTextLayoutValid() || !WorksheetNumberFormatting.IsValid(style))
+            (!Enum.IsDefined(style.NumberFormat) || !style.IsTextLayoutValid() || !WorksheetNumberFormatting.IsValid(style) ||
+                style.PatternFill?.IsValid == false || style.Borders?.IsValid == false)
             || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
     }

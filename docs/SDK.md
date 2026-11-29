@@ -843,6 +843,23 @@ double rowHeightInPoints = ExcelSdk.GetEffectiveRowHeight(excel, sheetId, range.
 
 网格、PDF 和 PNG 共用文字换行、字号、旋转及自动行高计算。打印预览显示该 PDF 的版式。XLSX 保存原生对齐属性和明确设置的行高，JWORK 可重开继续编辑。自动行高基于显示值和当前列宽，显式行高与纵向合并区域可决定可见范围。不同字体和 Excel 的行距算法会影响跨应用的精确行高。 [Excel 单元格换行与自动行高](https://support.microsoft.com/en-us/excel/wrap-text-in-a-cell-in-excel)
 
+## Excel 边框与填充
+
+`SetCellDecoration` 可在同一次可撤销编辑中设置选区的边框和填充。选区可包含合并区域。外框按选区边界设置，内部线按同一边界的两个单元格保存。双线间距及图案在网格、预览和固定页面使用共享绘制规则。
+
+```csharp
+var accent = new WorksheetCellColor(WorksheetColorSource.Theme, Index: 4, Tint: -0.2);
+var line = new WorksheetCellBorder(WorksheetBorderLine.Double, accent);
+var fill = new WorksheetPatternFill(WorksheetFillPattern.LightDown, accent,
+    new WorksheetCellColor(WorksheetColorSource.Rgb, "#F0F6F2"));
+ExcelSdk.SetCellDecoration(session, sheetId, selection,
+    new(ExcelBorderPlacement.Outline | ExcelBorderPlacement.Inside, line, ChangeFill: true, Fill: fill));
+```
+
+可组合四边、内部水平和垂直线，以及两条对角线。给指定位置传入空边框可清除边线。传入 `ChangeFill: true` 和空填充可清除底色和图案。主题色索引遵循工作簿原生顺序，`4` 为强调色 1，`Tint` 的范围为 −1 到 1。正值变浅，负值变深。用 `SetCellPalette` 可修改工作簿配色，引用主题或索引的样式随之解析，直接 RGB 保持本身的颜色。
+
+XLSX 的边框、图案、主题色索引和色调随保存保留。JWORK 同时保存可继续编辑的引用。渐变填充及部分高级绘图主题有独立兼容限制。 [Open XML 图案填充](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.patternfill?view=openxml-3.0.1)
+
 ## Excel 数字格式
 
 `ExcelSdk.SetNumberFormat(session, sheetId, selection, code)` 在一次可撤销的编辑中为选区应用原生格式代码。传入 `null` 恢复常规格式。现有数字、文本、公式和其他单元格样式保留。`ExcelSdk.GetCellPresentation(session, sheetId, address, culture)` 可在指定修订中读取相同的显示文字和格式颜色。

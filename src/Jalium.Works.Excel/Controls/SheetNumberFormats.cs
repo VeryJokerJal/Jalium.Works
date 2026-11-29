@@ -23,6 +23,7 @@ public partial class ExcelEditor
             {
                 if (_open) { Close(); return; }
                 owner.CommitPendingInput();
+                owner._tools.Decoration.Close();
                 _open = true;
                 NotifyState();
                 RefreshSelection(force: true);

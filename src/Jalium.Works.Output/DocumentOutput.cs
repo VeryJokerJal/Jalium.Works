@@ -1274,7 +1274,8 @@ public static partial class DocumentOutput
                 var columns = calculator.GetColumnVisibility(sheet.Id);
                 if (!sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty || !sheet.RowHeights.IsEmpty || sheet.DefaultRowHeight.HasValue ||
                     sheet.AutomaticRowHeights is { Count: > 0 } || !sheet.ColumnWidths.IsEmpty || !columns.Hidden.IsEmpty ||
-                    sheet.Cells.Values.Any(cell => WorksheetCellTextLayout.UsesLayout(cell.Style)))
+                    sheet.Cells.Values.Any(cell => WorksheetCellTextLayout.UsesLayout(cell.Style) ||
+                        cell.Style?.PatternFill is not null || cell.Style?.Borders is { IsEmpty: false }))
                 {
                     RenderAnchoredWorksheet(target, sheet, calculator, visibility, columns, sheet.PrintSettings ?? DefaultObjectPrint);
                     if (target.LastPage == _pageCount) return;

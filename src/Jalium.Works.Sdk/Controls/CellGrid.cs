@@ -881,11 +881,28 @@ public sealed class CellSurface : FrameworkElement
         List<Rect>? validationMarks = grid.HasValidationMarks ? [] : null;
         var rowLabels = new int[rows];
         var columnLabels = new int[columns];
+        var palette = calc.CellPalette;
+        float decorationScale = (float)(zoom / WorksheetGridLayout.PointsPerPixel);
+        WorksheetCellDecorationDrawing.FillRectangle paintDecoration = (rectangle, color) =>
+            context.DrawRectangle(ColorBrush(color), null, new Rect(rectangle.Left, rectangle.Top, rectangle.Width, rectangle.Height));
+        WorksheetCellDecorationDrawing.DrawLine strokeDecoration = (start, end, color, weight) =>
+            context.DrawLine(new Pen(ColorBrush(color), weight), new Point(start.X, start.Y), new Point(end.X, end.Y));
         var merges = new List<(WorksheetMerge Merge, Rect Bounds)>();
         foreach (var merge in sheet.Merges)
         {
             var bounds = grid.VisibleBounds(merge.Range, rows, columns);
             if (!bounds.IsEmpty) merges.Add((merge, bounds));
+        }
+
+        for (int column = 0; column <= columns; column++)
+        {
+            double x = Math.Round(grid.ColumnLeftAtSlot(column)) + .5;
+            context.DrawLine(line, new Point(x, heading), new Point(x, ActualHeight));
+        }
+        for (int row = 0; row <= rows; row++)
+        {
+            double y = Math.Round(RowEdge(row)) + .5;
+            context.DrawLine(line, new Point(gutter, y), new Point(ActualWidth, y));
         }
 
         for (int col = 0; col < columns; col++)
@@ -922,10 +939,12 @@ public sealed class CellSurface : FrameworkElement
                 var cell = sheet.Cells.GetValueOrDefault(address);
                 var appearance = calc.GetCellAppearance(sheet.Id, address);
                 var style = appearance.Style;
-                if (style?.Fill is { } fill)
-                    context.DrawRectangle(ColorBrush(fill), null, rect);
+                if (WorksheetCellDecorationDrawing.HasFill(style))
+                    WorksheetCellDecorationDrawing.Fill(style, PageBounds(rect), palette, decorationScale, paintDecoration);
                 if (selection.Contains(address) && address != grid.Anchor)
                     context.DrawRectangle(DocumentSelection, null, rect);
+                if (style?.Borders?.Diagonal is not null)
+                    WorksheetCellDecorationDrawing.Diagonals(style, PageBounds(rect), palette, decorationScale, .65f, strokeDecoration);
                 DrawSparkline(address, rect);
                 var textBounds = rect;
                 if (grid.TryFilterHeader(address, out bool filterActive) && CellGrid.FilterButtonBounds(rect) is { IsEmpty: false } button)
@@ -944,6 +963,11 @@ public sealed class CellSurface : FrameworkElement
             }
         }
 
+        double RowEdge(int row) => row < rows ? grid.RowTopAtSlot(row) :
+            row == 0 ? heading : grid.RowTopAtSlot(row - 1) + grid.RowHeightAtSlot(row - 1);
+
+        static FixedPageRect PageBounds(Rect rect) => new((float)rect.Left, (float)rect.Top, (float)rect.Right, (float)rect.Bottom);
+
         void DrawFilterButton(Rect button, bool active)
         {
             context.DrawRoundedRectangle(active ? SelectionFill : Header, null, button, 3, 3);
@@ -955,15 +979,11 @@ public sealed class CellSurface : FrameworkElement
         {
             double x = Math.Round(grid.ColumnLeftAtSlot(column)) + 0.5;
             context.DrawLine(headerLine, new Point(x, 0), new Point(x, heading));
-            context.DrawLine(line, new Point(x, heading), new Point(x, ActualHeight));
         }
         for (int row = 0; row <= rows; row++)
         {
-            double position = row == rows ? (row == 0 ? heading : grid.RowTopAtSlot(row - 1) + grid.RowHeightAtSlot(row - 1))
-                : grid.RowTopAtSlot(row);
-            double y = Math.Round(position) + 0.5;
+            double y = Math.Round(RowEdge(row)) + 0.5;
             context.DrawLine(headerLine, new Point(0, y), new Point(gutter, y));
-            context.DrawLine(line, new Point(gutter, y), new Point(ActualWidth, y));
         }
         var clip = new Rect(gutter, heading, Math.Max(0, ActualWidth - gutter), Math.Max(0, ActualHeight - heading));
         context.PushClip(new RectangleGeometry(clip));
@@ -973,11 +993,13 @@ public sealed class CellSurface : FrameworkElement
             if (validationMarks is not null && grid.IsValidationMarked(merge.Anchor)) validationMarks.Add(rectangle);
             var appearance = calc.GetCellAppearance(sheet.Id, merge.Anchor);
             var style = appearance.Style;
-            var fill = style?.Fill is { } color ? ColorBrush(color) : Paper;
             var bounds = new Rect(rectangle.X + .5, rectangle.Y + .5, rectangle.Width, rectangle.Height);
-            context.DrawRectangle(fill, line, bounds);
+            if (WorksheetCellDecorationDrawing.HasFill(style))
+                WorksheetCellDecorationDrawing.Fill(style, PageBounds(bounds), palette, decorationScale, paintDecoration);
+            else context.DrawRectangle(Paper, line, bounds);
             if (selection.Intersects(merge.Range) && !merge.Range.Contains(grid.Anchor))
                 context.DrawRectangle(DocumentSelection, null, bounds);
+            WorksheetCellDecorationDrawing.Diagonals(style, PageBounds(rectangle), palette, decorationScale, .65f, strokeDecoration);
             var anchor = grid.BoundsFor(merge.Anchor);
             if (anchor.Left >= gutter && anchor.Top >= heading &&
                 anchor.Left < ActualWidth && anchor.Top < ActualHeight)
@@ -994,6 +1016,10 @@ public sealed class CellSurface : FrameworkElement
             DrawValue(address, style, bounds);
         foreach (var item in overflowing)
             DrawCellText(context, item.Plan, item.Style, item.Brush, item.Bounds, item.Clip, zoom);
+        WorksheetCellDecorationDrawing.Edges(sheet, rowLabels, columnLabels, (row, column) =>
+            FixedPageRect.Create((float)grid.ColumnLeftAtSlot(column), (float)grid.RowTopAtSlot(row),
+                (float)grid.ColumnWidthAtSlot(column), (float)grid.RowHeightAtSlot(row)),
+            palette, decorationScale, .7f, strokeDecoration);
         if (validationMarks is { Count: > 0 })
         {
             var marker = new Pen(ValidationCircle, 1.4);

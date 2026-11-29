@@ -149,7 +149,7 @@ internal static partial class OpenXmlFormat
             if (rgb is null && theme >= 0 && theme < WorkbookThemeKeys.Length)
             {
                 var color = Child(scheme, WorkbookThemeKeys[theme])?.Elements().FirstOrDefault();
-                rgb = Attr(color, "lastClr") ?? Attr(color, "val") ?? WorkbookDefaultTheme[theme];
+                rgb = Attr(color, "lastClr") ?? Attr(color, "val") ?? WorkbookCellPalette.DefaultTheme[theme][1..];
             }
             int indexed = Integer(Attr(node, "indexed"), -1);
             if (rgb is null && indexed is 0 or 8 or 64) rgb = "000000";

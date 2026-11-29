@@ -289,6 +289,8 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     public override DocumentKind Kind => DocumentKind.Workbook;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookGridFont? GridFont { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookCellPalette? CellPalette { get; init; }
     /// <summary>Worksheet tabs selected in the saved workbook view.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorksheetTabSelection? TabSelection { get; init; }
@@ -475,6 +477,10 @@ public sealed record CellStyle(
     CellNumberFormat NumberFormat = CellNumberFormat.General, bool Italic = false)
 {
     public const int StackedTextRotation = 255;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetPatternFill? PatternFill { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetCellBorders? Borders { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? NumberFormatCode { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

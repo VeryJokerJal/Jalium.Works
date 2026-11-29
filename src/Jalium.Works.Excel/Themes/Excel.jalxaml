@@ -11,6 +11,48 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <Style TargetType="{x:Type works:CellDecorationPreview}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:CellDecorationPreview}">
+        <works:CellDecorationSurface Sample="{TemplateBinding Sample}" Paper="{DynamicResource Works.Paper}"
+                                     GridLine="{DynamicResource Works.Line}" IsHitTestVisible="False" />
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.CellDecorationColor">
+    <DockPanel LastChildFill="True">
+      <Border DockPanel.Dock="Left" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center" CornerRadius="5"
+              Background="{Binding Swatch}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" />
+      <TextBox DockPanel.Dock="Right" Width="49" Height="32" Margin="7,0,0,0" Style="{StaticResource Works.Field}"
+               Text="{Binding Tint, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsReadOnly}"
+               MaxLength="14" automation:AutomationProperties.Name="色调百分比" />
+      <TextBlock DockPanel.Dock="Right" VerticalAlignment="Center" Style="{StaticResource Works.SecondaryText}" Text="色调 %" Margin="7,0,0,0" />
+      <TextBox DockPanel.Dock="Right" Width="82" Height="32" Margin="7,0,0,0" Style="{StaticResource Works.Field}" MaxLength="9"
+               Visibility="{Binding CodeVisibility}" Text="{Binding Code, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="十六进制颜色" />
+      <TextBox DockPanel.Dock="Right" Width="44" Height="32" Margin="7,0,0,0" Style="{StaticResource Works.Field}" MaxLength="2"
+               Visibility="{Binding IndexVisibility}" Text="{Binding Index, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="调色板索引" />
+      <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" MinWidth="0" ClipToBounds="True" IsEnabled="{Binding IsEnabled}"
+                SelectedIndex="{Binding Source, Mode=TwoWay}" automation:AutomationProperties.Name="颜色来源">
+        <ComboBoxItem Content="自定义" />
+        <ComboBoxItem Content="自动" />
+        <ComboBoxItem Content="索引色" />
+        <ComboBoxItem Content="主题 · 浅色 1" />
+        <ComboBoxItem Content="主题 · 深色 1" />
+        <ComboBoxItem Content="主题 · 浅色 2" />
+        <ComboBoxItem Content="主题 · 深色 2" />
+        <ComboBoxItem Content="主题 · 强调 1" />
+        <ComboBoxItem Content="主题 · 强调 2" />
+        <ComboBoxItem Content="主题 · 强调 3" />
+        <ComboBoxItem Content="主题 · 强调 4" />
+        <ComboBoxItem Content="主题 · 强调 5" />
+        <ComboBoxItem Content="主题 · 强调 6" />
+        <ComboBoxItem Content="主题 · 链接" />
+        <ComboBoxItem Content="主题 · 已访问链接" />
+      </ComboBox>
+    </DockPanel>
+  </DataTemplate>
   <Style TargetType="{x:Type works:WorksheetViewport}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WorksheetViewport}">
@@ -525,6 +567,8 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数字格式" Command="{Binding ToggleFormatTools}" IsCurrent="{Binding FormatToolsOpen}" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="文字布局" Command="{Binding Alignment.Toggle}"
                                     IsCurrent="{Binding Alignment.IsOpen}" AccessibleName="单元格文字布局" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="边框与填充" Command="{Binding Decoration.Toggle}"
+                                    IsCurrent="{Binding Decoration.IsOpen}" AccessibleName="单元格边框与填充" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="合并" IsCurrent="{Binding MergeToolsOpen}" Command="{Binding ToggleMergeTools}"
                                     AccessibleName="合并单元格设置" />
                   </StackPanel>
@@ -1106,6 +1150,100 @@
                   </Grid>
                 </StackPanel>
               </Grid>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="363" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1,0,0,0" Visibility="{Binding Decoration.PanelVisibility}">
+              <DockPanel Margin="16,14,16,14">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Height="31" Icon="&#xE711;"
+                                  Command="{Binding Decoration.Toggle}" AccessibleName="关闭边框与填充" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="19" Text="边框与填充" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="当前工作表的格式为只读。"
+                               Visibility="{Binding Decoration.ProtectionNote}" TextWrapping="Wrap" Margin="0,0,0,7" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Warn}" Text="{Binding Decoration.Error}"
+                               Visibility="{Binding Decoration.ErrorVisibility}" TextWrapping="Wrap" Margin="0,0,0,7" />
+                    <DockPanel LastChildFill="False">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="35" Content="应用格式"
+                                      Command="{Binding Decoration.Commit}" AccessibleName="应用边框与填充" />
+                      <sdk:WorkButton DockPanel.Dock="Left" Height="35" Content="清除边框" Command="{Binding Decoration.ClearOutline}" />
+                    </DockPanel>
+                  </StackPanel>
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="0,0,0,11">
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="9" Padding="11,8,11,10" Margin="0,0,0,14">
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,7">
+                          <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.SecondaryText}" Text="格式预览" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" HorizontalAlignment="Right"
+                                     Text="{Binding Decoration.SelectionLabel}" TextTrimming="CharacterEllipsis" />
+                        </DockPanel>
+                        <works:CellDecorationPreview Height="57" Margin="19,0" Sample="{Binding Decoration.Sample}"
+                                                     automation:AutomationProperties.Name="边框和填充预览" />
+                      </StackPanel>
+                    </Border>
+                    <DockPanel Margin="0,0,0,5">
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="28" Padding="7,0" Content="网格"
+                                      Command="{Binding Decoration.ChoosePlacement}" CommandParameter="Outline, Inside" />
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="28" Padding="7,0" Content="外框" Margin="0,0,5,0"
+                                      Command="{Binding Decoration.ChoosePlacement}" CommandParameter="Outline" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="边框线型" VerticalAlignment="Center" />
+                    </DockPanel>
+                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" IsEnabled="{Binding Decoration.CanFormat}"
+                              SelectedIndex="{Binding Decoration.LineChoice, Mode=TwoWay}" automation:AutomationProperties.Name="边框线型">
+                      <ComboBoxItem Content="无边框" /><ComboBoxItem Content="细实线" /><ComboBoxItem Content="中实线" />
+                      <ComboBoxItem Content="虚线" /><ComboBoxItem Content="点线" /><ComboBoxItem Content="粗实线" />
+                      <ComboBoxItem Content="双线" /><ComboBoxItem Content="发丝线" /><ComboBoxItem Content="中虚线" />
+                      <ComboBoxItem Content="点划线" /><ComboBoxItem Content="中点划线" /><ComboBoxItem Content="双点划线" />
+                      <ComboBoxItem Content="中双点划线" /><ComboBoxItem Content="斜点划线" />
+                    </ComboBox>
+                    <UniformGrid Columns="4" Margin="0,6,0,8">
+                      <sdk:WorkButton Height="30" Content="上" IsCurrent="{Binding Decoration.Top}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="Top" AccessibleName="上边框" Margin="0,0,3,3" />
+                      <sdk:WorkButton Height="30" Content="右" IsCurrent="{Binding Decoration.Right}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="Right" AccessibleName="右边框" Margin="0,0,3,3" />
+                      <sdk:WorkButton Height="30" Content="下" IsCurrent="{Binding Decoration.Bottom}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="Bottom" AccessibleName="下边框" Margin="0,0,3,3" />
+                      <sdk:WorkButton Height="30" Content="左" IsCurrent="{Binding Decoration.Left}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="Left" AccessibleName="左边框" Margin="0,0,0,3" />
+                      <sdk:WorkButton Height="30" Content="内横" IsCurrent="{Binding Decoration.InsideHorizontal}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="InsideHorizontal" AccessibleName="内部水平边框" Margin="0,0,3,0" />
+                      <sdk:WorkButton Height="30" Content="内竖" IsCurrent="{Binding Decoration.InsideVertical}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="InsideVertical" AccessibleName="内部垂直边框" Margin="0,0,3,0" />
+                      <sdk:WorkButton Height="30" Content="斜下" IsCurrent="{Binding Decoration.DiagonalDown}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="DiagonalDown" AccessibleName="向下对角线" Margin="0,0,3,0" />
+                      <sdk:WorkButton Height="30" Content="斜上" IsCurrent="{Binding Decoration.DiagonalUp}" Command="{Binding Decoration.ChoosePlacement}" CommandParameter="DiagonalUp" AccessibleName="向上对角线" />
+                    </UniformGrid>
+                    <StackPanel Visibility="{Binding Decoration.BorderColorVisibility}" Margin="0,0,0,11">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="边框颜色" Margin="0,0,0,4" />
+                      <ContentControl Content="{Binding Decoration.BorderColor}" ContentTemplate="{StaticResource Works.CellDecorationColor}"
+                                      HorizontalContentAlignment="Stretch" />
+                    </StackPanel>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="填充" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" IsEnabled="{Binding Decoration.CanFormat}"
+                                  SelectedIndex="{Binding Decoration.FillChoice, Mode=TwoWay}" automation:AutomationProperties.Name="填充图案">
+                          <ComboBoxItem Content="保留现有填充" /><ComboBoxItem Content="无填充" /><ComboBoxItem Content="纯色" />
+                          <ComboBoxItem Content="50% 灰度" /><ComboBoxItem Content="75% 灰度" /><ComboBoxItem Content="25% 灰度" />
+                          <ComboBoxItem Content="密横纹" /><ComboBoxItem Content="密竖纹" /><ComboBoxItem Content="密下斜纹" />
+                          <ComboBoxItem Content="密上斜纹" /><ComboBoxItem Content="密网格" /><ComboBoxItem Content="密斜网格" />
+                          <ComboBoxItem Content="疏横纹" /><ComboBoxItem Content="疏竖纹" /><ComboBoxItem Content="疏下斜纹" />
+                          <ComboBoxItem Content="疏上斜纹" /><ComboBoxItem Content="疏网格" /><ComboBoxItem Content="疏斜网格" />
+                          <ComboBoxItem Content="12.5% 灰度" /><ComboBoxItem Content="6.25% 灰度" />
+                        </ComboBox>
+                        <StackPanel Visibility="{Binding Decoration.FillColorVisibility}" Margin="0,8,0,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Decoration.BaseColorLabel}" Margin="0,0,0,4" />
+                          <ContentControl Content="{Binding Decoration.BaseColor}" ContentTemplate="{StaticResource Works.CellDecorationColor}"
+                                          HorizontalContentAlignment="Stretch" />
+                        </StackPanel>
+                        <StackPanel Visibility="{Binding Decoration.PatternColorVisibility}" Margin="0,8,0,0">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图案颜色" Margin="0,0,0,4" />
+                          <ContentControl Content="{Binding Decoration.PatternColor}" ContentTemplate="{StaticResource Works.CellDecorationColor}"
+                                          HorizontalContentAlignment="Stretch" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
             </Border>
             <Border DockPanel.Dock="Right" Width="326" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Alignment.PanelVisibility}">

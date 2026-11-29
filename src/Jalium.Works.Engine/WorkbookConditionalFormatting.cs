@@ -9,11 +9,15 @@ public sealed partial class WorkbookCalculation
     private readonly Dictionary<WorksheetDatePeriod, WorksheetFilterBounds> _datePeriods = [];
 
     public CellStyle? DisplayStyle(Guid sheetId, CellAddress address) => GetCellAppearance(sheetId, address).Style;
+    public WorkbookCellPalette CellPalette => document.CellPalette ?? WorkbookCellPalette.Default;
 
     public WorksheetCellAppearance GetCellAppearance(Guid sheetId, CellAddress address)
     {
         if (!_sheets.TryGetValue(sheetId, out var sheet) || !address.IsValid) return default;
-        var original = WorkbookTables.DisplayStyle(sheet, address, sheet.Cells.GetValueOrDefault(address)?.Style);
+        var original = sheet.Cells.GetValueOrDefault(address)?.Style;
+        if (original?.PatternFill is { } pattern && pattern.BaseColor(CellPalette) is { } fill && original.Fill != fill)
+            original = original with { Fill = fill };
+        original = WorkbookTables.DisplayStyle(sheet, address, original);
         original = WorkbookPivots.DisplayStyle(sheet, address, original);
         if (sheet.ConditionalFormats.IsEmpty) return new(original, null, null);
         lock (_gate)
@@ -98,6 +102,7 @@ public sealed partial class WorkbookCalculation
             style = (original ?? new CellStyle()) with
             {
                 Fill = fill ?? original?.Fill, Color = color ?? original?.Color,
+                PatternFill = fill is null ? original?.PatternFill : null,
                 Bold = bold ?? original?.Bold ?? false, Italic = italic ?? original?.Italic ?? false
             };
         }
