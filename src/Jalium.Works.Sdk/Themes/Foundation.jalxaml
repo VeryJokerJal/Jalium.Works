@@ -310,8 +310,10 @@
                       Background="{DynamicResource Works.DocumentFocus}" BorderBrush="{DynamicResource Works.DocumentPaper}" BorderThickness="1" />
             </Canvas>
             <Canvas>
-              <TextBox x:Name="PART_InlineEditor" Style="{StaticResource Works.Field}" Visibility="Collapsed" CornerRadius="1"
-                       BorderThickness="2" BorderBrush="{DynamicResource Works.Accent}" Padding="4,0" automation:AutomationProperties.Name="编辑单元格" />
+              <TextBox x:Name="PART_InlineEditor" Style="{StaticResource Works.Field}" Visibility="Collapsed" CornerRadius="0"
+                       Background="{DynamicResource Works.DocumentPaper}" Foreground="{DynamicResource Works.DocumentInk}"
+                       BorderThickness="1" BorderBrush="{DynamicResource Works.DocumentFocus}" SelectionBrush="{DynamicResource Works.DocumentSelection}"
+                       CaretBrush="{DynamicResource Works.DocumentFocus}" Padding="4,0" automation:AutomationProperties.Name="编辑单元格" />
             </Canvas>
           </Grid>
           <ScrollBar Grid.Column="1" x:Name="PART_Vertical" Width="13" Orientation="Vertical" Background="{DynamicResource Works.Paper}"

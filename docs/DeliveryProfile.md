@@ -75,7 +75,9 @@ Excel 审阅窗格可发布线程、回复、插入工作簿内的提及、解�
 
 选择支持不连续区域、重叠去重、行列标题拖动、方向键扩展和 Ctrl 跳到数据边界。名称框支持同表联合区域和跨表定位。定位条件含常量、公式、空白、错误、可见单元格、批注和备注、验证、条件格式、最后使用位置、当前数据区域及数组。状态栏对可见区域汇总，格式与清除内容可应用到多区域。剪切、复制、粘贴及填充使用连续选区。 [选择与导航接口](SDK.md#excel-选择与导航) · [Excel 单元格选择](https://support.microsoft.com/en-us/excel/get-started/select-cell-contents-in-excel)
 
-同一工作表可拆成两个或四个虚拟化窗格。左右窗格对齐行，上下窗格对齐列。每个窗格保留自己的选区，活动窗格决定名称框和状态栏显示。主视图的拆分、拖动分隔线和解除拆分可撤销。各系统输入法的候选窗口位置仍待验收。 [窗格拆分接口](SDK.md#excel-窗格拆分) · [Excel 窗格拆分](https://support.microsoft.com/en-us/excel/split-panes-to-lock-rows-or-columns-in-separate-worksheet-areas)
+同一工作表可拆成两个或四个虚拟化窗格。左右窗格对齐行，上下窗格对齐列。每个窗格保留自己的选区，活动窗格决定名称框和状态栏显示。主视图的拆分、拖动分隔线和解除拆分可撤销。 [窗格拆分接口](SDK.md#excel-窗格拆分) · [Excel 窗格拆分](https://support.microsoft.com/en-us/excel/split-panes-to-lock-rows-or-columns-in-separate-worksheet-areas)
+
+格内编辑和公式栏保留输入法合成前的文本与选区。取消选词时恢复编辑缓冲区，合成草稿留在编辑器本地。Windows x64 的 IMM32 检查覆盖右下窗格滚动和缩放后的候选锚点。Ubuntu 24.04 WSL 的 X11 会话用 Fcitx5 拼音验证取消、选词和 XLSX 保存，候选列表仍显示在窗口下沿。Wayland 候选定位、混合 DPI 及更多输入法待验收。 [Windows 候选窗口接口](https://learn.microsoft.com/en-us/windows/win32/api/imm/nf-imm-immsetcandidatewindow)
 
 工作簿的新窗口共享单元格内容、跨表计算和撤销历史。活动表、选区、缩放、滚动和窗格按窗口保存，开启同步滚动时各窗口保持相对滚动位置。关闭最后一个视图时处理未保存的修改。XLSX 使用原生索引关联工作簿窗口与各工作表视图，JWORK 和恢复副本也保存多个视图。 [多窗口接口](SDK.md#excel-工作簿多窗口) · [Excel 多窗口](https://support.microsoft.com/en-us/excel/compare-two-or-more-worksheets-at-the-same-time)
 

@@ -21,6 +21,8 @@ public partial class CellGrid : Control
     private ScrollBar? _vertical;
     private ScrollBar? _horizontal;
     private TextBox? _input;
+    private EditorComposition? _inputComposition;
+    private CellAddress _editAddress;
     private bool _syncing;
     private bool _editing;
     private bool _dragging;
@@ -146,9 +148,9 @@ public partial class CellGrid : Control
         set
         {
             if (_zoom == value) return;
-            CommitEditor();
+            if (!IsComposing) CommitEditor();
             _zoom = value;
-            EnsureVisible(_edge);
+            EnsureVisible(_editing ? _editAddress : _edge);
             RefreshViewport();
         }
     }
@@ -165,6 +167,9 @@ public partial class CellGrid : Control
         if (_horizontal is not null) _horizontal.ValueChanged -= HorizontalChanged;
         if (_input is not null)
         {
+            EndEditor(commit: false);
+            _inputComposition?.Dispose();
+            _inputComposition = null;
             _input.PreviewKeyDown -= EditKey;
             _input.LostFocus -= EditFocusLost;
         }
@@ -184,6 +189,7 @@ public partial class CellGrid : Control
         if (_horizontal is not null) _horizontal.ValueChanged += HorizontalChanged;
         if (_input is not null)
         {
+            _inputComposition = new(_input);
             _input.PreviewKeyDown += EditKey;
             _input.LostFocus += EditFocusLost;
         }
@@ -209,6 +215,7 @@ public partial class CellGrid : Control
         IReadOnlyList<double>? columnWidths = null, bool clipCellText = false, FrozenWorksheetPane? frozenPane = null)
     {
         bool changedSheet = _sheet?.Id != sheet?.Id;
+        if (_editing && (changedSheet || readOnly)) EndEditor(commit: false);
         if (!ReferenceEquals(_sheet, sheet)) CancelRangeGesture();
         if (changedSheet) _validationMarks = [];
         if (changedSheet)
@@ -253,6 +260,7 @@ public partial class CellGrid : Control
         _firstColumn = _columns.CountBefore(firstPhysicalColumn);
         _anchor = MergeAnchor(Clamp(NearestVisibleRow(_anchor.Row), NearestVisibleColumn(_anchor.Column)));
         _edge = Clamp(NearestVisibleRow(_edge.Row), NearestVisibleColumn(_edge.Column));
+        if (_editing && (!CanEditCell(_editAddress) || _anchor != _editAddress)) EndEditor(commit: false);
         if (changedSheet || changedMerges || previousAnchor != _anchor || previousEdge != _edge ||
             RowLimit != previousRowLimit || ColumnLimit != previousColumnLimit)
             UpdateRange();
@@ -302,7 +310,10 @@ public partial class CellGrid : Control
     public void Select(CellAddress anchor, CellAddress edge, bool scroll) =>
         SetSelection(anchor, edge, GridSelectionAxis.Cells, [], scroll);
 
+    internal bool IsComposing => _editing && _inputComposition?.IsComposing == true;
+
     internal void CommitEditor() => EndEditor(commit: true);
+    internal void CancelEditor() => EndEditor(commit: false);
 
     internal CellAddress? CellAtDrop(DragEventArgs e)
     {
@@ -504,6 +515,7 @@ public partial class CellGrid : Control
             return;
         EnsureVisible(_anchor);
         _editing = true;
+        _editAddress = _anchor;
         var cell = _sheet.Cells.GetValueOrDefault(_anchor);
         _input.Text = initial ?? (cell is { IsFormula: true } ? PresentFormula(cell.Input) : cell?.Input ?? "");
         PositionInput();
@@ -520,16 +532,23 @@ public partial class CellGrid : Control
         if (!_editing || _input is null)
             return;
         _editing = false;
+        _inputComposition?.Cancel();
         var text = _input.Text;
         _input.Visibility = Visibility.Collapsed;
         if (commit)
-            CellEdited?.Invoke(this, new GridCellEdit(_anchor, text));
+            CellEdited?.Invoke(this, new GridCellEdit(_editAddress, text));
     }
 
     private void EditFocusLost(object sender, RoutedEventArgs e) => CommitEditor();
 
     private void EditKey(object sender, KeyEventArgs e)
     {
+        if (IsComposing)
+        {
+            if (e.Key == Key.Escape) _inputComposition!.Cancel();
+            if (e.Key is Key.Escape or Key.Enter or Key.Tab) e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Escape)
         {
             EndEditor(commit: false);
@@ -669,8 +688,8 @@ public partial class CellGrid : Control
         return Clamp(row, column);
     }
 
-    private Rect EditorBounds() => _sheet?.MergeAt(_anchor) is { } merge
-        ? VisibleBounds(merge.Range, VisibleRows, VisibleColumns) : BoundsFor(_anchor);
+    private Rect EditorBounds() => _sheet?.MergeAt(_editAddress) is { } merge
+        ? VisibleBounds(merge.Range, VisibleRows, VisibleColumns) : BoundsFor(_editAddress);
 
     private static int AxisAtSlot(int slot, int frozen, int first) => slot < frozen ? slot : first + slot - frozen;
     private static int AxisSlot(int index, int frozen, int first) => index < frozen ? index : index < first ? -1 : frozen + index - first;
@@ -834,11 +853,15 @@ public partial class CellGrid : Control
             return;
         var rect = EditorBounds();
         if (rect.IsEmpty) return;
+        double width = _columns.CountBefore(_editAddress.Column) < FrozenColumns ? rect.Width : Math.Max(rect.Width, 150);
+        width = Math.Max(1, Math.Min(width, _surface.ActualWidth - rect.X));
+        bool moved = Canvas.GetLeft(_input) != rect.X || Canvas.GetTop(_input) != rect.Y ||
+            _input.Width != width || _input.Height != rect.Height;
         Canvas.SetLeft(_input, rect.X);
         Canvas.SetTop(_input, rect.Y);
-        double width = _columns.CountBefore(_anchor.Column) < FrozenColumns ? rect.Width : Math.Max(rect.Width, 150);
-        _input.Width = Math.Max(1, Math.Min(width, _surface.ActualWidth - rect.X));
+        _input.Width = width;
         _input.Height = rect.Height;
+        if (moved) _inputComposition?.QueuePlacement();
     }
 
     protected override AutomationPeer OnCreateAutomationPeer() => _automation ??= new CellGridAutomationPeer(this);

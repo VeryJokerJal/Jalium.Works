@@ -25,6 +25,9 @@ public partial class ExcelEditor : DocumentPane
     private readonly Dictionary<Guid, SheetViewState> _views = [];
     private CellGrid? _grid;
     private TextBox? _formulaBox;
+    private EditorComposition? _formulaComposition;
+    private Guid _formulaSheet;
+    private CellAddress _formulaCell;
     private TextBox? _addressBox;
     private TextBox? _searchBox;
     private PasswordBox? _protectionPassword;
@@ -103,11 +106,7 @@ public partial class ExcelEditor : DocumentPane
             _views[_selectedSheet] = _grid.Capture();
         UnbindPaneParts();
         if (_protectionPassword is not null) _protectionPassword.Password = "";
-        if (_formulaBox is not null)
-        {
-            _formulaBox.KeyDown -= FormulaKey;
-            _formulaBox.TextChanged -= FormulaChanged;
-        }
+        UnbindFormulaBox();
         if (_addressBox is not null)
             _addressBox.KeyDown -= AddressKey;
         ClearDrawingViews();
@@ -122,7 +121,9 @@ public partial class ExcelEditor : DocumentPane
         _protectionPassword = GetTemplateChild("PART_ProtectionPassword") as PasswordBox;
         if (_formulaBox is not null)
         {
-            _formulaBox.KeyDown += FormulaKey;
+            _formulaComposition = new(_formulaBox);
+            _formulaComposition.Accepted += FormulaCompositionAccepted;
+            _formulaBox.PreviewKeyDown += FormulaKey;
             _formulaBox.TextChanged += FormulaChanged;
         }
         if (_addressBox is not null)
@@ -178,6 +179,10 @@ public partial class ExcelEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        _grid?.CancelEditor();
+        _formulaComposition?.Cancel();
+        _formulaDirty = false;
+        _formulaSheet = Guid.Empty;
         ObserveWorksheetTabs();
         _views.Clear();
         CancelSelectionSummary();
@@ -226,6 +231,7 @@ public partial class ExcelEditor : DocumentPane
 
     public override void CommitPendingInput()
     {
+        if (HasComposition) return;
         _grid?.CommitEditor();
         if (_formulaDirty && _formulaBox is not null && _grid is not null)
             SetInput(_grid.Anchor, _formulaBox.Text);
@@ -234,9 +240,16 @@ public partial class ExcelEditor : DocumentPane
 
     public override bool TryCommitPendingInput()
     {
+        if (HasComposition)
+        {
+            Report?.Invoke("请先确认或取消当前的输入法选词。");
+            return false;
+        }
         CommitPendingInput();
         return _tools.Validation.AcceptReviewVisibility != Visibility.Visible;
     }
+
+    private bool HasComposition => _grid?.IsComposing == true || _formulaComposition?.IsComposing == true;
 
     private Worksheet? ActiveTab => _workbook?.Sheets.FirstOrDefault(sheet => sheet.Id == _selectedSheet && sheet.IsVisible);
     private Worksheet? ActiveSheet => ActiveTab is { IsChartSheet: false } grid ? grid : null;
@@ -447,16 +460,24 @@ public partial class ExcelEditor : DocumentPane
         bool formulaHidden = (active?.IsFormula == true || fixedArray is not null) &&
             !WorksheetProtectionPolicy.CanShowFormula(sheet, fixedArray?.Anchor ?? grid.Anchor);
         bool cellUnlocked = WorksheetProtectionPolicy.CanWriteCell(sheet, grid.Anchor);
-        if (_formulaBox is not null)
-            _formulaBox.IsReadOnly = !CanEdit || !cellUnlocked || formulaHidden || spillDestination || pivot is not null || fixedArray is not null;
-        _tools.Formula = spillDestination ? grid.Display(grid.Anchor) : formulaHidden ? "" :
-            fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
-            active is { IsFormula: true } ? PresentFormula(active.Input) :
-            active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
-            && active.Style is { NumberFormatCode: null, BuiltInNumberFormatId: null }
-            && _calculation is { } calculation && calculation.Value(sheet.Id, grid.Anchor) is { Kind: FormulaValueKind.Number, Number: >= 0 } serial
-            ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
-        _formulaDirty = false;
+        bool formulaReadOnly = !CanEdit || !cellUnlocked || formulaHidden || spillDestination || pivot is not null || fixedArray is not null;
+        bool sameFormulaCell = _formulaSheet == sheet.Id && _formulaCell == grid.Anchor;
+        if (formulaReadOnly || !sameFormulaCell) _formulaComposition?.Cancel();
+        if (_formulaBox is not null) _formulaBox.IsReadOnly = formulaReadOnly;
+        if (!(sameFormulaCell && !formulaReadOnly && _formulaBox?.IsKeyboardFocused == true &&
+              (_formulaDirty || _formulaComposition?.IsComposing == true)))
+        {
+            _tools.Formula = spillDestination ? grid.Display(grid.Anchor) : formulaHidden ? "" :
+                fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
+                active is { IsFormula: true } ? PresentFormula(active.Input) :
+                active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
+                && active.Style is { NumberFormatCode: null, BuiltInNumberFormatId: null }
+                && _calculation is { } calculation && calculation.Value(sheet.Id, grid.Anchor) is { Kind: FormulaValueKind.Number, Number: >= 0 } serial
+                ? serial.Display(active.Style, culture: null, calculation.DateSystem) : active?.Input ?? "";
+            _formulaDirty = false;
+        }
+        _formulaSheet = sheet.Id;
+        _formulaCell = grid.Anchor;
         var selected = grid.Selection;
         _tools.PasteSpecial.RefreshTarget();
         _tools.RangeFill.Refresh();
@@ -516,7 +537,28 @@ public partial class ExcelEditor : DocumentPane
         RecordWorkbookViewport();
     }
     private void OpenGridFilter(CellAddress address) => _tools.Filters.OpenAt(address);
-    private void FormulaChanged(object sender, TextChangedEventArgs e) => _formulaDirty = _formulaBox?.IsKeyboardFocused == true;
+    private void FormulaChanged(object sender, TextChangedEventArgs e)
+    {
+        if (_formulaComposition?.IsProvisional != true)
+            _formulaDirty = _formulaBox?.IsKeyboardFocused == true;
+    }
+
+    private void FormulaCompositionAccepted(object? sender, EventArgs e) => _formulaDirty = true;
+
+    private void UnbindFormulaBox()
+    {
+        if (_formulaBox is null) return;
+        _formulaBox.PreviewKeyDown -= FormulaKey;
+        _formulaBox.TextChanged -= FormulaChanged;
+        if (_formulaComposition is not null)
+        {
+            _formulaComposition.Accepted -= FormulaCompositionAccepted;
+            _formulaComposition.Dispose();
+            _formulaComposition = null;
+        }
+        _formulaDirty = false;
+        _formulaSheet = Guid.Empty;
+    }
     private void InputCell(object? sender, GridCellEdit e) => SetInput(e.Address, e.Text);
 
     private void SetInput(CellAddress address, string content, CellValueKind kind = CellValueKind.Auto)
@@ -551,6 +593,12 @@ public partial class ExcelEditor : DocumentPane
 
     private void FormulaKey(object sender, KeyEventArgs e)
     {
+        if (_formulaComposition?.IsComposing == true)
+        {
+            if (e.Key == Key.Escape) _formulaComposition.Cancel();
+            if (e.Key is Key.Escape or Key.Enter or Key.Tab) e.Handled = true;
+            return;
+        }
         if (e.Key == Key.Enter)
         {
             const ModifierKeys arrayKeys = ModifierKeys.Control | ModifierKeys.Shift;
@@ -566,6 +614,7 @@ public partial class ExcelEditor : DocumentPane
         }
         else if (e.Key == Key.Escape)
         {
+            _formulaDirty = false;
             UpdateSelection();
             Activate();
             e.Handled = true;
@@ -816,6 +865,7 @@ public partial class ExcelEditor : DocumentPane
 
     public override void Dispose()
     {
+        UnbindFormulaBox();
         CancelSelectionSummary();
         _tools.Navigation.Close();
         StopObservingWorksheetTabs();
