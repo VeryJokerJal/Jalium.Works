@@ -172,10 +172,32 @@ internal static partial class OpenXmlFormat
     private static XElement ModelDirection(string name, int x, int y, int z) => new(Model3D + name, new XAttribute("dx", x), new XAttribute("dy", y), new XAttribute("dz", z));
     private static XElement ModelRatio(string name, int n) => new(Model3D + name, new XAttribute("n", n), new XAttribute("d", 1_000_000));
 
-    private static bool HasUnsupportedBlipEffects(XElement? blip) => blip?.Elements().Any(child => child.Name != A + "extLst" ||
-        child.Elements().Any(extension => Attr(extension, "uri") != SvgExtension &&
-            !(Attr(extension, "uri") == PictureDpiExtension && extension.Elements().Count() == 1 &&
-              Attr(extension.Element(PictureDpi + "useLocalDpi"), "val") is "0" or "false"))) == true;
+    private static double? ReadPictureOpacity(XElement? blip, out bool unsupported)
+    {
+        double opacity = 1;
+        unsupported = false;
+        foreach (var effect in blip?.Elements() ?? [])
+        {
+            if (effect.Name == A + "extLst" && effect.Elements().All(extension => Attr(extension, "uri") == SvgExtension ||
+                (Attr(extension, "uri") == PictureDpiExtension && extension.Elements().Count() == 1 &&
+                 Attr(extension.Element(PictureDpi + "useLocalDpi"), "val") is "0" or "false")))
+                continue;
+
+            if (effect.Name == A + "alphaModFix" && !effect.HasElements && string.IsNullOrWhiteSpace(effect.Value))
+            {
+                var amount = Attr(effect, "amt");
+                double fraction = amount is null ? 1 : amount.EndsWith('%')
+                    ? Number(amount[..^1], double.NaN) / 100 : Number(amount, double.NaN) / 100_000;
+                if (fraction is >= 0 and <= 1)
+                {
+                    opacity *= fraction;
+                    continue;
+                }
+            }
+            unsupported = true;
+        }
+        return opacity < 1 ? opacity : null;
+    }
 
     internal static XElement ReadProtectedModelMarkup(string source)
     {

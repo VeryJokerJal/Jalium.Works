@@ -33,6 +33,7 @@ public partial class SlideStage : Control
     private SlideSnapLayout? _dragSnap;
     private Point _start;
     private SlideTranslation? _preview;
+    private (Guid Picture, double Opacity)? _pictureOpacityPreview;
     private bool IsDragging => _dragged is not null || _transformDrag is not null || _guideDrag is not null || _pictureCropDrag is not null;
 
     static SlideStage() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlideStage), new FrameworkPropertyMetadata(typeof(SlideStage)));
@@ -127,6 +128,7 @@ public partial class SlideStage : Control
         _artwork.VisualAssets = _visualAssets;
         _artwork.CropSource = _pictureCrop?.Crop.Source;
         _artwork.CropDraft = _pictureCrop?.Draft;
+        _artwork.PictureOpacityPreview = _pictureOpacityPreview;
         _artwork.SelectedObject = _selected;
         _artwork.SelectedObjects = _selection;
         _artwork.SelectedCells = _cell;
@@ -134,6 +136,15 @@ public partial class SlideStage : Control
         _artwork.PreviewTransform = _preview ?? _objectPreview?.Guides;
         RefreshGuideOverlay();
         RefreshTransformHandles();
+        _artwork.InvalidateVisual();
+    }
+
+    internal void PreviewPictureOpacity((Guid Picture, double Opacity)? preview)
+    {
+        if (_pictureOpacityPreview == preview) return;
+        _pictureOpacityPreview = preview;
+        if (_artwork is null) return;
+        _artwork.PictureOpacityPreview = preview;
         _artwork.InvalidateVisual();
     }
 
@@ -435,6 +446,7 @@ public sealed partial class SlideArtwork : FrameworkElement
     internal SlideTranslation? PreviewTransform { get; set; }
     internal SlideObject? CropSource { get; set; }
     internal SlideObject? CropDraft { get; set; }
+    internal (Guid Picture, double Opacity)? PictureOpacityPreview { get; set; }
     internal event EventHandler<SlideAction>? ActionInvoked;
     internal event EventHandler<SlideMedia>? MediaInvoked;
     internal event EventHandler? AdvanceInvoked;
@@ -619,14 +631,16 @@ public sealed partial class SlideArtwork : FrameworkElement
                     var sourceGeometry = PictureGeometry(source, area, scale);
                     var cropGeometry = PictureGeometry(cropped, area, scale);
                     context.PushClip(new CombinedGeometry(GeometryCombineMode.Exclude, sourceGeometry, cropGeometry));
-                    DrawObject(context, source, area, scale, opacity * .32, false, null, null);
+                    DrawObject(context, source with { PictureOpacity = null }, area, scale, opacity * .32, false, null, null);
                     context.Pop();
                 }
-                DrawObject(context, cropped, area, scale, opacity, false, null, null);
+                DrawObject(context, cropped with { PictureOpacity = null }, area, scale, opacity, false, null, null);
                 continue;
             }
             bool selected = SelectedObjects.Contains(item.Id);
-            DrawObject(context, item, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities);
+            var drawing = PictureOpacityPreview is { } preview && preview.Picture == item.Id
+                ? item with { PictureOpacity = preview.Opacity } : item;
+            DrawObject(context, drawing, area, scale, opacity, selected, selected ? PreviewTransform : null, null, opacities);
         }
         if (EditingView is { } view) DrawGuides(context, area, scale, view, PreviewTransform);
         context.Pop();
@@ -686,7 +700,8 @@ public sealed partial class SlideArtwork : FrameworkElement
             }
             return;
         }
-        if (opacity < 1) context.PushOpacity(opacity);
+        bool fade = opacity < 1 && item.Kind != SlideObjectKind.Image;
+        if (fade) context.PushOpacity(opacity);
         var bounds = ScreenBounds();
         var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
         if (item.Rotation != 0) context.PushTransform(new RotateTransform(item.Rotation, center.X, center.Y));
@@ -710,7 +725,7 @@ public sealed partial class SlideArtwork : FrameworkElement
                 break;
             case SlideObjectKind.Image:
                 if (item.PictureMask == SlidePictureMask.Ellipse) context.PushClip(PictureEllipse(bounds));
-                DrawImage(context, item, bounds);
+                DrawImage(context, item, bounds, opacity * (item.PictureOpacity ?? 1));
                 if (item.PictureMask == SlidePictureMask.Ellipse) context.Pop();
                 break;
             case SlideObjectKind.Media:
@@ -739,7 +754,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (reflected) context.Pop();
         if (selected) context.DrawRectangle(null, new Pen(SelectionBrush, 1.5), bounds);
         if (item.Rotation != 0) context.Pop();
-        if (opacity < 1) context.Pop();
+        if (fade) context.Pop();
 
         Rect ScreenBounds() => new(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
             area.Y + (item.Bounds.Y + (preview?.Y ?? 0)) * scale, item.Bounds.Width * scale, item.Bounds.Height * scale);
@@ -823,26 +838,27 @@ public sealed partial class SlideArtwork : FrameworkElement
         context.Pop();
     }
 
-    private void DrawImage(DrawingContext context, SlideObject item, Rect bounds)
+    private void DrawImage(DrawingContext context, SlideObject item, Rect bounds, double opacity = 1)
     {
-        if (DrawVector(context, item, bounds)) return;
+        if (opacity <= 0 || DrawVector(context, item, bounds, opacity)) return;
+        if (opacity < 1) context.PushOpacity(opacity);
         if (item.AssetId is not { } id || Images?.Get(id) is not { } image)
         {
             var outline = new Pen(DefaultInk, 0.7);
             context.DrawRectangle(null, outline, bounds);
             context.DrawLine(outline, new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
-            return;
         }
-        if (item.Crop is not { } crop)
-        {
+        else if (item.Crop is not { } crop)
             context.DrawImage(image, bounds);
-            return;
+        else
+        {
+            double width = bounds.Width / (1 - crop.Left - crop.Right);
+            double height = bounds.Height / (1 - crop.Top - crop.Bottom);
+            context.PushClip(new RectangleGeometry(bounds));
+            context.DrawImage(image, new Rect(bounds.X - width * crop.Left, bounds.Y - height * crop.Top, width, height));
+            context.Pop();
         }
-        double width = bounds.Width / (1 - crop.Left - crop.Right);
-        double height = bounds.Height / (1 - crop.Top - crop.Bottom);
-        context.PushClip(new RectangleGeometry(bounds));
-        context.DrawImage(image, new Rect(bounds.X - width * crop.Left, bounds.Y - height * crop.Top, width, height));
-        context.Pop();
+        if (opacity < 1) context.Pop();
     }
 
     private void Text(DrawingContext context, SlideObject item, Rect bounds, double scale)

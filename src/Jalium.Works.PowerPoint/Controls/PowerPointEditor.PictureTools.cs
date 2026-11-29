@@ -12,22 +12,23 @@ public partial class PowerPointEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (e.Handled || e.Key != Key.Escape || _stage?.IsCroppingPicture != true) return;
-        _stage.CancelPictureCrop();
-        _stage.Focus();
+        if (e.Handled || e.Key != Key.Escape) return;
+        if (_stage?.IsCroppingPicture == true) _stage.CancelPictureCrop();
+        else if (!_tools.Picture.CancelTransparency()) return;
+        _stage?.Focus();
         e.Handled = true;
     }
 
     private void BeginPictureCrop()
     {
-        if (!TryCommitInput() || EditablePicture is not { } picture) return;
+        if (!TryCommitPendingInput() || EditablePicture is not { } picture) return;
         if (_stage?.BeginPictureCrop(picture) != true) Report?.Invoke("当前画布无法显示这张图片的裁剪控制点。");
     }
 
     private void ResetPictureCrop()
     {
         if (_stage?.IsCroppingPicture == true) _stage.ResetPictureCropDraft();
-        else if (TryCommitInput() && CurrentSlide is { } slide && EditablePicture is { } picture)
+        else if (TryCommitPendingInput() && CurrentSlide is { } slide && EditablePicture is { } picture)
             ApplyPictureCrop(slide, new SlidePictureCrop(picture).WithCrop(null, SlidePictureMask.Rectangle));
     }
 
@@ -86,6 +87,7 @@ public partial class PowerPointEditor
     private sealed class PictureTools : Bindable
     {
         private readonly PowerPointEditor _owner;
+        private TransparencyDraft? _transparency;
         private bool Active => _owner._stage?.IsCroppingPicture == true;
         private SlideObject? Current => _owner._stage?.PictureCropDraft ?? _owner.EditablePicture;
 
@@ -97,6 +99,8 @@ public partial class PowerPointEditor
             Reset = new(owner.ResetPictureCrop, () => CanReset);
             Apply = new(() => owner._stage?.CommitPictureCrop(), () => Active);
             Cancel = new(() => owner._stage?.CancelPictureCrop(), () => Active);
+            ApplyTransparency = new(() => owner.TryCommitPendingInput(), () => _transparency is not null);
+            DiscardTransparency = new(() => CancelTransparency(), () => _transparency is not null);
             SetMask = new(command =>
             {
                 if (command is string name && Enum.TryParse<SlidePictureMask>(name, out var mask) && Enum.IsDefined(mask))
@@ -110,19 +114,75 @@ public partial class PowerPointEditor
         public WorksCommand Apply { get; }
         public WorksCommand Cancel { get; }
         public WorksCommand SetMask { get; }
+        public WorksCommand ApplyTransparency { get; }
+        public WorksCommand DiscardTransparency { get; }
         public Visibility Visibility => UiState.Visible(_owner.EditablePicture is not null);
         public Visibility LaunchVisibility => UiState.Visible(!Active);
         public Visibility CropVisibility => UiState.Visible(Active);
         public Visibility ResetVisibility => UiState.Visible(CanReset);
         public bool Rectangle => Current?.PictureMask == SlidePictureMask.Rectangle;
         public bool Ellipse => Current?.PictureMask == SlidePictureMask.Ellipse;
+        public Visibility TransparencyActions => UiState.Visible(_transparency is not null);
+        public string TransparencyLabel => $"{Transparency:0.###}%";
+        public double Transparency
+        {
+            get => _transparency?.Percent ?? Percent(_owner.EditablePicture);
+            set
+            {
+                if (!(value is >= 0 and <= 100) || value == Transparency || Active || _owner.EditablePicture is not { } picture ||
+                    _owner.CurrentSlide is not { } slide || _owner.Session is not { } session) return;
+                _transparency = value == Percent(picture) ? null : new(session, slide.Id, picture.Id, picture.PictureOpacity, value);
+                ShowTransparency();
+            }
+        }
         private bool CanReset => Current is { } picture && (picture.Crop is not null || picture.PictureMask != SlidePictureMask.Rectangle);
+
+        private static double Percent(SlideObject? picture) => Math.Round((1 - (picture?.PictureOpacity ?? 1)) * 100, 3);
+
+        internal bool CommitTransparency()
+        {
+            if (_transparency is not { } draft) return true;
+            if (IsCurrent(draft) && _owner.CurrentSlide is { } slide && _owner._document is { } deck &&
+                _owner.EditablePicture is { } picture)
+            {
+                var edit = PowerPointSdk.PictureChange(deck, slide, picture with { PictureOpacity = draft.Opacity });
+                if (!_owner.ExecutePictureEdit(draft.Session, draft.Session.Snapshot, deck, edit)) return false;
+            }
+            CancelTransparency();
+            return true;
+        }
+
+        internal bool CancelTransparency()
+        {
+            if (_transparency is null) return false;
+            _transparency = null;
+            ShowTransparency();
+            return true;
+        }
+
+        private bool IsCurrent(TransparencyDraft draft) => ReferenceEquals(_owner.Session, draft.Session) &&
+            _owner.CurrentSlide?.Id == draft.Slide && _owner.EditablePicture is { } picture &&
+            picture.Id == draft.Picture && picture.PictureOpacity == draft.Original;
+
+        private void ShowTransparency()
+        {
+            _owner._stage?.PreviewPictureOpacity(_transparency is { } draft ? (draft.Picture, draft.Opacity ?? 1) : null);
+            Notify(nameof(Transparency)); Notify(nameof(TransparencyLabel)); Notify(nameof(TransparencyActions));
+            ApplyTransparency.Requery(); DiscardTransparency.Requery();
+        }
 
         internal void Refresh()
         {
+            if (_transparency is { } draft && !IsCurrent(draft)) _transparency = null;
+            ShowTransparency();
             Notify(nameof(Visibility)); Notify(nameof(LaunchVisibility)); Notify(nameof(CropVisibility)); Notify(nameof(ResetVisibility));
             Notify(nameof(Rectangle)); Notify(nameof(Ellipse));
             Open.Requery(); Replace.Requery(); Reset.Requery(); Apply.Requery(); Cancel.Requery(); SetMask.Requery();
+        }
+
+        private sealed record TransparencyDraft(DocumentSession Session, Guid Slide, Guid Picture, double? Original, double Percent)
+        {
+            internal double? Opacity => Percent == 0 ? null : (100 - Percent) / 100;
         }
     }
 }

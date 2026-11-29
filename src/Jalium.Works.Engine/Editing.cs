@@ -1027,6 +1027,8 @@ internal static class DocumentValidation
                         group.Children.IsDefaultOrEmpty || item.Text.Length != 0 || item.TextBox is not null || item.Design is not null)) ||
                     (item.Kind == SlideObjectKind.Image && item.AssetId is null && item.Visual is null) ||
                     (item.Visual is not null && item.Kind != SlideObjectKind.Image) ||
+                    (item.PictureOpacity is { } opacity && (!(opacity is >= 0 and <= 1) ||
+                        item.Kind != SlideObjectKind.Image || item.Visual is { Kind: not SlideVisualKind.Svg })) ||
                     (item.PictureMask != SlidePictureMask.Rectangle &&
                         (item.PictureMask != SlidePictureMask.Ellipse || item.Kind != SlideObjectKind.Image ||
                          item.Visual?.Kind == SlideVisualKind.Model3D)) ||

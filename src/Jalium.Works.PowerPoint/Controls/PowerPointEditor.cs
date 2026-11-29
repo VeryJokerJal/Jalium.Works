@@ -148,6 +148,7 @@ public partial class PowerPointEditor : DocumentPane
 
     protected override void SessionChanged()
     {
+        _tools.Picture.CancelTransparency();
         _stage?.CancelPictureCrop();
         _show?.Dispose();
         _tools.Sections.Reset();
@@ -176,7 +177,8 @@ public partial class PowerPointEditor : DocumentPane
     }
 
     public override void CommitPendingInput() => TryCommitPendingInput();
-    public override bool TryCommitPendingInput() => TryCommitInput() && (_stage?.CommitPictureCrop() ?? true);
+    public override bool TryCommitPendingInput() => TryCommitInput() && _tools.Picture.CommitTransparency() &&
+        (_stage?.CommitPictureCrop() ?? true);
 
     private bool TryCommitInput() =>
         ((!_tools.InspectorDirty && !_tools.Table.Dirty && !_tools.Actions.Dirty && !_tools.Transitions.Dirty) || ApplyInspector()) &&

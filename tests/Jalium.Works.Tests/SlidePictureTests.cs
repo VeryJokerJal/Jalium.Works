@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Validation;
 using Jalium.Works.Engine;
@@ -64,6 +65,9 @@ public sealed class SlidePictureTests
         PowerPointSdk.GroupObjects(session, slide.Id, groupId, [picture.Id, second.Id], "照片");
         var crop = new ImageCrop(.25, .10, .15, .125);
         PowerPointSdk.SetPictureCrop(session, slide.Id, picture.Id, crop, SlidePictureMask.Ellipse);
+        Assert.True(PowerPointSdk.SetPictureOpacity(session, slide.Id, picture.Id, .62731).Changed);
+        Assert.False(PowerPointSdk.SetPictureOpacity(session, slide.Id, picture.Id, .62731).Changed);
+        Assert.Throws<ArgumentOutOfRangeException>(() => PowerPointSdk.SetPictureOpacity(session, slide.Id, picture.Id, double.NaN));
         var framed = PowerPointSdk.GetDocument(session).Slides[0].Objects[0].Group!.Children[0];
         Assert.True(PowerPointSdk.ReplacePicture(session, slide.Id, picture.Id, replacement).Changed);
         var replaced = PowerPointSdk.GetDocument(session);
@@ -84,6 +88,7 @@ public sealed class SlidePictureTests
             Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(native).Select(item => item.Description));
             var shape = native.PresentationPart!.SlideParts.Single().Slide!.Descendants<NativePicture>().First();
             Assert.Equal(Drawing.ShapeTypeValues.Ellipse, shape.ShapeProperties!.GetFirstChild<Drawing.PresetGeometry>()!.Preset!.Value);
+            Assert.Equal(62731, shape.Descendants<Drawing.AlphaModulationFixed>().Single().Amount!.Value);
         }
         stream.Position = 0;
         await using var opened = await PowerPointSdk.OpenAsync(stream, new("pictures" + DocumentStore.Extension(format)));
@@ -94,6 +99,7 @@ public sealed class SlidePictureTests
         Assert.Equal(picture.Id, item.Id);
         Assert.Equal(crop, item.Crop);
         Assert.Equal(SlidePictureMask.Ellipse, item.PictureMask);
+        Assert.Equal(.62731, item.PictureOpacity);
         Assert.Equal(25, item.Rotation);
         Assert.True(item.FlipVertical);
         Assert.Equal(picture.AlternateText, item.AlternateText);
@@ -103,6 +109,10 @@ public sealed class SlidePictureTests
         Assert.Equal(second.Id, group.Group.Children[1].Id);
         // PPTX serializes positions and extents to integral English Metric Units.
         Bounds(framed.Bounds, item.Bounds, format == WorksFormat.Pptx ? .5 / 12_700 + 1e-9 : 1e-9);
+        Assert.True(PowerPointSdk.SetPictureOpacity(opened, slide.Id, item.Id, 1).Changed);
+        Assert.Null(PowerPointSdk.GetDocument(opened).Slides[0].Objects[0].Group!.Children[0].PictureOpacity);
+        Assert.True(opened.Undo());
+        Assert.Equal(.62731, PowerPointSdk.GetDocument(opened).Slides[0].Objects[0].Group!.Children[0].PictureOpacity);
     }
 
     [Theory]
@@ -148,6 +158,66 @@ public sealed class SlidePictureTests
         if (!vector) Assert.Single(read.GetPage(1).GetImages());
 
         byte At(double x, double y, int channel) => pixels.Pixels[((int)y * pixels.Width + (int)x) * 4 + channel];
+    }
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public async Task PictureOpacityCompositesSourceAlphaOnceAndPreservesSvgPaths(bool vector, bool withTable)
+    {
+        var asset = RasterAsset.Read(PngPageWriter.EncodeRgba(1, 1, [200, 25, 40, 128]));
+        var picture = Picture(asset);
+        var slide = new Slide(Guid.NewGuid(), "#FFFFFF", withTable
+            ? [picture, new(Guid.NewGuid(), SlideObjectKind.Table, new(24, 190, 80, 32)) { Table = SlideTable.Create(1, 1, 80, 32) }]
+            : [picture]);
+        await using var session = PowerPointSdk.FromDocument(Deck(slide, asset));
+        if (vector)
+        {
+            var source = SlideVisualAsset.ReadSvg("""
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 120">
+                  <rect width="155" height="120" fill="#C81928"/>
+                  <rect x="60" width="140" height="120" fill="#2F9450"/>
+                </svg>
+                """u8);
+            PowerPointSdk.ReplacePicture(session, slide.Id, picture.Id, source);
+        }
+        PowerPointSdk.SetPictureCrop(session, slide.Id, picture.Id, null, SlidePictureMask.Ellipse);
+        PowerPointSdk.SetPictureOpacity(session, slide.Id, picture.Id, .5);
+
+        var pixels = await Render();
+        Assert.Equal(0, ReadPixel(pixels, 105, 65, 3));
+        Assert.Equal(vector ? 128 : 64, ReadPixel(pixels, 140, 120, 3));
+        Assert.Equal(vector ? 128 : 64, ReadPixel(pixels, 198, 120, 3));
+        Assert.Equal(vector ? 128 : 64, ReadPixel(pixels, 274, 120, 3));
+        Assert.Equal(200, ReadPixel(pixels, 140, 120, 0));
+        Assert.Equal(vector ? 47 : 200, ReadPixel(pixels, 198, 120, 0));
+
+        using var pdf = new MemoryStream();
+        await session.ExportWithEnvironmentAsync(pdf, "Picture opacity", FixedPageSettings.Capture());
+        var syntax = Encoding.Latin1.GetString(pdf.ToArray());
+        Assert.Contains($"/ca {NativePdfSyntax.Number(128 / 255d)}", syntax);
+        if (vector)
+        {
+            Assert.Contains("/Group << /S /Transparency /I true /CS /DeviceRGB >>", syntax);
+            using var read = PdfReader.Open(pdf.ToArray());
+            Assert.Empty(read.GetPage(1).GetImages());
+        }
+        else Assert.Contains("/SMask ", syntax);
+
+        PowerPointSdk.SetPictureOpacity(session, slide.Id, picture.Id, 0);
+        Assert.Equal(0, ReadPixel(await Render(), 198, 120, 3));
+        Assert.Equal(picture.Id, PowerPointSdk.HitTestObject(session, slide.Id, 198, 120)?.ObjectId);
+
+        async Task<DecodedRaster> Render()
+        {
+            using var stream = new MemoryStream();
+            await session.RenderPagePngAsync(stream, new(Dpi: 72, Background: PngBackground.Transparent));
+            return RasterAssetDecoder.Decode(RasterAsset.Read(stream.ToArray()));
+        }
+
+        static byte ReadPixel(DecodedRaster pixels, int x, int y, int channel) => pixels.Pixels[(y * pixels.Width + x) * 4 + channel];
     }
 
     private static PresentationDocument Deck(Slide slide, RasterAsset asset) =>

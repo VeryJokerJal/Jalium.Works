@@ -15,7 +15,7 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
     private readonly Dictionary<NativePdfFont, NativePdfFontUse> _fonts = [];
     private readonly Dictionary<NativePdfImage, int> _images = [];
     private readonly Dictionary<(uint Left, uint Right), int> _horizontalGradients = [];
-    private readonly List<(double Width, double Height, string Contents)> _taggedForms = [];
+    private readonly List<(NativePdfRect Bounds, string Contents, bool Isolated)> _forms = [];
     private readonly SortedSet<byte> _alphas = [];
     private readonly SortedDictionary<string, (int Page, double X, double Y)> _destinations = new(StringComparer.Ordinal);
     private readonly List<(string Title, string Destination)> _outline = [];
@@ -78,10 +78,10 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         return resource;
     }
 
-    internal int RegisterTaggedForm(double width, double height, string contents)
+    internal int RegisterForm(NativePdfRect bounds, string contents, bool isolated = false)
     {
-        _taggedForms.Add((width, height, contents));
-        return _taggedForms.Count;
+        _forms.Add((bounds, contents, isolated));
+        return _forms.Count;
     }
 
     internal void Write(Stream destination, CancellationToken token = default)
@@ -227,15 +227,17 @@ internal sealed class NativePdfWriter(string title, string? subject = null)
         resources.Append(">> /XObject << ");
         foreach (var (image, name) in _images)
             resources.Append("/I").Append(name).Append(' ').Append(WriteImage(pdf, image, archival)).Append(" 0 R ");
-        if (_taggedForms.Count != 0)
+        if (_forms.Count != 0)
         {
             int formResources = pdf.Reserve();
             pdf.Object(formResources, resources.ToString() + ">> >>");
-            for (int index = 0; index < _taggedForms.Count; index++)
+            for (int index = 0; index < _forms.Count; index++)
             {
-                var (width, height, contents) = _taggedForms[index];
+                var (bounds, contents, isolated) = _forms[index];
+                string box = $"{Number(bounds.Left)} {Number(bounds.Top)} {Number(bounds.Left + bounds.Width)} {Number(bounds.Top + bounds.Height)}";
+                string group = isolated ? " /Group << /S /Transparency /I true /CS /DeviceRGB >>" : "";
                 int form = pdf.Reserve();
-                pdf.Stream(form, $"/Type /XObject /Subtype /Form /BBox [0 0 {Number(width)} {Number(height)}] /Resources {formResources} 0 R",
+                pdf.Stream(form, $"/Type /XObject /Subtype /Form /BBox [{box}] /Resources {formResources} 0 R{group}",
                     Encoding.ASCII.GetBytes(contents));
                 resources.Append("/T").Append(index + 1).Append(' ').Append(form).Append(" 0 R ");
             }

@@ -227,8 +227,9 @@ internal static partial class OpenXmlFormat
                         if (asset is null && media is null && visual is null) continue;
                         var crop = PictureCrop(pictureFill);
                         var mask = ReadPictureMask(properties, out bool limitedMask);
-                        if (crop is { IsValid: false } || HasUnsupportedBlipEffects(blip) || limitedMask ||
-                            (media is not null && mask != SlidePictureMask.Rectangle) ||
+                        var opacity = ReadPictureOpacity(blip, out bool limitedEffects);
+                        if (crop is { IsValid: false } || limitedEffects || limitedMask ||
+                            (media is not null && (mask != SlidePictureMask.Rectangle || opacity is not null)) ||
                             Child(pictureFill, "tile") is not null)
                             notices.Add(Loss("PPT-IMAGE-STYLE", imagePart ?? slidePart, "图片的高级效果、平铺或特殊裁剪需要在原件中保留。"));
                         bool nativePlayback = Attr(Child(SlideNonVisualProperties(shape), "hlinkClick"), "action") == "ppaction://media";
@@ -237,6 +238,7 @@ internal static partial class OpenXmlFormat
                             Rotation: Number(Attr(transform, "rot")) / 60_000, AssetId: asset?.Id,
                             Crop: (asset is not null || visual is not null) && crop is { IsValid: true } ? crop : null)
                             { Media = media, Visual = visual, PictureMask = media is null ? mask : SlidePictureMask.Rectangle,
+                                PictureOpacity = media is null ? opacity : null,
                                 ClickAction = media is not null && nativePlayback ? null : actionReader.Read(shape),
                                 Design = media is null && designBinding is not null ? PresentationDesignReader.BindPicture(placeholder, localTransform) : null }, transform);
                         continue;
@@ -519,7 +521,8 @@ internal static partial class OpenXmlFormat
                 new XElement(P + "cNvPicPr", new XElement(A + "picLocks", new XAttribute("noChangeAspect", 1))),
                 new XElement(P + "nvPr", placeholder)),
             new XElement(P + "blipFill",
-                new XElement(A + "blip", relationship is null ? null : new XAttribute(R + "embed", relationship)),
+                new XElement(A + "blip", relationship is null ? null : new XAttribute(R + "embed", relationship),
+                    item.PictureOpacity is < 1 and { } opacity ? new XElement(A + "alphaModFix", Percent("amt", opacity)) : null),
                 item.Crop is { } crop ? new XElement(A + "srcRect", Percent("l", crop.Left), Percent("t", crop.Top),
                     Percent("r", crop.Right), Percent("b", crop.Bottom)) : null,
                 new XElement(A + "stretch", new XElement(A + "fillRect"))),

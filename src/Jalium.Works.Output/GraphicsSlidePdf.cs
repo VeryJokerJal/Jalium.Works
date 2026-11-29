@@ -70,25 +70,15 @@ internal static class GraphicsSlidePdf
                     page.Clip(item.PictureMask == SlidePictureMask.Ellipse
                         ? Path(GraphicsSlideReader.Ellipse((float)clip.X, (float)clip.Y, (float)(clip.X + clip.Width), (float)(clip.Y + clip.Height)))
                         : Rectangle(clip));
-                if (item.Raster is { } raster && !RecordImage(page, raster, item.ImageBounds!)) return false;
-                foreach (var shape in item.Paths)
-                {
-                    if (shape.Segments.Length == 0) continue;
-                    var path = Path(shape.Segments);
-                    page.Save();
-                    if (!shape.Transform.IsIdentity) page.Transform(shape.Transform);
-                    if (shape.Fill is { } fill) page.Fill(path, Argb(fill), shape.EvenOdd);
-                    if (shape.Stroke is { } stroke)
-                        page.Stroke(path, Argb(stroke.Argb), stroke.Width, (int)stroke.Cap, (int)stroke.Join, stroke.Miter);
-                    page.Restore();
-                }
+                if (item.Raster is { } raster && !RecordImage(page, raster, item.ImageBounds!, item.Opacity)) return false;
+                DrawPaths(page, item.Paths, item.Clip is { } frame ? new(frame.X, frame.Y, frame.Width, frame.Height) : null, item.Opacity);
                 if (item.Text is { } text && (drawText is null || !drawText(text))) return false;
                 page.Restore();
             }
             return true;
         }
 
-        private bool RecordImage(NativePdfPage page, GraphicsSlideRaster raster, LogicalBounds destination)
+        private bool RecordImage(NativePdfPage page, GraphicsSlideRaster raster, LogicalBounds destination, byte opacity)
         {
             var asset = raster.Asset;
             if (!_images.TryGetValue(asset.Id, out var image))
@@ -106,9 +96,27 @@ internal static class GraphicsSlidePdf
                 }
                 _images.Add(asset.Id, image);
             }
-            page.DrawImage(image, new(destination.X, destination.Y, destination.Width, destination.Height));
+            page.DrawImage(image, new(destination.X, destination.Y, destination.Width, destination.Height), opacity);
             return true;
         }
+    }
+
+    internal static void DrawPaths(NativePdfPage page, GraphicsSlidePath[] paths, NativePdfRect? frame, byte opacity)
+    {
+        if (opacity == 0) return;
+        int start = page.CommandOffset;
+        foreach (var shape in paths)
+        {
+            if (shape.Segments.Length == 0) continue;
+            var path = Path(shape.Segments);
+            page.Save();
+            if (!shape.Transform.IsIdentity) page.Transform(shape.Transform);
+            if (shape.Fill is { } fill && fill >> 24 != 0) page.Fill(path, Argb(fill), shape.EvenOdd);
+            if (shape.Stroke is { } stroke && stroke.Argb >> 24 != 0)
+                page.Stroke(path, Argb(stroke.Argb), stroke.Width, (int)stroke.Cap, (int)stroke.Join, stroke.Miter);
+            page.Restore();
+        }
+        if (opacity < 255 && frame is { } bounds) page.FinishOpacityGroup(start, bounds, opacity);
     }
 
     private static NativePdfPath Rectangle(LogicalBounds rect) => new NativePdfPath().MoveTo(rect.X, rect.Y)

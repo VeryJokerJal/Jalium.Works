@@ -20,6 +20,7 @@ internal abstract class FixedPageCanvas
     internal abstract void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false);
     internal abstract void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity);
     internal abstract void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline);
+    internal virtual void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity) => throw new NotSupportedException();
     internal virtual void NamedDestination(Vector2 point, string name) { }
     internal virtual void LinkToDestination(FixedPageRect bounds, string name) { }
     internal virtual void BeginTag() { }
@@ -143,6 +144,8 @@ internal sealed class FixedPageRecording(CancellationToken token) : FixedPageCan
 
     internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity) =>
         Add(target => target.DrawImage(image, bounds, opacity));
+    internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity) =>
+        Add(target => target.DrawPicturePaths(paths, bounds, opacity), paths.Sum(path => 96L + path.Segments.Length * 32L));
 
     internal override void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline)
     {

@@ -649,6 +649,9 @@ public sealed record SlideObject(
     public bool FlipVertical { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public SlidePictureMask PictureMask { get; init; }
+    /// <summary>Multiplies the source picture's alpha. Null preserves the original alpha.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? PictureOpacity { get; init; }
 
     /// <summary>Updates the formatted text and its plain text projection for search and accessibility.</summary>
     public SlideObject WithRichText(SlideRichText value)

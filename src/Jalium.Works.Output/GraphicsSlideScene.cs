@@ -8,7 +8,7 @@ internal sealed record GraphicsSlidePath(FixedPathSegment[] Segments, Matrix3x2 
 internal sealed record GraphicsSlideRaster(RasterAsset Asset, int? JpegColorTransform);
 internal sealed record GraphicsSlideItem(Matrix3x2 Transform, LogicalBounds? Clip, GraphicsSlidePath[] Paths,
     GraphicsSlideRaster? Raster = null, LogicalBounds? ImageBounds = null, SlideObject? Text = null,
-    SlidePictureMask PictureMask = SlidePictureMask.Rectangle)
+    SlidePictureMask PictureMask = SlidePictureMask.Rectangle, byte Opacity = 255)
 {
     internal RasterClip ClipRaster(RasterClip page, Matrix3x2 transform)
     {
@@ -53,6 +53,8 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
             if (!Usable(transform)) return null;
             if (item.Kind == SlideObjectKind.Image || item.Kind == SlideObjectKind.Media && item.AssetId is not null)
             {
+                byte opacity = PictureAlpha(item);
+                if (opacity == 0) continue;
                 if (item.Visual is { Kind: SlideVisualKind.Svg } svg && Vector(svg.AssetId) is { } vector)
                 {
                     var projection = vector.Drawing.Project(frame, item.Crop);
@@ -67,7 +69,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         segments += path.Length;
                         if (segments > MaximumSegments) return null;
                     }
-                    items.Add(new(transform, frame, paths, PictureMask: item.PictureMask));
+                    items.Add(new(transform, frame, paths, PictureMask: item.PictureMask, Opacity: opacity));
                 }
                 else if (item.AssetId is { } id && Image(id) is { } image)
                 {
@@ -78,7 +80,7 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
                         destination = new(frame.X - width * crop.Left, frame.Y - height * crop.Top, width, height);
                     }
                     if (!Usable(destination)) return null;
-                    items.Add(new(transform, frame, [], image, destination, PictureMask: item.PictureMask));
+                    items.Add(new(transform, frame, [], image, destination, PictureMask: item.PictureMask, Opacity: opacity));
                 }
                 else return null;
             }
@@ -138,6 +140,8 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
         color = rgb | 0xff000000;
         return true;
     }
+
+    internal static byte PictureAlpha(SlideObject item) => (byte)Math.Round((item.PictureOpacity ?? 1) * 255);
 
     private static bool TryPrimitive(SlideObject item, out GraphicsSlidePath? path)
     {

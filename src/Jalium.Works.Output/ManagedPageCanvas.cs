@@ -25,6 +25,9 @@ public static partial class DocumentOutput
             internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity) =>
                 raster.Image(image, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
 
+            internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity) =>
+                raster.PicturePaths(paths, opacity);
+
             internal override void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline) =>
                 raster.DrawPositionedGlyphs(font, glyphs, color, nominal: actualText is null);
         }
@@ -89,6 +92,12 @@ public static partial class DocumentOutput
                 if (!images.TryGetValue(image, out var encoded))
                     images.Add(image, encoded = new(image.Width, image.Height, image.Pixels));
                 page.DrawImage(encoded, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
+            }
+
+            internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity)
+            {
+                if (!_clip.IsEmpty)
+                    GraphicsSlidePdf.DrawPaths(page, paths, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
             }
 
             internal override void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline)

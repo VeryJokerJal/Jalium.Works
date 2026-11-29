@@ -16,7 +16,7 @@ public sealed partial class SlideArtwork
 
     private readonly Dictionary<Guid, VectorArtwork?> _vectors = [];
 
-    private bool DrawVector(DrawingContext context, SlideObject item, Rect bounds)
+    private bool DrawVector(DrawingContext context, SlideObject item, Rect bounds, double opacity)
     {
         if (item.Visual is not { Kind: SlideVisualKind.Svg } visual || VisualAssets is not { } assets ||
             !assets.TryGetValue(visual.AssetId, out var asset))
@@ -30,7 +30,29 @@ public sealed partial class SlideArtwork
         if (artwork is null) return false;
         var projection = artwork.Source.Project(new(bounds.X, bounds.Y, bounds.Width, bounds.Height), item.Crop);
         context.PushClip(new RectangleGeometry(bounds));
-        foreach (var path in artwork.Paths)
+        if (opacity == 1)
+            DrawVectorPaths(context, artwork.Paths, projection);
+        else
+        {
+            // The image source is composed once, so intersecting SVG shapes receive the same picture opacity.
+            var composite = artwork.Composite;
+            var source = composite.Drawing!.Bounds;
+            if (!source.IsEmpty && source.Width > 0 && source.Height > 0)
+            {
+                var target = new Rect(source.X * projection.M11 + projection.M31, source.Y * projection.M22 + projection.M32,
+                    source.Width * projection.M11, source.Height * projection.M22);
+                context.PushOpacity(opacity);
+                context.DrawImage(composite, target);
+                context.Pop();
+            }
+        }
+        context.Pop();
+        return true;
+    }
+
+    private static void DrawVectorPaths(DrawingContext context, List<VectorPath> paths, Matrix3x2 projection)
+    {
+        foreach (var path in paths)
         {
             var transform = path.Transform * projection;
             context.PushTransform(new MatrixTransform(new Matrix(transform.M11, transform.M12, transform.M21,
@@ -38,8 +60,6 @@ public sealed partial class SlideArtwork
             context.DrawGeometry(path.Fill, path.Stroke, path.Geometry);
             context.Pop();
         }
-        context.Pop();
-        return true;
     }
 
     private static VectorArtwork? PrepareVector(SlideSvgDrawing drawing)
@@ -74,6 +94,22 @@ public sealed partial class SlideArtwork
         static Brush ToBrush(uint ink) => new SolidColorBrush(Color.FromArgb((byte)(ink >> 24), (byte)(ink >> 16), (byte)(ink >> 8), (byte)ink));
     }
 
-    private sealed record VectorArtwork(SlideSvgDrawing Source, List<VectorPath> Paths);
+    private sealed class VectorArtwork(SlideSvgDrawing source, List<VectorPath> paths)
+    {
+        private DrawingImage? _composite;
+        internal SlideSvgDrawing Source { get; } = source;
+        internal List<VectorPath> Paths { get; } = paths;
+
+        internal DrawingImage Composite
+        {
+            get
+            {
+                if (_composite is not null) return _composite;
+                var group = new DrawingGroup();
+                using (var drawing = group.Open()) DrawVectorPaths(drawing, Paths, Matrix3x2.Identity);
+                return _composite = new(group);
+            }
+        }
+    }
     private sealed record VectorPath(Geometry Geometry, Matrix3x2 Transform, Brush? Fill, Pen? Stroke);
 }

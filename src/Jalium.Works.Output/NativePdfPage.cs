@@ -282,9 +282,19 @@ internal sealed class NativePdfPage
     internal void FinishTaggedContent(int start)
     {
         var contents = _commands.ToString(start, _commands.Length - start);
-        int form = _owner.RegisterTaggedForm(Width, Height, contents);
+        int form = _owner.RegisterForm(new(0, 0, Width, Height), contents);
         _commands.Length = start;
         _commands.Append("/T").Append(form).Append(" Do\n");
+    }
+
+    internal void FinishOpacityGroup(int start, NativePdfRect bounds, byte opacity)
+    {
+        if (_commands.Length == start) return;
+        NativePdfSyntax.ValidateRectangle(bounds);
+        int form = _owner.RegisterForm(bounds, _commands.ToString(start, _commands.Length - start), isolated: true);
+        _commands.Length = start;
+        _owner.RegisterAlpha(opacity);
+        _commands.Append("q\n/G").Append(opacity).Append(" gs\n/T").Append(form).Append(" Do\nQ\n");
     }
 
     internal void AddWebLink(NativePdfRect bounds, Uri target, string? description = null,

@@ -106,7 +106,10 @@ public sealed class SlideMorphPlan
             else
             {
                 Add(to with { Bounds = bounds, Rotation = rotation, PointSize = size, Color = Blend(source.Color, to.Color, time) ?? to.Color,
-                    Fill = Blend(source.Fill, to.Fill, time), Stroke = Blend(source.Stroke, to.Stroke, time), Crop = Crop(source.Crop, to.Crop, time) },
+                    Fill = Blend(source.Fill, to.Fill, time), Stroke = Blend(source.Stroke, to.Stroke, time),
+                    Crop = Crop(source.Crop, to.Crop, time),
+                    PictureOpacity = source.PictureOpacity is null && to.PictureOpacity is null ? null :
+                        Lerp(source.PictureOpacity ?? 1, to.PictureOpacity ?? 1, time) },
                     Lerp(a, b, time), corner);
             }
         }

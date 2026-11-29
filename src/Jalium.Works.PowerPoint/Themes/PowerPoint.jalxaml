@@ -724,6 +724,27 @@
                       <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="替换图片" Command="{Binding Picture.Replace}"
                                       Height="32" Margin="4,0,0,0" />
                     </UniformGrid>
+                    <Border Visibility="{Binding Picture.LaunchVisibility}" Margin="0,8,0,0" Padding="10,8"
+                            Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                            BorderThickness="1" CornerRadius="8">
+                      <StackPanel>
+                        <DockPanel LastChildFill="True">
+                          <TextBlock DockPanel.Dock="Right" Text="{Binding Picture.TransparencyLabel}" FontSize="12"
+                                     FontWeight="SemiBold" Foreground="{DynamicResource Works.Ink}" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图片透明度" />
+                        </DockPanel>
+                        <Slider Minimum="0" Maximum="100" SmallChange="1" LargeChange="10" TickFrequency="1"
+                                IsSnapToTickEnabled="True" IsMoveToPointEnabled="True" Height="26" Margin="0,3,0,0"
+                                Foreground="{DynamicResource Works.Accent}" Value="{Binding Picture.Transparency, Mode=TwoWay}"
+                                automation:AutomationProperties.Name="图片透明度百分比" />
+                        <UniformGrid Columns="2" Visibility="{Binding Picture.TransparencyActions}" Margin="0,6,0,0">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="取消" Command="{Binding Picture.DiscardTransparency}"
+                                          Height="30" Margin="0,0,4,0" automation:AutomationProperties.Name="取消图片透明度调整" />
+                          <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="应用" Command="{Binding Picture.ApplyTransparency}"
+                                          Height="30" Margin="4,0,0,0" automation:AutomationProperties.Name="应用图片透明度" />
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
                     <Border Visibility="{Binding Picture.CropVisibility}" Background="{DynamicResource Works.Paper}"
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="10">
                       <StackPanel>
@@ -1229,13 +1250,18 @@
                                          automation:AutomationProperties.Name="装饰图片高度" />
                               </Grid>
                               <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="82" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="69" /><ColumnDefinition Width="83" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                 <StackPanel Margin="0,0,6,0">
                                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="旋转（°）" />
                                   <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding Pictures.Rotation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                            IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="装饰图片旋转角度" />
                                 </StackPanel>
-                                <StackPanel Grid.Column="1">
+                                <StackPanel Grid.Column="1" Margin="0,0,6,0">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="透明度（%）" />
+                                  <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding Pictures.Transparency, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                           IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="装饰图片透明度百分比" />
+                                </StackPanel>
+                                <StackPanel Grid.Column="2">
                                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="替代文字" />
                                   <TextBox Style="{StaticResource Works.SlideDesignField}" Text="{Binding Pictures.Description, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                            MaxLength="4096" IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="装饰图片替代文字" />

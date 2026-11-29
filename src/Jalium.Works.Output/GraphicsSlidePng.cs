@@ -63,10 +63,9 @@ internal sealed class GraphicsSlidePng(PngPageReceipt receipt, double width, dou
                 var image = images[raster.Asset.Id];
                 var imageToDevice = Matrix3x2.CreateScale((float)(bounds.Width / image.Width), (float)(bounds.Height / image.Height)) *
                     Matrix3x2.CreateTranslation((float)bounds.X, (float)bounds.Y) * transform;
-                surface.DrawImage(image, imageToDevice, clip);
+                surface.DrawImage(image, imageToDevice, clip, item.Opacity);
             }
-            foreach (var path in item.Paths)
-                surface.DrawPath(path.Segments, path.Transform * transform, path.Fill, path.Stroke, path.EvenOdd, clip);
+            surface.DrawPaths(item.Paths, transform, clip, item.Opacity);
         }
     }
 }
@@ -91,13 +90,7 @@ internal static partial class PngPageWriter
                 work += (long)Math.Min(tileWidth, Math.Ceiling(bounds.Right - bounds.Left) + 2) *
                     (long)Math.Min(tileHeight, Math.Ceiling(bounds.Bottom - bounds.Top) + 2);
             }
-            foreach (var path in item.Paths)
-            {
-                token.ThrowIfCancellationRequested();
-                work += FixedRasterSurface.EstimatePathTileWork(path.Segments, path.Transform * transform, path.Fill, path.Stroke,
-                    tileWidth, tileHeight, clip);
-                if (work > FixedRasterSurface.MaximumWork) return false;
-            }
+            work += EstimatePathsTileWork(item.Paths, transform, clip, item.Opacity, token);
             if (work > FixedRasterSurface.MaximumWork) return false;
         }
         return true;
@@ -130,6 +123,20 @@ internal static partial class PngPageWriter
     internal static long EstimateManagedPathTileWork(FixedPathSegment[] path, Matrix3x2 transform, uint? fill,
         SlideSvgStroke? stroke, RasterClip clip) =>
         FixedRasterSurface.EstimatePathTileWork(path, transform, fill, stroke, TileWidth + Guard * 2, TileHeight + Guard * 2, clip);
+
+    internal static long EstimatePathsTileWork(GraphicsSlidePath[] paths, Matrix3x2 transform, RasterClip clip, byte opacity, CancellationToken token)
+    {
+        if (paths.Length == 0 || opacity == 0 || clip.IsEmpty) return 0;
+        long work = opacity < 255 ? EstimateManagedImageTileWork(clip) : 0;
+        var pathClip = opacity < 255 ? clip.EnclosingPixels() : clip;
+        foreach (var path in paths)
+        {
+            token.ThrowIfCancellationRequested();
+            work += EstimateManagedPathTileWork(path.Segments, path.Transform * transform, path.Fill, path.Stroke, pathClip);
+            if (work > FixedRasterSurface.MaximumWork) break;
+        }
+        return work;
+    }
 
     internal static long EstimateManagedImageTileWork(RasterClip footprint)
     {

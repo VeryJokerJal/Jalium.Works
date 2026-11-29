@@ -17,7 +17,7 @@ public partial class PowerPointEditor
             private ImmutableArray<SlideObject> _pictures = [];
             private int _index = -1;
             private string _left = "", _top = "", _width = "", _height = "", _rotation = "", _description = "";
-            private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
+            private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "", _transparency = "";
             private Slide? _preview;
 
             internal PictureTools(DesignTools design)
@@ -73,6 +73,7 @@ public partial class PowerPointEditor
             public string Width { get => _width; set => SetDraft(ref _width, value); }
             public string Height { get => _height; set => SetDraft(ref _height, value); }
             public string Rotation { get => _rotation; set => SetDraft(ref _rotation, value); }
+            public string Transparency { get => _transparency; set => SetDraft(ref _transparency, value); }
             public string Description { get => _description; set => Set(ref _description, value ?? ""); }
             public string CropLeft { get => _cropLeft; set => SetDraft(ref _cropLeft, value); }
             public string CropTop { get => _cropTop; set => SetDraft(ref _cropTop, value); }
@@ -150,6 +151,7 @@ public partial class PowerPointEditor
                 Set(ref _width, Number(image?.Bounds.Width), nameof(Width));
                 Set(ref _height, Number(image?.Bounds.Height), nameof(Height));
                 Set(ref _rotation, Number(image?.Rotation), nameof(Rotation));
+                Set(ref _transparency, Number((1 - (image?.PictureOpacity ?? 1)) * 100), nameof(Transparency));
                 Set(ref _description, image?.AlternateText ?? "", nameof(Description));
                 Set(ref _cropLeft, Number((image?.Crop?.Left ?? 0) * 100), nameof(CropLeft));
                 Set(ref _cropTop, Number((image?.Crop?.Top ?? 0) * 100), nameof(CropTop));
@@ -170,10 +172,13 @@ public partial class PowerPointEditor
                 if (Selected is not { } picture) return null;
                 var bounds = picture.Bounds;
                 var currentCrop = picture.Crop;
+                double originalTransparency = (1 - (picture.PictureOpacity ?? 1)) * 100;
                 if (!ReadNumber(Left, bounds.X, out double x) || !ReadNumber(Top, bounds.Y, out double y) ||
                     !ReadNumber(Width, bounds.Width, out double width) || width is < 1 or > 14_400 ||
                     !ReadNumber(Height, bounds.Height, out double height) || height is < 1 or > 14_400 ||
                     !ReadNumber(Rotation, picture.Rotation, out double rotation) ||
+                    !ReadNumber(Transparency, originalTransparency, out double transparency) ||
+                    transparency is < 0 or > 100 ||
                     !ReadNumber(CropLeft, (currentCrop?.Left ?? 0) * 100, out double left) ||
                     !ReadNumber(CropTop, (currentCrop?.Top ?? 0) * 100, out double top) ||
                     !ReadNumber(CropRight, (currentCrop?.Right ?? 0) * 100, out double right) ||
@@ -183,6 +188,8 @@ public partial class PowerPointEditor
                 return crop.IsValid ? picture with
                 {
                     Bounds = new(x, y, width, height), Rotation = rotation, AlternateText = Description,
+                    PictureOpacity = transparency == originalTransparency ? picture.PictureOpacity :
+                        transparency == 0 ? null : (100 - transparency) / 100,
                     Crop = left == 0 && top == 0 && right == 0 && bottom == 0 ? null : crop
                 } : null;
             }
@@ -260,7 +267,7 @@ public partial class PowerPointEditor
                 if (!Owner.TryCommitInput() || Selected is not { } previous) return;
                 if (ReadDraft() is not { } image)
                 {
-                    _design.Status = "请输入有效的几何数值。相对两侧的裁剪比例之和须小于 100%。";
+                    _design.Status = "请输入有效的几何数值。透明度须在 0% 到 100% 之间，相对两侧裁剪比例之和须小于 100%。";
                     return;
                 }
                 Commit(Artwork.Replace(previous, image), image.Id, null, null, "已更新装饰图片。");

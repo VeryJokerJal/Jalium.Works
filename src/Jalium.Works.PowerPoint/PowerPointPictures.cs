@@ -12,6 +12,15 @@ public static partial class PowerPointSdk
         ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) => PictureChange(deck, slide,
             new SlidePictureCrop(picture).WithCrop(crop, mask ?? picture.PictureMask)), expectedRevision);
 
+    /// <summary>Changes picture opacity from zero (transparent) to one (original opacity), including group members.</summary>
+    public static EditResult SetPictureOpacity(WorksSession session, Guid slideId, Guid pictureId, double opacity,
+        long? expectedRevision = null)
+    {
+        if (!(opacity is >= 0 and <= 1)) throw new ArgumentOutOfRangeException(nameof(opacity));
+        return ApplyPictureEdit(session, slideId, pictureId, (deck, slide, picture) =>
+            PictureChange(deck, slide, picture with { PictureOpacity = opacity < 1 ? opacity : null }), expectedRevision);
+    }
+
     /// <summary>Replaces a picture with a PNG or JPEG while preserving its layout, crop and object identity.</summary>
     public static EditResult ReplacePicture(WorksSession session, Guid slideId, Guid pictureId, RasterAsset asset,
         long? expectedRevision = null)

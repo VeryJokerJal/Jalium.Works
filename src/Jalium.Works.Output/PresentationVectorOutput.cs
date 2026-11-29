@@ -23,26 +23,21 @@ public static partial class DocumentOutput
         catch (InvalidDataException) { return null; }
     }
 
-    private static bool DrawSlideSvg(FixedPageCanvas canvas, SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop)
+    private static bool DrawSlideSvg(FixedPageCanvas canvas, SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop, byte opacity)
     {
         if (svg.Limited) return false;
-        var paths = new FixedPathSegment[svg.Paths.Length][];
-        for (int index = 0; index < paths.Length; index++)
-        {
-            if (FixedSvgPath.Parse(svg.Paths[index].Data) is not { } path) return false;
-            paths[index] = path;
-        }
-        canvas.Save();
-        canvas.ClipRect(FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height));
         var projection = svg.Project(bounds, crop);
+        var paths = new GraphicsSlidePath[svg.Paths.Length];
         for (int index = 0; index < paths.Length; index++)
         {
             var item = svg.Paths[index];
-            canvas.Save();
-            canvas.Transform(item.Transform * projection);
-            canvas.DrawPath(paths[index], item.Fill, item.Stroke, item.EvenOdd);
-            canvas.Restore();
+            if (FixedSvgPath.Parse(item.Data) is not { } path) return false;
+            paths[index] = new(path, item.Transform * projection, item.Fill, item.Stroke, item.EvenOdd);
         }
+        var frame = FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
+        canvas.Save();
+        canvas.ClipRect(frame);
+        canvas.DrawPicturePaths(paths, frame, opacity);
         canvas.Restore();
         return true;
     }
@@ -53,7 +48,8 @@ public static partial class DocumentOutput
 
         private void DrawSlideVisual(FixedPageCanvas canvas, PresentationDocument deck, SlideObject item, FixedPageRect bounds, bool includeImages)
         {
-            if (!includeImages) return;
+            byte opacity = GraphicsSlideReader.PictureAlpha(item);
+            if (!includeImages || opacity == 0) return;
             if (item.Visual is { Kind: SlideVisualKind.Svg } visual)
             {
                 if (!_slideVectors.TryGetValue(visual.AssetId, out var drawing))
@@ -61,15 +57,15 @@ public static partial class DocumentOutput
                     if (_slideVectors.Count >= 24) _slideVectors.Clear();
                     _slideVectors[visual.AssetId] = drawing = SlideSvgDrawing.Read(deck.VisualAssets[visual.AssetId].Bytes.AsSpan());
                 }
-                if (DrawSlideSvg(canvas, drawing, item.Bounds, item.Crop)) return;
+                if (DrawSlideSvg(canvas, drawing, item.Bounds, item.Crop, opacity)) return;
             }
             if (item.AssetId is { } poster)
             {
-                DrawRaster(canvas, bounds, deck.Assets[poster], item.Crop);
+                DrawRaster(canvas, bounds, deck.Assets[poster], item.Crop, opacity: opacity);
                 return;
             }
-            Fill(canvas, bounds, FixedPageColor.Rgb(239, 245, 242));
-            SetPaint(FixedPageColor.Rgb(172, 193, 183), .7f);
+            Fill(canvas, bounds, FixedPageColor.Rgb(239, 245, 242, opacity));
+            SetPaint(FixedPageColor.Rgb(172, 193, 183, opacity), .7f);
             canvas.DrawRect(bounds, _paint);
             canvas.DrawLine(bounds.Left, bounds.Top, bounds.Right, bounds.Bottom, _paint);
         }

@@ -90,9 +90,11 @@ public sealed class PresentationArtworkTests
             """u8);
         await using var seed = PowerPointSdk.Create();
         var design = PowerPointSdk.CreateDesign(seed);
-        var masterPicture = Picture(preview, new(35, 45, 120, 60), "Master mark") with { Rotation = 12, Crop = new(.1, 0, .05, 0) };
+        var masterPicture = Picture(preview, new(35, 45, 120, 60), "Master mark") with
+            { Rotation = 12, Crop = new(.1, 0, .05, 0), PictureOpacity = .4 };
         var master = design.Masters[0] with { Artwork = [masterPicture] };
-        var vector = Picture(preview, new(620, 40, 180, 90), "Vector in layout") with { Visual = new(SlideVisualKind.Svg, svg.Id) };
+        var vector = Picture(preview, new(620, 40, 180, 90), "Vector in layout") with
+            { Visual = new(SlideVisualKind.Svg, svg.Id), PictureOpacity = .65 };
         var placeholder = new SlidePlaceholderDefinition(8, "pic", new(new(105, 215, 280, 140), Rotation: 8));
         var layout = design.Layouts[0] with { Placeholders = [placeholder], Artwork = [vector] };
         var photo = Picture(preview, new(40, 25, 80, 40), "Local photo") with
@@ -121,6 +123,7 @@ public sealed class PresentationArtworkTests
         Assert.Equal(vector, Assert.Single(imported.Design.Layouts[0].Artwork));
         Assert.Equal(svg.Bytes.ToArray(), Assert.Single(imported.VisualAssets).Value.Bytes.ToArray());
         Assert.Equal(2, imported.Slides[0].InheritedArtwork.Length);
+        Assert.Equal(new double?[] { .4, .65 }, imported.Slides[0].InheritedArtwork.Select(item => item.PictureOpacity));
         Assert.Empty(imported.Slides[1].InheritedArtwork);
         Assert.Empty(imported.Slides[2].InheritedArtwork);
         var reloaded = Assert.Single(imported.Slides[0].Objects);

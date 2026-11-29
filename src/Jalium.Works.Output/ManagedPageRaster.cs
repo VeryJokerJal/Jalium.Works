@@ -195,6 +195,14 @@ public static partial class DocumentOutput
                 _operations.Add(new(path, null, transform, _clip, fill, stroke, evenOdd));
             }
 
+            internal void PicturePaths(GraphicsSlidePath[] paths, byte opacity)
+            {
+                long work = PngPageWriter.EstimatePathsTileWork(paths, _transform, _clip, opacity, _token);
+                if (work == 0) return;
+                Charge(work);
+                _operations.Add(new(null, null, _transform, _clip, null, null, Opacity: opacity, Picture: paths));
+            }
+
             internal void Image(double x, double y, double width, double height, RasterAsset asset, ImageCrop? crop, bool monochrome)
             {
                 if (width <= 0 || height <= 0 || _clip.IsEmpty) return;
@@ -248,6 +256,7 @@ public static partial class DocumentOutput
                 {
                     token.ThrowIfCancellationRequested();
                     if (item.Image is { } image) surface.DrawImage(image, item.Transform, item.Clip, item.Opacity);
+                    else if (item.Picture is { } paths) surface.DrawPaths(paths, item.Transform, item.Clip, item.Opacity);
                     else surface.DrawPath(item.Path!, item.Transform, item.Fill, item.Stroke, item.EvenOdd, item.Clip);
                 }
             }
@@ -264,7 +273,8 @@ public static partial class DocumentOutput
                 new(FixedPathVerb.Close, new(left, top))
             ];
             private readonly record struct RasterOperation(FixedPathSegment[]? Path, DecodedRaster? Image,
-                Matrix3x2 Transform, RasterClip Clip, uint? Fill, SlideSvgStroke? Stroke, bool EvenOdd = false, byte Opacity = 255);
+                Matrix3x2 Transform, RasterClip Clip, uint? Fill, SlideSvgStroke? Stroke, bool EvenOdd = false, byte Opacity = 255,
+                GraphicsSlidePath[]? Picture = null);
         }
     }
 }

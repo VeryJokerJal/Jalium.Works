@@ -14,6 +14,7 @@ internal sealed class FixedRasterSurface
     private readonly byte[] _pixels;
     private readonly int _width, _height;
     private readonly ConditionalWeakTable<FixedPathSegment[], LocalPathBounds> _pathBounds = new();
+    private FixedRasterSurface? _pictureLayer;
     private int _cachedPaths;
     private int _left, _top, _right, _bottom;
 
@@ -80,6 +81,31 @@ internal sealed class FixedRasterSurface
             }
         }
         DrawPath(path, bounds, transform, fill, stroke, evenOdd, clip);
+    }
+
+    internal void DrawPaths(GraphicsSlidePath[] paths, Matrix3x2 transform, RasterClip clip, byte opacity)
+    {
+        if (paths.Length == 0 || opacity == 0 || clip.IsEmpty) return;
+        var bounds = clip.Bounds;
+        if (_left >= bounds.Right || _top >= bounds.Bottom || _right <= bounds.Left || _bottom <= bounds.Top) return;
+
+        var target = this;
+        var pathClip = clip;
+        if (opacity < 255)
+        {
+            // The tile-sized layer composites overlapping SVG paths before the picture's opacity and mask are applied.
+            target = _pictureLayer ??= new(_width, _height);
+            target.MoveTo(_left, _top);
+            target.Clear(0);
+            target._remainingWork = _remainingWork;
+            pathClip = clip.EnclosingPixels();
+        }
+        foreach (var path in paths)
+            target.DrawPath(path.Segments, path.Transform * transform, path.Fill, path.Stroke, path.EvenOdd, pathClip);
+        if (opacity == 255) return;
+
+        _remainingWork = target._remainingWork;
+        DrawImage(new(_width, _height, target._pixels, HasAlpha: true), Matrix3x2.CreateTranslation(_left, _top), clip, opacity);
     }
 
     private void DrawPath(ReadOnlySpan<FixedPathSegment> path, LocalPathBounds bounds, Matrix3x2 transform, uint? fill,
@@ -673,6 +699,13 @@ internal readonly struct RasterClip
     internal RasterBounds Bounds => _vertices is null
         ? new(double.NegativeInfinity, double.NegativeInfinity, double.PositiveInfinity, double.PositiveInfinity)
         : _bounds;
+
+    internal RasterClip EnclosingPixels()
+    {
+        if (_vertices is null || IsEmpty) return this;
+        double left = Math.Floor(_bounds.Left), top = Math.Floor(_bounds.Top);
+        return Rectangle(left, top, Math.Ceiling(_bounds.Right) - left, Math.Ceiling(_bounds.Bottom) - top, Matrix3x2.Identity);
+    }
 
     internal static RasterClip Rectangle(double left, double top, double width, double height, Matrix3x2 transform)
     {

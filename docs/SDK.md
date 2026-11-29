@@ -302,11 +302,16 @@ PowerPointSdk.RotateObjects(deck, slideId, [shapeId], 31, snapToFifteenDegrees: 
 
 ```csharp
 PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, new ImageCrop(.15, .10, .20, 0), SlidePictureMask.Ellipse);
+PowerPointSdk.SetPictureOpacity(deck, slideId, pictureId, .65);
 PowerPointSdk.ReplacePicture(deck, slideId, pictureId, await RasterAsset.OpenAsync(path));
 PowerPointSdk.SetPictureCrop(deck, slideId, pictureId, null, SlidePictureMask.Rectangle);
 ```
 
-`ImageCrop` 以原图的左、上、右、下比例描述可见源区域。SDK 可按标识编辑组合成员，并通过 `expectedRevision` 检查并发。替换资源保留对象标识、显示边界、裁剪、翻转、旋转和替代文字。PPTX 使用原生图片源矩形和预设形状，JWORK 保存同一裁剪模型。PDF 和 PNG 按相同的可见区域出图。默认控件模板的裁剪部件沿用变换层位置，以 `PART_CropTopLeft` 等八个部件独立定制外观。
+`ImageCrop` 以原图的左、上、右、下比例描述可见源区域。SDK 可按标识编辑组合成员，并通过 `expectedRevision` 检查并发。替换资源保留对象标识、显示边界、裁剪、透明度、翻转、旋转和替代文字。默认控件模板的裁剪部件沿用变换层位置，以 `PART_CropTopLeft` 等八个部件独立定制外观。
+
+桌面「图片透明度」滑杆会实时预览，选择「应用」后提交一次可撤销编辑。可按 `Esc` 放弃预览。SDK 的 `opacity` 从 `0`（完全透明）到 `1`（使用原图透明度），对应桌面从 100% 到 0% 的透明度。母版和版式装饰可使用 `SlideObject.PictureOpacity` 与 `SetMasterArtwork`、`SetLayoutArtwork` 编辑。
+
+PPTX 保存原生源矩形、预设形状和整图透明度，JWORK 保存同一模型。PDF 使用透明度组保留受支持的 SVG 矢量路径，PNG 按图像像素合成。带透明通道的 PNG 会以图片设置乘原始像素透明度。 [DrawingML 图片透明度](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.alphamodulationfixed?view=openxml-3.0.1)
 
 ### 演示文稿对象组合
 
