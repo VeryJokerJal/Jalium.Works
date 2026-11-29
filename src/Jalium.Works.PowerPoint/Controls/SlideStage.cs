@@ -636,11 +636,14 @@ public sealed partial class SlideArtwork : FrameworkElement
     {
         var bounds = item.Bounds;
         var rect = new Rect(area.X + bounds.X * scale, area.Y + bounds.Y * scale, bounds.Width * scale, bounds.Height * scale);
-        Geometry geometry = item.PictureMask == SlidePictureMask.Ellipse ? new EllipseGeometry(rect) : new RectangleGeometry(rect);
+        Geometry geometry = item.PictureMask == SlidePictureMask.Ellipse ? PictureEllipse(rect) : new RectangleGeometry(rect);
         if (item.Rotation != 0)
             geometry.Transform = new RotateTransform(item.Rotation, rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
         return geometry;
     }
+
+    // Native drawing targets use path clips for curves, while primitive clips can be reduced to their bounds.
+    private static PathGeometry PictureEllipse(Rect bounds) => PathGeometry.CreateFromGeometry(new EllipseGeometry(bounds));
 
     private void DrawMorph(DrawingContext context, Rect area, double scale, SlideMorphFrame morph,
         ImmutableArray<SlideObject> outgoing, ImmutableArray<SlideObject> incoming)
@@ -706,7 +709,7 @@ public sealed partial class SlideArtwork : FrameworkElement
                 DrawChart(context, item, bounds);
                 break;
             case SlideObjectKind.Image:
-                if (item.PictureMask == SlidePictureMask.Ellipse) context.PushClip(new EllipseGeometry(bounds));
+                if (item.PictureMask == SlidePictureMask.Ellipse) context.PushClip(PictureEllipse(bounds));
                 DrawImage(context, item, bounds);
                 if (item.PictureMask == SlidePictureMask.Ellipse) context.Pop();
                 break;

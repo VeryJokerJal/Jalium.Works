@@ -102,7 +102,7 @@ internal sealed class WordTableDrawingCache
             => Enter(new DrawingGroup { ClipGeometry = new RectangleGeometry(Rectangle(bounds)) });
 
         internal override void ClipEllipse(FixedPageRect bounds)
-            => Enter(new DrawingGroup { ClipGeometry = new EllipseGeometry(Rectangle(bounds)) });
+            => Enter(new DrawingGroup { ClipGeometry = PathGeometry.CreateFromGeometry(new EllipseGeometry(Rectangle(bounds))) });
 
         internal override void Transform(Matrix3x2 matrix) => Enter(new DrawingGroup
         {
