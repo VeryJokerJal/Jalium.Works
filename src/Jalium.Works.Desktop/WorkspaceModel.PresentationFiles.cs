@@ -22,8 +22,6 @@ internal sealed partial class WorkspaceModel
     internal static readonly string PresentationPatterns = string.Join(';', PresentationDestinations.Where(option => option.Format != DocumentFormat.Works).Select(option =>
         "*" + DocumentStore.Extension(option.Format))) + ";*.ppt";
 
-    private static readonly string PresentationSaveFilter = string.Join('|', PresentationDestinations.Select(option => SaveFilter(option)));
-
     private static string SaveFilter((DocumentFormat Format, string Label) option) =>
         $"{FormatLabel(option)}|*{DocumentStore.Extension(option.Format)}";
 
@@ -34,23 +32,24 @@ internal sealed partial class WorkspaceModel
         source is { } format && (format.IsPresentationPackage() || format == DocumentFormat.Odp)
             ? format : deck.VbaProject is null ? DocumentFormat.Pptx : DocumentFormat.Pptm;
 
-    private static int PresentationFilterIndex(DocumentFormat format) => Array.FindIndex(PresentationDestinations,
+    private static int OfficeFilterIndex((DocumentFormat Format, string Label)[] destinations, DocumentFormat format) => Array.FindIndex(destinations,
         option => option.Format == format) + 1;
 
-    private async Task<DocumentFormat?> SelectPresentationSaveFormatAsync(DocumentFormat initial)
+    private async Task<DocumentFormat?> SelectOfficeSaveFormatAsync((DocumentFormat Format, string Label)[] destinations,
+        DocumentFormat initial, string title)
     {
-        var picker = new PresentationFormatPicker
+        var picker = new OfficeSaveFormatPicker
         {
-            Formats = PresentationDestinations.Select(option => FormatLabel(option)).ToArray(),
-            SelectedIndex = PresentationFilterIndex(initial) - 1
+            Formats = destinations.Select(FormatLabel).ToArray(),
+            SelectedIndex = OfficeFilterIndex(destinations, initial) - 1
         };
         var result = await _window.ShowContentDialogAsync(new ContentDialog
         {
-            Title = "保存演示文稿", Content = picker, PrimaryButtonText = "选择位置", CloseButtonText = "取消",
+            Title = title, Content = picker, PrimaryButtonText = "选择位置", CloseButtonText = "取消",
             DefaultButton = ContentDialogButton.Primary
         });
-        return result == ContentDialogResult.Primary && (uint)picker.SelectedIndex < PresentationDestinations.Length
-            ? PresentationDestinations[picker.SelectedIndex].Format : null;
+        return result == ContentDialogResult.Primary && (uint)picker.SelectedIndex < destinations.Length
+            ? destinations[picker.SelectedIndex].Format : null;
     }
 
     private void StartInitialSlideShow(string path)
@@ -64,17 +63,18 @@ internal sealed partial class WorkspaceModel
         });
     }
 
-    private async Task NewFromPresentationTemplateAsync()
+    private async Task NewFromLocalTemplateAsync()
     {
         var picker = new OpenFileDialog
         {
-            Title = "从本地 PowerPoint 模板新建",
-            Filter = "PowerPoint 模板 (*.potx;*.potm)|*.potx;*.potm"
+            Title = "从本地模板新建",
+            Filter = "Office 模板|*.xltx;*.xltm;*.potx;*.potm|Excel 模板|*.xltx;*.xltm|PowerPoint 模板|*.potx;*.potm"
         };
         if (picker.ShowDialog(_window) != true) return;
 
         var template = await DocumentStore.OpenAsync(picker.FileName, _lifetime.Token);
-        var session = DocumentStore.CreatePresentationFromTemplate(template);
-        AddSession(session, session.DisplayName ?? "演示文稿 副本");
+        bool workbook = template.SourceFormat is { } format && format.IsWorkbookTemplate();
+        var session = workbook ? DocumentStore.CreateWorkbookFromTemplate(template) : DocumentStore.CreatePresentationFromTemplate(template);
+        AddSession(session, session.DisplayName ?? (workbook ? "工作簿 副本" : "演示文稿 副本"));
     }
 }

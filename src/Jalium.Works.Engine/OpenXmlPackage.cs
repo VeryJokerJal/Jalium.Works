@@ -32,7 +32,7 @@ internal static partial class OpenXmlFormat
         var format = main.Name.LocalName switch
         {
             "document" when main.Name.Namespace == W || main.Name.NamespaceName == StrictWordNamespace => DocumentFormat.Docx,
-            "workbook" when main.Name.Namespace == S || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/spreadsheetml/main" => DocumentFormat.Xlsx,
+            "workbook" when main.Name.Namespace == S || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/spreadsheetml/main" => WorkbookFormat(),
             "presentation" when main.Name.Namespace == P || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/presentationml/main" => PresentationFormat(),
             _ => throw new NotSupportedException("主部件不属于受支持的 OOXML 文字、工作簿或演示格式。")
         };
@@ -40,13 +40,14 @@ internal static partial class OpenXmlFormat
         if (main.Name.NamespaceName.StartsWith("http://purl.oclc.org/ooxml/", StringComparison.Ordinal))
             notices.Add(Loss("OOXML-STRICT", root, "源文件使用 Strict OOXML，编辑副本会写为 Transitional。"));
 
-        if (!format.IsPresentationPackage() && package.Parts.Any(part => part.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase)))
+        if (!format.IsPresentationPackage() && !format.IsWorkbookPackage() &&
+            package.Parts.Any(part => part.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase)))
             notices.Add(Loss("OOXML-MACRO", "宏项目", "当前版本不会执行宏。重新生成的文件无法保留 VBA 项目。"));
 
         OfficeDocument document = format switch
         {
             DocumentFormat.Docx => ReadText(package, root, main, notices),
-            DocumentFormat.Xlsx => ReadWorkbook(package, root, main, notices),
+            _ when format.IsWorkbookPackage() => ReadWorkbook(package, root, main, notices, format),
             _ when format.IsPresentationPackage() => ReadPresentation(package, root, main, notices) with
             {
                 VbaProject = ReadPresentationVba(package, root, format, notices)
@@ -66,6 +67,16 @@ internal static partial class OpenXmlFormat
         var distinct = notices.DistinctBy(notice => (notice.Code, notice.Location)).ToImmutableArray();
         return (document, format, distinct, true);
 
+        DocumentFormat WorkbookFormat()
+        {
+            string? type = package.ContentTypeOf(root);
+            if (WorkbookPackageFormat.Identify(type) is { } identified) return identified;
+            if (string.Equals(type, "application/vnd.ms-excel.addin.macroEnabled.main+xml", StringComparison.OrdinalIgnoreCase))
+                throw new NotSupportedException("Excel 加载项（XLAM）需要使用其专有加载流程。");
+            notices.Add(Loss("XLS-PACKAGE-TYPE", root, "无法识别工作簿主部件的类型。编辑副本会使用所选的标准 Excel 格式。"));
+            return DocumentFormat.Xlsx;
+        }
+
         DocumentFormat PresentationFormat()
         {
             if (PresentationPackageFormat.Identify(package.ContentTypeOf(root)) is { } identified) return identified;
@@ -82,7 +93,7 @@ internal static partial class OpenXmlFormat
             switch (document)
             {
                 case TextDocument text: WriteText(package, text); break;
-                case WorkbookDocument workbook: WriteWorkbook(package, workbook); break;
+                case WorkbookDocument workbook: WriteWorkbook(package, workbook, format); break;
                 case PresentationDocument presentation: WritePresentation(package, presentation, format); break;
                 default: throw new NotSupportedException();
             }

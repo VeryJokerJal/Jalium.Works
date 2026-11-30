@@ -9,8 +9,11 @@ internal static partial class OpenXmlFormat
     private const string SheetMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
 
     private static WorkbookDocument ReadWorkbook(PackageReader package, string part, XElement main,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
+        ImmutableArray<CompatibilityNotice>.Builder notices, DocumentFormat packageFormat = DocumentFormat.Xlsx)
     {
+        var macroBytes = ReadWorkbookVba(package, part, packageFormat, notices);
+        bool bindsVba = !macroBytes.IsEmpty;
+        var vbaBindings = ImmutableDictionary.CreateBuilder<Guid, WorkbookVbaSheet>();
         if (main.Elements().Any(element => element.Name.LocalName is not ("sheets" or "definedNames" or "bookViews" or "fileVersion" or "workbookPr" or "workbookProtection" or "calcPr" or "pivotCaches" or "externalReferences") &&
             (element.Name.LocalName != "extLst" || element.Elements().Any(extension =>
                 !IsLegacyFormulaExtension(extension) && !IsWorkbookDataConnectionExtension(extension)))))
@@ -36,7 +39,7 @@ internal static partial class OpenXmlFormat
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
         var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
-        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "chartsheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person"))
+        if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "chartsheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person" or "vbaProject"))
             || dynamicMetadata.HasUnsupportedMetadata)
             notices.Add(Loss("XLS-RELATIONS", part, "计算链、数据模型或其他扩展部件需要在源文件中保留。"));
 
@@ -71,8 +74,9 @@ internal static partial class OpenXmlFormat
             var sheet = package.Xml(sheetPart);
             if (chartSheetPart is not null)
             {
-                var chartSheet = ReadChartSheet(package, item, sheet, chartSheetPart, sheets.Count, drawingBudget, palette, notices, out bool selected);
+                var chartSheet = ReadChartSheet(package, item, sheet, chartSheetPart, sheets.Count, drawingBudget, palette, notices, bindsVba, out bool selected);
                 sheets.Add(chartSheet);
+                if (bindsVba) vbaBindings.Add(chartSheet.Id, new(chartSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
                 workbookWindows.ReadWorksheet(sheet, chartSheet, sheetPart, notices);
                 if (selected && chartSheet.IsVisible) selectedTabs.Add(chartSheet.Id);
                 if (printNames[scopes.Count].Any())
@@ -89,7 +93,8 @@ internal static partial class OpenXmlFormat
                 || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) && !IsConditionalFormatExtension(element)) ||
                 extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1 ||
                 extensions.Count(IsConditionalFormatExtension) > 1
-                || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr" or "tabColor")) || !HasOnlyAttributes(properties, "filterMode"))
+                || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr" or "tabColor")) ||
+                    !HasOnlyAttributes(properties, bindsVba ? ["filterMode", "codeName"] : ["filterMode"]))
                 || Items(Child(sheet, "sheetData"), "row").Any(row => row.Attributes().Any(at => at.Name.LocalName is not ("r" or "spans" or "hidden" or "ht" or "customHeight" or "outlineLevel" or "collapsed")))
                 || Child(sheet, "sheetFormatPr") is { } format && !HasOnlyAttributes(format, "defaultRowHeight", "baseColWidth", "customHeight", "dyDescent", "outlineLevelRow", "outlineLevelCol"))
                 notices.Add(Loss("XLS-SHEET-DESIGN", sheetPart, "列宽、筛选、绘图或隐藏状态的高级设置需要在源文件中保留。"));
@@ -220,6 +225,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
+            if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
             workbookWindows.ReadWorksheet(sheet, modeledSheet, sheetPart, notices);
             if (view is not null && Flag(view, "tabSelected") && modeledSheet.IsVisible) selectedTabs.Add(sheetId);
             scopes.Add(sheetId);
@@ -233,8 +239,21 @@ internal static partial class OpenXmlFormat
             throw new NotSupportedException("工作簿没有可读取的工作表。");
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
         var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
+        WorkbookVbaProject? project = bindsVba
+            ? new(macroBytes, Attr(Child(main, "workbookPr"), "codeName"), vbaBindings.ToImmutable()) : null;
+        if (project is not null)
+        {
+            if (!project.HasValidBindings() || scopes.Any(scope => scope is null))
+            {
+                notices.Add(Loss("XLS-VBA-BINDINGS", part, "部分 VBA 文档模块所依赖的工作表无法映射。完整 VBA 项目随原件保留。"));
+                project = null;
+            }
+            else
+                notices.Add(new("XLS-VBA", part, CompatibilityImpact.Information, "VBA 项目以文件数据保留。宏执行需使用支持 VBA 的宿主。"));
+        }
         var workbook = new WorkbookDocument(package.Identity("document"), withPivots)
         {
+            VbaProject = project,
             GridFont = gridFont,
             CellPalette = palette.Palette,
             FontTheme = fontTheme,
@@ -374,9 +393,10 @@ internal static partial class OpenXmlFormat
             "t" => node.Value, "r" => Child(node, "t")?.Value ?? "", _ => ""
         }) ?? []);
 
-    private static void WriteWorkbook(PackageWriter package, WorkbookDocument document)
+    private static void WriteWorkbook(PackageWriter package, WorkbookDocument document, DocumentFormat format)
     {
         const string part = "xl/workbook.xml";
+        var project = format.AllowsWorkbookVba() ? document.VbaProject : null;
         var windows = WorkbookWindowsForExport(document);
         bool writeViews = document.TabSelection is not null || windows.Length > 1 || document.PrimaryWindowBounds is not null ||
             document.PrimaryWindowVisibility != WorkbookWindowVisibility.Visible ||
@@ -405,6 +425,7 @@ internal static partial class OpenXmlFormat
         for (int i = 0; i < document.Sheets.Length; i++)
         {
             var sheet = document.Sheets[i];
+            string? codeName = project?.SheetBindings.GetValueOrDefault(sheet.Id)?.CodeName;
             package.Identity($"sheet:{i}", sheet.Id);
             string kind = sheet.IsChartSheet ? "chartsheet" : "worksheet";
             string relationshipId = $"rId{i + 1}", filename = $"{kind}s/sheet{i + 1}.xml";
@@ -418,7 +439,7 @@ internal static partial class OpenXmlFormat
                 }, new XAttribute(R + "id", relationshipId)));
             if (sheet.IsChartSheet)
             {
-                WriteChartSheet(package, "xl/" + filename, sheet, i, calculation, windows, ref chartId);
+                WriteChartSheet(package, "xl/" + filename, sheet, i, calculation, windows, ref chartId, codeName);
                 continue;
             }
             var visibility = calculation.GetRowVisibility(sheet.Id);
@@ -506,7 +527,7 @@ internal static partial class OpenXmlFormat
             WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
-                WriteWorksheetProperties(sheet, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty),
+                WriteWorksheetProperties(sheet, sheet.AdvancedFilter is { IsActive: true } || !visibility.FilteredRows.IsEmpty, codeName),
                 writeViews ? WriteWindowSheetViews(sheet, windows) : null,
                 sheet.DefaultRowHeight is not null || !sheet.RowHeights.IsEmpty || !sheet.Charts.IsEmpty || !sheet.Drawings.IsEmpty ||
                     rowOutline.MaximumLevel > 0 || columnOutline.MaximumLevel > 0
@@ -545,10 +566,12 @@ internal static partial class OpenXmlFormat
             relationship.Add(("rIdMetadata", "sheetMetadata", "metadata.xml"));
             package.Add("xl/metadata.xml", WriteDynamicArrayMetadata(), SheetMime + "sheetMetadata+xml");
         }
-        package.Main(part, SheetMime + "sheet.main+xml", new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
-            document.DateSystem == WorkbookDateSystem.Excel1904 || externalReferences is not null
+        if (project is not null) WriteWorkbookVba(package, project, relationship);
+        package.Main(part, WorkbookPackageFormat.MainContentType(format), new XElement(S + "workbook", new XAttribute(XNamespace.Xmlns + "r", R),
+            document.DateSystem == WorkbookDateSystem.Excel1904 || externalReferences is not null || project?.WorkbookCodeName is not null
                 ? new XElement(S + "workbookPr", document.DateSystem == WorkbookDateSystem.Excel1904 ? new XAttribute("date1904", 1) : null,
-                    externalReferences is null ? null : new XAttribute("updateLinks", "never")) : null,
+                    externalReferences is null ? null : new XAttribute("updateLinks", "never"),
+                    project?.WorkbookCodeName is { } name ? new XAttribute("codeName", name) : null) : null,
             WriteWorkbookProtection(document.Protection),
             writeViews ? new XElement(S + "bookViews", windows.Select(window =>
             {

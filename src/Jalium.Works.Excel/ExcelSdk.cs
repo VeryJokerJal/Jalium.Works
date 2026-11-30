@@ -4,7 +4,7 @@ using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
-/// <summary>Creates and opens workbook sessions for XLSX, delimited text and JWORK documents.</summary>
+/// <summary>Creates and opens workbook sessions for Excel files and templates, delimited text and JWORK.</summary>
 public static partial class ExcelSdk
 {
     public const string ThemeUri = "/Jalium.Works.Excel;component/Themes/Excel.jalxaml";
@@ -16,6 +16,19 @@ public static partial class ExcelSdk
 
     public static WorksSession Create() => WorksSdk.Create(DocumentKind.Workbook);
     public static WorksSession FromDocument(WorkbookDocument document) => WorksSdk.FromDocument(document);
+
+    /// <summary>Creates an independent workbook from the current revision of an XLTX or XLTM template.</summary>
+    public static WorksSession CreateFromTemplate(WorksSession template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        return new WorksSession(DocumentStore.CreateWorkbookFromTemplate(template.GetEditorSession()));
+    }
+
+    /// <summary>Opens an XLTX or XLTM template to create an independent editable workbook.</summary>
+    public static Task<WorksSession> CreateFromTemplateAsync(string path, CancellationToken cancellationToken = default) =>
+        WorksSdk.Guard(async () => new WorksSession(DocumentStore.CreateWorkbookFromTemplate(
+            await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false))), "open");
+
     public static WorkbookDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<WorkbookDocument>(session, revision);
 
     /// <summary>Gets the active or blocked spill anchored at or projected onto the address in a workbook revision.</summary>

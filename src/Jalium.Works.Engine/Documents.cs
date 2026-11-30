@@ -296,6 +296,8 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookVbaProject? VbaProject { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookGridFont? GridFont { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookCellPalette? CellPalette { get; init; }

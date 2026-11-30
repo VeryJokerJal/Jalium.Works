@@ -759,6 +759,7 @@ internal static class DocumentValidation
                 TextPageDecorationValidation.CheckColor(text.PageBackgroundColor);
                 break;
             case WorkbookDocument workbook:
+                workbook.VbaProject?.Validate();
                 if (workbook.GridFont is { } gridFont && (!WorksheetThemeFontFamily.ValidFamily(gridFont.Family) ||
                     gridFont.Points is not (>= 1 and <= 409) || !Enum.IsDefined(gridFont.Theme) || gridFont.Color?.IsValid == false ||
                     gridFont.ThemeScript is { } script && (gridFont.Theme == WorksheetThemeFontRole.None || !WorksheetThemeFontFamily.ValidScript(script))))

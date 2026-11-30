@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static Worksheet ReadChartSheet(PackageReader package, XElement definition, XElement sheet, string part,
         int index, WorksheetDrawingReadBudget budget, WorkbookColors palette, ImmutableArray<CompatibilityNotice>.Builder notices,
-        out bool selected)
+        bool bindsVba, out bool selected)
     {
         if (sheet.Name.LocalName != "chartsheet")
             throw new InvalidDataException("图表工作表部件的类型无效。");
@@ -20,7 +20,8 @@ internal static partial class OpenXmlFormat
         var protection = Child(sheet, "sheetProtection");
         bool unsupported = sheet.Elements().Any(item => item.Name.LocalName is not
                 ("sheetPr" or "sheetViews" or "sheetProtection" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF")) ||
-            properties is not null && (!HasOnlyAttributes(properties) || properties.Elements().Any(item => item != tabColorElement)) ||
+            properties is not null && (!HasOnlyAttributes(properties, bindsVba ? ["codeName"] : []) ||
+                properties.Elements().Any(item => item != tabColorElement)) ||
             tabColorElement is not null && tabColor is null && !WorkbookColors.IsAutomatic(tabColorElement) ||
             state is not (null or "visible" or "hidden" or "veryHidden") ||
             views.Any(item => item.HasElements || !HasOnlyAttributes(item, "workbookViewId", "tabSelected", "zoomScale", "zoomToFit")) ||
@@ -66,12 +67,12 @@ internal static partial class OpenXmlFormat
     }
 
     private static void WriteChartSheet(PackageWriter package, string path, Worksheet sheet, int index,
-        WorkbookCalculation calculation, ImmutableArray<WorkbookWindowView> windows, ref int chartId)
+        WorkbookCalculation calculation, ImmutableArray<WorkbookWindowView> windows, ref int chartId, string? codeName)
     {
         var relations = new List<(string Id, string Type, string Target)>();
         var protection = sheet.ChartSheetProtection;
         package.Add(path, new XElement(S + "chartsheet",
-            WriteWorksheetProperties(sheet, filtered: false),
+            WriteWorksheetProperties(sheet, filtered: false, codeName),
             WriteWindowSheetViews(sheet, windows),
             protection is not null ? new XElement(S + "sheetProtection", WriteProtectionKey(protection.Key),
                 new XAttribute("content", protection.Content), new XAttribute("objects", protection.Objects)) : null,

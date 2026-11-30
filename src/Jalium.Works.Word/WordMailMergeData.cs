@@ -33,8 +33,8 @@ public static partial class WordSdk
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         var format = DocumentStore.FormatForPath(path);
-        if (format is not (DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Xlsx))
-            throw new NotSupportedException("邮件合并的数据源需使用 CSV、TSV 或 XLSX。");
+        if (!format.IsWorkbookPackage() && format is not (DocumentFormat.Csv or DocumentFormat.Tsv))
+            throw new NotSupportedException("邮件合并的数据源需使用 Excel 工作簿、CSV 或 TSV。");
         var session = await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false);
         if (session.Snapshot.Document is not WorkbookDocument workbook)
             throw new InvalidDataException("数据源不是有效的表格。");

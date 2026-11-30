@@ -163,7 +163,7 @@ public partial class WordEditor
         private async Task ChooseSource()
         {
             if (_owner.Session is not { } session || Window.GetWindow(_owner) is not { } window) return;
-            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择合并数据源", Filter = "合并数据（CSV、TSV、XLSX）|*.csv;*.tsv;*.xlsx" };
+            var dialog = new Microsoft.Win32.OpenFileDialog { Title = "选择合并数据源", Filter = $"合并数据|*.csv;*.tsv;{WorkbookPackageFormat.OpenFilePatterns}" };
             if (dialog.ShowDialog(window) != true) return;
             var snapshot = session.Snapshot;
             using var request = _request.Begin();

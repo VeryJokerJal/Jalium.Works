@@ -183,7 +183,7 @@ public partial class ExcelEditor
             var picker = new Microsoft.Win32.OpenFileDialog
             {
                 Title = "选择外部工作簿 · 更新链接及缓存",
-                Filter = "工作簿 (*.xlsx;*.jwork)|*.xlsx;*.jwork",
+                Filter = $"工作簿|{WorkbookPackageFormat.OpenFilePatterns};*.jwork",
                 CheckFileExists = true
             };
             if (picker.ShowDialog(window) != true) return;
@@ -219,8 +219,9 @@ public partial class ExcelEditor
 
         private static async Task<WorkbookExternalLinkSnapshot> ReadFileAsync(string file, CancellationToken token)
         {
-            if (Path.GetExtension(file).ToLowerInvariant() is not (".xlsx" or ".jwork"))
-                throw new InvalidDataException("请选择 XLSX 或 JWORK 工作簿。");
+            if (DocumentStore.FindFormatForPath(file) is not { } format ||
+                !format.IsWorkbookPackage() && format != DocumentFormat.Works)
+                throw new InvalidDataException("请选择 Excel 或 JWORK 工作簿。");
             await using var input = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.Read, 81920, useAsync: true);
             int length = input.Length is > 0 and <= 96L * 1024 * 1024 ? (int)input.Length :
                 throw new InvalidDataException("所选工作簿超出 96 MB 预算。");

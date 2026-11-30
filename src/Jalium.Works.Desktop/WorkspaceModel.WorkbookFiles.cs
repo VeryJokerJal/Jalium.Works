@@ -1,0 +1,24 @@
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Desktop;
+
+internal sealed partial class WorkspaceModel
+{
+    private static readonly (DocumentFormat Format, string Label)[] WorkbookDestinations =
+    [
+        (DocumentFormat.Xlsx, "Excel 工作簿"),
+        (DocumentFormat.Xlsm, "启用宏的 Excel 工作簿"),
+        (DocumentFormat.Xltx, "Excel 模板"),
+        (DocumentFormat.Xltm, "启用宏的 Excel 模板"),
+        (DocumentFormat.Works, "Works 文件"),
+        (DocumentFormat.Csv, "CSV 文件"),
+        (DocumentFormat.Tsv, "TSV 文件")
+    ];
+
+    private static DocumentFormat PreferredWorkbookSaveFormat(DocumentFormat? source, WorkbookDocument workbook)
+    {
+        if (workbook.VbaProject is { } project && !project.CanWrite(workbook.Sheets)) return DocumentFormat.Works;
+        return source is { } format && format.IsWorkbookPackage() ? format :
+            workbook.VbaProject is null ? DocumentFormat.Xlsx : DocumentFormat.Xlsm;
+    }
+}

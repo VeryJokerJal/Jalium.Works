@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -49,6 +49,7 @@ public static partial class DocumentStore
     {
         DocumentFormat.Works => ".jwork", DocumentFormat.Text => ".txt", DocumentFormat.Csv => ".csv",
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
+        DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
         DocumentFormat.Odp => ".odp", DocumentFormat.Ppt => ".ppt", DocumentFormat.Pdf => ".pdf",
@@ -62,14 +63,18 @@ public static partial class DocumentStore
         _ => throw new ArgumentOutOfRangeException(nameof(kind))
     };
 
-    public static DocumentFormat FormatForPath(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    public static DocumentFormat FormatForPath(string path) => FindFormatForPath(path)
+        ?? throw new NotSupportedException("文件扩展名不在当前保存格式范围内。");
+
+    internal static DocumentFormat? FindFormatForPath(string path) => Path.GetExtension(path).ToLowerInvariant() switch
     {
         ".jwork" => DocumentFormat.Works, ".txt" => DocumentFormat.Text, ".csv" => DocumentFormat.Csv,
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
+        ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
         ".odp" => DocumentFormat.Odp, ".ppt" => DocumentFormat.Ppt, ".pdf" => DocumentFormat.Pdf,
-        _ => throw new NotSupportedException("文件扩展名不在当前保存格式范围内。")
+        _ => null
     };
 
     public static async Task<DocumentSession> OpenAsync(string path, CancellationToken cancellationToken = default)
@@ -285,7 +290,7 @@ public static partial class DocumentStore
     private static bool CanReuseOriginal(OfficeDocument document, SourceFile? source, DocumentFormat format, WorkbookSaveView view)
     {
         if (source is null || format != source.Format || !ReferenceEquals(document, source.Original)) return false;
-        return document is not WorkbookDocument book || format is not (DocumentFormat.Xlsx or DocumentFormat.Works) ||
+        return document is not WorkbookDocument book || !format.IsWorkbookPackage() && format != DocumentFormat.Works ||
             SameWorkbookView(book, source, view);
     }
 
@@ -300,11 +305,13 @@ public static partial class DocumentStore
 
     private static bool CanPatchOriginalViews(OfficeDocument document, SourceFile? source, DocumentFormat format,
         WorkbookSaveView view, ImmutableArray<CompatibilityNotice> notices) =>
-        format == DocumentFormat.Xlsx && source is { Format: DocumentFormat.Xlsx, FromExternal: true, Original: WorkbookDocument original } &&
+        format.IsWorkbookPackage() && source is { Format: var sourceFormat, FromExternal: true, Original: WorkbookDocument original } &&
+        sourceFormat == format &&
         document is WorkbookDocument book && view.Tabs is not null && HasOnlyWorksheetViewChanges(book, original) &&
         (!ReferenceEquals(book, original) || !SameWorkbookView(book, source, view)) &&
         (!notices.Any(notice => notice.Code == "XLS-VIEW-LAYOUT") || SameWindowMembership(book, original, view.Windows, source.StoredWindows)) &&
-        !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "OOXML-MACRO" or "XLS-SHEET-KIND" or "XLS-NO-VISIBLE-WORKSHEET");
+        !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "OOXML-MACRO" or "XLS-VBA-SIGNATURE" or
+            "XLS-PACKAGE-TYPE" or "XLS-SHEET-KIND" or "XLS-NO-VISIBLE-WORKSHEET");
 
     private static bool HasOnlyWorksheetViewChanges(WorkbookDocument book, WorkbookDocument original)
     {
@@ -393,7 +400,7 @@ public static partial class DocumentStore
         {
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
             (DocumentKind.Text, DocumentFormat.Docx or DocumentFormat.Text or DocumentFormat.Works) => true,
-            (DocumentKind.Workbook, DocumentFormat.Xlsx or DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works) => true,
+            (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works,
             (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
             _ => false
         };
@@ -402,6 +409,16 @@ public static partial class DocumentStore
 
         if ((source is null or { FromExternal: true }) && !originalNotices.IsDefaultOrEmpty)
             notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss));
+        if (document is WorkbookDocument { VbaProject: { } project } macroWorkbook)
+        {
+            if (format.AllowsWorkbookVba() && !project.CanWrite(macroWorkbook.Sheets))
+                return new SavePreview(format, [new("EXPORT-XLS-VBA-BINDINGS", "VBA 文档模块", CompatibilityImpact.PotentialLoss,
+                    "部分 VBA 文档模块对应的工作表已移除或更换类型。请选择 JWORK 保存编辑结果和原始 VBA 项目，或确认改用无宏格式。"),
+                    .. notices]) { RequiresNewDestination = true };
+            if (!format.AllowsWorkbookVba() && format != DocumentFormat.Works)
+                notices.Add(new("EXPORT-XLS-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
+                    $"{Extension(format)[1..].ToUpperInvariant()} 文件会省略 VBA 项目及其文档模块绑定。"));
+        }
         if (document is PresentationDocument presentation && format.IsPresentationPackage())
         {
             if (presentation.VbaProject is not null && !format.AllowsVba())
@@ -545,7 +562,8 @@ public static partial class DocumentStore
             DocumentFormat.Text => Utf8.GetBytes(TextProjection((TextDocument)document)),
             DocumentFormat.Csv or DocumentFormat.Tsv => Utf8.GetBytes(DelimitedText.Write((WorkbookDocument)document, format == DocumentFormat.Csv ? ',' : '\t', token)),
             DocumentFormat.Odp => OpenDocumentPresentation.Write((PresentationDocument)document, token),
-            _ when format is DocumentFormat.Docx or DocumentFormat.Xlsx || format.IsPresentationPackage() => OpenXmlFormat.Write(document, format, token),
+            _ when format == DocumentFormat.Docx || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
+                OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),
             _ => throw new NotSupportedException()
         };

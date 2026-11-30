@@ -67,7 +67,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         HomeCommand = new(GoHome);
         FilesCommand = new(() => Navigate(WorkspacePage.Files));
         TemplatesCommand = new(() => Navigate(WorkspacePage.Templates));
-        OpenPresentationTemplateCommand = new(() => _ = Run(NewFromPresentationTemplateAsync));
+        OpenLocalTemplateCommand = new(() => _ = Run(NewFromLocalTemplateAsync));
         TabMenuCommand = new(value =>
         {
             if (value is string menu && menu is "New" or "More") SetTabMenu(_tabMenu == menu ? null : menu);
@@ -144,7 +144,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand HomeCommand { get; }
     public WorksCommand FilesCommand { get; }
     public WorksCommand TemplatesCommand { get; }
-    public WorksCommand OpenPresentationTemplateCommand { get; }
+    public WorksCommand OpenLocalTemplateCommand { get; }
     public WorksCommand TabMenuCommand { get; }
     public WorksCommand DismissTabMenuCommand { get; }
     public WorksCommand ExitWorkspaceCommand { get; }
@@ -535,7 +535,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             Title = pdfOnly ? "打开 PDF" : "在 Jalium Works 中打开",
             Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf" :
-                $"支持的文件|*.docx;*.xlsx;{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.docm;*.xlsm;*.jnotes;*.eml;*.ics;*.vcf|演示文稿|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
+                $"支持的文件|*.docx;*.docm;{WorkbookPackageFormat.OpenFilePatterns};{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.jnotes;*.eml;*.ics;*.vcf|工作簿|{WorkbookPackageFormat.OpenFilePatterns}|演示文稿|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
             Multiselect = true
         };
         if (picker.ShowDialog(_window) != true)
@@ -681,30 +681,48 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (saveAs || path is null)
         {
             const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
-            var preferred = upgradesWorks ? DocumentFormat.Works : doc is PresentationDocument deck
-                ? PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck) : DocumentStore.DefaultFormat(doc.Kind);
+            var destinations = upgradesWorks ? null : doc.Kind switch
+            {
+                DocumentKind.Workbook => WorkbookDestinations,
+                DocumentKind.Presentation => PresentationDestinations,
+                _ => null
+            };
+            var preferred = upgradesWorks ? DocumentFormat.Works : doc switch
+            {
+                PresentationDocument deck => PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck),
+                WorkbookDocument workbook => PreferredWorkbookSaveFormat(tab.Session.SourceFormat, workbook),
+                _ => DocumentStore.DefaultFormat(doc.Kind)
+            };
             // The Linux portal selection returns the path without the changed file-type filter.
-            bool chooseFormat = OperatingSystem.IsLinux() && !upgradesWorks && doc.Kind == DocumentKind.Presentation;
+            bool chooseFormat = OperatingSystem.IsLinux() && destinations is not null;
             if (chooseFormat)
             {
-                if (await SelectPresentationSaveFormatAsync(preferred) is not { } chosen) return false;
+                if (await SelectOfficeSaveFormatAsync(destinations!, preferred,
+                    doc.Kind == DocumentKind.Workbook ? "保存工作簿" : "保存演示文稿") is not { } chosen) return false;
                 preferred = chosen;
+            }
+            int filterIndex = 1;
+            string filter = worksFilter;
+            if (destinations is not null)
+            {
+                int selected = OfficeFilterIndex(destinations, preferred);
+                filter = chooseFormat ? SaveFilter(destinations[selected - 1]) : string.Join('|', destinations.Select(SaveFilter));
+                if (!chooseFormat) filterIndex = selected;
+            }
+            else if (!upgradesWorks)
+            {
+                filter = doc.Kind == DocumentKind.Text
+                    ? $"Word 文档 (*.docx)|*.docx|{worksFilter}|纯文本 (*.txt)|*.txt"
+                    : "PDF 文件 (*.pdf)|*.pdf";
             }
             var picker = new SaveFileDialog
             {
                 Title = upgradesWorks ? "保存新版 JWORK 副本" : "保存 " + tab.Title,
                 InitialDirectory = DialogDirectory(current),
                 DefaultExt = DocumentStore.Extension(preferred),
-                FilterIndex = !chooseFormat && doc.Kind == DocumentKind.Presentation ? PresentationFilterIndex(preferred) : 1,
+                FilterIndex = filterIndex,
                 AddExtension = !chooseFormat,
-                Filter = upgradesWorks ? worksFilter : doc.Kind switch
-                {
-                    DocumentKind.Text => $"Word 文档 (*.docx)|*.docx|{worksFilter}|纯文本 (*.txt)|*.txt",
-                    DocumentKind.Workbook => $"Excel 工作簿 (*.xlsx)|*.xlsx|{worksFilter}|CSV 文件 (*.csv)|*.csv|TSV 文件 (*.tsv)|*.tsv",
-                    DocumentKind.Presentation when chooseFormat => SaveFilter(PresentationDestinations[PresentationFilterIndex(preferred) - 1]),
-                    DocumentKind.Presentation => PresentationSaveFilter,
-                    _ => "PDF 文件 (*.pdf)|*.pdf"
-                }
+                Filter = filter
             };
             if (chooseFormat) picker.FileName = tab.Title + DocumentStore.Extension(preferred);
             if (picker.ShowDialog(_window) != true)

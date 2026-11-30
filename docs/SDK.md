@@ -936,6 +936,25 @@ Windows 默认模板在同一组部件开启图片拖放。使用自定义模板
 
 `PowerPointSdk.SetReadingOrder` 接收每个对象恰好一次的标识列表，绘制顺序由原对象数组决定。`SetObjectAccessibility` 设置原生替代文字及装饰标记。`GetReadingOrder` 默认跳过装饰对象，编辑工具可包含它们。独立顺序保存在 JWORK 及 PPTX 的 Works 扩展内，供 Jalium 编辑器和 `WorksLayout.GetAccessibilityTree` 使用。桌面画布可用 Alt 加左右方向键按该顺序选择。[阅读顺序示例](../samples/Jalium.Works.Sdk.Headless/SlideAccessibilityExample.cs)
 
+## Excel 工作簿格式与模板
+
+`ExcelSdk.OpenAsync` 按工作簿主部件的类型识别 XLSX、XLSM、XLTX 和 XLTM。`WorksSession.SourceFormat` 返回识别结果。用 `SaveAsync` 或 `SaveCopyAsync` 写入所选格式。桌面「模板 → 从本地模板新建」与 `ExcelSdk.CreateFromTemplateAsync` 创建独立工作簿，继承单元格、日期系统、名称、工作表和 VBA 项目。 [Excel 文件类型](https://learn.microsoft.com/en-us/office/compatibility/xml-file-name-extension-reference-for-office)
+
+```csharp
+await using var workbook = await ExcelSdk.CreateFromTemplateAsync("Budget.xltm");
+const string output = "April.xlsm";
+var preview = workbook.PreviewSave(output);
+if (!preview.RequiresConfirmation && !preview.RequiresNewDestination)
+    await workbook.SaveAsync(output);
+else
+    foreach (var notice in preview.Notices)
+        Console.WriteLine(notice.Message);
+```
+
+`WorkbookDocument.VbaProject` 提供项目字节、工作簿代码名及按工作表 ID 关联的文档模块。XLSM、XLTM 和 JWORK 保留这些数据。改动单元格、移动和重命名工作表时，代码名沿用原模块绑定。删除关联工作表或更改其类型后，可用 JWORK 同时保存编辑结果和原项目。另存为 XLSX、XLTX、CSV 或 TSV 前，`EXPORT-XLS-VBA` 提示 VBA 项目将省略。 [工作簿 VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro2/1527aa6b-c091-435f-86b3-1413abe8f8f4)
+
+源文件的 VBA 签名在兼容报告中标记为未验证。原样复制时保留签名部件。写入编辑副本时，`XLS-VBA-SIGNATURE` 提示移除旧签名。Excel 4.0 宏工作表与未建模的控件、嵌入和关系按兼容报告处理。运行保留的 VBA 项目需要支持 VBA 的宿主。 [VBA 数字签名](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-oshared/1281abcc-ebd9-419f-8c0b-e995c5789d7d)
+
 ## Excel 工作表管理
 
 `GetDocument(session).Sheets` 提供工作表的保存顺序、`Visibility` 与 `TabColor`。`AddWorksheet`、`RenameWorksheet`、`DeleteWorksheet` 和 `MoveWorksheet` 都提交可撤销的结构编辑。移动接受目标工作表标识，省略目标会移到末尾。至少一张工作表必须可见，工作簿结构保护会阻止这些修改。

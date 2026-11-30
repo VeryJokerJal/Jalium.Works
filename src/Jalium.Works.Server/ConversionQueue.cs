@@ -479,7 +479,8 @@ internal sealed class ConversionQueue : BackgroundService
         => record with { Status = record.Status with { State = state, Stage = stage, UpdatedAt = DateTimeOffset.UtcNow } };
     private static bool IsActive(JobRecord job) => job.Status.State is WorksJobState.Queued or WorksJobState.Running or WorksJobState.CancelRequested;
 
-    internal static bool IsExtension(string extension) => extension is ".docx" or ".xlsx" or ".pptx" or ".pdf" or ".jwork" or ".txt" or ".csv" or ".tsv" or ".bin";
+    internal static bool IsExtension(string extension) => extension is ".docx" or ".xlsx" or ".xlsm" or ".xltx" or ".xltm" or
+        ".pptx" or ".pdf" or ".jwork" or ".txt" or ".csv" or ".tsv" or ".bin";
     internal static JobFailure Failure(int status, string code, string message, string action, bool retryable = false)
         => new(status, Issue(code, message, action, retryable));
 
