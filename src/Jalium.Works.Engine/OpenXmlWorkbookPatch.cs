@@ -20,8 +20,8 @@ internal static partial class OpenXmlFormat
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
         if (edit is not null && layout is not null)
         {
-            PatchWorkbookCells(package, document, original, edit, layout, parts);
-            if ((edit.FormulaCount > 0 || edit.ChangeCalculationChain) && !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
+            PatchWorkbookCells(package, workbookPart, workbook.Name.Namespace, document, original, edit, layout, parts);
+            if (edit.ContentChanged && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) && !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
             if (edit.ChangeCalculationChain) RemoveCalculationChain(package, workbookPart, parts, deleted);
             PreserveWorkbookIdentities(package, parts);
@@ -35,10 +35,12 @@ internal static partial class OpenXmlFormat
         return part;
     }
 
-    private static void PatchWorkbookCells(PackageReader package, WorkbookDocument document, WorkbookDocument original,
+    private static void PatchWorkbookCells(PackageReader package, string workbookPart, XNamespace ns, WorkbookDocument document, WorkbookDocument original,
         WorkbookPackageEdit edit, WorkbookPackageLayout source, Dictionary<string, XElement> parts)
     {
         var cache = edit.UpdateFormulaCaches ? CalculateChangedCaches(original, document, edit, package.Cancellation) : null;
+        string? stylesPart = edit.StylesChanged ? package.Related(workbookPart, "styles") : null;
+        var styles = edit.StylesChanged ? new WorkbookPackageStyleEditor(stylesPart is null ? null : package.Xml(stylesPart), ns, original) : null;
         bool removeStringCounts = false;
         for (int index = 0; index < document.Sheets.Length; index++)
         {
@@ -52,28 +54,35 @@ internal static partial class OpenXmlFormat
             var part = PackageXml(package, parts, native.Part);
             var data = Child(part, "sheetData") ?? throw new InvalidDataException("工作表缺少单元格数据。");
             if (!addresses.IsDefaultOrEmpty)
-                removeStringCounts |= PatchSheetCells(part, data, original.Sheets[index], sheet, addresses, document, cache?.Calculation, package.Cancellation);
+                removeStringCounts |= PatchSheetCells(part, data, original.Sheets[index], sheet, addresses, document, styles,
+                    cache?.Calculation, package.Cancellation);
             if (cacheEntries is not null)
                 PatchFormulaCaches(data, cacheEntries, package.Cancellation);
         }
-        if (removeStringCounts && package.Related("", "officeDocument") is { } owner &&
-            package.Related(owner, "sharedStrings") is { } strings && package.Xml(strings) is { } table &&
+        if (removeStringCounts && package.Related(workbookPart, "sharedStrings") is { } strings && package.Xml(strings) is { } table &&
             (table.Attribute("count") is not null || table.Attribute("uniqueCount") is not null))
         {
             table.SetAttributeValue("count", null);
             table.SetAttributeValue("uniqueCount", null);
             parts[strings] = table;
         }
+        if (styles?.Changed == true)
+        {
+            stylesPart ??= AttachWorkbookStyles(package, workbookPart, ns, parts);
+            parts[stylesPart] = styles.Stylesheet;
+        }
     }
 
     private static bool PatchSheetCells(XElement part, XElement data, Worksheet previous, Worksheet sheet,
-        ImmutableArray<CellAddress> addresses, WorkbookDocument workbook, WorkbookCalculation? calculation, CancellationToken token)
+        ImmutableArray<WorkbookCellPatch> changes, WorkbookDocument workbook, WorkbookPackageStyleEditor? styles,
+        WorkbookCalculation? calculation, CancellationToken token)
     {
         bool stringCountsChanged = false;
         XNamespace ns = data.Name.Namespace;
         var nativeRows = data.Elements(ns + "row").ToArray();
+        var defaultColumnStyles = styles is not null && changes.Any(change => change.Style) ? ReadColumnStyleIndices(part) : null;
         int rowPosition = 0;
-        foreach (var entries in addresses.Order().GroupBy(address => address.Row))
+        foreach (var entries in changes.OrderBy(change => change.Address).GroupBy(change => change.Address.Row))
         {
             token.ThrowIfCancellationRequested();
             int number = entries.Key + 1;
@@ -81,27 +90,40 @@ internal static partial class OpenXmlFormat
             bool hasRow = rowPosition < nativeRows.Length && Integer(Attr(nativeRows[rowPosition], "r")) == number;
             var row = hasRow ? nativeRows[rowPosition] : new XElement(ns + "row", new XAttribute("r", number));
             var nativeCells = row.Elements(ns + "c").ToArray();
+            int? rowStyle = Flag(row, "customFormat") ? Integer(Attr(row, "s")) : null;
             int cellPosition = 0;
             XElement? tail = null;
-            foreach (var address in entries)
+            foreach (var change in entries)
             {
                 token.ThrowIfCancellationRequested();
+                var address = change.Address;
                 while (cellPosition < nativeCells.Length && NativeAddress(nativeCells[cellPosition]).Column < address.Column) cellPosition++;
                 bool hasCell = cellPosition < nativeCells.Length && NativeAddress(nativeCells[cellPosition]) == address;
                 var model = sheet.Cells.GetValueOrDefault(address);
                 var cell = hasCell ? nativeCells[cellPosition] : new XElement(ns + "c", new XAttribute("r", address.ToString()));
-                if (hasCell && !IsSimplePackageCell(cell))
+                if (change.Content && hasCell && !IsSimplePackageCell(cell))
                     throw new InvalidDataException($"无法保存工作表「{sheet.Name}」中的原生单元格 {address}。");
-                stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
-                if (model is null)
+                if (model is null && (!hasCell || change.Content || !cell.HasElements && IsSimplePackageCell(cell)))
                 {
                     if (!hasCell) continue;
+                    stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
                     cell.Remove();
                     row.SetAttributeValue("spans", null);
                     continue;
                 }
-                ReplaceCellContent(cell, model, workbook, model.IsFormula ? calculation?.Value(sheet.Id, address) : null);
-                stringCountsChanged |= Attr(cell, "t") == "inlineStr";
+                if (change.Content && model is not null)
+                {
+                    stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
+                    ReplaceCellContent(cell, model, workbook, model.IsFormula ? calculation?.Value(sheet.Id, address) : null);
+                    stringCountsChanged |= Attr(cell, "t") == "inlineStr";
+                }
+                if (change.Style && styles is not null)
+                {
+                    int fallback = rowStyle ?? defaultColumnStyles?[address.Column] ?? 0;
+                    int existing = Integer(Attr(cell, "s"), fallback);
+                    int updated = styles.Apply(existing, previous.Cells.GetValueOrDefault(address)?.Style, model?.Style);
+                    cell.SetAttributeValue("s", updated == 0 && fallback == 0 ? null : updated);
+                }
                 if (!hasCell)
                 {
                     row.SetAttributeValue("spans", null);
@@ -122,8 +144,40 @@ internal static partial class OpenXmlFormat
             if (rowPosition < nativeRows.Length) nativeRows[rowPosition].AddBeforeSelf(row);
             else data.Add(row);
         }
-        ExpandWorksheetDimension(part, addresses.Where(address => sheet.Cells.ContainsKey(address)));
+        ExpandWorksheetDimension(part, changes.Select(change => change.Address).Where(address => sheet.Cells.ContainsKey(address)));
         return stringCountsChanged;
+    }
+
+    private static int[]? ReadColumnStyleIndices(XElement worksheet)
+    {
+        int[]? indices = null;
+        foreach (var column in Items(Child(worksheet, "cols"), "col"))
+        {
+            if (Attr(column, "style") is not { } value) continue;
+            int start = Integer(Attr(column, "min")), end = Integer(Attr(column, "max"));
+            int index = Integer(value, -1);
+            if (index >= 0 && start >= 1 && end >= start && end <= CellAddress.ColumnCount)
+                Array.Fill(indices ??= new int[CellAddress.ColumnCount], index, start - 1, end - start + 1);
+        }
+        return indices;
+    }
+
+    private static string AttachWorkbookStyles(PackageReader package, string workbook, XNamespace ns, Dictionary<string, XElement> parts)
+    {
+        int slash = workbook.LastIndexOf('/') + 1;
+        string owner = workbook[..slash];
+        string name = "styles.xml";
+        for (int suffix = 1; package.ContainsPart(owner + name); suffix++) name = $"works-styles-{suffix}.xml";
+        var relationships = PackageXml(package, parts, owner + "_rels/" + workbook[slash..] + ".rels");
+        var ids = relationships.Elements(Relations + "Relationship").Select(item => Attr(item, "Id")).ToHashSet(StringComparer.Ordinal);
+        string relationship = "rIdWorksStyles";
+        for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"rIdWorksStyles{suffix}";
+        relationships.Add(new XElement(Relations + "Relationship", new XAttribute("Id", relationship),
+            new XAttribute("Type", (ns == S ? OfficeRelationship : StrictRelationship) + "styles"), new XAttribute("Target", name)));
+        string path = owner + name;
+        PackageXml(package, parts, "[Content_Types].xml").Add(new XElement(Types + "Override",
+            new XAttribute("PartName", "/" + path), new XAttribute("ContentType", SheetMime + "styles+xml")));
+        return path;
     }
 
     private static CellAddress NativeAddress(XElement cell) =>
@@ -198,7 +252,7 @@ internal static partial class OpenXmlFormat
         foreach (var sheet in document.Sheets)
         {
             var addresses = edit.Cells.GetValueOrDefault(sheet.Id);
-            var touched = addresses.IsDefaultOrEmpty ? [] : addresses.ToHashSet();
+            var touched = addresses.IsDefaultOrEmpty ? [] : addresses.Where(change => change.Content).Select(change => change.Address).ToHashSet();
             foreach (var (address, cell) in sheet.Cells)
             {
                 if (!cell.IsFormula || touched.Contains(address) || !previous.TryGetValue((sheet.Id, address), out var old)) continue;

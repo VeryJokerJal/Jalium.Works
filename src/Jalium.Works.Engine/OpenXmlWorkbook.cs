@@ -23,6 +23,7 @@ internal static partial class OpenXmlFormat
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
         var stylePart = package.Related(part, "styles");
         var styleDocument = stylePart is null ? null : package.TryXml(stylePart);
+        inspector?.ReadStyles(stylePart, styleDocument);
         var themePart = package.Related(part, "theme");
         var theme = themePart is null ? null : package.TryXml(themePart);
         var palette = new WorkbookColors(theme, styleDocument);

@@ -413,7 +413,7 @@ public static partial class DocumentStore
         plan = PlanSourceSave(document, source, format, view, originalNotices);
         if (plan.CellEdits is { } edits)
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
-                "保存将更新原包内的相关单元格和计算信息。无关关系、扩展、图表与资源部件继续使用原内容。"), .. edits.Notices]);
+                "保存将更新原包内的相关单元格、格式或计算信息。无关关系、扩展、图表与资源部件继续使用原内容。"), .. edits.Notices]);
         if (plan.KeepsSource) return new SavePreview(format, []);
         if (format == DocumentFormat.Ppt && document.Kind == DocumentKind.Presentation)
             return new SavePreview(format, [new("PPT-BINARY-CONVERT", "文件格式", CompatibilityImpact.PotentialLoss,
@@ -434,6 +434,8 @@ public static partial class DocumentStore
             notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
+        if (format.IsWorkbookPackage() && source is { FromExternal: true, Original: WorkbookDocument sourceWorkbook, WorkbookLayout: { } layout })
+            notices.AddRange(WorkbookPackageEdit.RebuildNotices(layout, sourceWorkbook));
         if (document is WorkbookDocument { VbaProject: { } project } macroWorkbook)
         {
             if (format.AllowsWorkbookVba() && !project.CanWrite(macroWorkbook.Sheets))

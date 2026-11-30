@@ -169,7 +169,6 @@ internal static partial class OpenXmlFormat
         var numberFormats = new XElement(S + "numFmts");
         var fontIds = new Dictionary<(bool Bold, bool Italic, string Family, double Points, WorksheetFontDetails Details), int>();
         var fonts = new XElement(S + "fonts");
-        var gridFont = workbook.GridFont;
         var fillIds = new Dictionary<WorksheetPatternFill, int>
         {
             [new(WorksheetFillPattern.None)] = 0,
@@ -217,15 +216,7 @@ internal static partial class OpenXmlFormat
 
         XElement Format(CellStyle style, IEnumerable<XAttribute> flags, int? baseIndex)
         {
-            var details = style.FontDetails ?? new WorksheetFontDetails();
-            var theme = details.Theme != WorksheetThemeFontRole.None ? details.Theme :
-                style.FontFamily is null ? gridFont?.Theme ?? WorksheetThemeFontRole.None : WorksheetThemeFontRole.None;
-            string? script = details.Theme != WorksheetThemeFontRole.None ? details.ThemeScript :
-                theme == WorksheetThemeFontRole.None ? null : gridFont?.ThemeScript;
-            var color = details.Color ?? (HexColor(style.Color) is { } rgb ? new(WorksheetColorSource.Rgb, rgb) : gridFont?.Color);
-            string family = (workbook.FontTheme ?? WorkbookFontTheme.Default).Resolve(theme, script) ?? style.FontFamily ?? gridFont?.Family ?? "Aptos";
-            var font = (style.Bold, style.Italic, Family: family, Points: style.PointSize ?? gridFont?.Points ?? 11,
-                Details: details with { Theme = theme, ThemeScript = script, Color = color });
+            var font = WorkbookStyleFont(style, workbook);
             if (!fontIds.TryGetValue(font, out int fontId))
             {
                 fontId = fontIds.Count;
@@ -233,9 +224,7 @@ internal static partial class OpenXmlFormat
                 fonts.Add(WriteWorksheetFont(font.Bold, font.Italic, font.Family, font.Points, font.Details));
             }
             int fillId = 0;
-            var fill = style.PatternFill ?? (HexColor(style.Fill) is { } colorValue
-                ? new WorksheetPatternFill(WorksheetFillPattern.Solid, new(WorksheetColorSource.Rgb, colorValue),
-                    new(WorksheetColorSource.Indexed, Index: 64)) : null);
+            var fill = WorkbookStyleFill(style);
             if (fill is not null && !fillIds.TryGetValue(fill, out fillId))
             {
                 fillId = fillIds.Count;
@@ -258,22 +247,43 @@ internal static partial class OpenXmlFormat
 
         int NumberFormatId(CellStyle style)
         {
-            if (style.BuiltInNumberFormatId is { } id) return id;
-            string? code = style.NumberFormatCode;
-            if (code is null)
-            {
-                if (style.NumberFormat is CellNumberFormat.General or CellNumberFormat.Decimal or CellNumberFormat.Percent or CellNumberFormat.Currency)
-                    return style.NumberFormat switch
-                    {
-                        CellNumberFormat.Decimal => 4, CellNumberFormat.Percent => 10, CellNumberFormat.Currency => 7, _ => 0
-                    };
-                code = WorksheetNumberFormatting.PresetCode(style.NumberFormat);
-            }
+            var (builtIn, code) = WorkbookStyleNumberFormat(style);
+            if (code is null) return builtIn;
             if (codes.TryGetValue(code, out int existing)) return existing;
             int number = 164 + codes.Count;
             codes.Add(code, number);
             numberFormats.Add(new XElement(S + "numFmt", new XAttribute("numFmtId", number), new XAttribute("formatCode", code)));
             return number;
         }
+    }
+
+    private static (bool Bold, bool Italic, string Family, double Points, WorksheetFontDetails Details) WorkbookStyleFont(
+        CellStyle style, WorkbookDocument workbook)
+    {
+        var gridFont = workbook.GridFont;
+        var details = style.FontDetails ?? new WorksheetFontDetails();
+        var theme = details.Theme != WorksheetThemeFontRole.None ? details.Theme :
+            style.FontFamily is null ? gridFont?.Theme ?? WorksheetThemeFontRole.None : WorksheetThemeFontRole.None;
+        string? script = details.Theme != WorksheetThemeFontRole.None ? details.ThemeScript :
+            theme == WorksheetThemeFontRole.None ? null : gridFont?.ThemeScript;
+        var color = details.Color ?? (HexColor(style.Color) is { } rgb ? new(WorksheetColorSource.Rgb, rgb) : gridFont?.Color);
+        string family = (workbook.FontTheme ?? WorkbookFontTheme.Default).Resolve(theme, script) ?? style.FontFamily ?? gridFont?.Family ?? "Aptos";
+        return (style.Bold, style.Italic, family, style.PointSize ?? gridFont?.Points ?? 11,
+            details with { Theme = theme, ThemeScript = script, Color = color });
+    }
+
+    private static WorksheetPatternFill? WorkbookStyleFill(CellStyle style) => style.PatternFill ?? (HexColor(style.Fill) is { } color
+        ? new WorksheetPatternFill(WorksheetFillPattern.Solid, new(WorksheetColorSource.Rgb, color), new(WorksheetColorSource.Indexed, Index: 64))
+        : null);
+
+    private static (int BuiltIn, string? Code) WorkbookStyleNumberFormat(CellStyle style)
+    {
+        if (style.BuiltInNumberFormatId is { } id) return (id, null);
+        if (style.NumberFormatCode is { } code) return (0, code);
+        return style.NumberFormat switch
+        {
+            CellNumberFormat.General => (0, null), CellNumberFormat.Decimal => (4, null), CellNumberFormat.Percent => (10, null),
+            CellNumberFormat.Currency => (7, null), _ => (0, WorksheetNumberFormatting.PresetCode(style.NumberFormat))
+        };
     }
 }

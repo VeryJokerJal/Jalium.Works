@@ -957,7 +957,9 @@ else
 
 ### Excel 原包保存
 
-对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式和清空可同时跨多个工作表提交，可与已有的窗格及视图保存结合。支持 Strict 和 Transitional 工作簿。源文件的路径和摘要在直接保存时受检查，文档、工作表和图表的标识可在重新打开后继续引用。
+对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式、清空与单元格格式可跨多个工作表提交，也可同时保存窗格及视图。支持 Strict 和 Transitional 工作簿。直接保存检查源文件摘要，重开后可继续使用原有文档、工作表和图表标识。
+
+字体、数字格式、对齐、填充、边框和保护按需在源样式表添加或复用记录。应用已有命名样式时保留命名样式的继承关系和直接覆盖。纯格式调整保留源单元格的富文本、公式、缓存和计算链。行列结构等编辑需要重建工作表时，`XLS-PACKAGE-REBUILD-*` 提示可能省略的原生字符格式、单元格数据和样式扩展。 [SpreadsheetML 单元格格式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellformats)
 
 自动计算模式下，`XLS-PACKAGE-RECALC` 说明公式缓存的处理结果。对于可在本地计算的普通公式，保存会更新发生变化的结果，并清除有效性无法确认的普通公式缓存。手动计算和复杂计算设置沿用源配置，相关公式可在 Excel 中重新计算。`XLS-PACKAGE-REFRESH` 提示筛选、数据连接及数据透视相关缓存可在宿主应用刷新。改写富文本单元格会出现 `XLS-PACKAGE-RICH-TEXT`，可在确认后写入同格式副本。签名、难以安全更新的原生单元格和会影响结构的编辑沿用兼容性报告与副本流程。
 

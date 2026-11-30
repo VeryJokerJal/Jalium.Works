@@ -121,6 +121,174 @@ public sealed class WorkbookSourcePreservationTests
         Assert.DoesNotContain(preview.Notices, notice => notice.Code == "XLS-PACKAGE-PRESERVED");
     }
 
+    [Fact]
+    public async Task StylingRichTextAndSharedFormulasPreservesTheirNativePayloads()
+    {
+        var source = await Source(shared: true);
+        using var zip = Rewrite(source, archive =>
+        {
+            Mutate(archive, Inputs, sheet =>
+            {
+                var rich = sheet.Descendants(Sheet + "c").Single(cell => (string?)cell.Attribute("r") == "A2");
+                rich.SetAttributeValue("t", "inlineStr");
+                rich.ReplaceNodes(new XElement(Sheet + "is",
+                    new XElement(Sheet + "r", new XElement(Sheet + "rPr", new XElement(Sheet + "b")), new XElement(Sheet + "t", "两段")),
+                    new XElement(Sheet + "r", new XElement(Sheet + "t", "字符"))));
+            });
+            Mutate(archive, "xl/styles.xml", sheet =>
+            {
+                sheet.Element(Sheet + "fonts")!.Elements().First().AddFirst(new XElement(Sheet + "outline"));
+                sheet.Element(Sheet + "cellXfs")!.Elements().First().SetAttributeValue("quotePrefix", 1);
+            });
+        });
+        source = zip.ToArray();
+        await using var work = await Open(source);
+        var sheet = ExcelSdk.GetDocument(work).Sheets[0];
+        Assert.True(ExcelSdk.SetCellFont(work, sheet.Id, Single("A2"), new(Bold: true)).Changed);
+        Assert.True(ExcelSdk.SetCellAlignment(work, sheet.Id, Single("A2"), new(WrapText: true)).Changed);
+        Assert.True(ExcelSdk.SetNumberFormat(work, sheet.Id, Single("B1"), "0.000").Changed);
+
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-PRESERVED");
+        Assert.DoesNotContain(preview.Notices, notice => notice.Code == "XLS-PACKAGE-RECALC");
+        var original = Entries(source);
+        var result = await Save(work);
+        var saved = Entries(result);
+        foreach (var path in new[] { Chain, WorkbookRelationships, ExtensionPart, Totals, "xl/workbook.xml" })
+            Assert.Equal(original[path], saved[path]);
+        foreach (var address in new[] { "A2", "B1", "B2" })
+        {
+            var before = StoredCell(original, Inputs, address);
+            var after = StoredCell(saved, Inputs, address);
+            after.SetAttributeValue("s", before.Attribute("s")?.Value);
+            Assert.True(XNode.DeepEquals(before, after));
+        }
+        var table = Xml(saved["xl/styles.xml"]);
+        var formatted = Format(table, StoredCell(saved, Inputs, "A2"));
+        var font = table.Element(Sheet + "fonts")!.Elements().ElementAt((int)formatted.Attribute("fontId")!);
+        Assert.NotNull(font.Element(Sheet + "outline"));
+        Assert.NotNull(font.Element(Sheet + "b"));
+        Assert.Equal(Sheet + "b", font.Elements().First().Name);
+        Assert.Equal("1", Attr(formatted, "quotePrefix"));
+        Assert.Equal("1", Attr(formatted.Element(Sheet + "alignment")!, "wrapText"));
+        await using var reopened = await Open(result);
+        Assert.Equal("两段字符", ExcelSdk.GetDocument(reopened).Sheets[0].Cells[At("A2")].Input);
+    }
+
+    [Fact]
+    public async Task FirstStylePartIsAttachedOnceAndReusedForSubsequentSaves()
+    {
+        using var source = Rewrite(await Source(), archive =>
+        {
+            archive.GetEntry("xl/styles.xml")!.Delete();
+            Mutate(archive, WorkbookRelationships, root =>
+                root.Elements().Where(item => Attr(item, "Type")?.EndsWith("/styles") == true).Remove());
+            Mutate(archive, "[Content_Types].xml", root =>
+                root.Elements().Where(item => Attr(item, "PartName") == "/xl/styles.xml").Remove());
+        });
+        string target = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(target, source.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(target);
+            var sheet = ExcelSdk.GetDocument(work).Sheets[0];
+            Assert.True(ExcelSdk.SetNumberFormat(work, sheet.Id, Single("F1"), "0.00000").Changed);
+            await work.SaveAsync(target);
+            var first = Entries(await File.ReadAllBytesAsync(target));
+
+            Assert.True(ExcelSdk.SetNumberFormat(work, sheet.Id, Single("F2"), "0.00000").Changed);
+            await work.SaveAsync(target);
+            var second = Entries(await File.ReadAllBytesAsync(target));
+            Assert.Equal(first["xl/styles.xml"], second["xl/styles.xml"]);
+            Assert.Equal(first[WorkbookRelationships], second[WorkbookRelationships]);
+            Assert.Single(Xml(second[WorkbookRelationships]).Elements(),
+                relation => Attr(relation, "Type")?.EndsWith("/styles") == true);
+            Assert.Equal(Attr(StoredCell(second, Inputs, "F1"), "s"), Attr(StoredCell(second, Inputs, "F2"), "s"));
+            Assert.Equal("0.00000", Xml(second["xl/styles.xml"]).Descendants(Sheet + "numFmt").Single().Attribute("formatCode")!.Value);
+        }
+        finally { File.Delete(target); }
+    }
+
+    [Fact]
+    public async Task ApplyingExistingNamedStyleKeepsNativeBaseAndDirectOverrides()
+    {
+        var data = Worksheet.Create("Budget") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("125")) };
+        var definition = new WorksheetNamedStyle("Local budget", new CellStyle(Bold: true) { NumberFormatCode = "0.000", Locked = false });
+        await using var seed = ExcelSdk.FromDocument(new(Guid.NewGuid(), [data]) { NamedCellStyles = [definition] });
+        await using var work = await Open(await Save(seed));
+        Assert.True(ExcelSdk.ApplyNamedCellStyle(work, data.Id, Single("A1"), definition.Name).Changed);
+        Assert.True(ExcelSdk.SetCellFont(work, data.Id, Single("A1"), new(Bold: false, Italic: true)).Changed);
+        var original = ExcelSdk.GetDocument(work).Sheets[0].Cells[At("A1")];
+        Set(work, new SetCells(data.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+            .Add(At("A1"), original with { Style = original.Style! with { Locked = null } })));
+        byte[] result = await Save(work);
+        var parts = Entries(result);
+        var styles = Xml(parts["xl/styles.xml"]);
+        var applied = Format(styles, StoredCell(parts, Inputs, "A1"));
+        var named = styles.Element(Sheet + "cellStyles")!.Elements().Single(item => Attr(item, "name") == definition.Name);
+        Assert.Equal(Attr(named, "xfId"), Attr(applied, "xfId"));
+        Assert.Equal("1", Attr(applied, "applyFont"));
+        Assert.Equal("0", Attr(applied, "applyNumberFormat"));
+        Assert.Equal("1", Attr(applied, "applyProtection"));
+        Assert.NotNull(applied.Element(Sheet + "protection"));
+        await using var reopened = await Open(result);
+        var style = ExcelSdk.GetDocument(reopened).Sheets[0].Cells[At("A1")].Style!;
+        Assert.Equal(definition.Name, style.NamedStyle!.Name);
+        Assert.False(style.Bold);
+        Assert.True(style.Italic);
+        Assert.Equal("0.000", style.NumberFormatCode);
+        Assert.Null(style.Locked);
+        Assert.True(style.NamedStyle.Inherited.HasFlag(WorksheetStyleParts.Number));
+        Assert.False(style.NamedStyle.Inherited.HasFlag(WorksheetStyleParts.Font));
+    }
+
+    [Fact]
+    public async Task RebuildingAfterRowInsertionReportsOriginalRichTextAndOpaqueCellProperties()
+    {
+        using var source = Rewrite(await Source(), archive =>
+        {
+            Mutate(archive, Inputs, sheet =>
+            {
+                var cell = sheet.Descendants(Sheet + "c").First();
+                cell.SetAttributeValue(Extension + "controlState", "unchanged source-only attribute");
+                cell.SetAttributeValue("t", "inlineStr");
+                cell.ReplaceNodes(new XElement(Sheet + "is",
+                    new XElement(Sheet + "r", new XElement(Sheet + "t", "Original rich text"))));
+            });
+            Mutate(archive, "xl/styles.xml", styles =>
+                styles.Element(Sheet + "cellXfs")!.Elements().First().SetAttributeValue(Extension + "externalStyle", "source-only"));
+        });
+        await using var work = await Open(source.ToArray());
+        var sheet = ExcelSdk.GetDocument(work).Sheets[0];
+        Set(work, new InsertWorksheetAxis(sheet.Id, WorksheetAxis.Row, 0, 1));
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.True(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-REBUILD-RICH-TEXT" && notice.Location == "Inputs");
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-REBUILD-CELL-EXTENSIONS" && notice.Location == "Inputs");
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-REBUILD-STYLE-EXTENSIONS" && notice.Location == "xl/styles.xml");
+        using var output = new MemoryStream();
+        await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(output, WorksFormat.Xlsx));
+        Assert.Equal(0, output.Length);
+        await work.SaveCopyAsync(output, WorksFormat.Xlsx, allowLoss: true);
+        Assert.NotEmpty(output.ToArray());
+    }
+
+    private static XElement Format(XElement styles, XElement cell) =>
+        styles.Element(Sheet + "cellXfs")!.Elements().ElementAt((int)cell.Attribute("s")!);
+
+    private static CellRange Single(string address) => new(At(address), At(address));
+
+    private static string? Attr(XElement element, string name) => (string?)element.Attribute(name);
+
+    private static MemoryStream Rewrite(byte[] source, Action<ZipArchive> edit)
+    {
+        var stream = new MemoryStream();
+        stream.Write(source);
+        using (var zip = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true)) edit(zip);
+        return stream;
+    }
+
     private static async Task<byte[]> Source(bool manual = false, bool shared = false, bool signed = false)
     {
         var inputs = Worksheet.Create("Inputs") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty

@@ -2,9 +2,11 @@ using System.Collections.Immutable;
 
 namespace Jalium.Works.Engine;
 
+internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style);
+
 internal sealed record WorkbookPackageEdit(
-    ImmutableDictionary<Guid, ImmutableArray<CellAddress>> Cells, int FormulaCount, bool ChangeCalculationChain,
-    bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices)
+    ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, int FormulaCount, bool ContentChanged,
+    bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -15,7 +17,7 @@ internal sealed record WorkbookPackageEdit(
         {
             var sheet = sheets[id];
             if (!sheet.RichTextCells.IsEmpty)
-                sheets[id] = sheet with { RichTextCells = sheet.RichTextCells.Except(cells) };
+                sheets[id] = sheet with { RichTextCells = sheet.RichTextCells.Except(cells.Where(cell => cell.Content).Select(cell => cell.Address)) };
         }
         return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable() };
     }
@@ -28,11 +30,12 @@ internal sealed record WorkbookPackageEdit(
         if (previous.Sheets.Length != current.Sheets.Length || current with { Sheets = previous.Sheets } != previous)
             return null;
 
-        var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<CellAddress>>();
+        var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<WorkbookCellPatch>>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId);
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
+        bool contentsChanged = false, stylesChanged = false;
         bool formulasChanged = false;
         bool rebuildFormulas = false;
         for (int index = 0; index < current.Sheets.Length; index++)
@@ -58,11 +61,18 @@ internal sealed record WorkbookPackageEdit(
 
             int richChanges = 0;
             CellAddress firstRich = default;
+            var patches = ImmutableArray.CreateBuilder<WorkbookCellPatch>(addresses.Length);
             foreach (var address in addresses)
             {
                 var oldCell = baseline.Cells.GetValueOrDefault(address);
                 var newCell = sheet.Cells.GetValueOrDefault(address);
-                if (newCell is not null && oldCell?.Style != newCell.Style) return null;
+                bool content = Cell.ContentChanged(oldCell, newCell) || oldCell?.ImportedCache != newCell?.ImportedCache ||
+                    oldCell?.ImportedCacheKind != newCell?.ImportedCacheKind;
+                bool style = oldCell?.Style != newCell?.Style && (newCell is not null || !content);
+                stylesChanged |= style;
+                contentsChanged |= content;
+                patches.Add(new(address, content, style));
+                if (!content) continue;
                 string location = $"{sheet.Name}!{address}";
                 if (native.ModeledDynamicFormulas.Contains(address)) rebuildFormulas = true;
                 else if (native.ProtectedCells.Contains(address) || native.ProtectedRanges.Any(range => range.Contains(address)))
@@ -84,16 +94,21 @@ internal sealed record WorkbookPackageEdit(
             if (richChanges != 0)
                 notices.Add(Loss("XLS-PACKAGE-RICH-TEXT", $"{sheet.Name}!{firstRich}",
                     $"已编辑的 {richChanges} 个富文本单元格将保存为新内容，其中原有的字符级格式仅随原件保留。"));
-            changed.Add(sheet.Id, addresses);
+            changed.Add(sheet.Id, patches.MoveToImmutable());
         }
         if (changed.Count == 0 || rebuildFormulas) return null;
+        if (stylesChanged && !source.CanChangeStyles)
+        {
+            blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
+            return null;
+        }
         if (formulasChanged && !source.CanChangeFormulas)
         {
             blocked = Loss("XLS-PACKAGE-CALC-CHAIN", "计算链", "源计算链包含额外关系，公式修改需要另存重建副本。");
             return null;
         }
 
-        bool hasFormulas = formulaCount > 0;
+        bool hasFormulas = contentsChanged && formulaCount > 0;
         bool updateCaches = hasFormulas && formulaCount <= MaximumCalculatedFormulas && !source.ManualCalculation &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty && current.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty);
         if (hasFormulas)
@@ -108,7 +123,24 @@ internal sealed record WorkbookPackageEdit(
             WorksheetFilters.Active(sheet).Any() || !sheet.PivotTables.IsEmpty))
             notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
-        return new(changed.ToImmutable(), Math.Max(0, formulaCount), formulasChanged, updateCaches, notices.ToImmutable());
+        return new(changed.ToImmutable(), Math.Max(0, formulaCount), contentsChanged, stylesChanged, formulasChanged, updateCaches, notices.ToImmutable());
+    }
+
+    internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)
+    {
+        foreach (var sheet in workbook.Sheets)
+        {
+            if (!source.Worksheets.TryGetValue(sheet.Id, out var layout)) continue;
+            if (layout.RichTextCells.Count != 0)
+                yield return Loss("XLS-PACKAGE-REBUILD-RICH-TEXT", sheet.Name,
+                    $"重建工作表会省略 {layout.RichTextCells.Count} 个单元格的原生字符格式。单元格文字可随编辑副本保存。");
+            if (layout.UnmodeledCells)
+                yield return Loss("XLS-PACKAGE-REBUILD-CELL-EXTENSIONS", sheet.Name,
+                    "重建工作表可能省略无法写回的单元格数据、公式结构或扩展属性。");
+        }
+        if (source.UnmodeledStyles)
+            yield return Loss("XLS-PACKAGE-REBUILD-STYLE-EXTENSIONS", source.StylesPart ?? "单元格格式",
+                "重建样式表可能省略源样式的扩展属性或原生表格样式定义。");
     }
 
     private static bool MatchingAutomaticHeights(Worksheet before, Worksheet after, ImmutableArray<CellAddress> addresses)

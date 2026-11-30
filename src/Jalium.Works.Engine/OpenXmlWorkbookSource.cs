@@ -6,11 +6,12 @@ namespace Jalium.Works.Engine;
 
 internal sealed record WorkbookPackageLayout(
     ImmutableDictionary<Guid, WorksheetPackageLayout> Worksheets,
-    int FormulaCount, bool ManualCalculation, bool HostCalculation, bool CanChangeFormulas, bool CanPreserveIdentity);
+    int FormulaCount, bool ManualCalculation, bool HostCalculation, bool CanChangeFormulas, bool CanPreserveIdentity,
+    string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles);
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
-    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas);
+    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells);
 
 internal static partial class OpenXmlFormat
 {
@@ -20,6 +21,25 @@ internal static partial class OpenXmlFormat
             ImmutableDictionary.CreateBuilder<Guid, WorksheetPackageLayout>();
         private bool _nativeFormulaGroups;
         private int _formulaCount;
+        private string? _stylesPart;
+        private bool _canChangeStyles = true, _unmodeledStyles;
+
+        internal void ReadStyles(string? part, XElement? styles)
+        {
+            _stylesPart = part;
+            if (part is null)
+            {
+                _canChangeStyles = !package.RelationshipTypes(workbookPart).Contains("styles", StringComparer.Ordinal);
+                _unmodeledStyles = !_canChangeStyles;
+                return;
+            }
+            _canChangeStyles = styles is not null && CanExtendWorkbookStyles(styles, workbook.Name.Namespace) &&
+                package.RelatedParts(workbookPart, "styles").Count() == 1;
+            _unmodeledStyles = !_canChangeStyles || styles!.DescendantsAndSelf().Any(element =>
+                element.Name.Namespace != styles.Name.Namespace || element.Name.LocalName is "extLst" or "tableStyle" ||
+                element.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name.Namespace != XNamespace.None &&
+                    attribute.Name.LocalName != "Ignorable"));
+        }
 
         internal WorkbookPackageLayout Layout()
         {
@@ -29,7 +49,8 @@ internal static partial class OpenXmlFormat
             bool canChangeFormulas = chains.Length == 0 || chains is [var chain] && package.CanDetachPart(workbookPart, chain, "calcChain");
             return new(_sheets.ToImmutable(), _formulaCount, manual,
                 _nativeFormulaGroups || Attr(calc, "iterate") is "1" or "true" || Attr(calc, "fullPrecision") is "0" or "false",
-                canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable);
+                canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable,
+                _stylesPart, _canChangeStyles, _unmodeledStyles);
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, IReadOnlySet<int> richStrings,
@@ -41,6 +62,7 @@ internal static partial class OpenXmlFormat
             var richText = ImmutableHashSet.CreateBuilder<CellAddress>();
             var ranges = ImmutableArray.CreateBuilder<CellRange>();
             var modeledDynamic = ImmutableHashSet.CreateBuilder<CellAddress>();
+            bool unmodeledCells = false;
             int lastRow = -1;
             foreach (var row in data.SelectMany(item => item.Elements()))
             {
@@ -62,8 +84,8 @@ internal static partial class OpenXmlFormat
                     string? type = Attr(cell, "t");
                     var formula = Child(cell, "f");
                     if (formula is not null) _formulaCount++;
-                    if (!IsSimplePackageCell(cell))
-                        protectedCells.Add(address);
+                    bool protectedCell = !IsSimplePackageCell(cell);
+                    if (protectedCell) protectedCells.Add(address);
                     if (formula is not null && !IsSimpleFormula(formula))
                     {
                         _nativeFormulaGroups = true;
@@ -78,7 +100,10 @@ internal static partial class OpenXmlFormat
                             else ordered = false;
                         }
                     }
-                    if (formula is not null && protectedCells.Contains(address)) _nativeFormulaGroups = true;
+                    if (formula is not null && protectedCell) _nativeFormulaGroups = true;
+                    if (protectedCell && !modeledDynamic.Contains(address) &&
+                        !(formula is not null && HasOnlyAttributes(cell, "r", "s", "t") && TryLegacyArray(cell, formula, address, out _)))
+                        unmodeledCells = true;
                     if (type == "inlineStr" && Child(cell, "is") is { } text && HasRichString(text) ||
                         type == "s" && int.TryParse(Child(cell, "v")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int index) &&
                             richStrings.Contains(index))
@@ -86,7 +111,8 @@ internal static partial class OpenXmlFormat
                 }
             }
             _nativeFormulaGroups |= !ordered;
-            _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), ranges.ToImmutable(), modeledDynamic.ToImmutable()));
+            _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), ranges.ToImmutable(),
+                modeledDynamic.ToImmutable(), unmodeledCells));
         }
     }
 
