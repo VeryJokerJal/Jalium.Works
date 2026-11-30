@@ -669,22 +669,22 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         tab.Document.CaptureWorkbookBounds();
         string? current = tab.Session.Path;
         var currentPreview = current is null ? null : DocumentStore.PreviewSave(tab.Session, current);
-        bool protectsOriginal = currentPreview?.RequiresNewDestination == true;
+        bool upgradesWorks = currentPreview is { Format: DocumentFormat.Works, RequiresNewDestination: true };
         if (tab.Session.IsReadOnly)
             saveAs = true;
         var path = current;
         bool overwrite = false;
-        if (currentPreview?.RequiresConfirmation == true)
+        if (currentPreview is { RequiresConfirmation: true } or { RequiresNewDestination: true })
             saveAs = true;
 
         var doc = tab.Session.Snapshot.Document;
         if (saveAs || path is null)
         {
             const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
-            var preferred = protectsOriginal ? DocumentFormat.Works : doc is PresentationDocument deck
+            var preferred = upgradesWorks ? DocumentFormat.Works : doc is PresentationDocument deck
                 ? PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck) : DocumentStore.DefaultFormat(doc.Kind);
             // The Linux portal selection returns the path without the changed file-type filter.
-            bool chooseFormat = OperatingSystem.IsLinux() && !protectsOriginal && doc.Kind == DocumentKind.Presentation;
+            bool chooseFormat = OperatingSystem.IsLinux() && !upgradesWorks && doc.Kind == DocumentKind.Presentation;
             if (chooseFormat)
             {
                 if (await SelectPresentationSaveFormatAsync(preferred) is not { } chosen) return false;
@@ -692,12 +692,12 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
             var picker = new SaveFileDialog
             {
-                Title = protectsOriginal ? "保存新版 JWORK 副本" : "保存 " + tab.Title,
+                Title = upgradesWorks ? "保存新版 JWORK 副本" : "保存 " + tab.Title,
                 InitialDirectory = DialogDirectory(current),
                 DefaultExt = DocumentStore.Extension(preferred),
-                FilterIndex = !chooseFormat && !protectsOriginal && doc.Kind == DocumentKind.Presentation ? PresentationFilterIndex(preferred) : 1,
+                FilterIndex = !chooseFormat && doc.Kind == DocumentKind.Presentation ? PresentationFilterIndex(preferred) : 1,
                 AddExtension = !chooseFormat,
-                Filter = protectsOriginal ? worksFilter : doc.Kind switch
+                Filter = upgradesWorks ? worksFilter : doc.Kind switch
                 {
                     DocumentKind.Text => $"Word 文档 (*.docx)|*.docx|{worksFilter}|纯文本 (*.txt)|*.txt",
                     DocumentKind.Workbook => $"Excel 工作簿 (*.xlsx)|*.xlsx|{worksFilter}|CSV 文件 (*.csv)|*.csv|TSV 文件 (*.tsv)|*.tsv",
@@ -733,7 +733,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             var preview = DocumentStore.PreviewSave(tab.Session, path);
             if (preview.RequiresNewDestination)
-                throw new IOException("旧版 JWORK 原件需要保留。请选择新的文件名保存升级副本。");
+                throw new IOException(preview.Notices[0].Message);
             if (preview.RequiresConfirmation)
             {
                 var answer = await Prompt("保存兼容副本", "请检查保存后会改变的内容。", "保存副本", null, "取消",

@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -51,7 +51,8 @@ public static partial class DocumentStore
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
-        DocumentFormat.Odp => ".odp", DocumentFormat.Pdf => ".pdf", _ => throw new ArgumentOutOfRangeException(nameof(format))
+        DocumentFormat.Odp => ".odp", DocumentFormat.Ppt => ".ppt", DocumentFormat.Pdf => ".pdf",
+        _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 
     public static DocumentFormat DefaultFormat(DocumentKind kind) => kind switch
@@ -67,7 +68,7 @@ public static partial class DocumentStore
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
-        ".odp" => DocumentFormat.Odp, ".pdf" => DocumentFormat.Pdf,
+        ".odp" => DocumentFormat.Odp, ".ppt" => DocumentFormat.Ppt, ".pdf" => DocumentFormat.Pdf,
         _ => throw new NotSupportedException("文件扩展名不在当前保存格式范围内。")
     };
 
@@ -153,7 +154,7 @@ public static partial class DocumentStore
             var format = TargetFormat(target, capture.Path, capture.Source);
             var document = capture.Snapshot.Document;
             var preview = Preview(document, capture.Source, session.Notices, format, capture.View);
-            if (preview.RequiresConfirmation && !options.AllowLoss)
+            if (preview.RequiresNewDestination || preview.RequiresConfirmation && !options.AllowLoss)
                 throw new CompatibilityException(preview);
             if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
                 throw new IOException("当前格式有保真差异。请将编辑结果另存到新文件，源文件会保留。");
@@ -215,7 +216,7 @@ public static partial class DocumentStore
         var document = compact ? SlidePictureAssets.CompactCopy(capture.Snapshot.Document as PresentationDocument ??
             throw new InvalidOperationException("当前文档不是演示文稿。")) : capture.Snapshot.Document;
         var preview = Preview(document, capture.Source, session.Notices, format, capture.View);
-        if (preview.RequiresConfirmation && !allowLoss)
+        if (preview.RequiresNewDestination || preview.RequiresConfirmation && !allowLoss)
             throw new CompatibilityException(preview);
         cancellationToken.ThrowIfCancellationRequested();
         var bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View,
@@ -384,6 +385,9 @@ public static partial class DocumentStore
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         if (CanReuseOriginal(document, source, format, view) || CanPatchOriginalViews(document, source, format, view, originalNotices))
             return new SavePreview(format, []);
+        if (format == DocumentFormat.Ppt && document.Kind == DocumentKind.Presentation)
+            return new SavePreview(format, [new("PPT-BINARY-CONVERT", "文件格式", CompatibilityImpact.PotentialLoss,
+                "编辑后的旧版 PPT 需要另存为现代演示文稿或 JWORK 副本。")]) { RequiresNewDestination = true };
 
         bool matches = (document.Kind, format) switch
         {
@@ -486,8 +490,8 @@ public static partial class DocumentStore
         }
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
             return OpenDocumentPresentation.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token);
-        if (prefix.StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 }))
-            throw new NotSupportedException("此文件是旧式二进制 Office 文件或加密的 Office 容器。");
+        if (CompoundFileReader.Matches(prefix))
+            return BinaryPresentation.Read(bytes, token);
         if (prefix.StartsWith("%PDF-"u8) || PdfFileHeader.HasOffsetHeader(prefix))
             return (new PdfDocument(StableIds.From("pdf", Digest(bytes)), ImmutableArray.Create(bytes)), DocumentFormat.Pdf, [], false);
 

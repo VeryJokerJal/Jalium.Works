@@ -277,7 +277,24 @@ using var show = File.Create("Review.ppsx");
 await draft.SaveCopyAsync(show, DocumentFormat.Ppsx);
 ```
 
-PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。旧版二进制 PPT 待实现。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
+PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
+
+### 旧版 PowerPoint 文稿
+
+`PowerPointSdk.OpenAsync` 按二进制内容识别 PowerPoint 97–2003 文稿，`SourceFormat` 返回 `DocumentFormat.Ppt`。读取当前保存版本的页面顺序、备注和对象，支持文字段落、基础几何、组合、合并表格、部分母版图形、PNG/JPEG、隐藏页、基础切换和符合条件的包内 WAV 音频。 [PowerPoint 二进制格式](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/6be79dde-33c1-4c1b-8ccc-4b2301c08662)
+
+未编辑的 PPT 可用 `SaveCopyAsync(stream, DocumentFormat.Ppt)` 逐字节复制。编辑后的 PPT 必须保存到新路径，可使用 PPTX、PPTM、ODP 或 JWORK。PPTM 和 JWORK 可保留读到的 VBA 项目。`PreviewSave` 会报告新的目标路径要求，以及旧式动画、外部对象、音视频、签名或自定义效果等无法等价转换的内容。加密文件需先解密。
+
+```csharp
+await using var legacy = await PowerPointSdk.OpenAsync("Archive.ppt");
+const string destination = "Archive-converted.pptm";
+var preview = legacy.PreviewSave(destination);
+foreach (var notice in preview.Notices)
+    Console.WriteLine(notice.Message);
+
+// Run after the caller has approved the displayed conversion.
+await legacy.SaveAsync(destination, new SaveOptions(AllowLoss: true));
+```
 
 ### OpenDocument 演示文稿
 

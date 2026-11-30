@@ -7,7 +7,7 @@ namespace Jalium.Works.PowerPoint;
 public readonly record struct PresentationRenderStatistics(long RecordedPages, long ReusedPages,
     int RetainedPages, long EstimatedRetainedBytes);
 
-/// <summary>Creates and opens presentation sessions for PowerPoint, OpenDocument and JWORK files.</summary>
+/// <summary>Creates and opens presentation sessions for PowerPoint, including legacy PPT import, OpenDocument and JWORK files.</summary>
 public static partial class PowerPointSdk
 {
     public const string ThemeUri = "/Jalium.Works.PowerPoint;component/Themes/PowerPoint.jalxaml";

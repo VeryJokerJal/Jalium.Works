@@ -20,7 +20,7 @@ internal sealed partial class WorkspaceModel
     ];
 
     internal static readonly string PresentationPatterns = string.Join(';', PresentationDestinations.Where(option => option.Format != DocumentFormat.Works).Select(option =>
-        "*" + DocumentStore.Extension(option.Format)));
+        "*" + DocumentStore.Extension(option.Format))) + ";*.ppt";
 
     private static readonly string PresentationSaveFilter = string.Join('|', PresentationDestinations.Select(option => SaveFilter(option)));
 
