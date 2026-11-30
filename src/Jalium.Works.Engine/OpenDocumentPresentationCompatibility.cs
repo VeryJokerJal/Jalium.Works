@@ -1,0 +1,50 @@
+using System.Collections.Immutable;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenDocumentPresentation
+{
+    internal static void Preview(PresentationDocument document, ImmutableArray<CompatibilityNotice>.Builder notices)
+    {
+        if (document.VbaProject is not null) Loss("EXPORT-PPT-VBA", "VBA 项目", "ODP 文件会省略 VBA 项目。");
+        if (!document.CommentThreads.IsEmpty) Loss("EXPORT-ODP-COMMENTS", "审阅", "ODP 文件会省略 Works 的线程批注和审阅信息。");
+        if (!document.Sections.IsEmpty) Loss("EXPORT-ODP-SECTIONS", "章节", "ODP 文件会保留幻灯片顺序，章节结构仅随源文件保留。");
+        if (document.Design is { } design &&
+            (design.Masters.Any(master => !master.Placeholders.IsEmpty) || design.Layouts.Any(layout => !layout.Placeholders.IsEmpty) ||
+                design.Themes.Any(theme => theme.Colors.Any(color => SlideDesignProjection.DefaultColors.GetValueOrDefault(color.Key) != color.Value))))
+            Loss("EXPORT-ODP-DESIGN", "母版与主题", "ODP 将保存解析后的图形和颜色。PowerPoint 的占位符和主题联动关系会简化。");
+        if (document.Design is { } catalog && catalog.Layouts.Length + document.Slides.Where(slide => slide.Design is { ShowMasterArtwork: false })
+            .Select(slide => slide.Design!.LayoutId).Distinct().Count() >= MaximumMasters)
+            Loss("EXPORT-ODP-MASTER-LIMIT", "母版与主题", "超出 ODP 写入预算的母版图形会作为普通幻灯片对象保存。超出预算的未用母版会省略。");
+        for (int index = 0; index < document.Slides.Length; index++)
+        {
+            var slide = document.Slides[index];
+            string location = $"幻灯片 {index + 1}";
+            if (!slide.Animations.IsEmpty || slide.Rehearsal is not null || slide.Transition is { Kind: SlideTransitionKind.Morph } or
+                { AdvanceOnClick: true, AdvanceAfterMilliseconds: not null } or { AdvanceOnClick: false, AdvanceAfterMilliseconds: null })
+                Loss("EXPORT-ODP-ANIMATION", location, "部分对象动画、平滑切换、排练或点击与计时组合会简化。");
+            if (!slide.ReadingOrder.IsEmpty)
+                Loss("EXPORT-ODP-READING-ORDER", location, "ODP 文件将按绘制顺序组织对象，自定义阅读顺序会省略。");
+            var objects = SlideObjectTree.All(slide.Objects).Concat(slide.InheritedArtwork).ToArray();
+            if (objects.Any(item => item.Kind == SlideObjectKind.Chart || item.Visual?.Kind == SlideVisualKind.Model3D ||
+                item.RichText is { EquationCount: > 0 }))
+                Loss("EXPORT-ODP-EDITABILITY", location, "图表、三维模型或数学公式将使用可用的标题、预览图或普通文字。");
+            if (objects.Any(item => item.Media is { } media && (media.EmbeddedAssetId is null || media.TrimStartMilliseconds != 0 ||
+                media.TrimEndMilliseconds != 0 || media.Volume != 1 || media.Loop || media.ShowCaptions)))
+                Loss("EXPORT-ODP-MEDIA", location, "外部媒体、裁剪、音量、循环或字幕不能等价保存。符合条件的嵌入媒体仍会写入。");
+            if (objects.Any(item => item.Crop is not null || item.HasPictureOutline || item.OriginalPictureAssetId is not null))
+                Loss("EXPORT-ODP-PICTURE", location, "图片将按原始画幅写入，裁剪轮廓或附带的压缩前原图仅随源文件保留。");
+            if (objects.Any(item => item.ClickAction is { } action && (action.ScreenTip is not null ||
+                action.Kind != SlideActionKind.Slide && NavigationAction(action.Kind) is null && !action.TryBrowserTarget(out _))))
+                Loss("EXPORT-ODP-ACTION", location, "部分跳转动作、链接地址或屏幕提示无法写入。");
+            if (objects.Any(item => item.IsDecorative || item.MorphKey is not null))
+                Loss("EXPORT-ODP-OBJECT-METADATA", location, "装饰对象标记或平滑切换配对名称将省略。");
+            if (objects.Any(item => item.TextBox is { } box && (box.FontScale != 1 || box.LineSpaceReduction != 0 ||
+                box.LeftInset < 0 || box.RightInset < 0 || box.TopInset < 0 || box.BottomInset < 0)))
+                Loss("EXPORT-ODP-TEXT", location, "精确的文本缩放、行距压缩或负边距会简化。");
+        }
+
+        void Loss(string code, string location, string message) =>
+            notices.Add(new(code, location, CompatibilityImpact.PotentialLoss, message));
+    }
+}

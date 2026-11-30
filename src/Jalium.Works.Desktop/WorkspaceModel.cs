@@ -535,7 +535,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             Title = pdfOnly ? "打开 PDF" : "在 Jalium Works 中打开",
             Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf" :
-                $"支持的文件|*.docx;*.xlsx;{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.docm;*.xlsm;*.jnotes;*.eml;*.ics;*.vcf|PowerPoint 文件|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
+                $"支持的文件|*.docx;*.xlsx;{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.docm;*.xlsm;*.jnotes;*.eml;*.ics;*.vcf|演示文稿|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
             Multiselect = true
         };
         if (picker.ShowDialog(_window) != true)

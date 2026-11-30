@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -51,7 +51,7 @@ public static partial class DocumentStore
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
-        DocumentFormat.Pdf => ".pdf", _ => throw new ArgumentOutOfRangeException(nameof(format))
+        DocumentFormat.Odp => ".odp", DocumentFormat.Pdf => ".pdf", _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 
     public static DocumentFormat DefaultFormat(DocumentKind kind) => kind switch
@@ -66,7 +66,8 @@ public static partial class DocumentStore
         ".jwork" => DocumentFormat.Works, ".txt" => DocumentFormat.Text, ".csv" => DocumentFormat.Csv,
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
-        ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm, ".pdf" => DocumentFormat.Pdf,
+        ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
+        ".odp" => DocumentFormat.Odp, ".pdf" => DocumentFormat.Pdf,
         _ => throw new NotSupportedException("文件扩展名不在当前保存格式范围内。")
     };
 
@@ -389,7 +390,7 @@ public static partial class DocumentStore
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
             (DocumentKind.Text, DocumentFormat.Docx or DocumentFormat.Text or DocumentFormat.Works) => true,
             (DocumentKind.Workbook, DocumentFormat.Xlsx or DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works) => true,
-            (DocumentKind.Presentation, _) => format == DocumentFormat.Works || format.IsPresentationPackage(),
+            (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
             _ => false
         };
         if (!matches)
@@ -410,6 +411,8 @@ public static partial class DocumentStore
                         "所在页已删除的批注仍可在 JWORK 中保留。PowerPoint 文件仅保存现存幻灯片的批注。"));
             }
         }
+        if (document is PresentationDocument odp && format == DocumentFormat.Odp)
+            OpenDocumentPresentation.Preview(odp, notices);
         if (document is TextDocument text && format == DocumentFormat.Text
             && (text.Page != new PageSetup() || text.PageBinding != TextPageBinding.Standard || !text.Tables.IsEmpty ||
                 !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
@@ -482,7 +485,7 @@ public static partial class DocumentStore
             return (document, DocumentFormat.Works, NativeNotices(version), false);
         }
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
-            return OpenXmlFormat.Read(bytes, token);
+            return OpenDocumentPresentation.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token);
         if (prefix.StartsWith(new byte[] { 0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1 }))
             throw new NotSupportedException("此文件是旧式二进制 Office 文件或加密的 Office 容器。");
         if (prefix.StartsWith("%PDF-"u8) || PdfFileHeader.HasOffsetHeader(prefix))
@@ -537,6 +540,7 @@ public static partial class DocumentStore
             DocumentFormat.Works => WriteNativePackage(document),
             DocumentFormat.Text => Utf8.GetBytes(TextProjection((TextDocument)document)),
             DocumentFormat.Csv or DocumentFormat.Tsv => Utf8.GetBytes(DelimitedText.Write((WorkbookDocument)document, format == DocumentFormat.Csv ? ',' : '\t', token)),
+            DocumentFormat.Odp => OpenDocumentPresentation.Write((PresentationDocument)document, token),
             _ when format is DocumentFormat.Docx or DocumentFormat.Xlsx || format.IsPresentationPackage() => OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),
             _ => throw new NotSupportedException()

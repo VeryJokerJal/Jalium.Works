@@ -41,7 +41,8 @@ internal static partial class OpenXmlFormat
             }
             if (_layouts.Count != 0)
             {
-                var themes = _themeParts.Values.Where(theme => _masters.Any(master => master.ThemeId == theme.Id)).ToImmutableArray();
+                var themes = _themeParts.Values.Where(theme => _masters.Any(master => master.ThemeId == theme.Id))
+                    .DistinctBy(theme => theme.Id).ToImmutableArray();
                 Design = new(themes, [.. _masters], [.. _layouts]);
             }
             else if (!package.UsesWorksIdentities)
@@ -212,6 +213,12 @@ internal static partial class OpenXmlFormat
                 Name(Attr(root, "name") ?? Attr(colors, "name"), $"主题 {_themeParts.Count + 1}"),
                 palette.ToImmutable(), Typeface(Child(major, "latin")), Typeface(Child(minor, "latin")),
                 EastAsian(major), EastAsian(minor));
+            if (_themeParts.Values.FirstOrDefault(item => item.Id == theme.Id) is { } first)
+            {
+                bool same = first with { Colors = theme.Colors } == theme &&
+                    first.Colors.All(color => theme.Colors.GetValueOrDefault(color.Key) == color.Value);
+                theme = same ? first : theme with { Id = _package.Identity(DesignKey("theme-variant", path)) };
+            }
             _themeParts.Add(path, theme);
             Limited |= root.Elements().Any(el => el.Name.LocalName is not ("themeElements" or "objectDefaults"));
             return theme;

@@ -277,7 +277,13 @@ using var show = File.Create("Review.ppsx");
 await draft.SaveCopyAsync(show, DocumentFormat.Ppsx);
 ```
 
-PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。旧版二进制 PPT 和 ODP 待实现。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
+PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。旧版二进制 PPT 待实现。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
+
+### OpenDocument 演示文稿
+
+`PowerPointSdk.OpenAsync` 从 ODP 包的媒体类型与清单识别 `DocumentFormat.Odp`。读入后使用现有的幻灯片事务和编辑控件，可编辑文字、基础图形、组合、图片、表格和备注。`SaveAsync` 支持 `.odp` 路径，`SaveCopyAsync` 支持 `DocumentFormat.Odp`。重新生成的文件使用 ODF 1.3。 [OpenDocument 1.3 包格式](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part2-packages.html)
+
+可保留普通母版图形、隐藏页、图形级跳转、淡入淡出与基础切换、自动推进时长、PNG、JPEG、受支持的 SVG，以及包内 WAV、MP3、M4A 和 MP4。`PreviewSave` 会提示原生对象动画、表格模板规则、自定义图形路径、图片裁剪、VBA、外部资源和高级媒体设置等差异。源包完整性受影响时，可通过另存副本提交已编辑的内容。 [OpenDocument 1.3 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html)
 
 ### 演示文稿参考线
 

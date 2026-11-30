@@ -15,10 +15,11 @@ internal sealed partial class WorkspaceModel
         (DocumentFormat.Pptm, "启用宏的 PowerPoint 演示文稿"),
         (DocumentFormat.Potm, "启用宏的 PowerPoint 模板"),
         (DocumentFormat.Ppsm, "启用宏的 PowerPoint 放映文件"),
+        (DocumentFormat.Odp, "OpenDocument 演示文稿"),
         (DocumentFormat.Works, "Works 文件")
     ];
 
-    internal static readonly string PresentationPatterns = string.Join(';', PresentationDestinations.Where(option => option.Format.IsPresentationPackage()).Select(option =>
+    internal static readonly string PresentationPatterns = string.Join(';', PresentationDestinations.Where(option => option.Format != DocumentFormat.Works).Select(option =>
         "*" + DocumentStore.Extension(option.Format)));
 
     private static readonly string PresentationSaveFilter = string.Join('|', PresentationDestinations.Select(option => SaveFilter(option)));
@@ -30,7 +31,8 @@ internal sealed partial class WorkspaceModel
         $"{option.Label} (*{DocumentStore.Extension(option.Format)})";
 
     private static DocumentFormat PreferredPresentationSaveFormat(DocumentFormat? source, PresentationDocument deck) =>
-        source is { } format && format.IsPresentationPackage() ? format : deck.VbaProject is null ? DocumentFormat.Pptx : DocumentFormat.Pptm;
+        source is { } format && (format.IsPresentationPackage() || format == DocumentFormat.Odp)
+            ? format : deck.VbaProject is null ? DocumentFormat.Pptx : DocumentFormat.Pptm;
 
     private static int PresentationFilterIndex(DocumentFormat format) => Array.FindIndex(PresentationDestinations,
         option => option.Format == format) + 1;

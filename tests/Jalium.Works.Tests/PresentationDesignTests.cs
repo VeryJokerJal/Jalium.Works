@@ -105,6 +105,38 @@ public sealed class PresentationDesignTests
     }
 
     [Fact]
+    public async Task MastersSharingALogicalThemeOwnSeparatePowerPointParts()
+    {
+        await using var seed = PowerPointSdk.Create();
+        var design = BuildDesign(seed);
+        var theme = design.Themes[0];
+        design = design with
+        {
+            Themes = [theme],
+            Masters = design.Masters.Select(master => master with { ThemeId = theme.Id }).ToImmutableArray()
+        };
+        var slides = design.Masters.Select(master => new Slide(Guid.NewGuid(), "#FFFFFF", [])
+        {
+            Design = new(design.Layouts.First(layout => layout.MasterId == master.Id).Id)
+        }).ToImmutableArray();
+        await using var session = PowerPointSdk.FromDocument(new PresentationDocument(Guid.NewGuid(), slides) { Design = design });
+        using var output = new MemoryStream();
+        await session.SaveCopyAsync(output, Engine.DocumentFormat.Pptx);
+        output.Position = 0;
+        using (var native = Pptx.Open(output, false))
+        {
+            var parts = native.PresentationPart!.SlideMasterParts.Select(master => master.ThemePart!.Uri).ToArray();
+            Assert.Equal(2, parts.Distinct().Count());
+            Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(native));
+        }
+        output.Position = 0;
+        await using var reopened = await PowerPointSdk.OpenAsync(output, new WorksOpenOptions("shared-theme.pptx"));
+        var restored = PowerPointSdk.GetDocument(reopened).Design!;
+        Assert.Equal(theme.Id, Assert.Single(restored.Themes).Id);
+        Assert.All(restored.Masters, master => Assert.Equal(theme.Id, master.ThemeId));
+    }
+
+    [Fact]
     public async Task ThemeChangesInvalidateTheCachedInheritedArtworkInFixedPageOutput()
     {
         await using var seed = PowerPointSdk.Create();

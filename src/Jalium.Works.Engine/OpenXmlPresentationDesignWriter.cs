@@ -13,7 +13,7 @@ internal static partial class OpenXmlFormat
         private readonly SlideVisualWriter _visuals;
         private readonly Dictionary<Guid, int> _layoutNumbers;
         private readonly Dictionary<Guid, int> _masterNumbers;
-        private readonly Dictionary<Guid, int> _themeNumbers;
+        private readonly Dictionary<Guid, SlideThemeDesign> _themes;
 
         internal PresentationDesignWriter(PackageWriter package, PresentationDesign design, ImmutableDictionary<Guid, RasterAsset> assets,
             SlideVisualWriter visuals)
@@ -22,12 +22,12 @@ internal static partial class OpenXmlFormat
             _design = design;
             _assets = assets;
             _visuals = visuals;
-            _themeNumbers = design.Themes.Select((theme, index) => (theme.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
+            _themes = design.Themes.ToDictionary(theme => theme.Id);
             _layoutNumbers = design.Layouts.Select((layout, index) => (layout.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
             _masterNumbers = design.Masters.Select((master, index) => (master.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
         }
 
-        internal string NotesThemeFile => $"theme{_design.Themes.Length + 1}.xml";
+        internal string NotesThemeFile => $"theme{_design.Masters.Length + 1}.xml";
 
         internal string LayoutTarget(Slide slide) => $"../slideLayouts/slideLayout{(slide.Design is { } design ? _layoutNumbers[design.LayoutId] : 1)}.xml";
 
@@ -35,15 +35,15 @@ internal static partial class OpenXmlFormat
         {
             _package.Identity(PresentationDesignIdentity, PresentationDesignMarker);
             var masterList = new XElement(P + "sldMasterIdLst");
-            foreach (var theme in _design.Themes)
-            {
-                string themePart = $"ppt/theme/theme{_themeNumbers[theme.Id]}.xml";
-                _package.Identity(DesignKey("theme", themePart), theme.Id);
-                _package.Add(themePart, WritePresentationTheme(theme), ThemeMime);
-            }
             foreach (var master in _design.Masters)
             {
                 int masterNumber = _masterNumbers[master.Id];
+                // PowerPoint expects each slide master to own a separate theme part.
+                string themeTarget = $"theme/theme{masterNumber}.xml";
+                string themePart = "ppt/" + themeTarget;
+                var theme = _themes[master.ThemeId];
+                _package.Identity(DesignKey("theme", themePart), theme.Id);
+                _package.Add(themePart, WritePresentationTheme(theme), ThemeMime);
                 string relationshipId = $"rIdMaster{masterNumber}";
                 string masterTarget = $"slideMasters/slideMaster{masterNumber}.xml";
                 string masterPart = "ppt/" + masterTarget;
@@ -53,7 +53,7 @@ internal static partial class OpenXmlFormat
                 var layoutList = new XElement(P + "sldLayoutIdLst");
                 var masterRelationships = new List<(string Id, string Type, string Target)>
                 {
-                    ("rIdTheme", "theme", $"../theme/theme{_themeNumbers[master.ThemeId]}.xml")
+                    ("rIdTheme", "theme", "../" + themeTarget)
                 };
                 foreach (var layout in _design.Layouts.Where(item => item.MasterId == master.Id))
                 {
