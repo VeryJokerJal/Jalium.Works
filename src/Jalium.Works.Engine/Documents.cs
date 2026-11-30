@@ -741,6 +741,8 @@ public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides,
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PresentationDesign? Design { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PresentationVbaProject? VbaProject { get; init; }
     public ImmutableDictionary<Guid, RasterAsset> Assets { get; init; } = ImmutableDictionary<Guid, RasterAsset>.Empty;
     public ImmutableDictionary<Guid, SlideMediaAsset> MediaAssets { get; init; } = ImmutableDictionary<Guid, SlideMediaAsset>.Empty;
     public ImmutableDictionary<Guid, SlideVisualAsset> VisualAssets { get; init; } = ImmutableDictionary<Guid, SlideVisualAsset>.Empty;

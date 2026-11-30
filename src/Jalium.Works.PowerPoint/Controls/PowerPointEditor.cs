@@ -574,6 +574,9 @@ public partial class PowerPointEditor : DocumentPane
         _tools.SearchStatus = found.Count > 0 ? $"{found.Count} 张幻灯片" : "没有匹配项";
     }
 
+    /// <summary>Starts the presentation in the editor's audience view.</summary>
+    public void StartSlideShow() => Present(split: false);
+
     private void Present(bool split, bool rehearse = false)
     {
         if (_show is { } existing)

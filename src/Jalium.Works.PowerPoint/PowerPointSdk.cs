@@ -7,7 +7,7 @@ namespace Jalium.Works.PowerPoint;
 public readonly record struct PresentationRenderStatistics(long RecordedPages, long ReusedPages,
     int RetainedPages, long EstimatedRetainedBytes);
 
-/// <summary>Creates and opens presentation sessions for PPTX and JWORK documents.</summary>
+/// <summary>Creates and opens presentation sessions for native PowerPoint packages and JWORK documents.</summary>
 public static partial class PowerPointSdk
 {
     public const string ThemeUri = "/Jalium.Works.PowerPoint;component/Themes/PowerPoint.jalxaml";
@@ -19,6 +19,18 @@ public static partial class PowerPointSdk
 
     public static WorksSession Create() => WorksSdk.Create(DocumentKind.Presentation);
     public static WorksSession FromDocument(PresentationDocument document) => WorksSdk.FromDocument(document);
+
+    /// <summary>Creates an independent editable presentation from the current revision of an open POTX or POTM template.</summary>
+    public static WorksSession CreateFromTemplate(WorksSession template)
+    {
+        ArgumentNullException.ThrowIfNull(template);
+        return new WorksSession(DocumentStore.CreatePresentationFromTemplate(template.GetEditorSession()));
+    }
+
+    /// <summary>Creates an independent editable presentation from a POTX or POTM file.</summary>
+    public static Task<WorksSession> CreateFromTemplateAsync(string path, CancellationToken cancellationToken = default) =>
+        WorksSdk.Guard(async () => new WorksSession(DocumentStore.CreatePresentationFromTemplate(
+            await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false))), "open");
     public static PresentationDocument GetDocument(WorksSession session, long? revision = null) =>
         ProductSession.Read<PresentationDocument>(session, revision);
 

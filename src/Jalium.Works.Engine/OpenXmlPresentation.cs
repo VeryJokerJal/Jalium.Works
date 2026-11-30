@@ -358,7 +358,7 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static void WritePresentation(PackageWriter package, PresentationDocument document)
+    private static void WritePresentation(PackageWriter package, PresentationDocument document, DocumentFormat format)
     {
         const string part = "ppt/presentation.xml";
         bool hasNotes = document.Slides.Any(slide => slide.Notes.Length != 0);
@@ -440,7 +440,8 @@ internal static partial class OpenXmlFormat
         comments.WriteAuthors(package, relations);
         WriteRehearsalShowSettings(package, document, relations);
         WritePresentationView(package, document.ViewSettings, relations);
-        package.Main(part, DeckMime + "presentation.main+xml", new XElement(P + "presentation", DeckNamespaces(),
+        WritePresentationVba(package, document, format, relations);
+        package.Main(part, PresentationPackageFormat.MainContentType(format), new XElement(P + "presentation", DeckNamespaces(),
             masters,
             hasNotes ? new XElement(P + "notesMasterIdLst", new XElement(P + "notesMasterId", new XAttribute(R + "id", "rIdNotes"))) : null,
             slideList, SlideSize(document.Width, document.Height),

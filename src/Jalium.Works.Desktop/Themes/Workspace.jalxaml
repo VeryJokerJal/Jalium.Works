@@ -426,13 +426,33 @@
       <ControlTemplate TargetType="{x:Type works:TemplateGallery}">
         <ScrollViewer VerticalScrollBarVisibility="Auto">
           <StackPanel Margin="33,28,33,25" MaxWidth="1240">
-            <TextBlock Style="{StaticResource Works.BodyText}" Text="模板" FontSize="28" FontWeight="SemiBold" />
-            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选择模板以创建可单独编辑的副本。" FontSize="13" Margin="0,8,0,23" />
+            <DockPanel LastChildFill="True" Margin="0,0,0,23">
+              <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="36" Padding="12,0"
+                                  VerticalAlignment="Center" Icon="&#xE8A9;" Content="从本地模板新建"
+                                  Command="{Binding OpenPresentationTemplateCommand}" ToolTip="从 POTX 或 POTM 新建演示文稿" />
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.BodyText}" Text="模板" FontSize="28" FontWeight="SemiBold" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选择模板以创建可单独编辑的副本。" FontSize="13" Margin="0,8,0,0" />
+              </StackPanel>
+            </DockPanel>
             <widgets:WorkItemsControl ItemsSource="{Binding Templates}" ItemTemplate="{StaticResource Works.TemplateRow}">
               <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
             </widgets:WorkItemsControl>
           </StackPanel>
         </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type works:PresentationFormatPicker}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PresentationFormatPicker}">
+        <StackPanel MinWidth="270">
+          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件类型" Margin="0,0,0,6" />
+          <ComboBox ItemsSource="{TemplateBinding Formats}" MinHeight="36"
+                    SelectedIndex="{Binding SelectedIndex, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                    automation:AutomationProperties.Name="PowerPoint 保存格式" />
+        </StackPanel>
       </ControlTemplate>
     </Setter>
   </Style>

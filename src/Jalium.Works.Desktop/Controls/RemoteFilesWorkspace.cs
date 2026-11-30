@@ -441,7 +441,11 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
         private async Task UploadAsync(CancellationToken token)
         {
             if (Window.GetWindow(_owner) is not { } window) return;
-            var dialog = new OpenFileDialog { Title = "上传文档到文件空间", Filter = "办公文档|*.docx;*.xlsx;*.pptx;*.pdf;*.jwork|所有文件|*.*" };
+            var dialog = new OpenFileDialog
+            {
+                Title = "上传文档到文件空间",
+                Filter = $"办公文档|*.docx;*.xlsx;{WorkspaceModel.PresentationPatterns};*.pdf;*.jwork|所有文件|*.*"
+            };
             if (dialog.ShowDialog(window) != true) return;
             await using var stream = new FileStream(dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read, 65_536, true);
             var document = await (_documents ?? throw NotConnected()).ImportAsync(stream, Path.GetFileName(dialog.FileName), Guid.NewGuid(), token);

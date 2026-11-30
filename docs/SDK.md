@@ -264,6 +264,21 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
+### PowerPoint 文件格式与模板
+
+`PowerPointSdk.OpenAsync` 从主部件的内容类型识别 PPTX、POTX、PPSX、PPTM、POTM 和 PPSM。`WorksSession.SourceFormat` 返回识别结果。通过 `SaveAsync(path)` 或 `SaveCopyAsync(stream, format)` 写入对应的原生包。Linux 桌面在选择保存位置前选择文件类型。将单个 PPSX 或 PPSM 交给桌面程序启动会进入放映，退出放映后可编辑文件。
+
+在工作区的「模板」页选择「从本地模板新建」可以用 POTX 或 POTM 创建独立文稿。`PowerPointSdk.CreateFromTemplateAsync(path)` 与 `CreateFromTemplate(templateSession)` 生成新文档标识，继承页面、版式和主题。POTM 的 VBA 项目随原模板保留，符合 PowerPoint 的模板实例行为。 [Microsoft PowerPoint 文件格式](https://learn.microsoft.com/en-us/office/compatibility/xml-file-name-extension-reference-for-office)
+
+```csharp
+await using var draft = await PowerPointSdk.CreateFromTemplateAsync("Brand.potx");
+await draft.SaveAsync("Review.pptx");
+using var show = File.Create("Review.ppsx");
+await draft.SaveCopyAsync(show, DocumentFormat.Ppsx);
+```
+
+PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。旧版二进制 PPT 和 ODP 待实现。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
+
 ### 演示文稿参考线
 
 在「布局 → 网格与参考线」启用标尺。从上方标尺的空白处向幻灯片拖动可添加水平参考线，从左侧标尺可添加竖直参考线。可直接拖动已有参考线或它在标尺上的刻记。拖动时显示坐标，`Alt` 临时跳过网格与对象吸附，`Esc` 取消预览。松手后提交一次可撤销编辑。

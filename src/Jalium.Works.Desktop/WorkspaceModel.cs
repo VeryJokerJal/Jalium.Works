@@ -67,6 +67,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         HomeCommand = new(GoHome);
         FilesCommand = new(() => Navigate(WorkspacePage.Files));
         TemplatesCommand = new(() => Navigate(WorkspacePage.Templates));
+        OpenPresentationTemplateCommand = new(() => _ = Run(NewFromPresentationTemplateAsync));
         TabMenuCommand = new(value =>
         {
             if (value is string menu && menu is "New" or "More") SetTabMenu(_tabMenu == menu ? null : menu);
@@ -143,6 +144,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     public WorksCommand HomeCommand { get; }
     public WorksCommand FilesCommand { get; }
     public WorksCommand TemplatesCommand { get; }
+    public WorksCommand OpenPresentationTemplateCommand { get; }
     public WorksCommand TabMenuCommand { get; }
     public WorksCommand DismissTabMenuCommand { get; }
     public WorksCommand ExitWorkspaceCommand { get; }
@@ -329,8 +331,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         activeWindow.ActiveTab?.Editor.Activate();
         await Run(PersistAsync);
         if (Application.Current is WorksApplication application)
+        {
             foreach (var file in application.InitialFiles)
                 await Run(() => activeWindow.OpenPathAsync(file));
+            if (application.InitialFiles is [var show]) activeWindow.StartInitialSlideShow(show);
+        }
     }
 
     private async Task<WorkspaceModel> InitializeWorkspaceAsync()
@@ -530,7 +535,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             Title = pdfOnly ? "打开 PDF" : "在 Jalium Works 中打开",
             Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf" :
-                "支持的文件|*.docx;*.xlsx;*.pptx;*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.docm;*.xlsm;*.pptm;*.jnotes;*.eml;*.ics;*.vcf|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
+                $"支持的文件|*.docx;*.xlsx;{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.docm;*.xlsm;*.jnotes;*.eml;*.ics;*.vcf|PowerPoint 文件|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
             Multiselect = true
         };
         if (picker.ShowDialog(_window) != true)
@@ -668,6 +673,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (tab.Session.IsReadOnly)
             saveAs = true;
         var path = current;
+        bool overwrite = false;
         if (currentPreview?.RequiresConfirmation == true)
             saveAs = true;
 
@@ -675,22 +681,48 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (saveAs || path is null)
         {
             const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
+            var preferred = protectsOriginal ? DocumentFormat.Works : doc is PresentationDocument deck
+                ? PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck) : DocumentStore.DefaultFormat(doc.Kind);
+            // The Linux portal selection returns the path without the changed file-type filter.
+            bool chooseFormat = OperatingSystem.IsLinux() && !protectsOriginal && doc.Kind == DocumentKind.Presentation;
+            if (chooseFormat)
+            {
+                if (await SelectPresentationSaveFormatAsync(preferred) is not { } chosen) return false;
+                preferred = chosen;
+            }
             var picker = new SaveFileDialog
             {
                 Title = protectsOriginal ? "保存新版 JWORK 副本" : "保存 " + tab.Title,
                 InitialDirectory = DialogDirectory(current),
-                DefaultExt = DocumentStore.Extension(protectsOriginal ? DocumentFormat.Works : DocumentStore.DefaultFormat(doc.Kind)),
+                DefaultExt = DocumentStore.Extension(preferred),
+                FilterIndex = !chooseFormat && !protectsOriginal && doc.Kind == DocumentKind.Presentation ? PresentationFilterIndex(preferred) : 1,
+                AddExtension = !chooseFormat,
                 Filter = protectsOriginal ? worksFilter : doc.Kind switch
                 {
                     DocumentKind.Text => $"Word 文档 (*.docx)|*.docx|{worksFilter}|纯文本 (*.txt)|*.txt",
                     DocumentKind.Workbook => $"Excel 工作簿 (*.xlsx)|*.xlsx|{worksFilter}|CSV 文件 (*.csv)|*.csv|TSV 文件 (*.tsv)|*.tsv",
-                    DocumentKind.Presentation => $"PowerPoint 演示 (*.pptx)|*.pptx|{worksFilter}",
+                    DocumentKind.Presentation when chooseFormat => SaveFilter(PresentationDestinations[PresentationFilterIndex(preferred) - 1]),
+                    DocumentKind.Presentation => PresentationSaveFilter,
                     _ => "PDF 文件 (*.pdf)|*.pdf"
                 }
             };
+            if (chooseFormat) picker.FileName = tab.Title + DocumentStore.Extension(preferred);
             if (picker.ShowDialog(_window) != true)
                 return false;
             path = picker.FileName;
+            overwrite = true;
+            if (chooseFormat && string.IsNullOrEmpty(Path.GetExtension(path)))
+            {
+                path += DocumentStore.Extension(preferred);
+                overwrite = false;
+                if (File.Exists(path) && (current is null || !SamePath(current, path)))
+                {
+                    var result = await Prompt("替换文件", $"「{Path.GetFileName(path)}」已存在。", "替换", null, "取消",
+                        defaultButton: ContentDialogButton.Close);
+                    if (result != ContentDialogResult.Primary) return false;
+                    overwrite = true;
+                }
+            }
         }
         path = Path.GetFullPath(path);
         if (_group.Tabs.Any(other => other.Session != tab.Session && other.Session.Path is { } otherPath && SamePath(otherPath, path)))
@@ -711,7 +743,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
             if (!tab.Document.TryCommitInput()) return false;
             tab.Document.CaptureWorkbookBounds();
-            var saved = await DocumentStore.SaveAsync(tab.Session, path, new SaveOptions(preview.RequiresConfirmation, saveAs || current is null), _lifetime.Token);
+            var saved = await DocumentStore.SaveAsync(tab.Session, path, new SaveOptions(preview.RequiresConfirmation, overwrite), _lifetime.Token);
             tab.Document.Rename(Path.GetFileNameWithoutExtension(saved));
             tab.Document.RecoveryRevision = -1;
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);

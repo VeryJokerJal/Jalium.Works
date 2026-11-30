@@ -778,6 +778,7 @@ internal static class DocumentValidation
                 break;
             case PresentationDocument presentation:
                 presentation.ViewSettings?.Validate();
+                presentation.VbaProject?.Validate();
                 if (!Dimension(presentation.Width) || !Dimension(presentation.Height))
                     throw new InvalidDataException("幻灯片尺寸无效。");
                 Assets(presentation.Assets);

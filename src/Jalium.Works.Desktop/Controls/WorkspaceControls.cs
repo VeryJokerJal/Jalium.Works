@@ -45,6 +45,20 @@ public class TemplateGallery : Control
     static TemplateGallery() => DefaultStyleKeyProperty.OverrideMetadata(typeof(TemplateGallery), new FrameworkPropertyMetadata(typeof(TemplateGallery)));
 }
 
+public sealed class PresentationFormatPicker : Control
+{
+    public static readonly DependencyProperty FormatsProperty = DependencyProperty.Register(nameof(Formats),
+        typeof(IEnumerable<string>), typeof(PresentationFormatPicker), new PropertyMetadata(null));
+    public static readonly DependencyProperty SelectedIndexProperty = DependencyProperty.Register(nameof(SelectedIndex),
+        typeof(int), typeof(PresentationFormatPicker), new PropertyMetadata(0));
+
+    static PresentationFormatPicker() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PresentationFormatPicker),
+        new FrameworkPropertyMetadata(typeof(PresentationFormatPicker)));
+
+    public IEnumerable<string>? Formats { get => (IEnumerable<string>?)GetValue(FormatsProperty); set => SetValue(FormatsProperty, value); }
+    public int SelectedIndex { get => (int)GetValue(SelectedIndexProperty)!; set => SetValue(SelectedIndexProperty, value); }
+}
+
 public class PreferencesControl : Control
 {
     static PreferencesControl() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PreferencesControl), new FrameworkPropertyMetadata(typeof(PreferencesControl)));

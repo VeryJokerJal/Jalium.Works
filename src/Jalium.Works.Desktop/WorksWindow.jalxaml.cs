@@ -212,6 +212,6 @@ public partial class WorksWindow : Window
     }
 
     private static bool IsWorkspaceFile(string path) => !string.IsNullOrWhiteSpace(path) && System.IO.Path.IsPathFullyQualified(path) &&
-        System.IO.Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".xlsx" or ".pptx" or ".pdf" or ".jwork" or
-            ".txt" or ".csv" or ".tsv" or ".docm" or ".xlsm" or ".pptm" or ".jnotes" or ".eml" or ".ics" or ".vcf";
+        System.IO.Path.GetExtension(path).ToLowerInvariant() is ".docx" or ".xlsx" or ".pptx" or ".potx" or ".ppsx" or ".pdf" or ".jwork" or
+            ".txt" or ".csv" or ".tsv" or ".docm" or ".xlsm" or ".pptm" or ".potm" or ".ppsm" or ".jnotes" or ".eml" or ".ics" or ".vcf";
 }

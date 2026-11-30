@@ -175,7 +175,8 @@ internal static partial class OpenXmlFormat
         AddAxisTitle("catAx", chart.CategoryAxisTitle);
         AddAxisTitle("valAx", chart.ValueAxisTitle);
         package.Add(chartPath, root, ChartMime);
-        package.AddEmbeddedPart(directory + "/embeddings/" + workbookName, Write(BuildChartWorkbook(objectId, chart), package.Cancellation), EmbeddedWorkbookMime);
+        package.AddEmbeddedPart(directory + "/embeddings/" + workbookName,
+            Write(BuildChartWorkbook(objectId, chart), DocumentFormat.Xlsx, package.Cancellation), EmbeddedWorkbookMime);
         package.Relationships(chartPath, ("rIdWorkbook", "package", "../embeddings/" + workbookName));
 
         return chartName;

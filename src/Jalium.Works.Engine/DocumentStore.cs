@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -49,7 +49,9 @@ public static partial class DocumentStore
     {
         DocumentFormat.Works => ".jwork", DocumentFormat.Text => ".txt", DocumentFormat.Csv => ".csv",
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
-        DocumentFormat.Pptx => ".pptx", DocumentFormat.Pdf => ".pdf", _ => throw new ArgumentOutOfRangeException(nameof(format))
+        DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
+        DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
+        DocumentFormat.Pdf => ".pdf", _ => throw new ArgumentOutOfRangeException(nameof(format))
     };
 
     public static DocumentFormat DefaultFormat(DocumentKind kind) => kind switch
@@ -63,7 +65,8 @@ public static partial class DocumentStore
     {
         ".jwork" => DocumentFormat.Works, ".txt" => DocumentFormat.Text, ".csv" => DocumentFormat.Csv,
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
-        ".pptx" => DocumentFormat.Pptx, ".pdf" => DocumentFormat.Pdf,
+        ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
+        ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm, ".pdf" => DocumentFormat.Pdf,
         _ => throw new NotSupportedException("文件扩展名不在当前保存格式范围内。")
     };
 
@@ -195,7 +198,7 @@ public static partial class DocumentStore
     internal static Task<WriteReceipt> WriteCompactPresentationCopyAsync(DocumentSession session, Stream output,
         DocumentFormat format, long? expectedRevision, bool allowLoss, CancellationToken token)
     {
-        if (format is not (DocumentFormat.Pptx or DocumentFormat.Works)) throw new ArgumentOutOfRangeException(nameof(format));
+        if (!format.IsPresentationPackage() && format != DocumentFormat.Works) throw new ArgumentOutOfRangeException(nameof(format));
         return WriteCopyAsync(session, output, format, allowLoss, expectedRevision, true, token);
     }
 
@@ -386,20 +389,26 @@ public static partial class DocumentStore
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
             (DocumentKind.Text, DocumentFormat.Docx or DocumentFormat.Text or DocumentFormat.Works) => true,
             (DocumentKind.Workbook, DocumentFormat.Xlsx or DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works) => true,
-            (DocumentKind.Presentation, DocumentFormat.Pptx or DocumentFormat.Works) => true,
+            (DocumentKind.Presentation, _) => format == DocumentFormat.Works || format.IsPresentationPackage(),
             _ => false
         };
         if (!matches)
             throw new NotSupportedException("目标格式与当前文档类型不匹配。");
 
-        if (source is { FromExternal: true } && !originalNotices.IsDefaultOrEmpty)
+        if ((source is null or { FromExternal: true }) && !originalNotices.IsDefaultOrEmpty)
             notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss));
-        if (document is PresentationDocument presentation && format == DocumentFormat.Pptx && !presentation.CommentThreads.IsEmpty)
+        if (document is PresentationDocument presentation && format.IsPresentationPackage())
         {
-            var slides = presentation.Slides.Select(slide => slide.Id).ToHashSet();
-            if (presentation.CommentThreads.Any(thread => !slides.Contains(thread.Anchor.SlideId)))
-                notices.Add(new("PPT-COMMENT-SLIDE-REMOVED", "审阅", CompatibilityImpact.PotentialLoss,
-                    "所在页已删除的批注仍可在 JWORK 中保留，但无法写入 PPTX 的幻灯片批注部件。"));
+            if (presentation.VbaProject is not null && !format.AllowsVba())
+                notices.Add(new("EXPORT-PPT-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
+                    $"{Extension(format).TrimStart('.').ToUpperInvariant()} 文件会省略 VBA 项目。"));
+            if (!presentation.CommentThreads.IsEmpty)
+            {
+                var slides = presentation.Slides.Select(slide => slide.Id).ToHashSet();
+                if (presentation.CommentThreads.Any(thread => !slides.Contains(thread.Anchor.SlideId)))
+                    notices.Add(new("PPT-COMMENT-SLIDE-REMOVED", "审阅", CompatibilityImpact.PotentialLoss,
+                        "所在页已删除的批注仍可在 JWORK 中保留。PowerPoint 文件仅保存现存幻灯片的批注。"));
+            }
         }
         if (document is TextDocument text && format == DocumentFormat.Text
             && (text.Page != new PageSetup() || text.PageBinding != TextPageBinding.Standard || !text.Tables.IsEmpty ||
@@ -528,7 +537,7 @@ public static partial class DocumentStore
             DocumentFormat.Works => WriteNativePackage(document),
             DocumentFormat.Text => Utf8.GetBytes(TextProjection((TextDocument)document)),
             DocumentFormat.Csv or DocumentFormat.Tsv => Utf8.GetBytes(DelimitedText.Write((WorkbookDocument)document, format == DocumentFormat.Csv ? ',' : '\t', token)),
-            DocumentFormat.Docx or DocumentFormat.Xlsx or DocumentFormat.Pptx => OpenXmlFormat.Write(document, token),
+            _ when format is DocumentFormat.Docx or DocumentFormat.Xlsx || format.IsPresentationPackage() => OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),
             _ => throw new NotSupportedException()
         };
