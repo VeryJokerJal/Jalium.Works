@@ -229,19 +229,19 @@ internal static partial class OpenXmlFormat
             if (revised == original) continue;
             if (!WorkbookCharts.ValidAnchor(revised)) throw new InvalidDataException("更改后原生绘图超出锚点坐标范围。");
             var ns = target.Name.Namespace;
-            if (original.From != revised.From) SetMarker(target.Element(ns + "from")!, revised.From);
-            if (original.To != revised.To && revised.To is { } to) SetMarker(target.Element(ns + "to")!, to);
+            if (original.From != revised.From) SetNativeDrawingMarker(target.Element(ns + "from")!, revised.From);
+            if (original.To != revised.To && revised.To is { } to) SetNativeDrawingMarker(target.Element(ns + "to")!, to);
             changed = true;
         }
         if (changed) parts[path] = drawing;
+    }
 
-        static void SetMarker(XElement target, WorksheetChartMarker marker)
-        {
-            var ns = target.Name.Namespace;
-            target.Element(ns + "col")!.Value = marker.Cell.Column.ToString(CultureInfo.InvariantCulture);
-            target.Element(ns + "row")!.Value = marker.Cell.Row.ToString(CultureInfo.InvariantCulture);
-            target.Element(ns + "colOff")!.Value = marker.ColumnOffset.ToString(CultureInfo.InvariantCulture);
-            target.Element(ns + "rowOff")!.Value = marker.RowOffset.ToString(CultureInfo.InvariantCulture);
-        }
+    private static void SetNativeDrawingMarker(XElement target, WorksheetChartMarker marker)
+    {
+        var ns = target.Name.Namespace;
+        target.Element(ns + "col")!.Value = marker.Cell.Column.ToString(CultureInfo.InvariantCulture);
+        target.Element(ns + "row")!.Value = marker.Cell.Row.ToString(CultureInfo.InvariantCulture);
+        target.Element(ns + "colOff")!.Value = marker.ColumnOffset.ToString(CultureInfo.InvariantCulture);
+        target.Element(ns + "rowOff")!.Value = marker.RowOffset.ToString(CultureInfo.InvariantCulture);
     }
 }

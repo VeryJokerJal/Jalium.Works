@@ -17,8 +17,24 @@ internal sealed record WorkbookPackageEdit(
         foreach (var (id, cells) in Cells)
         {
             var sheet = sheets[id];
-            if (!sheet.RichTextCells.IsEmpty)
-                sheets[id] = sheet with { RichTextCells = sheet.RichTextCells.Except(cells.Where(cell => cell.Content).Select(cell => cell.Address)) };
+            sheets[id] = sheet with
+            {
+                RichTextCells = sheet.RichTextCells.Except(cells.Where(cell => cell.Content).Select(cell => cell.Address)),
+                Structure = sheet.Structure with
+                {
+                    LastRow = Math.Max(sheet.Structure.LastRow, cells.Max(cell => cell.Address.Row)),
+                    LastColumn = Math.Max(sheet.Structure.LastColumn, cells.Max(cell => cell.Address.Column))
+                }
+            };
+        }
+        foreach (var (id, grid) in Grids)
+        {
+            var sheet = sheets[id];
+            sheets[id] = sheet with { Structure = sheet.Structure with
+            {
+                LastRow = grid.Rows.IsEmpty ? sheet.Structure.LastRow : Math.Max(sheet.Structure.LastRow, grid.Rows.Max(row => row.Index)),
+                LastColumn = grid.Columns.IsEmpty ? sheet.Structure.LastColumn : Math.Max(sheet.Structure.LastColumn, grid.Columns.Max(col => col.Index))
+            } };
         }
         return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable() };
     }

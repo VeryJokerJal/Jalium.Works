@@ -959,7 +959,15 @@ else
 
 对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式、清空与单元格格式可跨多个工作表提交，也可同时保存窗格及视图。支持 Strict 和 Transitional 工作簿。直接保存检查源文件摘要，重开后可继续使用原有文档、工作表和图表标识。
 
-字体、数字格式、对齐、填充、边框和保护按需在源样式表添加或复用记录。应用已有命名样式时保留命名样式的继承关系和直接覆盖。纯格式调整保留源单元格的富文本、公式、缓存和计算链。行列结构等编辑需要重建工作表时，`XLS-PACKAGE-REBUILD-*` 提示可能省略的原生字符格式、单元格数据和样式扩展。 [SpreadsheetML 单元格格式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellformats)
+字体、数字格式、对齐、填充、边框和保护按需在源样式表添加或复用记录。应用已有命名样式时保留命名样式的继承关系和直接覆盖。纯格式调整保留源单元格的富文本、公式、缓存和计算链。需要重建工作表时，`XLS-PACKAGE-REBUILD-*` 提示可能省略的原生字符格式、单元格数据和样式扩展。 [SpreadsheetML 单元格格式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellformats)
+
+### Excel 原包结构编辑
+
+使用 `InsertWorksheetAxis`、`DeleteWorksheetAxis` 或 `MoveWorksheetAxis` 提交零起始的整行整列操作。`MoveRows` 和 `MoveColumns` 接收移动前的插入边界。连续结构操作及随后提交的普通单元格编辑可以一起保存。`PreviewSave` 出现 `XLS-PACKAGE-STRUCTURE-PRESERVED` 时，`SaveAsync` 与同格式 `SaveCopyAsync` 使用原包坐标更新。
+
+源单元格的富文本和样式记录随坐标移动，删除引用目标会生成 `#REF!`。普通跨表公式、名称、打印区域与重复标题、合并区域、标准条件格式和单区域数据验证随操作更新。保存会更新标准绘图锚点和图表直接区域引用，并移除失效的计算链。自动计算工作簿在可计算时更新普通公式缓存，Excel 打开时可重新计算和刷新系列数据。手动计算工作簿沿用源设置。 [SpreadsheetML 公式](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-formulas) [DrawingML 图表公式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.formula)
+
+`XLS-PACKAGE-STRUCTURE-REFERENCES` 或 `XLS-PACKAGE-STRUCTURE-GRID` 提示需要另存副本的依赖，包括共享公式、数组公式、三维引用、原生表格或数据透视、受影响的大纲与不受支持的绘图和扩展。
 
 ### Excel 行列尺寸与可见性
 

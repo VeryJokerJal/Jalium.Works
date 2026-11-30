@@ -187,7 +187,7 @@ public static partial class DocumentStore
             }, cancellationToken).ConfigureAwait(false);
 
             var digest = Digest(bytes);
-            var layout = plan.KeepsSource ? capture.Source?.WorkbookLayout : null;
+            var layout = plan.KeepsSource ? plan.Structure?.Layout ?? capture.Source?.WorkbookLayout : null;
             if (layout is not null && plan.CellEdits is { } edits)
                 layout = edits.SavedLayout(layout);
             session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
@@ -306,9 +306,9 @@ public static partial class DocumentStore
     }
 
     private readonly record struct SourceSavePlan(bool ExactCopy = false, bool PatchViews = false,
-        WorkbookPackageEdit? CellEdits = null, CompatibilityNotice? Blocked = null)
+        WorkbookPackageEdit? CellEdits = null, CompatibilityNotice? Blocked = null, WorkbookStructureSave? Structure = null)
     {
-        internal bool KeepsSource => ExactCopy || PatchViews || CellEdits is not null;
+        internal bool KeepsSource => ExactCopy || PatchViews || CellEdits is not null || Structure is not null;
     }
 
     private static SourceSavePlan PlanSourceSave(OfficeDocument document, SourceFile? source, DocumentFormat format,
@@ -329,6 +329,11 @@ public static partial class DocumentStore
         if (HasOnlyWorksheetViewChanges(book, original))
             return new(PatchViews: patchViews || !ReferenceEquals(book, original));
         if (source.WorkbookLayout is not { } sourceLayout) return default;
+        var structure = WorkbookStructureSave.ForChanges(original, book, sourceLayout, out var tail, out var structureBlocked);
+        if (structure is not null)
+            return new(PatchViews: patchViews, CellEdits: tail, Structure: structure);
+        if (structureBlocked is not null)
+            return new(Blocked: structureBlocked);
         var edits = WorkbookPackageEdit.ForChanges(original, book, sourceLayout, out var blocked);
         return new(PatchViews: edits is not null && patchViews, CellEdits: edits, Blocked: blocked);
     }
@@ -365,7 +370,7 @@ public static partial class DocumentStore
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
-                plan.PatchViews, plan.CellEdits, source.WorkbookLayout, token), token).ConfigureAwait(false);
+                plan.PatchViews, plan.CellEdits, plan.Structure, source.WorkbookLayout, token), token).ConfigureAwait(false);
     }
 
     private static OfficeDocument WithSavedViews(OfficeDocument document, WorkbookSaveView view)
@@ -411,6 +416,13 @@ public static partial class DocumentStore
     {
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         plan = PlanSourceSave(document, source, format, view, originalNotices);
+        if (plan.Structure is { } structure)
+            return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
+                "保存将原位更新行列坐标、引用和绘图锚点，其它部件随原包保留。"),
+                .. (structure.Layout.ManualCalculation && structure.Layout.FormulaCount > 0
+                    ? new[] { new CompatibilityNotice("XLS-PACKAGE-RECALC", "公式缓存", CompatibilityImpact.Limited,
+                        "源工作簿沿用手动计算模式。请在 Excel 中重新计算行列编辑后的公式。") } : []),
+                .. plan.CellEdits?.Notices ?? []]);
         if (plan.CellEdits is { } edits)
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将更新原包内的相关单元格、行列设置或计算信息。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);

@@ -13,11 +13,18 @@ internal static class WorkbookCellEdits
         ImmutableDictionary<CellAddress, Cell?> edits)
     {
         if (edits.Count <= MaximumRecordedAddresses)
-            History.Add(current, new CellEdit(new WeakReference<WorkbookDocument>(previous), sheetId, [.. edits.Keys]));
+        {
+            // A batch can finish with cell edits before its structural snapshot enters the undo history.
+            var structuralBase = WorkbookAxisEdits.HasEdits(previous) ? previous : StructuralBase(previous);
+            History.Add(current, new CellEdit(new WeakReference<WorkbookDocument>(previous), sheetId, [.. edits.Keys], structuralBase));
+        }
     }
 
     internal static IReadOnlyList<CellEdit>? Between(WorkbookDocument previous, WorkbookDocument current)
         => Trace(current, previous) ?? Trace(previous, current);
+
+    internal static WorkbookDocument? StructuralBase(WorkbookDocument current)
+        => History.TryGetValue(current, out var edit) ? edit.StructuralBase : null;
 
     private static List<CellEdit>? Trace(WorkbookDocument current, WorkbookDocument ancestor)
     {
@@ -33,6 +40,7 @@ internal static class WorkbookCellEdits
         return null;
     }
 
-    // Neither a live document nor its provenance keeps successive snapshots alive outside the undo window.
-    internal sealed record CellEdit(WeakReference<WorkbookDocument> Previous, Guid SheetId, ImmutableArray<CellAddress> Addresses);
+    // Keep at most the structural baseline alive outside the undo window.
+    internal sealed record CellEdit(WeakReference<WorkbookDocument> Previous, Guid SheetId, ImmutableArray<CellAddress> Addresses,
+        WorkbookDocument? StructuralBase);
 }

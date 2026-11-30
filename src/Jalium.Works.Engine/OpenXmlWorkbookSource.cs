@@ -7,12 +7,13 @@ namespace Jalium.Works.Engine;
 internal sealed record WorkbookPackageLayout(
     ImmutableDictionary<Guid, WorksheetPackageLayout> Worksheets,
     int FormulaCount, bool ManualCalculation, bool HostCalculation, bool CanChangeFormulas, bool CanPreserveIdentity,
-    string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles);
+    string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles, CompatibilityNotice? StructureReferenceBlock);
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
     ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
-    bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility);
+    bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
+    WorksheetStructureSource Structure);
 
 internal static partial class OpenXmlFormat
 {
@@ -24,6 +25,7 @@ internal static partial class OpenXmlFormat
         private int _formulaCount;
         private string? _stylesPart;
         private bool _canChangeStyles = true, _unmodeledStyles;
+        private CompatibilityNotice? _structureReferenceBlock;
 
         internal void ReadStyles(string? part, XElement? styles)
         {
@@ -48,10 +50,16 @@ internal static partial class OpenXmlFormat
             bool manual = Attr(calc, "calcMode") == "manual";
             var chains = package.RelatedParts(workbookPart, "calcChain").Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
             bool canChangeFormulas = chains.Length == 0 || chains is [var chain] && package.CanDetachPart(workbookPart, chain, "calcChain");
-            return new(_sheets.ToImmutable(), _formulaCount, manual,
+            var sheets = _sheets.ToImmutable();
+            var drawingParts = sheets.Values.SelectMany(sheet => sheet.Structure.ChartParts
+                .Concat(sheet.Structure.DrawingPart is { } drawing ? [drawing] : []));
+            if (drawingParts.GroupBy(part => part, StringComparer.OrdinalIgnoreCase).Any(parts => parts.Count() > 1))
+                _structureReferenceBlock ??= WorkbookStructureSave.BlockReference(workbookPart, "多个工作表共享同一绘图或图表部件。");
+            return new(sheets, _formulaCount, manual,
                 _nativeFormulaGroups || Attr(calc, "iterate") is "1" or "true" || Attr(calc, "fullPrecision") is "0" or "false",
                 canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable,
-                _stylesPart, _canChangeStyles, _unmodeledStyles);
+                _stylesPart, _canChangeStyles, _unmodeledStyles,
+                _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart));
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, IReadOnlySet<int> richStrings,
@@ -64,7 +72,7 @@ internal static partial class OpenXmlFormat
             var ranges = ImmutableArray.CreateBuilder<CellRange>();
             var modeledDynamic = ImmutableHashSet.CreateBuilder<CellAddress>();
             bool unmodeledCells = false;
-            int lastRow = -1;
+            int lastRow = -1, lastNativeColumn = -1;
             foreach (var row in data.SelectMany(item => item.Elements()))
             {
                 package.CheckCancellation();
@@ -82,6 +90,7 @@ internal static partial class OpenXmlFormat
                         continue;
                     }
                     lastColumn = address.Column;
+                    lastNativeColumn = Math.Max(lastNativeColumn, lastColumn);
                     string? type = Attr(cell, "t");
                     var formula = Child(cell, "f");
                     if (formula is not null) _formulaCount++;
@@ -102,6 +111,10 @@ internal static partial class OpenXmlFormat
                         }
                     }
                     if (formula is not null && protectedCell) _nativeFormulaGroups = true;
+                    if (_structureReferenceBlock is null && formula is not null &&
+                        (protectedCell || !WorkbookReferences.CanRemapNativeStructureFormula(formula.Value)))
+                        _structureReferenceBlock = WorkbookStructureSave.BlockReference(part,
+                            "源单元格包含共享公式、数组公式、三维引用或其他需要保留坐标的公式。");
                     if (protectedCell && !modeledDynamic.Contains(address) &&
                         !(formula is not null && HasOnlyAttributes(cell, "r", "s", "t") && TryLegacyArray(cell, formula, address, out _)))
                         unmodeledCells = true;
@@ -112,12 +125,17 @@ internal static partial class OpenXmlFormat
                 }
             }
             _nativeFormulaGroups |= !ordered;
+            if (!ordered)
+                _structureReferenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的单元格坐标无法确定。");
             var manualParts = package.RelatedParts(part, OutlineManualVisibilityRelationship).Take(2).ToArray();
+            var structure = ReadWorksheetStructure(package, part, sheet, lastRow, lastNativeColumn, manualParts,
+                ref _structureReferenceBlock);
             _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), ranges.ToImmutable(),
                 modeledDynamic.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
-                manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility"));
+                manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",
+                structure));
         }
     }
 

@@ -104,7 +104,9 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         var candidate = sheets == workbook.Sheets && names == workbook.DefinedNames ? workbook : workbook with { Sheets = sheets, DefinedNames = names };
         WorkbookSparklines.Validate(candidate.Sheets);
         candidate = WorkbookPivots.Rebase(candidate, sheetId, this);
-        return WorkbookTables.OnStructureChange(candidate, edited, this);
+        candidate = WorkbookTables.OnStructureChange(candidate, edited, this);
+        WorkbookAxisEdits.Record(workbook, candidate, sheetId, this);
+        return candidate;
     }
 
     private Worksheet RewriteSheet(Worksheet source, Worksheet edited)
@@ -304,11 +306,11 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         return merges.SequenceEqual(existing) ? existing : merges.ToImmutable();
     }
 
-    private CellRange? MoveCellRange(CellRange range)
+    internal CellRange? MoveCellRange(CellRange range)
         => MoveRange(Coordinate(range.Start), Coordinate(range.End)) is { } moved
             ? new CellRange(At(range.Start, moved.First), At(range.End, moved.Last)) : null;
 
-    private IEnumerable<CellRange> MoveAreas(CellRange range)
+    internal IEnumerable<CellRange> MoveAreas(CellRange range)
     {
         if (Reorder is not { } move)
         {
@@ -353,7 +355,7 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         return rewritten.SequenceEqual(existing) ? existing : rewritten.ToImmutable();
     }
 
-    private int FormulaAnchorDelta(CellRange original, CellRange revised)
+    internal int FormulaAnchorDelta(CellRange original, CellRange revised)
     {
         int origin = Axis == WorksheetAxis.Row ? original.Top : original.Left;
         if (Reorder is { } move)
@@ -361,7 +363,7 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         return !Insert && origin >= Index && origin < End ? End - origin : 0;
     }
 
-    private string RelocateAxis(string formula, int delta)
+    internal string RelocateAxis(string formula, int delta)
         => delta == 0 ? formula : WorkbookReferences.Relocate(formula, Axis == WorksheetAxis.Row ? delta : 0,
             Axis == WorksheetAxis.Column ? delta : 0);
 

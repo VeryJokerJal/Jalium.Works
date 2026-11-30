@@ -5,6 +5,22 @@ namespace Jalium.Works.Engine;
 
 public static partial class WorkbookReferences
 {
+    internal static bool CanRemapNativeStructureFormula(string formula)
+    {
+        if (!formula.Contains('!')) return true;
+        var tokens = Scan(formula);
+        for (int index = 1; index < tokens.Count; index++)
+        {
+            if (tokens[index].Text != "!") continue;
+            var qualifier = tokens[index - 1];
+            // A three-dimensional range can include the edited sheet without naming it at either end.
+            if (qualifier.Kind == ReferenceTokenKind.Sheet && qualifier.Text.Contains(':') ||
+                index >= 3 && tokens[index - 2].Text == ":")
+                return false;
+        }
+        return true;
+    }
+
     internal static string RewriteStructure(string formula, string? formulaSheet, string editedSheet, WorksheetStructureChange change)
     {
         if (formula.Length == 0 || formula[0] != '=' ||

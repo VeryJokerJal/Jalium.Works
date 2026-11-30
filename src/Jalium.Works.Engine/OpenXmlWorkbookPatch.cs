@@ -8,7 +8,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
-        WorkbookPackageEdit? edit, WorkbookPackageLayout? layout, CancellationToken token)
+        WorkbookPackageEdit? edit, WorkbookStructureSave? structure, WorkbookPackageLayout? layout, CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures)
@@ -18,12 +18,20 @@ internal static partial class OpenXmlFormat
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
+        if (structure is not null && layout is not null)
+            PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
         if (edit is not null && layout is not null)
         {
-            PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, original, edit, layout, parts);
-            if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) && !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
+            PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, structure?.Baseline ?? original,
+                edit, structure?.Layout ?? layout, parts);
+            if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
+                !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
-            if (edit.ChangeCalculationChain) RemoveCalculationChain(package, workbookPart, parts, deleted);
+        }
+        if (structure is not null || edit is not null)
+        {
+            if (structure is not null || edit?.ChangeCalculationChain == true)
+                RemoveCalculationChain(package, workbookPart, parts, deleted);
             PreserveWorkbookIdentities(package, parts);
         }
         return WritePatchedPackage(bytes, parts, deleted, token);
@@ -66,19 +74,23 @@ internal static partial class OpenXmlFormat
                 PatchWorksheetGrid(package, part, data, native.Part, original.Sheets[index], sheet, grid, geometryCalculation, parts);
             }
         }
-        if (removeStringCounts && package.Related(workbookPart, "sharedStrings") is { } strings && package.Xml(strings) is { } table &&
-            (table.Attribute("count") is not null || table.Attribute("uniqueCount") is not null))
-        {
-            table.SetAttributeValue("count", null);
-            table.SetAttributeValue("uniqueCount", null);
-            parts[strings] = table;
-        }
+        if (removeStringCounts) RemoveSharedStringCounts(package, workbookPart, parts);
         if (styles?.Changed == true)
         {
             stylesPart ??= AttachLocalWorkbookPart(package, workbookPart, "styles", (ns == S ? OfficeRelationship : StrictRelationship) + "styles",
                 SheetMime + "styles+xml", "rIdWorksStyles", parts);
             parts[stylesPart] = styles.Stylesheet;
         }
+    }
+
+    private static void RemoveSharedStringCounts(PackageReader package, string workbookPart, Dictionary<string, XElement> parts)
+    {
+        if (package.Related(workbookPart, "sharedStrings") is not { } strings) return;
+        var table = parts.GetValueOrDefault(strings) ?? package.Xml(strings);
+        if (table.Attribute("count") is null && table.Attribute("uniqueCount") is null) return;
+        table.SetAttributeValue("count", null);
+        table.SetAttributeValue("uniqueCount", null);
+        parts[strings] = table;
     }
 
     private static bool PatchSheetCells(XElement part, XElement data, Worksheet previous, Worksheet sheet,

@@ -22,6 +22,101 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task StructuralBatchAndFollowingCellEditSaveInTheOriginalPackage()
+    {
+        using var source = Rewrite(await Source(), archive =>
+        {
+            Mutate(archive, Inputs, sheet =>
+            {
+                sheet.Element(Sheet + "extLst")!.Remove();
+                var data = sheet.Element(Sheet + "sheetData")!;
+                var rich = data.Descendants(Sheet + "c").Single(cell => Attr(cell, "r") == "A2");
+                rich.SetAttributeValue("t", "inlineStr");
+                rich.ReplaceNodes(new XElement(Sheet + "is",
+                    new XElement(Sheet + "r", new XElement(Sheet + "rPr", new XElement(Sheet + "b")), new XElement(Sheet + "t", "富文本")),
+                    new XElement(Sheet + "r", new XElement(Sheet + "t", "保留"))));
+                data.Add(new XElement(Sheet + "row", new XAttribute("r", 3), new XAttribute("ht", 25), new XAttribute("customHeight", 1),
+                    new XElement(Sheet + "c", new XAttribute("r", "A3"), new XElement(Sheet + "v", 9))));
+                data.AddAfterSelf(new XElement(Sheet + "mergeCells", new XAttribute("count", 1),
+                        new XElement(Sheet + "mergeCell", new XAttribute("ref", "D4:E4"))),
+                    new XElement(Sheet + "conditionalFormatting", new XAttribute("sqref", "A1:A3"),
+                        new XElement(Sheet + "cfRule", new XAttribute("type", "expression"), new XAttribute("priority", 1),
+                            new XElement(Sheet + "formula", "A1>0"))),
+                    new XElement(Sheet + "dataValidations", new XAttribute("count", 1),
+                        new XElement(Sheet + "dataValidation", new XAttribute("type", "whole"), new XAttribute("sqref", "C2:C4"),
+                            new XElement(Sheet + "formula1", 1), new XElement(Sheet + "formula2", 9))));
+            });
+            Mutate(archive, Totals, sheet => sheet.Element(Sheet + "sheetData")!.Add(
+                new XElement(Sheet + "row", new XAttribute("r", 2), new XElement(Sheet + "c", new XAttribute("r", "A2"),
+                    new XElement(Sheet + "f", "Inputs!A3+1"), new XElement(Sheet + "v", 10)))));
+        });
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, source.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(path);
+            var workbook = ExcelSdk.GetDocument(work);
+            Guid id = workbook.Sheets[0].Id;
+            Set(work, new EditBatch([
+                new InsertWorksheetAxis(id, WorksheetAxis.Row, 0, 1),
+                new DeleteWorksheetAxis(id, WorksheetAxis.Row, 3, 1),
+                new MoveWorksheetAxis(id, WorksheetAxis.Column, 0, 1, 2),
+                new SetCells(id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B2"), new("10", CellValueKind.Number)))]));
+            var preview = work.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(preview.RequiresConfirmation);
+            Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-PRESERVED");
+            await work.SaveAsync(path);
+
+            var original = Entries(source.ToArray());
+            var result = Entries(await File.ReadAllBytesAsync(path));
+            foreach (string part in new[] { ExtensionPart, "xl/styles.xml", "xl/worksheets/_rels/sheet2.xml.rels" })
+                Assert.Equal(original[part], result[part]);
+            Assert.DoesNotContain(Chain, result.Keys);
+            Assert.Equal("B2*3", StoredCell(result, Inputs, "A2").Element(Sheet + "f")!.Value);
+            Assert.Equal("30", StoredCell(result, Inputs, "A2").Element(Sheet + "v")!.Value);
+            Assert.Equal("31", StoredCell(result, Totals, "A1").Element(Sheet + "v")!.Value);
+            Assert.Equal("#REF!+1", StoredCell(result, Totals, "A2").Element(Sheet + "f")!.Value);
+            Assert.Equal("#REF!", StoredCell(result, Totals, "A2").Element(Sheet + "v")!.Value);
+            Assert.True(XNode.DeepEquals(StoredCell(original, Inputs, "A2").Element(Sheet + "is"),
+                StoredCell(result, Inputs, "B3").Element(Sheet + "is")));
+            var transformed = Xml(result[Inputs]);
+            Assert.Equal("D4:E4", Attr(transformed.Descendants(Sheet + "mergeCell").Single(), "ref"));
+            Assert.Equal("B2:B3", Attr(transformed.Element(Sheet + "conditionalFormatting")!, "sqref"));
+            Assert.Equal("B2>0", transformed.Descendants(Sheet + "formula").Single().Value);
+            Assert.Equal("C3:C4", Attr(transformed.Descendants(Sheet + "dataValidation").Single(), "sqref"));
+
+            Set(work, new SetCells(id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("G1"), new("随后的普通编辑"))));
+            Assert.Contains(work.PreviewSave(WorksFormat.Xlsx).Notices, notice => notice.Code == "XLS-PACKAGE-PRESERVED");
+            await work.SaveAsync(path);
+            Set(work, new InsertWorksheetAxis(id, WorksheetAxis.Row, 1, 1));
+            await work.SaveAsync(path);
+            var after = Entries(await File.ReadAllBytesAsync(path));
+            Assert.True(XNode.DeepEquals(StoredCell(original, Inputs, "A2").Element(Sheet + "is"),
+                StoredCell(after, Inputs, "B4").Element(Sheet + "is")));
+            Assert.Equal("B3*3", StoredCell(after, Inputs, "A3").Element(Sheet + "f")!.Value);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            Assert.Equal(workbook.Id, ExcelSdk.GetDocument(reopened).Id);
+            Assert.Equal(id, ExcelSdk.GetDocument(reopened).Sheets[0].Id);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task NativeStructureConflictRequiresACopyAndKeepsSourceBytes()
+    {
+        byte[] source = await Source(shared: true);
+        await using var work = await Open(source);
+        Set(work, new InsertWorksheetAxis(ExcelSdk.GetDocument(work).Sheets[0].Id, WorksheetAxis.Row, 0, 1));
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.True(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-REFERENCES" &&
+            notice.Location == Inputs);
+        using var output = new MemoryStream();
+        await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(output, WorksFormat.Xlsx));
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
     public async Task UpdatesNativeCellsViewsAndCachesAndKeepsUntouchedPartsAndIdentities()
     {
         byte[] original = await Source();
