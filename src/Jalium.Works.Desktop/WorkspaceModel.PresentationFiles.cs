@@ -68,13 +68,18 @@ internal sealed partial class WorkspaceModel
         var picker = new OpenFileDialog
         {
             Title = "从本地模板新建",
-            Filter = "Office 模板|*.xltx;*.xltm;*.potx;*.potm|Excel 模板|*.xltx;*.xltm|PowerPoint 模板|*.potx;*.potm"
+            Filter = "Office 模板|*.dotx;*.dotm;*.xltx;*.xltm;*.potx;*.potm|Word 模板|*.dotx;*.dotm|Excel 模板|*.xltx;*.xltm|PowerPoint 模板|*.potx;*.potm"
         };
         if (picker.ShowDialog(_window) != true) return;
 
         var template = await DocumentStore.OpenAsync(picker.FileName, _lifetime.Token);
-        bool workbook = template.SourceFormat is { } format && format.IsWorkbookTemplate();
-        var session = workbook ? DocumentStore.CreateWorkbookFromTemplate(template) : DocumentStore.CreatePresentationFromTemplate(template);
-        AddSession(session, session.DisplayName ?? (workbook ? "工作簿 副本" : "演示文稿 副本"));
+        var session = template.Snapshot.Document.Kind switch
+        {
+            DocumentKind.Text => DocumentStore.CreateWordFromTemplate(template),
+            DocumentKind.Workbook => DocumentStore.CreateWorkbookFromTemplate(template),
+            DocumentKind.Presentation => DocumentStore.CreatePresentationFromTemplate(template),
+            _ => throw new NotSupportedException("请选择 Word、Excel 或 PowerPoint 的原生模板。")
+        };
+        AddSession(session, session.DisplayName ?? "模板副本");
     }
 }

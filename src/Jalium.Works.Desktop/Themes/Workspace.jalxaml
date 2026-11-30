@@ -429,7 +429,7 @@
             <DockPanel LastChildFill="True" Margin="0,0,0,23">
               <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="36" Padding="12,0"
                                   VerticalAlignment="Center" Icon="&#xE8A9;" Content="从本地模板新建"
-                                  Command="{Binding OpenLocalTemplateCommand}" ToolTip="从本地 Excel 或 PowerPoint 模板新建" />
+                                  Command="{Binding OpenLocalTemplateCommand}" ToolTip="从本地 Word、Excel 或 PowerPoint 模板新建" />
               <StackPanel>
                 <TextBlock Style="{StaticResource Works.BodyText}" Text="模板" FontSize="28" FontWeight="SemiBold" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="选择模板以创建可单独编辑的副本。" FontSize="13" Margin="0,8,0,0" />

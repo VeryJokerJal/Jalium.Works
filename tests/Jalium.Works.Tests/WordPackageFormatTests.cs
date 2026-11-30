@@ -1,0 +1,159 @@
+using System.IO.Compression;
+using DocumentFormat.OpenXml;
+using DocumentFormat.OpenXml.Packaging;
+using DocumentFormat.OpenXml.Validation;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+using Jalium.Works.Word;
+using WorksFormat = Jalium.Works.Engine.DocumentFormat;
+
+namespace Jalium.Works.Tests;
+
+public sealed class WordPackageFormatTests
+{
+    [Theory]
+    [InlineData(WorksFormat.Docx, WordprocessingDocumentType.Document)]
+    [InlineData(WorksFormat.Dotx, WordprocessingDocumentType.Template)]
+    [InlineData(WorksFormat.Docm, WordprocessingDocumentType.MacroEnabledDocument)]
+    [InlineData(WorksFormat.Dotm, WordprocessingDocumentType.MacroEnabledTemplate)]
+    public async Task WritesAndRecognizesNativeFormatByMainPart(WorksFormat format, WordprocessingDocumentType type)
+    {
+        await using var session = WordSdk.FromDocument(Document());
+        byte[] bytes = await Copy(session, format);
+        using (var package = WordprocessingDocument.Open(new MemoryStream(bytes), false))
+        {
+            Assert.Equal(type, package.DocumentType);
+            Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(package));
+        }
+        await using var opened = await WordSdk.OpenAsync(new MemoryStream(bytes), new("unspecified.data"));
+        Assert.Equal(format, opened.SourceFormat);
+        Assert.Equal(format, DocumentStore.FormatForPath("Document" + DocumentStore.Extension(format).ToUpperInvariant()));
+        Assert.Equal(session.DocumentId, opened.DocumentId);
+        Assert.Equal(bytes, await Copy(opened, format));
+    }
+
+    [Fact]
+    public async Task MacroProjectAndSupplementSurviveEditsAndJworkWhileDerivedTemplateIsIndependent()
+    {
+        var project = Project();
+        await using var seed = WordSdk.FromDocument(Document() with { VbaProject = project });
+        byte[] bytes = await Copy(seed, WorksFormat.Dotm);
+        using (var pkg = WordprocessingDocument.Open(new MemoryStream(bytes), false))
+        {
+            Assert.NotNull(pkg.MainDocumentPart?.VbaProjectPart?.VbaDataPart);
+            Assert.Empty(new OpenXmlValidator(FileFormatVersions.Office2019).Validate(pkg));
+        }
+        await using var template = await WordSdk.OpenAsync(new MemoryStream(bytes), new("Source.dotm"));
+        Assert.DoesNotContain(template.Compatibility, item => item.Impact == CompatibilityImpact.PotentialLoss);
+        await using var instance = WordSdk.CreateFromTemplate(template);
+        Assert.NotEqual(template.DocumentId, instance.DocumentId);
+        Assert.Null(instance.SourceFormat);
+        Assert.Null(WordSdk.GetDocument(instance).VbaProject);
+        Assert.Contains(instance.Compatibility, notice => notice.Code == "DOC-TEMPLATE-VBA");
+        Replace(instance, 7, "draft", "final");
+        Assert.Equal("Budget draft review", WordSdk.GetDocument(template).Paragraphs[0].Text);
+        Assert.Equal("Budget final review", WordSdk.GetDocument(instance).Paragraphs[0].Text);
+        Assert.Equal(bytes, await Copy(template, WorksFormat.Dotm));
+
+        Replace(template, 7, "draft", "approved");
+        Assert.Contains(template.PreviewSave(WorksFormat.Dotm).Notices, notice => notice.Code == "DOC-PACKAGE-PRESERVED");
+        foreach (var format in new[] { WorksFormat.Docm, WorksFormat.Dotm, WorksFormat.Works })
+        {
+            await using var opened = await WordSdk.OpenAsync(new MemoryStream(await Copy(template, format)), new("edited.data"));
+            var result = WordSdk.GetDocument(opened);
+            Assert.Equal("Budget approved review", result.Paragraphs[0].Text);
+            Assert.NotNull(result.VbaProject);
+            Assert.Equal(project.Bytes.ToArray(), result.VbaProject.Bytes.ToArray());
+            Assert.Equal(project.SupplementalData.ToArray(), result.VbaProject.SupplementalData.ToArray());
+        }
+
+        foreach (var format in new[] { WorksFormat.Docx, WorksFormat.Dotx, WorksFormat.Text })
+        {
+            Assert.Contains(template.PreviewSave(format).Notices, notice => notice.Code == "EXPORT-DOC-VBA");
+            using var destination = new MemoryStream();
+            await Assert.ThrowsAsync<WorksSdkException>(() => template.SaveCopyAsync(destination, format));
+            Assert.Equal(0, destination.Length);
+        }
+        using var plain = WordprocessingDocument.Open(new MemoryStream(await Copy(template, WorksFormat.Docx, allowLoss: true)), false);
+        Assert.Null(plain.MainDocumentPart?.VbaProjectPart);
+    }
+
+    [Fact]
+    public async Task PlainBodyReplacementPreservesNativePartBytesAndCanSaveAgain()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"works-word-{Guid.NewGuid():N}.docm");
+        try
+        {
+            await using var seed = WordSdk.FromDocument(Document() with { VbaProject = Project() });
+            byte[] bytes = await Copy(seed, WorksFormat.Docm);
+            await File.WriteAllBytesAsync(file, bytes);
+            using (var package = ZipFile.Open(file, ZipArchiveMode.Update))
+            {
+                using var opaque = package.CreateEntry("customXml/opaque.xml").Open();
+                opaque.Write("<keep xmlns=\"urn:works:test\">opaque</keep>"u8);
+            }
+            var before = Parts(file);
+            await using var edit = await WordSdk.OpenAsync(file);
+            Assert.Contains(edit.Compatibility, item => item.Code == "OOXML-EMBEDDED");
+            Guid paragraph = WordSdk.GetDocument(edit).Paragraphs[0].Id;
+            Replace(edit, 3, "get dra", "GET re🧭");
+            Assert.False(edit.PreviewSave(file).RequiresConfirmation);
+            await edit.SaveAsync(file);
+            Replace(edit, 0, "BudGET", "季度");
+            await edit.SaveAsync(file);
+
+            var after = Parts(file);
+            Assert.Equal(before.Keys.Order(), after.Keys.Order());
+            foreach (var part in after)
+                if (part.Key is not ("word/document.xml" or "jalium/identities.xml")) Assert.Equal(before[part.Key], part.Value);
+            await using var reopened = await WordSdk.OpenAsync(file);
+            var body = WordSdk.GetDocument(reopened).Paragraphs[0];
+            Assert.Equal(paragraph, body.Id);
+            Assert.Equal("季度 re🧭ft review", body.Text);
+            Assert.True(body.Runs[0].Format.Bold);
+            Assert.True(body.Runs[^1].Format.Italic);
+
+            var appended = WordSdk.GetDocument(reopened).Paragraphs.Add(new(Guid.NewGuid(), [new TextRun("New paragraph")]));
+            Apply(reopened, new ReplaceParagraphs(appended));
+            Assert.True(reopened.PreviewSave(file).RequiresConfirmation);
+            var current = await File.ReadAllBytesAsync(file);
+            await Assert.ThrowsAsync<WorksSdkException>(() => reopened.SaveAsync(file));
+            Assert.Equal(current, await File.ReadAllBytesAsync(file));
+        }
+        finally { File.Delete(file); }
+    }
+
+    private static TextDocument Document() => new(Guid.NewGuid(),
+        [new(Guid.NewGuid(), [new("Budget ", new TextFormat(Bold: true)), new("draft", new TextFormat(Bold: true)),
+            new(" review", new TextFormat(Italic: true))])], new PageSetup());
+
+    private static WordVbaProject Project() => new([.. WorkbookPackageFormatTests.OpaqueProject()],
+        [.. "<vbaSuppData xmlns=\"http://schemas.microsoft.com/office/word/2006/wordml\"/>"u8]);
+
+    private static void Replace(WorksSession session, int offset, string expected, string replacement) =>
+        Apply(session, new ReplaceTextRanges([new(WordSdk.GetDocument(session).Paragraphs[0].Id, offset, expected, replacement)],
+            "Test author", DateTimeOffset.UnixEpoch));
+
+    private static void Apply(WorksSession session, DocumentEdit edit) =>
+        Assert.True(session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision,
+            Guid.NewGuid(), "word-package-test", [edit])).Changed);
+
+    private static async Task<byte[]> Copy(WorksSession session, WorksFormat format, bool allowLoss = false)
+    {
+        using var output = new MemoryStream();
+        await session.SaveCopyAsync(output, format, allowLoss);
+        return output.ToArray();
+    }
+
+    private static Dictionary<string, byte[]> Parts(string file)
+    {
+        using var zip = ZipFile.OpenRead(file);
+        return zip.Entries.ToDictionary(item => item.FullName, item =>
+        {
+            using var stream = item.Open();
+            using var output = new MemoryStream();
+            stream.CopyTo(output);
+            return output.ToArray();
+        }, StringComparer.Ordinal);
+    }
+}

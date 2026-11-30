@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -27,7 +27,7 @@ public sealed class CompatibilityException(SavePreview preview) : InvalidOperati
 internal sealed record SourceFile(DocumentFormat Format, string Digest, OfficeDocument Original, bool FromExternal,
     ImmutableArray<byte> DetachedBytes = default, int? NativeVersion = null, WorksheetTabSelection? StoredTabs = null,
     ImmutableDictionary<Guid, WorksheetSplitView>? StoredSplits = null, WorkbookWindowChanges? StoredWindows = null,
-    WorkbookPackageLayout? WorkbookLayout = null);
+    WorkbookPackageLayout? WorkbookLayout = null, WordPackageLayout? WordLayout = null);
 
 internal readonly record struct WorkbookSaveView(WorksheetTabSelection? Tabs, ImmutableDictionary<Guid, WorksheetSplitView> Splits,
     WorkbookWindowChanges? Windows = null);
@@ -50,6 +50,7 @@ public static partial class DocumentStore
     {
         DocumentFormat.Works => ".jwork", DocumentFormat.Text => ".txt", DocumentFormat.Csv => ".csv",
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
+        DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm",
         DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
@@ -71,6 +72,7 @@ public static partial class DocumentStore
     {
         ".jwork" => DocumentFormat.Works, ".txt" => DocumentFormat.Text, ".csv" => DocumentFormat.Csv,
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
+        ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm,
         ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
@@ -85,10 +87,11 @@ public static partial class DocumentStore
         return await Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (document, format, notices, foreign) = Read(bytes, fullPath, cancellationToken, out int? nativeVersion, out var workbookLayout);
+            var (document, format, notices, foreign) = Read(bytes, fullPath, cancellationToken,
+                out int? nativeVersion, out var workbookLayout, out var wordLayout);
             bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
             return new DocumentSession(document, fullPath, new SourceFile(format, Digest(bytes), document, foreign, NativeVersion: nativeVersion,
-                WorkbookLayout: workbookLayout),
+                WorkbookLayout: workbookLayout, WordLayout: wordLayout),
                 notices, readOnly, cancellationToken: cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -113,10 +116,11 @@ public static partial class DocumentStore
         byte[] bytes = temporary.ToArray();
         return await Task.Run(() =>
         {
-            var (document, format, notices, foreign) = Read(bytes, fileNameHint, cancellationToken, out int? nativeVersion, out var workbookLayout);
+            var (document, format, notices, foreign) = Read(bytes, fileNameHint, cancellationToken,
+                out int? nativeVersion, out var workbookLayout, out var wordLayout);
             var detached = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(bytes);
             return new DocumentSession(document, source: new SourceFile(format, Digest(bytes), document, foreign, detached, nativeVersion,
-                WorkbookLayout: workbookLayout),
+                WorkbookLayout: workbookLayout, WordLayout: wordLayout),
                 notices: notices, readOnly: readOnly || document.Kind == DocumentKind.Pdf,
                 displayName: Path.GetFileNameWithoutExtension(fileNameHint), cancellationToken: cancellationToken);
         }, cancellationToken).ConfigureAwait(false);
@@ -193,7 +197,8 @@ public static partial class DocumentStore
             session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
                 plan.KeepsSource && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
                     ? plan.ExactCopy ? capture.Source!.NativeVersion : SchemaVersion : null,
-                StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows, WorkbookLayout: layout));
+                StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows, WorkbookLayout: layout,
+                WordLayout: plan.KeepsSource ? capture.Source?.WordLayout : null));
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
         }
         finally
@@ -306,15 +311,20 @@ public static partial class DocumentStore
     }
 
     private readonly record struct SourceSavePlan(bool ExactCopy = false, bool PatchViews = false,
-        WorkbookPackageEdit? CellEdits = null, CompatibilityNotice? Blocked = null, WorkbookStructureSave? Structure = null)
+        WorkbookPackageEdit? CellEdits = null, CompatibilityNotice? Blocked = null, WorkbookStructureSave? Structure = null,
+        WordBodySave? TextEdits = null)
     {
-        internal bool KeepsSource => ExactCopy || PatchViews || CellEdits is not null || Structure is not null;
+        internal bool KeepsSource => ExactCopy || PatchViews || CellEdits is not null || Structure is not null || TextEdits is not null;
     }
 
     private static SourceSavePlan PlanSourceSave(OfficeDocument document, SourceFile? source, DocumentFormat format,
         WorkbookSaveView view, ImmutableArray<CompatibilityNotice> notices)
     {
         if (CanReuseOriginal(document, source, format, view)) return new(ExactCopy: true);
+        if (format.IsWordPackage() && document is TextDocument text && source is
+            { Format: var wordFormat, FromExternal: true, Original: TextDocument originalText, WordLayout: { } wordLayout } &&
+            wordFormat == format && !notices.Any(notice => notice.Code is "OOXML-SIGNATURE" or "DOC-PACKAGE-TYPE"))
+            return new(TextEdits: WordBodySave.ForChanges(originalText, text, wordLayout));
         if (!format.IsWorkbookPackage() || source is not { Format: var sourceFormat, FromExternal: true, Original: WorkbookDocument original } ||
             sourceFormat != format || document is not WorkbookDocument book || notices.Any(notice => notice.Code is
                 "OOXML-SIGNATURE" or "OOXML-MACRO" or "XLS-VBA-SIGNATURE" or "XLS-PACKAGE-TYPE" or "XLS-SHEET-KIND" or "XLS-NO-VISIBLE-WORKSHEET"))
@@ -365,8 +375,10 @@ public static partial class DocumentStore
         if (!plan.KeepsSource)
             return await Task.Run(() => Write(WithSavedViews(document, view), format, token), token).ConfigureAwait(false);
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
-        return plan.ExactCopy ? bytes :
-            await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
+        if (plan.ExactCopy) return bytes;
+        if (plan.TextEdits is { } textEdits)
+            return await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, format, token), token).ConfigureAwait(false);
+        return await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
@@ -416,6 +428,9 @@ public static partial class DocumentStore
     {
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         plan = PlanSourceSave(document, source, format, view, originalNotices);
+        if (plan.TextEdits is not null)
+            return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 正文", CompatibilityImpact.Information,
+                "保存将更新原包中的正文文字。相关格式、关系和独立部件继续使用源内容。")]);
         if (plan.Structure is { } structure)
             return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将在原包中更新编辑区域、表格、引用和绘图坐标。"),
@@ -434,7 +449,7 @@ public static partial class DocumentStore
         bool matches = (document.Kind, format) switch
         {
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
-            (DocumentKind.Text, DocumentFormat.Docx or DocumentFormat.Text or DocumentFormat.Works) => true,
+            (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Text or DocumentFormat.Works,
             (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works,
             (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
             _ => false
@@ -448,6 +463,9 @@ public static partial class DocumentStore
             notices.Add(blocked);
         if (format.IsWorkbookPackage() && source is { FromExternal: true, Original: WorkbookDocument sourceWorkbook, WorkbookLayout: { } layout })
             notices.AddRange(WorkbookPackageEdit.RebuildNotices(layout, sourceWorkbook));
+        if (document is TextDocument { VbaProject: not null } && !format.AllowsWordVba() && format != DocumentFormat.Works)
+            notices.Add(new("EXPORT-DOC-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
+                $"{Extension(format)[1..].ToUpperInvariant()} 将省略 VBA 项目和补充数据。"));
         if (document is WorkbookDocument { VbaProject: { } project } macroWorkbook)
         {
             if (format.AllowsWorkbookVba() && !project.CanWrite(macroWorkbook.Sheets))
@@ -485,11 +503,11 @@ public static partial class DocumentStore
             notices.Add(new("EXPORT-PROTECTION", "正文", CompatibilityImpact.PotentialLoss, "纯文本无法保留文档的编辑限制和权限区域。"));
         if (document is TextDocument proofed && (format == DocumentFormat.Text &&
             (proofed.Proofing is not null || TextComments.Paragraphs(proofed).Any(paragraph => paragraph.Proofing is not null)) ||
-            format == DocumentFormat.Docx && proofed.Proofing is { } proofing &&
+            format.IsWordPackage() && proofed.Proofing is { } proofing &&
             (!proofing.DictionaryWords.IsEmpty || !proofing.IgnoredWords.IsEmpty || !proofing.IgnoredRules.IsEmpty)))
             notices.Add(new("EXPORT-PROOFING", "校对", CompatibilityImpact.PotentialLoss,
                 format == DocumentFormat.Text ? "纯文本无法保留校对设置。" : "DOCX 保留校对语言和开关。忽略规则和本文词典可随 JWORK 保存。"));
-        if (document is TextDocument chartText && format == DocumentFormat.Docx &&
+        if (document is TextDocument chartText && format.IsWordPackage() &&
             chartText.Figures.Any(item => item.Root.ChartSourceUnavailable))
             notices.Add(new("EXPORT-CHART-LINK", "图表", CompatibilityImpact.PotentialLoss,
                 "缺少可读取数据源的图表将用当前缓存重建为内嵌数据副本。原文件仍保留原链接。"));
@@ -534,10 +552,12 @@ public static partial class DocumentStore
     }
 
     private static (OfficeDocument Document, DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices, bool Foreign)
-        Read(byte[] bytes, string path, CancellationToken token, out int? nativeVersion, out WorkbookPackageLayout? workbookLayout)
+        Read(byte[] bytes, string path, CancellationToken token, out int? nativeVersion, out WorkbookPackageLayout? workbookLayout,
+            out WordPackageLayout? wordLayout)
     {
         nativeVersion = null;
         workbookLayout = null;
+        wordLayout = null;
         var prefix = bytes.AsSpan();
         if (prefix.StartsWith(PackageMarker))
         {
@@ -546,7 +566,7 @@ public static partial class DocumentStore
             return (document, DocumentFormat.Works, NativeNotices(version), false);
         }
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
-            return OpenDocumentPresentation.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout);
+            return OpenDocumentPresentation.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout, out wordLayout);
         if (CompoundFileReader.Matches(prefix))
             return BinaryPresentation.Read(bytes, token);
         if (prefix.StartsWith("%PDF-"u8) || PdfFileHeader.HasOffsetHeader(prefix))
@@ -602,7 +622,7 @@ public static partial class DocumentStore
             DocumentFormat.Text => Utf8.GetBytes(TextProjection((TextDocument)document)),
             DocumentFormat.Csv or DocumentFormat.Tsv => Utf8.GetBytes(DelimitedText.Write((WorkbookDocument)document, format == DocumentFormat.Csv ? ',' : '\t', token)),
             DocumentFormat.Odp => OpenDocumentPresentation.Write((PresentationDocument)document, token),
-            _ when format == DocumentFormat.Docx || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
+            _ when format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
                 OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),
             _ => throw new NotSupportedException()

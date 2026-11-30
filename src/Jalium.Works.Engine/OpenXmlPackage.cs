@@ -21,7 +21,7 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace Id = "https://works.jalium.app/identity/1";
 
     internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(byte[] bytes, CancellationToken token,
-        out WorkbookPackageLayout? workbookLayout)
+        out WorkbookPackageLayout? workbookLayout, out WordPackageLayout? wordLayout)
     {
         using var package = new PackageReader(bytes, token);
         var root = package.Related("", "officeDocument")
@@ -32,23 +32,23 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("OOXML-SIGNATURE", "数字签名", "编辑后的副本会失去源文件签名。"));
         var format = main.Name.LocalName switch
         {
-            "document" when main.Name.Namespace == W || main.Name.NamespaceName == StrictWordNamespace => DocumentFormat.Docx,
+            "document" when main.Name.Namespace == W || main.Name.NamespaceName == StrictWordNamespace => WordFormat(),
             "workbook" when main.Name.Namespace == S || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/spreadsheetml/main" => WorkbookFormat(),
             "presentation" when main.Name.Namespace == P || main.Name.NamespaceName == "http://purl.oclc.org/ooxml/presentationml/main" => PresentationFormat(),
             _ => throw new NotSupportedException("主部件不属于受支持的 OOXML 文字、工作簿或演示格式。")
         };
 
         if (main.Name.NamespaceName.StartsWith("http://purl.oclc.org/ooxml/", StringComparison.Ordinal))
-            notices.Add(Loss("OOXML-STRICT", root, "源文件使用 Strict OOXML，编辑副本会写为 Transitional。"));
-
-        if (!format.IsPresentationPackage() && !format.IsWorkbookPackage() &&
-            package.Parts.Any(part => part.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase)))
-            notices.Add(Loss("OOXML-MACRO", "宏项目", "当前版本不会执行宏。重新生成的文件无法保留 VBA 项目。"));
+            notices.Add(Loss("OOXML-STRICT", root, "源文件使用 Strict OOXML，重建的文件会写为 Transitional。"));
 
         var inspector = format.IsWorkbookPackage() ? new WorkbookPackageInspector(package, root, main) : null;
+        wordLayout = null;
         OfficeDocument document = format switch
         {
-            DocumentFormat.Docx => ReadText(package, root, main, notices),
+            _ when format.IsWordPackage() => ReadText(package, root, main, notices, out wordLayout) with
+            {
+                VbaProject = ReadWordVba(package, root, format, notices)
+            },
             _ when format.IsWorkbookPackage() => ReadWorkbook(package, root, main, notices, format, inspector),
             _ when format.IsPresentationPackage() => ReadPresentation(package, root, main, notices) with
             {
@@ -57,7 +57,7 @@ internal static partial class OpenXmlFormat
             _ => throw new NotSupportedException()
         };
         if (package.Parts.Any(part => part.StartsWith("customXml/", StringComparison.OrdinalIgnoreCase) &&
-            (format != DocumentFormat.Docx || !package.IsModeledWordCustomXmlPart(part)) ||
+            (!format.IsWordPackage() || !package.IsModeledWordCustomXmlPart(part)) ||
             part.Contains("/embeddings/", StringComparison.OrdinalIgnoreCase) && !package.WasRead(part) ||
             part.Contains("/customUI/", StringComparison.OrdinalIgnoreCase)))
             notices.Add(Loss("OOXML-EMBEDDED", "扩展部件", "部分自定义 XML 或嵌入内容仅随原文件保留。"));
@@ -69,6 +69,13 @@ internal static partial class OpenXmlFormat
         var distinct = notices.DistinctBy(notice => (notice.Code, notice.Location)).ToImmutableArray();
         workbookLayout = inspector?.Layout();
         return (document, format, distinct, true);
+
+        DocumentFormat WordFormat()
+        {
+            if (WordPackageFormat.Identify(package.ContentTypeOf(root)) is { } identified) return identified;
+            notices.Add(Loss("DOC-PACKAGE-TYPE", root, "无法识别 Word 主部件类型。编辑副本会使用所选的标准 Word 格式。"));
+            return DocumentFormat.Docx;
+        }
 
         DocumentFormat WorkbookFormat()
         {
@@ -95,7 +102,7 @@ internal static partial class OpenXmlFormat
         {
             switch (document)
             {
-                case TextDocument text: WriteText(package, text); break;
+                case TextDocument text: WriteText(package, text, format); break;
                 case WorkbookDocument workbook: WriteWorkbook(package, workbook, format); break;
                 case PresentationDocument presentation: WritePresentation(package, presentation, format); break;
                 default: throw new NotSupportedException();
@@ -244,9 +251,9 @@ internal static partial class OpenXmlFormat
         internal CancellationToken Cancellation => _token;
 
         internal IEnumerable<string> UnmodeledParts(DocumentFormat format) => _parts.Keys.Where(part =>
-            (!_readParts.Contains(part) || format == DocumentFormat.Docx && part.StartsWith("customXml/", StringComparison.OrdinalIgnoreCase) &&
+            (!_readParts.Contains(part) || format.IsWordPackage() && part.StartsWith("customXml/", StringComparison.OrdinalIgnoreCase) &&
                 !IsModeledWordCustomXmlPart(part)) &&
-            !(UsesWorksIdentities && (format == DocumentFormat.Docx && part == "word/styles.xml"
+            !(UsesWorksIdentities && (format.IsWordPackage() && part == "word/styles.xml"
                 || format.IsPresentationPackage() && part == "ppt/notesMasters/notesMaster1.xml")));
 
         internal string? Related(string from, string type, string? relationshipId = null)

@@ -535,7 +535,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             Title = pdfOnly ? "打开 PDF" : "在 Jalium Works 中打开",
             Filter = pdfOnly ? "PDF 文档 (*.pdf)|*.pdf" :
-                $"支持的文件|*.docx;*.docm;{WorkbookPackageFormat.OpenFilePatterns};{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.jnotes;*.eml;*.ics;*.vcf|工作簿|{WorkbookPackageFormat.OpenFilePatterns}|演示文稿|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
+                $"支持的文件|{WordPackageFormat.OpenFilePatterns};{WorkbookPackageFormat.OpenFilePatterns};{PresentationPatterns};*.pdf;*.jwork;*.txt;*.csv;*.tsv;*.jnotes;*.eml;*.ics;*.vcf|Word 文档和模板|{WordPackageFormat.OpenFilePatterns}|工作簿|{WorkbookPackageFormat.OpenFilePatterns}|演示文稿|{PresentationPatterns}|笔记 (*.jnotes)|*.jnotes|邮件 (*.eml)|*.eml|日历 (*.ics)|*.ics|联系人 (*.vcf)|*.vcf|任意文件 (*.*)|*.*",
             Multiselect = true
         };
         if (picker.ShowDialog(_window) != true)
@@ -683,12 +683,14 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             const string worksFilter = "Works 文件 (*.jwork)|*.jwork";
             var destinations = upgradesWorks ? null : doc.Kind switch
             {
+                DocumentKind.Text => WordDestinations,
                 DocumentKind.Workbook => WorkbookDestinations,
                 DocumentKind.Presentation => PresentationDestinations,
                 _ => null
             };
             var preferred = upgradesWorks ? DocumentFormat.Works : doc switch
             {
+                TextDocument text => PreferredWordSaveFormat(tab.Session.SourceFormat, text),
                 PresentationDocument deck => PreferredPresentationSaveFormat(tab.Session.SourceFormat, deck),
                 WorkbookDocument workbook => PreferredWorkbookSaveFormat(tab.Session.SourceFormat, workbook),
                 _ => DocumentStore.DefaultFormat(doc.Kind)
@@ -697,8 +699,13 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             bool chooseFormat = OperatingSystem.IsLinux() && destinations is not null;
             if (chooseFormat)
             {
-                if (await SelectOfficeSaveFormatAsync(destinations!, preferred,
-                    doc.Kind == DocumentKind.Workbook ? "保存工作簿" : "保存演示文稿") is not { } chosen) return false;
+                string title = doc.Kind switch
+                {
+                    DocumentKind.Workbook => "保存工作簿",
+                    DocumentKind.Presentation => "保存演示文稿",
+                    _ => "保存文档"
+                };
+                if (await SelectOfficeSaveFormatAsync(destinations!, preferred, title) is not { } chosen) return false;
                 preferred = chosen;
             }
             int filterIndex = 1;
@@ -711,9 +718,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
             else if (!upgradesWorks)
             {
-                filter = doc.Kind == DocumentKind.Text
-                    ? $"Word 文档 (*.docx)|*.docx|{worksFilter}|纯文本 (*.txt)|*.txt"
-                    : "PDF 文件 (*.pdf)|*.pdf";
+                filter = "PDF 文件 (*.pdf)|*.pdf";
             }
             var picker = new SaveFileDialog
             {

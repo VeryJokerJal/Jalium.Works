@@ -469,7 +469,7 @@ public sealed partial class DocumentSession
         }
         if (document is TextDocument text)
         {
-            var refreshed = source?.Format == DocumentFormat.Docx ? TextTableFormulaCalculation.Refresh(text, cancellationToken) : text;
+            var refreshed = source?.Format.IsWordPackage() == true ? TextTableFormulaCalculation.Refresh(text, cancellationToken) : text;
             document = TextHeadingReferences.Refresh(refreshed, cancellationToken);
             if (source is not null && !ReferenceEquals(text, document)) source = source with { Original = document };
         }

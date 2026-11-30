@@ -133,7 +133,7 @@ public sealed class WorkbookPackageFormatTests
     private static void Apply(WorksSession session, DocumentEdit edit) =>
         Assert.True(session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "workbook-package-test", [edit])).Changed);
 
-    private static byte[] OpaqueProject()
+    internal static byte[] OpaqueProject()
     {
         const uint End = 0xffff_fffe, Free = 0xffff_ffff;
         var bytes = new byte[3 * 512];

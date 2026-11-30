@@ -131,6 +131,8 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextStyleSheet? Styles { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WordVbaProject? VbaProject { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? DefaultTabWidth { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IgnoreHangingIndentForNumberingTab { get; init; }

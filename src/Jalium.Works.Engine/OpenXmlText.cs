@@ -12,7 +12,7 @@ internal static partial class OpenXmlFormat
     private static string InheritedPageSetupKey(int section) => $"section:{section}:inheritedPageSetup";
 
     private static TextDocument ReadText(PackageReader package, string part, XElement main,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
+        ImmutableArray<CompatibilityNotice>.Builder notices, out WordPackageLayout? nativeLayout)
     {
         var body = Child(main, "body") ?? throw new InvalidDataException("文字文档缺少正文。");
         var paragraphs = ImmutableArray.CreateBuilder<TextParagraph>();
@@ -35,15 +35,19 @@ internal static partial class OpenXmlFormat
         var tableStyleIds = tableStyles?.Styles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
         var elements = body.Elements().ToArray();
+        var editable = ImmutableDictionary.CreateBuilder<Guid, int>();
         int tableIndex = 0;
-        foreach (var element in elements)
+        for (int position = 0; position < elements.Length; position++)
         {
             package.CheckCancellation();
+            var element = elements[position];
             if (element.Name.LocalName == "p")
             {
                 var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
                     numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures, styleIds: styleIds);
                 paragraphs.Add(paragraph);
+                if (element.Name.Namespace == main.Name.Namespace && WordLiteralTextNodes(element) is { Length: > 0 })
+                    editable[paragraph.Id] = position;
                 if (Child(Child(element, "pPr"), "sectPr") is { } section)
                 {
                     if (sectionEnds.Count == TextSections.MaximumBreaks)
@@ -123,10 +127,11 @@ internal static partial class OpenXmlFormat
             });
         }
         if (package.RelationshipTypes(part).Any(type => type is not ("styles" or "settings" or "webSettings" or "fontTable" or "theme" or "header" or "footer" or "hyperlink" or "image" or "numbering" or
-                "comments" or "commentsExtended" or "commentAnchors" or "footnotes" or "endnotes" or "customXml" or "glossaryDocument" or "chart")))
+                "comments" or "commentsExtended" or "commentAnchors" or "footnotes" or "endnotes" or "customXml" or "glossaryDocument" or "chart" or "vbaProject")))
             notices.Add(Loss("DOC-RELATIONS", part, "部分未识别的关联对象需要在源文件中保留。"));
         if (paragraphs.Count == 0)
             paragraphs.Add(new TextParagraph(package.Identity("paragraph:0"), [new TextRun("")]));
+        nativeLayout = package.IdentityPart is null || package.IdentityIsReadable ? new(editable.ToImmutable()) : null;
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {
@@ -629,11 +634,12 @@ internal static partial class OpenXmlFormat
         bool? ParagraphFlag(string name) => Child(properties, name) is { } flag ? PageFlag(flag) : null;
     }
 
-    private static void WriteText(PackageWriter package, TextDocument document)
+    private static void WriteText(PackageWriter package, TextDocument document, DocumentFormat format)
     {
         const string part = "word/document.xml";
         var content = new List<XElement>();
         var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
+        if (format.AllowsWordVba() && document.VbaProject is { } project) WriteWordVba(package, project, relationships);
         var notes = new WordNoteWriter(package, document, relationships);
         var navigation = new TextNavigationWriter(package, document, new WordCommentWriter(package, document, relationships),
             new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document),
@@ -686,7 +692,7 @@ internal static partial class OpenXmlFormat
                 content.Add(WriteTable(package, table, $"table:{tableIndex++}", tableGroups, navigation, pictures, numbering, controls, tableStyles));
         }
         controls.WriteParts();
-        package.Main(part, "application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml",
+        package.Main(part, WordPackageFormat.MainContentType(format),
             new XElement(W + "document", new XAttribute(XNamespace.Xmlns + "w", W), new XAttribute(XNamespace.Xmlns + "r", R),
                 new XAttribute(XNamespace.Xmlns + "m", Omml),
                 new XAttribute(XNamespace.Xmlns + "w14", Word14), new XAttribute(XNamespace.Xmlns + "w15", Word15),

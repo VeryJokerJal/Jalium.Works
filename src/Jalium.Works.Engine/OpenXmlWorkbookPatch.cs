@@ -21,7 +21,7 @@ internal static partial class OpenXmlFormat
         if (structure is not null && layout is not null)
         {
             PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
-            string identities = PreserveWorkbookIdentities(package, parts);
+            string identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             PatchStructureTables(package, original, structure.Baseline, layout, parts, identities);
         }
         if (edit is not null && layout is not null)
@@ -34,7 +34,7 @@ internal static partial class OpenXmlFormat
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
                 !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
-            if (structure is null) PreserveWorkbookIdentities(package, parts);
+            if (structure is null) PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
         }
         if (structure is not null || edit is not null)
         {
@@ -355,7 +355,7 @@ internal static partial class OpenXmlFormat
         removed.Add(chain);
     }
 
-    private static string PreserveWorkbookIdentities(PackageReader package, Dictionary<string, XElement> parts)
+    private static string PreservePackageIdentityScope(PackageReader package, Dictionary<string, XElement> parts, string stem)
     {
         var name = package.IdentityPart;
         if (name is not null)
@@ -368,7 +368,6 @@ internal static partial class OpenXmlFormat
             }
             return name;
         }
-        string stem = "jalium/workbook-identities";
         name = stem + ".xml";
         for (int suffix = 1; package.ContainsPart(name); suffix++) name = $"{stem}-{suffix}.xml";
         parts.Add(name, new XElement(Id + "identities", new XAttribute("sourceScope", package.IdentityScope)));

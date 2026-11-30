@@ -68,6 +68,25 @@ Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTe
 
 `WordSdk.ProofreadAsync` 返回带文档、修订、段落和字符范围的建议。宿主可用 `IWordProofingProvider` 提供拼写、语法、自动更正、同义词和语言检测。建议通过 `WordSdk.AcceptProofingSuggestion` 进入可撤销的文档编辑，校验当前修订和原文，维护现有批注锚点。Word 默认提供有限的离线规则；宿主可通过字典流接口读取和保存个人词典。
 
+## Word 文件与模板
+
+`WordSdk.OpenAsync` 根据主部件识别 DOCX、DOCM、DOTX 和 DOTM。`WorksSession.SourceFormat` 返回实际格式。使用 `SaveAsync` 或 `SaveCopyAsync` 写入所选格式。桌面可从模板页的「从本地模板新建」打开 DOTX 或 DOTM，SDK 可从路径调用 `CreateFromTemplateAsync`，也可用 `CreateFromTemplate` 从已打开的模板会话创建文档。
+
+```csharp
+await using var document = await WordSdk.CreateFromTemplateAsync("Review.dotm");
+const string output = "Quarterly Review.docx";
+var preview = document.PreviewSave(output);
+if (!preview.RequiresConfirmation && !preview.RequiresNewDestination)
+    await document.SaveAsync(output);
+else
+    foreach (var notice in preview.Notices)
+        Console.WriteLine(notice.Message);
+```
+
+新文档继承受支持的内容、样式与版式，并获得独立文档标识。模板的 VBA 项目留在模板文件中。直接打开 DOCM 或 DOTM 时，`TextDocument.VbaProject` 提供原始项目及补充数据字节，写入 DOCM、DOTM 或 JWORK 可保留两者。`EXPORT-DOC-VBA` 提示无宏格式会省略这些数据。Works 将 VBA 作为文件内容处理，宏执行由支持 VBA 的宿主负责。 [Word 文件类型](https://learn.microsoft.com/en-us/office/compatibility/xml-file-name-extension-reference-for-office) · [VBA 补充数据部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro2/eda1154f-a71a-42f2-9c2f-42cf7e76c181)
+
+在原格式保存时，`DOC-PACKAGE-PRESERVED` 表示本次对已有正文段落的改字可以更新原包，保留源 XML 关系、VBA、页眉页脚及其他独立部件。Strict DOCX 也可沿用原方言。源包级数字签名和需要重建的内容会走兼容性预览，使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
+
 ## Word 查找与替换
 
 `WordSdk.Find` 返回精确的源文本、UTF-16 偏移、上下文和段落、单元格或附属内容的稳定标识。`WordSearchOptions.Scope` 可组合正文、表格、页眉页脚、脚注尾注、批注、文本框和艺术字。`Selection` 可限定一个或连续多个段落和单元格。`Format` 筛选文字的有效粗体、斜体或下划线，可单独使用，也可和关键词组合。
