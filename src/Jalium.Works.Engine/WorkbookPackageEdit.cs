@@ -5,7 +5,8 @@ namespace Jalium.Works.Engine;
 internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style);
 
 internal sealed record WorkbookPackageEdit(
-    ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, int FormulaCount, bool ContentChanged,
+    ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
+    int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices)
 {
     private const int MaximumCalculatedFormulas = 20_000;
@@ -22,7 +23,7 @@ internal sealed record WorkbookPackageEdit(
         return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable() };
     }
 
-    internal static WorkbookPackageEdit? ForCells(WorkbookDocument previous, WorkbookDocument current, WorkbookPackageLayout source,
+    internal static WorkbookPackageEdit? ForChanges(WorkbookDocument previous, WorkbookDocument current, WorkbookPackageLayout source,
         out CompatibilityNotice? blocked)
     {
         blocked = null;
@@ -31,11 +32,12 @@ internal sealed record WorkbookPackageEdit(
             return null;
 
         var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<WorkbookCellPatch>>();
+        var grids = ImmutableDictionary.CreateBuilder<Guid, WorkbookGridPatch>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId);
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
-        bool contentsChanged = false, stylesChanged = false;
+        bool needsRecalculation = false, stylesChanged = false;
         bool formulasChanged = false;
         bool rebuildFormulas = false;
         for (int index = 0; index < current.Sheets.Length; index++)
@@ -44,20 +46,46 @@ internal sealed record WorkbookPackageEdit(
             var baseline = previous.Sheets[index];
             if (ReferenceEquals(sheet, baseline)) continue;
             if (sheet with { Cells = baseline.Cells, FrozenPane = baseline.FrozenPane, SplitView = baseline.SplitView,
-                Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights } != baseline)
+                Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights, RowHeights = baseline.RowHeights,
+                ColumnWidths = baseline.ColumnWidths, ManuallyHiddenRows = baseline.ManuallyHiddenRows,
+                ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = baseline.Charts,
+                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough } != baseline ||
+                WorkbookGridPatch.Create(baseline, sheet) is not { } grid)
                 return null;
 
             var addresses = recorded is null
                 ? ChangedCells(baseline.Cells, sheet.Cells).ToImmutableArray()
                 : [.. recorded[sheet.Id].SelectMany(item => item.Addresses).Distinct()
                     .Where(address => baseline.Cells.GetValueOrDefault(address) != sheet.Cells.GetValueOrDefault(address))];
-            if (!MatchingAutomaticHeights(baseline, sheet, addresses)) return null;
-            if (addresses.IsEmpty) continue;
+            if (addresses.IsEmpty && grid.IsEmpty) continue;
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
             {
                 blocked = Loss("XLS-PACKAGE-COORDINATES", sheet.Name, "工作表的源单元格定位需要重建。编辑副本将按当前可读取的工作表保存。");
                 return null;
             }
+            if (!grid.Columns.IsEmpty && !native.OrderedColumnRanges)
+            {
+                blocked = Loss("XLS-PACKAGE-COLUMN-COORDINATES", sheet.Name, "源工作表的列范围重叠或坐标无效。列编辑需要另存为副本。");
+                return null;
+            }
+            if (grid.ChangesRowVisibility && (native.DefaultRowsHidden || native.UnmodeledRowFilters ||
+                native.NativeAdvancedFilter && !WorksheetFilters.HasActive(baseline)) &&
+                grid.Rows.Any(row => row.Visibility && sheet.ManuallyHiddenRows.BinarySearch(row.Index) < 0))
+            {
+                blocked = Loss("XLS-PACKAGE-ROW-VISIBILITY", sheet.Name, "源文件的行可见性还依赖无法区分的筛选或默认隐藏设置。显示这些行需要另存副本。");
+                return null;
+            }
+            if (grid.ChangesVisibility && !native.CanUpdateManualVisibility)
+            {
+                blocked = Loss("XLS-PACKAGE-MANUAL-VISIBILITY", sheet.Name, "源文件的手动隐藏记录无法安全更新。可将行列编辑另存为副本。");
+                return null;
+            }
+            if (!grid.IsEmpty)
+            {
+                grids.Add(sheet.Id, grid);
+                needsRecalculation |= grid.ChangesRowVisibility;
+            }
+            if (addresses.IsEmpty) continue;
 
             int richChanges = 0;
             CellAddress firstRich = default;
@@ -70,7 +98,7 @@ internal sealed record WorkbookPackageEdit(
                     oldCell?.ImportedCacheKind != newCell?.ImportedCacheKind;
                 bool style = oldCell?.Style != newCell?.Style && (newCell is not null || !content);
                 stylesChanged |= style;
-                contentsChanged |= content;
+                needsRecalculation |= content;
                 patches.Add(new(address, content, style));
                 if (!content) continue;
                 string location = $"{sheet.Name}!{address}";
@@ -96,7 +124,7 @@ internal sealed record WorkbookPackageEdit(
                     $"已编辑的 {richChanges} 个富文本单元格将保存为新内容，其中原有的字符级格式仅随原件保留。"));
             changed.Add(sheet.Id, patches.MoveToImmutable());
         }
-        if (changed.Count == 0 || rebuildFormulas) return null;
+        if ((changed.Count == 0 && grids.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -108,7 +136,7 @@ internal sealed record WorkbookPackageEdit(
             return null;
         }
 
-        bool hasFormulas = contentsChanged && formulaCount > 0;
+        bool hasFormulas = needsRecalculation && formulaCount > 0;
         bool updateCaches = hasFormulas && formulaCount <= MaximumCalculatedFormulas && !source.ManualCalculation &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty && current.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty);
         if (hasFormulas)
@@ -123,7 +151,8 @@ internal sealed record WorkbookPackageEdit(
             WorksheetFilters.Active(sheet).Any() || !sheet.PivotTables.IsEmpty))
             notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
-        return new(changed.ToImmutable(), Math.Max(0, formulaCount), contentsChanged, stylesChanged, formulasChanged, updateCaches, notices.ToImmutable());
+        return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
+            updateCaches, notices.ToImmutable());
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)
@@ -141,14 +170,6 @@ internal sealed record WorkbookPackageEdit(
         if (source.UnmodeledStyles)
             yield return Loss("XLS-PACKAGE-REBUILD-STYLE-EXTENSIONS", source.StylesPart ?? "单元格格式",
                 "重建样式表可能省略源样式的扩展属性或原生表格样式定义。");
-    }
-
-    private static bool MatchingAutomaticHeights(Worksheet before, Worksheet after, ImmutableArray<CellAddress> addresses)
-    {
-        if (ReferenceEquals(before.AutomaticRowHeights, after.AutomaticRowHeights)) return true;
-        var remaining = before.AutomaticRowHeights?.RemoveRange(addresses.Select(address => address.Row));
-        return (remaining?.Count ?? 0) == (after.AutomaticRowHeights?.Count ?? 0) &&
-            (remaining is null || remaining.All(pair => after.AutomaticRowHeights?.GetValueOrDefault(pair.Key) == pair.Value));
     }
 
     private static IEnumerable<CellAddress> ChangedCells(ImmutableDictionary<CellAddress, Cell> before,

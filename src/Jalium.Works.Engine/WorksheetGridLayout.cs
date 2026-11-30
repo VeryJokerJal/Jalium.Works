@@ -94,6 +94,7 @@ public sealed class WorksheetGridLayout
     private readonly WorksheetRowVisibility _visibility;
     private readonly WorksheetColumnVisibility _columns;
     private readonly double _base;
+    private readonly double _defaultColumnWidth;
     private readonly int[] _heights;
     private readonly double[] _adjustment;
     private readonly int[] _widths;
@@ -103,12 +104,13 @@ public sealed class WorksheetGridLayout
         : this(worksheet, visibility, columns, null) { }
 
     internal WorksheetGridLayout(Worksheet worksheet, WorksheetRowVisibility? visibility, WorksheetColumnVisibility? columns,
-        IReadOnlyDictionary<int, double>? calculatedRowHeights, int digitWidth = 7)
+        IReadOnlyDictionary<int, double>? calculatedRowHeights, int digitWidth = 7, double defaultColumnWidth = ColumnWidth)
     {
         ArgumentNullException.ThrowIfNull(worksheet);
         _visibility = visibility ?? WorksheetRowVisibility.All;
         _columns = columns ?? WorksheetColumnVisibility.All;
         _base = (worksheet.DefaultRowHeight ?? DefaultRowHeightPoints) / PointsPerPixel;
+        _defaultColumnWidth = defaultColumnWidth;
         var heights = worksheet.AutomaticRowHeights ?? ImmutableDictionary<int, double>.Empty;
         if (calculatedRowHeights is { Count: > 0 }) heights = heights.SetItems(calculatedRowHeights);
         if (!worksheet.RowHeights.IsEmpty) heights = heights.SetItems(worksheet.RowHeights);
@@ -126,7 +128,7 @@ public sealed class WorksheetGridLayout
         for (int index = 0; index < widthOverrides.Length; index++)
         {
             _widths[index] = _columns.CountBefore(widthOverrides[index].Key);
-            _columnAdjustment[index + 1] = _columnAdjustment[index] + WidthInPixels(widthOverrides[index].Value, digitWidth) - ColumnWidth;
+            _columnAdjustment[index + 1] = _columnAdjustment[index] + WidthInPixels(widthOverrides[index].Value, digitWidth) - _defaultColumnWidth;
         }
         VisibleRows = _visibility.CountBefore(CellAddress.RowCount);
     }
@@ -139,14 +141,14 @@ public sealed class WorksheetGridLayout
     public double VisibleColumnPosition(int rank)
     {
         int index = Array.BinarySearch(_widths, rank);
-        return rank * ColumnWidth + _columnAdjustment[index >= 0 ? index : ~index];
+        return rank * _defaultColumnWidth + _columnAdjustment[index >= 0 ? index : ~index];
     }
 
     /// <summary>Finds a visible column or the terminal boundary after the last column.</summary>
     public int VisibleColumnAt(double x)
     {
         if (x <= 0) return 0;
-        if (!HasVariableColumnWidths) return (int)Math.Min(VisibleColumns, Math.Floor(x / ColumnWidth));
+        if (!HasVariableColumnWidths) return (int)Math.Min(VisibleColumns, Math.Floor(x / _defaultColumnWidth));
         if (x >= VisibleColumnPosition(VisibleColumns)) return VisibleColumns;
         int left = 0, right = VisibleColumns;
         while (right - left > 1)
@@ -228,7 +230,7 @@ public sealed class WorksheetGridLayout
     internal static bool ValidWidth(double? width) => width is null or (>= 0 and <= 256);
 
     // The XLSX width uses the Normal style font's widest digit at 96 DPI.
-    private static double WidthInPixels(double width, int digitWidth)
+    internal static double WidthInPixels(double width, int digitWidth)
         => Math.Max(1, Math.Floor((width + Math.Floor(128d / digitWidth) / 256) * digitWidth));
 
     internal static double WidthFromPixels(double pixels, int digitWidth) =>

@@ -66,6 +66,7 @@ internal static partial class OpenXmlFormat
         foreach (var item in Items(Child(main, "sheets"), "sheet"))
         {
             package.CheckCancellation();
+            int firstNotice = notices.Count;
             var id = RelationshipId(item);
             var chartSheetPart = id is null ? null : package.Related(part, "chartsheet", id);
             var sheetPart = chartSheetPart ?? (id is null ? null : package.Related(part, "worksheet", id));
@@ -230,7 +231,8 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
-            inspector?.ReadSheet(sheetId, sheetPart, sheet, richStrings!, dynamicCaches.Anchors);
+            inspector?.ReadSheet(sheetId, sheetPart, sheet, richStrings!, dynamicCaches.Anchors,
+                notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
             workbookWindows.ReadWorksheet(sheet, modeledSheet, sheetPart, notices);
             if (view is not null && Flag(view, "tabSelected") && modeledSheet.IsVisible) selectedTabs.Add(sheetId);

@@ -20,8 +20,8 @@ internal static partial class OpenXmlFormat
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
         if (edit is not null && layout is not null)
         {
-            PatchWorkbookCells(package, workbookPart, workbook.Name.Namespace, document, original, edit, layout, parts);
-            if (edit.ContentChanged && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) && !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
+            PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, original, edit, layout, parts);
+            if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) && !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
             if (edit.ChangeCalculationChain) RemoveCalculationChain(package, workbookPart, parts, deleted);
             PreserveWorkbookIdentities(package, parts);
@@ -35,10 +35,11 @@ internal static partial class OpenXmlFormat
         return part;
     }
 
-    private static void PatchWorkbookCells(PackageReader package, string workbookPart, XNamespace ns, WorkbookDocument document, WorkbookDocument original,
+    private static void PatchWorkbookSheets(PackageReader package, string workbookPart, XNamespace ns, WorkbookDocument document, WorkbookDocument original,
         WorkbookPackageEdit edit, WorkbookPackageLayout source, Dictionary<string, XElement> parts)
     {
         var cache = edit.UpdateFormulaCaches ? CalculateChangedCaches(original, document, edit, package.Cancellation) : null;
+        var geometryCalculation = cache?.Calculation;
         string? stylesPart = edit.StylesChanged ? package.Related(workbookPart, "styles") : null;
         var styles = edit.StylesChanged ? new WorkbookPackageStyleEditor(stylesPart is null ? null : package.Xml(stylesPart), ns, original) : null;
         bool removeStringCounts = false;
@@ -47,8 +48,9 @@ internal static partial class OpenXmlFormat
             package.CheckCancellation();
             var sheet = document.Sheets[index];
             var addresses = edit.Cells.GetValueOrDefault(sheet.Id);
+            var grid = edit.Grids.GetValueOrDefault(sheet.Id);
             var cacheEntries = cache?.Cells.GetValueOrDefault(sheet.Id);
-            if (addresses.IsDefaultOrEmpty && cacheEntries is null) continue;
+            if (addresses.IsDefaultOrEmpty && cacheEntries is null && grid is null) continue;
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
                 throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的原生单元格。");
             var part = PackageXml(package, parts, native.Part);
@@ -58,6 +60,11 @@ internal static partial class OpenXmlFormat
                     cache?.Calculation, package.Cancellation);
             if (cacheEntries is not null)
                 PatchFormulaCaches(data, cacheEntries, package.Cancellation);
+            if (grid is not null)
+            {
+                if (grid.ChangesRowVisibility) geometryCalculation ??= new WorkbookCalculation(document);
+                PatchWorksheetGrid(package, part, data, native.Part, original.Sheets[index], sheet, grid, geometryCalculation, parts);
+            }
         }
         if (removeStringCounts && package.Related(workbookPart, "sharedStrings") is { } strings && package.Xml(strings) is { } table &&
             (table.Attribute("count") is not null || table.Attribute("uniqueCount") is not null))
@@ -68,7 +75,8 @@ internal static partial class OpenXmlFormat
         }
         if (styles?.Changed == true)
         {
-            stylesPart ??= AttachWorkbookStyles(package, workbookPart, ns, parts);
+            stylesPart ??= AttachLocalWorkbookPart(package, workbookPart, "styles", (ns == S ? OfficeRelationship : StrictRelationship) + "styles",
+                SheetMime + "styles+xml", "rIdWorksStyles", parts);
             parts[stylesPart] = styles.Stylesheet;
         }
     }
@@ -137,9 +145,6 @@ internal static partial class OpenXmlFormat
                     }
                 }
             }
-            if (previous.AutomaticRowHeights?.ContainsKey(entries.Key) == true &&
-                sheet.AutomaticRowHeights?.ContainsKey(entries.Key) != true)
-                row.SetAttributeValue("ht", null);
             if (hasRow || !row.HasElements) continue;
             if (rowPosition < nativeRows.Length) nativeRows[rowPosition].AddBeforeSelf(row);
             else data.Add(row);
@@ -151,7 +156,7 @@ internal static partial class OpenXmlFormat
     private static int[]? ReadColumnStyleIndices(XElement worksheet)
     {
         int[]? indices = null;
-        foreach (var column in Items(Child(worksheet, "cols"), "col"))
+        foreach (var column in NativeWorksheetColumns(worksheet))
         {
             if (Attr(column, "style") is not { } value) continue;
             int start = Integer(Attr(column, "min")), end = Integer(Attr(column, "max"));
@@ -162,21 +167,24 @@ internal static partial class OpenXmlFormat
         return indices;
     }
 
-    private static string AttachWorkbookStyles(PackageReader package, string workbook, XNamespace ns, Dictionary<string, XElement> parts)
+    private static string AttachLocalWorkbookPart(PackageReader package, string ownerPart, string nameStem, string type,
+        string contentType, string preferredId, Dictionary<string, XElement> parts)
     {
-        int slash = workbook.LastIndexOf('/') + 1;
-        string owner = workbook[..slash];
-        string name = "styles.xml";
-        for (int suffix = 1; package.ContainsPart(owner + name); suffix++) name = $"works-styles-{suffix}.xml";
-        var relationships = PackageXml(package, parts, owner + "_rels/" + workbook[slash..] + ".rels");
+        int slash = ownerPart.LastIndexOf('/') + 1;
+        string owner = ownerPart[..slash];
+        string name = nameStem + ".xml";
+        for (int suffix = 1; package.ContainsPart(owner + name) || parts.ContainsKey(owner + name); suffix++) name = $"{nameStem}-{suffix}.xml";
+        string relations = owner + "_rels/" + ownerPart[slash..] + ".rels";
+        if (!parts.TryGetValue(relations, out var relationships))
+            parts.Add(relations, relationships = package.ContainsPart(relations) ? package.Xml(relations) : new XElement(Relations + "Relationships"));
         var ids = relationships.Elements(Relations + "Relationship").Select(item => Attr(item, "Id")).ToHashSet(StringComparer.Ordinal);
-        string relationship = "rIdWorksStyles";
-        for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"rIdWorksStyles{suffix}";
+        string relationship = preferredId;
+        for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"{preferredId}{suffix}";
         relationships.Add(new XElement(Relations + "Relationship", new XAttribute("Id", relationship),
-            new XAttribute("Type", (ns == S ? OfficeRelationship : StrictRelationship) + "styles"), new XAttribute("Target", name)));
+            new XAttribute("Type", type), new XAttribute("Target", name)));
         string path = owner + name;
         PackageXml(package, parts, "[Content_Types].xml").Add(new XElement(Types + "Override",
-            new XAttribute("PartName", "/" + path), new XAttribute("ContentType", SheetMime + "styles+xml")));
+            new XAttribute("PartName", "/" + path), new XAttribute("ContentType", contentType)));
         return path;
     }
 

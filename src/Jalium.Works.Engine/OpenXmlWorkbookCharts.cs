@@ -8,21 +8,24 @@ internal static partial class OpenXmlFormat
 {
     private static readonly XNamespace ChartXml = "http://schemas.openxmlformats.org/drawingml/2006/chart";
     private static readonly XNamespace WorksheetDrawing = "http://schemas.openxmlformats.org/drawingml/2006/spreadsheetDrawing";
+    private static readonly XNamespace StrictWorksheetDrawing = "http://purl.oclc.org/ooxml/drawingml/spreadsheetDrawing";
     private const string ChartMime = "application/vnd.openxmlformats-officedocument.drawingml.chart+xml";
     private const string DrawingMime = "application/vnd.openxmlformats-officedocument.drawing+xml";
 
     private static bool TryReadChartAnchor(XElement element, out WorksheetChartAnchor anchor)
     {
         anchor = null!;
-        if (element.Name == WorksheetDrawing + "absoluteAnchor" && element.Element(WorksheetDrawing + "pos") is { } position &&
+        var ns = element.Name.Namespace;
+        if (ns != WorksheetDrawing && ns != StrictWorksheetDrawing) return false;
+        if (element.Name == ns + "absoluteAnchor" && element.Element(ns + "pos") is { } position &&
             TryLong(Attr(position, "x"), out long absoluteX) && TryLong(Attr(position, "y"), out long absoluteY) &&
             TryReadExtent(element, out long absoluteWidth, out long absoluteHeight))
         {
             anchor = new(default, Width: absoluteWidth, Height: absoluteHeight, Absolute: new(absoluteX, absoluteY));
             return true;
         }
-        if (!ReadMarker(element.Element(WorksheetDrawing + "from"), out var from)) return false;
-        if (element.Name == WorksheetDrawing + "twoCellAnchor" && ReadMarker(element.Element(WorksheetDrawing + "to"), out var to))
+        if (!ReadMarker(element.Element(ns + "from"), out var from)) return false;
+        if (element.Name == ns + "twoCellAnchor" && ReadMarker(element.Element(ns + "to"), out var to))
         {
             var behavior = Attr(element, "editAs") switch
             {
@@ -33,7 +36,7 @@ internal static partial class OpenXmlFormat
             anchor = new WorksheetChartAnchor(from, to, Behavior: behavior);
             return true;
         }
-        if (element.Name != WorksheetDrawing + "oneCellAnchor" || !TryReadExtent(element, out long width, out long height))
+        if (element.Name != ns + "oneCellAnchor" || !TryReadExtent(element, out long width, out long height))
             return false;
         anchor = new WorksheetChartAnchor(from, Width: width, Height: height);
         return true;

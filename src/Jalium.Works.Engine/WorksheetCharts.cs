@@ -366,17 +366,24 @@ internal static class WorkbookCharts
             if (chart.Anchor.To is null || chart.Anchor.Behavior == WorksheetChartAnchorBehavior.MoveAndResize) continue;
             var prior = before.Charts.FirstOrDefault(item => item.Id == chart.Id);
             if (prior is null) continue;
-            var bounds = old.ChartBounds(prior.Anchor);
-            if (bounds.Width <= 0 || bounds.Height <= 0) continue;
-            bool fixedPosition = chart.Anchor.Behavior == WorksheetChartAnchorBehavior.Fixed;
-            var start = fixedPosition ? next.MarkerAt(bounds.X, bounds.Y) : chart.Anchor.From;
-            var (x, y) = fixedPosition ? (bounds.X, bounds.Y) : next.MarkerPosition(start);
-            var anchor = chart.Anchor with { From = start, To = next.MarkerAt(x + bounds.Width, y + bounds.Height) };
+            var anchor = ResizeAnchor(prior.Anchor, chart.Anchor, old, next);
             var updated = chart with { Anchor = anchor };
             if (!Valid(updated)) throw new InvalidOperationException("更改后图表超出锚点坐标范围。");
             if (updated != chart) charts = charts.SetItem(i, updated);
         }
         return charts == after.Charts ? after : after with { Charts = charts };
+    }
+
+    internal static WorksheetChartAnchor ResizeAnchor(WorksheetChartAnchor original, WorksheetChartAnchor target,
+        WorksheetGridLayout previousGrid, WorksheetGridLayout currentGrid)
+    {
+        if (target.To is null || target.Behavior == WorksheetChartAnchorBehavior.MoveAndResize) return target;
+        var bounds = previousGrid.ChartBounds(original);
+        if (bounds.Width <= 0 || bounds.Height <= 0) return target;
+        bool fixedPosition = target.Behavior == WorksheetChartAnchorBehavior.Fixed;
+        var start = fixedPosition ? currentGrid.MarkerAt(bounds.X, bounds.Y) : target.From;
+        var (x, y) = fixedPosition ? (bounds.X, bounds.Y) : currentGrid.MarkerPosition(start);
+        return target with { From = start, To = currentGrid.MarkerAt(x + bounds.Width, y + bounds.Height) };
     }
 }
 

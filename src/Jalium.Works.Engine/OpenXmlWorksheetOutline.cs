@@ -31,7 +31,7 @@ internal static partial class OpenXmlFormat
         var columnMarkers = new HashSet<int>();
         var hiddenColumns = new SortedSet<int>();
         var widths = ImmutableDictionary.CreateBuilder<int, double>();
-        foreach (var column in Items(Child(sheet, "cols"), "col"))
+        foreach (var column in NativeWorksheetColumns(sheet))
         {
             package.CheckCancellation();
             int first = Integer(Attr(column, "min"), 0) - 1;

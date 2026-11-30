@@ -274,6 +274,123 @@ public sealed class WorkbookSourcePreservationTests
         Assert.NotEmpty(output.ToArray());
     }
 
+    [Fact]
+    public async Task NativeGridSizingSplitsColumnBandsAndKeepsSparseRowsAndSourceMetadata()
+    {
+        using var source = Rewrite(await Source(), archive => Mutate(archive, Inputs, sheet =>
+        {
+            sheet.Element(Sheet + "sheetData")!.AddBeforeSelf(new XElement(Sheet + "cols",
+                new XElement(Sheet + "col", new XAttribute("min", 5), new XAttribute("max", 7), new XAttribute("width", 14),
+                    new XAttribute("style", 0), new XAttribute("bestFit", 1), new XAttribute(Extension + "role", "preserve"))));
+            var row = sheet.Descendants(Sheet + "row").Last();
+            row.SetAttributeValue("ht", 32);
+            row.SetAttributeValue("customHeight", 1);
+            row.SetAttributeValue(Extension + "role", "row metadata");
+        }));
+        var original = Entries(source.ToArray());
+        await using var work = await Open(source.ToArray());
+        var sheet = ExcelSdk.GetDocument(work).Sheets[0];
+        Assert.True(ExcelSdk.SetColumnWidth(work, sheet.Id, WorksheetSelection.Single(Single("F2")), 31).Changed);
+        Assert.True(ExcelSdk.AutoFitRows(work, sheet.Id, WorksheetSelection.Single(Single("A2"))).Changed);
+        Set(work, new SetWorksheetRowHeight(sheet.Id, 900_000, 45));
+
+        Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+        byte[] bytes = await Save(work);
+        var result = Entries(bytes);
+        foreach (var part in new[] { Chain, WorkbookRelationships, ExtensionPart, Totals, "xl/styles.xml", "xl/workbook.xml" })
+            Assert.Equal(original[part], result[part]);
+        var formatted = Xml(result[Inputs]);
+        var ranges = formatted.Descendants(Sheet + "col").ToArray();
+        Assert.Equal(["5", "6", "7"], ranges.Select(column => Attr(column, "min")));
+        Assert.Equal(["5", "6", "7"], ranges.Select(column => Attr(column, "max")));
+        Assert.Equal(["14", "31", "14"], ranges.Select(column => Attr(column, "width")));
+        Assert.Equal(["1", null, "1"], ranges.Select(column => Attr(column, "bestFit")));
+        Assert.All(ranges, column =>
+        {
+            Assert.Equal("0", Attr(column, "style"));
+            Assert.Equal("preserve", column.Attribute(Extension + "role")?.Value);
+        });
+        var rows = formatted.Descendants(Sheet + "row").ToArray();
+        Assert.Equal(["1", "2", "900001"], rows.Select(row => Attr(row, "r")));
+        Assert.Null(rows[1].Attribute("ht"));
+        Assert.Equal("row metadata", rows[1].Attribute(Extension + "role")?.Value);
+        Assert.Equal("45", Attr(rows[2], "ht"));
+        Assert.Empty(rows[2].Elements());
+        await using var reopened = await Open(bytes);
+        var savedSheet = ExcelSdk.GetDocument(reopened).Sheets[0];
+        Assert.Equal(31, savedSheet.ColumnWidths[5]);
+        Assert.Equal(45, savedSheet.RowHeights[900_000]);
+        Assert.False(savedSheet.RowHeights.ContainsKey(1));
+    }
+
+    [Fact]
+    public async Task ManualVisibilityTracksFilterAndOutlineOverlapAcrossNativeSavesAndUndo()
+    {
+        var sheet = Worksheet.Create("Filtered") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty
+                .Add(At("A1"), new("状态")).Add(At("B1"), new("金额"))
+                .Add(At("A2"), new("保留")).Add(At("B2"), new("22", CellValueKind.Number))
+                .Add(At("A3"), new("排除")).Add(At("B3"), new("50", CellValueKind.Number))
+                .Add(At("A4"), new("保留")).Add(At("B4"), new("18", CellValueKind.Number))
+                .Add(At("D1"), new("=SUBTOTAL(109,B2:B4)")),
+            AutoFilter = new(new(At("A1"), At("B4")), [new(0, new WorksheetValueFilter(["保留"]))]),
+            Outline = new([new(WorksheetAxis.Column, 5, 6, 1, Collapsed: true)])
+        };
+        await using var seed = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [sheet]));
+        var original = await Save(seed);
+        await using var work = await Open(original);
+        var rows = WorksheetSelection.Single(new(At("A2"), At("A3")));
+        var column = WorksheetSelection.Single(Single("F1"));
+        Assert.True(ExcelSdk.SetAxisVisibility(work, sheet.Id, WorksheetAxis.Row, rows, hidden: true).Changed);
+        Assert.True(ExcelSdk.SetAxisVisibility(work, sheet.Id, WorksheetAxis.Column, column, hidden: true).Changed);
+        Assert.True(work.Undo());
+        Assert.Empty(ExcelSdk.GetDocument(work).Sheets[0].ManuallyHiddenColumns);
+        Assert.True(work.Redo());
+        Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+
+        byte[] first = await Save(work);
+        var parts = Entries(first);
+        Assert.Equal("18", StoredCell(parts, Inputs, "D1").Element(Sheet + "v")!.Value);
+        Assert.True(XNode.DeepEquals(Xml(Entries(original)[Inputs]).Element(Sheet + "autoFilter"), Xml(parts[Inputs]).Element(Sheet + "autoFilter")));
+        await using var reopened = await Open(first);
+        var loaded = ExcelSdk.GetDocument(reopened);
+        Assert.Equal([1, 2], loaded.Sheets[0].ManuallyHiddenRows.ToArray());
+        Assert.Equal([5], loaded.Sheets[0].ManuallyHiddenColumns.ToArray());
+        Assert.True(ExcelSdk.SetAxisVisibility(reopened, sheet.Id, WorksheetAxis.Row, rows, hidden: false).Changed);
+        Assert.True(ExcelSdk.SetAxisVisibility(reopened, sheet.Id, WorksheetAxis.Column, column, hidden: false).Changed);
+        byte[] second = await Save(reopened);
+        var savedParts = Entries(second);
+        Assert.Equal("40", StoredCell(savedParts, Inputs, "D1").Element(Sheet + "v")!.Value);
+        var revised = Xml(savedParts[Inputs]);
+        Assert.Equal(["3"], revised.Descendants(Sheet + "row").Where(row => Attr(row, "hidden") == "1").Select(row => Attr(row, "r")));
+        await using var restored = await Open(second);
+        var restoredBook = ExcelSdk.GetDocument(restored);
+        Assert.Empty(restoredBook.Sheets[0].ManuallyHiddenRows);
+        Assert.Empty(restoredBook.Sheets[0].ManuallyHiddenColumns);
+        Assert.False(new WorkbookCalculation(restoredBook).GetColumnVisibility(sheet.Id).IsVisible(5));
+    }
+
+    [Fact]
+    public async Task ShowingRowsWithAnOpaqueSourceFilterRequiresAnExplicitCopy()
+    {
+        using var source = Rewrite(await Source(), archive => Mutate(archive, Inputs, sheet =>
+        {
+            sheet.Descendants(Sheet + "row").Last().SetAttributeValue("hidden", 1);
+            sheet.Element(Sheet + "sheetData")!.AddAfterSelf(new XElement(Sheet + "autoFilter", new XAttribute("ref", "A1:A2"),
+                new XElement(Sheet + "filterColumn", new XAttribute("colId", 0), new XElement(Extension + "unsupportedFilter"))));
+        }));
+        await using var work = await Open(source.ToArray());
+        var sheet = ExcelSdk.GetDocument(work).Sheets[0];
+        Assert.True(ExcelSdk.SetAxisVisibility(work, sheet.Id, WorksheetAxis.Row, WorksheetSelection.Single(Single("A2")), hidden: false).Changed);
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.True(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-ROW-VISIBILITY");
+        using var rejected = new MemoryStream();
+        await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(rejected, WorksFormat.Xlsx));
+        Assert.Equal(0, rejected.Length);
+    }
+
     private static XElement Format(XElement styles, XElement cell) =>
         styles.Element(Sheet + "cellXfs")!.Elements().ElementAt((int)cell.Attribute("s")!);
 

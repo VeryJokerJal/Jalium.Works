@@ -7,6 +7,15 @@ namespace Jalium.Works.Excel;
 
 public static partial class ExcelSdk
 {
+    /// <summary>Hides or shows the selected rows or columns independently of filters and outline groups.</summary>
+    public static EditResult SetAxisVisibility(WorksSession session, Guid sheetId, WorksheetAxis axis, WorksheetSelection selection,
+        bool hidden, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        return ApplyDimensions(session, sheetId, expectedRevision, "excel.axisVisibility",
+            (sheet, _) => new SetWorksheetAxisVisibility(sheet.Id, axis, selection.Areas, hidden));
+    }
+
     /// <summary>Sets the selected columns in XLSX character units. Null restores the default width.</summary>
     public static EditResult SetColumnWidth(WorksSession session, Guid sheetId, WorksheetSelection selection, double? width,
         long? expectedRevision = null) =>

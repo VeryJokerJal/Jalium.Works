@@ -961,6 +961,12 @@ else
 
 字体、数字格式、对齐、填充、边框和保护按需在源样式表添加或复用记录。应用已有命名样式时保留命名样式的继承关系和直接覆盖。纯格式调整保留源单元格的富文本、公式、缓存和计算链。行列结构等编辑需要重建工作表时，`XLS-PACKAGE-REBUILD-*` 提示可能省略的原生字符格式、单元格数据和样式扩展。 [SpreadsheetML 单元格格式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellformats)
 
+### Excel 行列尺寸与可见性
+
+`SetRowHeight` 和 `SetColumnWidth` 接收 `WorksheetSelection`。行高以磅计量，列宽使用 XLSX 的字符单位。`AutoFitRows` 恢复按内容计算行高，`AutoFitColumns` 按显示内容计算并保存所选列宽。`SetAxisVisibility` 接收行或列方向及 `hidden`，可以为多个区域一次提交手动隐藏或显示。各操作支持预期修订和撤销。取消手动隐藏后，原有筛选和折叠依然决定对应行列是否可见。 [SpreadsheetML 行属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.row)
+
+同格式原包保存只修改受影响的稀疏行和列区间，保留整列原生样式、图表数据及关系。对于随单元格移动但保持尺寸的图表和固定位置的图形，会用源网格和可读取的绘图尺寸更新锚点。行可见性改变时可更新受影响的普通公式缓存，例如 `SUBTOTAL`。当源文件另有无法区分的隐藏条件时，`XLS-PACKAGE-ROW-VISIBILITY` 会提示另存副本。
+
 自动计算模式下，`XLS-PACKAGE-RECALC` 说明公式缓存的处理结果。对于可在本地计算的普通公式，保存会更新发生变化的结果，并清除有效性无法确认的普通公式缓存。手动计算和复杂计算设置沿用源配置，相关公式可在 Excel 中重新计算。`XLS-PACKAGE-REFRESH` 提示筛选、数据连接及数据透视相关缓存可在宿主应用刷新。改写富文本单元格会出现 `XLS-PACKAGE-RICH-TEXT`，可在确认后写入同格式副本。签名、难以安全更新的原生单元格和会影响结构的编辑沿用兼容性报告与副本流程。
 
 ## Excel 工作表管理

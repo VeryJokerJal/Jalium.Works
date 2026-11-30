@@ -959,6 +959,17 @@
                       <sdk:WorkButton Height="32" Padding="10,0" Margin="6,0,0,0" Content="移到列前" Command="{Binding StructureCommand}"
                                       CommandParameter="MoveColumns" AccessibleName="移动选中列到目标之前" />
                     </StackPanel>
+                    <StackPanel Orientation="Horizontal" Margin="15,0,0,0">
+                      <Border Width="1" Height="18" Background="{DynamicResource Works.Line}" Margin="0,0,7,0" />
+                      <sdk:WorkButton Height="32" Content="隐藏行" Command="{Binding AxisVisibilityCommand}" CommandParameter="HideRows"
+                                      AccessibleName="隐藏选中的行" />
+                      <sdk:WorkButton Height="32" Content="显示行" Command="{Binding AxisVisibilityCommand}" CommandParameter="ShowRows"
+                                      AccessibleName="显示选区中的隐藏行" ToolTip="选择包含隐藏行的区域，再显示其中手动隐藏的行。" />
+                      <sdk:WorkButton Height="32" Content="隐藏列" Command="{Binding AxisVisibilityCommand}" CommandParameter="HideColumns"
+                                      AccessibleName="隐藏选中的列" />
+                      <sdk:WorkButton Height="32" Content="显示列" Command="{Binding AxisVisibilityCommand}" CommandParameter="ShowColumns"
+                                      AccessibleName="显示选区中的隐藏列" ToolTip="选择包含隐藏列的区域，再显示其中手动隐藏的列。" />
+                    </StackPanel>
                   </WrapPanel>
                 </StackPanel>
               </DockPanel>

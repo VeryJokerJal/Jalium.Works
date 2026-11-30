@@ -97,6 +97,8 @@ public sealed class WorksheetDimensionTests
         var selection = WorksheetSelection.Single(new(default, new(1, 2)));
         var blocked = Assert.Throws<WorksSdkException>(() => ExcelSdk.SetColumnWidth(session, restricted.Id, selection, 24));
         Assert.IsType<SpreadsheetProtectionException>(blocked.InnerException);
+        var hiddenBlocked = Assert.Throws<WorksSdkException>(() => ExcelSdk.SetAxisVisibility(session, restricted.Id, WorksheetAxis.Row, selection, true));
+        Assert.IsType<SpreadsheetProtectionException>(hiddenBlocked.InnerException);
         var bad = new SetWorksheetAxisSizes(allowed.Id, WorksheetAxis.Column,
             ImmutableDictionary<int, double?>.Empty.Add(0, 24).Add(1, -7));
         var invalid = Assert.Throws<WorksSdkException>(() => session.ApplyCommands(new(workbook.Id, 0, Guid.NewGuid(), "test", [bad])));

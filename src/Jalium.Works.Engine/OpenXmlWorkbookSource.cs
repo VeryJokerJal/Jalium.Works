@@ -11,7 +11,8 @@ internal sealed record WorkbookPackageLayout(
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
-    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells);
+    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
+    bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility);
 
 internal static partial class OpenXmlFormat
 {
@@ -54,7 +55,7 @@ internal static partial class OpenXmlFormat
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, IReadOnlySet<int> richStrings,
-            IReadOnlySet<CellAddress> readableDynamicFormulas)
+            IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters)
         {
             var data = sheet.Elements(sheet.Name.Namespace + "sheetData").Take(2).ToArray();
             bool ordered = data.Length == 1 && sheet.Name.LocalName == "worksheet";
@@ -111,8 +112,12 @@ internal static partial class OpenXmlFormat
                 }
             }
             _nativeFormulaGroups |= !ordered;
+            var manualParts = package.RelatedParts(part, OutlineManualVisibilityRelationship).Take(2).ToArray();
             _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), ranges.ToImmutable(),
-                modeledDynamic.ToImmutable(), unmodeledCells));
+                modeledDynamic.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
+                Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
+                Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
+                manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility"));
         }
     }
 

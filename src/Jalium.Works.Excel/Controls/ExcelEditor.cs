@@ -369,6 +369,17 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         };
     }
 
+    private void EditAxisVisibility(string operation)
+    {
+        if (!TryCommitPendingInput() || !CanEdit || ActiveSheet is not { IsChartSheet: false } sheet || _grid is not { } grid) return;
+        var axis = operation is "HideRows" or "ShowRows" ? WorksheetAxis.Row : WorksheetAxis.Column;
+        bool hidden = operation is "HideRows" or "HideColumns";
+        var areas = grid.SelectionSet.Areas;
+        var edit = new SetWorksheetAxisVisibility(sheet.Id, axis, areas, hidden);
+        if (HasSheetGroup) ApplyGroupEdits(member => [edit with { SheetId = member.Id }]);
+        else if (Execute(edit)) Activate();
+    }
+
     private void MoveSelectedAxis(Worksheet sheet, CellGrid grid, CellRange selection, WorksheetAxis axis)
     {
         bool rows = axis == WorksheetAxis.Row;
@@ -923,6 +934,9 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             FreezeCommand = new(value => { if (value is string command) owner.FreezeSheet(command); }, _ => owner.CanEdit);
             ToggleStructureCommand = new(() => StructureOpen = !StructureOpen, () => owner.CanEdit);
             StructureCommand = new(value => { if (value is string operation) owner.EditStructure(operation); }, _ => owner.CanEdit);
+            AxisVisibilityCommand = new(value => { if (value is string operation) owner.EditAxisVisibility(operation); },
+                value => (value is "HideRows" or "ShowRows" or "HideColumns" or "ShowColumns") && owner.CanEdit &&
+                    owner.ActiveSheet is { IsChartSheet: false, Protection: null or { AllowFormatting: true } });
             ApplyRowHeightCommand = new(owner.ApplyRowHeight, () => owner.CanEdit &&
                 (owner.ActiveSheet?.Protection is null or { AllowFormatting: true }));
             ApplyColumnWidthCommand = new(owner.ApplyColumnWidth, () => owner.CanEdit &&
@@ -1000,6 +1014,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public WorksCommand ToggleFreezeCommand { get; }
         public WorksCommand FreezeCommand { get; }
         public WorksCommand ToggleStructureCommand { get; }
+        public WorksCommand AxisVisibilityCommand { get; }
         public WorksCommand StructureCommand { get; }
         public WorksCommand ApplyRowHeightCommand { get; }
         public WorksCommand ApplyColumnWidthCommand { get; }
@@ -1058,7 +1073,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             FillCommand.Requery();
             Sort.RefreshSnapshot();
             ToggleFreezeCommand.Requery(); FreezeCommand.Requery();
-            ToggleStructureCommand.Requery(); StructureCommand.Requery();
+            ToggleStructureCommand.Requery(); StructureCommand.Requery(); AxisVisibilityCommand.Requery();
             ApplyRowHeightCommand.Requery(); ApplyColumnWidthCommand.Requery();
             Names.UpdateCommands();
             Validation.UpdateCommands();
