@@ -32,7 +32,9 @@ internal static partial class OpenXmlFormat
         {
             if (structure is not null || edit?.ChangeCalculationChain == true)
                 RemoveCalculationChain(package, workbookPart, parts, deleted);
-            PreserveWorkbookIdentities(package, parts);
+            string identities = PreserveWorkbookIdentities(package, parts);
+            if (structure is not null && layout is not null)
+                PatchStructureTables(package, original, document, structure, layout, parts, identities);
         }
         return WritePatchedPackage(bytes, parts, deleted, token);
     }
@@ -342,16 +344,18 @@ internal static partial class OpenXmlFormat
         removed.Add(chain);
     }
 
-    private static void PreserveWorkbookIdentities(PackageReader package, Dictionary<string, XElement> parts)
+    private static string PreserveWorkbookIdentities(PackageReader package, Dictionary<string, XElement> parts)
     {
         var name = package.IdentityPart;
         if (name is not null)
         {
             var identities = package.Xml(name);
-            if (Attr(identities, "sourceScope") == package.IdentityScope) return;
-            identities.SetAttributeValue("sourceScope", package.IdentityScope);
-            parts[name] = identities;
-            return;
+            if (Attr(identities, "sourceScope") != package.IdentityScope)
+            {
+                identities.SetAttributeValue("sourceScope", package.IdentityScope);
+                parts[name] = identities;
+            }
+            return name;
         }
         string stem = "jalium/workbook-identities";
         name = stem + ".xml";
@@ -365,6 +369,7 @@ internal static partial class OpenXmlFormat
         for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"rIdWorksIdentities{suffix}";
         relations.Add(new XElement(Relations + "Relationship", new XAttribute("Id", relationship), new XAttribute("Type", IdentityRelationship),
             new XAttribute("Target", name)));
+        return name;
     }
 
     private static byte[] WritePatchedPackage(byte[] source, Dictionary<string, XElement> parts, ISet<string> deleted, CancellationToken token)

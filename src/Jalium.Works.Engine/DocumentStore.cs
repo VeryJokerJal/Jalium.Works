@@ -418,10 +418,10 @@ public static partial class DocumentStore
         plan = PlanSourceSave(document, source, format, view, originalNotices);
         if (plan.Structure is { } structure)
             return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
-                "保存将原位更新行列坐标、引用和绘图锚点，其它部件随原包保留。"),
+                "保存将在原包中更新编辑区域、表格、引用和绘图坐标。"),
                 .. (structure.Layout.ManualCalculation && structure.Layout.FormulaCount > 0
                     ? new[] { new CompatibilityNotice("XLS-PACKAGE-RECALC", "公式缓存", CompatibilityImpact.Limited,
-                        "源工作簿沿用手动计算模式。请在 Excel 中重新计算行列编辑后的公式。") } : []),
+                        "源工作簿沿用手动计算模式。请在 Excel 中重新计算结构编辑后的公式。") } : []),
                 .. plan.CellEdits?.Notices ?? []]);
         if (plan.CellEdits is { } edits)
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,

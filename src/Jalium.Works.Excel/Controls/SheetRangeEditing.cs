@@ -20,7 +20,7 @@ public partial class ExcelEditor
             if (ActiveSheet is not { } sheet || _calculation is not { } calculation) return;
             if (sheet.Protection is not null) throw new SpreadsheetProtectionException("取消工作表保护后才能剪切单元格。", sheet.Id);
             var selection = grid.Selection;
-            var packet = ExcelSdk.CopyCells(sheet, selection, calculation);
+            var packet = ExcelSdk.CopyCells(sheet, selection, calculation, visibleOnly: !SelectsWholeTable(sheet, selection));
             if (packet.Rows.Length != selection.Bottom - selection.Top + 1 || packet.Columns.Length != selection.Right - selection.Left + 1)
                 throw new InvalidOperationException("剪切需要连续的可见区域。请调整选区，或取消隐藏的行列。");
             var snapshot = session.Snapshot;
@@ -94,13 +94,20 @@ public partial class ExcelEditor
                 SubmitValidatedInput(preview.Edit, () => SelectEditedRange(grid, preview.Range, "已复制"), snapshot);
                 return;
             }
-            var visibility = ExcelSdk.ProjectVisibleSelection(calculation, sheet.Id, drag.Source);
-            if (visibility.Rows.Length != drag.Source.Bottom - drag.Source.Top + 1 || visibility.Columns.Length != drag.Source.Right - drag.Source.Left + 1)
-                throw new InvalidOperationException("拖动移动需要连续的可见来源单元格。");
+            if (!SelectsWholeTable(sheet, drag.Source))
+            {
+                var visibility = ExcelSdk.ProjectVisibleSelection(calculation, sheet.Id, drag.Source);
+                if (visibility.Rows.Length != drag.Source.Bottom - drag.Source.Top + 1 || visibility.Columns.Length != drag.Source.Right - drag.Source.Left + 1)
+                    throw new InvalidOperationException("拖动移动需要连续的可见来源单元格。");
+            }
             await MoveGridRangeAsync(grid, session, snapshot, new(sheet.Id, drag.Source, sheet.Id, anchor, Guid.NewGuid()));
         }
         catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
     }
+
+    private static bool SelectsWholeTable(Worksheet sheet, CellRange selection)
+        => sheet.Tables.Any(table => selection.Top == table.Range.Top && selection.Bottom == table.Range.Bottom &&
+            selection.Left == table.Range.Left && selection.Right == table.Range.Right);
 
     private async Task MoveGridRangeAsync(CellGrid grid, DocumentSession session, DocumentSnapshot snapshot,
         MoveWorksheetRange move, CutTicket? cut = null)

@@ -29,6 +29,7 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
         var (map, preview, source) = Prepare(workbook);
         if (map.IsIdentity) return workbook;
         if (preview.RequiresConfirmation && !AllowOverwrite) throw new WorksheetRangeOverwriteException(preview);
+        var movedTables = source.Tables.Where(table => WorksheetRangeTranslation.Contains(map.Source, table.Range)).ToArray();
         var localNames = map.SameSheet ? null : workbook.DefinedNames.Where(name => name.WorksheetId == map.SourceId)
             .Select(name => name.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var touched = new Dictionary<Guid, ImmutableDictionary<CellAddress, Cell?>>();
@@ -43,6 +44,7 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
         var updated = workbook with { Sheets = newSheets, DefinedNames = names.SequenceEqual(workbook.DefinedNames) ? workbook.DefinedNames : names };
         foreach (var sheet in workbook.Sheets)
             if (touched.TryGetValue(sheet.Id, out var changes)) WorksheetValidationRules.CheckEdits(updated, sheet, changes, validation);
+        WorkbookStructureEdits.Record(workbook, updated, new WorkbookRegionEdit(map));
         return updated;
 
         Worksheet RewriteSheet(Worksheet sheet)
@@ -97,12 +99,10 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
             });
             var conditions = MoveConditions(sheet, source, map, MoveId);
             var rules = sheet.Validations.Select(rule => WorksheetValidationRules.Rewrite(rule, RewriteLocal)).ToImmutableArray();
-            var tables = sheet.Tables.Select(table =>
-            {
-                var columns = table.Columns.Select(column => column.CalculatedFormula is { } formula
-                    ? column with { CalculatedFormula = RewriteLocal(formula) } : column).ToImmutableArray();
-                return columns.SequenceEqual(table.Columns) ? table : table with { Columns = columns };
-            }).ToImmutableArray();
+            var tables = sheet.Tables.Where(table => !from || to || !movedTables.Contains(table))
+                .Select(table => from && movedTables.Contains(table) ? MoveTable(table) : RewriteTable(table, sheet.Name, sheet.Name));
+            if (to && !from) tables = tables.Concat(movedTables.Select(MoveTable));
+            var updatedTables = tables.ToImmutableArray();
             var pivots = sheet.PivotTables.Select(pivot =>
             {
                 var old = pivot.Definition.Source;
@@ -116,10 +116,37 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
                 Merges = merges, ArrayFormulas = arrays, ConditionalFormats = conditions,
                 Validations = rules.SequenceEqual(sheet.Validations) ? sheet.Validations : rules,
                 PivotTables = pivots.SequenceEqual(sheet.PivotTables) ? sheet.PivotTables : pivots,
-                Tables = tables.SequenceEqual(sheet.Tables) ? sheet.Tables : tables, SparklineGroups = sparklines };
+                Tables = updatedTables.SequenceEqual(sheet.Tables) ? sheet.Tables : updatedTables, SparklineGroups = sparklines };
             return WorkbookCharts.RewriteSources(next == sheet ? sheet : next, RewriteLocal);
 
             string RewriteLocal(string formula) => WorkbookReferences.RewriteMove(formula, map, sheet.Name, sheet.Name);
+
+            WorkbookTable MoveTable(WorkbookTable table)
+            {
+                var state = table.SortState;
+                return RewriteTable(table, source.Name, sheet.Name) with
+                {
+                    Range = map.AtDestination(table.Range),
+                    SortState = state is null ? null : state with
+                    {
+                        Range = map.AtDestination(state.Range),
+                        Keys = [.. state.Keys.Select(key => key with { Column = key.Column + map.ColumnOffset })]
+                    }
+                };
+            }
+
+            WorkbookTable RewriteTable(WorkbookTable table, string before, string after)
+            {
+                var columns = table.Columns.Select(column => column with
+                {
+                    CalculatedFormula = Relink(column.CalculatedFormula),
+                    TotalsFormula = Relink(column.TotalsFormula)
+                }).ToImmutableArray();
+                return columns.SequenceEqual(table.Columns) ? table : table with { Columns = columns };
+
+                string? Relink(string? formula) => formula is null ? null :
+                    WorkbookReferences.RewriteMove(formula, map, before, after, before == after ? null : localNames);
+            }
 
             ImmutableArray<T> Transfer<T>(ImmutableArray<T> current, ImmutableArray<T> originals, Func<T, CellRange> range, Func<T, T> relocate)
             {
@@ -152,8 +179,9 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
         var map = new WorksheetRangeTranslation(source.Id, source.Name, Source, target.Id, target.Name, destination);
         if (map.IsIdentity) return (map, new(destination, 0, 0), source);
         WorksheetProtectionPolicy.CheckCommand(workbook, this);
-        GuardRegion(source, Source);
-        GuardRegion(target, destination);
+        var moving = source.Tables.Where(table => WorksheetRangeTranslation.Contains(Source, table.Range)).ToArray();
+        GuardRegion(source, Source, moveOrigin: true);
+        GuardRegion(target, destination, moveOrigin: false);
         var calculation = new WorkbookCalculation(workbook);
         GuardShape(source.Id, Source, moveOrigin: true);
         GuardShape(target.Id, destination, moveOrigin: false);
@@ -168,12 +196,16 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
 
         bool Replaces(CellRange range) => range.Intersects(destination) && (!map.SameSheet || !WorksheetRangeTranslation.Contains(Source, range));
 
-        static void GuardRegion(Worksheet sheet, CellRange range)
+        void GuardRegion(Worksheet sheet, CellRange range, bool moveOrigin)
         {
             WorkbookPivots.GuardDestination(sheet, range);
-            if (sheet.Tables.Any(table => table.Range.Intersects(range) &&
-                (range.Top <= table.Range.Top || table.HasTotalsRow && range.Bottom >= table.Range.Bottom)))
-                throw new InvalidOperationException("移动区域不能覆盖结构化表格的标题行或汇总行。");
+            foreach (var table in sheet.Tables)
+            {
+                if (!table.Range.Intersects(range) || ((moveOrigin || map.SameSheet) && moving.Contains(table))) continue;
+                bool touchesBoundary = range.Top <= table.Range.Top || table.HasTotalsRow && range.Bottom >= table.Range.Bottom;
+                if (touchesBoundary || !moveOrigin && moving.Any(item => map.AtDestination(item.Range).Intersects(table.Range)))
+                    throw new InvalidOperationException("请移动完整表格，并选择不会覆盖其它表格的目标区域。");
+            }
         }
 
         void GuardShape(Guid id, CellRange range, bool moveOrigin)

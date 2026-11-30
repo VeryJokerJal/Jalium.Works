@@ -22,6 +22,75 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task NativeTableMovesAcrossSheetsAndInsertsCalculatedCellsOnTheNextSave()
+    {
+        var source = Worksheet.Create("Inputs") with { ManuallyHiddenRows = [3] };
+        var target = Worksheet.Create("Totals");
+        var table = new WorkbookTable(Guid.NewGuid(), "Orders", new(At("A1"), At("C4")),
+            [new("Units"), new("Region"), new("Net", "=A2*2", WorkbookTableTotalsFunction.Sum)], HasTotalsRow: true)
+        {
+            FilterColumns = [new(1, new WorksheetValueFilter(["East"]))],
+            SortState = new(new(At("A2"), At("C3")), [new(0)], new(TextOrder: WorksheetSortTextOrder.Regional))
+        };
+        var chart = new WorksheetChart(Guid.NewGuid(), "Totals by row", WorksheetChartKind.Column, new(new(At("I1"))),
+            [new(Guid.NewGuid(), "Net", new("=Inputs!$C$2:$C$3"))]);
+        var other = new WorkbookTable(Guid.NewGuid(), "StatusLog", Single("D1"), [new("Status")]);
+        byte[] original;
+        await using (var seed = ExcelSdk.FromDocument(new(Guid.NewGuid(), [source, target with { Charts = [chart] }])))
+        {
+            Set(seed, new EditBatch([
+                new SetCells(source.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+                    .Add(At("A2"), new("4", CellValueKind.Number)).Add(At("B2"), new("East", CellValueKind.Text))
+                    .Add(At("A3"), new("7", CellValueKind.Number)).Add(At("B3"), new("West", CellValueKind.Text))),
+                new SetWorkbookTable(source.Id, table),
+                new SetWorkbookTable(target.Id, other),
+                new SetCells(target.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("A1"), new("=SUM(Orders[Net])")))]));
+            original = await Save(seed);
+        }
+
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, original);
+            await using var work = await ExcelSdk.OpenAsync(path);
+            Assert.Throws<WorksSdkException>(() => ExcelSdk.MoveCells(work,
+                new(source.Id, Single("A1"), target.Id, At("E8"), Guid.NewGuid())));
+            Assert.True(ExcelSdk.MoveCells(work, new(source.Id, table.Range, target.Id, At("E8"), Guid.NewGuid())).Changed);
+            Assert.True(work.Undo());
+            Assert.Equal(table.Id, Assert.Single(ExcelSdk.GetDocument(work).Sheets[0].Tables).Id);
+            Assert.True(work.Redo());
+            Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+            await work.SaveAsync(path);
+
+            Set(work, new InsertWorksheetAxis(target.Id, WorksheetAxis.Row, 9, 1));
+            Assert.True(ExcelSdk.MoveColumns(work, target.Id, 6, 1, 4).Changed);
+            var preview = work.PreviewSave(WorksFormat.Xlsx);
+            Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-PRESERVED");
+            await work.SaveAsync(path);
+
+            var parts = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(Entries(original)["xl/tables/table2.xml"], parts["xl/tables/table2.xml"]);
+            var node = Xml(parts["xl/tables/table1.xml"]);
+            Assert.Equal("E8:G12", Attr(node, "ref"));
+            Assert.Equal("2", Attr(node.Descendants(Sheet + "filterColumn").Single(), "colId"));
+            Assert.Equal("F9*2", node.Descendants(Sheet + "calculatedColumnFormula").Single().Value);
+            Assert.Equal("F9:F11", Attr(node.Descendants(Sheet + "sortCondition").Single(), "ref"));
+            Assert.Equal("F10*2", StoredCell(parts, Totals, "E10").Element(Sheet + "f")!.Value);
+            Assert.Equal("8", StoredCell(parts, Totals, "E12").Element(Sheet + "v")!.Value);
+            Assert.Equal("22", StoredCell(parts, Totals, "A1").Element(Sheet + "v")!.Value);
+            Assert.Equal("Totals!$E$9:$E$11", Xml(parts["xl/charts/chart1.xml"]).Descendants()
+                .Single(element => element.Name.LocalName == "f").Value);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var saved = ExcelSdk.GetDocument(reopened);
+            Assert.Empty(saved.Sheets[0].Tables);
+            Assert.Equal(3, Assert.Single(saved.Sheets[0].ManuallyHiddenRows));
+            Assert.Equal(new[] { other.Id, table.Id }, saved.Sheets[1].Tables.Select(item => item.Id));
+            Assert.Equal(new[] { 9, 10 }, new WorkbookCalculation(saved).GetRowVisibility(target.Id).FilteredRows.ToArray());
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
     public async Task StructuralBatchAndFollowingCellEditSaveInTheOriginalPackage()
     {
         using var source = Rewrite(await Source(), archive =>

@@ -44,7 +44,7 @@ public sealed record SetWorkbookTable(Guid SheetId, WorkbookTable Table) : Docum
         WorkbookLegacyArrays.GuardDestination(sheet, Table.Range);
         if (previous is not null && (previous.Range.Top != Table.Range.Top || previous.Range.Left != Table.Range.Left ||
             previous.Range.Right != Table.Range.Right))
-            throw new InvalidOperationException("现在可以调整表格的行范围。移动表格或更改列范围前请转换为区域。");
+            throw new InvalidOperationException("此命令可调整表格的行范围。移动完整表格请使用剪切和粘贴。");
         var configured = Table with { SortState = WorksheetSorting.ForTable(Table.SortState, Table) };
         var tables = previous is null ? sheet.Tables.Add(configured) : sheet.Tables.Replace(previous, configured);
         var updated = workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Tables = tables }) };

@@ -15,7 +15,7 @@ internal static class WorkbookCellEdits
         if (edits.Count <= MaximumRecordedAddresses)
         {
             // A batch can finish with cell edits before its structural snapshot enters the undo history.
-            var structuralBase = WorkbookAxisEdits.HasEdits(previous) ? previous : StructuralBase(previous);
+            var structuralBase = WorkbookStructureEdits.HasEdits(previous) ? previous : StructuralBase(previous);
             History.Add(current, new CellEdit(new WeakReference<WorkbookDocument>(previous), sheetId, [.. edits.Keys], structuralBase));
         }
     }

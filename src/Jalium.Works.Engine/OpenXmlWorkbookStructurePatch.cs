@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Xml.Linq;
 
 namespace Jalium.Works.Engine;
@@ -10,32 +11,51 @@ internal static partial class OpenXmlFormat
     {
         var names = original.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
         var calculation = edit.UpdateCaches ? new WorkbookCalculation(edit.Baseline) : null;
+        var sheets = original.Sheets.Select(sheet =>
+        {
+            var layout = source.Worksheets[sheet.Id];
+            var element = parts.GetValueOrDefault(layout.Part) ?? package.Xml(layout.Part);
+            return new StructureWorksheet(sheet, layout, element,
+                Child(element, "sheetData") ?? throw new InvalidDataException("源工作表缺少单元格数据。"));
+        }).ToDictionary(sheet => sheet.Model.Id);
         bool stringsDeleted = false;
-        foreach (var sheet in original.Sheets)
+        foreach (var operation in edit.Operations)
         {
             package.CheckCancellation();
-            var native = source.Worksheets[sheet.Id];
-            var part = parts.GetValueOrDefault(native.Part) ?? package.Xml(native.Part);
-            var data = Child(part, "sheetData") ?? throw new InvalidDataException("源工作表缺少单元格数据。");
-            bool changed = false;
-            foreach (var (owner, change) in edit.Axes)
+            if (operation is WorkbookRegionEdit region)
             {
-                package.CheckCancellation();
-                bool local = owner == sheet.Id;
-                if (local)
-                {
-                    changed |= PatchStructureGrid(package, part, data, native.Structure, sheet, change, parts, ref stringsDeleted);
-                    if (package.Related(native.Part, OutlineManualVisibilityRelationship) is { } visibility)
-                        PatchStructureVisibility(package, visibility, change, parts);
-                }
-                changed |= PatchStructureCellFormulas(data, sheet.Name, names[owner], change, package.Cancellation);
-                changed |= PatchStructureRules(part, sheet.Name, names[owner], change, local);
+                PatchStructureRegion(package, sheets, original, region.Map, parts, ref stringsDeleted);
+                continue;
             }
-            if (source.FormulaCount > 0 && !source.ManualCalculation)
-                changed |= RefreshStructureCaches(data, sheet.Id, calculation, package.Cancellation);
-            if (changed) parts[native.Part] = part;
+            var (owner, change) = (WorkbookAxisEdit)operation;
+            var touched = sheets[owner];
+            if (PatchStructureGrid(package, touched.Element, touched.Data, touched.Native.Structure, touched.Model, change,
+                parts, ref stringsDeleted))
+                parts[touched.Native.Part] = touched.Element;
+            if (package.Related(touched.Native.Part, OutlineManualVisibilityRelationship) is { } visibility)
+                PatchStructureVisibility(package, visibility, change, parts);
+            foreach (var sheet in sheets.Values)
+            {
+                bool changed = PatchStructureCellFormulas(sheet.Data, sheet.Model.Name, names[owner], change, package.Cancellation);
+                changed |= PatchStructureRules(sheet.Element, sheet.Model.Name, names[owner], change, owner == sheet.Model.Id);
+                if (changed) parts[sheet.Native.Part] = sheet.Element;
+            }
+        }
 
-            foreach (string chartPath in native.Structure.ChartParts)
+        foreach (var sheet in edit.Baseline.Sheets)
+        {
+            var native = sheets[sheet.Id];
+            var generated = MissingTableFormulas(native, sheet);
+            if (!generated.IsEmpty)
+            {
+                stringsDeleted |= PatchSheetCells(native.Element, native.Data, sheet, sheet, generated, edit.Baseline,
+                    styles: null, calculation, package.Cancellation);
+                parts[native.Native.Part] = native.Element;
+            }
+            if ((source.FormulaCount > 0 || edit.Layout.FormulaCount > 0) && !source.ManualCalculation &&
+                RefreshStructureCaches(native.Data, sheet.Id, calculation, package.Cancellation))
+                parts[native.Native.Part] = native.Element;
+            foreach (string chartPath in native.Native.Structure.ChartParts)
             {
                 package.CheckCancellation();
                 var chart = parts.GetValueOrDefault(chartPath) ?? package.Xml(chartPath);
@@ -43,8 +63,8 @@ internal static partial class OpenXmlFormat
                 foreach (var formula in chart.Descendants(chart.Name.Namespace + "f"))
                 {
                     string text = formula.Value;
-                    foreach (var (owner, change) in edit.Axes)
-                        text = RewriteNativeStructureFormula(text, sheet.Name, names[owner], change);
+                    foreach (var operation in edit.Operations)
+                        text = RewriteOperationFormula(text, sheet.Name, operation, names);
                     if (text == formula.Value) continue;
                     formula.Value = text;
                     formula.Parent!.Elements().Where(element => element.Name.Namespace == chart.Name.Namespace &&
@@ -61,6 +81,36 @@ internal static partial class OpenXmlFormat
         if (namesChanged || calculate) parts[workbookPart] = workbook;
         if (stringsDeleted) RemoveSharedStringCounts(package, workbookPart, parts);
     }
+
+    private sealed record StructureWorksheet(Worksheet Model, WorksheetPackageLayout Native, XElement Element, XElement Data);
+
+    private static ImmutableArray<WorkbookCellPatch> MissingTableFormulas(StructureWorksheet native, Worksheet sheet)
+    {
+        if (sheet.Tables.All(table => table.Columns.All(column => column.CalculatedFormula is null))) return [];
+        var nativeCells = StructureCellFormulas(native.Data)
+            .Select(formula => NativeAddress(formula.Parent!)).ToHashSet();
+        var result = ImmutableArray.CreateBuilder<WorkbookCellPatch>();
+        foreach (var table in sheet.Tables)
+            for (int col = 0; col < table.Columns.Length; col++)
+            {
+                if (table.Columns[col].CalculatedFormula is null) continue;
+                for (int row = table.FirstDataRow; row <= table.LastDataRow; row++)
+                {
+                    var address = new CellAddress(row, table.Range.Left + col);
+                    if (!nativeCells.Contains(address) && sheet.Cells.GetValueOrDefault(address)?.IsFormula == true)
+                        result.Add(new(address, Content: true, Style: false));
+                }
+            }
+        return result.ToImmutable();
+    }
+
+    private static string RewriteOperationFormula(string text, string? scope, WorkbookStructureOperation operation,
+        IReadOnlyDictionary<Guid, string> names) => operation switch
+    {
+        WorkbookAxisEdit axis => RewriteNativeStructureFormula(text, scope, names[axis.Sheet], axis.Change),
+        WorkbookRegionEdit region => RewriteNativeRegionFormula(text, region.Map, scope, scope),
+        _ => text
+    };
 
     private static bool PatchStructureGrid(PackageReader package, XElement sheet, XElement data, WorksheetStructureSource native,
         Worksheet model, WorksheetStructureChange change, Dictionary<string, XElement> parts, ref bool stringsDeleted)
@@ -290,7 +340,7 @@ internal static partial class OpenXmlFormat
             var scope = Attr(name, "localSheetId") is { } index ? original.Sheets[Integer(index)] : null;
             string? text = name.Value;
             if (scope is not null && IsWorksheetPrintName(Attr(name, "name")) &&
-                edit.Axes.Any(axis => axis.Sheet == scope.Id))
+                edit.Operations.OfType<WorkbookAxisEdit>().Any(axis => axis.Sheet == scope.Id))
             {
                 int nativeIndex = Integer(Attr(name, "localSheetId"));
                 var updated = edit.Baseline.Sheets[nativeIndex];
@@ -298,8 +348,9 @@ internal static partial class OpenXmlFormat
                     text = WriteWorksheetPrintNames(updated, nativeIndex)
                         .FirstOrDefault(entry => string.Equals(Attr(entry, "name"), Attr(name, "name"), StringComparison.OrdinalIgnoreCase))?.Value;
             }
-            else foreach (var (owner, change) in edit.Axes)
-                text = RewriteNativeStructureFormula(text!, scope?.Name, names[owner], change);
+            else if (!IsWorksheetPrintName(Attr(name, "name")))
+                foreach (var operation in edit.Operations)
+                    text = RewriteOperationFormula(text!, scope?.Name, operation, names);
             if (text == name.Value) continue;
             if (text is null) name.Remove();
             else name.Value = text;

@@ -967,7 +967,9 @@ else
 
 源单元格的富文本和样式记录随坐标移动，删除引用目标会生成 `#REF!`。普通跨表公式、名称、打印区域与重复标题、合并区域、标准条件格式和单区域数据验证随操作更新。保存会更新标准绘图锚点和图表直接区域引用，并移除失效的计算链。自动计算工作簿在可计算时更新普通公式缓存，Excel 打开时可重新计算和刷新系列数据。手动计算工作簿沿用源设置。 [SpreadsheetML 公式](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-formulas) [DrawingML 图表公式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.charts.formula)
 
-`XLS-PACKAGE-STRUCTURE-REFERENCES` 或 `XLS-PACKAGE-STRUCTURE-GRID` 提示需要另存副本的依赖，包括共享公式、数组公式、三维引用、原生表格或数据透视、受影响的大纲与不受支持的绘图和扩展。
+`MoveWorksheetRange` 可在同簿内移动矩形区域。桌面使用剪切和粘贴，SDK 使用 `PreviewMoveCells` 与 `MoveCells`。选中完整结构化表格后，表头、全部数据行和汇总行会一起移动，筛选隐藏的记录也会迁移。同工作表和跨工作表均可移动，目标区域需要避开其它表格。兼容工作簿会保留原生表部件、样式与列标识，重开后可按原有表格 ID 继续编辑。插入表格数据行会填充计算列，移动表格中的整列时筛选和排序键会跟随对应列。 [SpreadsheetML 表格部件](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-tables)
+
+`XLS-PACKAGE-STRUCTURE-REFERENCES` 或 `XLS-PACKAGE-STRUCTURE-GRID` 提示需要另存副本的依赖，包括共享公式、数组公式、三维引用、外部连接表格、数据透视、受影响的大纲和不受支持的扩展。 [SpreadsheetML 结构化引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/089fbdef-ed49-4a14-9509-794c95651b17)
 
 ### Excel 行列尺寸与可见性
 

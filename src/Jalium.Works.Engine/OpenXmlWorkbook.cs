@@ -231,7 +231,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
-            inspector?.ReadSheet(sheetId, sheetPart, sheet, richStrings!, dynamicCaches.Anchors,
+            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings!, dynamicCaches.Anchors,
                 notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
             workbookWindows.ReadWorksheet(sheet, modeledSheet, sheetPart, notices);

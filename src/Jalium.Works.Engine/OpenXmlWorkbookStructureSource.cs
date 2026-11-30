@@ -40,24 +40,25 @@ internal static partial class OpenXmlFormat
     }
 
     private static WorksheetStructureSource ReadWorksheetStructure(PackageReader package, string part, XElement sheet,
-        int lastRow, int lastColumn, IReadOnlyList<string> manualParts, ref CompatibilityNotice? referenceBlock)
+        ImmutableArray<WorkbookTable> tables, int lastRow, int lastColumn, IReadOnlyList<string> manualParts,
+        ref CompatibilityNotice? referenceBlock)
     {
         var ns = sheet.Name.Namespace;
         CompatibilityNotice? gridBlock = null;
         if (sheet.Elements().FirstOrDefault(element => element.Name.Namespace != ns || element.Name.LocalName is not
             ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetCalcPr" or
              "sheetProtection" or "mergeCells" or "dataValidations" or "conditionalFormatting" or "phoneticPr" or
-             "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF" or "picture")) is { } other)
+             "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF" or "picture" or "tableParts")) is { } other)
         {
             gridBlock = WorkbookStructureSave.BlockGrid(part, $"源工作表中的 {other.Name.LocalName} 需要保留原始坐标。");
         }
         var relationshipTypes = package.RelationshipTypes(part);
-        if (relationshipTypes.Any(type => type is not ("drawing" or "printerSettings" or "image" or "hyperlink" or "vmlDrawing")
+        if (relationshipTypes.Any(type => type is not ("drawing" or "printerSettings" or "image" or "hyperlink" or "vmlDrawing" or "table")
             && !OutlineManualVisibilityRelationship.EndsWith("/" + type, StringComparison.Ordinal)))
             gridBlock ??= WorkbookStructureSave.BlockGrid(part, "源工作表关联含有需要保留坐标的其它部件。");
         if (sheet.Elements().Any(element => element.Name.Namespace != ns || element.Name.LocalName is
-            "extLst" or "tableParts" or "dataConsolidate" or "scenarios" or "customSheetViews" or "oleObjects" or "controls") ||
-            relationshipTypes.Any(type => type is "table" or "pivotTable" or "queryTable" or "control" or "chartEx") ||
+            "extLst" or "dataConsolidate" or "scenarios" or "customSheetViews" or "oleObjects" or "controls") ||
+            relationshipTypes.Any(type => type is "pivotTable" or "queryTable" or "control" or "chartEx") ||
             Items(Child(sheet, "hyperlinks"), "hyperlink").Any(link => Attr(link, "location") is not null))
             referenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的扩展、表格或内部链接可能引用其它工作表。");
 
@@ -78,6 +79,9 @@ internal static partial class OpenXmlFormat
         }
         foreach (var col in NativeWorksheetColumns(sheet))
             lastColumn = Math.Max(lastColumn, Integer(Attr(col, "max")) - 1);
+        var nativeTables = ReadStructureTables(package, part, sheet, tables);
+        if (nativeTables is null)
+            referenceBlock ??= WorkbookStructureSave.BlockReference(part, "源表格含有无法映射的列、公式、筛选或关联元数据。");
 
         string? manualPart = manualParts.Count == 1 ? manualParts[0] : null;
         if (manualParts.Count > 1 || manualPart is { } key && (package.TryXml(key) is not { } visibility ||
@@ -123,7 +127,51 @@ internal static partial class OpenXmlFormat
                 }
             }
         }
-        return new(lastRow, lastColumn, drawingRow, drawingColumn, drawingPart, charts, gridBlock);
+        return new(lastRow, lastColumn, drawingRow, drawingColumn, drawingPart, charts, nativeTables ?? ImmutableDictionary<Guid, string>.Empty, gridBlock);
+    }
+
+    private static ImmutableDictionary<Guid, string>? ReadStructureTables(PackageReader package, string part, XElement sheet,
+        ImmutableArray<WorkbookTable> tables)
+    {
+        var group = Child(sheet, "tableParts");
+        var entries = Items(group, "tablePart").ToArray();
+        var relationPaths = package.RelatedParts(part, "table").ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (entries.Length != relationPaths.Count || entries.Length != tables.Length ||
+            group is not null && (!HasOnlyAttributes(group, "count") || group.Elements().Count() != entries.Length)) return null;
+        var ns = sheet.Name.Namespace;
+        var paths = ImmutableDictionary.CreateBuilder<Guid, string>();
+        for (int index = 0; index < entries.Length; index++)
+        {
+            if (entries[index].HasElements || RelationshipId(entries[index]) is not { } relation ||
+                package.Related(part, "table", relation) is not { } path || !relationPaths.Remove(path) ||
+                package.TryXml(path) is not { } node || node.Name != ns + "table" ||
+                package.RelationshipTypes(path).Count != 0 ||
+                Attr(node, "displayName") != tables[index].Name || Attr(node, "connectionId") is not null ||
+                node.Elements().Any(child => child.Name.Namespace != ns ||
+                    child.Name.LocalName is not ("autoFilter" or "sortState" or "tableColumns" or "tableStyleInfo")))
+                return null;
+            var model = tables[index];
+            var columns = Items(Child(node, "tableColumns"), "tableColumn").ToArray();
+            if (columns.Length != model.Columns.Length || !columns.Select(column => Attr(column, "name"))
+                .SequenceEqual(model.Columns.Select(column => column.Title)) || columns.Any(column =>
+                    column.Elements().Any(formula => formula.Name.Namespace != ns ||
+                        formula.Name.LocalName is not ("calculatedColumnFormula" or "totalsRowFormula") ||
+                        formula.HasElements || formula.HasAttributes || !WorkbookReferences.CanRemapNativeStructureFormula(formula.Value))))
+                return null;
+            var filter = Child(node, "autoFilter");
+            if (filter is not null && (!TryTableRange(Attr(filter, "ref"), out var range) || range != model.FilterRange ||
+                filter.Elements().Any(element => element.Name.Namespace != ns || element.Name.LocalName is not ("filterColumn" or "sortState")) ||
+                filter.Elements(ns + "filterColumn").Any(column => Integer(Attr(column, "colId"), -1) < 0 ||
+                    Integer(Attr(column, "colId"), -1) >= columns.Length ||
+                    column.HasElements && !model.FilterColumns.Any(item => item.Column == Integer(Attr(column, "colId"))))))
+                return null;
+            var sort = Child(node, "sortState") ?? Child(filter, "sortState");
+            if (sort is not null && (model.SortState is null || sort.Elements().Any(key =>
+                    key.Name != ns + "sortCondition" || !TryTableRange(Attr(key, "ref"), out var field) || field.Left != field.Right)))
+                return null;
+            paths.Add(model.Id, path);
+        }
+        return paths.ToImmutable();
     }
 
     private static bool CanRemapChartReferences(XElement chart)

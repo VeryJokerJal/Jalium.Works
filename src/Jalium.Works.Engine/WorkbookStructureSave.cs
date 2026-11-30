@@ -3,9 +3,9 @@ using System.Collections.Immutable;
 namespace Jalium.Works.Engine;
 
 internal sealed record WorksheetStructureSource(int LastRow, int LastColumn, int LastDrawingRow, int LastDrawingColumn,
-    string? DrawingPart, ImmutableArray<string> ChartParts, CompatibilityNotice? GridBlock);
+    string? DrawingPart, ImmutableArray<string> ChartParts, ImmutableDictionary<Guid, string> Tables, CompatibilityNotice? GridBlock);
 
-internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookAxisEdit> Axes, WorkbookDocument Baseline,
+internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOperation> Operations, WorkbookDocument Baseline,
     WorkbookPackageLayout Layout, bool UpdateCaches)
 {
     internal static WorkbookStructureSave? ForChanges(WorkbookDocument original, WorkbookDocument current, WorkbookPackageLayout source,
@@ -14,13 +14,13 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookAxisEdit> Ax
         tail = null;
         blocked = null;
         var baseline = WorkbookCellEdits.StructuralBase(current) ?? current;
-        var axes = WorkbookAxisEdits.Between(original, baseline);
-        if (axes.IsEmpty)
+        var operations = WorkbookStructureEdits.Between(original, baseline);
+        if (operations.IsEmpty)
         {
             var savedBase = WorkbookCellEdits.StructuralBase(original) ?? original;
-            if (!ReferenceEquals(baseline, savedBase) && WorkbookAxisEdits.HasEdits(baseline) ||
-                !WorkbookAxisEdits.Between(current, savedBase).IsEmpty)
-                blocked = BlockGrid("工作簿", "无法从当前源文件连续重放行列编辑。");
+            if (!ReferenceEquals(baseline, savedBase) && WorkbookStructureEdits.HasEdits(baseline) ||
+                !WorkbookStructureEdits.Between(current, savedBase).IsEmpty)
+                blocked = BlockGrid("工作簿", "无法从当前源文件连续重放结构编辑。");
             return null;
         }
         blocked = source.StructureReferenceBlock;
@@ -38,8 +38,15 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookAxisEdit> Ax
         }
 
         var sheets = source.Worksheets.ToBuilder();
-        foreach (var (sheetId, change) in axes)
+        foreach (var operation in operations)
         {
+            if (operation is WorkbookRegionEdit region)
+            {
+                blocked = RemapRegion(region.Map, sheets);
+                if (blocked is not null) return null;
+                continue;
+            }
+            var (sheetId, change) = (WorkbookAxisEdit)operation;
             var sheet = sheets[sheetId];
             var native = sheet.Structure;
             string location = original.Sheets.First(item => item.Id == sheetId).Name;
@@ -90,7 +97,14 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookAxisEdit> Ax
             }
         }
 
-        int formulaCount = source.FormulaCount == 0 ? 0 : baseline.Sheets.Sum(sheet => sheet.Cells.Values.Count(cell => cell.IsFormula));
+        var tableParts = source.Worksheets.Values.SelectMany(sheet => sheet.Structure.Tables).ToDictionary();
+        foreach (var worksheet in baseline.Sheets)
+        {
+            var sourceSheet = sheets[worksheet.Id];
+            var parts = worksheet.Tables.ToImmutableDictionary(table => table.Id, table => tableParts[table.Id]);
+            sheets[worksheet.Id] = sourceSheet with { Structure = sourceSheet.Structure with { Tables = parts } };
+        }
+        int formulaCount = baseline.Sheets.Sum(sheet => sheet.Cells.Values.Count(cell => cell.IsFormula));
         var layout = source with { Worksheets = sheets.ToImmutable(), FormulaCount = formulaCount };
         if (!ReferenceEquals(baseline, current))
         {
@@ -104,14 +118,38 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookAxisEdit> Ax
 
         bool updateCaches = formulaCount > 0 && formulaCount <= 20_000 && !source.ManualCalculation &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty;
-        return new(axes, baseline, layout, updateCaches);
+        return new(operations, baseline, layout, updateCaches);
+    }
+
+    private static CompatibilityNotice? RemapRegion(WorksheetRangeTranslation map,
+        ImmutableDictionary<Guid, WorksheetPackageLayout>.Builder sheets)
+    {
+        var source = sheets[map.SourceId];
+        var target = sheets[map.DestinationId];
+        if ((source.Structure.GridBlock ?? target.Structure.GridBlock) is { } blocked) return blocked;
+        if (source.ProtectedCells.Any(map.Source.Contains) || target.ProtectedCells.Any(map.Destination.Contains))
+            return BlockGrid(map.SourceName, "移动区域涉及含扩展数据的原生单元格。");
+        var sourceRich = source.RichTextCells.Where(address => !map.Source.Contains(address)).ToImmutableHashSet();
+        var targetRich = (map.SameSheet ? sourceRich : target.RichTextCells).Where(address => !map.Destination.Contains(address))
+            .Concat(source.RichTextCells.Where(map.Source.Contains).Select(map.AtDestination)).ToImmutableHashSet();
+        sheets[map.SourceId] = source with { RichTextCells = sourceRich };
+        sheets[map.DestinationId] = target with
+        {
+            RichTextCells = targetRich,
+            Structure = target.Structure with
+            {
+                LastRow = Math.Max(target.Structure.LastRow, map.Destination.Bottom),
+                LastColumn = Math.Max(target.Structure.LastColumn, map.Destination.Right)
+            }
+        };
+        return null;
     }
 
     internal static CompatibilityNotice BlockReference(string location, string reason)
         => new("XLS-PACKAGE-STRUCTURE-REFERENCES", location, CompatibilityImpact.PotentialLoss,
-            reason + " 行列编辑需要另存副本，源文件随原件保留。");
+            reason + " 结构编辑需要另存副本，源文件随原件保留。");
 
     internal static CompatibilityNotice BlockGrid(string location, string reason)
         => new("XLS-PACKAGE-STRUCTURE-GRID", location, CompatibilityImpact.PotentialLoss,
-            reason + " 行列编辑需要另存副本，源文件随原件保留。");
+            reason + " 结构编辑需要另存副本，源文件随原件保留。");
 }
