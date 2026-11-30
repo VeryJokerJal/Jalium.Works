@@ -22,6 +22,59 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task TableRenamesAndAutoGrowthCanFollowAnAxisEditInOneNativeSave()
+    {
+        var source = Worksheet.Create("Inputs");
+        var target = Worksheet.Create("Totals");
+        var table = new WorkbookTable(Guid.NewGuid(), "Orders", new(At("A1"), At("B2")),
+            [new("Quantity"), new("Net", "=Orders[@Quantity]*2")]);
+        var chart = new WorksheetChart(Guid.NewGuid(), "Net", WorksheetChartKind.Column, new(new(At("E1"))),
+            [new(Guid.NewGuid(), "Net", new("=Orders[Net]"))]);
+        var name = new WorkbookDefinedName(Guid.NewGuid(), "NetOrders", null, "=SUM(Orders[Net])");
+        byte[] original;
+        await using (var seed = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [source, target with { Charts = [chart] }])
+        {
+            DefinedNames = [name]
+        }))
+        {
+            Set(seed, new EditBatch([
+                new SetCells(source.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("A2"), new("4", CellValueKind.Number))),
+                new SetWorkbookTable(source.Id, table),
+                new SetCells(target.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("A1"), new("=NetOrders")))]));
+            original = await Save(seed);
+        }
+
+        await using var work = await Open(original);
+        Set(work, new InsertWorksheetAxis(source.Id, WorksheetAxis.Row, 0, 1));
+        var moved = Assert.Single(ExcelSdk.GetDocument(work).Sheets[0].Tables);
+        Set(work, new SetWorkbookTable(source.Id, moved with { Name = "Ledger" }));
+        Set(work, new SetCells(source.Id, ImmutableDictionary<CellAddress, Cell?>.Empty
+            .Add(At("A2"), new("Units", CellValueKind.Text)).Add(At("A4"), new("5", CellValueKind.Number))));
+
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-PRESERVED");
+        byte[] edited = await Save(work);
+        var before = Entries(original);
+        var after = Entries(edited);
+        Assert.Equal(before["xl/styles.xml"], after["xl/styles.xml"]);
+        Assert.Equal(before["xl/worksheets/_rels/sheet1.xml.rels"], after["xl/worksheets/_rels/sheet1.xml.rels"]);
+        var native = Xml(after["xl/tables/table1.xml"]);
+        Assert.Equal("Ledger", Attr(native, "displayName"));
+        Assert.Equal("A2:B4", Attr(native, "ref"));
+        Assert.Equal("Units", Attr(native.Descendants(Sheet + "tableColumn").First(), "name"));
+        Assert.Equal("Ledger[[#This Row],[Units]]*2", native.Descendants(Sheet + "calculatedColumnFormula").Single().Value);
+        Assert.Equal("Ledger[[#This Row],[Units]]*2", StoredCell(after, Inputs, "B4").Element(Sheet + "f")!.Value);
+        Assert.Equal("10", StoredCell(after, Inputs, "B4").Element(Sheet + "v")!.Value);
+        Assert.Equal("Ledger[Net]", Xml(after["xl/charts/chart1.xml"]).Descendants().Single(element => element.Name.LocalName == "f").Value);
+        Assert.Equal("SUM(Ledger[Net])", Xml(after["xl/workbook.xml"]).Descendants(Sheet + "definedName").Single().Value);
+        await using var reopened = await Open(edited);
+        var book = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(table.Id, Assert.Single(book.Sheets[0].Tables).Id);
+        Assert.Equal(FormulaValue.Numeric(18), new WorkbookCalculation(book).Value(target.Id, At("A1")));
+    }
+
+    [Fact]
     public async Task NativeTableMovesAcrossSheetsAndInsertsCalculatedCellsOnTheNextSave()
     {
         var source = Worksheet.Create("Inputs") with { ManuallyHiddenRows = [3] };

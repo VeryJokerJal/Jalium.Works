@@ -971,6 +971,12 @@ else
 
 `XLS-PACKAGE-STRUCTURE-REFERENCES` 或 `XLS-PACKAGE-STRUCTURE-GRID` 提示需要另存副本的依赖，包括共享公式、数组公式、三维引用、外部连接表格、数据透视、受影响的大纲和不受支持的扩展。 [SpreadsheetML 结构化引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/089fbdef-ed49-4a14-9509-794c95651b17)
 
+### Excel 原包表格设置
+
+`SetWorkbookTable` 可以修改已有表格的名称、列标题、计算列、汇总行与表格样式。`SetCells` 修改表头时会同步更新列定义，在无汇总行的表格下一行输入内容时会扩展表格并填充已有计算列。表名与列标题变更会更新引用它们的单元格、定义名称和可读取的规则与图表。保存采用 SpreadsheetML 的原生当前行引用语法。 [SpreadsheetML 表格](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-tables)
+
+`SetWorkbookTableFilter` 可以更新原生表格支持的值、比较、日期和排名等条件。保存同步更新表格筛选所隐藏的行以及当前可计算的汇总值。`PreviewSave` 返回 `XLS-PACKAGE-TABLE-SETTINGS` 时，相关表格定义、筛选格式或公式依赖需要通过兼容副本保存。
+
 ### Excel 行列尺寸与可见性
 
 `SetRowHeight` 和 `SetColumnWidth` 接收 `WorksheetSelection`。行高以磅计量，列宽使用 XLSX 的字符单位。`AutoFitRows` 恢复按内容计算行高，`AutoFitColumns` 按显示内容计算并保存所选列宽。`SetAxisVisibility` 接收行或列方向及 `hidden`，可以为多个区域一次提交手动隐藏或显示。各操作支持预期修订和撤销。取消手动隐藏后，原有筛选和折叠依然决定对应行列是否可见。 [SpreadsheetML 行属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.row)

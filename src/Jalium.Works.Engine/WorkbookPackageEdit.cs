@@ -7,7 +7,8 @@ internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Cont
 internal sealed record WorkbookPackageEdit(
     ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
     int FormulaCount, bool NeedsRecalculation,
-    bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices)
+    bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
+    WorkbookTablePackageEdit? TableSettings)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -44,29 +45,36 @@ internal sealed record WorkbookPackageEdit(
     {
         blocked = null;
         if (!source.CanPreserveIdentity) return null;
-        if (previous.Sheets.Length != current.Sheets.Length || current with { Sheets = previous.Sheets } != previous)
+        if (previous.Sheets.Length != current.Sheets.Length ||
+            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames } != previous ||
+            !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
+            return null;
+        var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;
+        if (!expectedNames.SequenceEqual(current.DefinedNames))
             return null;
 
         var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<WorkbookCellPatch>>();
         var grids = ImmutableDictionary.CreateBuilder<Guid, WorkbookGridPatch>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
-        var recorded = WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId);
+        var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
         int formulaCount = source.FormulaCount;
-        bool needsRecalculation = false, stylesChanged = false;
-        bool formulasChanged = false;
+        bool needsRecalculation = tables?.NeedsCalculation == true, stylesChanged = false;
+        bool formulasChanged = tables is not null && !tables.References.IsEmpty;
         bool rebuildFormulas = false;
         for (int index = 0; index < current.Sheets.Length; index++)
         {
             var sheet = current.Sheets[index];
             var baseline = previous.Sheets[index];
             if (ReferenceEquals(sheet, baseline)) continue;
+            var projected = tables is null ? baseline : tables.ProjectDependencies(baseline, sheet);
+            if (projected is null) return null;
             if (sheet with { Cells = baseline.Cells, FrozenPane = baseline.FrozenPane, SplitView = baseline.SplitView,
                 Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights, RowHeights = baseline.RowHeights,
                 ColumnWidths = baseline.ColumnWidths, ManuallyHiddenRows = baseline.ManuallyHiddenRows,
-                ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = baseline.Charts,
-                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough } != baseline ||
-                WorkbookGridPatch.Create(baseline, sheet) is not { } grid)
+                ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = projected.Charts,
+                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough } != projected ||
+                WorkbookGridPatch.Create(projected, sheet) is not { } grid)
                 return null;
 
             var addresses = recorded is null
@@ -140,7 +148,7 @@ internal sealed record WorkbookPackageEdit(
                     $"已编辑的 {richChanges} 个富文本单元格将保存为新内容，其中原有的字符级格式仅随原件保留。"));
             changed.Add(sheet.Id, patches.MoveToImmutable());
         }
-        if ((changed.Count == 0 && grids.Count == 0) || rebuildFormulas) return null;
+        if ((changed.Count == 0 && grids.Count == 0 && tables is null) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -168,7 +176,7 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
-            updateCaches, notices.ToImmutable());
+            updateCaches, notices.ToImmutable(), tables);
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

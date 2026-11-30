@@ -5,7 +5,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static void PatchStructureTables(PackageReader package, WorkbookDocument original, WorkbookDocument current,
-        WorkbookStructureSave edit, WorkbookPackageLayout source, Dictionary<string, XElement> parts, string identities)
+        WorkbookPackageLayout source, Dictionary<string, XElement> parts, string identities)
     {
         if (original.Sheets.All(sheet => sheet.Tables.IsEmpty)) return;
         var previous = original.Sheets.SelectMany(sheet => sheet.Tables.Select(table =>
@@ -45,7 +45,6 @@ internal static partial class OpenXmlFormat
                 if (PatchTableCoordinates(node, old.Table, table)) parts[old.Path] = node;
             }
         }
-        PatchStructureTableVisibility(package, original, current, edit, source, parts);
     }
 
     private static void PatchTableMembership(PackageReader package, Dictionary<string, XElement> parts, string identities,
@@ -105,13 +104,15 @@ internal static partial class OpenXmlFormat
         return new Uri(root, UrlPath(from)).MakeRelativeUri(new Uri(root, UrlPath(to))).ToString();
     }
 
-    private static bool PatchTableCoordinates(XElement node, WorkbookTable before, WorkbookTable after)
+    private static bool PatchTableCoordinates(XElement node, WorkbookTable before, WorkbookTable after, bool sameColumnPositions = false)
     {
-        bool edited = UpdateRef(node, after.Range);
+        bool edited = UpdateTableReference(node, after.Range);
         var columns = Child(node, "tableColumns")!;
         var raw = Items(columns, "tableColumn").ToArray();
-        var indices = after.Columns.Select((column, index) => (column.Title, index))
+        var positions = after.Columns.Select((column, index) => (column.Title, index))
             .ToDictionary(item => item.Title, item => item.index, StringComparer.Ordinal);
+        var indices = before.Columns.Select((column, index) => (column.Title, Index: sameColumnPositions ? index : positions[column.Title]))
+            .ToDictionary(item => item.Title, item => item.Index, StringComparer.Ordinal);
         var order = raw.OrderBy(column => indices[Attr(column, "name")!]).ToArray();
         if (!raw.SequenceEqual(order))
         {
@@ -129,7 +130,7 @@ internal static partial class OpenXmlFormat
         var filter = Child(node, "autoFilter");
         if (filter is not null)
         {
-            edited |= UpdateRef(filter, after.FilterRange);
+            edited |= UpdateTableReference(filter, after.FilterRange);
             foreach (var criterion in Items(filter, "filterColumn"))
             {
                 int old = Integer(Attr(criterion, "colId"));
@@ -146,31 +147,37 @@ internal static partial class OpenXmlFormat
                 sort.Remove();
                 return true;
             }
-            edited |= UpdateRef(sort, state.Range);
+            edited |= UpdateTableReference(sort, state.Range);
             foreach (var field in Items(sort, "sortCondition"))
             {
                 TryTableRange(Attr(field, "ref"), out var old);
                 int column = after.Range.Left + indices[before.Columns[old.Left - before.Range.Left].Title];
-                edited |= UpdateRef(field, new CellRange(new(state.Range.Top, column), new(state.Range.Bottom, column)));
+                edited |= UpdateTableReference(field, new CellRange(new(state.Range.Top, column), new(state.Range.Bottom, column)));
             }
         }
         return edited;
 
-        static bool UpdateRef(XElement item, CellRange range)
-        {
-            if (TryTableRange(Attr(item, "ref"), out var previous) && previous == range) return false;
-            item.SetAttributeValue("ref", range.ToString());
-            return true;
-        }
-
         static bool PatchFormula(XElement column, string tag, string? previous, string? current)
         {
             if (previous == current) return false;
-            var formula = Child(column, tag) ?? throw new InvalidDataException("源表格公式不存在。");
-            if (current is null) formula.Remove();
-            else formula.Value = WorkbookReferences.FutureFunctions(current[1..], toOpenXml: true);
+            var formula = Child(column, tag);
+            if (current is null) formula?.Remove();
+            else
+            {
+                var text = WorkbookReferences.FutureFunctions(current[1..], toOpenXml: true);
+                if (formula is not null) formula.Value = text;
+                else if (tag == "calculatedColumnFormula") column.AddFirst(new XElement(column.Name.Namespace + tag, text));
+                else column.Add(new XElement(column.Name.Namespace + tag, text));
+            }
             return true;
         }
+    }
+
+    private static bool UpdateTableReference(XElement item, CellRange range)
+    {
+        if (TryTableRange(Attr(item, "ref"), out var previous) && previous == range) return false;
+        item.SetAttributeValue("ref", range.ToString());
+        return true;
     }
 
     private static void PatchStructureTableVisibility(PackageReader package, WorkbookDocument original, WorkbookDocument current,
@@ -194,33 +201,37 @@ internal static partial class OpenXmlFormat
             var axes = edit.Operations.OfType<WorkbookAxisEdit>().Where(axis => axis.Sheet == sheet.Id && axis.Change.Axis == WorksheetAxis.Row);
             IEnumerable<CellRange> movedBands = oldTableBands;
             foreach (var axis in axes) movedBands = movedBands.SelectMany(axis.Change.MoveAreas).ToArray();
-            var touchedRows = movedBands.Concat(visibleTableBands)
-                .SelectMany(band => Enumerable.Range(band.Top, band.Bottom - band.Top + 1)).ToHashSet();
-            if (touchedRows.Count == 0) continue;
-            var visible = (calculation ??= new WorkbookCalculation(current)).GetRowVisibility(sheet.Id);
-            if (!visible.IsComplete) throw new InvalidDataException("无法取得完整的表格筛选结果。");
-            var path = source.Worksheets[sheet.Id].Part;
-            var element = parts.GetValueOrDefault(path) ?? package.Xml(path);
-            var data = Child(element, "sheetData")!;
-            var ns = data.Name.Namespace;
-            var rows = data.Elements(ns + "row").ToDictionary(row => Integer(Attr(row, "r")) - 1);
-            bool changed = false, inserted = false;
-            foreach (int index in touchedRows)
-            {
-                package.CheckCancellation();
-                bool hidden = !visible.IsVisible(index);
-                if (!rows.TryGetValue(index, out var row))
-                {
-                    if (!hidden) continue;
-                    rows.Add(index, row = new XElement(ns + "row", new XAttribute("r", index + 1)));
-                    inserted = true;
-                }
-                if (Flag(row, "hidden") == hidden) continue;
-                row.SetAttributeValue("hidden", hidden ? 1 : null);
-                changed = true;
-            }
-            if (inserted) data.ReplaceNodes(rows.OrderBy(item => item.Key).Select(item => item.Value).ToArray());
-            if (changed) parts[path] = element;
+            PatchTableRowVisibility(package, source.Worksheets[sheet.Id].Part, parts, movedBands.Concat(visibleTableBands),
+                (calculation ??= new WorkbookCalculation(current)).GetRowVisibility(sheet.Id));
         }
+    }
+
+    private static void PatchTableRowVisibility(PackageReader package, string path, Dictionary<string, XElement> parts,
+        IEnumerable<CellRange> bands, WorksheetRowVisibility visible)
+    {
+        if (!visible.IsComplete) throw new InvalidDataException("无法取得完整的表格筛选结果。");
+        var touchedRows = bands.SelectMany(band => Enumerable.Range(band.Top, band.Bottom - band.Top + 1)).ToHashSet();
+        if (touchedRows.Count == 0) return;
+        var element = parts.GetValueOrDefault(path) ?? package.Xml(path);
+        var data = Child(element, "sheetData")!;
+        var ns = data.Name.Namespace;
+        var rows = data.Elements(ns + "row").ToDictionary(row => Integer(Attr(row, "r")) - 1);
+        bool changed = false, inserted = false;
+        foreach (int index in touchedRows)
+        {
+            package.CheckCancellation();
+            bool hidden = !visible.IsVisible(index);
+            if (!rows.TryGetValue(index, out var row))
+            {
+                if (!hidden) continue;
+                rows.Add(index, row = new XElement(ns + "row", new XAttribute("r", index + 1)));
+                inserted = true;
+            }
+            if (Flag(row, "hidden") == hidden) continue;
+            row.SetAttributeValue("hidden", hidden ? 1 : null);
+            changed = true;
+        }
+        if (inserted) data.ReplaceNodes(rows.OrderBy(item => item.Key).Select(item => item.Value).ToArray());
+        if (changed) parts[path] = element;
     }
 }

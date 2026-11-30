@@ -19,22 +19,29 @@ internal static partial class OpenXmlFormat
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
         if (structure is not null && layout is not null)
+        {
             PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
+            string identities = PreserveWorkbookIdentities(package, parts);
+            PatchStructureTables(package, original, structure.Baseline, layout, parts, identities);
+        }
         if (edit is not null && layout is not null)
         {
+            var native = structure?.Layout ?? layout;
             PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, structure?.Baseline ?? original,
-                edit, structure?.Layout ?? layout, parts);
+                edit, native, parts);
+            if (edit.TableSettings is { } tables)
+                PatchWorkbookTableSettings(package, workbookPart, workbook, document, tables, native, parts);
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
                 !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
+            if (structure is null) PreserveWorkbookIdentities(package, parts);
         }
         if (structure is not null || edit is not null)
         {
             if (structure is not null || edit?.ChangeCalculationChain == true)
                 RemoveCalculationChain(package, workbookPart, parts, deleted);
-            string identities = PreserveWorkbookIdentities(package, parts);
             if (structure is not null && layout is not null)
-                PatchStructureTables(package, original, document, structure, layout, parts, identities);
+                PatchStructureTableVisibility(package, original, document, structure, layout, parts);
         }
         return WritePatchedPackage(bytes, parts, deleted, token);
     }

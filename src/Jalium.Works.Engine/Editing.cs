@@ -348,6 +348,8 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
             WorksheetValidationRules.CheckEdits(candidate, workbook.Sheets[stage.Index], stage.Changes, validationPreview, ref validation);
         if (!generatedChanges && staged.Count == 1)
             WorkbookCellEdits.Record(workbook, candidate, workbook.Sheets[staged[0].Index].Id, staged[0].Changes);
+        else
+            WorkbookCellEdits.KeepStructuralBase(workbook, candidate);
         return candidate;
     }
 

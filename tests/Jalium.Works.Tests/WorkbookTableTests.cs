@@ -92,7 +92,11 @@ public sealed class WorkbookTableTests
             var book = ExcelSdk.GetDocument(reopened);
             var loaded = Assert.Single(book.Sheets[0].Tables);
             Assert.Equal(table.Id, loaded.Id);
-            Assert.Equal(table.Columns.ToArray(), loaded.Columns.ToArray());
+            var columns = format == FileFormat.Xlsx ? table.Columns.SetItem(2, table.Columns[2] with
+            {
+                CalculatedFormula = "=[[#This Row],[数值]]*2"
+            }) : table.Columns;
+            Assert.Equal(columns.ToArray(), loaded.Columns.ToArray());
             Assert.Equal(table.Style, loaded.Style);
             Assert.True(loaded.HasTotalsRow);
             var calculation = new WorkbookCalculation(book);

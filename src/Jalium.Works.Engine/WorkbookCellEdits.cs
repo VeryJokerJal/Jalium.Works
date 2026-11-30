@@ -26,6 +26,13 @@ internal static class WorkbookCellEdits
     internal static WorkbookDocument? StructuralBase(WorkbookDocument current)
         => History.TryGetValue(current, out var edit) ? edit.StructuralBase : null;
 
+    internal static void KeepStructuralBase(WorkbookDocument previous, WorkbookDocument current)
+    {
+        var baseline = WorkbookStructureEdits.HasEdits(previous) ? previous : StructuralBase(previous);
+        if (baseline is not null && !ReferenceEquals(previous, current))
+            History.Add(current, new CellEdit(new WeakReference<WorkbookDocument>(previous), Guid.Empty, default, baseline));
+    }
+
     private static List<CellEdit>? Trace(WorkbookDocument current, WorkbookDocument ancestor)
     {
         List<CellEdit>? changes = null;
@@ -33,6 +40,7 @@ internal static class WorkbookCellEdits
         {
             if (!History.TryGetValue(current, out var edit) || !edit.Previous.TryGetTarget(out var previous))
                 return null;
+            if (edit.Addresses.IsDefault) return null;
             (changes ??= []).Add(edit);
             if (ReferenceEquals(previous, ancestor)) return changes;
             current = previous;

@@ -93,7 +93,9 @@ public sealed record SetWorkbookTableFilter(Guid SheetId, Guid TableId, Immutabl
                 ShowFilterButtons = table.ShowFilterButtons || !Columns.IsEmpty })
         };
         WorksheetFilters.CheckBudget(replacement);
-        return workbook with { Sheets = workbook.Sheets.SetItem(index, replacement) };
+        var updated = workbook with { Sheets = workbook.Sheets.SetItem(index, replacement) };
+        WorkbookCellEdits.KeepStructuralBase(workbook, updated);
+        return updated;
     }
 }
 

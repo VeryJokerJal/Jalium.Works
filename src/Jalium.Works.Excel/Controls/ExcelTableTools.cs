@@ -156,7 +156,8 @@ public partial class ExcelEditor
             var proposed = new WorkbookTable(current?.Id ?? Guid.NewGuid(), name, range, columns, ShowTotals, style)
             {
                 FilterColumns = current?.FilterColumns ?? [],
-                ShowFilterButtons = current?.ShowFilterButtons ?? true
+                ShowFilterButtons = current?.ShowFilterButtons ?? true,
+                SortState = current?.SortState
             };
             if (current == proposed) { Status = "表格设置已保存。"; return; }
             Status = _owner.Execute(new SetWorkbookTable(sheet.Id, proposed))

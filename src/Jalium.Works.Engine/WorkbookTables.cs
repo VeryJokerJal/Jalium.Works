@@ -53,7 +53,10 @@ public sealed record SetWorkbookTable(Guid SheetId, WorkbookTable Table) : Docum
         var generated = new Dictionary<CellAddress, Cell?>();
         WorkbookTables.WriteTableCells(updated.Sheets[index], Table, previous, generated);
         updated = WorkbookTables.ApplyGenerated(updated, index, generated, checkValidation: true);
-        return previous is null ? updated : WorkbookTables.RewriteReferences(updated, sheet, previous, Table);
+        if (previous is null) return updated;
+        updated = WorkbookTables.RewriteReferences(updated, sheet, previous, Table);
+        WorkbookCellEdits.KeepStructuralBase(workbook, updated);
+        return updated;
     }
 }
 

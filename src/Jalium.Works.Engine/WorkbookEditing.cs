@@ -121,6 +121,7 @@ public static partial class WorkbookReferences
     internal static string FutureFunctions(string formula, bool toOpenXml)
     {
         formula = WorkbookCalculation.ConvertArrayReferences(formula, toOpenXml);
+        if (toOpenXml) formula = OpenXmlTableRows(formula);
         if (!formula.Contains('(')) return formula;
         var tokens = Scan(formula);
         var output = new StringBuilder(formula.Length);
