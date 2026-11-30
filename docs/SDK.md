@@ -961,6 +961,8 @@ else
 
 字体、数字格式、对齐、填充、边框和保护按需在源样式表添加或复用记录。应用已有命名样式时保留命名样式的继承关系和直接覆盖。纯格式调整保留源单元格的富文本、公式、缓存和计算链。需要重建工作表时，`XLS-PACKAGE-REBUILD-*` 提示可能省略的原生字符格式、单元格数据和样式扩展。 [SpreadsheetML 单元格格式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellformats)
 
+`ExcelSdk.GetDocument` 按相对引用还原 Excel 共享公式，每个单元格可独立读取、计算和编辑。修改依赖项可更新共享组中可计算的缓存。覆盖任意一个组成员时，该格独立保存。覆盖原有主单元格时，仍可共享的成员会重新选取主单元格。无法解析的共享组继续按兼容性预览处理。 [SpreadsheetML 共享公式](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.cellformula?view=openxml-3.0.1)
+
 ### Excel 原包结构编辑
 
 使用 `InsertWorksheetAxis`、`DeleteWorksheetAxis` 或 `MoveWorksheetAxis` 提交零起始的整行整列操作。`MoveRows` 和 `MoveColumns` 接收移动前的插入边界。连续结构操作及随后提交的普通单元格编辑可以一起保存。`PreviewSave` 出现 `XLS-PACKAGE-STRUCTURE-PRESERVED` 时，`SaveAsync` 与同格式 `SaveCopyAsync` 使用原包坐标更新。
@@ -969,7 +971,7 @@ else
 
 `MoveWorksheetRange` 可在同簿内移动矩形区域。桌面使用剪切和粘贴，SDK 使用 `PreviewMoveCells` 与 `MoveCells`。选中完整结构化表格后，表头、全部数据行和汇总行会一起移动，筛选隐藏的记录也会迁移。同工作表和跨工作表均可移动，目标区域需要避开其它表格。兼容工作簿会保留原生表部件、样式与列标识，重开后可按原有表格 ID 继续编辑。插入表格数据行会填充计算列，移动表格中的整列时筛选和排序键会跟随对应列。 [SpreadsheetML 表格部件](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-tables)
 
-`XLS-PACKAGE-STRUCTURE-REFERENCES` 或 `XLS-PACKAGE-STRUCTURE-GRID` 提示需要另存副本的依赖，包括共享公式、数组公式、三维引用、外部连接表格、数据透视、受影响的大纲和不受支持的扩展。 [SpreadsheetML 结构化引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/089fbdef-ed49-4a14-9509-794c95651b17)
+行列或区域编辑后，仍可用同一相对公式描述的共享组会随坐标更新并继续共享。被操作拆分或需要不同引用改写的组会展开为普通公式。`XLS-PACKAGE-STRUCTURE-REFERENCES` 或 `XLS-PACKAGE-STRUCTURE-GRID` 提示需要另存副本的依赖，包括无法识别的共享公式、数组公式、三维引用、外部连接表格、数据透视、受影响的大纲和不受支持的扩展。 [SpreadsheetML 结构化引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/089fbdef-ed49-4a14-9509-794c95651b17)
 
 ### Excel 原包表格设置
 

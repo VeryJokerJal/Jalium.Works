@@ -41,7 +41,7 @@ internal static partial class OpenXmlFormat
         var richStrings = inspector is null ? null : stringItems.Select((item, index) => (item, index))
             .Where(entry => HasRichString(entry.item)).Select(entry => entry.index).ToHashSet();
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
-        var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
+        var callableNames = WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
         if (package.RelationshipTypes(part).Any(type => type is not ("worksheet" or "chartsheet" or "styles" or "sharedStrings" or "theme" or "sheetMetadata" or "pivotCacheDefinition" or "externalLink" or "person" or "vbaProject"))
             || dynamicMetadata.HasUnsupportedMetadata)
@@ -62,6 +62,7 @@ internal static partial class OpenXmlFormat
         var commentPeople = ReadWorkbookCommentPeople(package, part, notices);
         var commentBudget = new WorksheetCommentRules.Budget();
         var drawingBudget = new WorksheetDrawingReadBudget();
+        long sharedFormulaCharacters = PackageReader.MaximumPatchedPartBytes;
         int totalArrays = 0, totalArrayCells = 0;
         foreach (var item in Items(Child(main, "sheets"), "sheet"))
         {
@@ -106,6 +107,9 @@ internal static partial class OpenXmlFormat
             var view = PrimarySheetView(sheet);
             var pane = ReadWorksheetPane(view, sheetPart, notices, out var splitView);
             var dynamicCaches = ReadDynamicArrayCaches(package, sheet, dynamicMetadata.CellIndexes, callableNames);
+            var sharedFormulas = ReadSharedFormulas(package, sheet, callableNames, ref sharedFormulaCharacters);
+            var sharedReaders = sharedFormulas.Groups.ToDictionary(item => item.Key, item =>
+                WorkbookReferences.PrepareSharedFormula("=" + WorkbookReferences.FutureFunctions(item.Value.NativeFormula, toOpenXml: false)));
             var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
             var legacyRanges = new List<CellRange>();
             var hiddenRows = new SortedSet<int>();
@@ -141,7 +145,14 @@ internal static partial class OpenXmlFormat
                     string? type = Attr(cell, "t");
                     var formula = Child(cell, "f");
                     Cell? data;
-                    if (formula is null && dynamicCaches.Destinations.Contains(address))
+                    if (sharedFormulas.Members.TryGetValue(address, out uint shared) && IsSharedFormulaCell(cell, shared))
+                    {
+                        var anchor = sharedFormulas.Groups[shared].Anchor;
+                        string expanded = sharedReaders[shared](address.Row - anchor.Row, address.Column - anchor.Column);
+                        var (cachedValue, cachedKind) = ReadFormulaCache(value, type, strings);
+                        data = new Cell(expanded, Style: style, ImportedCache: cachedValue) { ImportedCacheKind = cachedKind };
+                    }
+                    else if (formula is null && dynamicCaches.Destinations.Contains(address))
                         data = style is null ? null : new Cell("", Style: style);
                     else if (formula is not null && formula.Value.Length != 0)
                     {
@@ -232,7 +243,7 @@ internal static partial class OpenXmlFormat
             }
             sheets.Add(modeledSheet);
             inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings!, dynamicCaches.Anchors,
-                notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"));
+                notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas);
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
             workbookWindows.ReadWorksheet(sheet, modeledSheet, sheetPart, notices);
             if (view is not null && Flag(view, "tabSelected") && modeledSheet.IsVisible) selectedTabs.Add(sheetId);

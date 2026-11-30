@@ -8,7 +8,7 @@ internal sealed record WorkbookPackageEdit(
     ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
     int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
-    WorkbookTablePackageEdit? TableSettings)
+    WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -21,6 +21,7 @@ internal sealed record WorkbookPackageEdit(
             sheets[id] = sheet with
             {
                 RichTextCells = sheet.RichTextCells.Except(cells.Where(cell => cell.Content).Select(cell => cell.Address)),
+                SharedFormulas = SharedFormulas.TryGetValue(id, out var patch) ? patch.Layout : sheet.SharedFormulas,
                 Structure = sheet.Structure with
                 {
                     LastRow = Math.Max(sheet.Structure.LastRow, cells.Max(cell => cell.Address.Row)),
@@ -55,6 +56,7 @@ internal sealed record WorkbookPackageEdit(
 
         var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<WorkbookCellPatch>>();
         var grids = ImmutableDictionary.CreateBuilder<Guid, WorkbookGridPatch>();
+        var shared = ImmutableDictionary.CreateBuilder<Guid, WorkbookSharedFormulaPatch>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
@@ -146,7 +148,10 @@ internal sealed record WorkbookPackageEdit(
             if (richChanges != 0)
                 notices.Add(Loss("XLS-PACKAGE-RICH-TEXT", $"{sheet.Name}!{firstRich}",
                     $"已编辑的 {richChanges} 个富文本单元格将保存为新内容，其中原有的字符级格式仅随原件保留。"));
-            changed.Add(sheet.Id, patches.MoveToImmutable());
+            var cellPatches = patches.MoveToImmutable();
+            if (WorkbookSharedFormulaPatch.ForChanges(native.SharedFormulas, cellPatches) is { } sharedPatch)
+                shared.Add(sheet.Id, sharedPatch);
+            changed.Add(sheet.Id, cellPatches);
         }
         if ((changed.Count == 0 && grids.Count == 0 && tables is null) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
@@ -176,7 +181,7 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
-            updateCaches, notices.ToImmutable(), tables);
+            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable());
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

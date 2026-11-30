@@ -27,6 +27,7 @@ internal static partial class OpenXmlFormat
             foreach (var formula in StructureCellFormulas(sheet.Data))
             {
                 package.CheckCancellation();
+                if (Attr(formula, "t") == "shared") continue;
                 bool moving = id == move.SourceId && move.Source.Contains(NativeAddress(formula.Parent!));
                 string text = RewriteNativeRegionFormula(formula.Value, move, sheet.Model.Name,
                     moving ? move.DestinationName : sheet.Model.Name, moving ? localNames : null);

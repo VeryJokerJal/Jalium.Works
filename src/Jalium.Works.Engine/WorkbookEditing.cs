@@ -180,10 +180,11 @@ public static partial class WorkbookReferences
     }
 
     private static string RewriteCopyAddresses(string formula, int rowDelta, int columnDelta,
-        (CellAddress Source, CellAddress Destination)? transpose, Func<CellAddress, CellAddress?>? project = null, bool wrap = false)
+        (CellAddress Source, CellAddress Destination)? transpose, Func<CellAddress, CellAddress?>? project = null, bool wrap = false,
+        List<ReferenceToken>? prepared = null)
     {
         if (formula.Length == 0 || formula[0] != '=') return formula;
-        var tokens = Scan(formula);
+        var tokens = prepared ?? Scan(formula);
         var output = new StringBuilder(formula.Length);
         int position = 0;
         for (int i = 0; i < tokens.Count; i++)
@@ -215,6 +216,7 @@ public static partial class WorkbookReferences
             else output.Append(Adjust(token.Text, address, !token.Text.Contains('$'), local));
             position = tokens[i].End;
         }
+        if (position == 0) return formula;
         output.Append(formula.AsSpan(position));
         return output.ToString();
 
@@ -248,6 +250,13 @@ public static partial class WorkbookReferences
             if (shifted == (row ? address.Cell.Row : address.Cell.Column)) return address.Token.Text;
             return row ? (shifted + 1).ToString(CultureInfo.InvariantCulture) : CellAddress.ColumnLabel((int)shifted);
         }
+    }
+
+    internal static Func<int, int, string> PrepareSharedFormula(string formula)
+    {
+        var tokens = Scan(formula);
+        return (rows, columns) => rows == 0 && columns == 0 ? formula :
+            RewriteCopyAddresses(formula, rows, columns, null, prepared: tokens);
     }
 
     private static string TransposeAxes(string formula, StructureAddress first, StructureAddress last, CellAddress source, CellAddress destination)

@@ -226,7 +226,7 @@ public sealed class WorkbookSourcePreservationTests
     [Fact]
     public async Task NativeStructureConflictRequiresACopyAndKeepsSourceBytes()
     {
-        byte[] source = await Source(shared: true);
+        byte[] source = await Source(shared: true, orphan: true);
         await using var work = await Open(source);
         Set(work, new InsertWorksheetAxis(ExcelSdk.GetDocument(work).Sheets[0].Id, WorksheetAxis.Row, 0, 1));
         var preview = work.PreviewSave(WorksFormat.Xlsx);
@@ -302,9 +302,9 @@ public sealed class WorkbookSourcePreservationTests
     }
 
     [Fact]
-    public async Task UnrelatedEditKeepsNativeSharedFormulaAndTargetedEditReportsItsLocation()
+    public async Task UnrelatedEditKeepsAnOrphanedSharedFormulaAndTargetedEditReportsItsLocation()
     {
-        byte[] source = await Source(shared: true);
+        byte[] source = await Source(shared: true, orphan: true);
         await using var work = await Open(source);
         var sheet = ExcelSdk.GetDocument(work).Sheets[0];
         var before = Entries(source);
@@ -321,6 +321,74 @@ public sealed class WorkbookSourcePreservationTests
         using var output = new MemoryStream();
         await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(output, WorksFormat.Xlsx));
         Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
+    public async Task SharedFormulaCanRecalculateOverrideAndRemasterBeforeAStructuralSave()
+    {
+        using var source = Rewrite(await Source(shared: true), archive => Mutate(archive, Inputs, sheet =>
+        {
+            sheet.Element(Sheet + "extLst")!.Remove();
+            var data = sheet.Element(Sheet + "sheetData")!;
+            data.Descendants(Sheet + "f").First().SetAttributeValue("ref", "B1:B4");
+            data.Add(Row(3, Number("A3", 2), Shared("B3", 0, 6)), Row(4, Number("A4", 8), Shared("B4", 0, 24)),
+                Row(10, Number("A10", 5), Shared("D10", 1, 17, "D10:D11", "$B$1+A10")),
+                Row(11, Number("A11", 6), Shared("D11", 1, 18)));
+        }));
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, source.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(path);
+            var before = ExcelSdk.GetDocument(work);
+            Guid id = before.Sheets[0].Id;
+            Assert.Equal("=A4*3", before.Sheets[0].Cells[At("B4")].Input);
+            Assert.Equal(FormulaValue.Numeric(24), new WorkbookCalculation(before).Value(id, At("B4")));
+
+            Set(work, Edit("A4", "9"));
+            await work.SaveAsync(path);
+            var recalculated = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal("27", StoredCell(recalculated, Inputs, "B4").Element(Sheet + "v")!.Value);
+            Assert.Equal("shared", Attr(StoredCell(recalculated, Inputs, "B4").Element(Sheet + "f")!, "t"));
+
+            Set(work, Edit("B2", "99"));
+            Set(work, Edit("B1", "10"));
+            await work.SaveAsync(path);
+            var rebased = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Null(StoredCell(rebased, Inputs, "B2").Element(Sheet + "f"));
+            Assert.Equal("11", StoredCell(rebased, Totals, "A1").Element(Sheet + "v")!.Value);
+            var promoted = StoredCell(rebased, Inputs, "B3").Element(Sheet + "f")!;
+            Assert.Equal("B3:B4", Attr(promoted, "ref"));
+            Assert.Equal("A3*3", promoted.Value);
+            Assert.DoesNotContain(Chain, rebased.Keys);
+
+            Set(work, new InsertWorksheetAxis(id, WorksheetAxis.Row, 3, 1));
+            Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+            await work.SaveAsync(path);
+            var output = Entries(await File.ReadAllBytesAsync(path));
+            var expanded = StoredCell(output, Inputs, "B5").Element(Sheet + "f")!;
+            Assert.False(expanded.HasAttributes);
+            Assert.Equal("A5*3", expanded.Value);
+            var shifted = StoredCell(output, Inputs, "D11").Element(Sheet + "f")!;
+            Assert.Equal("D11:D12", Attr(shifted, "ref"));
+            Assert.Equal("$B$1+A11", shifted.Value);
+            Assert.Equal("shared", Attr(StoredCell(output, Inputs, "D12").Element(Sheet + "f")!, "t"));
+            Assert.Equal(OpaqueBytes, output[ExtensionPart]);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var saved = ExcelSdk.GetDocument(reopened);
+            Assert.Equal("=$B$1+A12", saved.Sheets[0].Cells[At("D12")].Input);
+            Assert.Equal(FormulaValue.Numeric(16), new WorkbookCalculation(saved).Value(id, At("D12")));
+
+            SetCells Edit(string address, string value) =>
+                new(id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At(address), new(value, CellValueKind.Number)));
+        }
+        finally { File.Delete(path); }
+
+        static XElement Row(int number, params XElement[] cells) => new(Sheet + "row", new XAttribute("r", number), cells);
+        static XElement Number(string address, int value) => new(Sheet + "c", new XAttribute("r", address), new XElement(Sheet + "v", value));
+        static XElement Shared(string address, int index, int value, string? range = null, string? expression = null) =>
+            new(Sheet + "c", new XAttribute("r", address), new XElement(Sheet + "f", new XAttribute("t", "shared"),
+                new XAttribute("si", index), range is null ? null : new XAttribute("ref", range), expression), new XElement(Sheet + "v", value));
     }
 
     [Fact]
@@ -623,7 +691,7 @@ public sealed class WorkbookSourcePreservationTests
         return stream;
     }
 
-    private static async Task<byte[]> Source(bool manual = false, bool shared = false, bool signed = false)
+    private static async Task<byte[]> Source(bool manual = false, bool shared = false, bool signed = false, bool orphan = false)
     {
         var inputs = Worksheet.Create("Inputs") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty
             .Add(At("A1"), new("4", CellValueKind.Number)).Add(At("A2"), new("Clear this"))
@@ -664,7 +732,7 @@ public sealed class WorkbookSourcePreservationTests
                 var f = root.Descendants(Sheet + "f").Single();
                 f.Add(new XAttribute("t", "shared"), new XAttribute("si", 0), new XAttribute("ref", "B1:B2"));
                 root.Descendants(Sheet + "row").Last().Add(new XElement(Sheet + "c", new XAttribute("r", "B2"),
-                    new XElement(Sheet + "f", new XAttribute("t", "shared"), new XAttribute("si", 0)), new XElement(Sheet + "v", 0)));
+                    new XElement(Sheet + "f", new XAttribute("t", "shared"), new XAttribute("si", orphan ? 1 : 0)), new XElement(Sheet + "v", 0)));
             });
             if (signed)
             {

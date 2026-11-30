@@ -6,7 +6,7 @@ internal sealed record WorksheetStructureSource(int LastRow, int LastColumn, int
     string? DrawingPart, ImmutableArray<string> ChartParts, ImmutableDictionary<Guid, string> Tables, CompatibilityNotice? GridBlock);
 
 internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOperation> Operations, WorkbookDocument Baseline,
-    WorkbookPackageLayout Layout, bool UpdateCaches)
+    WorkbookPackageLayout Layout, bool UpdateCaches, ImmutableDictionary<Guid, WorkbookStructuralSharedPatch> SharedFormulas)
 {
     internal static WorkbookStructureSave? ForChanges(WorkbookDocument original, WorkbookDocument current, WorkbookPackageLayout source,
         out WorkbookPackageEdit? tail, out CompatibilityNotice? blocked)
@@ -98,10 +98,17 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
         }
 
         var tableParts = source.Worksheets.Values.SelectMany(sheet => sheet.Structure.Tables).ToDictionary();
-        foreach (var worksheet in baseline.Sheets)
+        var shared = ImmutableDictionary.CreateBuilder<Guid, WorkbookStructuralSharedPatch>();
+        for (int index = 0; index < baseline.Sheets.Length; index++)
         {
+            var worksheet = baseline.Sheets[index];
             var sourceSheet = sheets[worksheet.Id];
             var parts = worksheet.Tables.ToImmutableDictionary(table => table.Id, table => tableParts[table.Id]);
+            if (WorkbookStructuralSharedPatch.ForChanges(original.Sheets[index], worksheet, sourceSheet.SharedFormulas, operations) is { } patch)
+            {
+                sourceSheet = sourceSheet with { SharedFormulas = patch.Layout };
+                shared.Add(worksheet.Id, patch);
+            }
             sheets[worksheet.Id] = sourceSheet with { Structure = sourceSheet.Structure with { Tables = parts } };
         }
         int formulaCount = baseline.Sheets.Sum(sheet => sheet.Cells.Values.Count(cell => cell.IsFormula));
@@ -118,7 +125,7 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
 
         bool updateCaches = formulaCount > 0 && formulaCount <= 20_000 && !source.ManualCalculation &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty;
-        return new(operations, baseline, layout, updateCaches);
+        return new(operations, baseline, layout, updateCaches, shared.ToImmutable());
     }
 
     private static CompatibilityNotice? RemapRegion(WorksheetRangeTranslation map,

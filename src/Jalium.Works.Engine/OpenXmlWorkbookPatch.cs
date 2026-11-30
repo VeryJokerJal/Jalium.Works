@@ -72,11 +72,13 @@ internal static partial class OpenXmlFormat
                 throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的原生单元格。");
             var part = PackageXml(package, parts, native.Part);
             var data = Child(part, "sheetData") ?? throw new InvalidDataException("工作表缺少单元格数据。");
+            if (edit.SharedFormulas.TryGetValue(sheet.Id, out var shared))
+                PatchSharedAnchors(data, shared.Anchors, package.Cancellation);
             if (!addresses.IsDefaultOrEmpty)
                 removeStringCounts |= PatchSheetCells(part, data, original.Sheets[index], sheet, addresses, document, styles,
-                    cache?.Calculation, package.Cancellation);
+                    cache?.Calculation, package.Cancellation, native.SharedFormulas);
             if (cacheEntries is not null)
-                PatchFormulaCaches(data, cacheEntries, package.Cancellation);
+                PatchFormulaCaches(data, cacheEntries, shared?.Layout ?? native.SharedFormulas, package.Cancellation);
             if (grid is not null)
             {
                 if (grid.ChangesRowVisibility) geometryCalculation ??= new WorkbookCalculation(document);
@@ -104,7 +106,7 @@ internal static partial class OpenXmlFormat
 
     private static bool PatchSheetCells(XElement part, XElement data, Worksheet previous, Worksheet sheet,
         ImmutableArray<WorkbookCellPatch> changes, WorkbookDocument workbook, WorkbookPackageStyleEditor? styles,
-        WorkbookCalculation? calculation, CancellationToken token)
+        WorkbookCalculation? calculation, CancellationToken token, WorksheetSharedFormulas? shared = null)
     {
         bool stringCountsChanged = false;
         XNamespace ns = data.Name.Namespace;
@@ -130,7 +132,7 @@ internal static partial class OpenXmlFormat
                 bool hasCell = cellPosition < nativeCells.Length && NativeAddress(nativeCells[cellPosition]) == address;
                 var model = sheet.Cells.GetValueOrDefault(address);
                 var cell = hasCell ? nativeCells[cellPosition] : new XElement(ns + "c", new XAttribute("r", address.ToString()));
-                if (change.Content && hasCell && !IsSimplePackageCell(cell))
+                if (change.Content && hasCell && !IsPatchablePackageCell(cell, address, shared))
                     throw new InvalidDataException($"无法保存工作表「{sheet.Name}」中的原生单元格 {address}。");
                 if (model is null && (!hasCell || change.Content || !cell.HasElements && IsSimplePackageCell(cell)))
                 {
@@ -301,7 +303,8 @@ internal static partial class OpenXmlFormat
         return new(current, changes);
     }
 
-    private static void PatchFormulaCaches(XElement sheetData, Dictionary<CellAddress, FormulaValue> values, CancellationToken token)
+    private static void PatchFormulaCaches(XElement sheetData, Dictionary<CellAddress, FormulaValue> values,
+        WorksheetSharedFormulas shared, CancellationToken token)
     {
         XNamespace ns = sheetData.Name.Namespace;
         int count = 0;
@@ -310,8 +313,9 @@ internal static partial class OpenXmlFormat
             token.ThrowIfCancellationRequested();
             foreach (var cell in row.Elements(ns + "c"))
             {
-                if (!values.TryGetValue(NativeAddress(cell), out var value)) continue;
-                if (!IsSimplePackageCell(cell) || Child(cell, "f") is null)
+                var address = NativeAddress(cell);
+                if (!values.TryGetValue(address, out var value)) continue;
+                if (!IsPatchablePackageCell(cell, address, shared) || Child(cell, "f") is null)
                     throw new InvalidDataException("无法更新原生公式缓存。");
                 Child(cell, "v")?.Remove();
                 WriteCellValue(cell, value, formula: true);

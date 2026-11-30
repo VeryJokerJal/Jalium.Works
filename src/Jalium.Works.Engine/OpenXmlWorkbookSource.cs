@@ -13,7 +13,7 @@ internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinat
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
     ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
     bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
-    WorksheetStructureSource Structure);
+    WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas);
 
 internal static partial class OpenXmlFormat
 {
@@ -64,7 +64,7 @@ internal static partial class OpenXmlFormat
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
-            IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters)
+            IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters, WorksheetSharedFormulas sharedFormulas)
         {
             var data = sheet.Elements(sheet.Name.Namespace + "sheetData").Take(2).ToArray();
             bool ordered = data.Length == 1 && sheet.Name == workbook.Name.Namespace + "worksheet";
@@ -95,9 +95,10 @@ internal static partial class OpenXmlFormat
                     string? type = Attr(cell, "t");
                     var formula = Child(cell, "f");
                     if (formula is not null) _formulaCount++;
-                    bool protectedCell = !IsSimplePackageCell(cell);
+                    bool shared = sharedFormulas.Members.TryGetValue(address, out uint group) && IsSharedFormulaCell(cell, group);
+                    bool protectedCell = !shared && !IsSimplePackageCell(cell);
                     if (protectedCell) protectedCells.Add(address);
-                    if (formula is not null && !IsSimpleFormula(formula))
+                    if (formula is not null && !shared && !IsSimpleFormula(formula))
                     {
                         _nativeFormulaGroups = true;
                         if (readableDynamicFormulas.Contains(address) && HasOnlyAttributes(cell, "r", "s", "t", "cm") &&
@@ -113,9 +114,10 @@ internal static partial class OpenXmlFormat
                     }
                     if (formula is not null && protectedCell) _nativeFormulaGroups = true;
                     if (_structureReferenceBlock is null && formula is not null &&
-                        (protectedCell || !WorkbookReferences.CanRemapNativeStructureFormula(formula.Value)))
+                        (protectedCell || (shared ? sharedFormulas.Groups[group].Anchor == address : true) &&
+                            !WorkbookReferences.CanRemapNativeStructureFormula(formula.Value)))
                         _structureReferenceBlock = WorkbookStructureSave.BlockReference(part,
-                            "源单元格包含共享公式、数组公式、三维引用或其他需要保留坐标的公式。");
+                            "源单元格包含无法解析的共享公式、数组公式、三维引用或其他需要保留坐标的公式。");
                     if (protectedCell && !modeledDynamic.Contains(address) &&
                         !(formula is not null && HasOnlyAttributes(cell, "r", "s", "t") && TryLegacyArray(cell, formula, address, out _)))
                         unmodeledCells = true;
@@ -136,7 +138,7 @@ internal static partial class OpenXmlFormat
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
                 manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",
-                structure));
+                structure, sharedFormulas));
         }
     }
 

@@ -18,6 +18,13 @@ internal static partial class OpenXmlFormat
             return new StructureWorksheet(sheet, layout, element,
                 Child(element, "sheetData") ?? throw new InvalidDataException("源工作表缺少单元格数据。"));
         }).ToDictionary(sheet => sheet.Model.Id);
+        foreach (var (id, shared) in edit.SharedFormulas)
+        {
+            if (shared.Expanded.IsEmpty) continue;
+            var native = sheets[id];
+            ExpandStructuralSharedFormulas(native.Data, native.Native.SharedFormulas, shared.Expanded, package.Cancellation);
+            parts[native.Native.Part] = native.Element;
+        }
         bool stringsDeleted = false;
         foreach (var operation in edit.Operations)
         {
@@ -45,6 +52,11 @@ internal static partial class OpenXmlFormat
         foreach (var sheet in edit.Baseline.Sheets)
         {
             var native = sheets[sheet.Id];
+            if (edit.SharedFormulas.TryGetValue(sheet.Id, out var shared) && !shared.Anchors.IsEmpty)
+            {
+                PatchSharedAnchors(native.Data, shared.Anchors, package.Cancellation);
+                parts[native.Native.Part] = native.Element;
+            }
             var generated = MissingTableFormulas(native, sheet);
             if (!generated.IsEmpty)
             {
@@ -296,6 +308,7 @@ internal static partial class OpenXmlFormat
         foreach (var formula in StructureCellFormulas(data))
         {
             token.ThrowIfCancellationRequested();
+            if (Attr(formula, "t") == "shared") continue;
             string text = RewriteNativeStructureFormula(formula.Value, sheet, edited, change);
             if (text == formula.Value) continue;
             formula.Value = text;
