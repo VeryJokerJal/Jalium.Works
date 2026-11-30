@@ -1,28 +1,22 @@
-using System.IO.Compression;
 using System.Xml.Linq;
 
 namespace Jalium.Works.Engine;
 
 internal static partial class OpenXmlFormat
 {
-    internal static byte[] PatchWorkbookView(byte[] bytes, WorkbookDocument document, WorkbookDocument original, CancellationToken token)
+    private static void PatchWorkbookViews(PackageReader package, string workbookPath, XElement workbook,
+        WorkbookDocument document, WorkbookDocument original, Dictionary<string, XElement> parts)
     {
         var windows = WorkbookWindowsForExport(document);
         var oldWindows = WorkbookWindowsForExport(original);
         var oldIndices = oldWindows.Select((window, index) => (window.Id, index)).ToDictionary(item => item.Id, item => item.index);
         bool reordered = !oldWindows.Select(window => window.Id).SequenceEqual(windows.Select(window => window.Id));
-        using var package = new PackageReader(bytes, token);
-        if (package.Parts.Any(part => part.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)))
-            throw new InvalidDataException("带数字签名的工作簿需要另存兼容副本。");
-        string workbookPath = package.Related("", "officeDocument") ?? throw new InvalidDataException("工作簿缺少关系部件。");
-        var workbook = package.Xml(workbookPath, mainDocument: true);
         var sheets = Child(workbook, "sheets") ?? throw new InvalidDataException("工作簿缺少工作表列表。");
         var sourceSheets = Items(sheets, "sheet").ToArray();
         if (sourceSheets.Length != document.Sheets.Length)
             throw new InvalidDataException("源工作表列表已改变。");
 
         XNamespace ns = workbook.Name.Namespace;
-        var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var bookViews = Child(workbook, "bookViews");
         if (bookViews is null)
         {
@@ -79,22 +73,6 @@ internal static partial class OpenXmlFormat
             views.AddFirst(updated);
             parts.Add(path, sheet);
         }
-
-        using var stream = new MemoryStream(bytes.Length);
-        stream.Write(bytes);
-        using (var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
-        {
-            foreach (var entry in archive.Entries)
-            {
-                token.ThrowIfCancellationRequested();
-                if (!parts.TryGetValue(entry.FullName, out var viewPart)) continue;
-                using var output = entry.Open();
-                output.SetLength(0);
-                viewPart.Save(output, System.Xml.Linq.SaveOptions.DisableFormatting);
-            }
-        }
-        if (stream.Length > DocumentStore.MaximumFileBytes) throw new InvalidDataException("输出超过文档文件容量。");
-        return stream.ToArray();
 
     }
 }

@@ -1,0 +1,121 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal sealed record WorkbookPackageLayout(
+    ImmutableDictionary<Guid, WorksheetPackageLayout> Worksheets,
+    int FormulaCount, bool ManualCalculation, bool HostCalculation, bool CanChangeFormulas, bool CanPreserveIdentity);
+
+internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
+    ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
+    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas);
+
+internal static partial class OpenXmlFormat
+{
+    private sealed class WorkbookPackageInspector(PackageReader package, string workbookPart, XElement workbook)
+    {
+        private readonly ImmutableDictionary<Guid, WorksheetPackageLayout>.Builder _sheets =
+            ImmutableDictionary.CreateBuilder<Guid, WorksheetPackageLayout>();
+        private bool _nativeFormulaGroups;
+        private int _formulaCount;
+
+        internal WorkbookPackageLayout Layout()
+        {
+            var calc = Child(workbook, "calcPr");
+            bool manual = Attr(calc, "calcMode") == "manual";
+            var chains = package.RelatedParts(workbookPart, "calcChain").Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+            bool canChangeFormulas = chains.Length == 0 || chains is [var chain] && package.CanDetachPart(workbookPart, chain, "calcChain");
+            return new(_sheets.ToImmutable(), _formulaCount, manual,
+                _nativeFormulaGroups || Attr(calc, "iterate") is "1" or "true" || Attr(calc, "fullPrecision") is "0" or "false",
+                canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable);
+        }
+
+        internal void ReadSheet(Guid id, string part, XElement sheet, IReadOnlySet<int> richStrings,
+            IReadOnlySet<CellAddress> readableDynamicFormulas)
+        {
+            var data = sheet.Elements(sheet.Name.Namespace + "sheetData").Take(2).ToArray();
+            bool ordered = data.Length == 1 && sheet.Name.LocalName == "worksheet";
+            var protectedCells = ImmutableHashSet.CreateBuilder<CellAddress>();
+            var richText = ImmutableHashSet.CreateBuilder<CellAddress>();
+            var ranges = ImmutableArray.CreateBuilder<CellRange>();
+            var modeledDynamic = ImmutableHashSet.CreateBuilder<CellAddress>();
+            int lastRow = -1;
+            foreach (var row in data.SelectMany(item => item.Elements()))
+            {
+                package.CheckCancellation();
+                int rowIndex = Integer(Attr(row, "r")) - 1;
+                if (row.Name != sheet.Name.Namespace + "row" || rowIndex <= lastRow || rowIndex >= CellAddress.RowCount)
+                    ordered = false;
+                lastRow = rowIndex;
+                int lastColumn = -1;
+                foreach (var cell in Items(row, "c"))
+                {
+                    if (cell.Name.Namespace != sheet.Name.Namespace || !CellAddress.TryParse(Attr(cell, "r") ?? "", out var address) ||
+                        address.Row != rowIndex || address.Column <= lastColumn)
+                    {
+                        ordered = false;
+                        continue;
+                    }
+                    lastColumn = address.Column;
+                    string? type = Attr(cell, "t");
+                    var formula = Child(cell, "f");
+                    if (formula is not null) _formulaCount++;
+                    if (!IsSimplePackageCell(cell))
+                        protectedCells.Add(address);
+                    if (formula is not null && !IsSimpleFormula(formula))
+                    {
+                        _nativeFormulaGroups = true;
+                        if (readableDynamicFormulas.Contains(address) && HasOnlyAttributes(cell, "r", "s", "t", "cm") &&
+                            HasOnlyAttributes(formula, "t", "ref") && !formula.HasElements &&
+                            cell.Elements().All(child => child == formula || child.Name == cell.Name.Namespace + "v" &&
+                                !child.HasAttributes && !child.HasElements))
+                            modeledDynamic.Add(address);
+                        if (Attr(formula, "ref") is { } band && WorksheetPrintSettings.TryParseArea(band, out var range))
+                        {
+                            if (ranges.Count < 32_768) ranges.Add(range);
+                            else ordered = false;
+                        }
+                    }
+                    if (formula is not null && protectedCells.Contains(address)) _nativeFormulaGroups = true;
+                    if (type == "inlineStr" && Child(cell, "is") is { } text && HasRichString(text) ||
+                        type == "s" && int.TryParse(Child(cell, "v")?.Value, NumberStyles.None, CultureInfo.InvariantCulture, out int index) &&
+                            richStrings.Contains(index))
+                        richText.Add(address);
+                }
+            }
+            _nativeFormulaGroups |= !ordered;
+            _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), ranges.ToImmutable(), modeledDynamic.ToImmutable()));
+        }
+    }
+
+    private static bool HasRichString(XElement value) =>
+        value.Elements().Any(item => item.Name != value.Name.Namespace + "t");
+
+    private static bool IsSimpleFormula(XElement formula) =>
+        !formula.HasAttributes && !formula.HasElements && formula.Value.Length > 0;
+
+    private static bool IsSimplePackageCell(XElement cell)
+    {
+        if (!HasOnlyAttributes(cell, "r", "s", "t") ||
+            Attr(cell, "t") is not (null or "n" or "b" or "e" or "s" or "str" or "inlineStr" or "d"))
+            return false;
+        int count = 0;
+        foreach (var child in cell.Elements())
+        {
+            if (++count > 2 || child.Name.Namespace != cell.Name.Namespace) return false;
+            switch (child.Name.LocalName)
+            {
+                case "f" when IsSimpleFormula(child):
+                case "v" when !child.HasAttributes && !child.HasElements:
+                case "is":
+                    break;
+                default:
+                    return false;
+            }
+        }
+        // The cell store expects exactly one value representation, with an optional leading scalar formula.
+        return count < 2 || cell.Elements().First().Name.LocalName == "f" && cell.Elements().Last().Name.LocalName == "v";
+    }
+}

@@ -20,14 +20,15 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
     private static readonly XNamespace Id = "https://works.jalium.app/identity/1";
 
-    internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(byte[] bytes, CancellationToken token)
+    internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(byte[] bytes, CancellationToken token,
+        out WorkbookPackageLayout? workbookLayout)
     {
         using var package = new PackageReader(bytes, token);
         var root = package.Related("", "officeDocument")
             ?? throw new InvalidDataException("Office 包缺少主文档关系。");
         var main = package.Xml(root, mainDocument: true);
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
-        if (package.Parts.Any(part => part.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)))
+        if (package.HasPackageSignatures)
             notices.Add(Loss("OOXML-SIGNATURE", "数字签名", "编辑后的副本会失去源文件签名。"));
         var format = main.Name.LocalName switch
         {
@@ -44,10 +45,11 @@ internal static partial class OpenXmlFormat
             package.Parts.Any(part => part.EndsWith("vbaProject.bin", StringComparison.OrdinalIgnoreCase)))
             notices.Add(Loss("OOXML-MACRO", "宏项目", "当前版本不会执行宏。重新生成的文件无法保留 VBA 项目。"));
 
+        var inspector = format.IsWorkbookPackage() ? new WorkbookPackageInspector(package, root, main) : null;
         OfficeDocument document = format switch
         {
             DocumentFormat.Docx => ReadText(package, root, main, notices),
-            _ when format.IsWorkbookPackage() => ReadWorkbook(package, root, main, notices, format),
+            _ when format.IsWorkbookPackage() => ReadWorkbook(package, root, main, notices, format, inspector),
             _ when format.IsPresentationPackage() => ReadPresentation(package, root, main, notices) with
             {
                 VbaProject = ReadPresentationVba(package, root, format, notices)
@@ -65,6 +67,7 @@ internal static partial class OpenXmlFormat
         foreach (var unknown in unmodeled)
             notices.Add(Loss("OOXML-PART", unknown, "此包部件仅随原文件保留。"));
         var distinct = notices.DistinctBy(notice => (notice.Code, notice.Location)).ToImmutableArray();
+        workbookLayout = inspector?.Layout();
         return (document, format, distinct, true);
 
         DocumentFormat WorkbookFormat()
@@ -106,6 +109,9 @@ internal static partial class OpenXmlFormat
 
     private static CompatibilityNotice Loss(string code, string location, string message)
         => new(code, location, CompatibilityImpact.PotentialLoss, message);
+
+    private static bool IsOfficeRelationship(string type, string kind) =>
+        type == kind || type == OfficeRelationship + kind || type == StrictRelationship + kind;
 
     private static XElement? Child(XElement? element, string name) => element?.Elements().FirstOrDefault(child => child.Name.LocalName == name);
     private static IEnumerable<XElement> Items(XElement? element, string name) => element?.Elements().Where(child => child.Name.LocalName == name) ?? [];
@@ -186,10 +192,16 @@ internal static partial class OpenXmlFormat
                         throw new InvalidDataException("Office 包关系标识重复。");
                     _relations[name] = related;
                 }
-                if (Related("", IdentityRelationship) is { } identity && TryXml(identity) is { Name: var identityName } table && identityName == Id + "identities")
+                IdentityPart = Related("", IdentityRelationship);
+                if (IdentityPart is { } identity && TryXml(identity) is { Name: var identityName } table && identityName == Id + "identities")
+                {
+                    IdentityIsReadable = true;
+                    if (Attr(table, "sourceScope") is { Length: 64 } seed && seed.All(Uri.IsHexDigit))
+                        _scope = seed.ToUpperInvariant();
                     foreach (var pair in table.Elements(Id + "object"))
                         if ((string?)pair.Attribute("key") is { Length: > 0 and < 512 } key && Guid.TryParse((string?)pair.Attribute("id"), out var id) && id != Guid.Empty)
                             _ids.TryAdd(key, id);
+                }
             }
             catch
             {
@@ -215,8 +227,19 @@ internal static partial class OpenXmlFormat
         private readonly HashSet<(string Part, string Id)> _preservedExternal = [];
         internal bool HasUnmodeledExternalRelationships
             => _relations.Any(source => source.Value.Any(edge => edge.External && !_preservedExternal.Contains((source.Key, edge.Id))));
+        internal bool HasPackageSignatures =>
+            _parts.Keys.Any(part => part.StartsWith("_xmlsignatures/", StringComparison.OrdinalIgnoreCase)) ||
+            _relations.Values.Any(edges => edges.Any(edge => edge.Type.StartsWith(
+                "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/", StringComparison.OrdinalIgnoreCase))) ||
+            _contentTypeTable.Elements().Any(part => Attr(part, "ContentType")?.StartsWith(
+                "application/vnd.openxmlformats-package.digital-signature-", StringComparison.OrdinalIgnoreCase) == true);
         internal Guid Identity(string key) => _ids.TryGetValue(key, out var id) ? id : StableIds.From(_scope, key);
         internal bool UsesWorksIdentities => _ids.ContainsKey("document");
+        internal string? IdentityPart { get; }
+        internal bool IdentityIsReadable { get; }
+        internal string IdentityScope => _scope;
+        internal bool ContainsPart(string path) => _parts.ContainsKey(path);
+        internal const long MaximumPatchedPartBytes = PartBudget;
         internal void CheckCancellation() => _token.ThrowIfCancellationRequested();
         internal CancellationToken Cancellation => _token;
 
@@ -237,6 +260,18 @@ internal static partial class OpenXmlFormat
 
         internal IReadOnlyList<string> RelationshipTypes(string from)
             => _relations.TryGetValue(from, out var values) ? values.Select(value => value.Type.Split('/')[^1]).ToArray() : [];
+
+        internal bool CanDetachPart(string owner, string part, string type)
+        {
+            if (!_parts.ContainsKey(part) || _relations.ContainsKey(part)) return false;
+            try
+            {
+                return !_relations.Any(source => source.Value.Any(edge => !edge.External &&
+                    !(string.Equals(source.Key, owner, StringComparison.OrdinalIgnoreCase) && IsOfficeRelationship(edge.Type, type)) &&
+                    string.Equals(Normalize(source.Key, edge.Target), part, StringComparison.OrdinalIgnoreCase)));
+            }
+            catch (InvalidDataException) { return false; }
+        }
 
         internal ImmutableArray<WorksheetDrawingRelationship> DrawingRelationships(string from, ISet<string>? retainedIds = null) =>
             _relations.TryGetValue(from, out var values) ? values.Where(edge => retainedIds is null || retainedIds.Contains(edge.Id))

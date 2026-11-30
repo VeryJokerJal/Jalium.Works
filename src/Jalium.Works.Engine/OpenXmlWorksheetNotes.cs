@@ -93,7 +93,7 @@ internal static partial class OpenXmlFormat
                 item.Name.LocalName == "r" && item.Elements().Any(piece => piece.Name.LocalName != "t"));
             Guid id = Guid.TryParse(Attr(entry, "guid") ?? (string?)entry.Attribute(NoteRevision + "uid"), out var nativeId) && nativeId != Guid.Empty
                 ? nativeId : package.Identity($"sheet:{sheetOrdinal}:note:{address}");
-            var note = new WorksheetNote(id, author, DecodeSpreadsheetText(SpreadsheetText(body)), pins.GetValueOrDefault(address));
+            var note = new WorksheetNote(id, author, SpreadsheetText(body), pins.GetValueOrDefault(address));
             int size = note.Author.Length + note.Text.Length;
             if (budget.Ids.Count >= WorksheetNotes.MaximumCount || size > WorksheetNotes.MaximumCharacters - budget.Characters ||
                 !WorksheetNotes.IsValid(note) || notes.ContainsKey(address) || !budget.Ids.Add(note.Id))

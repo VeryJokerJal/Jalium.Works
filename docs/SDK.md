@@ -955,6 +955,12 @@ else
 
 源文件的 VBA 签名在兼容报告中标记为未验证。原样复制时保留签名部件。写入编辑副本时，`XLS-VBA-SIGNATURE` 提示移除旧签名。Excel 4.0 宏工作表与未建模的控件、嵌入和关系按兼容报告处理。运行保留的 VBA 项目需要支持 VBA 的宿主。 [VBA 数字签名](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-oshared/1281abcc-ebd9-419f-8c0b-e995c5789d7d)
 
+### Excel 原包保存
+
+对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式和清空可同时跨多个工作表提交，可与已有的窗格及视图保存结合。支持 Strict 和 Transitional 工作簿。源文件的路径和摘要在直接保存时受检查，文档、工作表和图表的标识可在重新打开后继续引用。
+
+自动计算模式下，`XLS-PACKAGE-RECALC` 说明公式缓存的处理结果。对于可在本地计算的普通公式，保存会更新发生变化的结果，并清除有效性无法确认的普通公式缓存。手动计算和复杂计算设置沿用源配置，相关公式可在 Excel 中重新计算。`XLS-PACKAGE-REFRESH` 提示筛选、数据连接及数据透视相关缓存可在宿主应用刷新。改写富文本单元格会出现 `XLS-PACKAGE-RICH-TEXT`，可在确认后写入同格式副本。签名、难以安全更新的原生单元格和会影响结构的编辑沿用兼容性报告与副本流程。
+
 ## Excel 工作表管理
 
 `GetDocument(session).Sheets` 提供工作表的保存顺序、`Visibility` 与 `TabColor`。`AddWorksheet`、`RenameWorksheet`、`DeleteWorksheet` 和 `MoveWorksheet` 都提交可撤销的结构编辑。移动接受目标工作表标识，省略目标会移到末尾。至少一张工作表必须可见，工作簿结构保护会阻止这些修改。

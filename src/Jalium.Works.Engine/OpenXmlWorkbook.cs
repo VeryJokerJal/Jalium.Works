@@ -9,7 +9,8 @@ internal static partial class OpenXmlFormat
     private const string SheetMime = "application/vnd.openxmlformats-officedocument.spreadsheetml.";
 
     private static WorkbookDocument ReadWorkbook(PackageReader package, string part, XElement main,
-        ImmutableArray<CompatibilityNotice>.Builder notices, DocumentFormat packageFormat = DocumentFormat.Xlsx)
+        ImmutableArray<CompatibilityNotice>.Builder notices, DocumentFormat packageFormat = DocumentFormat.Xlsx,
+        WorkbookPackageInspector? inspector = null)
     {
         var macroBytes = ReadWorkbookVba(package, part, packageFormat, notices);
         bool bindsVba = !macroBytes.IsEmpty;
@@ -34,8 +35,10 @@ internal static partial class OpenXmlFormat
         var differential = ReadDifferentialFormats(differentialFormats, palette);
         var filterContext = new FilterImportContext(palette, differentialFormats, dateSystem);
         var sharedPart = package.Related(part, "sharedStrings");
-        string[] strings = sharedPart is not null && package.TryXml(sharedPart) is { } table
-            ? Items(table, "si").Select(SpreadsheetText).ToArray() : [];
+        var stringItems = sharedPart is not null && package.TryXml(sharedPart) is { } table ? Items(table, "si").ToArray() : [];
+        string[] strings = stringItems.Select(SpreadsheetText).ToArray();
+        var richStrings = inspector is null ? null : stringItems.Select((item, index) => (item, index))
+            .Where(entry => HasRichString(entry.item)).Select(entry => entry.index).ToHashSet();
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
         var callableNames = dynamicMetadata.CellIndexes.Count == 0 ? null : WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
@@ -156,7 +159,8 @@ internal static partial class OpenXmlFormat
                             "s" when int.TryParse(value, out var index) && index >= 0 && index < strings.Length => new Cell(strings[index], CellValueKind.Text, style),
                             "s" => throw new InvalidDataException("共享字符串索引无效。"),
                             "inlineStr" => new Cell(SpreadsheetText(Child(cell, "is")), CellValueKind.Text, style),
-                            "str" or "d" => new Cell(value ?? "", CellValueKind.Text, style),
+                            "str" => new Cell(DecodeSpreadsheetString(value ?? ""), CellValueKind.Text, style),
+                            "d" => new Cell(value ?? "", CellValueKind.Text, style),
                             "b" => new Cell(value == "1" ? "TRUE" : "FALSE", CellValueKind.Boolean, style),
                             "e" => new Cell(value ?? "#VALUE!", CellValueKind.Error, style),
                             _ when value is { Length: > 0 } => new Cell(value, CellValueKind.Number, style),
@@ -225,6 +229,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
+            inspector?.ReadSheet(sheetId, sheetPart, sheet, richStrings!, dynamicCaches.Anchors);
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
             workbookWindows.ReadWorksheet(sheet, modeledSheet, sheetPart, notices);
             if (view is not null && Flag(view, "tabSelected") && modeledSheet.IsVisible) selectedTabs.Add(sheetId);
@@ -352,7 +357,8 @@ internal static partial class OpenXmlFormat
         {
             "s" when int.TryParse(value, out int index) && index >= 0 && index < strings.Length => (strings[index], CellValueKind.Text),
             "s" => (null, null),
-            "str" or "d" => (value, CellValueKind.Text),
+            "str" => (DecodeSpreadsheetString(value), CellValueKind.Text),
+            "d" => (value, CellValueKind.Text),
             "b" => (value == "1" ? "TRUE" : "FALSE", CellValueKind.Boolean),
             "e" => (value, CellValueKind.Error),
             _ => (value, CellValueKind.Number)
@@ -390,7 +396,8 @@ internal static partial class OpenXmlFormat
     private static string SpreadsheetText(XElement? element)
         => string.Concat(element?.Elements().Select(node => node.Name.LocalName switch
         {
-            "t" => node.Value, "r" => Child(node, "t")?.Value ?? "", _ => ""
+            "t" => DecodeSpreadsheetString(node.Value),
+            "r" => DecodeSpreadsheetString(Child(node, "t")?.Value ?? ""), _ => ""
         }) ?? []);
 
     private static void WriteWorkbook(PackageWriter package, WorkbookDocument document, DocumentFormat format)
@@ -512,7 +519,7 @@ internal static partial class OpenXmlFormat
                     else if (value.Kind == FormulaValueKind.Text)
                     {
                         el.SetAttributeValue("t", "inlineStr");
-                        el.Add(new XElement(S + "is", Literal(S + "t", value.Text ?? "")));
+                        el.Add(new XElement(S + "is", Literal(S + "t", EncodeSpreadsheetString(value.Text ?? ""))));
                     }
                     else if (value.Kind != FormulaValueKind.Blank)
                     {
@@ -626,6 +633,7 @@ internal static partial class OpenXmlFormat
     {
         FormulaValueKind.Boolean => value.Number == 0 ? "0" : "1",
         FormulaValueKind.Number => value.Number.ToString("G17", CultureInfo.InvariantCulture),
+        FormulaValueKind.Text => EncodeSpreadsheetString(value.Text ?? ""),
         _ => value.Text ?? ""
     };
 }

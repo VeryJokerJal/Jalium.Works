@@ -1,0 +1,134 @@
+using System.Collections.Immutable;
+
+namespace Jalium.Works.Engine;
+
+internal sealed record WorkbookPackageEdit(
+    ImmutableDictionary<Guid, ImmutableArray<CellAddress>> Cells, int FormulaCount, bool ChangeCalculationChain,
+    bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices)
+{
+    private const int MaximumCalculatedFormulas = 20_000;
+
+    internal WorkbookPackageLayout SavedLayout(WorkbookPackageLayout source)
+    {
+        var sheets = source.Worksheets.ToBuilder();
+        foreach (var (id, cells) in Cells)
+        {
+            var sheet = sheets[id];
+            if (!sheet.RichTextCells.IsEmpty)
+                sheets[id] = sheet with { RichTextCells = sheet.RichTextCells.Except(cells) };
+        }
+        return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable() };
+    }
+
+    internal static WorkbookPackageEdit? ForCells(WorkbookDocument previous, WorkbookDocument current, WorkbookPackageLayout source,
+        out CompatibilityNotice? blocked)
+    {
+        blocked = null;
+        if (!source.CanPreserveIdentity) return null;
+        if (previous.Sheets.Length != current.Sheets.Length || current with { Sheets = previous.Sheets } != previous)
+            return null;
+
+        var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<CellAddress>>();
+        var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
+        var recorded = WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId);
+        var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
+        int formulaCount = source.FormulaCount;
+        bool formulasChanged = false;
+        bool rebuildFormulas = false;
+        for (int index = 0; index < current.Sheets.Length; index++)
+        {
+            var sheet = current.Sheets[index];
+            var baseline = previous.Sheets[index];
+            if (ReferenceEquals(sheet, baseline)) continue;
+            if (sheet with { Cells = baseline.Cells, FrozenPane = baseline.FrozenPane, SplitView = baseline.SplitView,
+                Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights } != baseline)
+                return null;
+
+            var addresses = recorded is null
+                ? ChangedCells(baseline.Cells, sheet.Cells).ToImmutableArray()
+                : [.. recorded[sheet.Id].SelectMany(item => item.Addresses).Distinct()
+                    .Where(address => baseline.Cells.GetValueOrDefault(address) != sheet.Cells.GetValueOrDefault(address))];
+            if (!MatchingAutomaticHeights(baseline, sheet, addresses)) return null;
+            if (addresses.IsEmpty) continue;
+            if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
+            {
+                blocked = Loss("XLS-PACKAGE-COORDINATES", sheet.Name, "工作表的源单元格定位需要重建。编辑副本将按当前可读取的工作表保存。");
+                return null;
+            }
+
+            int richChanges = 0;
+            CellAddress firstRich = default;
+            foreach (var address in addresses)
+            {
+                var oldCell = baseline.Cells.GetValueOrDefault(address);
+                var newCell = sheet.Cells.GetValueOrDefault(address);
+                if (newCell is not null && oldCell?.Style != newCell.Style) return null;
+                string location = $"{sheet.Name}!{address}";
+                if (native.ModeledDynamicFormulas.Contains(address)) rebuildFormulas = true;
+                else if (native.ProtectedCells.Contains(address) || native.ProtectedRanges.Any(range => range.Contains(address)))
+                {
+                    blocked = Loss("XLS-PACKAGE-CELL-EXTENSION", location, "此单元格的共享公式、数组或扩展数据需要重建。相关源结构随原件保留。");
+                    return null;
+                }
+                if (newCell is { IsFormula: true } && WorkbookCalculation.IsSpillCandidate(newCell.Input, callableNames))
+                    rebuildFormulas = true;
+                bool hadFormula = oldCell?.IsFormula == true, hasFormula = newCell?.IsFormula == true;
+                formulasChanged |= (hadFormula || hasFormula) && Cell.ContentChanged(oldCell, newCell);
+                formulaCount += (hasFormula ? 1 : 0) - (hadFormula ? 1 : 0);
+                if (native.RichTextCells.Contains(address))
+                {
+                    if (richChanges == 0) firstRich = address;
+                    richChanges++;
+                }
+            }
+            if (richChanges != 0)
+                notices.Add(Loss("XLS-PACKAGE-RICH-TEXT", $"{sheet.Name}!{firstRich}",
+                    $"已编辑的 {richChanges} 个富文本单元格将保存为新内容，其中原有的字符级格式仅随原件保留。"));
+            changed.Add(sheet.Id, addresses);
+        }
+        if (changed.Count == 0 || rebuildFormulas) return null;
+        if (formulasChanged && !source.CanChangeFormulas)
+        {
+            blocked = Loss("XLS-PACKAGE-CALC-CHAIN", "计算链", "源计算链包含额外关系，公式修改需要另存重建副本。");
+            return null;
+        }
+
+        bool hasFormulas = formulaCount > 0;
+        bool updateCaches = hasFormulas && formulaCount <= MaximumCalculatedFormulas && !source.ManualCalculation &&
+            !source.HostCalculation && current.ExternalLinks.IsEmpty && current.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty);
+        if (hasFormulas)
+        {
+            string message = source.ManualCalculation
+                ? "保留手动计算模式与已有公式缓存。请在 Excel 中重新计算修改后的工作簿。"
+                : updateCaches ? "更新可计算的普通公式缓存，并清除无法确认有效性的普通公式缓存。Excel 打开时会重新计算。"
+                : "保留源公式及已有缓存。Excel 打开时会重新计算工作簿。";
+            notices.Add(new("XLS-PACKAGE-RECALC", "公式缓存", updateCaches ? CompatibilityImpact.Information : CompatibilityImpact.Limited, message));
+        }
+        if (!current.DataConnections.IsEmpty || current.Sheets.Any(sheet => sheet.AdvancedFilter is { IsActive: true } ||
+            WorksheetFilters.Active(sheet).Any() || !sheet.PivotTables.IsEmpty))
+            notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
+                "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
+        return new(changed.ToImmutable(), Math.Max(0, formulaCount), formulasChanged, updateCaches, notices.ToImmutable());
+    }
+
+    private static bool MatchingAutomaticHeights(Worksheet before, Worksheet after, ImmutableArray<CellAddress> addresses)
+    {
+        if (ReferenceEquals(before.AutomaticRowHeights, after.AutomaticRowHeights)) return true;
+        var remaining = before.AutomaticRowHeights?.RemoveRange(addresses.Select(address => address.Row));
+        return (remaining?.Count ?? 0) == (after.AutomaticRowHeights?.Count ?? 0) &&
+            (remaining is null || remaining.All(pair => after.AutomaticRowHeights?.GetValueOrDefault(pair.Key) == pair.Value));
+    }
+
+    private static IEnumerable<CellAddress> ChangedCells(ImmutableDictionary<CellAddress, Cell> before,
+        ImmutableDictionary<CellAddress, Cell> after)
+    {
+        if (ReferenceEquals(before, after)) yield break;
+        foreach (var (address, cell) in before)
+            if (after.GetValueOrDefault(address) != cell) yield return address;
+        foreach (var address in after.Keys)
+            if (!before.ContainsKey(address)) yield return address;
+    }
+
+    private static CompatibilityNotice Loss(string code, string location, string message) =>
+        new(code, location, CompatibilityImpact.PotentialLoss, message);
+}

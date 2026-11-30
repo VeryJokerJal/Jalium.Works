@@ -94,6 +94,8 @@ public sealed partial class WorkbookCalculation
         };
     }
 
+    internal static bool IsSpillCandidate(string formula, IReadOnlySet<string> names) => ReadSpillExpression(formula, names) is not null;
+
     internal static void CheckSpillEdits(WorkbookDocument workbook, Guid sheetId,
         ImmutableDictionary<CellAddress, Cell?> changes)
     {

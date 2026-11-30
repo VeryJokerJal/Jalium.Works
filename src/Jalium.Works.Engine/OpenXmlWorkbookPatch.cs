@@ -1,0 +1,320 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.IO.Compression;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
+        WorkbookPackageEdit? edit, WorkbookPackageLayout? layout, CancellationToken token)
+    {
+        using var package = new PackageReader(bytes, token);
+        if (package.HasPackageSignatures)
+            throw new InvalidDataException("带数字签名的工作簿需要另存兼容副本。");
+        string workbookPart = package.Related("", "officeDocument") ?? throw new InvalidDataException("工作簿缺少关系部件。");
+        var workbook = package.Xml(workbookPart, mainDocument: true);
+        var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
+        if (edit is not null && layout is not null)
+        {
+            PatchWorkbookCells(package, document, original, edit, layout, parts);
+            if ((edit.FormulaCount > 0 || edit.ChangeCalculationChain) && !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
+                parts[workbookPart] = workbook;
+            if (edit.ChangeCalculationChain) RemoveCalculationChain(package, workbookPart, parts, deleted);
+            PreserveWorkbookIdentities(package, parts);
+        }
+        return WritePatchedPackage(bytes, parts, deleted, token);
+    }
+
+    private static XElement PackageXml(PackageReader package, Dictionary<string, XElement> parts, string path)
+    {
+        if (!parts.TryGetValue(path, out var part)) parts.Add(path, part = package.Xml(path));
+        return part;
+    }
+
+    private static void PatchWorkbookCells(PackageReader package, WorkbookDocument document, WorkbookDocument original,
+        WorkbookPackageEdit edit, WorkbookPackageLayout source, Dictionary<string, XElement> parts)
+    {
+        var cache = edit.UpdateFormulaCaches ? CalculateChangedCaches(original, document, edit, package.Cancellation) : null;
+        bool removeStringCounts = false;
+        for (int index = 0; index < document.Sheets.Length; index++)
+        {
+            package.CheckCancellation();
+            var sheet = document.Sheets[index];
+            var addresses = edit.Cells.GetValueOrDefault(sheet.Id);
+            var cacheEntries = cache?.Cells.GetValueOrDefault(sheet.Id);
+            if (addresses.IsDefaultOrEmpty && cacheEntries is null) continue;
+            if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
+                throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的原生单元格。");
+            var part = PackageXml(package, parts, native.Part);
+            var data = Child(part, "sheetData") ?? throw new InvalidDataException("工作表缺少单元格数据。");
+            if (!addresses.IsDefaultOrEmpty)
+                removeStringCounts |= PatchSheetCells(part, data, original.Sheets[index], sheet, addresses, document, cache?.Calculation, package.Cancellation);
+            if (cacheEntries is not null)
+                PatchFormulaCaches(data, cacheEntries, package.Cancellation);
+        }
+        if (removeStringCounts && package.Related("", "officeDocument") is { } owner &&
+            package.Related(owner, "sharedStrings") is { } strings && package.Xml(strings) is { } table &&
+            (table.Attribute("count") is not null || table.Attribute("uniqueCount") is not null))
+        {
+            table.SetAttributeValue("count", null);
+            table.SetAttributeValue("uniqueCount", null);
+            parts[strings] = table;
+        }
+    }
+
+    private static bool PatchSheetCells(XElement part, XElement data, Worksheet previous, Worksheet sheet,
+        ImmutableArray<CellAddress> addresses, WorkbookDocument workbook, WorkbookCalculation? calculation, CancellationToken token)
+    {
+        bool stringCountsChanged = false;
+        XNamespace ns = data.Name.Namespace;
+        var nativeRows = data.Elements(ns + "row").ToArray();
+        int rowPosition = 0;
+        foreach (var entries in addresses.Order().GroupBy(address => address.Row))
+        {
+            token.ThrowIfCancellationRequested();
+            int number = entries.Key + 1;
+            while (rowPosition < nativeRows.Length && Integer(Attr(nativeRows[rowPosition], "r")) < number) rowPosition++;
+            bool hasRow = rowPosition < nativeRows.Length && Integer(Attr(nativeRows[rowPosition], "r")) == number;
+            var row = hasRow ? nativeRows[rowPosition] : new XElement(ns + "row", new XAttribute("r", number));
+            var nativeCells = row.Elements(ns + "c").ToArray();
+            int cellPosition = 0;
+            XElement? tail = null;
+            foreach (var address in entries)
+            {
+                token.ThrowIfCancellationRequested();
+                while (cellPosition < nativeCells.Length && NativeAddress(nativeCells[cellPosition]).Column < address.Column) cellPosition++;
+                bool hasCell = cellPosition < nativeCells.Length && NativeAddress(nativeCells[cellPosition]) == address;
+                var model = sheet.Cells.GetValueOrDefault(address);
+                var cell = hasCell ? nativeCells[cellPosition] : new XElement(ns + "c", new XAttribute("r", address.ToString()));
+                if (hasCell && !IsSimplePackageCell(cell))
+                    throw new InvalidDataException($"无法保存工作表「{sheet.Name}」中的原生单元格 {address}。");
+                stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
+                if (model is null)
+                {
+                    if (!hasCell) continue;
+                    cell.Remove();
+                    row.SetAttributeValue("spans", null);
+                    continue;
+                }
+                ReplaceCellContent(cell, model, workbook, model.IsFormula ? calculation?.Value(sheet.Id, address) : null);
+                stringCountsChanged |= Attr(cell, "t") == "inlineStr";
+                if (!hasCell)
+                {
+                    row.SetAttributeValue("spans", null);
+                    if (cellPosition < nativeCells.Length) nativeCells[cellPosition].AddBeforeSelf(cell);
+                    else
+                    {
+                        tail ??= row.Elements(ns + "c").LastOrDefault();
+                        if (tail is null) row.AddFirst(cell);
+                        else tail.AddAfterSelf(cell);
+                        tail = cell;
+                    }
+                }
+            }
+            if (previous.AutomaticRowHeights?.ContainsKey(entries.Key) == true &&
+                sheet.AutomaticRowHeights?.ContainsKey(entries.Key) != true)
+                row.SetAttributeValue("ht", null);
+            if (hasRow || !row.HasElements) continue;
+            if (rowPosition < nativeRows.Length) nativeRows[rowPosition].AddBeforeSelf(row);
+            else data.Add(row);
+        }
+        ExpandWorksheetDimension(part, addresses.Where(address => sheet.Cells.ContainsKey(address)));
+        return stringCountsChanged;
+    }
+
+    private static CellAddress NativeAddress(XElement cell) =>
+        CellAddress.TryParse(Attr(cell, "r") ?? "", out var address) ? address :
+            throw new InvalidDataException("无法确定原生单元格地址。");
+
+    private static void ExpandWorksheetDimension(XElement sheet, IEnumerable<CellAddress> edited)
+    {
+        var dimension = Child(sheet, "dimension");
+        if (dimension is null || !WorksheetPrintSettings.TryParseArea(Attr(dimension, "ref") ?? "", out var range)) return;
+        int top = range.Top, left = range.Left, bottom = range.Bottom, right = range.Right;
+        foreach (var address in edited)
+        {
+            top = Math.Min(top, address.Row);
+            left = Math.Min(left, address.Column);
+            bottom = Math.Max(bottom, address.Row);
+            right = Math.Max(right, address.Column);
+        }
+        if (top != range.Top || left != range.Left || bottom != range.Bottom || right != range.Right)
+            dimension.SetAttributeValue("ref", new CellRange(new(top, left), new(bottom, right)).ToString());
+    }
+
+    private static void ReplaceCellContent(XElement target, Cell cell, WorkbookDocument workbook, FormulaValue? calculated)
+    {
+        XNamespace ns = target.Name.Namespace;
+        target.Elements().Remove();
+        if (cell.IsFormula)
+        {
+            var source = WorkbookCalculation.CanonicalExternalSlots(workbook, cell.Input);
+            target.Add(new XElement(ns + "f", WorkbookReferences.FutureFunctions(source[1..], toOpenXml: true)));
+            WriteCellValue(target, calculated is { } value && IsPortableCache(value) ? value : FormulaValue.Blank, formula: true);
+        }
+        else WriteCellValue(target, FormulaValue.FromCell(cell), formula: false);
+    }
+
+    private static void WriteCellValue(XElement target, FormulaValue value, bool formula)
+    {
+        XNamespace ns = target.Name.Namespace;
+        target.SetAttributeValue("t", value.Kind switch
+        {
+            FormulaValueKind.Text when !formula => "inlineStr",
+            FormulaValueKind.Text => "str",
+            FormulaValueKind.Boolean => "b",
+            FormulaValueKind.Error => "e",
+            _ => null
+        });
+        if (value.Kind == FormulaValueKind.Blank) return;
+        if (!formula && value.Kind == FormulaValueKind.Text)
+            target.Add(new XElement(ns + "is", Literal(ns + "t", EncodeSpreadsheetString(value.Text ?? ""))));
+        else target.Add(new XElement(ns + "v", SpreadsheetValue(value)));
+    }
+
+    private static bool IsPortableCache(FormulaValue value) =>
+        value.Kind != FormulaValueKind.Error || value.Text is "#NULL!" or "#DIV/0!" or "#VALUE!" or "#REF!" or "#NUM!" or "#N/A";
+
+    private sealed record WorkbookChangedCaches(WorkbookCalculation Calculation, Dictionary<Guid, Dictionary<CellAddress, FormulaValue>> Cells);
+
+    private static WorkbookChangedCaches CalculateChangedCaches(WorkbookDocument original, WorkbookDocument document,
+        WorkbookPackageEdit edit, CancellationToken token)
+    {
+        var baseline = new WorkbookCalculation(original);
+        var previous = new Dictionary<(Guid, CellAddress), FormulaValue>();
+        foreach (var sheet in original.Sheets)
+        foreach (var (address, cell) in sheet.Cells)
+        {
+            if (!cell.IsFormula) continue;
+            token.ThrowIfCancellationRequested();
+            previous.Add((sheet.Id, address), baseline.Value(sheet.Id, address));
+        }
+        var current = baseline.WithDocument(document);
+        var changes = new Dictionary<Guid, Dictionary<CellAddress, FormulaValue>>();
+        foreach (var sheet in document.Sheets)
+        {
+            var addresses = edit.Cells.GetValueOrDefault(sheet.Id);
+            var touched = addresses.IsDefaultOrEmpty ? [] : addresses.ToHashSet();
+            foreach (var (address, cell) in sheet.Cells)
+            {
+                if (!cell.IsFormula || touched.Contains(address) || !previous.TryGetValue((sheet.Id, address), out var old)) continue;
+                token.ThrowIfCancellationRequested();
+                var value = current.Value(sheet.Id, address);
+                // A host-only result may depend on the new inputs even if its local error is unchanged.
+                if (!IsPortableCache(value))
+                {
+                    if (cell.ImportedCache is null) continue;
+                    value = FormulaValue.Blank;
+                }
+                else if (value == old) continue;
+                if (!changes.TryGetValue(sheet.Id, out var values)) changes.Add(sheet.Id, values = []);
+                values.Add(address, value);
+            }
+        }
+        return new(current, changes);
+    }
+
+    private static void PatchFormulaCaches(XElement sheetData, Dictionary<CellAddress, FormulaValue> values, CancellationToken token)
+    {
+        XNamespace ns = sheetData.Name.Namespace;
+        int count = 0;
+        foreach (var row in sheetData.Elements(ns + "row"))
+        {
+            token.ThrowIfCancellationRequested();
+            foreach (var cell in row.Elements(ns + "c"))
+            {
+                if (!values.TryGetValue(NativeAddress(cell), out var value)) continue;
+                if (!IsSimplePackageCell(cell) || Child(cell, "f") is null)
+                    throw new InvalidDataException("无法更新原生公式缓存。");
+                Child(cell, "v")?.Remove();
+                WriteCellValue(cell, value, formula: true);
+                count++;
+            }
+        }
+        if (count != values.Count) throw new InvalidDataException("源工作簿中的公式缓存位置已变化。");
+    }
+
+    private static bool RequestWorkbookCalculation(XElement workbook)
+    {
+        var calculation = Child(workbook, "calcPr");
+        if (Attr(calculation, "fullCalcOnLoad") is "1" or "true") return false;
+        if (calculation is null)
+        {
+            calculation = new XElement(workbook.Name.Namespace + "calcPr", new XAttribute("calcId", 0));
+            workbook.Elements().Last(item => item.Name.LocalName is "sheets" or "functionGroups" or "externalReferences" or "definedNames")
+                .AddAfterSelf(calculation);
+        }
+        calculation.SetAttributeValue("fullCalcOnLoad", 1);
+        return true;
+    }
+
+    private static void RemoveCalculationChain(PackageReader package, string workbook, Dictionary<string, XElement> parts, ISet<string> removed)
+    {
+        var chain = package.Related(workbook, "calcChain");
+        if (chain is null) return;
+        if (!package.CanDetachPart(workbook, chain, "calcChain")) throw new InvalidDataException("计算链关联无法安全更新。");
+        int slash = workbook.LastIndexOf('/') + 1;
+        var relationships = PackageXml(package, parts, workbook[..slash] + "_rels/" + workbook[slash..] + ".rels");
+        relationships.Elements(Relations + "Relationship").Where(edge =>
+            IsOfficeRelationship(Attr(edge, "Type") ?? "", "calcChain") &&
+            !string.Equals(Attr(edge, "TargetMode"), "External", StringComparison.OrdinalIgnoreCase)).Remove();
+        var types = PackageXml(package, parts, "[Content_Types].xml");
+        types.Elements(Types + "Override").Where(element => Attr(element, "PartName") is { } name &&
+            string.Equals(Uri.UnescapeDataString(name), "/" + chain, StringComparison.OrdinalIgnoreCase)).Remove();
+        removed.Add(chain);
+    }
+
+    private static void PreserveWorkbookIdentities(PackageReader package, Dictionary<string, XElement> parts)
+    {
+        var name = package.IdentityPart;
+        if (name is not null)
+        {
+            var identities = package.Xml(name);
+            if (Attr(identities, "sourceScope") == package.IdentityScope) return;
+            identities.SetAttributeValue("sourceScope", package.IdentityScope);
+            parts[name] = identities;
+            return;
+        }
+        string stem = "jalium/workbook-identities";
+        name = stem + ".xml";
+        for (int suffix = 1; package.ContainsPart(name); suffix++) name = $"{stem}-{suffix}.xml";
+        parts.Add(name, new XElement(Id + "identities", new XAttribute("sourceScope", package.IdentityScope)));
+        var types = PackageXml(package, parts, "[Content_Types].xml");
+        types.Add(new XElement(Types + "Override", new XAttribute("PartName", "/" + name), new XAttribute("ContentType", "application/xml")));
+        var relations = PackageXml(package, parts, "_rels/.rels");
+        var ids = relations.Elements(Relations + "Relationship").Select(item => Attr(item, "Id")).ToHashSet(StringComparer.Ordinal);
+        string relationship = "rIdWorksIdentities";
+        for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"rIdWorksIdentities{suffix}";
+        relations.Add(new XElement(Relations + "Relationship", new XAttribute("Id", relationship), new XAttribute("Type", IdentityRelationship),
+            new XAttribute("Target", name)));
+    }
+
+    private static byte[] WritePatchedPackage(byte[] source, Dictionary<string, XElement> parts, ISet<string> deleted, CancellationToken token)
+    {
+        using var stream = new MemoryStream(source.Length);
+        stream.Write(source);
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            foreach (var entry in archive.Entries.Where(entry => deleted.Contains(entry.FullName)).ToArray())
+                entry.Delete();
+            var existing = archive.Entries.Where(entry => !entry.FullName.EndsWith('/'))
+                .ToDictionary(entry => entry.FullName, StringComparer.OrdinalIgnoreCase);
+            foreach (var (name, content) in parts)
+            {
+                token.ThrowIfCancellationRequested();
+                var entry = existing.GetValueOrDefault(name) ?? archive.CreateEntry(name, CompressionLevel.Fastest);
+                using var output = entry.Open();
+                output.SetLength(0);
+                content.Save(output, System.Xml.Linq.SaveOptions.DisableFormatting);
+                if (output.Length > PackageReader.MaximumPatchedPartBytes)
+                    throw new InvalidDataException("修改后的 Office 部件超出文件容量。");
+            }
+        }
+        if (stream.Length > DocumentStore.MaximumFileBytes) throw new InvalidDataException("输出超过文档文件容量。");
+        return stream.ToArray();
+    }
+}
