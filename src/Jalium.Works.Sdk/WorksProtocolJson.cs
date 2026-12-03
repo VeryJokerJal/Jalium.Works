@@ -28,6 +28,8 @@ namespace Jalium.Works.Sdk;
 [JsonSerializable(typeof(RemoteSharedFolderSnapshot))]
 [JsonSerializable(typeof(RemoteSharedDocument))]
 [JsonSerializable(typeof(RemoteSharedPreview))]
+[JsonSerializable(typeof(RemotePresentationWriteLeaseRequest))]
+[JsonSerializable(typeof(RemotePresentationWriteLease))]
 [JsonSerializable(typeof(RemoteReviewPage))]
 [JsonSerializable(typeof(RemoteReviewPost))]
 [JsonSerializable(typeof(RemotePresencePulse))]

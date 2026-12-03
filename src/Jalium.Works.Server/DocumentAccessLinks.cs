@@ -231,7 +231,7 @@ internal sealed partial class DocumentArchive
             if (record.Kind != DocumentKind.Pdf && link.Public.Access == RemoteLinkAccess.Comment && request.Edits.All(IsLinkComment))
                 return (record, true);
             throw LinkForbidden("此链接未授予这些编辑命令的权限。");
-        }, token);
+        }, token, ticket);
 
     internal async Task<Stream> OpenSharedEditingAsync(LinkTicket ticket, long revision, bool workbookCoordinates, CancellationToken token)
     {
@@ -287,6 +287,7 @@ internal sealed partial class DocumentArchive
                 var record = await RequireSharedEditor(ticket, token);
                 if (Replay(record, ticket.Principal, key, signature) is { } replay) return (Record: record, Replay: replay);
                 RequireRevision(record, baseline);
+                await RequirePresentationWriteAsync(record, ticket.Subject, key, ticket, token);
                 return (Record: record, Replay: (RemoteDocumentVersion?)null);
             }, token);
             if (initial.Replay is { } prior) return prior;
@@ -304,7 +305,7 @@ internal sealed partial class DocumentArchive
                 RequireRevision(record, baseline);
                 var version = new RemoteDocumentVersion(baseline + 1, name, before.ModelId, DateTimeOffset.UtcNow,
                     ticket.Subject, digest, new FileInfo(temporary).Length, DocumentFormat.Works, Targets: []);
-                await Append(record, version, key, signature, temporary, token);
+                await Append(record, version, key, signature, temporary, token, ticket);
                 return version;
             }, token);
         }
@@ -453,7 +454,8 @@ internal sealed partial class DocumentArchive
         new(record.Id, record.Name, record.Kind, link.Public.Access, link.Public.CanDownload, record.Current)
         {
             SupportsWordReconciliation = record.Kind == DocumentKind.Text && link.Public.Access == RemoteLinkAccess.Edit,
-            SupportsWorkbookReconciliation = record.Kind == DocumentKind.Workbook && link.Public.Access == RemoteLinkAccess.Edit
+            SupportsWorkbookReconciliation = record.Kind == DocumentKind.Workbook && link.Public.Access == RemoteLinkAccess.Edit,
+            SupportsPresentationReconciliation = record.Kind == DocumentKind.Presentation && link.Public.Access == RemoteLinkAccess.Edit
         };
 
     private RemoteLinkGrant CreateDocumentGrant(ArchiveDocument record, ArchiveLink link, LinkTicket ticket)

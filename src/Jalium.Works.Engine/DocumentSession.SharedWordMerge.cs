@@ -11,6 +11,14 @@ public sealed partial class DocumentSession
         lock (_gate) return _sharedMergeRevision == revision;
     }
 
+    internal bool RequiresPresentationWriteLease(DocumentSnapshot snapshot)
+    {
+        OfficeDocument? saved;
+        lock (_gate) saved = _savedDocument;
+        return snapshot.Document is PresentationDocument draft &&
+            (saved is not PresentationDocument baseline || PresentationReconciliation.RequiresWriteLease(baseline, draft));
+    }
+
     internal bool TryAdoptSharedMerge(DocumentSnapshot expected, OfficeDocument predecessor, OfficeDocument accepted,
         OfficeDocument working, bool mergedLocalChanges)
     {
@@ -19,7 +27,7 @@ public sealed partial class DocumentSession
         {
             EnsureWritable();
             if (!ReferenceEquals(_snapshot, expected)) return false;
-            if (accepted is not (TextDocument or WorkbookDocument) || expected.Document.Kind != accepted.Kind ||
+            if (accepted is not (TextDocument or WorkbookDocument or PresentationDocument) || expected.Document.Kind != accepted.Kind ||
                 working.Kind != accepted.Kind || predecessor.Kind != accepted.Kind || expected.Document.Id != accepted.Id ||
                 working.Id != accepted.Id || predecessor.Id != accepted.Id)
                 throw new ArgumentException("合并的编辑副本不属于此文档会话。", nameof(accepted));

@@ -134,6 +134,9 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'workbook-merge-service'
     Verify 'workbook-merge' '--workbook-merge'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'presentation-merge-service'
+    Verify 'presentation-merge' '--presentation-merge'
 }
 finally { Stop-OwnedProcess $service }
 

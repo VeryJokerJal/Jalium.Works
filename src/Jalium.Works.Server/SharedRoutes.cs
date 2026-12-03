@@ -75,42 +75,10 @@ internal static partial class SharedRoutes
             Record(context, ticket, revision.Revision);
             return revision;
         }).WithAudit(RemoteServiceOperation.EditSharedDocument);
-        shared.MapPut("/editing/merge", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
-        {
-            var ticket = Ticket(context);
-            if (!long.TryParse(context.Request.Headers["X-Works-Base-Revision"], NumberStyles.None, CultureInfo.InvariantCulture, out long baseline) ||
-                !Guid.TryParse(context.Request.Headers["Idempotency-Key"], out Guid key) || key == Guid.Empty)
-                throw DocumentArchive.Invalid("请提供合并基线和幂等键。");
-            var revision = await archive.MergeSharedWordAsync(ticket, baseline, key, context.Request.Body, token);
-            Record(context, ticket, revision.Revision);
-            return revision;
-        }).WithAudit(RemoteServiceOperation.EditSharedDocument);
-        shared.MapGet("/editing/merge/{key:guid}", async (HttpContext context, DocumentArchive archive, Guid key, bool? before,
-            CancellationToken token) =>
-        {
-            var ticket = Ticket(context);
-            var source = await archive.OpenSharedWordMergeAsync(ticket, key, before == true, token);
-            Record(context, ticket, source.Revision);
-            return Results.File(source.Content, "application/octet-stream", "document.jwork");
-        }).WithAudit(RemoteServiceOperation.ReadSharedLink);
-        shared.MapPut("/editing/merge-workbook", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
-        {
-            var ticket = Ticket(context);
-            if (!long.TryParse(context.Request.Headers["X-Works-Base-Revision"], NumberStyles.None, CultureInfo.InvariantCulture, out long baseline) ||
-                !Guid.TryParse(context.Request.Headers["Idempotency-Key"], out Guid key) || key == Guid.Empty)
-                throw DocumentArchive.Invalid("请提供合并基线和幂等键。");
-            var revision = await archive.MergeSharedAsync(ticket, DocumentKind.Workbook, baseline, key, context.Request.Body, token);
-            Record(context, ticket, revision.Revision);
-            return revision;
-        }).WithAudit(RemoteServiceOperation.EditSharedDocument);
-        shared.MapGet("/editing/merge-workbook/{key:guid}", async (HttpContext context, DocumentArchive archive, Guid key,
-            bool? before, CancellationToken token) =>
-        {
-            var ticket = Ticket(context);
-            var source = await archive.OpenSharedMergeAsync(ticket, DocumentKind.Workbook, key, before == true, token);
-            Record(context, ticket, source.Revision);
-            return Results.File(source.Content, "application/octet-stream", "document.jwork");
-        }).WithAudit(RemoteServiceOperation.ReadSharedLink);
+        MapMerge(shared, "/editing/merge", DocumentKind.Text);
+        MapMerge(shared, "/editing/merge-workbook", DocumentKind.Workbook);
+        MapMerge(shared, "/editing/merge-presentation", DocumentKind.Presentation);
+        MapPresentationLeases(app, shared, principal);
         shared.MapPost("/commands", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
         {
             var ticket = Ticket(context);
@@ -127,6 +95,28 @@ internal static partial class SharedRoutes
         MapLinkDelegations(app.MapGroup("/v1/documents/{id:guid}/link-delegations"), principal, folder: false);
         MapLinkDelegations(app.MapGroup("/v1/files/folders/{id:guid}/link-delegations"), principal, folder: true);
         MapLandingPage(app);
+    }
+
+    private static void MapMerge(RouteGroupBuilder shared, string path, DocumentKind kind)
+    {
+        shared.MapPut(path, async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            if (!long.TryParse(context.Request.Headers["X-Works-Base-Revision"], NumberStyles.None, CultureInfo.InvariantCulture, out long baseline) ||
+                !Guid.TryParse(context.Request.Headers["Idempotency-Key"], out Guid key) || key == Guid.Empty)
+                throw DocumentArchive.Invalid("请提供合并基线和幂等键。");
+            var version = await archive.MergeSharedAsync(ticket, kind, baseline, key, context.Request.Body, token);
+            Record(context, ticket, version.Revision);
+            return version;
+        }).WithAudit(RemoteServiceOperation.EditSharedDocument);
+        shared.MapGet(path + "/{key:guid}", async (HttpContext context, DocumentArchive archive, Guid key, bool? before,
+            CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var source = await archive.OpenSharedMergeAsync(ticket, kind, key, before == true, token);
+            Record(context, ticket, source.Revision);
+            return Results.File(source.Content, "application/octet-stream", "document.jwork");
+        }).WithAudit(RemoteServiceOperation.ReadSharedLink);
     }
 
     private static void MapReview(RouteGroupBuilder shared)

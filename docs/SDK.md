@@ -821,6 +821,12 @@ SDK 调用者可将从共同基线打开并编辑的 JWORK 流交给 `MergeWordE
 
 宿主也可以调用 `MergeWorkbookEditingSnapshotAsync`，传入基于共同基线编辑的 JWORK、基线修订和唯一幂等键。用 `DownloadWorkbookMergeSnapshotAsync` 及同一键可取得固定的合并结果。设置 `before: true` 取得合并前的服务编辑副本。读取回执仍需原文档、链接和账户拥有编辑权限。草稿可重放已接受的提交，较新的本机编辑会继续保留。合并后的撤销以合并前的服务副本为起点，撤销本次本机改动。 [冲突与公式引用规则](Service.md#excel-共享单元格合并)
 
+### PowerPoint 共享对象合并
+
+`RemoteSharedDocument.SupportsPresentationReconciliation` 表示当前编辑授权支持演示文稿合并和短期编辑锁。`WorksSharedDraft.SubmitAsync` 在普通提交遇到修订冲突后，以原基线和幂等键尝试合并对象修改。客户端也可调用 `MergePresentationEditingSnapshotAsync` 提交基于旧修订编辑的 JWORK。`DownloadPresentationMergeSnapshotAsync` 用同一提交键读取固定的合并结果，`before: true` 取得该次提交之前的服务副本。合并后的撤销从该副本开始，只撤回此次提交的本机改动。
+
+`WorksSharedDocumentSession` 和 `WorksDocumentClient` 均提供 `AcquirePresentationWriteLeaseAsync` 与 `ReleasePresentationWriteLeaseAsync`。获取锁时传入当前服务修订和准备提交的幂等键。持有者可以用相同参数续期。提交成功会自动释放锁，放弃操作时也可主动释放。桌面通过草稿 SDK 在当前基线提交分组、层级、页面结构、分节、动画和母版等改动时获取锁。其他持有有效编辑权限的协作者遇到锁定可重试，草稿内容仍保留在本机。 [服务规则和租期](Service.md#powerpoint-共享对象合并)
+
 ### 离线共享草稿
 
 `WorksSharedDraft.Create` 将已授权的编辑会话与宿主指定的草稿路径关联。宿主可以对由共享 JWORK 快照打开的 `DocumentSession` 调用 `CheckpointAsync`，保留当前内容和基线修订。`SubmitAsync` 在发送前原子保存待提交的字节和幂等键。本地写入出错时，工作会话继续保留编辑内容。

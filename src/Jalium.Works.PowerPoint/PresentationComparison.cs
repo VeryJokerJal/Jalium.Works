@@ -75,7 +75,7 @@ public static partial class PowerPointSdk
             var original = ancestor.GetValueOrDefault(id);
             var a = local.GetValueOrDefault(id);
             var b = remote.GetValueOrDefault(id);
-            if (!SameState(original, a) && !SameState(original, b) && !SameState(a, b))
+            if (!SameState(original, a) && !SameState(original, b) && !SameState(a, b) && !CanCombine(original, a, b))
                 conflicts.Add(new(id, original, a, b));
         }
         return new(session.DocumentId, baseline.Revision, current.Revision, conflicts.ToImmutable());
@@ -101,6 +101,23 @@ public static partial class PowerPointSdk
             }
         }
         return states;
+    }
+
+    private static bool CanCombine(SlideObjectRevisionState? basis, SlideObjectRevisionState? current,
+        SlideObjectRevisionState? incoming)
+    {
+        if (basis is null || current is null || incoming is null || basis.SlideId != current.SlideId ||
+            basis.SlideId != incoming.SlideId || CompetingOrder(basis.Layer, current.Layer, incoming.Layer) ||
+            CompetingOrder(basis.ReadingIndex, current.ReadingIndex, incoming.ReadingIndex))
+            return false;
+        try
+        {
+            _ = PresentationReconciliation.MergeObject(basis.Item, current.Item, incoming.Item);
+            return true;
+        }
+        catch (EditConflictException) { return false; }
+
+        static bool CompetingOrder(int old, int left, int right) => left != old && right != old && left != right;
     }
 
     private static bool SameState(SlideObjectRevisionState? left, SlideObjectRevisionState? right)

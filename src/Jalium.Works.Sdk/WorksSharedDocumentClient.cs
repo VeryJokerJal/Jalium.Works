@@ -126,6 +126,10 @@ public sealed partial class WorksSharedDocumentSession
     public Task<RemoteDocumentVersion> MergeWorkbookEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
         CancellationToken token = default) => SubmitSnapshotAsync("/editing/merge-workbook", input, baseRevision, idempotencyKey, token);
 
+    /// <summary>Reconciles edits to stable presentation objects from an older revision.</summary>
+    public Task<RemoteDocumentVersion> MergePresentationEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
+        CancellationToken token = default) => SubmitSnapshotAsync("/editing/merge-presentation", input, baseRevision, idempotencyKey, token);
+
     /// <summary>Reads exactly the merged revision, or its predecessor, using the submitting share and operation ID.</summary>
     public Task DownloadWordMergeSnapshotAsync(Guid idempotencyKey, Stream output, bool before = false,
         CancellationToken token = default) => DownloadMergeSnapshotAsync("/editing/merge", idempotencyKey, output, before, token);
@@ -133,6 +137,10 @@ public sealed partial class WorksSharedDocumentSession
     /// <summary>Reads a workbook merge result or its predecessor using the submitting share and operation ID.</summary>
     public Task DownloadWorkbookMergeSnapshotAsync(Guid idempotencyKey, Stream output, bool before = false,
         CancellationToken token = default) => DownloadMergeSnapshotAsync("/editing/merge-workbook", idempotencyKey, output, before, token);
+
+    /// <summary>Reads the presentation merge result or its predecessor under the original edit grant.</summary>
+    public Task DownloadPresentationMergeSnapshotAsync(Guid idempotencyKey, Stream output, bool before = false,
+        CancellationToken token = default) => DownloadMergeSnapshotAsync("/editing/merge-presentation", idempotencyKey, output, before, token);
 
     private Task DownloadMergeSnapshotAsync(string path, Guid idempotencyKey, Stream output, bool before, CancellationToken token)
     {

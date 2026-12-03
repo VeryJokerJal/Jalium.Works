@@ -379,8 +379,10 @@ public sealed record AddWorksheet(Worksheet Sheet) : DocumentEdit
     }
 }
 
-public sealed record SetSlides(ImmutableArray<Slide> Slides, ImmutableArray<RasterAsset> AddAssets = default,
-    ImmutableArray<SlideMediaAsset> AddMediaAssets = default, ImmutableArray<SlideVisualAsset> AddVisualAssets = default) : DocumentEdit
+public sealed record SetSlides(ImmutableArray<Slide> Slides,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<RasterAsset> AddAssets = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<SlideMediaAsset> AddMediaAssets = default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<SlideVisualAsset> AddVisualAssets = default) : DocumentEdit
 {
     public override ImmutableArray<Guid> Targets => Slides.Select(slide => slide.Id).ToImmutableArray();
 

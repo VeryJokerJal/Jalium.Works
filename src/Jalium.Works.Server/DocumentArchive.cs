@@ -95,7 +95,7 @@ internal sealed partial class DocumentArchive
         ApplyCoreAsync(caller, id, request, async () => ((await Authorize(caller, id, RemoteDocumentRole.Editor, token)).Record, false), token);
 
     private Task<RemoteDocumentVersion> ApplyCoreAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request,
-        Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize, CancellationToken token)
+        Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize, CancellationToken token, LinkTicket? ticket = null)
     {
         if (request.IdempotencyKey == Guid.Empty || request.Edits.IsDefaultOrEmpty)
             throw Invalid("事务需要幂等键和编辑命令。");
@@ -106,12 +106,12 @@ internal sealed partial class DocumentArchive
             {
                 if (commentsOnly) RequireAppendOnlyComments(document, request.Edits);
                 return request.Edits;
-            }, token);
+            }, token, ticket);
     }
 
     private Task<RemoteDocumentVersion> CommitCommandsAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
         bool allowLoss, Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
-        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token) =>
+        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token, LinkTicket? ticket = null) =>
         CommitPreparedVersionAsync(caller, baseline, key, signature, authorize, async (record, commentsOnly, temporary) =>
         {
             var before = record.Current;
@@ -130,11 +130,11 @@ internal sealed partial class DocumentArchive
             destination.Flush(flushToDisk: true);
             return new(Path.GetFileNameWithoutExtension(record.Name) + ".jwork", output.Sha256, output.ByteLength, output.Format,
                 true, result.Targets);
-        }, token);
+        }, token, ticket);
 
     private async Task<RemoteDocumentVersion> CommitPreparedVersionAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
         Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
-        Func<ArchiveDocument, bool, string, Task<PreparedVersion>> prepare, CancellationToken token)
+        Func<ArchiveDocument, bool, string, Task<PreparedVersion>> prepare, CancellationToken token, LinkTicket? ticket = null)
     {
         var initial = await Locked(async () =>
         {
@@ -142,6 +142,7 @@ internal sealed partial class DocumentArchive
             if (Replay(record, caller, key, signature) is { } prior)
                 return (Record: record, commentsOnly, Replay: prior);
             RequireRevision(record, baseline);
+            await RequirePresentationWriteAsync(record, caller.SubjectId, key, ticket, token);
             return (Record: record, commentsOnly, Replay: (RemoteDocumentVersion?)null);
         }, token);
         if (initial.Replay is { } replay) return replay;
@@ -157,7 +158,7 @@ internal sealed partial class DocumentArchive
                 RequireRevision(record, baseline);
                 var version = new RemoteDocumentVersion(before.Revision + 1, output.Name, before.ModelId, DateTimeOffset.UtcNow,
                     caller.SubjectId, output.Sha256, output.Bytes, output.Format, Targets: output.Targets);
-                await Append(record, version, key, signature, output.HasOutput ? temporary : null, token);
+                await Append(record, version, key, signature, output.HasOutput ? temporary : null, token, ticket);
                 return version;
             }, token);
         }
@@ -214,8 +215,9 @@ internal sealed partial class DocumentArchive
         }, token);
 
     private async Task Append(ArchiveDocument record, RemoteDocumentVersion version, Guid key, string signature, string? temporary,
-        CancellationToken token)
+        CancellationToken token, LinkTicket? ticket = null)
     {
+        await RequirePresentationWriteAsync(record, version.CreatedBy, key, ticket, token);
         if (record.Versions.Length >= MaximumVersions)
             throw Limit("当前文档已达到版本数量上限。");
         var versions = record.Versions.Add(new(version, key, signature));
@@ -223,6 +225,7 @@ internal sealed partial class DocumentArchive
             .DistinctBy(entry => entry.Sha256, StringComparer.Ordinal).Sum(entry => entry.Bytes) > MaximumDocumentBytes)
             throw Limit("当前文档已达到版本容量上限。");
         await Commit(record with { Versions = versions }, temporary, token);
+        if (record.Kind == DocumentKind.Presentation) _presentationLeases.Remove((record.Tenant, record.Id));
     }
 
     private async Task Commit(ArchiveDocument record, string? temporary, CancellationToken token)

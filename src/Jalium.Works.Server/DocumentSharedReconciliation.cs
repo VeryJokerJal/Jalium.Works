@@ -46,6 +46,8 @@ internal sealed partial class DocumentArchive
                             WordBodyReconciliation.Merge(old, local, shared, token),
                         (WorkbookDocument old, WorkbookDocument local, WorkbookDocument shared) =>
                             WorkbookCellReconciliation.Merge(old, local, shared, token),
+                        (PresentationDocument old, PresentationDocument local, PresentationDocument shared) =>
+                            PresentationReconciliation.Merge(old, local, shared, token),
                         _ => throw Invalid("合并基线和提交副本的文档类型不一致。")
                     };
                 }
@@ -71,14 +73,19 @@ internal sealed partial class DocumentArchive
                     var version = new RemoteDocumentVersion(before.Revision + 1, name, head.Id, DateTimeOffset.UtcNow,
                         ticket.Subject, written.Sha256, written.ByteLength, DocumentFormat.Works, Targets: targets)
                     { RebasedFromRevision = baseline };
-                    await Append(record, version, key, signature, output, token);
+                    await Append(record, version, key, signature, output, token, ticket);
                     return version;
                 }, token);
                 if (receipt is not null) return receipt;
                 capture = await ReadHead();
                 if (capture.Replay is { } repeated) return repeated;
             }
-            throw Error(409, kind == DocumentKind.Text ? "WORD_HEAD_MOVED" : "WORKBOOK_HEAD_MOVED",
+            throw Error(409, kind switch
+            {
+                DocumentKind.Text => "WORD_HEAD_MOVED",
+                DocumentKind.Workbook => "WORKBOOK_HEAD_MOVED",
+                _ => "PRESENTATION_HEAD_MOVED"
+            },
                 "文档仍有新的提交。", "稍后使用同一草稿重试合并。", true);
 
             Task<(ArchiveDocument Record, RemoteDocumentVersion? Replay)> ReadHead() => Locked(async () =>
@@ -87,6 +94,7 @@ internal sealed partial class DocumentArchive
                 if (Replay(record, ticket.Principal, key, signature) is { } repeated) return (record, repeated);
                 if (baseline >= record.Current.Revision)
                     throw Error(409, "REVISION_CONFLICT", "合并需要当前版本以前的共同基线。", "核对草稿的基线修订。");
+                await RequirePresentationWriteAsync(record, ticket.Subject, key, ticket, token);
                 return (record, (RemoteDocumentVersion?)null);
             }, token);
         }
@@ -162,8 +170,13 @@ internal sealed partial class DocumentArchive
         return record;
     }
 
-    private static string MergePrefix(LinkTicket ticket, DocumentKind kind) => kind == DocumentKind.Text
-        ? $"shared-word-merge:{ticket.Identity.Link:N}:" : $"shared-workbook-merge:{ticket.Identity.Link:N}:";
+    private static string MergePrefix(LinkTicket ticket, DocumentKind kind) => kind switch
+    {
+        DocumentKind.Text => $"shared-word-merge:{ticket.Identity.Link:N}:",
+        DocumentKind.Workbook => $"shared-workbook-merge:{ticket.Identity.Link:N}:",
+        DocumentKind.Presentation => $"shared-presentation-merge:{ticket.Identity.Link:N}:",
+        _ => throw Invalid("合并端点不适用于此文档类型。")
+    };
 
     private static OfficeDocument EditingModel(OfficeDocument document, RemoteDocumentVersion version) =>
         document is WorkbookDocument book ? WorkbookCoordinateHistory.Initialize(book, version.Sha256) : document;
@@ -176,6 +189,14 @@ internal sealed partial class DocumentArchive
         if (previous is WorkbookDocument oldBook && current is WorkbookDocument book)
             return [.. oldBook.Sheets.Zip(book.Sheets).Where(pair => !ReferenceEquals(pair.First, pair.Second))
                 .Select(pair => pair.Second.Id)];
+        if (previous is PresentationDocument oldDeck && current is PresentationDocument deck)
+        {
+            var oldSlides = oldDeck.Slides.Select((slide, index) => (slide, index)).ToDictionary(entry => entry.slide.Id);
+            var newSlides = deck.Slides.Select((slide, index) => (slide, index)).ToDictionary(entry => entry.slide.Id);
+            return [.. deck.Slides.Where(slide => !oldSlides.TryGetValue(slide.Id, out var old) ||
+                old.index != newSlides[slide.Id].index || !ReferenceEquals(old.slide, slide)).Select(slide => slide.Id),
+                .. oldDeck.Slides.Where(slide => !newSlides.ContainsKey(slide.Id)).Select(slide => slide.Id)];
+        }
         return [];
     }
 }

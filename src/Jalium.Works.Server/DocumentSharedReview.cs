@@ -56,7 +56,7 @@ internal sealed partial class DocumentArchive
                     using var bytes = new MemoryStream(ImmutableCollectionsMarshal.AsArray(updated.Bytes)!, writable: false);
                     var hash = await ConversionQueue.WriteInput(bytes, temporary, token);
                     return new(Path.ChangeExtension(before.Name, ".pdf"), hash, bytes.Length, DocumentFormat.Pdf, true, [request.TargetId]);
-                }, token);
+                }, token, ticket);
         }
 
         return CommitCommandsAsync(principal, request.BaseRevision, request.IdempotencyKey, "review:" + digest, false,
@@ -66,7 +66,7 @@ internal sealed partial class DocumentArchive
                 ImmutableArray<DocumentEdit> edits = [SharedReviewComments.CreateEdit(document, request, authorId, author, token)];
                 RequireAppendOnlyComments(document, edits);
                 return edits;
-            }, token);
+            }, token, ticket);
 
         async Task<(ArchiveDocument, bool)> Authorize() => (await RequireReviewer(ticket, token), true);
     }

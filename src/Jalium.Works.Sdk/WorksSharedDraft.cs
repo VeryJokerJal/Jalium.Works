@@ -145,7 +145,13 @@ public sealed class WorksSharedDraft : IDisposable
                     receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false);
                 else
                 {
-                    try { receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false); }
+                    try
+                    {
+                        if (pending.PresentationWriteLease && authorized.SupportsPresentationReconciliation &&
+                            authorized.Version.Revision == _state.BaseRevision)
+                            await connection.AcquirePresentationWriteLeaseAsync(_state.BaseRevision, pending.Key, token).ConfigureAwait(false);
+                        receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false);
+                    }
                     catch (WorksSdkException error) when (error.Diagnostic.Code == "REVISION_CONFLICT" &&
                         SupportsMerge(authorized))
                     {
@@ -154,7 +160,8 @@ public sealed class WorksSharedDraft : IDisposable
                         pending = pending with
                         {
                             WordMerge = _state.Kind == DocumentKind.Text,
-                            WorkbookMerge = _state.Kind == DocumentKind.Workbook
+                            WorkbookMerge = _state.Kind == DocumentKind.Workbook,
+                            PresentationMerge = _state.Kind == DocumentKind.Presentation
                         };
                         await StoreAsync(_state with { Pending = pending }, working, _submission, token).ConfigureAwait(false);
                         receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false);
@@ -199,6 +206,7 @@ public sealed class WorksSharedDraft : IDisposable
     {
         DocumentKind.Text => document.SupportsWordReconciliation,
         DocumentKind.Workbook => document.SupportsWorkbookReconciliation,
+        DocumentKind.Presentation => document.SupportsPresentationReconciliation,
         _ => false
     };
 
@@ -206,9 +214,13 @@ public sealed class WorksSharedDraft : IDisposable
         CancellationToken token)
     {
         using var input = new MemoryStream(_submission!, writable: false);
-        var send = pending.WordMerge ? connection.MergeWordEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token)
-            : pending.WorkbookMerge ? connection.MergeWorkbookEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token)
-            : connection.SubmitEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token);
+        var send = pending switch
+        {
+            { WordMerge: true } => connection.MergeWordEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token),
+            { WorkbookMerge: true } => connection.MergeWorkbookEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token),
+            { PresentationMerge: true } => connection.MergePresentationEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token),
+            _ => connection.SubmitEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token)
+        };
         return await send.ConfigureAwait(false);
     }
 
@@ -224,6 +236,7 @@ public sealed class WorksSharedDraft : IDisposable
         {
             (TextDocument old, TextDocument next) => !WordBodyReconciliation.EqualModel(old, next),
             (WorkbookDocument old, WorkbookDocument next) => !WorkbookCellReconciliation.EqualModel(old, next),
+            (PresentationDocument old, PresentationDocument next) => !PresentationReconciliation.EqualModel(old, next),
             _ => throw new InvalidDataException("合并副本的文档类型不一致。")
         };
         var uploaded = _submittedSnapshot?.Document;
@@ -247,6 +260,8 @@ public sealed class WorksSharedDraft : IDisposable
                             (OfficeDocument)WordBodyReconciliation.Merge(old, source, next, token),
                         (WorkbookDocument old, WorkbookDocument source, WorkbookDocument next) =>
                             WorkbookCellReconciliation.Merge(old, source, next, token),
+                        (PresentationDocument old, PresentationDocument source, PresentationDocument next) =>
+                            PresentationReconciliation.Merge(old, source, next, token),
                         _ => throw new InvalidDataException("待提交的草稿与合并副本类型不一致。")
                     }, token).ConfigureAwait(false);
                 }
@@ -275,9 +290,12 @@ public sealed class WorksSharedDraft : IDisposable
         RemoteDocumentVersion receipt, CancellationToken token)
     {
         using var content = new MemoryStream();
-        var download = _state.Kind == DocumentKind.Workbook
-            ? connection.DownloadWorkbookMergeSnapshotAsync(key, content, before, token)
-            : connection.DownloadWordMergeSnapshotAsync(key, content, before, token);
+        var download = _state.Kind switch
+        {
+            DocumentKind.Workbook => connection.DownloadWorkbookMergeSnapshotAsync(key, content, before, token),
+            DocumentKind.Presentation => connection.DownloadPresentationMergeSnapshotAsync(key, content, before, token),
+            _ => connection.DownloadWordMergeSnapshotAsync(key, content, before, token)
+        };
         await download.ConfigureAwait(false);
         if (content.Length > DocumentStore.MaximumFileBytes || !before && (receipt.Bytes != content.Length ||
             !string.Equals(DocumentStore.Digest(content.GetBuffer().AsSpan(0, (int)content.Length)), receipt.Sha256,
@@ -306,7 +324,8 @@ public sealed class WorksSharedDraft : IDisposable
         if (buffer.Length > DocumentStore.MaximumFileBytes)
             throw new InvalidDataException("待提交的修订超过服务的 96 MiB 上限。");
         var frozen = buffer.ToArray();
-        var pending = new SharedDraftSubmission(Guid.NewGuid(), snapshot.Revision, receipt.Sha256);
+        var pending = new SharedDraftSubmission(Guid.NewGuid(), snapshot.Revision, receipt.Sha256,
+            PresentationWriteLease: working.RequiresPresentationWriteLease(snapshot));
         await StoreAsync(_state with { Pending = pending }, working, frozen, token).ConfigureAwait(false);
         _submittedSnapshot = snapshot;
         _submission = frozen;
@@ -370,6 +389,7 @@ public sealed class WorksSharedDraft : IDisposable
             string.IsNullOrWhiteSpace(state.Name) || state.Name.Length > 255 || state.Name.IndexOfAny(['/', '\\']) >= 0 ||
             state.Pending is { } pending && (pending.Key == Guid.Empty || pending.WorkingRevision < 0 ||
                 pending.WordMerge && state.Kind != DocumentKind.Text || pending.WorkbookMerge && state.Kind != DocumentKind.Workbook ||
+                (pending.PresentationMerge || pending.PresentationWriteLease) && state.Kind != DocumentKind.Presentation ||
                 pending.Digest is not { Length: 64 } || !pending.Digest.All(char.IsAsciiHexDigit)))
             throw new InvalidDataException("共享草稿信息不受支持或已损坏。");
     }
@@ -410,10 +430,12 @@ internal sealed record SharedDraftState(int Schema, string ServiceAddress, Guid?
     string Name, DocumentKind Kind, long BaseRevision, SharedDraftSubmission? Pending = null, bool Conflict = false);
 internal sealed record SharedDraftSubmission(Guid Key, long WorkingRevision, string Digest,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WordMerge = false,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WorkbookMerge = false)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WorkbookMerge = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PresentationMerge = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool PresentationWriteLease = false)
 {
     [JsonIgnore]
-    internal bool UsesMerge => WordMerge || WorkbookMerge;
+    internal bool UsesMerge => WordMerge || WorkbookMerge || PresentationMerge;
 }
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]

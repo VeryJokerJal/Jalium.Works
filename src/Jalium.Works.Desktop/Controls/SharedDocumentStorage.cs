@@ -69,6 +69,8 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         if (_failure == Failure.LocalWrite) return "本地保存失败";
         if (Draft.HasConflict || _failure == Failure.Conflict)
             return stored ? "修订冲突 · 已保存本地草稿" : "修订冲突 · 新修改尚未保存";
+        if (_failure == Failure.PresentationLocked)
+            return stored ? "协作者正在提交结构修改 · 已保存本地草稿" : "协作者正在提交结构修改 · 有未保存的修改";
         if (_failure == Failure.Access)
             return stored ? "共享链接不可用 · 已保存本地草稿" : "共享链接不可用 · 有未保存的修改";
         if (!IsConnected && !Draft.CanReconnect)
@@ -127,6 +129,7 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
             _failure = error.Diagnostic.Code switch
             {
                 "REVISION_CONFLICT" => Failure.Conflict,
+                "PRESENTATION_LOCKED" or "PRESENTATION_LOCK_LIMIT" => Failure.PresentationLocked,
                 "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED" or "SHARE_AUTH_REQUIRED" => Failure.Access,
                 _ when error.Diagnostic.Retryable => Failure.Connection,
                 _ => Failure.Submission
@@ -166,5 +169,5 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         Draft.Dispose();
     }
 
-    private enum Failure { None, LocalWrite, Connection, Conflict, Access, Submission }
+    private enum Failure { None, LocalWrite, Connection, Conflict, Access, Submission, PresentationLocked }
 }

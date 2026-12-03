@@ -122,6 +122,14 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 不同单元格的修改以及同格独立的内容和格式修改可以合并。双方对同一字段作出不同修改、目标已删除、本机草稿含工作簿结构编辑，或者历史不足以安全定位时，提交会返回修订冲突，草稿留在本机。工作簿保留最近 128 次坐标变更及有界的排序映射。被替换或无法追溯的区域需要人工核对。 [SDK 与草稿恢复](SDK.md#excel-共享单元格合并)
 
+### PowerPoint 共享对象合并
+
+`PUT /v1/shared/editing/merge-presentation` 使用 `X-Works-Base-Revision` 和 `Idempotency-Key` 提交以旧版演示为基线编辑的 JWORK。`GET /v1/shared/editing/merge-presentation/{key}` 读取该次已提交修订，`?before=true` 读取合并前的服务副本。合并与回执读取都复核原文件、链接及账户的编辑权限。
+
+服务按幻灯片、对象和组成员的标识定位修改。同一对象的位置、文字、颜色和其他独立属性可以合并。重叠的属性修改、删除与编辑冲突，以及同一层中不一致的成员结构和顺序会保留本机草稿。组合内的对象保留各自的坐标空间，移动组可以与编辑组成员文字合并。页面尺寸或母版变化时，依赖旧版式的对象修改需要核对。
+
+编辑者可用 `PUT /v1/shared/editing/presentation-lease` 或 `PUT /v1/documents/{id}/presentation-lease` 为一项复杂操作取得当前修订的写入租期。请求提供 `baseRevision` 和 `idempotencyKey`，成功返回到期时间。文稿在最多 15 秒内只接受该授权和操作键的提交，读取仍可继续。用相同参数续期，或对同一路径加 `/{key}` 发送 DELETE 提前释放。成功提交、到期、撤销访问或服务重启会结束租期。争用时返回可重试的 `PRESENTATION_LOCKED`。 [SDK 与草稿恢复](SDK.md#powerpoint-共享对象合并)
+
 ### 协作会话
 
 | 方式 | 路径 | 请求与结果 |
