@@ -20,7 +20,7 @@ public partial class PowerPointEditor
             if (Clipboard.GetDataObject() is not { } data) return;
             if (data.GetDataPresent(WorksClipboard.ChartFormat, autoConvert: false))
                 await PasteChartAsync(data);
-            else if (WorksClipboardHost.ReadRichHtml(data) is { } rich)
+            else if (WorksClipboardHost.ReadRichText(data, nativeClipboard: true) is { } rich)
                 await PasteRichClipboardAsync(rich, null);
             else if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } input)
                 await PasteImagesAsync(input, null);
@@ -45,7 +45,7 @@ public partial class PowerPointEditor
         WorksClipboardHost.AcceptPasteDrop(e, rich ? "粘贴富文本" : "插入图片");
         try
         {
-            if (rich && WorksClipboardHost.ReadRichHtml(e.Data) is { } content)
+            if (rich && WorksClipboardHost.ReadRichText(e.Data) is { } content)
                 await PasteRichClipboardAsync(content, point);
             else if (WorksClipboardHost.ReadImages(e.Data) is { } input)
                 await PasteImagesAsync(input, point);

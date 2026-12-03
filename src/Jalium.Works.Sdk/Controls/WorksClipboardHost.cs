@@ -7,29 +7,51 @@ namespace Jalium.Works.Sdk.UI;
 
 internal static partial class WorksClipboardHost
 {
-    internal static bool HasRichHtml(IDataObject data) => !data.GetDataPresent(DataFormats.FileDrop, autoConvert: false) &&
+    private static readonly string[] HtmlFormats = [DataFormats.Html, "text/html"];
+    private static readonly string[] RtfFormats = [DataFormats.Rtf, "text/rtf", "application/rtf"];
+
+    internal static bool HasRichText(IDataObject data) => !data.GetDataPresent(DataFormats.FileDrop, autoConvert: false) &&
         !data.GetDataPresent(WorksClipboard.ImageFormat, autoConvert: false) &&
-        (data.GetDataPresent(DataFormats.Html, autoConvert: false) || data.GetDataPresent("text/html", autoConvert: false));
+        (HtmlFormats.Any(format => data.GetDataPresent(format, autoConvert: false)) ||
+            RtfFormats.Any(format => data.GetDataPresent(format, autoConvert: false)));
 
     internal static bool RichDropAvailable(DragEventArgs e) =>
-        (e.AllowedEffects & DragDropEffects.Copy) != 0 && HasRichHtml(e.Data);
+        (e.AllowedEffects & DragDropEffects.Copy) != 0 && HasRichText(e.Data);
 
-    internal static WorksRichClipboard? ReadRichHtml(IDataObject data)
+    internal static WorksRichClipboard? ReadRichText(IDataObject data, bool nativeClipboard = false)
     {
-        if (!HasRichHtml(data)) return null;
-        var raw = data.GetData(DataFormats.Html, autoConvert: false) ?? data.GetData("text/html", autoConvert: false);
-        string? html = raw switch
+        if (!HasRichText(data)) return null;
+        var html = Find(HtmlFormats) switch
         {
             string value => value,
             byte[] { Length: <= 24_000_000 } payload => new UTF8Encoding(false, true).GetString(payload.AsSpan().TrimEnd((byte)0)),
             _ => null
         };
-        if (string.IsNullOrWhiteSpace(html)) return null;
-        var result = WorksClipboard.ReadHtml(html);
-        if (!result.Blocks.IsEmpty) return result;
-        // A native bitmap is still available to the ordinary image path for an HTML-only image selection.
+        WorksRichClipboard? htmlContent = string.IsNullOrWhiteSpace(html) ? null : WorksClipboard.ReadHtml(html);
+        if (htmlContent is { Blocks.IsEmpty: false }) return htmlContent;
+
+        var raw = Find(RtfFormats);
+        if (nativeClipboard && OperatingSystem.IsWindows() && raw is string)
+            raw = ReadNativeRtfBytes() ?? raw;
+        var bytes = raw switch
+        {
+            byte[] payload => payload,
+            string contents when contents.Length <= WorksClipboard.MaximumRtfClipboardBytes => Encoding.UTF8.GetBytes(contents),
+            MemoryStream stream when stream.Length <= WorksClipboard.MaximumRtfClipboardBytes => stream.ToArray(),
+            _ => null
+        };
+        WorksRichClipboard? rtfContent = bytes is { Length: > 0 } ? WorksClipboard.ReadRtf(bytes) : null;
+        if (rtfContent is { Blocks.IsEmpty: false }) return rtfContent;
         if (HasBitmap(data)) return null;
-        throw new InvalidDataException(result.Notices.FirstOrDefault()?.Message ?? "剪贴板中的 HTML 片段没有可粘贴内容。");
+        if (htmlContent is null && rtfContent is null) return null;
+        throw new InvalidDataException((rtfContent ?? htmlContent)!.Notices.FirstOrDefault()?.Message ?? "剪贴板没有可粘贴的富文本内容。");
+
+        object? Find(string[] formats)
+        {
+            foreach (var format in formats)
+                if (data.GetData(format, autoConvert: false) is { } value) return value;
+            return null;
+        }
     }
 
     internal static string RichSummary(WorksRichClipboard source)

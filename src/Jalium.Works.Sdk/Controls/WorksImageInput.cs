@@ -35,7 +35,7 @@ internal static partial class WorksClipboardHost
     private const string Jpeg = "JFIF";
 
     internal static bool HasRichOrImageClipboard() => Clipboard.GetDataObject() is { } data &&
-        (HasRichHtml(data) || HasBitmap(data) || FilePaths(data) is { IsEmpty: false } paths && paths.All(IsRasterPath));
+        (HasRichText(data) || HasBitmap(data) || FilePaths(data) is { IsEmpty: false } paths && paths.All(IsRasterPath));
 
     internal static void CopyImage(WorksClipboardImage image)
     {

@@ -139,7 +139,7 @@ app.MapPost("/v1/render-jobs", async (HttpContext ctx, ConversionQueue queue, Ca
         throw ConversionQueue.Failure(400, "INVALID_ARGUMENT", "请求缺少有效幂等键。", "使用 Idempotency-Key 发送 GUID。");
     if (!Enum.GetNames<DocumentFormat>().Any(name => string.Equals(name, upload.Query["format"], StringComparison.OrdinalIgnoreCase))
         || !Enum.TryParse<DocumentFormat>(upload.Query["format"], true, out var outputFormat))
-        throw ConversionQueue.Failure(400, "FORMAT_UNSUPPORTED", "输出格式无效。", "使用 Pdf、Works、Docx、Xlsx、Pptx、Text、Csv 或 Tsv。");
+        throw ConversionQueue.Failure(400, "FORMAT_UNSUPPORTED", "输出格式无效。", "例如使用 Pdf、Works、Docx、Rtf、Xlsx、Ods、Pptx 或 Text。");
     if (upload.ContentLength is > ConversionQueue.MaximumInputBytes)
         throw ConversionQueue.Failure(413, "RESOURCE_LIMIT", "上传文件超过 96 MB。", "拆分输入后重试。");
     bool allowLoss = false;
@@ -170,7 +170,11 @@ app.MapPost("/v1/jobs/{id:guid}/replay", async (HttpContext ctx, ConversionQueue
 app.MapGet("/v1/jobs/{id:guid}/artifact", async (HttpContext ctx, ConversionQueue queue, Guid id, CancellationToken token) =>
 {
     string path = await queue.ArtifactAsync(Principal(ctx), id, token);
-    return Results.File(path, Path.GetExtension(path) == ".pdf" ? "application/pdf" : "application/octet-stream",
+    var contentType = Path.GetExtension(path) switch
+    {
+        ".pdf" => "application/pdf", ".rtf" => "application/rtf", _ => "application/octet-stream"
+    };
+    return Results.File(path, contentType,
         $"works-{id:N}{Path.GetExtension(path)}", enableRangeProcessing: true);
 }).WithAudit(RemoteServiceOperation.DownloadJob);
 await app.RunAsync();

@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -52,6 +52,7 @@ public static partial class DocumentStore
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
         DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm", DocumentFormat.Odt => ".odt",
         DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm", DocumentFormat.Ods => ".ods",
+        DocumentFormat.Rtf => ".rtf",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
         DocumentFormat.Odp => ".odp", DocumentFormat.Ppt => ".ppt", DocumentFormat.Pdf => ".pdf",
@@ -74,6 +75,7 @@ public static partial class DocumentStore
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
         ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm, ".odt" => DocumentFormat.Odt,
         ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm, ".ods" => DocumentFormat.Ods,
+        ".rtf" => DocumentFormat.Rtf,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
         ".odp" => DocumentFormat.Odp, ".ppt" => DocumentFormat.Ppt, ".pdf" => DocumentFormat.Pdf,
@@ -374,7 +376,7 @@ public static partial class DocumentStore
     {
         if (!plan.KeepsSource)
         {
-            byte[]? metadataSource = format is DocumentFormat.Odt or DocumentFormat.Ods && source?.Format == format
+            byte[]? metadataSource = format is DocumentFormat.Odt or DocumentFormat.Ods or DocumentFormat.Rtf && source?.Format == format
                 ? await ReadOriginalAsync(path, source, token).ConfigureAwait(false) : null;
             return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null);
         }
@@ -455,7 +457,7 @@ public static partial class DocumentStore
         bool matches = (document.Kind, format) switch
         {
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
-            (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Text or DocumentFormat.Works,
+            (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text or DocumentFormat.Works,
             (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Ods or DocumentFormat.Works,
             (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
             _ => false
@@ -465,7 +467,8 @@ public static partial class DocumentStore
 
         if (!originalNotices.IsDefaultOrEmpty)
             notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss &&
-                (notice.Code is "ODT-METADATA" or "ODS-METADATA" && source is { Format: DocumentFormat.Odt or DocumentFormat.Ods }
+                (notice.Code is "ODT-METADATA" or "ODS-METADATA" or "RTF-METADATA" &&
+                    source is { Format: DocumentFormat.Odt or DocumentFormat.Ods or DocumentFormat.Rtf }
                     ? format != source.Format : source is null or { FromExternal: true })));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
@@ -501,6 +504,8 @@ public static partial class DocumentStore
             OpenDocumentPresentation.Preview(odp, notices);
         if (document is TextDocument odt && format == DocumentFormat.Odt)
             OpenDocumentText.Preview(odt, notices);
+        if (document is TextDocument rtf && format == DocumentFormat.Rtf)
+            RichTextFormat.Preview(rtf, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)
             OpenDocumentSpreadsheet.Preview(ods, notices);
         if (document is WorkbookDocument widths && widths.Sheets.Any(sheet => !sheet.ColumnWidths.IsEmpty) &&
@@ -586,6 +591,11 @@ public static partial class DocumentStore
             return OpenDocumentPackage.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout, out wordLayout);
         if (CompoundFileReader.Matches(prefix))
             return BinaryPresentation.Read(bytes, token);
+        if (RichTextFormat.Matches(prefix))
+        {
+            var (text, notices) = RichTextFormat.Read(bytes, token);
+            return (text, DocumentFormat.Rtf, notices, true);
+        }
         if (prefix.StartsWith("%PDF-"u8) || PdfFileHeader.HasOffsetHeader(prefix))
             return (new PdfDocument(StableIds.From("pdf", Digest(bytes)), ImmutableArray.Create(bytes)), DocumentFormat.Pdf, [], false);
 
@@ -643,6 +653,7 @@ public static partial class DocumentStore
                 metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
             DocumentFormat.Ods => OpenDocumentSpreadsheet.Write((WorkbookDocument)document, token,
                 metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
+            DocumentFormat.Rtf => RichTextFormat.Write((TextDocument)document, token, metadataSource),
             _ when format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
                 OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),

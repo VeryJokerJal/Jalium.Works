@@ -19,7 +19,7 @@ public partial class WordEditor
         try
         {
             if (Clipboard.GetDataObject() is not { } data) return false;
-            if (WorksClipboardHost.ReadRichHtml(data) is { } rich)
+            if (WorksClipboardHost.ReadRichText(data, nativeClipboard: true) is { } rich)
                 _ = PasteRichClipboardAsync(rich);
             else if (WorksClipboardHost.ReadImages(data, preferPlainText: true) is { } images)
                 _ = PasteImagesAsync(images);
@@ -45,7 +45,7 @@ public partial class WordEditor
         try
         {
             var point = WorksClipboardHost.DropPoint(e, editor);
-            if (rich && WorksClipboardHost.ReadRichHtml(e.Data) is { } content)
+            if (rich && WorksClipboardHost.ReadRichText(e.Data) is { } content)
                 await PasteRichClipboardAsync(content, point);
             else if (WorksClipboardHost.ReadImages(e.Data) is { } input)
                 await PasteImagesAsync(input, point);

@@ -95,6 +95,21 @@ else
 
 用 `WordSdk.OpenAsync` 打开 ODT，也可通过 `WordSdk.OpenAsync(Stream, WorksOpenOptions)` 按包媒体类型识别。使用同一套段落、查找替换、编号和表格命令编辑。可通过 `.odt` 保存路径写回，或向 `SaveCopyAsync` 传入 `DocumentFormat.Odt`。本格式保留段落与字符样式、合并和嵌套表格、包内 PNG 与 JPEG、文字链接以及页眉页脚。使用 `PreviewSave` 查看旧有复合版式、浮动图片、修订及扩展内容涉及的限制。未编辑的原包可逐字节复制。写出的文档采用 ODF 1.3。 [OpenDocument 包规范](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part2-packages/OpenDocument-v1.3-os-part2-packages.html) · [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
 
+## RTF 文字文档
+
+使用 `WordSdk.OpenAsync` 打开路径或流。SDK 按 RTF 文件头识别内容，读取 Unicode、常用旧代码页、段落与字符样式、编号、链接、书签、页眉页脚、行内图片及表格。目标扩展名为 `.rtf` 时，`SaveAsync` 写入原生 RTF。写入流时使用 `SaveCopyAsync(output, DocumentFormat.Rtf)`。
+
+~~~csharp
+await using var session = await WordSdk.OpenAsync("review.rtf");
+var edits = WordSdk.PreviewReplace(session, new("budget"), "forecast");
+WordSdk.ApplyReplace(session, edits);
+var save = session.PreviewSave("review.rtf");
+if (!save.RequiresConfirmation)
+    await session.SaveAsync("review.rtf");
+~~~
+
+支持的 RTF 属性随文档写回。涉及独立分节、浮动图片、复杂域、嵌入对象和审阅信息时，`PreviewSave` 报告可能的变化。对外部文件，确认后可另存编辑副本，源文件留作完整记录。未编辑的 RTF 支持原样复制。 [Microsoft RTF 规范](https://officeprotocoldoc.z19.web.core.windows.net/files/Archive_References/%5BMSFT-RTF%5D.pdf) · [RTF 回归用例](../tests/Jalium.Works.Tests/RichTextFormatTests.cs)
+
 ## Word 查找与替换
 
 `WordSdk.Find` 返回精确的源文本、UTF-16 偏移、上下文和段落、单元格或附属内容的稳定标识。`WordSearchOptions.Scope` 可组合正文、表格、页眉页脚、脚注尾注、批注、文本框和艺术字。`Selection` 可限定一个或连续多个段落和单元格。`Format` 筛选文字的有效粗体、斜体或下划线，可单独使用，也可和关键词组合。
@@ -933,9 +948,11 @@ if (!preview.RequiresConfirmation)
 
 自定义 `CellGrid` 模板可在网格表面上方的 `Canvas` 中提供 `PART_FillHandle`、`PART_RangePreview` 和 `PART_CutOutline`。设置手柄的宽高及各部件的外观，并关闭叠层的命中测试。控件会根据当前选区与视口定位这些部件。 [默认网格模板](../src/Jalium.Works.Sdk/Themes/Foundation.jalxaml)
 
-### HTML 富文本粘贴与拖放
+### 富文本粘贴与拖放
 
 `WorksClipboard.ReadHtml` 接受 HTML 片段或 Windows CF_HTML，按字节偏移读取所选 UTF-8 内容。支持段落、常用内联字样和颜色、表格及数据 URI 中的 PNG、JPEG。图片保留原始字节和替代文字。解析过程只使用 .NET 与 Works 代码，外部图片使用片段内的替代文字，样式表、嵌入媒体等转换差异可从 `Notices` 读取。 [Windows HTML 剪贴板格式](https://learn.microsoft.com/zh-cn/windows/win32/dataxchg/html-clipboard-format)
+
+`WorksClipboard.ReadRtf(ReadOnlyMemory<byte>)` 接受原始 RTF 字节，使用与 Word 文件相同的 Unicode、代码页、字符样式、表格和图片解析。转换后的 `WorksRichClipboard` 可直接交给三个编辑器的粘贴预览。预览会注明列表标记、嵌套表格、文档内书签及域的转换结果。
 
 三个产品 SDK 均通过 `PreviewPasteRich` 绑定目标修订和粘贴位置。Word 和 PowerPoint 通过 `PasteRich` 提交。Excel 用 `PasteTable` 提交到可见区域。发现转换或覆盖时先检查 `Notices` 和目标范围，再以 `acceptChanges: true` 提交。两种格式选项都保留可编辑结构，整次粘贴可一次撤销。
 
@@ -943,7 +960,7 @@ if (!preview.RequiresConfirmation)
 - Excel 将表格外段落放入区域首列，保留矩形合并，图片锚定于可见单元格。带前导零和以 `=` 开头的内容均按原文字保留。
 - PowerPoint 按顺序创建富文本、表格及图片对象，保留矩形合并。单元格内的图片放在表格之后，链接保留显示文字。
 
-Windows 默认模板在 `PART_Text`、`PART_SheetGrid` 和 `PART_Stage` 接收 HTML 拖放。键盘粘贴和拖放均使用可替换模板的预览控件，支持保留源格式、匹配目标格式或取消。 [HTML 富文本回归用例](../tests/Jalium.Works.Tests/RichClipboardTests.cs)
+默认模板在 `PART_Text`、`PART_SheetGrid` 和 `PART_Stage` 接收富文本拖放。键盘粘贴和拖放均使用可替换模板的预览控件，支持保留源格式、匹配目标格式或取消。 [HTML 回归用例](../tests/Jalium.Works.Tests/RichClipboardTests.cs) · [RTF 回归用例](../tests/Jalium.Works.Tests/RichTextFormatTests.cs)
 
 ### 图片复制和拖入
 

@@ -28,7 +28,7 @@ public partial class ExcelEditor
         WorksClipboardHost.AcceptPasteDrop(e, rich ? "粘贴富文本" : "插入图片");
         try
         {
-            if (rich && WorksClipboardHost.ReadRichHtml(e.Data) is { } source)
+            if (rich && WorksClipboardHost.ReadRichText(e.Data) is { } source)
             {
                 CommitPendingInput();
                 if (ActiveSheet is not { } sheet) return;

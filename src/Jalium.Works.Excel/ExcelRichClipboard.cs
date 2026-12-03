@@ -22,7 +22,7 @@ public static partial class ExcelSdk
         int columns = source.Blocks.OfType<WorksRichTable>().Select(table => table.Table.ColumnWidths.Length).DefaultIfEmpty(1).Max();
         int total = source.Blocks.Sum(block => block is WorksRichTable table ? table.Table.Rows.Length : 1);
         if ((long)columns * total > WorksClipboard.MaximumTableCells)
-            throw new InvalidDataException("HTML 转换后的区域超出 20,000 个单元格的容量。");
+            throw new InvalidDataException("富文本转换后的区域超出 20,000 个单元格的容量。");
         double cellWidth = WorksheetGridLayout.ColumnWidth * WorksheetGridLayout.PointsPerPixel;
         var widths = source.Blocks.OfType<WorksRichTable>()
             .OrderByDescending(table => table.Table.ColumnWidths.Length).FirstOrDefault()?.Table.ColumnWidths ?? [cellWidth];

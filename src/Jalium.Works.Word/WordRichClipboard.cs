@@ -64,7 +64,12 @@ public sealed class WordRichPastePreview
                     var head = replacement[0];
                     if (retain && head.Runs.IsEmpty && (!sameParagraph || End.Offset == originalFirst.Text.Length) &&
                         head.Numbering is null && head.StyleId is null && head.Role == ParagraphRole.Body)
-                        head = head with { Role = added.Role, Alignment = added.Alignment, ExplicitAlignment = added.ExplicitAlignment };
+                        head = head with
+                        {
+                            Role = added.Role, Alignment = added.Alignment, ExplicitAlignment = added.ExplicitAlignment,
+                            Layout = added.Layout ?? head.Layout, Pagination = added.Pagination ?? head.Pagination,
+                            OutlineLevel = added.OutlineLevel
+                        };
                     replacement[0] = Join(head, added);
                 }
                 else replacement.Add(added);
@@ -132,7 +137,10 @@ public sealed class WordRichPastePreview
                 Role = retain ? paragraph.Role : ParagraphRole.Body,
                 StyleId = retain || inTable ? null : originalFirst.StyleId,
                 Alignment = retain ? paragraph.Alignment : inTable ? ParagraphAlignment.Left : originalFirst.Alignment,
-                ExplicitAlignment = retain ? paragraph.ExplicitAlignment : !inTable && originalFirst.ExplicitAlignment
+                ExplicitAlignment = retain ? paragraph.ExplicitAlignment : !inTable && originalFirst.ExplicitAlignment,
+                OutlineLevel = retain ? paragraph.OutlineLevel : inTable ? null : originalFirst.OutlineLevel,
+                Layout = retain ? paragraph.Layout : inTable ? null : originalFirst.Layout,
+                Pagination = retain ? paragraph.Pagination : inTable ? null : originalFirst.Pagination
             };
         }
     }

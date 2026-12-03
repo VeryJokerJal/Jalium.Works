@@ -11,13 +11,14 @@ internal sealed partial class WorkspaceModel
         (DocumentFormat.Dotx, "Word 模板"),
         (DocumentFormat.Dotm, "启用宏的 Word 模板"),
         (DocumentFormat.Odt, "OpenDocument 文字文档"),
+        (DocumentFormat.Rtf, "富文本格式"),
         (DocumentFormat.Works, "Works 文件"),
         (DocumentFormat.Text, "纯文本")
     ];
 
-    private static readonly string WordFilePatterns = WordPackageFormat.OpenFilePatterns + ";*.odt;*.txt";
+    private static readonly string WordFilePatterns = WordPackageFormat.OpenFilePatterns + ";*.odt;*.rtf;*.txt";
 
     private static DocumentFormat PreferredWordSaveFormat(DocumentFormat? source, TextDocument text) =>
-        source is { } format && (format.IsWordPackage() || format == DocumentFormat.Odt)
+        source is { } format && (format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Rtf)
             ? format : text.VbaProject is null ? DocumentFormat.Docx : DocumentFormat.Docm;
 }
