@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
@@ -15,8 +16,9 @@ public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
     private const double TabBandTolerance = 10;
-    private const double ScrollEdge = 24;
-    private readonly DispatcherTimer _tabScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(45) };
+    private const double ScrollEdge = 32;
+    private const double MaximumTabScrollSpeed = 1200;
+    private readonly DispatcherTimer _tabScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
     private ScrollViewer? _tabScroll;
     private FrameworkElement? _tabDropMarker;
     private FrameworkElement? _tabDragPreview;
@@ -206,8 +208,15 @@ public partial class WorkspaceControl
             Canvas.SetLeft(marker, Math.Clamp(edge - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
             Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
         }
-        if (TabScrollStep(drag, viewport) == 0) _tabScrollTimer.Stop();
-        else _tabScrollTimer.Start();
+        if (TabScrollVelocity(drag, viewport) == 0)
+        {
+            _tabScrollTimer.Stop();
+        }
+        else if (!_tabScrollTimer.IsEnabled)
+        {
+            drag.ScrollTimestamp = Stopwatch.GetTimestamp();
+            _tabScrollTimer.Start();
+        }
     }
 
     private (int Index, double Marker) FindTabSlot(TabDrag drag, Rect viewport, double x)
@@ -228,19 +237,32 @@ public partial class WorkspaceControl
         return (index, slot);
     }
 
-    private double TabScrollStep(TabDrag drag, Rect viewport)
+    private double TabScrollVelocity(TabDrag drag, Rect viewport)
     {
         if (drag.Detach || _tabScroll is not { } scroll) return 0;
-        if (drag.Position.X < viewport.Left + ScrollEdge && scroll.HorizontalOffset > 0) return -18;
-        if (drag.Position.X > viewport.Right - ScrollEdge && scroll.HorizontalOffset < scroll.ScrollableWidth) return 18;
-        return 0;
+        double fromLeft = drag.Position.X - viewport.Left;
+        double fromRight = viewport.Right - drag.Position.X;
+        bool towardLeft = fromLeft <= fromRight;
+        if (towardLeft ? scroll.HorizontalOffset <= 0 : scroll.HorizontalOffset >= scroll.ScrollableWidth)
+            return 0;
+
+        double proximity = 1 - Math.Clamp(Math.Min(fromLeft, fromRight) / ScrollEdge, 0, 1);
+        return (towardLeft ? -MaximumTabScrollSpeed : MaximumTabScrollSpeed) * proximity;
     }
 
     private void ScrollDuringTabDrag(object? sender, EventArgs e)
     {
         if (_tabDrag is not { Started: true } drag || _tabScroll is not { } scroll) return;
-        double step = TabScrollStep(drag, TabViewport());
-        if (step != 0) scroll.ScrollToHorizontalOffset(Math.Clamp(scroll.HorizontalOffset + step, 0, scroll.ScrollableWidth));
+        long now = Stopwatch.GetTimestamp();
+        double seconds = Math.Min(Stopwatch.GetElapsedTime(drag.ScrollTimestamp, now).TotalSeconds, 0.08);
+        drag.ScrollTimestamp = now;
+
+        double velocity = TabScrollVelocity(drag, TabViewport());
+        if (velocity != 0)
+        {
+            double offset = scroll.HorizontalOffset + velocity * seconds;
+            scroll.ScrollToHorizontalOffset(Math.Clamp(offset, 0, scroll.ScrollableWidth));
+        }
         UpdateTabDrag(drag, drag.Position);
     }
 
@@ -251,6 +273,7 @@ public partial class WorkspaceControl
         internal WorkButton Header { get; } = header;
         internal double GrabX { get; } = grabX;
         internal Point Position { get; set; }
+        internal long ScrollTimestamp { get; set; }
         internal bool Started { get; set; }
         internal bool Detach { get; set; }
 
