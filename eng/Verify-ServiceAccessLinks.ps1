@@ -116,12 +116,21 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'draft-service'
     Verify 'draft' '--draft'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'delegation-service'
+    Verify 'delegation' '--delegation'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'delegation-restart'
+    Verify 'delegation-persisted' '--delegation-restart'
 }
 finally { Stop-OwnedProcess $service }
 
 $shareSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-link.txt') -Raw)).Fragment.Substring(1)
 $folderSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-folder-link.txt') -Raw)).Fragment.Substring('#folder.'.Length)
-$needles = @($owner.Token, $member.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password',
+$delegation = Get-Content -LiteralPath (Join-Path $proof 'restart-delegation.txt')
+$delegatedFileSecret = ([uri]$delegation[2]).Fragment.Substring(1)
+$delegatedFolderSecret = ([uri]$delegation[5]).Fragment.Substring('#folder.'.Length)
+$needles = @($delegatedFileSecret, $delegatedFolderSecret, '本地委派验收-Password', $owner.Token, $member.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password',
     'A scoped comment on the launch date.')
 $records = @(Get-ChildItem -LiteralPath $data -Recurse -File -Include '*.json','*.jsonl')
 $records += @(Get-ChildItem -LiteralPath $proof -File | Where-Object Extension -In '.out','.err')

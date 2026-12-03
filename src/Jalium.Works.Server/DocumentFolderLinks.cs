@@ -11,37 +11,39 @@ internal sealed partial class DocumentArchive
     {
         var now = DateTimeOffset.UtcNow;
         ValidateLinkOptions(caller, request, now);
-        await Locked(async () =>
+        var planned = await Locked(async () =>
         {
             var state = await ReadFileSpaceAsync(caller.TenantId, token);
-            return RequireManagedFolder(state, caller.SubjectId, id);
+            var (_, grant) = RequireFolderLinkManager(state, caller, id);
+            CheckLinkLimits(grant, request);
+            return grant;
         }, token);
 
         var (entry, key) = await CreateAccessLinkAsync(caller.TenantId, id, request, now, token);
         return await Locked(async () =>
         {
             var state = await ReadFileSpaceAsync(caller.TenantId, token);
-            var folder = RequireManagedFolder(state, caller.SubjectId, id);
-            var updated = folder with { Links = AddAccessLink(folder.Links, entry) };
-            await CommitFileSpaceAsync(caller.TenantId, state with { Folders = state.Folders.Replace(folder, updated) }, token);
-            return new RemoteCreatedLink(entry.Public, key);
+            var (folder, grant) = RequireFolderLinkManager(state, caller, id);
+            var link = BindDelegation(entry, planned, grant);
+            await SaveFolder(state, caller.TenantId, folder, folder with { Links = AddAccessLink(folder.Links, link) }, token);
+            return new RemoteCreatedLink(link.Public, key);
         }, token);
     }
 
     internal Task<RemoteFolderLinks> ListFolderLinksAsync(ServicePrincipal caller, Guid id, CancellationToken token) => Locked(async () =>
     {
         var state = await ReadFileSpaceAsync(caller.TenantId, token);
-        var folder = RequireManagedFolder(state, caller.SubjectId, id);
-        return new RemoteFolderLinks([.. folder.Links.Values.Select(entry => entry.Public).OrderByDescending(entry => entry.CreatedAt)]);
+        var (folder, grant) = RequireFolderLinkManager(state, caller, id);
+        return new RemoteFolderLinks([.. folder.Links.Values.Where(entry => CanManageLink(grant, entry))
+            .Select(entry => entry.Public).OrderByDescending(entry => entry.CreatedAt)]);
     }, token);
 
     internal Task<bool> RevokeFolderLinkAsync(ServicePrincipal caller, Guid id, Guid linkId, CancellationToken token) => Locked(async () =>
     {
         var state = await ReadFileSpaceAsync(caller.TenantId, token);
-        var folder = RequireManagedFolder(state, caller.SubjectId, id);
-        if (!folder.Links.ContainsKey(linkId)) return false;
-        var updated = folder with { Links = folder.Links.Remove(linkId) };
-        await CommitFileSpaceAsync(caller.TenantId, state with { Folders = state.Folders.Replace(folder, updated) }, token);
+        var (folder, grant) = RequireFolderLinkManager(state, caller, id);
+        if (!folder.Links.TryGetValue(linkId, out var entry) || !CanManageLink(grant, entry)) return false;
+        await SaveFolder(state, caller.TenantId, folder, folder with { Links = folder.Links.Remove(linkId) }, token);
         return true;
     }, token);
 
@@ -123,7 +125,8 @@ internal sealed partial class DocumentArchive
         var state = await ReadFileSpaceAsync(identity.Tenant, token);
         var folder = state.Folders.FirstOrDefault(candidate => candidate.Id == identity.TargetId);
         if (folder is null || !folder.Links.TryGetValue(identity.Link, out var link) ||
-            link.Public.ExpiresAt <= DateTimeOffset.UtcNow || !MatchesAudience(link.Public, identity, actor))
+            link.Public.ExpiresAt <= DateTimeOffset.UtcNow || !LinkDelegationIsLive(identity.Tenant, link, folder.LinkDelegations) ||
+            !MatchesAudience(link.Public, identity, actor))
             throw LinkUnavailable();
         return new(state, folder, link);
     }

@@ -751,6 +751,27 @@ if (page.Target is { CanPost: true } target)
 
 新建 Word 批注时可传入段落中唯一匹配的 `Quote`。回复使用当前目标消息中的 `ThreadId`。同一评论请求遇到网络故障时，沿用原请求及幂等键重试。修订冲突后重新读取目标并核对内容，再用新幂等键提交。共享审阅接口返回定位信息、段落节选和批注线程，编辑快照仍由编辑权限控制。已有 Excel 传统备注的单元格会显示备注状态。 [共享审阅端点](Service.md#文件共享链接)
 
+### 分享委派
+
+文件所有者通过 `GrantLinkDelegationAsync` 向同组织账户授予单个文件的分享权。文件夹所有者使用 `WorksFileSpaceClient.GrantFolderLinkDelegationAsync`。委派独立于文件访问角色。受托账户可从 `WorksFileSpaceClient.GetAsync` 的 `ReceivedLinkDelegations` 读取文件或目录名称及链接权限上限。
+
+```csharp
+var expires = DateTimeOffset.UtcNow.AddDays(2);
+var policy = new RemoteLinkDelegationRequest(delegateId,
+    RemoteLinkAudience.Person, RemoteLinkAccess.Comment, expires);
+var grant = await ownerDocuments.GrantLinkDelegationAsync(documentId, policy, token);
+
+// delegateDocuments 使用受托账户的凭据
+var options = new RemoteLinkOptions(RemoteLinkAudience.Person, RemoteLinkAccess.View,
+    expires, SubjectId: reviewerId);
+var link = await delegateDocuments.CreateLinkAsync(documentId, options, token);
+var address = WorksSharedDocumentClient.GetLinkAddress(serviceAddress, link);
+
+await ownerDocuments.RevokeLinkDelegationAsync(documentId, grant.Id, token);
+```
+
+修改现有委派时将 `ExpectedId` 设置为列表中的委派标识。相同策略可安全重试。修改策略会生成新标识并使原委派下发的链接失效。遇到 `LINK_DELEGATION_CONFLICT` 时刷新委派列表，核对当前策略再重试。新建链接仍须遵守最长 90 天的有效期。受托账户可列出和撤销自己创建的链接。所有者可操作该资源的全部链接。 [端点与生命周期](Service.md#分享委派)
+
 ### 离线共享草稿
 
 `WorksSharedDraft.Create` 将已授权的编辑会话与宿主指定的草稿路径关联。宿主可以对由共享 JWORK 快照打开的 `DocumentSession` 调用 `CheckpointAsync`，保留当前内容和基线修订。`SubmitAsync` 在发送前原子保存待提交的字节和幂等键。本地写入出错时，工作会话继续保留编辑内容。

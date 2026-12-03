@@ -21,22 +21,33 @@ internal sealed class AccessLinkManager : Control, IDisposable
 
     public AccessLinkManager(WorksDocumentClient client, Uri service, RemoteSpaceFile file, CancellationToken token)
         : this(file.Name, file.Kind == DocumentKind.Pdf, isFolder: false,
-            new(async ct => (await client.ListLinksAsync(file.DocumentId, ct)).Links,
-                (options, ct) => client.CreateLinkAsync(file.DocumentId, options, ct),
-                (id, ct) => client.RevokeLinkAsync(file.DocumentId, id, ct),
-                created => WorksSharedDocumentClient.GetLinkAddress(service, created)), token) { }
+            DocumentLinks(client, service, file.DocumentId), token) { }
 
     public AccessLinkManager(WorksFileSpaceClient client, Uri service, RemoteFileFolder folder, CancellationToken token)
-        : this(folder.Name, pdfOnly: false, isFolder: true,
-            new(async ct => (await client.ListFolderLinksAsync(folder.Id, ct)).Links,
-                (options, ct) => client.CreateFolderLinkAsync(folder.Id, options, ct),
-                (id, ct) => client.RevokeFolderLinkAsync(folder.Id, id, ct),
-                created => WorksSharedFolderClient.GetLinkAddress(service, created)), token) { }
+        : this(folder.Name, pdfOnly: false, isFolder: true, FolderLinks(client, service, folder.Id), token) { }
+
+    internal AccessLinkManager(WorksDocumentClient documents, WorksFileSpaceClient files, Uri service,
+        RemoteDelegatedLinkTarget target, CancellationToken token)
+        : this(target.Name, target.DocumentKind == DocumentKind.Pdf, target.DocumentKind is null,
+            target.DocumentKind is null ? FolderLinks(files, service, target.TargetId) : DocumentLinks(documents, service, target.TargetId),
+            token, target.Delegation) { }
+
+    private static LinkOperations DocumentLinks(WorksDocumentClient client, Uri service, Guid document) =>
+        new(async ct => (await client.ListLinksAsync(document, ct)).Links,
+            (options, ct) => client.CreateLinkAsync(document, options, ct),
+            (id, ct) => client.RevokeLinkAsync(document, id, ct),
+            created => WorksSharedDocumentClient.GetLinkAddress(service, created));
+
+    private static LinkOperations FolderLinks(WorksFileSpaceClient client, Uri service, Guid folder) =>
+        new(async ct => (await client.ListFolderLinksAsync(folder, ct)).Links,
+            (options, ct) => client.CreateFolderLinkAsync(folder, options, ct),
+            (id, ct) => client.RevokeFolderLinkAsync(folder, id, ct),
+            created => WorksSharedFolderClient.GetLinkAddress(service, created));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(State))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LinkRow))]
-    private AccessLinkManager(string name, bool pdfOnly, bool isFolder, LinkOperations operations, CancellationToken token)
-        => _state = new(this, name, pdfOnly, isFolder, operations, token);
+    private AccessLinkManager(string name, bool pdfOnly, bool isFolder, LinkOperations operations, CancellationToken token,
+        RemoteLinkDelegation? delegation = null) => _state = new(this, name, pdfOnly, isFolder, operations, token, delegation);
 
     public override void OnApplyTemplate()
     {
@@ -56,26 +67,40 @@ internal sealed class AccessLinkManager : Control, IDisposable
         private readonly AccessLinkManager _owner;
         private readonly LinkOperations _operations;
         private readonly CancellationTokenSource _lifetime;
+        private readonly RemoteLinkDelegation? _delegation;
         private string _subject = "", _days = "7", _status = "";
         private int _audience = 1, _access;
         private bool _download, _busy, _disposed;
         private RemoteCreatedLink? _created;
 
-        internal State(AccessLinkManager owner, string name, bool pdfOnly, bool isFolder, LinkOperations operations, CancellationToken token)
+        internal State(AccessLinkManager owner, string name, bool pdfOnly, bool isFolder, LinkOperations operations, CancellationToken token,
+            RemoteLinkDelegation? delegation)
         {
             _owner = owner;
             _operations = operations;
+            _delegation = delegation;
             Name = name;
             ScopeVisibility = UiState.Visible(isFolder);
+            ScopeText = delegation is null ? "链接包含此文件夹及其子文件夹中你拥有的文件。" :
+                "链接覆盖此文件夹及其子文件夹中由目录所有者拥有的文件。";
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-            AccessChoices = pdfOnly ? ["查看"] : ["查看", "评论", "编辑"];
+            AudienceChoices = delegation is null ? DelegationLabels.Audiences : DelegationLabels.Audiences[..((int)delegation.AudienceLimit + 1)];
+            AccessChoices = DelegationLabels.Access[..(pdfOnly ? 1 : ((int?)delegation?.AccessLimit ?? 2) + 1)];
+            _audience = Math.Min(_audience, AudienceChoices.Length - 1);
+            PolicyText = delegation is null ? "" : DelegationLabels.Describe(delegation);
+            PolicyVisibility = UiState.Visible(delegation is not null);
+            DownloadVisibility = UiState.Visible(delegation?.CanDownload ?? true);
             Create = new(() => _ = RunAsync(CreateAsync), () => !_busy);
             Copy = new(CopyLink, () => !_busy && _created is not null);
         }
 
         public string Name { get; }
         public Visibility ScopeVisibility { get; }
-        public string[] AudienceChoices { get; } = ["指定账户", "当前组织", "知道链接的人"];
+        public string ScopeText { get; }
+        public string PolicyText { get; }
+        public Visibility PolicyVisibility { get; }
+        public Visibility DownloadVisibility { get; }
+        public string[] AudienceChoices { get; }
         public string[] AccessChoices { get; }
         public int AudienceIndex
         {
@@ -102,14 +127,12 @@ internal sealed class AccessLinkManager : Control, IDisposable
             Links.Clear();
             foreach (var link in links)
             {
-                string scope = link.Audience switch
-                {
-                    RemoteLinkAudience.Person => "指定账户", RemoteLinkAudience.Organization => "当前组织", _ => "知道链接的人"
-                };
-                string permission = link.Access switch { RemoteLinkAccess.Edit => "编辑", RemoteLinkAccess.Comment => "评论", _ => "查看" };
+                string scope = DelegationLabels.Audiences.ElementAtOrDefault((int)link.Audience) ?? "未知范围";
+                string permission = DelegationLabels.Access.ElementAtOrDefault((int)link.Access) ?? "未知权限";
                 string detail = $"{link.ExpiresAt.LocalDateTime:yyyy-MM-dd HH:mm} 到期";
                 if (link.CanDownload) detail += " · 可下载文件";
                 if (link.HasPassword) detail += " · 密码保护";
+                if (link.DelegatedBy is { } creator && _delegation is null) detail += $" · 委派账户 {creator:D}";
                 if (link.ExpiresAt <= DateTimeOffset.UtcNow) detail = "已到期 · " + detail;
                 Links.Add(new($"{scope} · {permission}", detail, new(() => _ = RunAsync(() => RevokeAsync(link.Id)), () => !_busy)));
             }
@@ -133,8 +156,10 @@ internal sealed class AccessLinkManager : Control, IDisposable
             }
             string? password = _owner._password?.Password;
             _owner._password?.Clear();
+            var expiry = DateTimeOffset.UtcNow.AddDays(days);
+            if (_delegation is { } grant && expiry > grant.ExpiresAt) expiry = grant.ExpiresAt;
             var options = new RemoteLinkOptions((RemoteLinkAudience)AudienceIndex, (RemoteLinkAccess)AccessIndex,
-                DateTimeOffset.UtcNow.AddDays(days), Download, subject, string.IsNullOrEmpty(password) ? null : password);
+                expiry, Download && (_delegation?.CanDownload ?? true), subject, string.IsNullOrEmpty(password) ? null : password);
             _created = await _operations.Create(options, _lifetime.Token);
             Notify(nameof(CopyVisibility));
             await RefreshAsync();

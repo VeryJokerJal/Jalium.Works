@@ -15,15 +15,22 @@ internal sealed partial class DocumentArchive
         var activity = state.Activity.Where(item => item.Subject == caller.SubjectId).ToDictionary(item => item.DocumentId);
         var locations = state.Placements.ToDictionary(item => item.DocumentId);
         var files = ImmutableArray.CreateBuilder<RemoteSpaceFile>();
+        var delegated = ImmutableArray.CreateBuilder<RemoteDelegatedLinkTarget>();
+        foreach (var folder in state.Folders)
+            if (ActiveDelegation(caller.TenantId, caller.SubjectId, folder.LinkDelegations) is { } scope)
+                delegated.Add(new(folder.Id, folder.Name, null, scope));
         foreach (var record in await ReadFileCatalogAsync(caller.TenantId, token))
         {
-            if (RoleFor(record, caller) is not { } role) continue;
             var file = locations.GetValueOrDefault(record.Id);
+            string name = EffectiveName(record, file ?? DefaultPlacement(record.Id));
+            if (file?.TrashedAt is null && ActiveDelegation(caller.TenantId, caller.SubjectId, record.LinkDelegations) is { } scope)
+                delegated.Add(new(record.Id, name, record.Kind, scope));
+            if (RoleFor(record, caller) is not { } role) continue;
             if (file?.TrashedAt is not null && role != RemoteDocumentRole.Owner) continue;
             bool knownPlace = file?.TeamId is { } team ? teams.ContainsKey(team) : role == RemoteDocumentRole.Owner;
             var personal = activity.GetValueOrDefault(record.Id);
             var version = record.Current;
-            files.Add(new(record.Id, EffectiveName(record, file ?? DefaultPlacement(record.Id)), record.Kind, role, version.Revision, version.Bytes, version.CreatedAt,
+            files.Add(new(record.Id, name, record.Kind, role, version.Revision, version.Bytes, version.CreatedAt,
                 knownPlace ? file?.TeamId : null, knownPlace ? file?.FolderId : null,
                 personal?.Favorite == true, personal?.LastOpenedAt, file?.TrashedAt));
         }
@@ -32,7 +39,10 @@ internal sealed partial class DocumentArchive
                 .Select(team => new RemoteFileTeam(team.Id, team.Name, team.Owner == caller.SubjectId, team.Owner == caller.SubjectId ? team.Members : []))],
             [.. folders.OrderBy(folder => folder.Name, StringComparer.OrdinalIgnoreCase).ThenBy(folder => folder.Id)
                 .Select(folder => new RemoteFileFolder(folder.Id, folder.TeamId, folder.ParentId, folder.Name, folder.Owner == caller.SubjectId))],
-            [.. files.OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ThenBy(file => file.DocumentId)]);
+            [.. files.OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ThenBy(file => file.DocumentId)])
+        {
+            ReceivedLinkDelegations = [.. delegated.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.TargetId)]
+        };
     }, token);
 
     internal Task<RemoteFileSpaceResult> ChangeFileSpaceAsync(ServicePrincipal caller, RemoteFileSpaceRequest request, CancellationToken token) => Locked(async () =>

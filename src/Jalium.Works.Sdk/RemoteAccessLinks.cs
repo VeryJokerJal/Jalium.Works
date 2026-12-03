@@ -14,7 +14,10 @@ public sealed record RemoteLinkOptions(RemoteLinkAudience Audience, RemoteLinkAc
 }
 
 public sealed record RemoteAccessLink(Guid Id, RemoteLinkAudience Audience, RemoteLinkAccess Access,
-    DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool CanDownload, Guid? SubjectId, bool HasPassword);
+    DateTimeOffset CreatedAt, DateTimeOffset ExpiresAt, bool CanDownload, Guid? SubjectId, bool HasPassword)
+{
+    public Guid? DelegatedBy { get; init; }
+}
 
 /// <summary>The service returns the link secret once. The owner may retain the resulting URL.</summary>
 public sealed record RemoteCreatedLink(RemoteAccessLink Link, string Key)

@@ -275,7 +275,7 @@ internal sealed partial class DocumentArchive
         if (record is null || record.Id != id || record.Tenant != tenant || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
             record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any() ||
-            record.Links.Count > MaximumAccessLinks || record.Links.Any(pair => !ValidStoredLink(pair.Key, pair.Value)))
+            !ValidLinkStore(record.Owner, record.Links, record.LinkDelegations))
             throw new InvalidDataException("版本索引无效。");
         return record;
     }
@@ -354,11 +354,18 @@ internal sealed partial class DocumentArchive
         ImmutableArray<CompatibilityNotice> Compatibility, ImmutableArray<ArchiveVersion> Versions, ImmutableDictionary<Guid, RemoteShare> Shares)
     {
         private readonly ImmutableDictionary<Guid, ArchiveLink> _links = ImmutableDictionary<Guid, ArchiveLink>.Empty;
+        private readonly ImmutableDictionary<Guid, RemoteLinkDelegation> _linkDelegations = ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
 
         public ImmutableDictionary<Guid, ArchiveLink> Links
         {
             get => _links;
             init => _links = value ?? ImmutableDictionary<Guid, ArchiveLink>.Empty;
+        }
+
+        public ImmutableDictionary<Guid, RemoteLinkDelegation> LinkDelegations
+        {
+            get => _linkDelegations;
+            init => _linkDelegations = value ?? ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
         }
 
         [JsonIgnore]

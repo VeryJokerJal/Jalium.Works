@@ -21,6 +21,16 @@ var member = new WorksSharedDocumentClient(memberHttp);
 var foreign = new WorksSharedDocumentClient(foreignHttp);
 var anonymous = new WorksSharedDocumentClient(anonymousHttp);
 
+if (args.Contains("--delegation"))
+{
+    await LinkDelegationProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);
+    return;
+}
+if (args.Contains("--delegation-restart"))
+{
+    await LinkDelegationProof.VerifyRestartAsync(ownerHttp, memberHttp, folder);
+    return;
+}
 if (args.Contains("--draft"))
 {
     await SharedDraftProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
@@ -236,7 +246,7 @@ file sealed class CacheVerificationHandler : DelegatingHandler
     protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
     {
         var response = await base.SendAsync(request, cancellationToken);
-        if (request.RequestUri?.AbsolutePath.StartsWith("/v1/shared", StringComparison.Ordinal) == true &&
+        if (request.RequestUri?.AbsolutePath.StartsWith("/v1/", StringComparison.Ordinal) == true &&
             response.Headers.CacheControl?.NoStore != true)
         {
             response.Dispose();

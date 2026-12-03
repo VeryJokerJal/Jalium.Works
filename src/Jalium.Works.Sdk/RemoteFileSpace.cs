@@ -13,7 +13,10 @@ public sealed record RemoteSpaceFile(Guid DocumentId, string Name, DocumentKind 
     long Bytes, DateTimeOffset ModifiedAt, Guid? TeamId, Guid? FolderId, bool Favorite, DateTimeOffset? LastOpenedAt, DateTimeOffset? TrashedAt);
 
 public sealed record RemoteFileSpaceSnapshot(long Revision, Guid SubjectId, ImmutableArray<RemoteFileTeam> Teams,
-    ImmutableArray<RemoteFileFolder> Folders, ImmutableArray<RemoteSpaceFile> Files);
+    ImmutableArray<RemoteFileFolder> Folders, ImmutableArray<RemoteSpaceFile> Files)
+{
+    public ImmutableArray<RemoteDelegatedLinkTarget> ReceivedLinkDelegations { get; init; } = [];
+}
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "operation")]
 [JsonDerivedType(typeof(CreateFileTeam), "create-team")]

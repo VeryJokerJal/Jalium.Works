@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
 
@@ -14,11 +15,18 @@ internal sealed record FileSpaceFolder(Guid Id, Guid Owner, Guid? TeamId, Guid? 
 {
     private readonly ImmutableDictionary<Guid, DocumentArchive.ArchiveLink> _links =
         ImmutableDictionary<Guid, DocumentArchive.ArchiveLink>.Empty;
+    private readonly ImmutableDictionary<Guid, RemoteLinkDelegation> _linkDelegations = ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
 
     public ImmutableDictionary<Guid, DocumentArchive.ArchiveLink> Links
     {
         get => _links;
         init => _links = value ?? ImmutableDictionary<Guid, DocumentArchive.ArchiveLink>.Empty;
+    }
+
+    public ImmutableDictionary<Guid, RemoteLinkDelegation> LinkDelegations
+    {
+        get => _linkDelegations;
+        init => _linkDelegations = value ?? ImmutableDictionary<Guid, RemoteLinkDelegation>.Empty;
     }
 }
 internal sealed record FileSpacePlacement(Guid DocumentId, Guid? TeamId, Guid? FolderId, string? Name, DateTimeOffset? TrashedAt);
@@ -73,8 +81,7 @@ internal static class FileSpaceStore
         foreach (var folder in state.Folders)
         {
             if (folder.Id == Guid.Empty || folder.Owner == Guid.Empty || !ValidName(folder.Name, 120) ||
-                folder.Links.Count > DocumentArchive.MaximumAccessLinks ||
-                folder.Links.Any(pair => !DocumentArchive.ValidStoredLink(pair.Key, pair.Value)) ||
+                !DocumentArchive.ValidLinkStore(folder.Owner, folder.Links, folder.LinkDelegations) ||
                 folder.TeamId is { } team && (!teams.TryGetValue(team, out var space) || space.Owner != folder.Owner) ||
                 !folders.TryAdd(folder.Id, folder) || !names.Add((folder.TeamId, folder.ParentId, folder.Owner, NameKey(folder.Name)))) throw Invalid();
         }

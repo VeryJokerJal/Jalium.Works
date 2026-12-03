@@ -111,6 +111,9 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Revoke = Command(token => SetShareAsync(null, token), () => OwnActiveFile);
             ManageLinks = Command(ManageLinksAsync, () => OwnActiveFile);
             ManageFolderLinks = Command(ManageFolderLinksAsync, () => CurrentFolder?.CanManage == true);
+            DelegateDocumentLinks = Command(DelegateDocumentLinksAsync, () => OwnActiveFile);
+            DelegateFolderLinks = Command(DelegateFolderLinksAsync, () => CurrentFolder?.CanManage == true);
+            ReceivedDelegations = Command(OpenReceivedDelegationsAsync, () => _snapshot is { ReceivedLinkDelegations.IsDefaultOrEmpty: false });
             OpenLink = Command(OpenLinkAsync, () => true);
             ChooseMove = new(() =>
             {
@@ -322,6 +325,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 nameof(SelectedTitle), nameof(SelectedMeta), nameof(SelectedDate), nameof(SelectedId), nameof(FavoriteLabel), nameof(LoginVisible), nameof(BrowserVisible), nameof(TitleActions),
                 nameof(BusyVisible), nameof(EmptyList), nameof(SelectionVisible), nameof(EmptySelection), nameof(OrganizerVisible), nameof(MembersVisible),
                 nameof(FolderActionVisible), nameof(FolderSelected), nameof(ParentVisible), nameof(OpenVisible), nameof(OwnerControls), nameof(OwnerExport), nameof(RestoreVisible),
+                nameof(ReceivedDelegationsVisibility),
                 nameof(DestinationVisible) }) Notify(name);
             Requery();
         }
@@ -536,7 +540,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         {
             foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
-                ManageLinks, ManageFolderLinks, OpenLink }) action.Requery();
+                ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink }) action.Requery();
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();

@@ -26,21 +26,23 @@ internal sealed partial class DocumentArchive
     {
         var now = DateTimeOffset.UtcNow;
         ValidateLinkOptions(caller, request, now);
-        await Locked(async () =>
+        var planned = await Locked(async () =>
         {
-            _ = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
-            return true;
+            var (_, grant) = await RequireDocumentLinkManager(caller, id, token);
+            CheckLinkLimits(grant, request);
+            return grant;
         }, token);
 
         var (entry, key) = await CreateAccessLinkAsync(caller.TenantId, id, request, now, token);
         return await Locked(async () =>
         {
-            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
+            var (record, grant) = await RequireDocumentLinkManager(caller, id, token);
             observe?.Invoke(record.Current.Revision);
             if (record.Kind == DocumentKind.Pdf && request.Access != RemoteLinkAccess.View)
                 throw Invalid("PDF 链接支持预览和按权限下载。");
-            await Commit(record with { Links = AddAccessLink(record.Links, entry) }, null, token);
-            return new RemoteCreatedLink(entry.Public, key);
+            var link = BindDelegation(entry, planned, grant);
+            await Commit(record with { Links = AddAccessLink(record.Links, link) }, null, token);
+            return new RemoteCreatedLink(link.Public, key);
         }, token);
     }
 
@@ -88,17 +90,18 @@ internal sealed partial class DocumentArchive
     internal Task<RemoteDocumentLinks> ListLinksAsync(ServicePrincipal caller, Guid id, CancellationToken token,
         Action<long>? observe = null) => Locked(async () =>
     {
-        var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
+        var (record, grant) = await RequireDocumentLinkManager(caller, id, token);
         observe?.Invoke(record.Current.Revision);
-        return new RemoteDocumentLinks([.. record.Links.Values.Select(entry => entry.Public).OrderByDescending(entry => entry.CreatedAt)]);
+        return new RemoteDocumentLinks([.. record.Links.Values.Where(entry => CanManageLink(grant, entry))
+            .Select(entry => entry.Public).OrderByDescending(entry => entry.CreatedAt)]);
     }, token);
 
     internal Task<bool> RevokeLinkAsync(ServicePrincipal caller, Guid id, Guid link, CancellationToken token,
         Action<long>? observe = null) => Locked(async () =>
     {
-        var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
+        var (record, grant) = await RequireDocumentLinkManager(caller, id, token);
         observe?.Invoke(record.Current.Revision);
-        if (!record.Links.ContainsKey(link)) return false;
+        if (!record.Links.TryGetValue(link, out var entry) || !CanManageLink(grant, entry)) return false;
         await Commit(record with { Links = record.Links.Remove(link) }, null, token);
         return true;
     }, token);
@@ -305,7 +308,7 @@ internal sealed partial class DocumentArchive
     {
         var record = await ReadAsync(identity.Tenant, identity.TargetId, token);
         if (record is null || !record.Links.TryGetValue(identity.Link, out var link) ||
-            link.Public.ExpiresAt <= DateTimeOffset.UtcNow ||
+            link.Public.ExpiresAt <= DateTimeOffset.UtcNow || !LinkDelegationIsLive(identity.Tenant, link, record.LinkDelegations) ||
             !MatchesAudience(link.Public, identity, actor) || await IsFileTrashedAsync(identity.Tenant, identity.TargetId, token))
             throw LinkUnavailable();
         return (record, link);
@@ -417,6 +420,7 @@ internal sealed partial class DocumentArchive
         value is { Public: { } link } && link.Id == key && Enum.IsDefined(link.Audience) && Enum.IsDefined(link.Access) &&
         (link.Audience == RemoteLinkAudience.Person) == link.SubjectId.HasValue && link.SubjectId != Guid.Empty &&
         link.ExpiresAt > link.CreatedAt && IsDigest(value.KeyHash) &&
+        value.DelegationId.HasValue == link.DelegatedBy.HasValue && value.DelegationId != Guid.Empty && link.DelegatedBy != Guid.Empty &&
         (link.HasPassword ? IsBase64(value.PasswordSalt, 16) && IsBase64(value.PasswordHash, 32)
             : value.PasswordSalt is null && value.PasswordHash is null);
 
@@ -451,7 +455,8 @@ internal sealed partial class DocumentArchive
         Error(404, "SHARE_UNAVAILABLE", "共享链接不可用。", "检查当前账户或请文件所有者提供有效链接。");
     private static JobFailure LinkForbidden(string message) => Error(403, "SHARE_PERMISSION_DENIED", message, "请文件所有者检查链接权限。");
 
-    internal sealed record ArchiveLink(RemoteAccessLink Public, string KeyHash, string? PasswordSalt, string? PasswordHash);
+    internal sealed record ArchiveLink(RemoteAccessLink Public, string KeyHash, string? PasswordSalt, string? PasswordHash,
+        Guid? DelegationId = null);
     internal readonly record struct LinkIdentity(Guid Tenant, Guid TargetId, Guid Link);
     internal sealed record LinkTicket(LinkIdentity Identity, Guid Subject, DateTimeOffset ExpiresAt,
         bool IsFolderGrant = false, Guid? FolderFileId = null)

@@ -188,7 +188,8 @@ internal sealed class ServiceAuditJournal
 
     private static bool IsDocumentOperation(RemoteServiceOperation operation) => operation is
         >= RemoteServiceOperation.ImportDocument and <= RemoteServiceOperation.ReadDocumentAudit or RemoteServiceOperation.ExportPortability or
-        RemoteServiceOperation.ChangeFileSpace;
+        RemoteServiceOperation.ChangeFileSpace or RemoteServiceOperation.GrantLinkDelegation or
+        RemoteServiceOperation.ListLinkDelegations or RemoteServiceOperation.RevokeLinkDelegation;
 
     private static JobFailure InvalidLedger() =>
         ConversionQueue.Failure(503, "AUDIT_INTEGRITY_FAILED", "审计记录未通过完整性校验。", "请管理员检查审计存储。");

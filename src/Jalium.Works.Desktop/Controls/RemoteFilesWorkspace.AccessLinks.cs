@@ -50,27 +50,68 @@ internal sealed partial class RemoteFilesWorkspace
         private WorksServiceCredentials? _shareCredentials;
         public WorksCommand ManageLinks { get; }
         public WorksCommand ManageFolderLinks { get; }
+        public WorksCommand DelegateDocumentLinks { get; }
+        public WorksCommand DelegateFolderLinks { get; }
+        public WorksCommand ReceivedDelegations { get; }
+        public Visibility ReceivedDelegationsVisibility => UiState.Visible(_snapshot is { ReceivedLinkDelegations.IsDefaultOrEmpty: false });
         public WorksCommand OpenLink { get; }
 
         private async Task ManageLinksAsync(CancellationToken token)
         {
             if (_selected is not { } file || _documents is not { } client || _http?.BaseAddress is not { } service) return;
             using var form = new AccessLinkManager(client, service, file, token);
-            await ShowLinkManagerAsync("共享链接", form);
+            await ShowSharingDialogAsync("共享链接", form, form.LoadAsync);
         }
 
         private async Task ManageFolderLinksAsync(CancellationToken token)
         {
             if (CurrentFolder is not { CanManage: true } folder || _files is not { } client || _http?.BaseAddress is not { } service) return;
             using var form = new AccessLinkManager(client, service, folder, token);
-            await ShowLinkManagerAsync("文件夹共享链接", form);
+            await ShowSharingDialogAsync("文件夹共享链接", form, form.LoadAsync);
             await RefreshAsync(token);
         }
 
-        private Task<ContentDialogResult> ShowLinkManagerAsync(string title, AccessLinkManager form)
+        private async Task DelegateDocumentLinksAsync(CancellationToken token)
+        {
+            if (_selected is not { } file || _documents is not { } client) return;
+            using var form = new LinkDelegationManager(client, file, token);
+            await ShowSharingDialogAsync("委派文件分享权", form, form.LoadAsync);
+        }
+
+        private async Task DelegateFolderLinksAsync(CancellationToken token)
+        {
+            if (CurrentFolder is not { CanManage: true } folder || _files is not { } client) return;
+            using var form = new LinkDelegationManager(client, folder, token);
+            await ShowSharingDialogAsync("委派文件夹分享权", form, form.LoadAsync);
+            await RefreshAsync(token);
+        }
+
+        private async Task OpenReceivedDelegationsAsync(CancellationToken token)
+        {
+            if (_files is not { } files || _documents is not { } documents || _http?.BaseAddress is not { } service) return;
+            await RefreshAsync(token);
+            if (_snapshot is not { ReceivedLinkDelegations.IsDefaultOrEmpty: false } snapshot)
+            {
+                Status = "当前没有有效的分享委派。";
+                return;
+            }
+            var picker = new DelegatedTargetPicker(snapshot.ReceivedLinkDelegations);
+            var dialog = new ContentDialog
+            {
+                Title = "收到的分享委派", Content = picker, PrimaryButtonText = "管理链接", CloseButtonText = "关闭",
+                IsPrimaryButtonEnabled = false, DefaultButton = ContentDialogButton.Primary
+            };
+            picker.SelectionChanged += (_, _) => dialog.IsPrimaryButtonEnabled = picker.Selected is not null;
+            if (await _owner.ShowLinkDialogAsync(dialog) != ContentDialogResult.Primary || picker.Selected is not { } target) return;
+            using var form = new AccessLinkManager(documents, files, service, target, token);
+            await ShowSharingDialogAsync("管理委派链接", form, form.LoadAsync);
+            await RefreshAsync(token);
+        }
+
+        private Task<ContentDialogResult> ShowSharingDialogAsync(string title, Control form, Func<Task> load)
         {
             var dialog = new ContentDialog { Title = title, Content = form, CloseButtonText = "完成" };
-            dialog.Opened += (_, _) => _ = form.LoadAsync();
+            dialog.Opened += (_, _) => _ = load();
             return _owner.ShowLinkDialogAsync(dialog);
         }
 

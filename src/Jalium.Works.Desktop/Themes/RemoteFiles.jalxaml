@@ -55,7 +55,11 @@
           <StackPanel x:Name="PART_LinkManagerSurface" Width="490" Margin="0,0,7,0">
             <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,0,12" />
             <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding ScopeVisibility}" TextWrapping="Wrap"
-                       Text="链接包含此文件夹及其子文件夹中你拥有的文件。" Margin="0,-6,0,12" />
+                       Text="{Binding ScopeText}" Margin="0,-6,0,12" />
+            <Border Background="{DynamicResource Works.GreenTint}" CornerRadius="7" Padding="10,7"
+                    Visibility="{Binding PolicyVisibility}" Margin="0,0,0,10">
+              <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding PolicyText}" TextWrapping="Wrap" />
+            </Border>
             <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                     CornerRadius="9" Padding="13" Margin="0,0,0,13">
               <StackPanel>
@@ -93,7 +97,7 @@
                   </StackPanel>
                 </Grid>
                 <CheckBox Content="允许下载文件" IsChecked="{Binding Download, Mode=TwoWay}" Margin="0,9,0,5"
-                          automation:AutomationProperties.Name="允许下载共享文件" />
+                          Visibility="{Binding DownloadVisibility}" automation:AutomationProperties.Name="允许下载共享文件" />
                 <WrapPanel>
                   <sdk:WorkButton Style="{StaticResource Works.Primary}" Icon="&#xE71B;" Content="创建链接" Command="{Binding Create}"
                                   Height="33" Margin="0,0,6,0" />
@@ -108,6 +112,102 @@
             <sdk:WorkItemsControl ItemsSource="{Binding Links}" ItemTemplate="{StaticResource RemoteFiles.AccessLink}" />
           </StackPanel>
         </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <DataTemplate x:Key="RemoteFiles.LinkDelegation">
+    <Border CornerRadius="8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+            BorderThickness="1" Padding="11,8" Margin="0,0,0,5">
+      <DockPanel>
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+          <sdk:WorkButton Content="修改" Command="{Binding Edit}" Height="30" AccessibleName="修改分享委派" />
+          <sdk:WorkButton Content="撤销" Command="{Binding Revoke}" Height="30" AccessibleName="撤销分享委派" Margin="4,0,0,0" />
+        </StackPanel>
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Account}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type local:LinkDelegationManager}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:LinkDelegationManager}">
+        <ScrollViewer MaxHeight="525" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="PART_DelegationSurface" Width="490" Margin="0,0,7,0">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Name}" FontWeight="SemiBold"
+                       TextTrimming="CharacterEllipsis" Margin="0,0,0,10" />
+            <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="9" Padding="13" Margin="0,0,0,12">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="账户主体 ID" />
+                <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="36" Margin="0,4,0,10"
+                         Text="{Binding Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         automation:AutomationProperties.Name="委派账户主体 ID" />
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="10" /><ColumnDefinition Width="105" />
+                  </Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="共享范围上限" Margin="0,0,0,4" />
+                    <ComboBox Height="35" ItemsSource="{Binding AudienceChoices}" SelectedIndex="{Binding AudienceIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="委派共享范围上限" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="访问权限上限" Margin="0,0,0,4" />
+                    <ComboBox Height="35" ItemsSource="{Binding AccessChoices}" SelectedIndex="{Binding AccessIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="委派访问权限上限" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="4">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="有效期（天）" Margin="0,0,0,4" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="35" MaxLength="12"
+                             Text="{Binding Days, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="委派分享有效期" />
+                  </StackPanel>
+                </Grid>
+                <CheckBox Content="可授权下载" IsChecked="{Binding CanDownload, Mode=TwoWay}" Margin="0,9,0,6"
+                          automation:AutomationProperties.Name="委派可授权下载" />
+                <DockPanel>
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="{Binding GrantLabel}"
+                                  AccessibleName="{Binding GrantLabel}" Height="34" Command="{Binding Grant}" Margin="10,0,0,0" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap"
+                             VerticalAlignment="Center" automation:AutomationProperties.LiveSetting="Polite" />
+                </DockPanel>
+              </StackPanel>
+            </Border>
+            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="当前委派" Margin="0,0,0,6" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="暂无分享委派" Visibility="{Binding EmptyVisibility}" />
+            <sdk:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource RemoteFiles.LinkDelegation}" />
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type local:DelegatedTargetPicker}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:DelegatedTargetPicker}">
+        <ListBox x:Name="PART_DelegatedTargets" Width="480" MaxHeight="390" BorderThickness="0"
+                 Background="Transparent" automation:AutomationProperties.Name="收到的分享委派">
+          <ListBox.ItemTemplate>
+            <DataTemplate>
+              <DockPanel Margin="6,6,9,6">
+                <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="7"
+                        Background="{DynamicResource Works.GreenTint}" Margin="0,0,9,0">
+                  <sdk:WorkGlyph Text="{Binding Glyph}" Foreground="{DynamicResource Works.Accent}" />
+                </Border>
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}"
+                             TextTrimming="CharacterEllipsis" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                </StackPanel>
+              </DockPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
       </ControlTemplate>
     </Setter>
   </Style>
@@ -177,8 +277,13 @@
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="打开共享链接" Height="34"
                                 Command="{Binding OpenLink}" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="收到的委派" Height="34"
+                                Command="{Binding ReceivedDelegations}" Visibility="{Binding ReceivedDelegationsVisibility}" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="共享此文件夹" Height="34"
                                 Command="{Binding ManageFolderLinks}" Visibility="{Binding FolderSelected}" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="委派分享权" Height="34"
+                                Command="{Binding DelegateFolderLinks}" Visibility="{Binding FolderSelected}"
+                                AccessibleName="委派文件夹分享权" Margin="0,0,6,0" />
                 <sdk:WorkButton Content="取消当前操作" Height="34" Command="{Binding Cancel}" Visibility="{Binding BusyVisible}" Margin="0,0,5,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="上传文件" Height="34" Icon="&#xE898;" Command="{Binding Upload}"
                                 Visibility="{Binding TitleActions}" Margin="0,0,6,0" />
@@ -299,8 +404,12 @@
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文档 ID" />
                   <TextBox Style="{StaticResource RemoteFiles.Field}" IsReadOnly="True" Text="{Binding SelectedId}" automation:AutomationProperties.Name="文件空间文档 ID" />
                   <StackPanel Visibility="{Binding OwnerControls}">
-                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="管理共享链接"
-                                    Command="{Binding ManageLinks}" HorizontalAlignment="Left" Height="33" Margin="0,8,0,5" />
+                    <WrapPanel Margin="0,8,0,0">
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="管理共享链接"
+                                      Command="{Binding ManageLinks}" Height="33" Margin="0,0,5,5" />
+                      <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="委派分享权"
+                                      Command="{Binding DelegateDocumentLinks}" AccessibleName="委派文件分享权" Height="33" Margin="0,0,5,5" />
+                    </WrapPanel>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件名" />
                     <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="160" Text="{Binding FileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              automation:AutomationProperties.Name="文件空间文件名" />

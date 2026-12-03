@@ -87,6 +87,8 @@ internal static partial class SharedRoutes
         shared.MapGet("/preview/{revision:long}", ReadPreviewAsync).WithAudit(RemoteServiceOperation.PreviewSharedDocument);
         MapReview(shared);
         MapFolderLinks(app, principal, authenticated);
+        MapLinkDelegations(app.MapGroup("/v1/documents/{id:guid}/link-delegations"), principal, folder: false);
+        MapLinkDelegations(app.MapGroup("/v1/files/folders/{id:guid}/link-delegations"), principal, folder: true);
         MapLandingPage(app);
     }
 

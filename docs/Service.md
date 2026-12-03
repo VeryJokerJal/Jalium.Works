@@ -86,9 +86,9 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | 方式 | 路径 | 请求与结果 |
 | --- | --- | --- |
 | GET | `/share/` | 浏览器链接入口。复制的链接将密钥放在地址片段中 |
-| POST | `/v1/documents/{id}/links` | 所有者创建链接，响应中返回一次链接密钥 |
-| GET | `/v1/documents/{id}/links` | 所有者查看链接的权限、范围和到期时间 |
-| DELETE | `/v1/documents/{id}/links/{link}` | 所有者撤销链接 |
+| POST | `/v1/documents/{id}/links` | 所有者或受托账户创建链接，响应中返回一次链接密钥 |
+| GET | `/v1/documents/{id}/links` | 按调用者可管理的范围返回权限、受众和到期时间 |
+| DELETE | `/v1/documents/{id}/links/{link}` | 撤销调用者可管理的链接 |
 | POST | `/v1/shared/open` | 提交链接密钥和可选密码。使用账户链接时附带该账户的 Bearer 令牌。返回文件信息和链接会话令牌 |
 | GET | `/v1/shared` | 查询当前版本及链接权限 |
 | POST | `/v1/shared/preview` | 查询或启动当前版本的 PDF 页面预览 |
@@ -112,20 +112,32 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 | 方式 | 路径 | 请求与结果 |
 | --- | --- | --- |
-| POST | `/v1/files/folders/{id}/links` | 目录所有者创建链接，响应中返回一次链接密钥 |
-| GET | `/v1/files/folders/{id}/links` | 目录所有者查看已创建的链接 |
-| DELETE | `/v1/files/folders/{id}/links/{link}` | 目录所有者撤销链接 |
+| POST | `/v1/files/folders/{id}/links` | 目录所有者或受托账户创建链接，响应中返回一次链接密钥 |
+| GET | `/v1/files/folders/{id}/links` | 按调用者可管理的范围返回目录链接 |
+| DELETE | `/v1/files/folders/{id}/links/{link}` | 撤销调用者可管理的目录链接 |
 | POST | `/v1/shared-folder/open` | 使用链接密钥、可选密码及适用的账户令牌，取得目录会话 |
 | GET | `/v1/shared-folder` | 使用目录会话读取授权子目录和文件 |
 | POST | `/v1/shared-folder/files/{file}` | 使用目录会话打开目录内的授权文件，取得该文件的会话 |
 
 复制的目录链接使用 `/share/#folder.<密钥>`。打开文件后，使用文件会话访问 `/v1/shared` 下的端点。每次请求及修订提交前都复核现行目录权限、文件所有权、当前位置及回收状态。文件移出目录、被回收、目录删除或链接撤销后，已发出的会话无法发起新的受保护操作。文件在目录内移动或目录更名时保持访问。独立文件链接沿用各自的授权。
 
+### 分享委派
+
+文件与目录所有者可为同租户的登记账户设置独立分享权。每个资源最多登记 200 个账户。委派包含受众上限、访问级别上限、到期时间和独立下载开关。受托账户通过原链接端点创建链接，可列出和撤销自己在当前委派下创建的链接。常规文件访问、团队成员资格及目录管理继续由各自的权限控制。文件夹链接沿用该目录的所有者及子树范围。
+
+| 方式 | 文件路径 | 目录路径 | 请求与结果 |
+| --- | --- | --- | --- |
+| GET | `/v1/documents/{id}/link-delegations` | `/v1/files/folders/{id}/link-delegations` | 所有者列出委派 |
+| POST | `/v1/documents/{id}/link-delegations` | `/v1/files/folders/{id}/link-delegations` | 所有者提交 `RemoteLinkDelegationRequest`，修改已有策略时提供 `ExpectedId` |
+| DELETE | `/v1/documents/{id}/link-delegations/{grant}` | `/v1/files/folders/{id}/link-delegations/{grant}` | 所有者撤销该委派标识及其链接 |
+
+相同策略重复提交返回同一标识。更新策略或撤销委派会在一次持久化写入中移除该委派创建的链接。服务在打开及使用每个链接时复核其委派。委派到期或受托账户停用后，先前发出的会话也不能继续请求预览、制品、审阅数据或新修订。审计记录保留授予和撤销事件。已有的文档和目录记录可直接读取，首次委派时写入策略。 [桌面与 SDK 使用方式](SDK.md#分享委派)
+
 ## 文件空间与数据导出
 
 | 方式 | 路径 | 请求与结果 |
 | --- | --- | --- |
-| GET | `/v1/files` | 文件空间修订、当前主体可见的团队和文件夹、文档位置、收藏、最近打开时间及回收状态 |
+| GET | `/v1/files` | 文件空间修订、当前主体可见的团队和文件夹、文档位置、收藏、最近打开时间、回收状态及当前账户收到的分享委派 |
 | POST | `/v1/files/changes` | 使用 `baseRevision` 和类型化 `change` 管理团队成员、文件夹、文件移动、收藏、最近打开及回收状态 |
 | POST | `/v1/documents/portability` | 指定 1–8 个文档 ID，下载含 `manifest.json` 的 ZIP，归档内容预算为 96 MiB |
 
