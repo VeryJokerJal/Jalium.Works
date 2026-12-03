@@ -17,6 +17,12 @@ internal static class MailMime
 
     internal static async Task<byte[]> ReadEmlAsync(Stream source, CancellationToken token)
     {
+        var bytes = await ReadLimitedAsync(source, MaximumMessageBytes, "EML 文件超过 32 MB。", token).ConfigureAwait(false);
+        return bytes.Length == 0 ? throw new InvalidDataException("EML 文件为空。") : bytes;
+    }
+
+    private static async Task<byte[]> ReadLimitedAsync(Stream source, int maximum, string limitMessage, CancellationToken token)
+    {
         ArgumentNullException.ThrowIfNull(source);
         using var bytes = new MemoryStream();
         byte[] buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
@@ -26,18 +32,18 @@ internal static class MailMime
             {
                 int length = await source.ReadAsync(buffer.AsMemory(), token).ConfigureAwait(false);
                 if (length == 0) break;
-                if (bytes.Length + length > MaximumMessageBytes) throw new InvalidDataException("EML 文件超过 32 MB。");
+                if (bytes.Length + length > maximum) throw new InvalidDataException(limitMessage);
                 bytes.Write(buffer, 0, length);
             }
         }
-        finally { ArrayPool<byte>.Shared.Return(buffer); }
-        return bytes.Length == 0 ? throw new InvalidDataException("EML 文件为空。") : bytes.ToArray();
+        finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
+        return bytes.ToArray();
     }
 
     internal static async Task<MailMessage> InspectAsync(string id, byte[] data, CancellationToken token)
     {
         using var source = new MemoryStream(data, writable: false);
-        var native = await ParseAsync(source, token).ConfigureAwait(false);
+        using var native = await ParseAsync(source, token).ConfigureAwait(false);
         var attachments = FindAttachments(native).Select((part, index) => new MailAttachment(index,
             AttachmentName(part, index), part.ContentType.MimeType, part.ContentId, !part.IsAttachment)).ToImmutableArray();
         var notices = ImmutableArray.CreateBuilder<string>();
@@ -65,7 +71,7 @@ internal static class MailMime
     internal static async Task CopyAttachmentAsync(Stream source, int index, Stream destination, CancellationToken token)
     {
         if (index < 0) throw new ArgumentOutOfRangeException(nameof(index));
-        var native = await ParseAsync(source, token).ConfigureAwait(false);
+        using var native = await ParseAsync(source, token).ConfigureAwait(false);
         var entities = FindAttachments(native);
         if ((uint)index >= (uint)entities.Count) throw new ArgumentOutOfRangeException(nameof(index));
         if (entities[index] is MimePart { Content: { } content })
@@ -77,23 +83,98 @@ internal static class MailMime
 
     internal static async Task WriteDraftAsync(MailDraft draft, Stream destination, CancellationToken token)
     {
-        var message = new MimeMessage { Subject = draft.Subject, Date = draft.ModifiedAt,
-            Body = new TextPart("plain") { Text = draft.Body, ContentTransferEncoding = ContentEncoding.QuotedPrintable } };
+        using var message = CreateDraft(draft);
         Add(message.From, draft.From, "发件人");
-        Add(message.To, draft.To, "收件人");
-        Add(message.Cc, draft.Cc, "抄送");
-        Add(message.Bcc, draft.Bcc, "密送");
         message.Headers.Add("X-Unsent", "1");
+        await message.WriteToAsync(TransportFormat(), destination, token).ConfigureAwait(false);
+    }
+
+    internal static async Task<byte[]> BuildOutboxAsync(MailDraft draft, MailAccount account, string id, DateTimeOffset now,
+        ImmutableArray<MailAttachmentSource> attachments, CancellationToken token)
+    {
+        if (!attachments.IsDefault && attachments.Length > 20) throw new InvalidDataException("一封邮件最多可附加 20 个文件。");
+        if (!string.IsNullOrWhiteSpace(draft.From) &&
+            (!MailboxAddress.TryParse(draft.From, out var from) || !string.Equals(from.Address, account.Address, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException("草稿的发件地址需与所选邮箱账户一致。");
+        using var message = CreateDraft(draft);
+        message.From.Add(new MailboxAddress(account.DisplayName, account.Address));
+        message.MessageId = id;
+        message.Date = now;
+        _ = EnvelopeRecipients(message);
+
+        if (!attachments.IsDefaultOrEmpty)
+        {
+            var body = new Multipart("mixed") { message.Body! };
+            message.Body = body;
+            int remaining = 20 * 1024 * 1024;
+            foreach (var attachment in attachments)
+            {
+                ArgumentNullException.ThrowIfNull(attachment);
+                var name = attachment.FileName;
+                if (string.IsNullOrWhiteSpace(name) || name.Length > 180 || name.Any(char.IsControl) ||
+                    name.Contains('/') || name.Contains('\\') || name is "." or "..")
+                    throw new InvalidDataException("附件需要有效的文件名。");
+                var bytes = await ReadLimitedAsync(attachment.Content, remaining, "附件总大小超过 20 MB。", token).ConfigureAwait(false);
+                remaining -= bytes.Length;
+                body.Add(new MimePart(ContentType.Parse(MimeTypes.GetMimeType(name)))
+                {
+                    ContentDisposition = new ContentDisposition(ContentDisposition.Attachment), FileName = name,
+                    ContentTransferEncoding = ContentEncoding.Base64,
+                    Content = new MimeContent(new MemoryStream(bytes, writable: false))
+                });
+            }
+        }
+        using var stream = new MemoryStream();
+        await message.WriteToAsync(TransportFormat(), stream, token).ConfigureAwait(false);
+        if (stream.Length > MaximumMessageBytes) throw new InvalidDataException("编码后的邮件超过 32 MB。");
+        return stream.ToArray();
+    }
+
+    internal static MailboxAddress[] EnvelopeRecipients(MimeMessage message)
+    {
+        var recipients = message.To.Mailboxes.Concat(message.Cc.Mailboxes).Concat(message.Bcc.Mailboxes)
+            .DistinctBy(address => address.Address, StringComparer.OrdinalIgnoreCase).Take(257).ToArray();
+        if (recipients.Length is 0 or > 256 || recipients.Any(address => !IsDeliverableAddress(address.Address)))
+            throw new InvalidDataException("请输入 1 至 256 个有效的收件邮箱地址。");
+        return recipients;
+    }
+
+    internal static bool IsDeliverableAddress(string address)
+    {
+        int separator = address.LastIndexOf('@');
+        return separator > 0 && separator < address.Length - 1;
+    }
+
+    internal static FormatOptions TransportFormat()
+    {
         var options = FormatOptions.Default.Clone();
         options.NewLineFormat = NewLineFormat.Dos;
-        await message.WriteToAsync(options, destination, token).ConfigureAwait(false);
+        return options;
+    }
 
-        static void Add(InternetAddressList target, string input, string field)
+    private static MimeMessage CreateDraft(MailDraft draft)
+    {
+        var message = new MimeMessage { Subject = draft.Subject, Date = draft.ModifiedAt,
+            Body = new TextPart("plain") { Text = draft.Body, ContentTransferEncoding = ContentEncoding.QuotedPrintable } };
+        try
         {
-            if (string.IsNullOrWhiteSpace(input)) return;
-            if (!InternetAddressList.TryParse(input, out var parsed)) throw new InvalidDataException($"{field}的邮箱地址格式无效。");
-            target.AddRange(parsed);
+            Add(message.To, draft.To, "收件人");
+            Add(message.Cc, draft.Cc, "抄送");
+            Add(message.Bcc, draft.Bcc, "密送");
+            return message;
         }
+        catch
+        {
+            message.Dispose();
+            throw;
+        }
+    }
+
+    private static void Add(InternetAddressList target, string input, string field)
+    {
+        if (string.IsNullOrWhiteSpace(input)) return;
+        if (!InternetAddressList.TryParse(input, out var parsed)) throw new InvalidDataException($"{field}的邮箱地址格式无效。");
+        target.AddRange(parsed);
     }
 
     internal static string SafeText(string? value, int maximum, bool singleLine = false)
@@ -112,7 +193,7 @@ internal static class MailMime
         return result.ToString();
     }
 
-    private static async Task<MimeMessage> ParseAsync(Stream input, CancellationToken token)
+    internal static async Task<MimeMessage> ParseAsync(Stream input, CancellationToken token)
     {
         var options = ParserOptions.Default.Clone();
         options.MaxMimeDepth = 24;

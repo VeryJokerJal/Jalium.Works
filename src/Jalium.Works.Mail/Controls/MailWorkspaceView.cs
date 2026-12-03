@@ -30,6 +30,8 @@ public sealed partial class MailWorkspace
             _owner = owner;
             _autosave = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromMilliseconds(650) };
             _autosave.Tick += SaveTick;
+            _deliveryTimer = new DispatcherTimer(DispatcherPriority.Background, owner.Dispatcher) { Interval = TimeSpan.FromSeconds(4) };
+            _deliveryTimer.Tick += DeliveryTick;
             NewDraftCommand = Action(NewDraftAsync);
             ImportCommand = Action(owner.PickImportAsync);
             SearchCommand = Action(SearchAsync);
@@ -52,6 +54,15 @@ public sealed partial class MailWorkspace
             CreateTaskCommand = Action(CreateTaskAsync, () => _selected is not null && !_taskLinkLoading && _linkedTask is null);
             ToggleTaskCommand = Action(ToggleTaskAsync, () => !_taskLinkLoading && _linkedTask is not null);
             ShowTaskCommand = new(() => { if (_linkedTask is { } task) _owner.ShowTask(task.Id); }, () => _linkedTask is not null);
+            AddAccountCommand = Action(AddAccountAsync);
+            RemoveAccountCommand = Action(RemoveAccountAsync, () => ActiveAccount is not null);
+            CredentialCommand = Action(UpdateCredentialAsync, () => ActiveAccount is not null);
+            RefreshInboxCommand = Action(ReceiveAsync, () => ActiveAccount is not null);
+            SubmitDueCommand = Action(StartDeliveryAsync, () => ActiveAccount is not null && !_dispatching);
+            OpenOutboxCommand = Action(OpenOutboxAsync);
+            AttachFilesCommand = Action(PickFilesAsync, () => _draft is not null);
+            ClearFilesCommand = Action(() => { SetAttachmentPaths([]); return Task.CompletedTask; }, () => !_attachmentPaths.IsEmpty);
+            QueueDraftCommand = Action(QueueCurrentDraftAsync, () => _draft is not null && ActiveAccount is not null);
         }
 
         public ObservableCollection<FolderRow> Folders { get; } = [];
@@ -111,6 +122,7 @@ public sealed partial class MailWorkspace
         internal async Task InitializeAsync(MailWorkspaceSession session, CancellationToken token)
         {
             _session = session;
+            await RefreshDeliveryAsync(token);
             await RefreshAsync(token);
             Report("");
         }
@@ -176,9 +188,14 @@ public sealed partial class MailWorkspace
             {
                 int count = folder is null ? snapshot.Drafts.Length : snapshot.Messages.Count(item => item.Folder == folder &&
                     (folder != MailFolder.Inbox || !item.IsRead));
-                Folders.Add(new(label, icon, count > 0 ? count.ToString() : "", folder == _folder, Action(() => ChooseFolderAsync(folder))));
+                Folders.Add(new(label, icon, count > 0 ? count.ToString() : "", !_outboxOpen && folder == _folder, Action(() => ChooseFolderAsync(folder))));
             }
             Rows.Clear();
+            if (_outboxOpen)
+            {
+                Requery();
+                return;
+            }
             if (_folder is null)
             {
                 foreach (var draft in snapshot.Drafts.Where(draft => Search.Length == 0 || draft.Subject.Contains(Search, StringComparison.OrdinalIgnoreCase) ||
@@ -201,6 +218,7 @@ public sealed partial class MailWorkspace
         private async Task ChooseFolderAsync(MailFolder? folder)
         {
             await FlushAsync(Token);
+            SetOutboxOpen(false);
             _folder = folder;
             Search = "";
             SetDraft(null);
@@ -301,6 +319,7 @@ public sealed partial class MailWorkspace
 
         private void SetMessage(MailConversationItem? message)
         {
+            if (message is not null) SetOutboxOpen(false);
             var previousId = _selected?.Item.Id;
             _selected = message;
             if (previousId != message?.Item.Id) RefreshTaskSelection();
@@ -318,6 +337,12 @@ public sealed partial class MailWorkspace
         private void SetDraft(MailDraft? draft)
         {
             StopTimer();
+            if (draft is not null) SetOutboxOpen(false);
+            if (_draft?.Id != draft?.Id)
+            {
+                SetAttachmentPaths([]);
+                DelayMinutes = "0";
+            }
             _draft = _saved = draft;
             HideRecipients();
             Changed(nameof(DraftFrom), nameof(DraftTo), nameof(DraftCc), nameof(DraftBcc), nameof(DraftSubject), nameof(DraftBody), nameof(DraftStatus),
@@ -345,6 +370,7 @@ public sealed partial class MailWorkspace
             foreach (var row in Folders) row.Open.Requery();
             foreach (var row in Rows) row.Open.Requery();
             foreach (var row in Attachments) row.Save.Requery();
+            RequeryDelivery();
         }
 
         private void Changed(params string[] properties) { foreach (var property in properties) Notify(property); }

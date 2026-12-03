@@ -64,6 +64,18 @@ Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageV
 
 Windows 宿主使用 `TasksSdk.CreateTheme()` 加载待办工作区和提醒模板。`TasksWorkspace.OpenMailCommand` 接收原邮件标识，`MailWorkspace.OpenTaskCommand` 接收待办 ID。将 `TaskReminderCenter` 放在窗口覆盖层并绑定同一存储目录即可显示提示，其 `OpenTaskCommand` 接收 `TaskOccurrenceKey`。直接定位可调用 `TasksWorkspace.OpenTaskAsync` 或 `MailWorkspace.OpenMessageAsync`。
 
+### 邮箱连接和发件箱
+
+`MailWorkspaceSession.AddAccountAsync` 注册邮箱地址、登录名、IMAP 和 SMTP 服务器及其 TLS 方式。连接支持直接 TLS 和强制 STARTTLS。发起操作时由宿主按账户传入密码、应用专用密码或现有 OAuth2 访问令牌。桌面端在运行期间按账户记住凭证，持久索引只保存连接设置。
+
+`RefreshInboxAsync` 每次读取收件箱的一页。返回的 `HasMore` 可决定是否继续。邮箱索引为每个账户保存 UIDVALIDITY 和增量游标，断开后可以接续。服务器移除的邮件若仍位于本地收件箱，则移到本地回收站。应用保留已归档的本地副本。导入和搜索在断网时仍可使用，`MailSearchQuery.AccountId` 可将结果限定在指定账户。
+
+`QueueDraftAsync` 按草稿 ID 和修订冻结邮件和附件。附件由宿主以流传入，最多 20 个且合计不超过 20 MiB。相同草稿修订复用同一个提交记录和 Message-ID。`SubmitNextAsync` 提交所选账户的一封到期邮件，服务器明确返回暂时错误时安排重试。调用方可从 `GetDeliverySnapshotAsync` 查看计划时间、状态和服务器接受时间。
+
+SMTP 回执缺失时发件箱进入 `DeliveryUnknown`。服务器支持发现已发送文件夹时，`CheckSubmissionAsync` 按 Message-ID 核查。暂时查不到回执会保留未知状态。`StopCheckingSubmissionAsync` 可结束核查并保留结果未确认的记录。队列、收件游标和可重放的草稿修订均能随本地邮箱重新打开。
+
+Exchange、Microsoft Graph、OAuth2 授权及令牌刷新流程、服务器文件夹的双向同步待扩展。 [交付范围](DeliveryProfile.md)
+
 ## 外部工作簿链接
 
 `ExcelSdk.InspectExternalLinksAsync` 枚举链接、缓存状态和引用位置。以 XLSX 导入的数据可离线计算并显示缓存的可信范围。宿主可调用 `ChangeExternalLinkTarget` 迁移地址，或使用 `RefreshExternalLinkAsync` 显式提供解析回调。回调返回由 `CaptureExternalLinkSnapshot` 生成的快照及来源版本。宿主负责授予读取范围，计算引擎按快照计算。`BreakExternalLink` 按一次事务将受支持的依赖替换为当前值，并支持撤销。[外部链接样例](../samples/Jalium.Works.Sdk.Headless/ExcelExternalLinkExample.cs)

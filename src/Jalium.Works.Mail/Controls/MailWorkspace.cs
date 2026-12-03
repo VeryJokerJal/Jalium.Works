@@ -11,7 +11,7 @@ public static partial class MailSdk
     public static ResourceDictionary CreateTheme() => WorksTheme.Load(typeof(MailWorkspace), ThemeUri);
 }
 
-/// <summary>A lookless offline mail workspace. Set StoragePath before loading the control.</summary>
+/// <summary>A lookless mail workspace. Set StoragePath before loading the control.</summary>
 public sealed partial class MailWorkspace : Control, IDisposable
 {
     public static readonly DependencyProperty StoragePathProperty = DependencyProperty.Register(nameof(StoragePath), typeof(string),
@@ -33,6 +33,8 @@ public sealed partial class MailWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MessageRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AttachmentRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RecipientRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AccountRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OutboxRow))]
     public MailWorkspace()
     {
         _view = new(this);
@@ -83,6 +85,7 @@ public sealed partial class MailWorkspace : Control, IDisposable
         if (_search is not null) _search.KeyDown -= SearchKey;
         if (_surface is not null) _surface.ClearValue(DataContextProperty);
         _view.StopTimer();
+        _view.ForgetCredentials();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }

@@ -18,8 +18,8 @@ public static partial class MailSdk
     }
 }
 
-/// <summary>A bounded file-backed mailbox. All changes are offline and revisions are checked against storage.</summary>
-public sealed class MailWorkspaceSession
+/// <summary>A bounded file-backed mailbox with revisioned local updates.</summary>
+public sealed partial class MailWorkspaceSession
 {
     private const int MaximumManifestBytes = 32 * 1024 * 1024;
     private const int MaximumMessages = 500;
@@ -29,14 +29,18 @@ public sealed class MailWorkspaceSession
     private readonly string _manifest;
     private readonly string _messages;
     private readonly string _lock;
+    private readonly string _outbox;
+    private readonly MailServerTransport _transport;
     private readonly Dictionary<string, MailMessage> _parsed = new(StringComparer.Ordinal);
 
-    internal MailWorkspaceSession(string path)
+    internal MailWorkspaceSession(string path, MailServerTransport? transport = null)
     {
         StoragePath = path;
         _messages = Path.Combine(path, "messages");
         _manifest = Path.Combine(path, "mailbox.json");
         _lock = Path.Combine(path, "mailbox.lock");
+        _outbox = Path.Combine(path, "outbox");
+        _transport = transport ?? new MailServerTransport();
         Directory.CreateDirectory(_messages);
     }
 
@@ -98,6 +102,7 @@ public sealed class MailWorkspaceSession
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (query.Folder is { } selected && selected != entry.Item.Folder) continue;
+            if (query.AccountId is { } accountId && accountId != entry.Item.AccountId) continue;
             if (flaggedOnly && (!entry.Item.IsFlagged || entry.Item.Folder == MailFolder.Trash)) continue;
             var message = await ParseStoredAsync(entry, cancellationToken).ConfigureAwait(false);
             if (Matches(message, query)) result.Add(new(entry.Item, message));
@@ -118,7 +123,8 @@ public sealed class MailWorkspaceSession
             foreach (var related in messages)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                if (included.Contains(related.Item.Id) || !ThreadKeys(related.Message).Any(keys.Contains)) continue;
+                if (related.Item.AccountId != current.Item.AccountId || included.Contains(related.Item.Id) ||
+                    !ThreadKeys(related.Message).Any(keys.Contains)) continue;
                 included.Add(related.Item.Id);
                 keys.UnionWith(ThreadKeys(related.Message));
                 added = true;
@@ -206,7 +212,11 @@ public sealed class MailWorkspaceSession
         var saved = draft with { Revision = current.Revision, ModifiedAt = current.ModifiedAt };
         if (saved == current) return current;
         saved = saved with { Revision = Next(current.Revision), ModifiedAt = DateTimeOffset.UtcNow };
-        await WriteAsync(state with { Revision = Next(state.Revision), Drafts = state.Drafts.Replace(current, saved) }, cancellationToken).ConfigureAwait(false);
+        await WriteAsync(state with
+        {
+            Revision = Next(state.Revision), Drafts = state.Drafts.Replace(current, saved),
+            RecordedSubmissions = state.RecordedSubmissions.RemoveAll(item => item.DraftId == current.Id)
+        }, cancellationToken).ConfigureAwait(false);
         return saved;
     }
 
@@ -234,7 +244,10 @@ public sealed class MailWorkspaceSession
             foreach (var entry in state.Messages)
             {
                 if (entry?.Item is not { } item || !IsId(item.Id) || !ids.Add(item.Id) || !Enum.IsDefined(item.Folder) ||
-                    entry.Size is <= 0 or > MailMime.MaximumMessageBytes) throw new InvalidDataException("本地邮箱邮件索引无效。");
+                    entry.Size is <= 0 or > MailMime.MaximumMessageBytes || entry.Digest is { } digest && !IsId(digest) ||
+                    item.AccountId == Guid.Empty || entry.Remote is { } remote && (remote.AccountId != item.AccountId ||
+                        remote.Validity == 0 || remote.Uid == 0 || entry.Digest is null))
+                    throw new InvalidDataException("本地邮箱邮件索引无效。");
                 ValidateCategories(item.Categories);
             }
             var drafts = new HashSet<Guid>();
@@ -243,6 +256,7 @@ public sealed class MailWorkspaceSession
                 if (draft is null || !drafts.Add(draft.Id)) throw new InvalidDataException("本地草稿标识无效。");
                 ValidateDraft(draft);
             }
+            ValidateDeliveryState(state);
             return state;
         }
         catch (JsonException error) { throw new InvalidDataException("本地邮箱索引无法读取。", error); }
@@ -260,7 +274,7 @@ public sealed class MailWorkspaceSession
         if (_parsed.TryGetValue(id, out var cached)) return cached;
         await using var stream = OpenMessage(entry);
         var bytes = await MailMime.ReadEmlAsync(stream, token).ConfigureAwait(false);
-        if (MailMime.Identity(bytes) != id) throw new InvalidDataException("本地 EML 内容已发生变化。");
+        if (MailMime.Identity(bytes) != (entry.Digest ?? id)) throw new InvalidDataException("本地 EML 内容已发生变化。");
         return Remember(id, await MailMime.InspectAsync(id, bytes, token).ConfigureAwait(false));
     }
 
@@ -319,8 +333,14 @@ public sealed class MailWorkspaceSession
     }
 }
 
-internal sealed record MailStoreEntry(MailItem Item, int Size);
-internal sealed record MailStoreState(int Schema, long Revision, ImmutableArray<MailStoreEntry> Messages, ImmutableArray<MailDraft> Drafts);
+internal sealed record MailStoreEntry(MailItem Item, int Size, string? Digest = null, RemoteMailReference? Remote = null);
+internal sealed record MailStoreState(int Schema, long Revision, ImmutableArray<MailStoreEntry> Messages, ImmutableArray<MailDraft> Drafts)
+{
+    public ImmutableArray<MailAccount> Accounts { get; init; } = [];
+    public ImmutableArray<MailOutboxEntry> Outbox { get; init; } = [];
+    public ImmutableArray<MailInboxCursor> InboxCursors { get; init; } = [];
+    public ImmutableArray<MailOutboxItem> RecordedSubmissions { get; init; } = [];
+}
 
 [JsonSerializable(typeof(MailStoreState))]
 internal partial class MailStoreJson : JsonSerializerContext;

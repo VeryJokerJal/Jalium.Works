@@ -1,11 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <Import Project="../Works.JaliumSdk.props" />
   <PropertyGroup>
-    <Description>Local EML, revisioned drafts and a themeable Jalium MailWorkspace.</Description>
+    <Description>IMAP inbox, SMTP outbox, revisioned drafts and a themeable Jalium MailWorkspace.</Description>
     <JaliumAotCatalogExcludedTypes>Jalium.Works.Mail.MailRevisionException</JaliumAotCatalogExcludedTypes>
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="MimeKitLite" Version="[4.18.1]" />
+    <PackageReference Include="MailKitLite" Version="[4.18.1]" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />
   </ItemGroup>
   <ItemGroup Condition="'$(WorksJaliumUi)' == 'true'">

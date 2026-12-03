@@ -16,12 +16,18 @@ public sealed record MailMessage(string Id, string Subject, ImmutableArray<MailA
     ImmutableArray<string> Notices);
 
 public sealed record MailItem(string Id, MailFolder Folder, bool IsRead, bool IsFlagged, ImmutableArray<string> Categories,
-    DateTimeOffset ImportedAt);
+    DateTimeOffset ImportedAt)
+{
+    public Guid? AccountId { get; init; }
+}
 
 public sealed record MailConversationItem(MailItem Item, MailMessage Message);
 
 public sealed record MailSearchQuery(string? Text = null, string? Sender = null, string? Subject = null,
-    DateTimeOffset? From = null, DateTimeOffset? Through = null, string? Attachment = null, MailFolder? Folder = null);
+    DateTimeOffset? From = null, DateTimeOffset? Through = null, string? Attachment = null, MailFolder? Folder = null)
+{
+    public Guid? AccountId { get; init; }
+}
 
 /// <summary>An independently revisioned local plain-text draft.</summary>
 public sealed record MailDraft(Guid Id, long Revision, DateTimeOffset ModifiedAt, string From = "", string To = "", string Cc = "",

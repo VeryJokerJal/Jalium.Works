@@ -15,6 +15,7 @@ Jalium Works 源码采用 Apache-2.0。项目文件和 NuGet 锁文件记录实�
 | [RFC 3454 Unicode 范围数据](../NOTICE) | PDF Unicode 口令的 SASLprep 范围 | RFC 附带的转载与实施条款 |
 | [ICC sRGB2014 色彩配置](../NOTICE) | PDF/A-2b 归档的 sRGB 输出色彩声明 | ICC 配置文件授权条款 |
 | [MimeKitLite](https://github.com/jstedfast/MimeKit) | 读取和写入邮件 | MIT |
+| [MailKitLite](https://github.com/jstedfast/MailKit) | 邮件 SDK 的 IMAP 和 SMTP 连接 | MIT |
 | [.NET 与 ASP.NET Core](https://dotnet.microsoft.com/) | 运行时、AOT 与服务端 | MIT，发布分发包含相应的第三方声明 |
 
 Linux 桌面的 PDF 页面预览使用发行版提供的 Poppler GLib 和 Cairo。桌面包随附 Jalium 的原生组件，Poppler 与 Cairo 由系统包管理器提供。`Jalium.Works.Output` 与无窗口 CLI 的 PDF 和 PNG 输出依赖 .NET 和 Works Engine。 [Poppler GLib API](https://poppler.freedesktop.org/api/glib/PopplerDocument.html)
