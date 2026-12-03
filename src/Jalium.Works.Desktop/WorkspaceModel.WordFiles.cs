@@ -16,9 +16,10 @@ internal sealed partial class WorkspaceModel
         (DocumentFormat.Text, "纯文本")
     ];
 
-    private static readonly string WordFilePatterns = WordPackageFormat.OpenFilePatterns + ";*.odt;*.rtf;*.txt";
+    private static readonly string WordFilePatterns = WordPackageFormat.OpenFilePatterns + ";*.doc;*.dot;*.odt;*.rtf;*.txt";
 
     private static DocumentFormat PreferredWordSaveFormat(DocumentFormat? source, TextDocument text) =>
         source is { } format && (format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Rtf)
-            ? format : text.VbaProject is null ? DocumentFormat.Docx : DocumentFormat.Docm;
+            ? format : source == DocumentFormat.Dot ? DocumentFormat.Dotx :
+            text.VbaProject is null ? DocumentFormat.Docx : DocumentFormat.Docm;
 }

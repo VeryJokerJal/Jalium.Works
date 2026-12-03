@@ -68,7 +68,7 @@ internal sealed partial class WorkspaceModel
         var picker = new OpenFileDialog
         {
             Title = "从本地模板新建",
-            Filter = "Office 模板|*.dotx;*.dotm;*.xltx;*.xltm;*.potx;*.potm|Word 模板|*.dotx;*.dotm|Excel 模板|*.xltx;*.xltm|PowerPoint 模板|*.potx;*.potm"
+            Filter = "Office 模板|*.dotx;*.dotm;*.dot;*.xltx;*.xltm;*.potx;*.potm|Word 模板|*.dotx;*.dotm;*.dot|Excel 模板|*.xltx;*.xltm|PowerPoint 模板|*.potx;*.potm"
         };
         if (picker.ShowDialog(_window) != true) return;
 

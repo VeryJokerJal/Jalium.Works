@@ -17,14 +17,14 @@ public static partial class WordSdk
     public static WorksSession FromDocument(TextDocument document) => WorksSdk.FromDocument(document);
     public static TextDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<TextDocument>(session, revision);
 
-    /// <summary>Creates an independent document from the current revision of a DOTX or DOTM template.</summary>
+    /// <summary>Creates an independent document from the current revision of a DOTX, DOTM or legacy DOT template.</summary>
     public static WorksSession CreateFromTemplate(WorksSession template)
     {
         ArgumentNullException.ThrowIfNull(template);
         return new WorksSession(DocumentStore.CreateWordFromTemplate(template.GetEditorSession()));
     }
 
-    /// <summary>Opens a DOTX or DOTM template to create an independent editable document.</summary>
+    /// <summary>Opens a Word template to create an independent editable document.</summary>
     public static Task<WorksSession> CreateFromTemplateAsync(string path, CancellationToken cancellationToken = default) =>
         WorksSdk.Guard(async () => new WorksSession(DocumentStore.CreateWordFromTemplate(
             await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false))), "open");

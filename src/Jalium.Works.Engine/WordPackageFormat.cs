@@ -18,7 +18,7 @@ internal static class WordPackageFormat
     internal static bool IsWordPackage(this DocumentFormat format) =>
         format is DocumentFormat.Docx or DocumentFormat.Dotx or DocumentFormat.Docm or DocumentFormat.Dotm;
 
-    internal static bool IsWordTemplate(this DocumentFormat format) => format is DocumentFormat.Dotx or DocumentFormat.Dotm;
+    internal static bool IsWordTemplate(this DocumentFormat format) => format is DocumentFormat.Dotx or DocumentFormat.Dotm or DocumentFormat.Dot;
 
     internal static bool AllowsWordVba(this DocumentFormat format) => format is DocumentFormat.Docm or DocumentFormat.Dotm;
 

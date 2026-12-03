@@ -70,7 +70,7 @@ Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTe
 
 ## Word 文件与模板
 
-`WordSdk.OpenAsync` 根据主部件识别 DOCX、DOCM、DOTX 和 DOTM。`WorksSession.SourceFormat` 返回实际格式。使用 `SaveAsync` 或 `SaveCopyAsync` 写入所选格式。桌面可从模板页的「从本地模板新建」打开 DOTX 或 DOTM，SDK 可从路径调用 `CreateFromTemplateAsync`，也可用 `CreateFromTemplate` 从已打开的模板会话创建文档。
+`WordSdk.OpenAsync` 根据主部件识别 DOCX、DOCM、DOTX 和 DOTM。`WorksSession.SourceFormat` 返回实际格式。使用 `SaveAsync` 或 `SaveCopyAsync` 写入所选格式。桌面可从模板页的「从本地模板新建」打开 DOTX、DOTM 或 DOT，SDK 可从路径调用 `CreateFromTemplateAsync`，也可用 `CreateFromTemplate` 从已打开的模板会话创建文档。
 
 ```csharp
 await using var document = await WordSdk.CreateFromTemplateAsync("Review.dotm");
@@ -90,6 +90,23 @@ else
 `ReplaceParagraphs` 可在保留现有顺序和锚点的前提下插入、删除、拆分和合并正文中的普通段落。保留现有段落的 `Id`，为新增段落分配新 `Id`。沿用现有 `TextListAssignment` 可继续原生编号。连续保存会更新正文位置映射，并保留表格和分节已有的标识。 [WordprocessingML 正文](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.body?view=openxml-3.0.1)
 
 源包级数字签名、分节或表格结构变化以及需要重建的复杂段落走兼容性预览。使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
+
+## 旧版 Word 文档和模板
+
+`WordSdk.OpenAsync` 可从路径或流识别 Word 97–2003 的二进制 DOC 和 DOT。`SourceFormat` 返回 `DocumentFormat.Doc` 或 `DocumentFormat.Dot`。导入后的正文和表格沿用 Word SDK 的编辑命令。可迁移的结构包括样式、编号、跨段书签、超链接、页眉页脚、分节分栏、行内 PNG 和 JPEG、横纵合并及嵌套表格。 [Microsoft Word 二进制格式](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-doc/)
+
+`SaveCopyAsync` 可逐字节复制未编辑的旧文件。已编辑的 DOC 或 DOT 返回 `DOC-BINARY-CONVERT`，并要求另选保存格式。迁移到 DOCX 或 JWORK 前用 `PreviewSave` 显示转换差异，用户确认后传入 `SaveOptions(AllowLoss: true)`。浮动对象、旧式脚本、审阅记录、脚注尾注和文档属性随源文件保留。加密文件需要先解密。 [DOC 回归用例](../tests/Jalium.Works.Tests/BinaryWordTests.cs)
+
+~~~csharp
+await using var session = await WordSdk.OpenAsync("Quarterly.doc");
+var edits = WordSdk.PreviewReplace(session, new("budget"), "forecast");
+WordSdk.ApplyReplace(session, edits);
+var preview = session.PreviewSave("Quarterly.docx");
+foreach (var notice in preview.Notices)
+    Console.WriteLine(notice.Message);
+if (!preview.RequiresConfirmation && !preview.RequiresNewDestination)
+    await session.SaveAsync("Quarterly.docx");
+~~~
 
 ## OpenDocument 文字文档
 

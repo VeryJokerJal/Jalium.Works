@@ -135,7 +135,7 @@ internal static partial class RichTextFormat
     }
 
     private static bool CanWriteField(TextField field, IEnumerable<ParagraphLink> links) =>
-        SafeFieldCode(field.Definition.Code) && field.Definition.Arguments.IsEmpty && field.ResultFields.IsEmpty &&
+        TextFields.SafeInstruction(field.Definition.Code) && field.Definition.Arguments.IsEmpty && field.ResultFields.IsEmpty &&
         !links.Any(link =>
         {
             int linkEnd = link.Start + link.Length, fieldEnd = field.Start + field.Length;

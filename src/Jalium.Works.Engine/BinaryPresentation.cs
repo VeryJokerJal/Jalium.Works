@@ -15,13 +15,9 @@ internal static partial class BinaryPresentation
     private const int MaxPersistedObjects = 65_536;
     private static readonly uint[] DefaultScheme = [0xffffff, 0x000000, 0x808080, 0x000000, 0xdddddd, 0x71844a, 0xa15b27, 0x7d6096];
 
-    internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(byte[] bytes, CancellationToken token)
+    internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(
+        CompoundFileReader storage, string identity, CancellationToken token)
     {
-        var storage = new CompoundFileReader(bytes, token);
-        if (storage.Contains("EncryptedPackage") || storage.Contains("EncryptionInfo"))
-            throw new NotSupportedException("加密的 Office 容器需要先解密。");
-        if (!storage.Contains("PowerPoint Document"))
-            throw new NotSupportedException("此 Office 二进制容器不是受支持的 PowerPoint 演示文稿。");
         var presentation = storage.Stream("PowerPoint Document", DocumentStore.MaximumFileBytes) ?? throw PptRecord.Invalid("演示文稿流");
         var user = storage.Stream("Current User", 65_536) ?? throw PptRecord.Invalid("最新保存记录");
         var active = PptRecord.Read(user, 0);
@@ -29,7 +25,7 @@ internal static partial class BinaryPresentation
         if (active.UInt32(4) == 0xf3d1c4df) throw new NotSupportedException("加密的旧版 PPT 需要先解密。");
         if (active.UInt32(4) != 0xe391c05f || active.UInt16(14) != 0x03f4)
             throw new NotSupportedException("仅支持 PowerPoint 97–2003 系列的二进制演示文稿。");
-        var reader = new Reader(storage, presentation, active.UInt32(8), DocumentStore.Digest(bytes), token);
+        var reader = new Reader(storage, presentation, active.UInt32(8), identity, token);
         var result = reader.Read();
         DocumentValidation.Validate(result);
         return (result, DocumentFormat.Ppt, reader.Notices, true);

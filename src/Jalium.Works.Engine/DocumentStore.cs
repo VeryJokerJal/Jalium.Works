@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf, Doc, Dot }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -52,7 +52,7 @@ public static partial class DocumentStore
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
         DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm", DocumentFormat.Odt => ".odt",
         DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm", DocumentFormat.Ods => ".ods",
-        DocumentFormat.Rtf => ".rtf",
+        DocumentFormat.Rtf => ".rtf", DocumentFormat.Doc => ".doc", DocumentFormat.Dot => ".dot",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
         DocumentFormat.Odp => ".odp", DocumentFormat.Ppt => ".ppt", DocumentFormat.Pdf => ".pdf",
@@ -75,7 +75,7 @@ public static partial class DocumentStore
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
         ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm, ".odt" => DocumentFormat.Odt,
         ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm, ".ods" => DocumentFormat.Ods,
-        ".rtf" => DocumentFormat.Rtf,
+        ".rtf" => DocumentFormat.Rtf, ".doc" => DocumentFormat.Doc, ".dot" => DocumentFormat.Dot,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
         ".odp" => DocumentFormat.Odp, ".ppt" => DocumentFormat.Ppt, ".pdf" => DocumentFormat.Pdf,
@@ -450,6 +450,9 @@ public static partial class DocumentStore
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将更新原包内的相关单元格、行列设置或计算信息。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
         if (plan.KeepsSource) return new SavePreview(format, []);
+        if (format is DocumentFormat.Doc or DocumentFormat.Dot && document.Kind == DocumentKind.Text)
+            return new SavePreview(format, [new("DOC-BINARY-CONVERT", "文件格式", CompatibilityImpact.PotentialLoss,
+                "编辑后的旧版 Word 文件需要另存为现代 Word 文件、ODT、RTF 或 JWORK。")]) { RequiresNewDestination = true };
         if (format == DocumentFormat.Ppt && document.Kind == DocumentKind.Presentation)
             return new SavePreview(format, [new("PPT-BINARY-CONVERT", "文件格式", CompatibilityImpact.PotentialLoss,
                 "编辑后的旧版 PPT 需要另存为现代演示文稿或 JWORK 副本。")]) { RequiresNewDestination = true };
@@ -590,7 +593,14 @@ public static partial class DocumentStore
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
             return OpenDocumentPackage.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout, out wordLayout);
         if (CompoundFileReader.Matches(prefix))
-            return BinaryPresentation.Read(bytes, token);
+        {
+            var storage = new CompoundFileReader(bytes, token);
+            if (storage.Contains("EncryptedPackage") || storage.Contains("EncryptionInfo"))
+                throw new NotSupportedException("加密的 Office 容器需要先解密。");
+            if (storage.Contains("WordDocument")) return BinaryWord.Read(storage, Digest(bytes), token);
+            if (storage.Contains("PowerPoint Document")) return BinaryPresentation.Read(storage, Digest(bytes), token);
+            throw new NotSupportedException("此 Office 二进制容器没有受支持的 Word 或 PowerPoint 文档流。");
+        }
         if (RichTextFormat.Matches(prefix))
         {
             var (text, notices) = RichTextFormat.Read(bytes, token);

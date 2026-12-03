@@ -196,14 +196,7 @@ internal static partial class BinaryPresentation
                     if (offset > int.MaxValue) throw PptRecord.Invalid("图片位置");
                     image = PptRecord.Read(_pictures, (int)offset);
                 }
-                int skip = (image.Type, image.Instance) switch
-                {
-                    (0xf01d, 0x46a or 0x6e2) or (0xf01e, 0x6e0) => 17,
-                    (0xf01d, 0x46b or 0x6e3) or (0xf01e, 0x6e1) => 33,
-                    _ => throw new NotSupportedException("此旧版图片使用尚未转换的位图或矢量格式。")
-                };
-                if (image.Data.Length <= skip) throw PptRecord.Invalid("图片数据");
-                var asset = RasterAsset.Read(image.Data.Span[skip..]);
+                var asset = OfficeArtRaster.Read(image);
                 if (!_assets.TryGetValue(asset.Id, out result))
                 {
                     if (_imageBytes + asset.Bytes.Length > RasterAsset.MaximumTotalBytes) throw PptRecord.Invalid("图片解码预算");

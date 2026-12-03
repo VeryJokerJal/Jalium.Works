@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Xml;
 
 namespace Jalium.Works.Engine;
@@ -21,6 +22,59 @@ public sealed record TextField(Guid Id, int Start, int Length, TextFieldDefiniti
 internal static class TextFields
 {
     internal const int MaximumPerParagraph = 1024, MaximumDepth = 10, MaximumCodeLength = 8_192;
+
+    internal static bool SafeInstruction(string code, string? operation = null)
+    {
+        if (code.Length > MaximumCodeLength) return false;
+        operation ??= InstructionTokens(code).FirstOrDefault()?.ToUpperInvariant();
+        if (operation is not ("PAGE" or "NUMPAGES" or "REF" or "PAGEREF" or "SEQ"))
+            return false;
+        try { XmlConvert.VerifyXmlChars(code); }
+        catch (XmlException) { return false; }
+        return true;
+    }
+
+    internal static List<string> InstructionTokens(string code)
+    {
+        var tokens = new List<string>();
+        for (int index = 0; index < code.Length;)
+        {
+            while (index < code.Length && char.IsWhiteSpace(code[index])) index++;
+            if (index == code.Length) break;
+            bool quoted = code[index] == '"';
+            if (quoted) index++;
+            var value = new StringBuilder();
+            while (index < code.Length)
+            {
+                char current = code[index];
+                if (quoted && current == '"' || !quoted && char.IsWhiteSpace(current)) break;
+                if (quoted && current == '\\' && index + 1 < code.Length && code[index + 1] is '"' or '\\')
+                    current = code[++index];
+                value.Append(current);
+                index++;
+            }
+            if (quoted && index < code.Length) index++;
+            tokens.Add(value.ToString());
+        }
+        return tokens;
+    }
+
+    internal static ParagraphLink? ImportHyperlink(List<string> tokens, Guid id, int start, int length)
+    {
+        string? address = null, tip = null, anchor = null;
+        for (int i = 1; i < tokens.Count; i++)
+        {
+            if (tokens[i].Equals("\\l", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Count) anchor = tokens[++i];
+            else if (tokens[i].Equals("\\o", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Count) tip = tokens[++i];
+            else if (tokens[i].Equals("\\t", StringComparison.OrdinalIgnoreCase) && i + 1 < tokens.Count) i++;
+            else if (tokens[i].Length > 0 && !tokens[i].StartsWith('\\')) address ??= tokens[i];
+        }
+        var kind = address is null ? TextLinkKind.Bookmark : TextLinkKind.External;
+        string? destination = address ?? anchor;
+        string? targetAnchor = address is null ? null : anchor;
+        return destination is not null && length > 0 && TextNavigation.ValidTarget(kind, destination, targetAnchor, tip)
+            ? new(id, start, length, kind, destination, tip, targetAnchor) : null;
+    }
 
     internal static void Validate(TextParagraph paragraph, HashSet<Guid> ids)
     {

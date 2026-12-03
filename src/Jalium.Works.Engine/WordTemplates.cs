@@ -7,7 +7,7 @@ public static partial class DocumentStore
         var capture = template.Capture();
         if (capture.Source is not { Format: var format } || !format.IsWordTemplate() ||
             capture.Snapshot.Document is not TextDocument text)
-            throw new NotSupportedException("请选择原生 Word 模板（DOTX 或 DOTM）。");
+            throw new NotSupportedException("请选择 Word 模板（DOTX、DOTM 或 DOT）。");
 
         var notices = template.Notices;
         if (text.VbaProject is not null)

@@ -1,7 +1,5 @@
 using System.Buffers;
 using System.Collections.Immutable;
-using System.Text;
-using System.Xml;
 
 namespace Jalium.Works.Engine;
 
@@ -30,26 +28,20 @@ internal static partial class RichTextFormat
                 return;
             }
             int length = paragraph.Length - start;
-            var tokens = FieldTokens(code);
-            if (tokens.FirstOrDefault()?.Equals("HYPERLINK", StringComparison.OrdinalIgnoreCase) == true)
+            var tokens = TextFields.InstructionTokens(code);
+            string? operation = tokens.FirstOrDefault()?.ToUpperInvariant();
+            if (operation == "HYPERLINK")
             {
-                string? address = null, tip = null, anchor = null;
-                for (int i = 1; i < tokens.Count; i++)
+                if (paragraph.Links.Count < TextNavigation.MaximumPerParagraph &&
+                    TextFields.ImportHyperlink(tokens, _identities.Get("link:" + _linkIndex), start, length) is { } link)
                 {
-                    if (tokens[i] == "\\l" && i + 1 < tokens.Count) anchor = tokens[++i];
-                    else if (tokens[i] == "\\o" && i + 1 < tokens.Count) tip = tokens[++i];
-                    else if (!tokens[i].StartsWith('\\')) address ??= tokens[i];
+                    paragraph.Links.Add(link);
+                    _linkIndex++;
                 }
-                var kind = address is null ? TextLinkKind.Bookmark : TextLinkKind.External;
-                string? destination = address ?? anchor;
-                if (destination is not null && length > 0 && paragraph.Links.Count < TextNavigation.MaximumPerParagraph &&
-                    TextNavigation.ValidTarget(kind, destination, address is null ? null : anchor, tip))
-                    paragraph.Links.Add(new(_identities.Get("link:" + _linkIndex++), start, length, kind, destination,
-                        tip, address is null ? null : anchor));
                 else Loss("RTF-LINK", "超链接", "无法映射的链接保留显示文字。");
                 return;
             }
-            if (fields == paragraph.Fields.Count && SafeFieldCode(code) && fields < TextFields.MaximumPerParagraph)
+            if (fields == paragraph.Fields.Count && TextFields.SafeInstruction(code, operation) && fields < TextFields.MaximumPerParagraph)
                 paragraph.Fields.Add(new(_identities.Get("field:" + _fieldIndex++), start, length,
                     new(code, group.Has("fldlock"), group.Has("flddirty"))));
             else Loss("RTF-FIELD", "正文", "未映射的域只保留其显示内容。");
@@ -171,36 +163,4 @@ internal static partial class RichTextFormat
         private readonly record struct BookmarkPosition(ParagraphContent Paragraph, int Offset);
     }
 
-    private static bool SafeFieldCode(string code)
-    {
-        try { XmlConvert.VerifyXmlChars(code); }
-        catch (XmlException) { return false; }
-        string? operation = FieldTokens(code).FirstOrDefault()?.ToUpperInvariant();
-        return operation is "PAGE" or "NUMPAGES" or "REF" or "PAGEREF" or "SEQ";
-    }
-
-    private static List<string> FieldTokens(string code)
-    {
-        var tokens = new List<string>();
-        for (int index = 0; index < code.Length;)
-        {
-            while (index < code.Length && char.IsWhiteSpace(code[index])) index++;
-            if (index >= code.Length) break;
-            bool quoted = code[index] == '"';
-            if (quoted) index++;
-            var value = new StringBuilder();
-            while (index < code.Length)
-            {
-                char current = code[index];
-                if (quoted && current == '"' || !quoted && char.IsWhiteSpace(current)) break;
-                if (quoted && current == '\\' && index + 1 < code.Length && code[index + 1] is '"' or '\\')
-                    current = code[++index];
-                value.Append(current);
-                index++;
-            }
-            if (quoted && index < code.Length) index++;
-            tokens.Add(value.ToString());
-        }
-        return tokens;
-    }
 }

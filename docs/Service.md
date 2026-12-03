@@ -56,7 +56,7 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成可编辑段落。成功状态为 `SucceededWithWarnings`，`pdfTextRecovery` 提供页码、恢复段落范围、阅读顺序策略、无文字页和图形省略说明。源 PDF 保留在作业数据中。这一路径每次最多处理 160 页。
 
-可编辑格式作业使用现有的 `format` 参数。XLSX 转 ODS 使用 `format=Ods`，文字文档转 RTF 使用 `format=Rtf`。接收 RTF 文件时，可按兼容性预览另存为 DOCX 或其它文字格式。新版工作进程的成功结果在 `conversion` 字段包含源文档标识、修订、源与目标格式、`allowLoss` 和逐项兼容性诊断。SDK 通过 `WorksJob.Conversion` 读取同一报告。 [OpenDocument 转换与 SDK](SDK.md#opendocument-电子表格) · [RTF 与 SDK](SDK.md#rtf-文字文档)
+可编辑格式作业使用现有的 `format` 参数。XLSX 转 ODS 使用 `format=Ods`，文字文档转 RTF 使用 `format=Rtf`。接收 RTF、DOC 或 DOT 时，可按兼容性预览迁移到 DOCX 或其他文字格式。新版工作进程的成功结果在 `conversion` 字段包含源文档标识、修订、源与目标格式、`allowLoss` 和逐项兼容性诊断。SDK 通过 `WorksJob.Conversion` 读取同一报告。 [OpenDocument 转换与 SDK](SDK.md#opendocument-电子表格) · [RTF 与 SDK](SDK.md#rtf-文字文档) · [旧版 Word 文档和模板](SDK.md#旧版-word-文档和模板)
 
 ## 文档、版本与共享
 
