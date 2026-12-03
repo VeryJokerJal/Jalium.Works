@@ -1016,6 +1016,12 @@ else
 
 源文件的 VBA 签名在兼容报告中标记为未验证。原样复制时保留签名部件。写入编辑副本时，`XLS-VBA-SIGNATURE` 提示移除旧签名。Excel 4.0 宏工作表与未建模的控件、嵌入和关系按兼容报告处理。运行保留的 VBA 项目需要支持 VBA 的宿主。 [VBA 数字签名](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-oshared/1281abcc-ebd9-419f-8c0b-e995c5789d7d)
 
+### 旧版 Excel 工作簿
+
+`ExcelSdk.OpenAsync` 从复合文件中的工作簿流识别 BIFF8。打开 XLS 或 XLT 后，可用相同的网格和命令编辑类型化数据、公式、名称、样式和合并区域。共享公式会展开为可单独编辑的公式。固定数组保留作用范围和缓存。视图保留冻结或拆分窗格、缩放及选区。打印区域、重复标题和文字页眉页脚可继续编辑。`ExcelSdk.CreateFromTemplateAsync` 从 XLT 创建具有独立身份的工作簿。 [Microsoft Excel 二进制格式](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-xls/)
+
+用 `SaveAsync` 选择 `.xls`、`.xlt` 或现代格式，也可向 `SaveCopyAsync` 传入 `DocumentFormat.Xls` 或 `DocumentFormat.Xlt`。保存预览会阻止超出旧格式容量的行列、文本、样式和公式。未识别的输入公式显示原有缓存。图表、宏、外部链接、部分格式扩展和未建模的部件随原文件保留，写入编辑副本前会提示对应差异。未改动的原文件可以逐字节复制。早期 BIFF 版本与加密文件需要先用原编辑器转换。
+
 ### OpenDocument 电子表格
 
 `ExcelSdk.OpenAsync` 按包内容识别 ODS，`WorksSession.SourceFormat` 返回 `DocumentFormat.Ods`。可以使用常规命令编辑单元格、合并区域、名称、样式、传统备注和绑定到连续工作表区域的基础图表。保存到 `.ods` 或通过 `SaveCopyAsync` 选择 `DocumentFormat.Ods`。原格式写入保留文档元数据和当前模型中的稳定标识。 [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html) · [OpenFormula](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part4-formula/OpenDocument-v1.3-os-part4-formula.html)

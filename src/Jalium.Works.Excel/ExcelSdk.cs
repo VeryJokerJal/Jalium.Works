@@ -17,14 +17,14 @@ public static partial class ExcelSdk
     public static WorksSession Create() => WorksSdk.Create(DocumentKind.Workbook);
     public static WorksSession FromDocument(WorkbookDocument document) => WorksSdk.FromDocument(document);
 
-    /// <summary>Creates an independent workbook from the current revision of an XLTX or XLTM template.</summary>
+    /// <summary>Creates an independent workbook from the current revision of an XLTX, XLTM or XLT template.</summary>
     public static WorksSession CreateFromTemplate(WorksSession template)
     {
         ArgumentNullException.ThrowIfNull(template);
         return new WorksSession(DocumentStore.CreateWorkbookFromTemplate(template.GetEditorSession()));
     }
 
-    /// <summary>Opens an XLTX or XLTM template to create an independent editable workbook.</summary>
+    /// <summary>Opens an XLTX, XLTM or XLT template to create an independent editable workbook.</summary>
     public static Task<WorksSession> CreateFromTemplateAsync(string path, CancellationToken cancellationToken = default) =>
         WorksSdk.Guard(async () => new WorksSession(DocumentStore.CreateWorkbookFromTemplate(
             await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false))), "open");

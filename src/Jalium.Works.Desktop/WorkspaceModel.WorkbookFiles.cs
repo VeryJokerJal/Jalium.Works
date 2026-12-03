@@ -10,6 +10,8 @@ internal sealed partial class WorkspaceModel
         (DocumentFormat.Xlsm, "启用宏的 Excel 工作簿"),
         (DocumentFormat.Xltx, "Excel 模板"),
         (DocumentFormat.Xltm, "启用宏的 Excel 模板"),
+        (DocumentFormat.Xls, "Excel 97–2003 工作簿"),
+        (DocumentFormat.Xlt, "Excel 97–2003 模板"),
         (DocumentFormat.Ods, "OpenDocument 电子表格"),
         (DocumentFormat.Works, "Works 文件"),
         (DocumentFormat.Csv, "CSV 文件"),

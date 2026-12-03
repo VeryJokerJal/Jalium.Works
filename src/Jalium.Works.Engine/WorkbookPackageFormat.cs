@@ -13,14 +13,16 @@ internal static class WorkbookPackageFormat
     ];
 
     internal static string OpenFilePatterns { get; } =
-        string.Join(';', MainParts.Select(part => "*" + DocumentStore.Extension(part.Format)));
+        string.Join(';', MainParts.Select(part => "*" + DocumentStore.Extension(part.Format))) + ";*.xls;*.xlt";
 
     internal static string OpenWorkbookPatterns => OpenFilePatterns + ";*.ods";
 
     internal static bool IsWorkbookPackage(this DocumentFormat format) =>
         format is DocumentFormat.Xlsx or DocumentFormat.Xltx or DocumentFormat.Xlsm or DocumentFormat.Xltm;
 
-    internal static bool IsWorkbookTemplate(this DocumentFormat format) => format is DocumentFormat.Xltx or DocumentFormat.Xltm;
+    internal static bool IsBinaryWorkbook(this DocumentFormat format) => format is DocumentFormat.Xls or DocumentFormat.Xlt;
+
+    internal static bool IsWorkbookTemplate(this DocumentFormat format) => format is DocumentFormat.Xltx or DocumentFormat.Xltm or DocumentFormat.Xlt;
 
     internal static bool AllowsWorkbookVba(this DocumentFormat format) => format is DocumentFormat.Xlsm or DocumentFormat.Xltm;
 

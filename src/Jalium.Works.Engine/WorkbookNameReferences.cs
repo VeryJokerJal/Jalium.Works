@@ -86,5 +86,26 @@ public sealed partial class WorkbookCalculation
             return result.AreaCount != 0 ? FormulaValue.Numeric(result.AreaCount) :
                 result.Value.Kind == FormulaValueKind.Error ? result.Value : FormulaValue.Error("#VALUE!");
         }
+
+        private FormulaValue AddressDimension(Evaluation context)
+        {
+            bool rows = Name is "ROW" or "ROWS";
+            bool size = Name is "ROWS" or "COLUMNS";
+            if (Arguments.Count == 0 && !size && context.Address is { } address)
+                return FormulaValue.Numeric((rows ? address.Row : address.Column) + 1);
+            if (Arguments.Count != 1) return FormulaValue.Error("#VALUE!");
+            var result = ResolveReferences(Arguments[0], context);
+            if (result.Area is { } area)
+            {
+                if (!context.HasSheet(area.Sheet)) return FormulaValue.Error("#REF!");
+                return FormulaValue.Numeric(size ? rows ? area.Rows : area.Columns :
+                    (rows ? area.Range.Top : area.Range.Left) + 1);
+            }
+            if (!size || result.AreaCount != 0) return result.Value.Kind == FormulaValueKind.Error
+                ? result.Value : FormulaValue.Error("#VALUE!");
+            var array = Arguments[0].EvaluateArray(context);
+            return array.First.Kind == FormulaValueKind.Error && array.Values is null
+                ? array.First : FormulaValue.Numeric(rows ? array.Rows : array.Columns);
+        }
     }
 }

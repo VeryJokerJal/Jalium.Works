@@ -8,18 +8,23 @@ internal static partial class OpenXmlFormat
     private static readonly string[] WorkbookThemeKeys = ["lt1", "dk1", "lt2", "dk2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"];
     internal static string DefaultIndexedWorkbookColor(int index) => "#" + WorkbookCellPalette.DefaultIndexed[index];
 
+    internal static ImmutableArray<string> WorkbookThemeColors(XElement? theme)
+    {
+        var scheme = ChildrenDeep(theme, "clrScheme").FirstOrDefault();
+        return scheme is null ? [] : WorkbookThemeKeys.Select((name, index) =>
+        {
+            var node = Child(scheme, name)?.Elements().FirstOrDefault();
+            return HexColor(Attr(node, "lastClr") ?? Attr(node, "val")) ?? WorkbookCellPalette.DefaultTheme[index];
+        }).ToImmutableArray();
+    }
+
     private sealed class WorkbookColors
     {
         public WorkbookCellPalette? Palette { get; }
 
         public WorkbookColors(XElement? theme, XElement? styles)
         {
-            var scheme = ChildrenDeep(theme, "clrScheme").FirstOrDefault();
-            var colors = scheme is null ? [] : WorkbookThemeKeys.Select((name, index) =>
-            {
-                var node = Child(scheme, name)?.Elements().FirstOrDefault();
-                return HexColor(Attr(node, "lastClr") ?? Attr(node, "val")) ?? WorkbookCellPalette.DefaultTheme[index];
-            }).ToImmutableArray();
+            var colors = WorkbookThemeColors(theme);
             var indexed = Items(Child(Child(styles, "colors"), "indexedColors"), "rgbColor").Take(64)
                 .Select((node, index) => HexColor(Attr(node, "rgb")) ?? DefaultIndexedWorkbookColor(index)).ToImmutableArray();
             if (!colors.IsEmpty || !indexed.IsEmpty) Palette = new(colors, indexed);

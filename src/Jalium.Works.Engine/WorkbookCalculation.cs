@@ -482,6 +482,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     private sealed record RangeExpression(CellRange Range, string? Sheet) : Expression
     {
         internal RelativeNameBounds? RelativeBounds { get; init; }
+        internal WorksheetAxis? WholeAxis { get; init; }
         internal CellArea AreaAt(CellAddress? anchor) => new(RelativeBounds?.At(anchor) ?? Range, Sheet);
         protected override FormulaValue EvaluateCore(Evaluation context) => context.ScalarReference(AreaAt(context.Address));
     }
@@ -594,6 +595,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" => Lookup(context),
                 "INDEX" or "OFFSET" or "INDIRECT" => ReferenceValue(context),
                 "AREAS" => AreaCount(context),
+                "ROW" or "COLUMN" or "ROWS" or "COLUMNS" => AddressDimension(context),
                 "SUM" or "AVERAGE" or "MIN" or "MAX" or "COUNT" or "COUNTA" or "PRODUCT" => Aggregate(context),
                 "SUBTOTAL" => Subtotal(context),
                 "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" => ConditionalAggregate(context),
@@ -1005,6 +1007,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             var shift = axis == WorksheetAxis.Row ? RelativeNameAxes.Row : RelativeNameAxes.Column;
             return new(new(a, b), sheet)
             {
+                WholeAxis = axis,
                 RelativeBounds = _definedName
                     ? new(a, b, first.Text.StartsWith('$') ? RelativeNameAxes.None : shift,
                         last.Text.StartsWith('$') ? RelativeNameAxes.None : shift)

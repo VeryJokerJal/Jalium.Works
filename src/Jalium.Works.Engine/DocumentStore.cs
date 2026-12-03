@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf, Doc, Dot }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt, Ods, Rtf, Doc, Dot, Xls, Xlt }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -53,6 +53,7 @@ public static partial class DocumentStore
         DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm", DocumentFormat.Odt => ".odt",
         DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm", DocumentFormat.Ods => ".ods",
         DocumentFormat.Rtf => ".rtf", DocumentFormat.Doc => ".doc", DocumentFormat.Dot => ".dot",
+        DocumentFormat.Xls => ".xls", DocumentFormat.Xlt => ".xlt",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
         DocumentFormat.Odp => ".odp", DocumentFormat.Ppt => ".ppt", DocumentFormat.Pdf => ".pdf",
@@ -76,6 +77,7 @@ public static partial class DocumentStore
         ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm, ".odt" => DocumentFormat.Odt,
         ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm, ".ods" => DocumentFormat.Ods,
         ".rtf" => DocumentFormat.Rtf, ".doc" => DocumentFormat.Doc, ".dot" => DocumentFormat.Dot,
+        ".xls" => DocumentFormat.Xls, ".xlt" => DocumentFormat.Xlt,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
         ".odp" => DocumentFormat.Odp, ".ppt" => DocumentFormat.Ppt, ".pdf" => DocumentFormat.Pdf,
@@ -132,9 +134,11 @@ public static partial class DocumentStore
     {
         var capture = session.Capture();
         var target = Path.GetFullPath(path);
-        return NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, PathsEqual(target, capture.Path))
-            ? ProtectedLegacySave()
-            : Preview(capture.Snapshot.Document, capture.Source, session.Notices, TargetFormat(target, capture.Path, capture.Source), capture.View, out _);
+        bool samePath = PathsEqual(target, capture.Path);
+        if (NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, samePath)) return ProtectedLegacySave();
+        var preview = Preview(capture.Snapshot.Document, capture.Source, session.Notices,
+            TargetFormat(target, capture.Path, capture.Source), capture.View, out _);
+        return ProtectBinaryWorkbookSource(preview, capture.Source, samePath);
     }
 
     public static SavePreview PreviewSave(DocumentSession session, DocumentFormat format)
@@ -168,6 +172,7 @@ public static partial class DocumentStore
             var format = TargetFormat(target, capture.Path, capture.Source);
             var document = capture.Snapshot.Document;
             var preview = Preview(document, capture.Source, session.Notices, format, capture.View, out var plan);
+            preview = ProtectBinaryWorkbookSource(preview, capture.Source, samePath);
             if (preview.RequiresNewDestination || preview.RequiresConfirmation && !options.AllowLoss)
                 throw new CompatibilityException(preview);
             if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
@@ -296,10 +301,14 @@ public static partial class DocumentStore
     private static DocumentFormat TargetFormat(string path, string? originalPath, SourceFile? source)
         => source is not null && PathsEqual(path, originalPath) ? source.Format : FormatForPath(path);
 
+    private static SavePreview ProtectBinaryWorkbookSource(SavePreview preview, SourceFile? source, bool samePath) =>
+        preview.Format.IsBinaryWorkbook() && samePath && source is { FromExternal: true } && preview.RequiresConfirmation
+            ? preview with { RequiresNewDestination = true } : preview;
+
     private static bool CanReuseOriginal(OfficeDocument document, SourceFile? source, DocumentFormat format, WorkbookSaveView view)
     {
         if (source is null || format != source.Format || !ReferenceEquals(document, source.Original)) return false;
-        return document is not WorkbookDocument book || !format.IsWorkbookPackage() && format != DocumentFormat.Works ||
+        return document is not WorkbookDocument book || !format.IsWorkbookPackage() && !format.IsBinaryWorkbook() && format != DocumentFormat.Works ||
             SameWorkbookView(book, source, view);
     }
 
@@ -456,12 +465,12 @@ public static partial class DocumentStore
         if (format == DocumentFormat.Ppt && document.Kind == DocumentKind.Presentation)
             return new SavePreview(format, [new("PPT-BINARY-CONVERT", "文件格式", CompatibilityImpact.PotentialLoss,
                 "编辑后的旧版 PPT 需要另存为现代演示文稿或 JWORK 副本。")]) { RequiresNewDestination = true };
-
         bool matches = (document.Kind, format) switch
         {
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
             (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Rtf or DocumentFormat.Text or DocumentFormat.Works,
-            (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Ods or DocumentFormat.Works,
+            (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format.IsBinaryWorkbook() ||
+                format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Ods or DocumentFormat.Works,
             (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
             _ => false
         };
@@ -475,6 +484,11 @@ public static partial class DocumentStore
                     ? format != source.Format : source is null or { FromExternal: true })));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
+        if (format.IsBinaryWorkbook() && WithSavedViews(document, view) is WorkbookDocument legacy)
+        {
+            bool requiresNewDestination = BinaryWorkbook.Preview(legacy, notices);
+            return new SavePreview(format, notices.ToImmutable()) { RequiresNewDestination = requiresNewDestination };
+        }
         if (format.IsWorkbookPackage() && source is { FromExternal: true, Original: WorkbookDocument sourceWorkbook, WorkbookLayout: { } layout })
             notices.AddRange(WorkbookPackageEdit.RebuildNotices(layout, sourceWorkbook));
         if (document is TextDocument { VbaProject: not null } && !format.AllowsWordVba() && format != DocumentFormat.Works)
@@ -599,7 +613,8 @@ public static partial class DocumentStore
                 throw new NotSupportedException("加密的 Office 容器需要先解密。");
             if (storage.Contains("WordDocument")) return BinaryWord.Read(storage, Digest(bytes), token);
             if (storage.Contains("PowerPoint Document")) return BinaryPresentation.Read(storage, Digest(bytes), token);
-            throw new NotSupportedException("此 Office 二进制容器没有受支持的 Word 或 PowerPoint 文档流。");
+            if (storage.Contains("Workbook") || storage.Contains("Book")) return BinaryWorkbook.Read(storage, Digest(bytes), token);
+            throw new NotSupportedException("此 Office 二进制容器没有受支持的 Word、Excel 或 PowerPoint 文档流。");
         }
         if (RichTextFormat.Matches(prefix))
         {
@@ -663,6 +678,7 @@ public static partial class DocumentStore
                 metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
             DocumentFormat.Ods => OpenDocumentSpreadsheet.Write((WorkbookDocument)document, token,
                 metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
+            DocumentFormat.Xls or DocumentFormat.Xlt => BinaryWorkbook.Write((WorkbookDocument)document, format, token),
             DocumentFormat.Rtf => RichTextFormat.Write((TextDocument)document, token, metadataSource),
             _ when format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
                 OpenXmlFormat.Write(document, format, token),
