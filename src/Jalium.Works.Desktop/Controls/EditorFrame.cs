@@ -265,6 +265,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Notify(nameof(SaveLabel));
         Notify(nameof(SaveHint));
         Notify(nameof(StorageNeedsAttention));
+        Presence?.NotifySynchronizationState();
         Requery();
     }
 

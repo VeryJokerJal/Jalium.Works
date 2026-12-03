@@ -104,7 +104,7 @@ public sealed partial class WorksSharedDocumentSession
         var request = Request(HttpMethod.Get, FormattableString.Invariant($"/editing/{revision}"));
         if (Document.SupportsWorkbookReconciliation)
             request.Headers.Add("X-Works-Workbook-Coordinates", "1");
-        return _transport.DownloadAsync(request, output, token);
+        return _transport.DownloadAsync(request, output, token, Jalium.Works.Engine.DocumentStore.MaximumFileBytes);
     }
 
     public Task<RemoteDocumentVersion> ApplyCommandsAsync(RemoteApplyRequest value, CancellationToken token = default)

@@ -157,6 +157,9 @@ public partial class ExcelEditor
         _cellDraft = null;
     }
 
+    public override bool HasPendingInput => _cellDraft is not null || HasComposition ||
+        _panes.Any(pane => pane.Grid.HasPendingEditorInput);
+
     public override void CommitPendingInput() => CommitCellDraft();
 
     public override bool TryCommitPendingInput()

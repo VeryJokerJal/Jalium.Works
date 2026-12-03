@@ -83,6 +83,9 @@ public abstract class DocumentPane : Control, IDisposable
     }
 
     public virtual void Activate() { }
+    /// <summary>Indicates that the editor holds input which has not reached its document session.</summary>
+    public virtual bool HasPendingInput => false;
+
     public virtual void CommitPendingInput() { }
     /// <summary>Commits pending control input before an operation that uses the document snapshot.</summary>
     public virtual bool TryCommitPendingInput()

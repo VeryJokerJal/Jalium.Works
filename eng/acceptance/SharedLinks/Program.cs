@@ -36,6 +36,11 @@ if (args.Contains("--draft"))
     await SharedDraftProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
     return;
 }
+if (args.Contains("--synchronization"))
+{
+    await SharedSynchronizationProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
+    return;
+}
 if (args.Contains("--presentation-merge"))
 {
     await SharedPresentationMergeProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);

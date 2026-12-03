@@ -129,6 +129,7 @@ public partial class WordEditor
         public WorksCommand ResetCrop { get; }
         public WorksCommand Delete { get; }
         public bool IsOpen => _isOpen;
+        internal bool HasPendingChange => _changed;
         public Visibility Visibility => UiState.Visible(IsOpen);
         public bool IsReadOnly => !_owner.CanEdit;
         public bool IsEditable => _owner.CanEdit;

@@ -255,6 +255,12 @@ public partial class WordEditor : DocumentPane
         var selectionStart = CaptureTextPosition(_editor.Selection.Start);
         var selectionEnd = CaptureTextPosition(_editor.Selection.End);
         bool wasSelected = !_editor.Selection.IsEmpty;
+        if (Session?.IsSharedMerge(snapshot.Revision) == true && _displayed is { } before)
+        {
+            caret = MapSharedTextPosition(caret, before, document, stickToFollowingText: true);
+            selectionStart = MapSharedTextPosition(selectionStart, before, document, stickToFollowingText: true);
+            selectionEnd = MapSharedTextPosition(selectionEnd, before, document, stickToFollowingText: false);
+        }
         _projecting = true;
         try
         {

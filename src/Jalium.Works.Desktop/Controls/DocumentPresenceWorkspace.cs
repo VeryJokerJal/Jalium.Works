@@ -15,7 +15,7 @@ internal sealed class PresencePane : Control
         new FrameworkPropertyMetadata(typeof(PresencePane)));
 }
 
-internal sealed class DocumentPresenceWorkspace : Bindable
+internal sealed partial class DocumentPresenceWorkspace : Bindable
 {
     private readonly DocumentTab _tab;
     private readonly IWorksPresenceSurface? _surface;
@@ -46,6 +46,8 @@ internal sealed class DocumentPresenceWorkspace : Bindable
             _retryAfter = default;
             Tick(null, EventArgs.Empty);
         }, () => Access is RemoteLinkAccess.Comment or RemoteLinkAccess.Edit);
+        ToggleSynchronization = new(SetSynchronization, () => _tab.Document.SharedStorage is { } storage &&
+            (storage.AutomaticSynchronization || storage.IsConnected && !storage.Draft.HasConflict));
         _clock = new DispatcherTimer(DispatcherPriority.Background, tab.Frame.Dispatcher) { Interval = TimeSpan.FromSeconds(1) };
         _clock.Tick += Tick;
         _clock.Start();
@@ -76,7 +78,9 @@ internal sealed class DocumentPresenceWorkspace : Bindable
 
     private void Tick(object? sender, EventArgs args)
     {
-        if (_closed || !_exchange.IsCompleted || DateTimeOffset.UtcNow < _retryAfter) return;
+        if (_closed) return;
+        ScheduleSynchronization();
+        if (!_exchange.IsCompleted || DateTimeOffset.UtcNow < _retryAfter) return;
         var connection = _tab.Document.PresenceConnection;
         if (!ReferenceEquals(connection, _connection))
         {
@@ -206,6 +210,7 @@ internal sealed class DocumentPresenceWorkspace : Bindable
         Notify(nameof(ModeAction));
         Notify(nameof(ModeVisibility));
         ToggleMode.Requery();
+        NotifySynchronizationState();
     }
 
     private static string? DescribePreviewLocation(RemotePresenceLocation? location) => location switch
@@ -239,7 +244,7 @@ internal sealed class DocumentPresenceWorkspace : Bindable
         _surface?.ShowPresencePeers([]);
         try
         {
-            await _exchange.ConfigureAwait(false);
+            await Task.WhenAll(_exchange, _synchronization).ConfigureAwait(false);
             if (_connection is { } connection)
             {
                 using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(1));

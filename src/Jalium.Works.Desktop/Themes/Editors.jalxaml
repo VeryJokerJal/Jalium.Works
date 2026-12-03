@@ -139,6 +139,21 @@
                          Visibility="{Binding StatusVisibility}" automation:AutomationProperties.LiveSetting="Polite" />
               <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="30" Margin="0,8,0,0" HorizontalAlignment="Left"
                                   Content="{Binding ModeAction}" Command="{Binding ToggleMode}" Visibility="{Binding ModeVisibility}" />
+              <Border Visibility="{Binding SynchronizationVisibility}" Background="{DynamicResource Works.Surface}"
+                      BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,11,0,0">
+                <DockPanel LastChildFill="True">
+                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29"
+                                      VerticalAlignment="Center" Margin="8,0,0,0" Padding="9,0"
+                                      Content="{Binding SynchronizationAction}" Command="{Binding ToggleSynchronization}"
+                                      IsCurrent="{Binding IsSynchronizingAutomatically}" AccessibleName="{Binding SynchronizationActionName}"
+                                      ToolTip="自动提交本机编辑并接收协作者修订" />
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="修订同步" FontWeight="SemiBold" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SynchronizationStatus}" TextWrapping="Wrap"
+                               Margin="0,3,0,0" automation:AutomationProperties.LiveSetting="Polite" />
+                  </StackPanel>
+                </DockPanel>
+              </Border>
             </StackPanel>
             <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
               <widgets:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Presence.Participant}" />

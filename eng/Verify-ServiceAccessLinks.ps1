@@ -137,6 +137,9 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'presentation-merge-service'
     Verify 'presentation-merge' '--presentation-merge'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'synchronization-service'
+    Verify 'synchronization' '--synchronization'
 }
 finally { Stop-OwnedProcess $service }
 

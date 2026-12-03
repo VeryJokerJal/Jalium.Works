@@ -63,6 +63,7 @@ public sealed partial class WordTables : Control
         }
     }
 
+    internal bool HasPendingInput => _grid?.HasPendingEditorInput == true;
     internal void Commit() => _grid?.CommitEditor();
 
     private TextTable? Current => _document?.Tables.FirstOrDefault(table => table.Id == _selected);

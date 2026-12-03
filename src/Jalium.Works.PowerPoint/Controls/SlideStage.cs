@@ -34,6 +34,7 @@ public partial class SlideStage : Control
     private Point _start;
     private SlideTranslation? _preview;
     private (Guid Picture, double Opacity)? _pictureOpacityPreview;
+    internal bool HasPendingEdit => IsDragging || IsCroppingPicture || _pictureOutline is not null || _pictureOpacityPreview is not null;
     private bool IsDragging => _dragged is not null || _transformDrag is not null || _guideDrag is not null ||
         _pictureCropDrag is not null || _pictureOutline?.Drag is not null;
 

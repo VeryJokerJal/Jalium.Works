@@ -36,6 +36,7 @@ public partial class CellGrid
 
     internal ICellGridEditHost? EditHost { get; set; }
     internal bool IsComposing => _editing && _inputComposition?.IsComposing == true;
+    internal bool HasPendingEditorInput => _editing;
 
     private void BindInlineEditor()
     {

@@ -50,7 +50,9 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
 {
     private SharedDocumentConnection? _connection = connection;
     private Failure _failure;
-    private bool _syncing;
+    private int _transfers;
+    internal bool AutomaticSynchronization { get; set; }
+    internal bool IsTransferring => _transfers != 0;
 
     internal WorksSharedDraft Draft { get; } = draft;
     internal bool IsConnected => _connection is not null;
@@ -65,7 +67,7 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
     internal string Status(DocumentSession working)
     {
         bool stored = Draft.StoredWorkingRevision == working.Snapshot.Revision && File.Exists(Draft.Path);
-        if (_syncing) return "正在同步到文件空间…";
+        if (IsTransferring) return "正在同步到文件空间…";
         if (_failure == Failure.LocalWrite) return "本地保存失败";
         if (Draft.HasConflict || _failure == Failure.Conflict)
             return stored ? "修订冲突 · 已保存本地草稿" : "修订冲突 · 新修改尚未保存";
@@ -106,23 +108,25 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         }
     }
 
-    internal async Task<RemoteDocumentVersion?> SaveAsync(DocumentSession working, Action refreshStatus, CancellationToken token)
+    internal Task<RemoteDocumentVersion?> SaveAsync(DocumentSession working, Action refreshStatus, CancellationToken token) =>
+        TransferAsync(working, (session, cancellation) => Draft.SubmitAsync(session, working, cancellation), refreshStatus, token);
+
+    internal Task<SharedSynchronizationResult?> SynchronizeAsync(DocumentSession working, SharedSnapshotAdoption adoption,
+        Action refreshStatus, CancellationToken token) =>
+        TransferAsync(working, (session, cancellation) => Draft.SynchronizeAsync(session, working, adoption, cancellation), refreshStatus, token);
+
+    private async Task<T> TransferAsync<T>(DocumentSession working, Func<WorksSharedDocumentSession, CancellationToken, Task<T>> transfer,
+        Action refreshStatus, CancellationToken token)
     {
         if (_connection is not { } connection) throw new InvalidOperationException("请先重新连接此共享文档。");
-        _syncing = true;
+        _transfers++;
         _failure = Failure.None;
         refreshStatus();
         try
         {
-            if (Draft.StoredWorkingRevision != working.Snapshot.Revision || !File.Exists(Draft.Path))
+            if (HasChanges(working) && (Draft.StoredWorkingRevision != working.Snapshot.Revision || !File.Exists(Draft.Path)))
                 await CheckpointAsync(working, token);
-            var authorized = await connection.AuthorizeAsync(token);
-            try { return await Draft.SubmitAsync(authorized, working, token); }
-            catch (WorksSdkException error) when (error.Diagnostic.Code is "SHARE_SESSION_REQUIRED" or "SHARE_SESSION_EXPIRED")
-            {
-                await connection.RenewAsync(token);
-                return await Draft.SubmitAsync(connection.Session, working, token);
-            }
+            return await connection.UseAsync(transfer, token);
         }
         catch (WorksSdkException error)
         {
@@ -134,7 +138,7 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
                 _ when error.Diagnostic.Retryable => Failure.Connection,
                 _ => Failure.Submission
             };
-            if (_failure == Failure.Access)
+            if (_failure == Failure.Access && ReferenceEquals(_connection, connection))
             {
                 _connection?.Dispose();
                 _connection = null;
@@ -158,7 +162,7 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
         }
         finally
         {
-            _syncing = false;
+            _transfers--;
             refreshStatus();
         }
     }

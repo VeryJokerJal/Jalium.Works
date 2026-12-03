@@ -52,7 +52,7 @@ public partial class WordEditor
         public WorksCommand ApplyCommand { get; }
         public WorksCommand DiscardCommand { get; }
 
-        private bool Changed => _draft != _loaded;
+        internal bool Changed => _draft != _loaded;
         public bool IsReadOnly => !_owner.CanEdit;
         public bool IsEditable => !IsReadOnly;
         public bool HeaderReadOnly => IsReadOnly || InheritHeader;

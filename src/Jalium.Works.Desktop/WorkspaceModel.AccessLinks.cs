@@ -87,6 +87,11 @@ internal sealed partial class WorkspaceModel
         return false;
     }
 
+    internal bool CanSynchronizeSharedTab(DocumentTab tab) =>
+        _initialized && !_group.IsChangingWindows && !_window.IsClosingWorkspace && !tab.Busy &&
+        !_closingTabs.Contains(tab) && Tabs.Contains(tab);
+
+
     private async Task CheckpointSharedDraftAsync(DocumentTab tab, SharedDocumentStorage shared)
     {
         var document = tab.Document;

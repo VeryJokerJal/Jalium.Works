@@ -827,6 +827,14 @@ SDK 调用者可将从共同基线打开并编辑的 JWORK 流交给 `MergeWordE
 
 `WorksSharedDocumentSession` 和 `WorksDocumentClient` 均提供 `AcquirePresentationWriteLeaseAsync` 与 `ReleasePresentationWriteLeaseAsync`。获取锁时传入当前服务修订和准备提交的幂等键。持有者可以用相同参数续期。提交成功会自动释放锁，放弃操作时也可主动释放。桌面通过草稿 SDK 在当前基线提交分组、层级、页面结构、分节、动画和母版等改动时获取锁。其他持有有效编辑权限的协作者遇到锁定可重试，草稿内容仍保留在本机。 [服务规则和租期](Service.md#powerpoint-共享对象合并)
 
+### 共享编辑实时同步
+
+`WorksSharedDraft.SynchronizeAsync` 可由宿主在轮询期间调用。待提交或已编辑的会话先保存冻结的请求和幂等键，再提交修订。干净的会话在发现较新的服务修订时下载编辑副本，应用前再次检查本机会话的快照。返回的 `SharedSynchronizationResult` 包含服务修订以及它来自本次提交还是接收。无可应用的更新时返回空值。
+
+接收新修订会尝试把本机撤销与重做记录重放到新基线上。无法安全重放的旧历史会裁掉，通过 `UndoHistoryTrimmed` 报告。可重放的撤销保留其他协作者的修改。提交仍使用 Word、Excel 和 PowerPoint 各自的合并规则。修订冲突保留草稿供另存和核对。
+
+桌面从协作者面板开启或暂停同步。开启设置用于当前已打开的共享编辑会话。上传等待短暂的输入间隔，接收更新时复核工作视图是否仍有未应用的输入。重启并恢复的草稿可以重新开启同步。断开连接或响应丢失时保留原始待提交请求，重新授权后可以继续重放。 [服务端的协作会话](Service.md#协作会话)
+
 ### 离线共享草稿
 
 `WorksSharedDraft.Create` 将已授权的编辑会话与宿主指定的草稿路径关联。宿主可以对由共享 JWORK 快照打开的 `DocumentSession` 调用 `CheckpointAsync`，保留当前内容和基线修订。`SubmitAsync` 在发送前原子保存待提交的字节和幂等键。本地写入出错时，工作会话继续保留编辑内容。

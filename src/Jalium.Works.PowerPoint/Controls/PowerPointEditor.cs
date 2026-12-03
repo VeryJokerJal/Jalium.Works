@@ -179,6 +179,9 @@ public partial class PowerPointEditor : DocumentPane
         _searchBox?.SelectAll();
     }
 
+    public override bool HasPendingInput => _tools.InspectorDirty || _tools.Table.Dirty || _tools.Actions.Dirty ||
+        _tools.Transitions.Dirty || _tools.RichText.Dirty || _stage?.HasPendingEdit == true || _pastingImages || _reviewingClipboard;
+
     public override void CommitPendingInput() => TryCommitPendingInput();
     public override bool TryCommitPendingInput() => TryCommitInput() && _tools.Picture.CommitTransparency() &&
         (_stage?.CommitPictureCrop() ?? true);
