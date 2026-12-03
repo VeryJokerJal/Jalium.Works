@@ -1,8 +1,10 @@
+using System.IO.Compression;
 using System.Text;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
 using Jalium.Works.Mail;
 using Jalium.Works.Notes;
+using Jalium.Works.Sdk;
 using Jalium.Works.Word;
 
 internal static class OfficeAuthoringExample
@@ -13,6 +15,7 @@ internal static class OfficeAuthoringExample
         Directory.CreateDirectory(directory);
         await VerifyFormulaAsync(directory, token);
         await VerifyProofingAsync(directory, token);
+        await VerifyWordPackageSaveAsync(directory, token);
         await VerifyInkAsync(directory, token);
         await VerifyCalendarAsync(directory, token);
         Console.WriteLine("OFFICE_AUTHORING_OK");
@@ -56,6 +59,38 @@ internal static class OfficeAuthoringExample
         await using var reopened = await WordSdk.OpenAsync(path, token);
         if (WordSdk.GetDocument(reopened).Paragraphs[0] is not { Text: "Please receive the files.", Proofing.Language: "en-US" })
             throw new InvalidDataException("The corrected DOCX lost its text or proofreading language.");
+    }
+
+    private static async Task VerifyWordPackageSaveAsync(string directory, CancellationToken token)
+    {
+        var paragraph = TextParagraph.Create("Quarterly budget review");
+        await using var seed = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new()));
+        string path = Path.Combine(directory, "Budget.dotx");
+        await seed.SaveAsync(path, cancellationToken: token);
+        byte[] originalStyles = ReadStyles(path);
+
+        await using var template = await WordSdk.OpenAsync(path, token);
+        var replacement = new ReplaceTextRanges([new(paragraph.Id, 10, "budget", "forecast")], "SDK example", DateTimeOffset.UnixEpoch);
+        var command = new ApplyRequest(template.DocumentId, template.GetSnapshot().Revision, Guid.NewGuid(), "authoring", [replacement]);
+        var changed = template.ApplyCommands(command);
+        var preview = template.PreviewSave(path);
+        if (!changed.Changed || preview.RequiresConfirmation || !preview.Notices.Any(notice => notice.Code == "DOC-PACKAGE-PRESERVED"))
+            throw new InvalidDataException("A body-only edit to a Word template requires an original-package save.");
+        await template.SaveAsync(path, cancellationToken: token);
+
+        await using var reopened = await WordSdk.OpenAsync(path, token);
+        if (reopened.SourceFormat != DocumentFormat.Dotx || WordSdk.GetDocument(reopened).Paragraphs.Single() is not
+            { Text: "Quarterly forecast review", Id: var id } || id != paragraph.Id || !ReadStyles(path).AsSpan().SequenceEqual(originalStyles))
+            throw new InvalidDataException("The Word template lost its format, paragraph identity, or original styles.");
+
+        static byte[] ReadStyles(string path)
+        {
+            using var zip = ZipFile.OpenRead(path);
+            using var source = zip.GetEntry("word/styles.xml")!.Open();
+            using var bytes = new MemoryStream();
+            source.CopyTo(bytes);
+            return bytes.ToArray();
+        }
     }
 
     private static async Task VerifyInkAsync(string directory, CancellationToken token)

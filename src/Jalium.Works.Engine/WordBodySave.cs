@@ -10,7 +10,18 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
-        if (before.Paragraphs.Length != after.Paragraphs.Length || after with { Paragraphs = before.Paragraphs } != before)
+        // Body edits can rebuild collections while rebasing their anchors, even when the values stay the same.
+        if (before.Paragraphs.Length != after.Paragraphs.Length || after with
+            {
+                Paragraphs = before.Paragraphs,
+                Tables = ReuseUnchanged(before.Tables, after.Tables),
+                Figures = ReuseUnchanged(before.Figures, after.Figures),
+                SectionBreaks = ReuseUnchanged(before.SectionBreaks, after.SectionBreaks),
+                Notes = ReuseUnchanged(before.Notes, after.Notes),
+                Revisions = ReuseUnchanged(before.Revisions, after.Revisions),
+                CommentThreads = ReuseUnchanged(before.CommentThreads, after.CommentThreads),
+                EditableRanges = ReuseUnchanged(before.EditableRanges, after.EditableRanges)
+            } != before)
             return null;
         var changes = ImmutableArray.CreateBuilder<WordParagraphTextChange>();
         for (int index = 0; index < before.Paragraphs.Length; index++)
@@ -18,8 +29,16 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             var previous = before.Paragraphs[index];
             var current = after.Paragraphs[index];
             if (current == previous) continue;
-            if (current with { Runs = previous.Runs } != previous || !layout.TextParagraphs.TryGetValue(previous.Id, out int position))
+            if (current with
+                {
+                    Runs = previous.Runs,
+                    Links = ReuseUnchanged(previous.Links, current.Links),
+                    Bookmarks = ReuseUnchanged(previous.Bookmarks, current.Bookmarks),
+                    Fields = ReuseUnchanged(previous.Fields, current.Fields)
+                } != previous)
                 return null;
+            if (current.Runs.AsSpan().SequenceEqual(previous.Runs.AsSpan())) continue;
+            if (!layout.TextParagraphs.TryGetValue(previous.Id, out int position)) return null;
             var baseline = GroupText(previous.Runs);
             var edited = GroupText(current.Runs);
             if (baseline.IsEmpty || baseline.Length != edited.Length ||
@@ -29,6 +48,9 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         }
         return new(changes.ToImmutable());
     }
+
+    private static ImmutableArray<T> ReuseUnchanged<T>(ImmutableArray<T> original, ImmutableArray<T> edited) where T : IEquatable<T> =>
+        original == edited || original.AsSpan().SequenceEqual(edited.AsSpan()) ? original : edited;
 
     internal static ImmutableArray<WordTextGroup> GroupText(ImmutableArray<TextRun> runs)
     {

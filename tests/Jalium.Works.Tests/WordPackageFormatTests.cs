@@ -1,4 +1,5 @@
 using System.IO.Compression;
+using System.Runtime.InteropServices;
 using DocumentFormat.OpenXml;
 using DocumentFormat.OpenXml.Packaging;
 using DocumentFormat.OpenXml.Validation;
@@ -99,7 +100,16 @@ public sealed class WordPackageFormatTests
             Replace(edit, 3, "get dra", "GET re🧭");
             Assert.False(edit.PreviewSave(file).RequiresConfirmation);
             await edit.SaveAsync(file);
-            Replace(edit, 0, "BudGET", "季度");
+            var edited = WordSdk.GetDocument(edit).Paragraphs;
+            var replacement = edited[0] with
+            {
+                Runs = TextFields.ReplaceRuns(edited[0], 0, "BudGET".Length, "季度"),
+                Links = ImmutableCollectionsMarshal.AsImmutableArray(new ParagraphLink[0]),
+                Bookmarks = ImmutableCollectionsMarshal.AsImmutableArray(new ParagraphBookmark[0]),
+                Fields = ImmutableCollectionsMarshal.AsImmutableArray(new TextField[0])
+            };
+            Apply(edit, new ReplaceParagraphs(edited.SetItem(0, replacement), UseSuppliedFields: true, UseSuppliedNavigation: true));
+            Assert.Contains(edit.PreviewSave(file).Notices, item => item.Code == "DOC-PACKAGE-PRESERVED");
             await edit.SaveAsync(file);
 
             var after = Parts(file);
