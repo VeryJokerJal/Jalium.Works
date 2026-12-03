@@ -26,6 +26,13 @@ $owner = New-Principal $tenant
 $member = New-Principal $tenant
 $foreign = New-Principal ([guid]::NewGuid())
 @($owner.Config, $member.Config, $foreign.Config) | ConvertTo-Json | Set-Content -LiteralPath $keyFile -Encoding utf8
+$legacyFolder = [guid]::NewGuid()
+$tenantDirectory = Join-Path $data ("documents/" + $tenant.ToString('N'))
+[void](New-Item -Path $tenantDirectory -ItemType Directory)
+@{
+    schema = 1; revision = 7; teams = @(); placements = @(); activity = @()
+    folders = @(@{ id = $legacyFolder; owner = $owner.Config.subjectId; teamId = $null; parentId = $null; name = 'Existing directory' })
+} | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath (Join-Path $tenantDirectory 'workspace.json') -Encoding utf8
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
 try {
     $listener.Start()
@@ -71,6 +78,7 @@ function Verify([string] $Name, [string] $Mode = '') {
     $child = Launch $probe "$origin ""$proof"" $Mode $native" @{
         WORKS_LINK_OWNER_TOKEN = $owner.Token; WORKS_LINK_MEMBER_TOKEN = $member.Token
         WORKS_LINK_FOREIGN_TOKEN = $foreign.Token; WORKS_LINK_MEMBER_ID = [string]$member.Config.subjectId
+        WORKS_LINK_LEGACY_FOLDER = $legacyFolder.ToString()
     } $Name
     try {
         if (!$child.WaitForExit(90000)) { throw 'The shared-links probe did not finish.' }
@@ -83,9 +91,22 @@ function Verify([string] $Name, [string] $Mode = '') {
 $service = $null
 try {
     $service = Start-Service 'service'
+    $ownerHeaders = @{ Authorization = "Bearer $($owner.Token)" }
+    $newDocument = Invoke-RestMethod ($origin + 'v1/documents') -Method Post -ContentType 'application/octet-stream' -Headers @{
+        Authorization = $ownerHeaders.Authorization; 'X-Works-Filename' = 'Existing document.txt'; 'Idempotency-Key' = [guid]::NewGuid().ToString()
+    } -Body ([Text.Encoding]::UTF8.GetBytes('Archive fixture predating link storage.'))
     Verify 'probe'
     Stop-OwnedProcess $service
+    $documentId = ([guid]$newDocument.id).ToString('N')
+    $manifestPath = Join-Path $tenantDirectory "$documentId/versions.json"
+    $oldManifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json -AsHashtable -Depth 64
+    if ($oldManifest.links.Count -ne 0) { throw 'The pre-link archive fixture already has links.' }
+    [void]$oldManifest.Remove('links')
+    $oldManifest | ConvertTo-Json -Depth 64 | Set-Content -LiteralPath $manifestPath -Encoding utf8
     $service = Start-Service 'restart'
+    $restored = Invoke-RestMethod ($origin + "v1/documents/$($newDocument.id)") -Headers $ownerHeaders
+    if ($restored.currentVersion.sha256 -ne $newDocument.currentVersion.sha256) { throw 'A pre-link manifest lost its archived version.' }
+    Write-Output 'Verified an archive manifest from before link storage.'
     Verify 'persisted' '--restart'
     Verify 'folder' '--folders'
     Stop-OwnedProcess $service

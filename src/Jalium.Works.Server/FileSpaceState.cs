@@ -12,8 +12,14 @@ internal sealed record FileSpaceTeam(Guid Id, Guid Owner, string Name, Immutable
 
 internal sealed record FileSpaceFolder(Guid Id, Guid Owner, Guid? TeamId, Guid? ParentId, string Name)
 {
-    public ImmutableDictionary<Guid, DocumentArchive.ArchiveLink> Links { get; init; } =
+    private readonly ImmutableDictionary<Guid, DocumentArchive.ArchiveLink> _links =
         ImmutableDictionary<Guid, DocumentArchive.ArchiveLink>.Empty;
+
+    public ImmutableDictionary<Guid, DocumentArchive.ArchiveLink> Links
+    {
+        get => _links;
+        init => _links = value ?? ImmutableDictionary<Guid, DocumentArchive.ArchiveLink>.Empty;
+    }
 }
 internal sealed record FileSpacePlacement(Guid DocumentId, Guid? TeamId, Guid? FolderId, string? Name, DateTimeOffset? TrashedAt);
 internal sealed record PrivateFileActivity(Guid Subject, Guid DocumentId, bool Favorite, DateTimeOffset? LastOpenedAt);
@@ -67,7 +73,7 @@ internal static class FileSpaceStore
         foreach (var folder in state.Folders)
         {
             if (folder.Id == Guid.Empty || folder.Owner == Guid.Empty || !ValidName(folder.Name, 120) ||
-                folder.Links is null || folder.Links.Count > DocumentArchive.MaximumAccessLinks ||
+                folder.Links.Count > DocumentArchive.MaximumAccessLinks ||
                 folder.Links.Any(pair => !DocumentArchive.ValidStoredLink(pair.Key, pair.Value)) ||
                 folder.TeamId is { } team && (!teams.TryGetValue(team, out var space) || space.Owner != folder.Owner) ||
                 !folders.TryAdd(folder.Id, folder) || !names.Add((folder.TeamId, folder.ParentId, folder.Owner, NameKey(folder.Name)))) throw Invalid();

@@ -23,6 +23,16 @@ internal static class FolderLinkProof
         Guid memberId = (await memberFiles.GetAsync()).SubjectId;
         var expiry = DateTimeOffset.UtcNow.AddHours(1);
 
+        if (Guid.TryParse(Environment.GetEnvironmentVariable("WORKS_LINK_LEGACY_FOLDER"), out var legacy))
+        {
+            var existing = (await ownerFiles.GetAsync()).Folders.Single(folder => folder.Id == legacy);
+            Require(existing.Name == "Existing directory" && (await ownerFiles.ListFolderLinksAsync(legacy)).Links.IsEmpty,
+                "A workspace from before link storage lost its directory metadata.");
+            var upgrade = await ownerFiles.CreateFolderLinkAsync(legacy, new(RemoteLinkAudience.Anyone, RemoteLinkAccess.View, expiry));
+            await ownerFiles.RevokeFolderLinkAsync(legacy, upgrade.Link.Id);
+            Console.WriteLine("Verified link operations on a directory from before link storage.");
+        }
+
         var team = (await ChangeAsync(ownerFiles, new CreateFileTeam("Fixture Design Team"))).AffectedId;
         await ChangeAsync(ownerFiles, new SetFileTeamMember(team, memberId, true));
         var root = (await ChangeAsync(ownerFiles, new CreateRemoteFileFolder(team, null, "Planning"))).AffectedId;
