@@ -1,14 +1,38 @@
 using System.Collections.Immutable;
 using System.Net.Http.Json;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Sdk;
 
-public sealed record RemoteReviewTarget(Guid Id, string Label, string? Excerpt = null, string? Cell = null, bool CanPost = true);
+public sealed record RemoteReviewTarget(Guid Id, string Label, string? Excerpt = null, string? Cell = null, bool CanPost = true)
+{
+    public int? PdfPageNumber { get; init; }
+}
 
 public sealed record RemoteReviewMessage(Guid ThreadId, Guid Id, string Author, string Body,
-    DateTimeOffset? CreatedAt, bool IsReply, bool IsResolved);
+    DateTimeOffset? CreatedAt, bool IsReply, bool IsResolved)
+{
+    public RemotePdfReviewMarkup? PdfMarkup { get; init; }
+    public bool CanReply { get; init; } = true;
+}
 
-/// <summary>A page of discussion on a paragraph, worksheet cell, or visible slide.</summary>
+public enum RemotePdfReviewKind { Note, Highlight, Underline, Ink, Stamp }
+
+/// <summary>Coordinates are normalized to the rotated visible crop box, with the origin at its upper left.</summary>
+public readonly record struct RemotePdfReviewPoint(double X, double Y);
+public readonly record struct RemotePdfReviewBox(double Left, double Top, double Right, double Bottom);
+
+public sealed record RemotePdfReviewMarkup(RemotePdfReviewKind Kind, RemotePdfReviewBox Bounds);
+
+/// <summary>On a PDF page, omit bounds for a page note or when replying to an existing thread.</summary>
+public sealed record RemotePdfReviewPlacement(int PageNumber, RemotePdfReviewKind Kind = RemotePdfReviewKind.Note,
+    RemotePdfReviewBox? Bounds = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<RemotePdfReviewPoint> Stroke { get; init; } = [];
+}
+
+/// <summary>A page of discussion on a paragraph, worksheet cell, visible slide, or PDF page.</summary>
 public sealed record RemoteReviewPage(long Revision, int Position, int TargetCount, RemoteReviewTarget? Target,
     int Offset, int MessageCount, ImmutableArray<RemoteReviewMessage> Messages)
 {
@@ -18,7 +42,11 @@ public sealed record RemoteReviewPage(long Revision, int Position, int TargetCou
 
 /// <summary>Appends a comment or reply to a target obtained from the current review revision.</summary>
 public sealed record RemoteReviewPost(long BaseRevision, Guid IdempotencyKey, Guid TargetId, string Body,
-    string? Cell = null, Guid? ThreadId = null, string? Quote = null);
+    string? Cell = null, Guid? ThreadId = null, string? Quote = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemotePdfReviewPlacement? PdfPlacement { get; init; }
+}
 
 public sealed partial class WorksSharedDocumentSession
 {

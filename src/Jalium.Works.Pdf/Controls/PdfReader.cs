@@ -57,6 +57,7 @@ public partial class PdfReader : DocumentPane
 
     public event EventHandler<string>? PageCopySaved;
     internal int CurrentPageNumber => _page + 1;
+    internal event Action<int>? ReviewPageChanged;
 
     public override void OnApplyTemplate()
     {
@@ -235,6 +236,8 @@ public partial class PdfReader : DocumentPane
         double zoom = Zoom;
         if (_page != page)
         {
+            CancelReviewPlacement();
+            SetAnnotationCue(null);
             _copy.Cancel();
             ResetPageLinks();
             ReplaceBitmap(null);
@@ -301,6 +304,7 @@ public partial class PdfReader : DocumentPane
         RefreshContentEdit();
         _tools.NotifySearchGeometry();
         _tools.Requery();
+        if (_pdf is not null) ReviewPageChanged?.Invoke(_page + 1);
     }
 
     protected override void OnZoomChanged() { if (_pdf is { } pdf) _ = RenderAsync(PageForView(pdf.PageCount)); }

@@ -114,8 +114,8 @@ internal sealed partial class DocumentArchive
         if (place.TrashedAt.HasValue || !IsInSharedFolder(share, place.FolderId)) throw LinkUnavailable();
         var record = await ReadAsync(ticket.Identity.Tenant, id, token);
         if (record is null || record.Owner != share.Folder.Owner) throw LinkUnavailable();
-        var link = record.Kind == DocumentKind.Pdf
-            ? share.Link with { Public = share.Link.Public with { Access = RemoteLinkAccess.View } }
+        var link = record.Kind == DocumentKind.Pdf && share.Link.Public.Access == RemoteLinkAccess.Edit
+            ? share.Link with { Public = share.Link.Public with { Access = RemoteLinkAccess.Comment } }
             : share.Link;
         return (record, link);
     }

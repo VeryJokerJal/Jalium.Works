@@ -173,7 +173,7 @@ internal sealed partial class RemoteFilesWorkspace
             }
             var file = shared.Document;
             bool canEdit = file.Access == RemoteLinkAccess.Edit;
-            bool canReview = file.Access != RemoteLinkAccess.View && file.Kind != DocumentKind.Pdf;
+            bool canReview = file.Access != RemoteLinkAccess.View;
             string permission = canEdit ? "可编辑" : canReview ? "可查看与批注" : "可查看";
             var dialog = new ContentDialog
             {

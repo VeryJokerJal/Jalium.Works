@@ -14,7 +14,7 @@ internal sealed class SharedReviewPane : Control
         new FrameworkPropertyMetadata(typeof(SharedReviewPane)));
 }
 
-internal sealed class SharedReviewWorkspace : Bindable, IDisposable
+internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
 {
     private readonly HttpClient _connection;
     private readonly Func<CancellationToken, Task<WorksSharedDocumentSession>> _renew;
@@ -48,6 +48,9 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
         NextMessages = Command(ct => ReadAsync(_page.Position, _page.Target?.Cell, _page.NextOffset ?? 0, ct), () => _page.NextOffset.HasValue);
         Post = Command(PostAsync, CanPost, allowPending: true);
         CancelReply = new(() => SetReply(null), () => !_busy && _pending is null);
+        PlacePdfMark = new(BeginPdfMark, () => !_busy && _pending is null && _pdfReader is not null &&
+            _page.Target is { CanPost: true, PdfPageNumber: not null } && EffectiveThread is null);
+        ClearPdfMark = new(() => ResetPdfMark(), () => !_busy && _pending is null && (_pdfArmed || _pdfMark is not null));
         ShowPage(page);
     }
 
@@ -80,7 +83,7 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
     public WorksCommand Post { get; }
     public WorksCommand CancelReply { get; }
 
-    internal bool HasDraft => !string.IsNullOrWhiteSpace(Body) || _pending is not null;
+    internal bool HasDraft => !string.IsNullOrWhiteSpace(Body) || _pending is not null || _pdfMark is not null;
     private bool IsWorksheet => _kind == DocumentKind.Workbook;
     private Guid? EffectiveThread => _reply ?? (IsWorksheet ? _page.Messages.FirstOrDefault()?.ThreadId : null);
 
@@ -88,7 +91,7 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
         new(() => _ = RunAsync(action), () => !_busy && !_disposed && (allowPending || _pending is null) && (enabled?.Invoke() ?? true));
 
     private bool CanPost() => _pending is not null ||
-        _page.Target is { CanPost: true } target && !string.IsNullOrWhiteSpace(Body) &&
+        _page.Target is { CanPost: true } target && CanComposePost() &&
         (!IsWorksheet || Cell.Trim().Equals(target.Cell, StringComparison.OrdinalIgnoreCase)) &&
         int.TryParse(Position, NumberStyles.None, CultureInfo.InvariantCulture, out int position) && position == _page.Position;
 
@@ -111,12 +114,16 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
 
     private async Task PostAsync(CancellationToken token)
     {
-        _pending ??= new(_page.Revision, Guid.NewGuid(), _page.Target!.Id, Body.Trim(), _page.Target.Cell, EffectiveThread,
-            QuoteVisibility == Visibility.Visible ? Quote.Trim() : null);
+        _pending ??= new RemoteReviewPost(_page.Revision, Guid.NewGuid(), _page.Target!.Id, Body.Trim(), _page.Target.Cell,
+            EffectiveThread, QuoteVisibility == Visibility.Visible ? Quote.Trim() : null)
+        {
+            PdfPlacement = _page.Target.PdfPageNumber is { } page
+                ? RequestPdfPlacement(page) : null
+        };
         var request = _pending;
         RemoteDocumentVersion accepted;
         try { accepted = await UseSessionAsync((session, ct) => session.PostReviewAsync(request, ct), token); }
-        catch (WorksSdkException error) when (error.Diagnostic.Code is "REVISION_CONFLICT" or "INVALID_ARGUMENT" or "SHARE_PERMISSION_DENIED" or "SHARE_UNAVAILABLE")
+        catch (WorksSdkException error) when (error.Diagnostic.Code is "REVISION_CONFLICT" or "INVALID_ARGUMENT" or "SHARE_PERMISSION_DENIED" or "SHARE_UNAVAILABLE" or "SHARE_REVIEW_UNSUPPORTED")
         {
             _pending = null;
             if (error.Diagnostic.Code == "REVISION_CONFLICT")
@@ -127,6 +134,7 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
         if (Body.Trim() == request.Body) Body = "";
         if (Quote.Trim() == request.Quote) Quote = "";
         SetReply(null);
+        if (request.PdfPlacement is not null) ResetPdfMark();
         try
         {
             int offset = request.ThreadId.HasValue ? _page.Offset : _page.MessageCount;
@@ -156,12 +164,17 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
     {
         if (_page.Target?.Id != page.Target?.Id || _page.Target?.Cell != page.Target?.Cell)
             _reply = null;
+        if (IsPdf && (_page.Target?.Id != page.Target?.Id || _page.Revision != page.Revision))
+            ResetPdfMark();
         _page = page;
+        if (page.Target?.PdfPageNumber is { } pdfPage) _pdfReader?.SelectReviewPage(pdfPage);
         Position = page.Position.ToString(CultureInfo.InvariantCulture);
         Cell = page.Target?.Cell ?? "";
-        Messages = [.. page.Messages.Select(message => new ReviewRow(message.Author,
-            message.IsReply ? "回复" : "批注", message.CreatedAt?.ToLocalTime().ToString("MM-dd HH:mm") ?? "",
-            message.Body, message.IsResolved ? "已解决" : "", new(() => SetReply(message.ThreadId), () => !_busy && _pending is null)))];
+        Messages = [.. page.Messages.Select(message => new ReviewRow(message.Author, ReviewLabel(message),
+            message.CreatedAt?.ToLocalTime().ToString("MM-dd HH:mm") ?? "", message.Body, message.IsResolved ? "已解决" : "",
+            new(() => SetReply(message.ThreadId), () => !_busy && _pending is null && message.CanReply),
+            new(() => LocatePdfMark(page, message), () => !_busy && _pending is null && message.PdfMarkup is not null),
+            UiState.Visible(message.CanReply), UiState.Visible(message.PdfMarkup is not null)))];
         Notify(nameof(VersionLabel));
         Notify(nameof(TargetLabel));
         Notify(nameof(Excerpt));
@@ -175,6 +188,7 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
 
     private void SetReply(Guid? thread)
     {
+        if (IsPdf && thread.HasValue) ResetPdfMark();
         _reply = thread;
         RefreshComposer();
         Requery();
@@ -187,13 +201,20 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
         Notify(nameof(CancelReplyVisibility));
         Notify(nameof(QuoteVisibility));
         Notify(nameof(PostLabel));
+        Notify(nameof(PdfComposerVisibility));
     }
 
     private void Requery()
     {
         foreach (var command in new[] { PreviousTarget, NextTarget, Jump, LocateCell, Refresh, PreviousMessages, NextMessages, Post, CancelReply })
             command.Requery();
-        foreach (var row in Messages) row.Reply.Requery();
+        PlacePdfMark.Requery();
+        ClearPdfMark.Requery();
+        foreach (var row in Messages)
+        {
+            row.Reply.Requery();
+            row.Locate.Requery();
+        }
     }
 
     private async Task RunAsync(Func<CancellationToken, Task> action)
@@ -237,8 +258,14 @@ internal sealed class SharedReviewWorkspace : Bindable, IDisposable
         _disposed = true;
         _lifetime.Cancel();
         _lifetime.Dispose();
+        if (_pdfReader is { } pdf)
+        {
+            pdf.ReviewPageChanged -= OnPdfPageChanged;
+            pdf.ClearReviewCue();
+        }
         _connection.Dispose();
     }
 
-    internal sealed record ReviewRow(string Author, string Kind, string Time, string Body, string State, WorksCommand Reply);
+    internal sealed record ReviewRow(string Author, string Kind, string Time, string Body, string State, WorksCommand Reply,
+        WorksCommand Locate, Visibility ReplyVisibility, Visibility LocateVisibility);
 }

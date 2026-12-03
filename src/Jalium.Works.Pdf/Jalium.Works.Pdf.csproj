@@ -13,5 +13,6 @@
     <Using Include="Jalium.Works.Sdk.UI" Condition="'$(WorksJaliumUi)' == 'true'" />
     <InternalsVisibleTo Include="Jalium.Works" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />
+    <InternalsVisibleTo Include="Jalium.Works.Server" />
   </ItemGroup>
 </Project>

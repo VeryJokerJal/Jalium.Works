@@ -71,6 +71,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         if (document.SharedReview is { } review)
         {
             ReviewPane = new SharedReviewPane { DataContext = review };
+            if (Editor is PdfReader preview) review.AttachPdf(preview);
             _reviewVisible = true;
         }
         ToggleReview = new(() =>

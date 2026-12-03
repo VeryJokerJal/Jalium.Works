@@ -79,7 +79,7 @@ internal sealed class LinkDelegationManager : Control, IDisposable
             Func<Guid, CancellationToken, Task> revoke, CancellationToken token)
         {
             Name = name;
-            AccessChoices = pdfOnly ? [DelegationLabels.Access[0]] : DelegationLabels.Access;
+            AccessChoices = pdfOnly ? DelegationLabels.Access[..2] : DelegationLabels.Access;
             _list = list;
             _grant = grant;
             _revoke = revoke;

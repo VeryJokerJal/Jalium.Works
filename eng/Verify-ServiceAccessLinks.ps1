@@ -122,6 +122,9 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'delegation-restart'
     Verify 'delegation-persisted' '--delegation-restart'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'pdf-review-service'
+    Verify 'pdf-review' '--pdf-review'
 }
 finally { Stop-OwnedProcess $service }
 

@@ -15,7 +15,9 @@
         <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Body}" TextWrapping="Wrap" />
         <DockPanel LastChildFill="True" Margin="0,6,0,0">
           <widgets:WorkButton DockPanel.Dock="Right" Content="回复" Command="{Binding Reply}" Height="28"
-                              AccessibleName="回复此批注" />
+                              Visibility="{Binding ReplyVisibility}" AccessibleName="回复此批注" />
+          <widgets:WorkButton DockPanel.Dock="Right" Content="定位" Command="{Binding Locate}" Height="28" Margin="0,0,4,0"
+                              Visibility="{Binding LocateVisibility}" AccessibleName="定位 PDF 批注" />
           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding State}" VerticalAlignment="Center" />
         </DockPanel>
       </StackPanel>
@@ -77,6 +79,19 @@
               <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="512" Margin="0,0,0,5" Visibility="{Binding QuoteVisibility}"
                        PlaceholderText="引用段落中的文字（可选）" Text="{Binding Quote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                        automation:AutomationProperties.Name="共享批注引用文字" />
+              <StackPanel Visibility="{Binding PdfComposerVisibility}" Margin="0,0,0,6">
+                <DockPanel LastChildFill="True">
+                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="清除"
+                                      Visibility="{Binding PdfClearVisibility}" Command="{Binding ClearPdfMark}" Height="29" Margin="5,0,0,0"
+                                      AccessibleName="清除 PDF 批注位置" />
+                  <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="在页面上标记"
+                                      Command="{Binding PlacePdfMark}" Height="29" Margin="5,0,0,0" />
+                  <ComboBox ItemsSource="{Binding PdfMarkupKinds}" SelectedIndex="{Binding PdfMarkupIndex, Mode=TwoWay}" Height="29"
+                            automation:AutomationProperties.Name="PDF 批注类型" />
+                </DockPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PdfMarkLabel}" Visibility="{Binding PdfClearVisibility}"
+                           TextWrapping="Wrap" Margin="0,4,0,0" />
+              </StackPanel>
               <TextBox Style="{StaticResource Works.Field}" Height="74" MaxLength="8192" AcceptsReturn="True" TextWrapping="Wrap"
                        PlaceholderText="输入批注内容" Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                        automation:AutomationProperties.Name="共享批注内容" />

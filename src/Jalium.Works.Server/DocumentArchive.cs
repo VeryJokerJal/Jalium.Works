@@ -109,9 +109,28 @@ internal sealed partial class DocumentArchive
             }, token);
     }
 
-    private async Task<RemoteDocumentVersion> CommitCommandsAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
+    private Task<RemoteDocumentVersion> CommitCommandsAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
         bool allowLoss, Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
-        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token)
+        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token) =>
+        CommitPreparedVersionAsync(caller, baseline, key, signature, authorize, async (record, commentsOnly, temporary) =>
+        {
+            var before = record.Current;
+            await using var session = await OpenAsync(Blob(record, before.Sha256), before.Name, false, token);
+            var snapshot = session.GetSnapshot();
+            var edits = prepare(snapshot.Document, commentsOnly);
+            var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision,
+                key, caller.SubjectId.ToString("N"), edits, "Remote"));
+            if (!result.Changed) return new(before.Name, before.Sha256, before.Bytes, before.Format, false, result.Targets);
+            await using var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
+            var output = await session.SaveCopyAsync(destination, DocumentFormat.Works, allowLoss, token);
+            destination.Flush(flushToDisk: true);
+            return new(Path.GetFileNameWithoutExtension(record.Name) + ".jwork", output.Sha256, output.ByteLength, output.Format,
+                true, result.Targets);
+        }, token);
+
+    private async Task<RemoteDocumentVersion> CommitPreparedVersionAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
+        Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
+        Func<ArchiveDocument, bool, string, Task<PreparedVersion>> prepare, CancellationToken token)
     {
         var initial = await Locked(async () =>
         {
@@ -123,39 +142,26 @@ internal sealed partial class DocumentArchive
         }, token);
         if (initial.Replay is { } replay) return replay;
         var before = initial.Record.Current;
-
         string temporary = await BeginWork(token);
         try
         {
-            await using var session = await OpenAsync(Blob(initial.Record, before.Sha256), before.Name, false, token);
-            var snapshot = session.GetSnapshot();
-            var edits = prepare(snapshot.Document, initial.commentsOnly);
-            var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision,
-                key, caller.SubjectId.ToString("N"), edits, "Remote"));
-            WriteReceipt output;
-            if (result.Changed)
-            {
-                await using var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
-                output = await session.SaveCopyAsync(destination, DocumentFormat.Works, allowLoss, token);
-                destination.Flush(flushToDisk: true);
-            }
-            else
-                output = new WriteReceipt(before.Revision, before.Format, before.Sha256, before.Bytes, false, new SavePreview(before.Format, []));
-
+            var output = await prepare(initial.Record, initial.commentsOnly, temporary);
             return await Locked(async () =>
             {
                 var (record, _) = await authorize();
                 if (Replay(record, caller, key, signature) is { } repeated) return repeated;
                 RequireRevision(record, baseline);
-                string name = result.Changed ? Path.GetFileNameWithoutExtension(record.Name) + ".jwork" : before.Name;
-                var version = new RemoteDocumentVersion(before.Revision + 1, name, before.ModelId, DateTimeOffset.UtcNow,
-                    caller.SubjectId, output.Sha256, output.ByteLength, output.Format, Targets: result.Targets);
-                await Append(record, version, key, signature, result.Changed ? temporary : null, token);
+                var version = new RemoteDocumentVersion(before.Revision + 1, output.Name, before.ModelId, DateTimeOffset.UtcNow,
+                    caller.SubjectId, output.Sha256, output.Bytes, output.Format, Targets: output.Targets);
+                await Append(record, version, key, signature, output.HasOutput ? temporary : null, token);
                 return version;
             }, token);
         }
         finally { EndWork(temporary); }
     }
+
+    private sealed record PreparedVersion(string Name, string Sha256, long Bytes, DocumentFormat Format, bool HasOutput,
+        ImmutableArray<Guid> Targets);
 
     internal Task<RemoteDocumentVersion> RestoreAsync(ServicePrincipal caller, Guid id, RemoteRestoreRequest request, CancellationToken token)
         => Locked(async () =>

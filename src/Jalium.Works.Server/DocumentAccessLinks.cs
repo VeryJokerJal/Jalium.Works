@@ -6,6 +6,7 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
+using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
@@ -38,8 +39,8 @@ internal sealed partial class DocumentArchive
         {
             var (record, grant) = await RequireDocumentLinkManager(caller, id, token);
             observe?.Invoke(record.Current.Revision);
-            if (record.Kind == DocumentKind.Pdf && request.Access != RemoteLinkAccess.View)
-                throw Invalid("PDF 链接支持预览和按权限下载。");
+            if (record.Kind == DocumentKind.Pdf && request.Access == RemoteLinkAccess.Edit)
+                throw Invalid("PDF 链接支持查看和批注。");
             var link = BindDelegation(entry, planned, grant);
             await Commit(record with { Links = AddAccessLink(record.Links, link) }, null, token);
             return new RemoteCreatedLink(link.Public, key);
@@ -179,17 +180,18 @@ internal sealed partial class DocumentArchive
         return DescribeLink(record, link);
     }, token);
 
-    internal Task<(string Path, RemoteDocumentVersion Version, DocumentKind Kind)> SharedArtifactAsync(LinkTicket ticket, bool download,
+    internal Task<(string Path, RemoteDocumentVersion Version, DocumentKind Kind, RemoteLinkAccess Access)> SharedArtifactAsync(LinkTicket ticket, bool download,
         CancellationToken token) => Locked(async () =>
     {
         var (record, link) = await RequireLink(ticket, token);
         if (download && !link.Public.CanDownload) throw LinkForbidden("此链接未授予文件下载权限。");
         string path = Blob(record, record.Current.Sha256);
         if (!File.Exists(path)) throw Error(410, "ARTIFACT_MISSING", "当前版本的制品已不可用。", "联系文档所有者。");
-        return (path, record.Current, record.Kind);
+        return (path, record.Current, record.Kind, link.Public.Access);
     }, token);
 
-    internal async Task<Stream> OpenSharedPdfPreviewAsync(LinkTicket ticket, string path, RemoteDocumentVersion version, CancellationToken token)
+    internal async Task<Stream> OpenSharedPdfPreviewAsync(LinkTicket ticket, string path, RemoteDocumentVersion version,
+        bool showReviewMarks, CancellationToken token)
     {
         string work = await BeginWork(token);
         try
@@ -202,6 +204,14 @@ internal sealed partial class DocumentArchive
             catch (Exception error) when (error is InvalidDataException or NotSupportedException)
             {
                 throw Error(422, "SHARE_PREVIEW_UNSUPPORTED", "无法生成此 PDF 的页面预览。", "联系文档所有者获取兼容的预览版本。");
+            }
+            if (showReviewMarks)
+            {
+                try { preview = await PdfAnnotationFile.BuildReviewPreviewAsync(pdf, preview, token); }
+                catch (Exception failure) when (failure is InvalidDataException or NotSupportedException or InvalidOperationException)
+                {
+                    // Keep the authorized page-only rendition when a legacy annotation cannot be redrawn.
+                }
             }
             return await Locked(async () =>
             {
@@ -218,7 +228,8 @@ internal sealed partial class DocumentArchive
         {
             var (record, link) = await RequireLink(ticket, token);
             if (link.Public.Access == RemoteLinkAccess.Edit) return (record, false);
-            if (link.Public.Access == RemoteLinkAccess.Comment && request.Edits.All(IsLinkComment)) return (record, true);
+            if (record.Kind != DocumentKind.Pdf && link.Public.Access == RemoteLinkAccess.Comment && request.Edits.All(IsLinkComment))
+                return (record, true);
             throw LinkForbidden("此链接未授予这些编辑命令的权限。");
         }, token);
 

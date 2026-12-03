@@ -751,6 +751,24 @@ if (page.Target is { CanPost: true } target)
 
 新建 Word 批注时可传入段落中唯一匹配的 `Quote`。回复使用当前目标消息中的 `ThreadId`。同一评论请求遇到网络故障时，沿用原请求及幂等键重试。修订冲突后重新读取目标并核对内容，再用新幂等键提交。共享审阅接口返回定位信息、段落节选和批注线程，编辑快照仍由编辑权限控制。已有 Excel 传统备注的单元格会显示备注状态。 [共享审阅端点](Service.md#文件共享链接)
 
+### 共享 PDF 批注
+
+PDF 的审阅位置为一开始编号的物理页。评论链接允许读取该页可见批注、追加批注和回复。新标记的坐标从旋转后可见裁剪框的左上角开始，在每条轴上使用 0 到 1 的范围。手绘轨迹使用相同坐标系。页级便笺可以省略边界。
+
+```csharp
+var page = await shared.ReadReviewAsync(position: 2, token: token);
+if (page.Target is { CanPost: true, PdfPageNumber: { } number } target)
+{
+    var post = new RemoteReviewPost(page.Revision, Guid.NewGuid(), target.Id, "请核对此处。")
+    {
+        PdfPlacement = new(number, RemotePdfReviewKind.Highlight, new(.20, .24, .56, .35))
+    };
+    await shared.PostReviewAsync(post, token);
+}
+```
+
+回复设置 `ThreadId` 并提供当前页码，区域由现有线程决定。每次写入生成可独立打开的 PDF 修订，下载原件仍需下载权限。遇到修订冲突时先读取当前页及线程。对于提交结果未知的网络故障，用原请求和同一幂等键重试。 [服务端点](Service.md#pdf-共享审阅)
+
 ### 分享委派
 
 文件所有者通过 `GrantLinkDelegationAsync` 向同组织账户授予单个文件的分享权。文件夹所有者使用 `WorksFileSpaceClient.GrantFolderLinkDelegationAsync`。委派独立于文件访问角色。受托账户可从 `WorksFileSpaceClient.GetAsync` 的 `ReceivedLinkDelegations` 读取文件或目录名称及链接权限上限。

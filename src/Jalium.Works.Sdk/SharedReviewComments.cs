@@ -65,8 +65,10 @@ internal static class SharedReviewComments
 
     internal static void Validate(RemoteReviewPost post)
     {
+        bool needsBody = post.ThreadId.HasValue || post.PdfPlacement?.Kind is null or RemotePdfReviewKind.Note;
         if (post.BaseRevision < 0 || post.IdempotencyKey == Guid.Empty || post.TargetId == Guid.Empty ||
-            post.ThreadId == Guid.Empty || string.IsNullOrWhiteSpace(post.Body) || post.Body.Length > MaximumBodyLength ||
+            post.ThreadId == Guid.Empty || post.Body is null || post.Body.Length > MaximumBodyLength ||
+            needsBody && string.IsNullOrWhiteSpace(post.Body) ||
             post.Cell is { Length: > 24 } || post.Quote is { Length: > TextComments.MaximumQuoteLength })
             throw Invalid("请检查批注位置、修订和内容长度。");
         try
@@ -80,6 +82,7 @@ internal static class SharedReviewComments
     internal static DocumentEdit CreateEdit(OfficeDocument document, RemoteReviewPost post, Guid authorId,
         string author, CancellationToken token)
     {
+        if (post.PdfPlacement is not null) throw Invalid("PDF 批注位置只适用于 PDF 文档。");
         var now = DateTimeOffset.UtcNow;
         Guid messageId = Guid.NewGuid();
         Guid? reply = post.ThreadId;
@@ -126,7 +129,7 @@ internal static class SharedReviewComments
 
     private static RemoteReviewPage Empty(long revision) => new(revision, 0, 0, null, 0, 0, []);
 
-    private static RemoteReviewPage Page(long revision, int position, int count, RemoteReviewTarget target, int requested,
+    internal static RemoteReviewPage Page(long revision, int position, int count, RemoteReviewTarget target, int requested,
         IEnumerable<RemoteReviewMessage> messages)
     {
         var items = messages.ToArray();

@@ -6,5 +6,6 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../../src/Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <ProjectReference Include="../../../src/Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
   </ItemGroup>
 </Project>

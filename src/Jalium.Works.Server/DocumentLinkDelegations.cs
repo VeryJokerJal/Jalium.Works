@@ -19,8 +19,8 @@ internal sealed partial class DocumentArchive
         CancellationToken token) => Locked(async () =>
     {
         var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
-        if (record.Kind == DocumentKind.Pdf && request.AccessLimit != RemoteLinkAccess.View)
-            throw Invalid("PDF 的链接权限上限为查看。");
+        if (record.Kind == DocumentKind.Pdf && request.AccessLimit == RemoteLinkAccess.Edit)
+            throw Invalid("PDF 的链接权限上限为批注。");
         var change = SetLinkDelegation(caller, record.LinkDelegations, record.Links, request);
         if (change.Delegations != record.LinkDelegations)
             await Commit(record with { LinkDelegations = change.Delegations, Links = change.Links }, null, token);

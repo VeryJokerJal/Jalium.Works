@@ -16,7 +16,18 @@ let fileRequest = 0;
 let previewRequest = 0;
 let previewUrl;
 let previewRevision;
-const review = createSharedReview(byId, (active, path, options) => request(api, path, options, active.ticket));
+let pdfPage = 1;
+const review = createSharedReview(byId, (active, path, options) => request(api, path, options, active.ticket), showPdfPage, loadPreview);
+
+function previewAddress() {
+    return grant?.document.kind === 3 ? previewUrl + "#page=" + pdfPage : previewUrl;
+}
+
+function showPdfPage(page) {
+    if (page === pdfPage) return;
+    pdfPage = page;
+    if (previewUrl) byId("document").src = previewAddress();
+}
 
 function status(message) {
     byId("status").textContent = message;
@@ -29,6 +40,10 @@ async function request(target, suffix, options = {}, ticket) {
     if (response.ok) return response;
     const diagnostic = await response.json().catch(() => null);
     const blockedFolder = ticket === folderGrant?.ticket && diagnostic?.code === "SHARE_UNAVAILABLE";
+    if (ticket && ticket === grant?.ticket && diagnostic?.code === "SHARE_UNAVAILABLE") {
+        previewRequest++;
+        clearPreview();
+    }
     if (ticket && (blockedFolder || response.status === 401 && (ticket === grant?.ticket || ticket === folderGrant?.ticket))) {
         grant = undefined;
         folderGrant = undefined;
@@ -75,7 +90,7 @@ async function loadPreview() {
             const bytes = await content.blob();
             if (session !== grant || serial !== previewRequest) return;
             previewUrl = URL.createObjectURL(bytes);
-            byId("document").src = previewUrl;
+            byId("document").src = previewAddress();
             byId("document").hidden = false;
             byId("revision").textContent = "修订 " + result.revision;
             previewRevision = result.revision;
@@ -91,6 +106,7 @@ async function loadPreview() {
 
 async function showDocument(session) {
     grant = session;
+    pdfPage = 1;
     previewRevision = session.document.version.revision;
     review.setDocument(session, previewRevision);
     const item = session.document;

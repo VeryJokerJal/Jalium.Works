@@ -106,7 +106,7 @@ internal static partial class SharedRoutes
         shared.MapPost("/review", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
         {
             var ticket = Ticket(context);
-            var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewPost, token, 64 * 1024);
+            var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewPost, token, 192 * 1024);
             Record(context, ticket, request.BaseRevision);
             var version = await archive.PostSharedReviewAsync(ticket, request, token);
             Record(context, ticket, version.Revision);
@@ -153,7 +153,7 @@ internal static partial class SharedRoutes
         RequirePreviewRevision(source.Version.Revision, revision);
         Record(context, ticket, revision);
         if (source.Kind == DocumentKind.Pdf)
-            return Results.File(await archive.OpenSharedPdfPreviewAsync(ticket, source.Path, source.Version, token), "application/pdf");
+            return Results.File(await archive.OpenSharedPdfPreviewAsync(ticket, source.Path, source.Version, source.Access != RemoteLinkAccess.View, token), "application/pdf");
         var (owner, key) = PreviewIdentity(ticket, source.Version);
         var job = await queue.FindByRequestAsync(owner, key, token);
         if (job is null)

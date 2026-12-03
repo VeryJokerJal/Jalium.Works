@@ -22,7 +22,12 @@ public sealed record PdfAnnotationDraft(PdfAnnotationKind Kind, PdfAnnotationBox
     ImmutableArray<PdfAnnotationPoint> Stroke = default);
 
 public sealed record PdfAnnotation(PdfAnnotationAddress Address, PdfAnnotationKind Kind, PdfAnnotationBox Bounds,
-    string Contents, string Author, PdfAnnotationAddress? ReplyTo, bool CanEdit);
+    string Contents, string Author, PdfAnnotationAddress? ReplyTo, bool CanEdit)
+{
+    public DateTimeOffset? CreatedAt { get; init; }
+    public bool IsVisible { get; init; } = true;
+    public bool CanReply { get; init; }
+}
 
 public sealed record PdfPageAnnotations(int PageNumber, bool CanEdit, ImmutableArray<PdfAnnotation> Annotations);
 
@@ -36,13 +41,13 @@ public abstract record PdfAnnotationEdit
     public sealed record Remove(PdfAnnotationAddress Address) : PdfAnnotationEdit;
 }
 
-internal static class PdfAnnotationFile
+internal static partial class PdfAnnotationFile
 {
     private const int MaximumPageAnnotations = 4096;
     private const int MaximumStrokePoints = 4096;
     private const int MaximumContents = 16_384;
     private const int MaximumAuthor = 256;
-    private const int ReadOnly = 64, Locked = 128, LockedContents = 512, Hidden = 2, NoView = 32, Print = 4;
+    private const int ReadOnly = 64, Locked = 128, LockedContents = 512, Invisible = 1, Hidden = 2, NoView = 32, Print = 4;
 
     internal static Task<PdfPageAnnotations> ReadAsync(ModelPdf source, int pageNumber, CancellationToken token) =>
         Task.Run(() =>
@@ -68,7 +73,12 @@ internal static class PdfAnnotationFile
                     seen.TryGetValue(parent, out int parentIndex) && parentIndex != index
                     ? new(pageNumber, parentIndex) : null;
                 result.Add(new(new(pageNumber, index), Kind(dictionary)!.Value, bounds, ReadString(dictionary, "/Contents", MaximumContents),
-                    ReadString(dictionary, "/T", MaximumAuthor), reply, canEdit && IsWritable(dictionary)));
+                    ReadString(dictionary, "/T", MaximumAuthor), reply, canEdit && IsWritable(dictionary))
+                {
+                    CreatedAt = ReadCreationDate(dictionary),
+                    IsVisible = (AnnotationFlags(dictionary) & (Hidden | NoView | Invisible)) == 0,
+                    CanReply = canEdit && IsWritable(dictionary) && dictionary.Reference is not null
+                });
             }
             return new PdfPageAnnotations(pageNumber, canEdit, result.ToImmutable());
         }, token);
@@ -150,9 +160,17 @@ internal static class PdfAnnotationFile
         _ => null
     };
 
+    private static int AnnotationFlags(PdfDictionary annotation) =>
+        Direct(annotation.Elements["/F"]) is PdfInteger flags ? flags.Value : 0;
+
     private static bool IsWritable(PdfDictionary annotation) =>
-        Direct(annotation.Elements["/F"]) is not PdfInteger flags ||
-        (flags.Value & (ReadOnly | Locked | LockedContents | Hidden | NoView)) == 0;
+        (AnnotationFlags(annotation) & (ReadOnly | Locked | LockedContents | Hidden | NoView)) == 0;
+
+    private static DateTimeOffset? ReadCreationDate(PdfDictionary annotation)
+    {
+        var date = annotation.Elements.GetDateTime("/CreationDate", DateTime.MinValue);
+        return date == DateTime.MinValue ? null : new DateTimeOffset(date);
+    }
 
     private static void Add(PdfFile file, PdfPage page, PdfAnnotationDraft draft, PdfReference? parent)
     {

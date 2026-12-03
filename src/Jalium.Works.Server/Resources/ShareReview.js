@@ -1,6 +1,6 @@
 "use strict";
 
-function createSharedReview(byId, request) {
+function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     const panel = byId("review-panel");
     const status = byId("review-status");
     const body = byId("review-body");
@@ -58,6 +58,7 @@ function createSharedReview(byId, request) {
         if (active !== session) return;
         if (board?.target?.id !== next.target?.id || board?.target?.cell !== next.target?.cell) reply = undefined;
         board = next;
+        if (next.target?.pdfPageNumber) showPdfPage(next.target.pdfPageNumber);
         render();
     }
 
@@ -95,7 +96,8 @@ function createSharedReview(byId, request) {
             author.textContent = message.author;
             const meta = document.createElement("small");
             const date = message.createdAt ? " · " + new Date(message.createdAt).toLocaleString() : "";
-            meta.textContent = " · " + (message.isReply ? "回复" : "批注") + date + (message.isResolved ? " · 已解决" : "");
+            const kind = ["便笺", "高亮", "下划线", "手绘", "图章"][message.pdfMarkup?.kind];
+            meta.textContent = " · " + (message.isReply ? "回复" : kind ?? "批注") + date + (message.isResolved ? " · 已解决" : "");
             const text = document.createElement("p");
             text.textContent = message.body;
             const respond = document.createElement("button");
@@ -108,7 +110,9 @@ function createSharedReview(byId, request) {
                 controls();
                 body.focus();
             });
-            article.append(author, meta, text, respond);
+            article.append(author, meta);
+            if (message.body) article.append(text);
+            if (message.canReply !== false) article.append(respond);
             return article;
         }));
         controls();
@@ -116,6 +120,7 @@ function createSharedReview(byId, request) {
 
     function controls() {
         for (const action of actions) button(action).disabled = busy;
+        for (const respond of byId("review-messages").querySelectorAll("button")) respond.disabled = busy || !!pending;
         button("prev").disabled = busy || !!pending || !(board?.position > 1);
         button("next").disabled = busy || !!pending || !(board?.position < board?.targetCount);
         button("jump").disabled = busy || !!pending || !board?.targetCount;
@@ -126,6 +131,7 @@ function createSharedReview(byId, request) {
         button("cancel").hidden = !reply || session?.document.kind === 1;
         button("cancel").disabled = busy || !!pending;
         byId("review-reply").hidden = !thread();
+        byId("review-body-label").textContent = board?.target?.pdfPageNumber && !thread() ? "本页便笺" : "批注内容";
         byId("review-quote-field").hidden = session?.document.kind !== 0 || !!thread() || !board?.target;
         button("post").disabled = busy || !pending && (!board?.target?.canPost || !body.value.trim() ||
             Number(position.value) !== board.position || !!board.target.cell && cell.value.trim().toUpperCase() !== board.target.cell);
@@ -161,7 +167,8 @@ function createSharedReview(byId, request) {
         const boardAtSend = board;
         pending ??= { baseRevision: board.revision, idempotencyKey: crypto.randomUUID(), targetId: board.target.id,
             body: body.value.trim(), cell: board.target.cell, threadId: thread(),
-            quote: byId("review-quote-field").hidden ? null : quote.value.trim() };
+            quote: byId("review-quote-field").hidden ? null : quote.value.trim(),
+            pdfPlacement: board.target.pdfPageNumber ? { pageNumber: board.target.pdfPageNumber } : undefined };
         const submitted = pending;
         let receipt;
         try {
@@ -169,7 +176,7 @@ function createSharedReview(byId, request) {
                 headers: { "Content-Type": "application/json" }, body: JSON.stringify(submitted) })).json();
         } catch (error) {
             if (active !== session) return;
-            if (error.code === "INVALID_ARGUMENT" || error.code === "REVISION_CONFLICT") pending = undefined;
+            if (["INVALID_ARGUMENT", "REVISION_CONFLICT", "SHARE_REVIEW_UNSUPPORTED"].includes(error.code)) pending = undefined;
             if (error.code === "REVISION_CONFLICT") throw new Error("文档已更新。草稿已保留，刷新批注后请确认位置。");
             throw error;
         }
@@ -180,6 +187,7 @@ function createSharedReview(byId, request) {
         reply = undefined;
         try {
             await load(boardAtSend.position, boardAtSend.target.cell, submitted.threadId ? boardAtSend.offset : boardAtSend.messageCount);
+            if (active === session && submitted.pdfPlacement) await refreshPreview();
             if (active === session) status.textContent = "已提交批注，修订 " + receipt.revision + "。";
         } catch (error) {
             if (error.code === "SHARE_UNAVAILABLE" || error.code === "SHARE_PERMISSION_DENIED") throw error;

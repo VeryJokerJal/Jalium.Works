@@ -18,6 +18,52 @@ public partial class PdfReader
     private readonly List<PdfAnnotationPoint> _annotationStroke = [];
     private PdfAnnotationBox? _annotationCue;
     private int _annotationPage;
+    private ReviewPlacement? _reviewPlacement;
+
+    internal bool BeginReviewPlacement(int page, PdfAnnotationKind kind, Action<PdfAnnotationDraft> placed,
+        Action invalid)
+    {
+        if (_pdf is null || _pageImage is null || page < 1 || page > _pdf.PageCount) return false;
+        DismissAnnotations();
+        SelectReviewPage(page);
+        _reviewPlacement = new(page, kind, placed, invalid);
+        return true;
+    }
+
+    internal void CancelReviewPlacement()
+    {
+        if (_reviewPlacement is null) return;
+        _reviewPlacement = null;
+        StopAnnotationGesture();
+        SetAnnotationCue(null);
+    }
+
+    internal void ClearReviewCue()
+    {
+        CancelReviewPlacement();
+        SetAnnotationCue(null);
+    }
+
+    internal void SelectReviewPage(int page)
+    {
+        if (page == CurrentPageNumber) return;
+        CancelReviewPlacement();
+        SetAnnotationCue(null);
+        Navigate(page - 1);
+    }
+
+    internal void LocateReviewMark(int page, PdfAnnotationBox bounds)
+    {
+        CancelReviewPlacement();
+        SelectReviewPage(page);
+        SetAnnotationCue(bounds);
+    }
+
+    private PdfAnnotationKind? ActiveAnnotationPlacement =>
+        _reviewPlacement is { } placement && placement.Page == CurrentPageNumber
+            ? placement.Kind : _tools.AnnotationsVisible ? _annotationPane?.Placement : null;
+
+    private sealed record ReviewPlacement(int Page, PdfAnnotationKind Kind, Action<PdfAnnotationDraft> Place, Action Invalid);
 
     private void AttachAnnotations()
     {
@@ -43,6 +89,7 @@ public partial class PdfReader
 
     private void DetachAnnotations()
     {
+        CancelReviewPlacement();
         StopAnnotationGesture();
         if (_pageImage is { } image)
         {
@@ -65,6 +112,7 @@ public partial class PdfReader
 
     private void DismissAnnotations()
     {
+        CancelReviewPlacement();
         _tools.AnnotationsVisible = false;
         _annotationRead.Cancel();
         _annotationSave.Cancel();
@@ -176,7 +224,7 @@ public partial class PdfReader
 
     private void BeginAnnotationGesture(object sender, MouseButtonEventArgs e)
     {
-        if (!_tools.AnnotationsVisible || _annotationPane?.Placement is null || _bitmap is null ||
+        if (ActiveAnnotationPlacement is null || _bitmap is null ||
             _pageImage is not { } image || !image.CaptureMouse()) return;
         _annotationStart = Position(e);
         _annotationStroke.Clear();
@@ -186,7 +234,7 @@ public partial class PdfReader
 
     private void ContinueAnnotationGesture(object sender, MouseEventArgs e)
     {
-        if (_annotationStart is not { } start || _annotationPane?.Placement is not { } kind) return;
+        if (_annotationStart is not { } start || ActiveAnnotationPlacement is not { } kind) return;
         var point = Position(e);
         if (kind == PdfAnnotationKind.Ink && _annotationStroke.Count < 2048)
         {
@@ -203,7 +251,8 @@ public partial class PdfReader
 
     private void FinishAnnotationGesture(object sender, MouseButtonEventArgs e)
     {
-        if (_annotationStart is not { } start || _annotationPane is not { Placement: { } kind } pane) return;
+        if (_annotationStart is not { } start || ActiveAnnotationPlacement is not { } kind) return;
+        var review = _reviewPlacement;
         var point = Position(e);
         var (bounds, stroke) = kind switch
         {
@@ -217,9 +266,20 @@ public partial class PdfReader
             (kind == PdfAnnotationKind.Ink && stroke.Length < 2))
         {
             SetAnnotationCue(null);
-            pane.ShowStatus("请拖动鼠标绘制一个可见的批注区域。");
+            if (review is not null) review.Invalid();
+            else _annotationPane?.ShowStatus("请拖动鼠标绘制一个可见的批注区域。");
         }
-        else pane.Place(new(kind, bounds, Stroke: stroke));
+        else
+        {
+            var draft = new PdfAnnotationDraft(kind, bounds, Stroke: stroke);
+            if (review is not null)
+            {
+                _reviewPlacement = null;
+                SetAnnotationCue(bounds);
+                review.Place(draft);
+            }
+            else _annotationPane?.Place(draft);
+        }
         e.Handled = true;
     }
 

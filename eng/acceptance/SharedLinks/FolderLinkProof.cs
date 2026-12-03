@@ -110,7 +110,7 @@ internal static class FolderLinkProof
         var pdf = await owner.ImportAsync(pdfInput, "Folder sample.pdf", Guid.NewGuid());
         await ChangeAsync(ownerFiles, new MoveRemoteFile(pdf.Id, team, root));
         var pdfView = await editor.OpenFileAsync(pdf.Id);
-        Require(pdfView.Document.Access == RemoteLinkAccess.View, "A folder edit grant exposed PDF editing.");
+        Require(pdfView.Document.Access == RemoteLinkAccess.Comment, "A folder edit grant did not limit PDF to comments.");
         await Denied("SHARE_PERMISSION_DENIED", () => pdfView.DownloadEditingSnapshotAsync(0, Stream.Null));
         Require((await PreviewAsync(pdfView)).AsSpan().StartsWith("%PDF-"u8), "A linked PDF did not produce a PDF preview.");
 

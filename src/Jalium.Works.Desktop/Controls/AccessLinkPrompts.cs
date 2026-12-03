@@ -85,7 +85,7 @@ internal sealed class AccessLinkManager : Control, IDisposable
                 "链接覆盖此文件夹及其子文件夹中由目录所有者拥有的文件。";
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
             AudienceChoices = delegation is null ? DelegationLabels.Audiences : DelegationLabels.Audiences[..((int)delegation.AudienceLimit + 1)];
-            AccessChoices = DelegationLabels.Access[..(pdfOnly ? 1 : ((int?)delegation?.AccessLimit ?? 2) + 1)];
+            AccessChoices = DelegationLabels.Access[..(Math.Min(pdfOnly ? 1 : 2, (int?)delegation?.AccessLimit ?? 2) + 1)];
             _audience = Math.Min(_audience, AudienceChoices.Length - 1);
             PolicyText = delegation is null ? "" : DelegationLabels.Describe(delegation);
             PolicyVisibility = UiState.Visible(delegation is not null);
