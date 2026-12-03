@@ -85,7 +85,9 @@ else
 
 新文档继承受支持的内容、样式与版式，并获得独立文档标识。模板的 VBA 项目留在模板文件中。直接打开 DOCM 或 DOTM 时，`TextDocument.VbaProject` 提供原始项目及补充数据字节，写入 DOCM、DOTM 或 JWORK 可保留两者。`EXPORT-DOC-VBA` 提示无宏格式会省略这些数据。Works 将 VBA 作为文件内容处理，宏执行由支持 VBA 的宿主负责。 [Word 文件类型](https://learn.microsoft.com/en-us/office/compatibility/xml-file-name-extension-reference-for-office) · [VBA 补充数据部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro2/eda1154f-a71a-42f2-9c2f-42cf7e76c181)
 
-在原格式保存时，`DOC-PACKAGE-PRESERVED` 表示本次对已有正文段落的改字可以更新原包，保留源 XML 关系、VBA、页眉页脚及其他独立部件。Strict DOCX 也可沿用原方言。源包级数字签名和需要重建的内容会走兼容性预览，使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
+同格式保存时，`DOC-PACKAGE-PRESERVED` 表示可以在原包写入正文和表格中已有纯文本段落的修改。用 `WordSdk.PreviewReplace` 和 `WordSdk.ApplyReplace` 替换文字可沿用已有字符格式。对包含单个段落的单元格，`WordSdk.SetTableCellText` 可填入或清空文字，合并格按其首格更新。原包保留表格网格、合并关系、嵌套位置、页眉页脚、VBA 及未涉及的部件。Strict DOCX 沿用原方言。 [WordprocessingML 表格单元格](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecell?view=openxml-3.0.1)
+
+源包级数字签名、需要重建的表格结构和复杂段落走兼容性预览。使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
 
 ## Word 查找与替换
 

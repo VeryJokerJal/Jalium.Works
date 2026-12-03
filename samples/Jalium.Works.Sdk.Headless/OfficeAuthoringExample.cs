@@ -64,7 +64,9 @@ internal static class OfficeAuthoringExample
     private static async Task VerifyWordPackageSaveAsync(string directory, CancellationToken token)
     {
         var paragraph = TextParagraph.Create("Quarterly budget review");
-        await using var seed = WordSdk.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], new()));
+        var table = new TextTable(Guid.NewGuid(), paragraph.Id, [130], [TextTableRow.Create(1)]);
+        var source = new TextDocument(Guid.NewGuid(), [paragraph], new()) { Tables = [table] };
+        await using var seed = WordSdk.FromDocument(source);
         string path = Path.Combine(directory, "Budget.dotx");
         await seed.SaveAsync(path, cancellationToken: token);
         byte[] originalStyles = ReadStyles(path);
@@ -73,15 +75,20 @@ internal static class OfficeAuthoringExample
         var replacement = new ReplaceTextRanges([new(paragraph.Id, 10, "budget", "forecast")], "SDK example", DateTimeOffset.UnixEpoch);
         var command = new ApplyRequest(template.DocumentId, template.GetSnapshot().Revision, Guid.NewGuid(), "authoring", [replacement]);
         var changed = template.ApplyCommands(command);
+        var cellChanged = WordSdk.SetTableCellText(template, table.Id, new(0, 0), "Forecast pending");
         var preview = template.PreviewSave(path);
-        if (!changed.Changed || preview.RequiresConfirmation || !preview.Notices.Any(notice => notice.Code == "DOC-PACKAGE-PRESERVED"))
-            throw new InvalidDataException("A body-only edit to a Word template requires an original-package save.");
+        if (!changed.Changed || !cellChanged.Changed || preview.RequiresConfirmation ||
+            !preview.Notices.Any(notice => notice.Code == "DOC-PACKAGE-PRESERVED"))
+            throw new InvalidDataException("Text edits in a Word template's body and table must preserve the original package.");
         await template.SaveAsync(path, cancellationToken: token);
 
         await using var reopened = await WordSdk.OpenAsync(path, token);
-        if (reopened.SourceFormat != DocumentFormat.Dotx || WordSdk.GetDocument(reopened).Paragraphs.Single() is not
+        var saved = WordSdk.GetDocument(reopened);
+        if (reopened.SourceFormat != DocumentFormat.Dotx || saved.Paragraphs.Single() is not
             { Text: "Quarterly forecast review", Id: var id } || id != paragraph.Id || !ReadStyles(path).AsSpan().SequenceEqual(originalStyles))
             throw new InvalidDataException("The Word template lost its format, paragraph identity, or original styles.");
+        if (saved.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().Text != "Forecast pending")
+            throw new InvalidDataException("The Word template lost the edited table cell.");
 
         static byte[] ReadStyles(string path)
         {

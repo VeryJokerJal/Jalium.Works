@@ -133,6 +133,78 @@ public sealed class WordPackageFormatTests
         finally { File.Delete(file); }
     }
 
+    [Fact]
+    public async Task TableCellEditsKeepNativeMergesNestedAnchorsAndOpaqueParts()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"works-word-table-{Guid.NewGuid():N}.docm");
+        try
+        {
+            var document = Document();
+            var merged = TextParagraph.Create("Merged draft");
+            var host = TextParagraph.Create("Nested host");
+            var originalBlank = TextTableCell.Create();
+            var clear = TextParagraph.Create("Clear this");
+            var container = new TextTableCell(Guid.NewGuid(), [host]);
+            var outer = new TextTable(Guid.NewGuid(), document.Paragraphs[0].Id, [90, 160],
+            [
+                new(Guid.NewGuid(), [new(Guid.NewGuid(), [merged]), container], true),
+                new(Guid.NewGuid(), [TextTableCell.Create(), originalBlank])
+            ]) { VerticalMerges = [new(new(0, 0), new(1, 0))] };
+            var nested = new TextTable(Guid.NewGuid(), host.Id, [110],
+                [new(Guid.NewGuid(), [new(Guid.NewGuid(), [clear])])]) { ParentCellId = container.Id };
+            await using var seed = WordSdk.FromDocument(document with { Tables = [outer, nested], VbaProject = Project() });
+            await File.WriteAllBytesAsync(file, await Copy(seed, WorksFormat.Docm));
+            using (var package = ZipFile.Open(file, ZipArchiveMode.Update))
+            {
+                using var opaque = package.CreateEntry("customXml/table-metadata.xml").Open();
+                opaque.Write("<tableMetadata xmlns=\"urn:works:test\">Keep the source XML</tableMetadata>"u8);
+            }
+            var before = Parts(file);
+
+            await using var session = await WordSdk.OpenAsync(file);
+            Assert.True(WordSdk.SetTableCellText(session, outer.Id, new(1, 0), "Merged approved").Changed);
+            Assert.True(WordSdk.SetTableCellText(session, outer.Id, new(1, 1), "Backlog").Changed);
+            Assert.True(WordSdk.SetTableCellText(session, nested.Id, new(0, 0), "").Changed);
+            AssertNativeSave(session, file);
+            await session.SaveAsync(file);
+
+            await using var second = await WordSdk.OpenAsync(file);
+            var cleared = WordSdk.GetDocument(second).Tables.Single(table => table.Id == nested.Id).Rows[0].Cells[0].Paragraphs[0];
+            Assert.Equal(clear.Id, cleared.Id);
+            Assert.Empty(cleared.Text);
+            Assert.True(WordSdk.SetTableCellText(second, nested.Id, new(0, 0), "Ready for review").Changed);
+            AssertNativeSave(second, file);
+            await second.SaveAsync(file);
+
+            var after = Parts(file);
+            Assert.Equal(before.Keys.Order(), after.Keys.Order());
+            foreach (var part in before)
+                if (part.Key is not ("word/document.xml" or "jalium/identities.xml")) Assert.Equal(part.Value, after[part.Key]);
+            await using var reopened = await WordSdk.OpenAsync(file);
+            var tables = WordSdk.GetDocument(reopened).Tables;
+            Assert.Equal(outer.VerticalMerges.ToArray(), tables[0].VerticalMerges.ToArray());
+            Assert.Equal(merged.Id, tables[0].Rows[0].Cells[0].Paragraphs[0].Id);
+            Assert.Equal("Merged approved", tables[0].Rows[0].Cells[0].Paragraphs[0].Text);
+            Assert.Equal(originalBlank.Paragraphs[0].Id, tables[0].Rows[1].Cells[1].Paragraphs[0].Id);
+            Assert.Equal("Backlog", tables[0].Rows[1].Cells[1].Paragraphs[0].Text);
+            Assert.Equal(container.Id, tables[1].ParentCellId);
+            Assert.Equal(host.Id, tables[1].AfterParagraphId);
+            Assert.Equal("Ready for review", tables[1].Rows[0].Cells[0].Paragraphs[0].Text);
+
+            Assert.True(WordSdk.SetTableCellText(reopened, nested.Id, new(0, 0), "A new\nparagraph").Changed);
+            Assert.True(reopened.PreviewSave(file).RequiresConfirmation);
+            Assert.DoesNotContain(reopened.PreviewSave(file).Notices, notice => notice.Code == "DOC-PACKAGE-PRESERVED");
+        }
+        finally { File.Delete(file); }
+
+        static void AssertNativeSave(WorksSession session, string path)
+        {
+            var preview = session.PreviewSave(path);
+            Assert.False(preview.RequiresConfirmation);
+            Assert.Contains(preview.Notices, item => item.Code == "DOC-PACKAGE-PRESERVED");
+        }
+    }
+
     private static TextDocument Document() => new(Guid.NewGuid(),
         [new(Guid.NewGuid(), [new("Budget ", new TextFormat(Bold: true)), new("draft", new TextFormat(Bold: true)),
             new(" review", new TextFormat(Italic: true))])], new PageSetup());

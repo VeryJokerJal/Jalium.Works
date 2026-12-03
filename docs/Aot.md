@@ -87,7 +87,7 @@ dotnet publish samples/Jalium.Works.Sdk.Headless -c Release -p:WorksNativeAot=tr
 
 0.34.0 的独立示例重开旧 JWORK 的升级副本并校验原件摘要，以 XLSX 重开验证不同初值的内部收益率和固定利率还款。运行 `--notes-workspace-sample <目录>` 检查页面移动后的链接，并用 `--mail-workspace-sample <目录>` 检查 EML 原件、预览和持久草稿。
 
-`--office-authoring-sample <目录>` 使用发布的产品包重开德语公式 XLSX 和已校对 DOCX，验证 DOTX 正文改字可原包保存，并对照段落标识和样式部件。该示例也验证未选中笔画和压力往返，以及跨夏令时日历、重复邀请和删除实例的持久性。
+`--office-authoring-sample <目录>` 使用发布的产品包重开德语公式 XLSX 和已校对 DOCX，验证 DOTX 的正文改字和填入原有空白单元格可在同一次原包保存中往返，并对照段落标识和样式部件。该示例也验证未选中笔画和压力往返，以及跨夏令时日历、重复邀请和删除实例的持久性。
 
 0.36.0 的 `--drawing-roundtrip-sample <目录>` 重开 DOCX 图形组和插行后重定位的 XLSX 文本框，检查命中坐标并生成固定页面输出。同一版本的 `--office-authoring-sample` 增加日历后续删除和提醒清除的持久性验收，远程示例解析恢复后修订的搜索命中。`eng/Publish-WindowsArchives.ps1` 按发布的原生可执行文件生成 Windows 归档。`eng/Publish-LinuxAot.sh` 在 Linux 构建、运行并打包无窗口产物。
 

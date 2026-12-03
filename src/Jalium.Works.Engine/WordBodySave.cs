@@ -11,10 +11,10 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
         // Body edits can rebuild collections while rebasing their anchors, even when the values stay the same.
-        if (before.Paragraphs.Length != after.Paragraphs.Length || after with
+        if (after with
             {
                 Paragraphs = before.Paragraphs,
-                Tables = ReuseUnchanged(before.Tables, after.Tables),
+                Tables = before.Tables,
                 Figures = ReuseUnchanged(before.Figures, after.Figures),
                 SectionBreaks = ReuseUnchanged(before.SectionBreaks, after.SectionBreaks),
                 Notes = ReuseUnchanged(before.Notes, after.Notes),
@@ -24,35 +24,77 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             } != before)
             return null;
         var changes = ImmutableArray.CreateBuilder<WordParagraphTextChange>();
-        for (int index = 0; index < before.Paragraphs.Length; index++)
-        {
-            var previous = before.Paragraphs[index];
-            var current = after.Paragraphs[index];
-            if (current == previous) continue;
-            if (current with
-                {
-                    Runs = previous.Runs,
-                    Links = ReuseUnchanged(previous.Links, current.Links),
-                    Bookmarks = ReuseUnchanged(previous.Bookmarks, current.Bookmarks),
-                    Fields = ReuseUnchanged(previous.Fields, current.Fields)
-                } != previous)
-                return null;
-            if (current.Runs.AsSpan().SequenceEqual(previous.Runs.AsSpan())) continue;
-            if (!layout.TextParagraphs.TryGetValue(previous.Id, out int position)) return null;
-            var baseline = GroupText(previous.Runs);
-            var edited = GroupText(current.Runs);
-            if (baseline.IsEmpty || baseline.Length != edited.Length ||
-                !baseline.Select(group => group.Format).SequenceEqual(edited.Select(group => group.Format)))
-                return null;
-            if (!baseline.SequenceEqual(edited)) changes.Add(new(position, baseline, edited));
-        }
+        if (!CollectParagraphs(before.Paragraphs, after.Paragraphs) || !CollectTables(before.Tables, after.Tables))
+            return null;
         return new(changes.ToImmutable());
+
+        bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
+        {
+            if (originals == updates) return true;
+            if (originals.Length != updates.Length) return false;
+            for (int index = 0; index < originals.Length; index++)
+            {
+                var previous = originals[index];
+                var current = updates[index];
+                if (current == previous) continue;
+                if (current with
+                    {
+                        Runs = previous.Runs,
+                        Links = ReuseUnchanged(previous.Links, current.Links),
+                        Bookmarks = ReuseUnchanged(previous.Bookmarks, current.Bookmarks),
+                        Fields = ReuseUnchanged(previous.Fields, current.Fields)
+                    } != previous)
+                    return false;
+                if (current.Runs.AsSpan().SequenceEqual(previous.Runs.AsSpan())) continue;
+                if (!layout.TextParagraphs.TryGetValue(previous.Id, out int position)) return false;
+                var baseline = GroupText(previous.Runs);
+                var edited = GroupText(current.Runs);
+                if (baseline.IsDefault || edited.IsDefault || !baseline.IsEmpty && !edited.IsEmpty &&
+                    !baseline.Select(group => group.Format).SequenceEqual(edited.Select(group => group.Format)))
+                    return false;
+                if (!baseline.SequenceEqual(edited)) changes.Add(new(position, baseline, edited));
+            }
+            return true;
+        }
+
+        bool CollectTables(ImmutableArray<TextTable> originals, ImmutableArray<TextTable> updates)
+        {
+            if (originals == updates) return true;
+            if (originals.Length != updates.Length) return false;
+            for (int tableIndex = 0; tableIndex < originals.Length; tableIndex++)
+            {
+                var previous = originals[tableIndex];
+                var current = updates[tableIndex];
+                if (current == previous) continue;
+                if (current.Rows.Length != previous.Rows.Length || current with
+                    {
+                        Rows = previous.Rows,
+                        ColumnWidths = ReuseUnchanged(previous.ColumnWidths, current.ColumnWidths),
+                        VerticalMerges = ReuseUnchanged(previous.VerticalMerges, current.VerticalMerges)
+                    } != previous) return false;
+                for (int rowIndex = 0; rowIndex < previous.Rows.Length; rowIndex++)
+                {
+                    var oldRow = previous.Rows[rowIndex];
+                    var row = current.Rows[rowIndex];
+                    if (row == oldRow) continue;
+                    if (row.Cells.Length != oldRow.Cells.Length || row with { Cells = oldRow.Cells } != oldRow) return false;
+                    for (int cellIndex = 0; cellIndex < oldRow.Cells.Length; cellIndex++)
+                    {
+                        var oldCell = oldRow.Cells[cellIndex];
+                        var cell = row.Cells[cellIndex];
+                        if (cell != oldCell && (cell with { Paragraphs = oldCell.Paragraphs } != oldCell ||
+                            !CollectParagraphs(oldCell.Paragraphs, cell.Paragraphs))) return false;
+                    }
+                }
+            }
+            return true;
+        }
     }
 
     private static ImmutableArray<T> ReuseUnchanged<T>(ImmutableArray<T> original, ImmutableArray<T> edited) where T : IEquatable<T> =>
         original == edited || original.AsSpan().SequenceEqual(edited.AsSpan()) ? original : edited;
 
-    internal static ImmutableArray<WordTextGroup> GroupText(ImmutableArray<TextRun> runs)
+    private static ImmutableArray<WordTextGroup> GroupText(ImmutableArray<TextRun> runs)
     {
         var groups = ImmutableArray.CreateBuilder<WordTextGroup>();
         var text = new StringBuilder();
@@ -61,9 +103,9 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
         {
             if (run.Picture is not null || run.Equation is not null || run.ContentControl is not null ||
                 run.Text.IndexOfAny(['\t', '\r', '\n', TextParagraphPagination.PageBreak, TextColumnLayout.Break]) >= 0)
-                return [];
+                return default;
             try { XmlConvert.VerifyXmlChars(run.Text); }
-            catch (XmlException) { return []; }
+            catch (XmlException) { return default; }
             if (run.Text.Length == 0) continue;
             if (format != run.Format && format is not null)
             {

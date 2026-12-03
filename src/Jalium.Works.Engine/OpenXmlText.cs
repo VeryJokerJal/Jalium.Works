@@ -35,19 +35,19 @@ internal static partial class OpenXmlFormat
         var tableStyleIds = tableStyles?.Styles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
         var elements = body.Elements().ToArray();
-        var editable = ImmutableDictionary.CreateBuilder<Guid, int>();
+        var editable = package.IdentityPart is null || package.IdentityIsReadable
+            ? new Dictionary<XElement, Guid>(ReferenceEqualityComparer.Instance) : null;
         int tableIndex = 0;
-        for (int position = 0; position < elements.Length; position++)
+        foreach (var element in elements)
         {
             package.CheckCancellation();
-            var element = elements[position];
             if (element.Name.LocalName == "p")
             {
                 var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
                     numbering, revisions, notes, controls, sectionAtParagraph: true, figures: figures, styleIds: styleIds);
                 paragraphs.Add(paragraph);
-                if (element.Name.Namespace == main.Name.Namespace && WordLiteralTextNodes(element) is { Length: > 0 })
-                    editable[paragraph.Id] = position;
+                if (element.Name.Namespace == main.Name.Namespace)
+                    RememberWordParagraph(editable, element, paragraph.Id);
                 if (Child(Child(element, "pPr"), "sectPr") is { } section)
                 {
                     if (sectionEnds.Count == TextSections.MaximumBreaks)
@@ -68,7 +68,8 @@ internal static partial class OpenXmlFormat
             }
             else if (element.Name.LocalName == "tbl" && ReadTable(element, package, $"table:{tableIndex}",
                          paragraphs.Count == 0 ? null : paragraphs[^1].Id, null, 1, tables,
-                         part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds))
+                         part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds,
+                         element.Name.Namespace == main.Name.Namespace ? editable : null))
                 tableIndex++;
             else if (element.Name.LocalName != "sectPr")
             {
@@ -131,7 +132,7 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("DOC-RELATIONS", part, "部分未识别的关联对象需要在源文件中保留。"));
         if (paragraphs.Count == 0)
             paragraphs.Add(new TextParagraph(package.Identity("paragraph:0"), [new TextRun("")]));
-        nativeLayout = package.IdentityPart is null || package.IdentityIsReadable ? new(editable.ToImmutable()) : null;
+        nativeLayout = editable is null ? null : IndexWordParagraphs(body, editable, package.Cancellation);
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {
@@ -255,7 +256,7 @@ internal static partial class OpenXmlFormat
         ImmutableArray<TextTable>.Builder tables, string part,
         ImmutableArray<CompatibilityNotice>.Builder notices, TextNavigationReader navigation, WordPictureReader pictures, WordNumberingReader numbering,
         WordRevisionReader revisions, WordNoteReader notes, WordContentControlReader controls, HashSet<string>? styleIds,
-        HashSet<string>? tableStyleIds)
+        HashSet<string>? tableStyleIds, Dictionary<XElement, Guid>? editable)
     {
         if (depth > TextTableHierarchy.MaximumDepth || tables.Count + depth > TextTableHierarchy.MaximumTables)
             throw new InvalidDataException("表格数量或嵌套层数超出容量。");
@@ -309,12 +310,19 @@ internal static partial class OpenXmlFormat
                 int span = CellSpan(cell);
                 occupied += span;
                 var text = ImmutableArray.CreateBuilder<TextParagraph>();
+                var properties = Child(cell, "tcPr");
+                var verticalMerge = Child(properties, "vMerge");
+                string? mergeValue = Attr(verticalMerge, "val");
+                // A continuation's displayed paragraph may belong to the merge's owner model rather than this source cell.
+                var editableCell = row.Name.Namespace == node.Name.Namespace && cell.Name.Namespace == node.Name.Namespace &&
+                    (verticalMerge is null || mergeValue == "restart") && Child(properties, "hMerge") is null ? editable : null;
                 int childrenStart = tables.Count, childIndex = 0, nativeParagraph = 0;
                 foreach (var block in ReadWordCellBlocks(cell))
                 {
                     if (block.Name.LocalName == "p") AddParagraph(block);
                     else if (ReadTable(block, package, NestedWordTableKey(key, childIndex), text.Count == 0 ? null : text[^1].Id, cellId, depth + 1,
-                        tables, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds)) childIndex++;
+                        tables, part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds, tableStyleIds,
+                        block.Parent == cell ? editableCell : null)) childIndex++;
                     else
                     {
                         unsupportedLayout = true;
@@ -322,7 +330,6 @@ internal static partial class OpenXmlFormat
                     }
                 }
                 if (text.Count == 0) text.Add(new(package.Identity($"{key}:p:0"), [new TextRun("")]));
-                var properties = Child(cell, "tcPr");
                 if (!package.UsesWorksIdentities)
                     unsupportedLayout |= properties?.Elements().Any(item => item.Name.LocalName is not
                         ("tcW" or "gridSpan" or "vMerge" or "tcBorders" or "shd" or "tcMar" or "vAlign")) == true;
@@ -333,16 +340,15 @@ internal static partial class OpenXmlFormat
                     PreferredWidth = ReadWordTableWidth(Child(properties, "tcW"), ref unsupportedLayout),
                     VerticalAlignment = ReadWordCellVerticalAlignment(Child(properties, "vAlign"), ref unsupportedLayout)
                 };
-                if (Child(properties, "vMerge") is { } merge)
+                if (verticalMerge is not null)
                 {
-                    string? value = Attr(merge, "val");
                     var end = new CellAddress(rowNumber, occupied - 1);
-                    if (value == "restart")
+                    if (mergeValue == "restart")
                     {
                         next.Add(column, vertical.Count);
                         vertical.Add((new(new(rowNumber, column), end), cells.Count));
                     }
-                    else if (value is null or "continue" && active.TryGetValue(column, out int group) &&
+                    else if (mergeValue is null or "continue" && active.TryGetValue(column, out int group) &&
                         vertical[group].Range.Right == end.Column)
                     {
                         var (range, cellIndex) = vertical[group];
@@ -372,8 +378,11 @@ internal static partial class OpenXmlFormat
                     int index = nativeParagraph++;
                     if (package.UsesWorksIdentities && !paragraph.HasAttributes && paragraph.IsEmpty &&
                         package.Identity($"{key}:gap:{index}") == NestedTableGap) return;
-                    text.Add(ParseParagraph(paragraph, package.Identity($"{key}:p:{text.Count}"),
-                        part, notices, navigation, pictures, numbering, revisions, notes, controls, allowFloatingPictures: false, styleIds: styleIds));
+                    var paragraphModel = ParseParagraph(paragraph, package.Identity($"{key}:p:{text.Count}"),
+                        part, notices, navigation, pictures, numbering, revisions, notes, controls, allowFloatingPictures: false, styleIds: styleIds);
+                    text.Add(paragraphModel);
+                    if (paragraph.Parent == cell && paragraph.Name.Namespace == cell.Name.Namespace)
+                        RememberWordParagraph(editableCell, paragraph, paragraphModel.Id);
                 }
             }
             for (; occupied < columns; occupied++)

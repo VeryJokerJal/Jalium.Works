@@ -429,8 +429,8 @@ public static partial class DocumentStore
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         plan = PlanSourceSave(document, source, format, view, originalNotices);
         if (plan.TextEdits is not null)
-            return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 正文", CompatibilityImpact.Information,
-                "保存将更新原包中的正文文字。相关格式、关系和独立部件继续使用源内容。")]);
+            return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 内容", CompatibilityImpact.Information,
+                "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。")]);
         if (plan.Structure is { } structure)
             return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将在原包中更新编辑区域、表格、引用和绘图坐标。"),
