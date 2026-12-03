@@ -41,6 +41,9 @@ public sealed record RemoteSharedDocument(Guid DocumentId, string Name, Document
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool SupportsWordReconciliation { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupportsWorkbookReconciliation { get; init; }
 }
 
 public sealed record RemoteSharedPreview(long Revision, WorksJobState State, WorksDiagnostic? Error = null);

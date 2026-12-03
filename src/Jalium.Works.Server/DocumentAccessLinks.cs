@@ -233,7 +233,7 @@ internal sealed partial class DocumentArchive
             throw LinkForbidden("此链接未授予这些编辑命令的权限。");
         }, token);
 
-    internal async Task<Stream> OpenSharedEditingAsync(LinkTicket ticket, long revision, CancellationToken token)
+    internal async Task<Stream> OpenSharedEditingAsync(LinkTicket ticket, long revision, bool workbookCoordinates, CancellationToken token)
     {
         var initial = await Locked(async () =>
         {
@@ -247,7 +247,10 @@ internal sealed partial class DocumentArchive
         try
         {
             await using var session = await OpenAsync(Blob(initial, before.Sha256), before.Name, true, token);
-            await using var editCopy = WorksSdk.FromDocument(session.GetSnapshot().Document);
+            var document = session.GetSnapshot().Document;
+            if (document is WorkbookDocument book)
+                document = workbookCoordinates ? EditingModel(book, before) : book with { Coordinates = null };
+            await using var editCopy = WorksSdk.FromDocument(document);
             await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous))
                 await editCopy.SaveCopyAsync(output, DocumentFormat.Works, allowLoss: false, token);
 
@@ -448,7 +451,10 @@ internal sealed partial class DocumentArchive
 
     private static RemoteSharedDocument DescribeLink(ArchiveDocument record, ArchiveLink link) =>
         new(record.Id, record.Name, record.Kind, link.Public.Access, link.Public.CanDownload, record.Current)
-        { SupportsWordReconciliation = record.Kind == DocumentKind.Text && link.Public.Access == RemoteLinkAccess.Edit };
+        {
+            SupportsWordReconciliation = record.Kind == DocumentKind.Text && link.Public.Access == RemoteLinkAccess.Edit,
+            SupportsWorkbookReconciliation = record.Kind == DocumentKind.Workbook && link.Public.Access == RemoteLinkAccess.Edit
+        };
 
     private RemoteLinkGrant CreateDocumentGrant(ArchiveDocument record, ArchiveLink link, LinkTicket ticket)
     {

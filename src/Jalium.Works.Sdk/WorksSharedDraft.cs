@@ -141,17 +141,21 @@ public sealed class WorksSharedDraft : IDisposable
                 if (authorized.DocumentId != DocumentId || authorized.Access != RemoteLinkAccess.Edit ||
                     authorized.Version.ModelId != _state.ModelId)
                     throw new InvalidOperationException("当前共享会话无法提交此草稿。");
-                if (pending.WordMerge)
+                if (pending.UsesMerge)
                     receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false);
                 else
                 {
                     try { receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false); }
                     catch (WorksSdkException error) when (error.Diagnostic.Code == "REVISION_CONFLICT" &&
-                        _state.Kind == DocumentKind.Text && authorized.SupportsWordReconciliation)
+                        SupportsMerge(authorized))
                     {
                         // Persist the chosen endpoint before publishing. A lost response
                         // must replay the same operation after recovery.
-                        pending = pending with { WordMerge = true };
+                        pending = pending with
+                        {
+                            WordMerge = _state.Kind == DocumentKind.Text,
+                            WorkbookMerge = _state.Kind == DocumentKind.Workbook
+                        };
                         await StoreAsync(_state with { Pending = pending }, working, _submission, token).ConfigureAwait(false);
                         receipt = await SendSnapshotAsync(connection, pending, token).ConfigureAwait(false);
                     }
@@ -163,9 +167,9 @@ public sealed class WorksSharedDraft : IDisposable
                 throw;
             }
 
-            if (pending.WordMerge)
+            if (pending.UsesMerge)
             {
-                await AdoptWordMergeAsync(connection, working, pending, receipt, token).ConfigureAwait(false);
+                await AdoptMergeAsync(connection, working, pending, receipt, token).ConfigureAwait(false);
                 return receipt;
             }
             if (receipt.RebasedFromRevision is not null || receipt.Revision != _state.BaseRevision + 1 || receipt.ModelId != _state.ModelId ||
@@ -191,25 +195,38 @@ public sealed class WorksSharedDraft : IDisposable
         finally { _gate.Release(); }
     }
 
+    private bool SupportsMerge(RemoteSharedDocument document) => _state.Kind switch
+    {
+        DocumentKind.Text => document.SupportsWordReconciliation,
+        DocumentKind.Workbook => document.SupportsWorkbookReconciliation,
+        _ => false
+    };
+
     private async Task<RemoteDocumentVersion> SendSnapshotAsync(WorksSharedDocumentSession connection, SharedDraftSubmission pending,
         CancellationToken token)
     {
         using var input = new MemoryStream(_submission!, writable: false);
-        return pending.WordMerge
-            ? await connection.MergeWordEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token).ConfigureAwait(false)
-            : await connection.SubmitEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token).ConfigureAwait(false);
+        var send = pending.WordMerge ? connection.MergeWordEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token)
+            : pending.WorkbookMerge ? connection.MergeWorkbookEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token)
+            : connection.SubmitEditingSnapshotAsync(input, _state.BaseRevision, pending.Key, token);
+        return await send.ConfigureAwait(false);
     }
 
-    private async Task AdoptWordMergeAsync(WorksSharedDocumentSession connection, DocumentSession working,
+    private async Task AdoptMergeAsync(WorksSharedDocumentSession connection, DocumentSession working,
         SharedDraftSubmission pending, RemoteDocumentVersion receipt, CancellationToken token)
     {
         if (receipt.RebasedFromRevision != _state.BaseRevision || receipt.Revision <= _state.BaseRevision + 1 ||
             receipt.ModelId != _state.ModelId || receipt.Format != DocumentFormat.Works)
-            throw new InvalidDataException("服务回执与待合并的 Word 修订不一致。");
+            throw new InvalidDataException("服务回执与待合并的修订不一致。");
         var accepted = await ReadMergeSnapshotAsync(connection, pending.Key, before: false, receipt, token).ConfigureAwait(false);
         var previous = await ReadMergeSnapshotAsync(connection, pending.Key, before: true, receipt, token).ConfigureAwait(false);
-        bool undoLocalChanges = !WordBodyReconciliation.EqualModel(previous, accepted);
-        TextDocument? uploaded = _submittedSnapshot?.Document as TextDocument;
+        bool undoLocalChanges = (previous, accepted) switch
+        {
+            (TextDocument old, TextDocument next) => !WordBodyReconciliation.EqualModel(old, next),
+            (WorkbookDocument old, WorkbookDocument next) => !WorkbookCellReconciliation.EqualModel(old, next),
+            _ => throw new InvalidDataException("合并副本的文档类型不一致。")
+        };
+        var uploaded = _submittedSnapshot?.Document;
         for (int attempt = 0; attempt < 3; attempt++)
         {
             token.ThrowIfCancellationRequested();
@@ -220,13 +237,18 @@ public sealed class WorksSharedDraft : IDisposable
                 if (uploaded is null)
                 {
                     using var frozen = new MemoryStream(_submission!, writable: false);
-                    uploaded = await ReadTextSnapshotAsync(frozen, token).ConfigureAwait(false);
+                    uploaded = await ReadSnapshotAsync(frozen, token).ConfigureAwait(false);
                 }
                 try
                 {
-                    var source = (TextDocument)observed.Document;
-                    rebased = await Task.Run(() => WordBodyReconciliation.Merge(uploaded, source, accepted, token), token)
-                        .ConfigureAwait(false);
+                    rebased = await Task.Run(() => (uploaded, observed.Document, accepted) switch
+                    {
+                        (TextDocument old, TextDocument source, TextDocument next) =>
+                            (OfficeDocument)WordBodyReconciliation.Merge(old, source, next, token),
+                        (WorkbookDocument old, WorkbookDocument source, WorkbookDocument next) =>
+                            WorkbookCellReconciliation.Merge(old, source, next, token),
+                        _ => throw new InvalidDataException("待提交的草稿与合并副本类型不一致。")
+                    }, token).ConfigureAwait(false);
                 }
                 catch (EditConflictException)
                 {
@@ -235,7 +257,7 @@ public sealed class WorksSharedDraft : IDisposable
                     throw new EditConflictException("先前修改已合并提交，之后的本机修改与合并结果重叠。可另存本机副本。");
                 }
             }
-            if (!working.TryAdoptSharedWordMerge(observed, previous, accepted, rebased, undoLocalChanges)) continue;
+            if (!working.TryAdoptSharedMerge(observed, previous, accepted, rebased, undoLocalChanges)) continue;
 
             _state = _state with { BaseRevision = receipt.Revision, Pending = null };
             _submittedSnapshot = null;
@@ -249,25 +271,29 @@ public sealed class WorksSharedDraft : IDisposable
         throw new InvalidOperationException("应用合并时草稿仍在修改，请稍后重试。");
     }
 
-    private async Task<TextDocument> ReadMergeSnapshotAsync(WorksSharedDocumentSession connection, Guid key, bool before,
+    private async Task<OfficeDocument> ReadMergeSnapshotAsync(WorksSharedDocumentSession connection, Guid key, bool before,
         RemoteDocumentVersion receipt, CancellationToken token)
     {
         using var content = new MemoryStream();
-        await connection.DownloadWordMergeSnapshotAsync(key, content, before, token).ConfigureAwait(false);
+        var download = _state.Kind == DocumentKind.Workbook
+            ? connection.DownloadWorkbookMergeSnapshotAsync(key, content, before, token)
+            : connection.DownloadWordMergeSnapshotAsync(key, content, before, token);
+        await download.ConfigureAwait(false);
         if (content.Length > DocumentStore.MaximumFileBytes || !before && (receipt.Bytes != content.Length ||
             !string.Equals(DocumentStore.Digest(content.GetBuffer().AsSpan(0, (int)content.Length)), receipt.Sha256,
                 StringComparison.OrdinalIgnoreCase)))
             throw new InvalidDataException("下载的合并修订与服务回执不一致。");
-        var model = await ReadTextSnapshotAsync(content, token).ConfigureAwait(false);
-        if (model.Id != _state.ModelId) throw new InvalidDataException("下载的合并修订不属于此 Word 文档。");
-        return model;
+        return await ReadSnapshotAsync(content, token).ConfigureAwait(false);
     }
 
-    private static async Task<TextDocument> ReadTextSnapshotAsync(MemoryStream input, CancellationToken token)
+    private async Task<OfficeDocument> ReadSnapshotAsync(MemoryStream input, CancellationToken token)
     {
         input.Position = 0;
         var source = await DocumentStore.OpenAsync(input, "merge.jwork", cancellationToken: token).ConfigureAwait(false);
-        return source.Snapshot.Document as TextDocument ?? throw new InvalidDataException("合并编辑副本需要 Word 文档。");
+        var model = source.Snapshot.Document;
+        if (model.Id != _state.ModelId || model.Kind != _state.Kind)
+            throw new InvalidDataException("合并副本不属于此文档。");
+        return model;
     }
 
     private async Task StageAsync(DocumentSession working, CancellationToken token)
@@ -343,7 +369,7 @@ public sealed class WorksSharedDraft : IDisposable
             state.Kind is not (DocumentKind.Text or DocumentKind.Workbook or DocumentKind.Presentation) ||
             string.IsNullOrWhiteSpace(state.Name) || state.Name.Length > 255 || state.Name.IndexOfAny(['/', '\\']) >= 0 ||
             state.Pending is { } pending && (pending.Key == Guid.Empty || pending.WorkingRevision < 0 ||
-                pending.WordMerge && state.Kind != DocumentKind.Text ||
+                pending.WordMerge && state.Kind != DocumentKind.Text || pending.WorkbookMerge && state.Kind != DocumentKind.Workbook ||
                 pending.Digest is not { Length: 64 } || !pending.Digest.All(char.IsAsciiHexDigit)))
             throw new InvalidDataException("共享草稿信息不受支持或已损坏。");
     }
@@ -383,7 +409,12 @@ public sealed class WorksSharedDraft : IDisposable
 internal sealed record SharedDraftState(int Schema, string ServiceAddress, Guid? Scope, Guid DocumentId, Guid ModelId,
     string Name, DocumentKind Kind, long BaseRevision, SharedDraftSubmission? Pending = null, bool Conflict = false);
 internal sealed record SharedDraftSubmission(Guid Key, long WorkingRevision, string Digest,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WordMerge = false);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WordMerge = false,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool WorkbookMerge = false)
+{
+    [JsonIgnore]
+    internal bool UsesMerge => WordMerge || WorkbookMerge;
+}
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(SharedDraftState))]

@@ -815,6 +815,12 @@ SDK 调用者可将从共同基线打开并编辑的 JWORK 流交给 `MergeWordE
 
 草稿工作会话以合并修订为新基线。一条撤销记录对应本次合并的本机修改，起点是另一位协作者已经提交的版本。合并前的旧撤销记录不跨越此次基线更新。合并后产生的较新本机修改会单独保留。 [端点与冲突规则](Service.md#word-共享正文合并)
 
+### Excel 共享单元格合并
+
+编辑授权的 `RemoteSharedDocument.SupportsWorkbookReconciliation` 表示服务支持 Excel 合并。通过 `DownloadEditingSnapshotAsync` 获取编辑副本时，SDK 为支持合并的工作簿请求随修订保存的坐标记录。普通提交遇到 `REVISION_CONFLICT` 时，`WorksSharedDraft.SubmitAsync` 会保留原基线及合并请求的字节和幂等键，并尝试合并独立的单元格修改。
+
+宿主也可以调用 `MergeWorkbookEditingSnapshotAsync`，传入基于共同基线编辑的 JWORK、基线修订和唯一幂等键。用 `DownloadWorkbookMergeSnapshotAsync` 及同一键可取得固定的合并结果。设置 `before: true` 取得合并前的服务编辑副本。读取回执仍需原文档、链接和账户拥有编辑权限。草稿可重放已接受的提交，较新的本机编辑会继续保留。合并后的撤销以合并前的服务副本为起点，撤销本次本机改动。 [冲突与公式引用规则](Service.md#excel-共享单元格合并)
+
 ### 离线共享草稿
 
 `WorksSharedDraft.Create` 将已授权的编辑会话与宿主指定的草稿路径关联。宿主可以对由共享 JWORK 快照打开的 `DocumentSession` 调用 `CheckpointAsync`，保留当前内容和基线修订。`SubmitAsync` 在发送前原子保存待提交的字节和幂等键。本地写入出错时，工作会话继续保留编辑内容。

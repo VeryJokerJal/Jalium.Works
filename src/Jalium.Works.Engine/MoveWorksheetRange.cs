@@ -44,6 +44,7 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
         var updated = workbook with { Sheets = newSheets, DefinedNames = names.SequenceEqual(workbook.DefinedNames) ? workbook.DefinedNames : names };
         foreach (var sheet in workbook.Sheets)
             if (touched.TryGetValue(sheet.Id, out var changes)) WorksheetValidationRules.CheckEdits(updated, sheet, changes, validation);
+        updated = WorkbookCoordinateHistory.Untracked(workbook, updated);
         WorkbookStructureEdits.Record(workbook, updated, new WorkbookRegionEdit(map));
         return updated;
 

@@ -99,8 +99,13 @@ public sealed partial class WorksSharedDocumentSession
     public Task DownloadAsync(Stream output, CancellationToken token = default) =>
         _transport.DownloadAsync(Request(HttpMethod.Get, "/artifact"), output, token);
 
-    public Task DownloadEditingSnapshotAsync(long revision, Stream output, CancellationToken token = default) =>
-        _transport.DownloadAsync(Request(HttpMethod.Get, FormattableString.Invariant($"/editing/{revision}")), output, token);
+    public Task DownloadEditingSnapshotAsync(long revision, Stream output, CancellationToken token = default)
+    {
+        var request = Request(HttpMethod.Get, FormattableString.Invariant($"/editing/{revision}"));
+        if (Document.SupportsWorkbookReconciliation)
+            request.Headers.Add("X-Works-Workbook-Coordinates", "1");
+        return _transport.DownloadAsync(request, output, token);
+    }
 
     public Task<RemoteDocumentVersion> ApplyCommandsAsync(RemoteApplyRequest value, CancellationToken token = default)
     {
@@ -117,12 +122,22 @@ public sealed partial class WorksSharedDocumentSession
     public Task<RemoteDocumentVersion> MergeWordEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
         CancellationToken token = default) => SubmitSnapshotAsync("/editing/merge", input, baseRevision, idempotencyKey, token);
 
+    /// <summary>Rebases a workbook's cell writes over the accepted worksheet coordinate history.</summary>
+    public Task<RemoteDocumentVersion> MergeWorkbookEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
+        CancellationToken token = default) => SubmitSnapshotAsync("/editing/merge-workbook", input, baseRevision, idempotencyKey, token);
+
     /// <summary>Reads exactly the merged revision, or its predecessor, using the submitting share and operation ID.</summary>
     public Task DownloadWordMergeSnapshotAsync(Guid idempotencyKey, Stream output, bool before = false,
-        CancellationToken token = default)
+        CancellationToken token = default) => DownloadMergeSnapshotAsync("/editing/merge", idempotencyKey, output, before, token);
+
+    /// <summary>Reads a workbook merge result or its predecessor using the submitting share and operation ID.</summary>
+    public Task DownloadWorkbookMergeSnapshotAsync(Guid idempotencyKey, Stream output, bool before = false,
+        CancellationToken token = default) => DownloadMergeSnapshotAsync("/editing/merge-workbook", idempotencyKey, output, before, token);
+
+    private Task DownloadMergeSnapshotAsync(string path, Guid idempotencyKey, Stream output, bool before, CancellationToken token)
     {
         if (idempotencyKey == Guid.Empty) throw new ArgumentException("需要合并的幂等键。", nameof(idempotencyKey));
-        return _transport.DownloadAsync(Request(HttpMethod.Get, $"/editing/merge/{idempotencyKey:D}" + (before ? "?before=true" : "")),
+        return _transport.DownloadAsync(Request(HttpMethod.Get, $"{path}/{idempotencyKey:D}" + (before ? "?before=true" : "")),
             output, token, Jalium.Works.Engine.DocumentStore.MaximumFileBytes);
     }
 

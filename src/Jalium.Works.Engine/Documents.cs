@@ -297,6 +297,8 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
     private readonly ImmutableDictionary<Guid, WorksheetCommentPerson> _commentPeople = ImmutableDictionary<Guid, WorksheetCommentPerson>.Empty;
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Workbook;
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    internal WorkbookCoordinateHistory? Coordinates { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookVbaProject? VbaProject { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]

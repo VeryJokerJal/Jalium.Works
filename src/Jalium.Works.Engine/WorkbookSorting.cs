@@ -133,7 +133,8 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
                 sorted = sorted with { Tables = sorted.Tables.SetItem(index, sorted.Tables[index] with { SortState = state }) };
             }
         }
-        return ReferenceEquals(sorted, updated.Sheets[sheetIndex]) ? updated : updated with { Sheets = updated.Sheets.SetItem(sheetIndex, sorted) };
+        var result = ReferenceEquals(sorted, updated.Sheets[sheetIndex]) ? updated : updated with { Sheets = updated.Sheets.SetItem(sheetIndex, sorted) };
+        return WorkbookCoordinateHistory.Sort(workbook, result, sheet.Id, data, moves, byColumn);
     }
 }
 

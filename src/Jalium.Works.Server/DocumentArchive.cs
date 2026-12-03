@@ -116,13 +116,17 @@ internal sealed partial class DocumentArchive
         {
             var before = record.Current;
             await using var session = await OpenAsync(Blob(record, before.Sha256), before.Name, false, token);
-            var snapshot = session.GetSnapshot();
+            var loaded = session.GetSnapshot().Document;
+            await using var editing = loaded is WorkbookDocument { Coordinates: null }
+                ? WorksSdk.FromDocument(EditingModel(loaded, before)) : null;
+            var target = editing ?? session;
+            var snapshot = target.GetSnapshot();
             var edits = prepare(snapshot.Document, commentsOnly);
-            var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision,
+            var result = target.ApplyCommands(new ApplyRequest(target.DocumentId, snapshot.Revision,
                 key, caller.SubjectId.ToString("N"), edits, "Remote"));
             if (!result.Changed) return new(before.Name, before.Sha256, before.Bytes, before.Format, false, result.Targets);
             await using var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
-            var output = await session.SaveCopyAsync(destination, DocumentFormat.Works, allowLoss, token);
+            var output = await target.SaveCopyAsync(destination, DocumentFormat.Works, allowLoss, token);
             destination.Flush(flushToDisk: true);
             return new(Path.GetFileNameWithoutExtension(record.Name) + ".jwork", output.Sha256, output.ByteLength, output.Format,
                 true, result.Targets);

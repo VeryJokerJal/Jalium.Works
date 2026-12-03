@@ -105,6 +105,7 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         WorkbookSparklines.Validate(candidate.Sheets);
         candidate = WorkbookPivots.Rebase(candidate, sheetId, this);
         candidate = WorkbookTables.OnStructureChange(candidate, edited, this);
+        candidate = WorkbookCoordinateHistory.Axis(workbook, candidate, edited, this);
         WorkbookStructureEdits.Record(workbook, candidate, new WorkbookAxisEdit(sheetId, this));
         return candidate;
     }

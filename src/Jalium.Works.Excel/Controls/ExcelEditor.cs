@@ -138,6 +138,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (snapshot.Document is not WorkbookDocument book)
             return;
         var previous = _workbook;
+        var mergedSelections = CaptureMergedSelections(previous, book, snapshot.Revision);
         _workbook = book;
         _calculation = _calculation?.WithDocument(book) ?? new WorkbookCalculation(book);
         _tabSelection = Session?.GetWorksheetTabs(ScopedWorkbookWindowId) ?? WorksheetTabs.Normalize(book, book.TabSelection);
@@ -153,6 +154,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             _tools.Notes.ResetSheet();
         }
         BindGrid(reset);
+        if (!reset && mergedSelections is not null) RestoreMergedSelections(mergedSelections);
         _tools.Validation.RefreshRevision(snapshot);
         _tools.RefreshSheets(book.Sheets, _selectedSheet);
         _tools.Names.Refresh();

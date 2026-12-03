@@ -114,6 +114,14 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `GET /v1/shared/editing/merge/{key}` 返回该提交的 JWORK，`?before=true` 返回合并前一修订的编辑副本。读取按原来的链接、文档、账户和操作键约束，并复核当前编辑权限。 [SDK 和草稿行为](SDK.md#word-共享正文合并)
 
+### Excel 共享单元格合并
+
+`PUT /v1/shared/editing/merge-workbook` 使用 `X-Works-Base-Revision` 和 `Idempotency-Key` 接收以旧版工作簿为基线编辑的 JWORK。`GET /v1/shared/editing/merge-workbook/{key}` 返回该次提交保存的编辑副本，`?before=true` 返回合并前的服务编辑副本。回执按原链接、文档、访问者和操作键约束，重试须重新通过当前权限检查。
+
+支持合并的 Excel 编辑授权包含 `supportsWorkbookReconciliation`。客户端可在下载当前 JWORK 编辑副本时发送 `X-Works-Workbook-Coordinates: 1`，取得随修订保存的行列和排序记录。服务以工作表标识定位原单元格，按实际接受的插入、删除、移动和排序映射目标。插删或移动行列沿用工作簿的引用重写规则，排序按公式搬移规则调整随记录移动的相对引用。受影响的活动单元格沿同一映射移动，需要重新定位的多格选区可收敛到活动单元格。
+
+不同单元格的修改以及同格独立的内容和格式修改可以合并。双方对同一字段作出不同修改、目标已删除、本机草稿含工作簿结构编辑，或者历史不足以安全定位时，提交会返回修订冲突，草稿留在本机。工作簿保留最近 128 次坐标变更及有界的排序映射。被替换或无法追溯的区域需要人工核对。 [SDK 与草稿恢复](SDK.md#excel-共享单元格合并)
+
 ### 协作会话
 
 | 方式 | 路径 | 请求与结果 |

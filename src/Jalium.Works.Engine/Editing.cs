@@ -186,10 +186,11 @@ public abstract record DocumentEdit
                 TextNavigation.ValidateBookmarkEnds(current);
             return TextEditingProtectionPolicy.AfterEdit(previous, current, this);
         }
-        return document is WorkbookDocument before && result is WorkbookDocument after &&
-            this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
-                DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange
-            ? WorkbookCharts.PreserveLostSources(before, after) : result;
+        if (document is not WorkbookDocument before || result is not WorkbookDocument after) return result;
+        if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
+            DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
+            after = WorkbookCharts.PreserveLostSources(before, after);
+        return WorkbookCoordinateHistory.AfterCommand(before, after, this);
     }
 }
 
@@ -672,6 +673,9 @@ public sealed partial class DocumentSession
             to.Add(forward ? entry with { BeforeViews = _splitViewOverrides } : entry with { AfterViews = _splitViewOverrides });
             _lastUndoGroup = null;
             var document = forward ? entry.After : entry.Before;
+            if (!ReferenceEquals(document, _savedDocument) && document is WorkbookDocument restored &&
+                _snapshot.Document is WorkbookDocument current && current.Coordinates?.Revision != restored.Coordinates?.Revision)
+                document = WorkbookCoordinateHistory.Untracked(current, restored);
             ReconcileWorksheetViews(_snapshot.Document, document, forward ? entry.AfterViews : entry.BeforeViews);
             updated = _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, document);
         }
@@ -780,6 +784,7 @@ internal static class DocumentValidation
                 TextPageDecorationValidation.CheckColor(text.PageBackgroundColor);
                 break;
             case WorkbookDocument workbook:
+                if (workbook.Coordinates is { } history) WorkbookCoordinateHistory.Validate(history);
                 workbook.VbaProject?.Validate();
                 if (workbook.GridFont is { } gridFont && (!WorksheetThemeFontFamily.ValidFamily(gridFont.Family) ||
                     gridFont.Points is not (>= 1 and <= 409) || !Enum.IsDefined(gridFont.Theme) || gridFont.Color?.IsValid == false ||
