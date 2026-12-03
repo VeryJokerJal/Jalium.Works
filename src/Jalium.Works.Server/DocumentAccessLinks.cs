@@ -12,8 +12,10 @@ namespace Jalium.Works.Server;
 
 internal sealed partial class DocumentArchive
 {
-    private const int MaximumAccessLinks = 32;
+    internal const int MaximumAccessLinks = 32;
     private const int PasswordRounds = 600_000;
+    private const int TicketPayloadBytes = 89;
+    private const int SignedTicketBytes = TicketPayloadBytes + 32;
     private static readonly TimeSpan MaximumLinkLifetime = TimeSpan.FromDays(90);
     private static readonly TimeSpan TicketLifetime = TimeSpan.FromMinutes(45);
     private readonly byte[] _linkSigningKey = RandomNumberGenerator.GetBytes(32);
@@ -23,17 +25,37 @@ internal sealed partial class DocumentArchive
         CancellationToken token, Action<long>? observe = null)
     {
         var now = DateTimeOffset.UtcNow;
-        if (!Enum.IsDefined(request.Audience) || !Enum.IsDefined(request.Access) || request.ExpiresAt <= now ||
-            request.ExpiresAt > now + MaximumLinkLifetime || (request.Audience == RemoteLinkAudience.Person) != request.SubjectId.HasValue ||
-            request.SubjectId is { } subject && !_configuration.ContainsSubject(caller.TenantId, subject) ||
-            request.Password is not null && !ValidPassword(request.Password))
-            throw Invalid("请检查共享对象、权限、密码及有效期。有效期最长为 90 天。");
+        ValidateLinkOptions(caller, request, now);
         await Locked(async () =>
         {
             _ = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
             return true;
         }, token);
 
+        var (entry, key) = await CreateAccessLinkAsync(caller.TenantId, id, request, now, token);
+        return await Locked(async () =>
+        {
+            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
+            observe?.Invoke(record.Current.Revision);
+            if (record.Kind == DocumentKind.Pdf && request.Access != RemoteLinkAccess.View)
+                throw Invalid("PDF 链接支持预览和按权限下载。");
+            await Commit(record with { Links = AddAccessLink(record.Links, entry) }, null, token);
+            return new RemoteCreatedLink(entry.Public, key);
+        }, token);
+    }
+
+    private void ValidateLinkOptions(ServicePrincipal caller, RemoteLinkOptions request, DateTimeOffset now)
+    {
+        if (!Enum.IsDefined(request.Audience) || !Enum.IsDefined(request.Access) || request.ExpiresAt <= now ||
+            request.ExpiresAt > now + MaximumLinkLifetime || (request.Audience == RemoteLinkAudience.Person) != request.SubjectId.HasValue ||
+            request.SubjectId is { } subject && !_configuration.ContainsSubject(caller.TenantId, subject) ||
+            request.Password is not null && !ValidPassword(request.Password))
+            throw Invalid("请检查共享对象、权限、密码及有效期。有效期最长为 90 天。");
+    }
+
+    private async Task<(ArchiveLink Entry, string Key)> CreateAccessLinkAsync(Guid tenant, Guid id,
+        RemoteLinkOptions request, DateTimeOffset now, CancellationToken token)
+    {
         string? salt = null, hash = null;
         if (request.Password is { } password)
         {
@@ -43,7 +65,7 @@ internal sealed partial class DocumentArchive
         }
         var publicLink = new RemoteAccessLink(Guid.NewGuid(), request.Audience, request.Access, now,
             request.ExpiresAt.ToUniversalTime(), request.CanDownload, request.SubjectId, hash is not null);
-        var identity = new LinkIdentity(caller.TenantId, id, publicLink.Id);
+        var identity = new LinkIdentity(tenant, id, publicLink.Id);
         byte[] key = new byte[80];
         WriteIdentity(identity, key);
         RandomNumberGenerator.Fill(key.AsSpan(48));
@@ -51,19 +73,16 @@ internal sealed partial class DocumentArchive
         var entry = new ArchiveLink(publicLink, Convert.ToHexString(SHA256.HashData(key.AsSpan(48))), salt, hash);
         CryptographicOperations.ZeroMemory(key);
 
-        return await Locked(async () =>
-        {
-            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Owner, token);
-            observe?.Invoke(record.Current.Revision);
-            if (record.Kind == DocumentKind.Pdf && request.Access != RemoteLinkAccess.View)
-                throw Invalid("PDF 链接支持预览和按权限下载。");
-            var current = DateTimeOffset.UtcNow;
-            if (publicLink.ExpiresAt <= current) throw Invalid("链接有效期已结束。");
-            var links = record.Links.RemoveRange(record.Links.Where(item => item.Value.Public.ExpiresAt <= current).Select(item => item.Key));
-            if (links.Count >= MaximumAccessLinks) throw Limit("此文档的有效链接已达到数量上限。");
-            await Commit(record with { Links = links.Add(publicLink.Id, entry) }, null, token);
-            return new RemoteCreatedLink(publicLink, encoded);
-        }, token);
+        return (entry, encoded);
+    }
+
+    private static ImmutableDictionary<Guid, ArchiveLink> AddAccessLink(ImmutableDictionary<Guid, ArchiveLink> saved, ArchiveLink entry)
+    {
+        var current = DateTimeOffset.UtcNow;
+        if (entry.Public.ExpiresAt <= current) throw Invalid("链接有效期已结束。");
+        var active = saved.RemoveRange(saved.Where(item => item.Value.Public.ExpiresAt <= current).Select(item => item.Key));
+        if (active.Count >= MaximumAccessLinks) throw Limit("有效共享链接已达到数量上限。");
+        return active.Add(entry.Public.Id, entry);
     }
 
     internal Task<RemoteDocumentLinks> ListLinksAsync(ServicePrincipal caller, Guid id, CancellationToken token,
@@ -87,46 +106,68 @@ internal sealed partial class DocumentArchive
     internal async Task<(RemoteLinkGrant Grant, LinkTicket Ticket)> UnlockLinkAsync(ServicePrincipal? caller, RemoteLinkUnlock request,
         CancellationToken token)
     {
-        if (!TryDecode(request.Key, 80, out var bytes)) throw LinkUnavailable();
-        var identity = ReadIdentity(bytes);
-        byte[] digest = SHA256.HashData(bytes.AsSpan(48));
-        CryptographicOperations.ZeroMemory(bytes);
-        Guid actor = caller?.TenantId == identity.Tenant ? caller.SubjectId : identity.Link;
+        var (identity, digest) = ReadAccessKey(request.Key);
+        Guid actor = LinkActor(caller, identity);
         var entry = await Locked(async () =>
         {
             var (_, stored) = await FindActiveLink(identity, actor, token);
-            if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(stored.KeyHash)))
-                throw LinkUnavailable();
+            RequireMatchingAccessKey(stored, digest);
             return stored;
         }, token);
-        if (entry.Public.HasPassword)
-        {
-            if (!ValidPassword(request.Password) || !CryptographicOperations.FixedTimeEquals(
-                Convert.FromBase64String(await DeriveLinkPasswordAsync(request.Password!, Convert.FromBase64String(entry.PasswordSalt!), token)),
-                Convert.FromBase64String(entry.PasswordHash!)))
-                throw Error(401, "SHARE_PASSWORD_REQUIRED", "请输入正确的共享链接密码。", "向链接所有者确认密码。");
-        }
+        await RequireLinkPasswordAsync(entry, request.Password, token);
         return await Locked(async () =>
         {
             var (record, stored) = await FindActiveLink(identity, actor, token);
-            var expires = DateTimeOffset.UtcNow + TicketLifetime;
-            if (expires > stored.Public.ExpiresAt) expires = stored.Public.ExpiresAt;
-            var ticket = new LinkTicket(identity, actor, expires);
-            return (new RemoteLinkGrant(DescribeLink(record, stored), expires, Sign(ticket)), ticket);
+            var ticket = new LinkTicket(identity, actor, LinkSessionExpiry(stored));
+            return (new RemoteLinkGrant(DescribeLink(record, stored), ticket.ExpiresAt, Sign(ticket)), ticket);
         }, token);
+    }
+
+    private static (LinkIdentity Identity, byte[] Digest) ReadAccessKey(string key)
+    {
+        if (!TryDecode(key, 80, out var bytes)) throw LinkUnavailable();
+        var identity = ReadIdentity(bytes);
+        byte[] digest = SHA256.HashData(bytes.AsSpan(48));
+        CryptographicOperations.ZeroMemory(bytes);
+        return (identity, digest);
+    }
+
+    private static Guid LinkActor(ServicePrincipal? caller, LinkIdentity identity) =>
+        caller?.TenantId == identity.Tenant ? caller.SubjectId : identity.Link;
+
+    private static void RequireMatchingAccessKey(ArchiveLink stored, byte[] digest)
+    {
+        if (!CryptographicOperations.FixedTimeEquals(digest, Convert.FromHexString(stored.KeyHash))) throw LinkUnavailable();
+    }
+
+    private async Task RequireLinkPasswordAsync(ArchiveLink stored, string? password, CancellationToken token)
+    {
+        if (!stored.Public.HasPassword) return;
+        if (!ValidPassword(password) || !CryptographicOperations.FixedTimeEquals(
+            Convert.FromBase64String(await DeriveLinkPasswordAsync(password!, Convert.FromBase64String(stored.PasswordSalt!), token)),
+            Convert.FromBase64String(stored.PasswordHash!)))
+            throw Error(401, "SHARE_PASSWORD_REQUIRED", "请输入正确的共享链接密码。", "向链接所有者确认密码。");
+    }
+
+    private static DateTimeOffset LinkSessionExpiry(ArchiveLink stored)
+    {
+        var limit = DateTimeOffset.UtcNow + TicketLifetime;
+        return limit < stored.Public.ExpiresAt ? limit : stored.Public.ExpiresAt;
     }
 
     internal LinkTicket ReadLinkTicket(HttpRequest request)
     {
         if (!AuthenticationHeaderValue.TryParse(request.Headers.Authorization, out var header) ||
             !string.Equals(header.Scheme, "Bearer", StringComparison.OrdinalIgnoreCase) ||
-            !TryDecode(header.Parameter, 104, out var bytes) ||
-            !CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(_linkSigningKey, bytes.AsSpan(0, 72)), bytes.AsSpan(72)))
+            !TryDecode(header.Parameter, SignedTicketBytes, out var bytes) ||
+            !CryptographicOperations.FixedTimeEquals(HMACSHA256.HashData(_linkSigningKey, bytes.AsSpan(0, TicketPayloadBytes)), bytes.AsSpan(TicketPayloadBytes)))
             throw Error(401, "SHARE_SESSION_REQUIRED", "请重新打开共享链接。", "获取新的链接会话。");
         long seconds = BinaryPrimitives.ReadInt64LittleEndian(bytes.AsSpan(64));
         if (seconds <= DateTimeOffset.UtcNow.ToUnixTimeSeconds())
             throw Error(401, "SHARE_SESSION_EXPIRED", "共享会话已到期。", "重新打开链接后继续。");
-        return new(ReadIdentity(bytes), new Guid(bytes.AsSpan(48, 16)), DateTimeOffset.FromUnixTimeSeconds(seconds));
+        var file = new Guid(bytes.AsSpan(73, 16));
+        return new(ReadIdentity(bytes), new Guid(bytes.AsSpan(48, 16)), DateTimeOffset.FromUnixTimeSeconds(seconds),
+            IsFolderGrant: bytes[72] == 1, FolderFileId: file == Guid.Empty ? null : file);
     }
 
     internal Task<RemoteSharedDocument> GetSharedAsync(LinkTicket ticket, CancellationToken token) => Locked(async () =>
@@ -170,7 +211,7 @@ internal sealed partial class DocumentArchive
     }
 
     internal Task<RemoteDocumentVersion> ApplySharedAsync(LinkTicket ticket, RemoteApplyRequest request, CancellationToken token) =>
-        ApplyCoreAsync(ticket.Principal, ticket.Identity.Document, request, async () =>
+        ApplyCoreAsync(ticket.Principal, ticket.ResourceId, request, async () =>
         {
             var (record, link) = await RequireLink(ticket, token);
             if (link.Public.Access == RemoteLinkAccess.Edit) return (record, false);
@@ -262,19 +303,24 @@ internal sealed partial class DocumentArchive
 
     private async Task<(ArchiveDocument Record, ArchiveLink Link)> FindActiveLink(LinkIdentity identity, Guid actor, CancellationToken token)
     {
-        var record = await ReadAsync(identity.Tenant, identity.Document, token);
+        var record = await ReadAsync(identity.Tenant, identity.TargetId, token);
         if (record is null || !record.Links.TryGetValue(identity.Link, out var link) ||
             link.Public.ExpiresAt <= DateTimeOffset.UtcNow ||
-            !MatchesAudience(link.Public, identity, actor) || await IsFileTrashedAsync(identity.Tenant, identity.Document, token))
+            !MatchesAudience(link.Public, identity, actor) || await IsFileTrashedAsync(identity.Tenant, identity.TargetId, token))
             throw LinkUnavailable();
         return (record, link);
     }
 
     private Task<(ArchiveDocument Record, ArchiveLink Link)> RequireLink(LinkTicket ticket, CancellationToken token)
     {
+        RequireLiveTicket(ticket);
+        return ticket.IsFolderGrant ? RequireFolderFileAsync(ticket, token) : FindActiveLink(ticket.Identity, ticket.Subject, token);
+    }
+
+    private static void RequireLiveTicket(LinkTicket ticket)
+    {
         if (ticket.ExpiresAt <= DateTimeOffset.UtcNow)
             throw Error(401, "SHARE_SESSION_EXPIRED", "共享会话已到期。", "重新打开链接后继续。");
-        return FindActiveLink(ticket.Identity, ticket.Subject, token);
     }
 
     private bool MatchesAudience(RemoteAccessLink link, LinkIdentity identity, Guid actor) => link.Audience switch
@@ -338,18 +384,20 @@ internal sealed partial class DocumentArchive
 
     private string Sign(LinkTicket ticket)
     {
-        Span<byte> bytes = stackalloc byte[104];
+        Span<byte> bytes = stackalloc byte[SignedTicketBytes];
         WriteIdentity(ticket.Identity, bytes);
         ticket.Subject.TryWriteBytes(bytes[48..64]);
         BinaryPrimitives.WriteInt64LittleEndian(bytes[64..72], ticket.ExpiresAt.ToUnixTimeSeconds());
-        HMACSHA256.HashData(_linkSigningKey, bytes[..72], bytes[72..]);
+        bytes[72] = ticket.IsFolderGrant ? (byte)1 : (byte)0;
+        ticket.FolderFileId.GetValueOrDefault().TryWriteBytes(bytes[73..TicketPayloadBytes]);
+        HMACSHA256.HashData(_linkSigningKey, bytes[..TicketPayloadBytes], bytes[TicketPayloadBytes..]);
         return Base64Url.EncodeToString(bytes);
     }
 
     private static void WriteIdentity(LinkIdentity identity, Span<byte> bytes)
     {
         identity.Tenant.TryWriteBytes(bytes[..16]);
-        identity.Document.TryWriteBytes(bytes[16..32]);
+        identity.TargetId.TryWriteBytes(bytes[16..32]);
         identity.Link.TryWriteBytes(bytes[32..48]);
     }
 
@@ -365,7 +413,7 @@ internal sealed partial class DocumentArchive
 
     private static bool ValidPassword(string? password) => password is { Length: > 0 and <= 256 } && !password.Any(char.IsControl);
 
-    private static bool ValidStoredLink(Guid key, ArchiveLink? value) => key != Guid.Empty &&
+    internal static bool ValidStoredLink(Guid key, ArchiveLink? value) => key != Guid.Empty &&
         value is { Public: { } link } && link.Id == key && Enum.IsDefined(link.Audience) && Enum.IsDefined(link.Access) &&
         (link.Audience == RemoteLinkAudience.Person) == link.SubjectId.HasValue && link.SubjectId != Guid.Empty &&
         link.ExpiresAt > link.CreatedAt && IsDigest(value.KeyHash) &&
@@ -386,9 +434,11 @@ internal sealed partial class DocumentArchive
     private static JobFailure LinkForbidden(string message) => Error(403, "SHARE_PERMISSION_DENIED", message, "请文件所有者检查链接权限。");
 
     internal sealed record ArchiveLink(RemoteAccessLink Public, string KeyHash, string? PasswordSalt, string? PasswordHash);
-    internal readonly record struct LinkIdentity(Guid Tenant, Guid Document, Guid Link);
-    internal sealed record LinkTicket(LinkIdentity Identity, Guid Subject, DateTimeOffset ExpiresAt)
+    internal readonly record struct LinkIdentity(Guid Tenant, Guid TargetId, Guid Link);
+    internal sealed record LinkTicket(LinkIdentity Identity, Guid Subject, DateTimeOffset ExpiresAt,
+        bool IsFolderGrant = false, Guid? FolderFileId = null)
     {
         internal ServicePrincipal Principal => new(Identity.Tenant, Subject);
+        internal Guid ResourceId => FolderFileId ?? Identity.TargetId;
     }
 }

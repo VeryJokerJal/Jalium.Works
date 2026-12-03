@@ -38,11 +38,7 @@ internal static partial class SharedRoutes
         {
             var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteLinkUnlock, token, 4096);
             var (grant, ticket) = await archive.UnlockLinkAsync(authenticated(context), request, token);
-            var scope = new ServiceAuditScope(ticket.Principal, RemoteServiceOperation.ReadSharedLink,
-                grant.Document.DocumentId, grant.Document.Version.Revision);
-            await scope.StartAsync(context, audit);
-            ServiceAuditScope.SetResource(context, grant.Document.DocumentId, grant.Document.Version.Revision, ticket.Identity.Link);
-            await scope.CompleteAsync(audit, 200, null, token.IsCancellationRequested);
+            await RecordUnlockAsync(context, audit, ticket, grant.Document.Version.Revision, token);
             return grant;
         }).WithMetadata(new SharedRoute(Unlock: true)).RequireRateLimiting("share-unlock");
 
@@ -89,7 +85,17 @@ internal static partial class SharedRoutes
 
         shared.MapPost("/preview", PreparePreviewAsync).WithAudit(RemoteServiceOperation.PreviewSharedDocument);
         shared.MapGet("/preview/{revision:long}", ReadPreviewAsync).WithAudit(RemoteServiceOperation.PreviewSharedDocument);
+        MapFolderLinks(app, principal, authenticated);
         MapLandingPage(app);
+    }
+
+    private static async Task RecordUnlockAsync(HttpContext context, ServiceAuditJournal audit, DocumentArchive.LinkTicket ticket,
+        long? revision, CancellationToken token)
+    {
+        var scope = new ServiceAuditScope(ticket.Principal, RemoteServiceOperation.ReadSharedLink, ticket.ResourceId, revision);
+        await scope.StartAsync(context, audit);
+        ServiceAuditScope.SetResource(context, ticket.ResourceId, revision, ticket.Identity.Link);
+        await scope.CompleteAsync(audit, 200, null, token.IsCancellationRequested);
     }
 
     private static async Task<RemoteSharedPreview> PreparePreviewAsync(HttpContext context, DocumentArchive archive, ConversionQueue queue,
@@ -143,7 +149,7 @@ internal static partial class SharedRoutes
     {
         Span<byte> digest = stackalloc byte[32];
         SHA256.HashData(Encoding.UTF8.GetBytes(FormattableString.Invariant(
-            $"preview/{ticket.Identity.Tenant:N}/{ticket.Identity.Document:N}/{version.Revision}/{version.Sha256}")), digest);
+            $"preview/{ticket.Identity.Tenant:N}/{ticket.ResourceId:N}/{version.Revision}/{version.Sha256}")), digest);
         var owner = new ServicePrincipal(ticket.Identity.Tenant, new Guid(digest[..16]));
         return (owner, new Guid(digest[16..]));
     }
@@ -152,5 +158,5 @@ internal static partial class SharedRoutes
         (DocumentArchive.LinkTicket)context.Items[TicketKey]!;
 
     private static void Record(HttpContext context, DocumentArchive.LinkTicket ticket, long revision) =>
-        ServiceAuditScope.SetResource(context, ticket.Identity.Document, revision, ticket.Identity.Link);
+        ServiceAuditScope.SetResource(context, ticket.ResourceId, revision, ticket.Identity.Link);
 }

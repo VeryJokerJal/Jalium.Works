@@ -6,7 +6,7 @@ namespace Jalium.Works.Sdk;
 public enum RemoteLinkAudience { Person, Organization, Anyone }
 public enum RemoteLinkAccess { View, Comment, Edit }
 
-/// <summary>Policy assigned to one document link. The lifetime is evaluated by the service.</summary>
+/// <summary>Policy assigned to one file or folder link. The lifetime is evaluated by the service.</summary>
 public sealed record RemoteLinkOptions(RemoteLinkAudience Audience, RemoteLinkAccess Access, DateTimeOffset ExpiresAt,
     bool CanDownload = false, Guid? SubjectId = null, string? Password = null)
 {
@@ -24,6 +24,14 @@ public sealed record RemoteCreatedLink(RemoteAccessLink Link, string Key)
 
 public sealed record RemoteDocumentLinks(ImmutableArray<RemoteAccessLink> Links);
 
+public sealed record RemoteFolderLinks(ImmutableArray<RemoteAccessLink> Links);
+
+public sealed record RemoteSharedFolder(Guid FolderId, string Name, RemoteLinkAccess Access, bool CanDownload);
+public sealed record RemoteSharedSubfolder(Guid Id, Guid ParentId, string Name);
+public sealed record RemoteSharedFolderFile(Guid DocumentId, Guid FolderId, string Name, DocumentKind Kind, long Revision, long Bytes);
+public sealed record RemoteSharedFolderSnapshot(long FileSpaceRevision, RemoteSharedFolder Folder,
+    ImmutableArray<RemoteSharedSubfolder> Subfolders, ImmutableArray<RemoteSharedFolderFile> Files);
+
 public sealed record RemoteSharedDocument(Guid DocumentId, string Name, DocumentKind Kind, RemoteLinkAccess Access,
     bool CanDownload, RemoteDocumentVersion Version);
 
@@ -37,4 +45,9 @@ internal sealed record RemoteLinkUnlock(string Key, string? Password = null)
 internal sealed record RemoteLinkGrant(RemoteSharedDocument Document, DateTimeOffset ExpiresAt, string Ticket)
 {
     public override string ToString() => $"{nameof(RemoteLinkGrant)} · {ExpiresAt:O}";
+}
+
+internal sealed record RemoteFolderLinkGrant(RemoteSharedFolder Folder, DateTimeOffset ExpiresAt, string Ticket)
+{
+    public override string ToString() => $"{nameof(RemoteFolderLinkGrant)} · {ExpiresAt:O}";
 }

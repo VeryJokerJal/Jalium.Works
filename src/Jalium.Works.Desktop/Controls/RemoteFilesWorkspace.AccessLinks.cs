@@ -41,56 +41,101 @@ internal sealed partial class RemoteFilesWorkspace
     {
         private WorksServiceCredentials? _shareCredentials;
         public WorksCommand ManageLinks { get; }
+        public WorksCommand ManageFolderLinks { get; }
         public WorksCommand OpenLink { get; }
 
         private async Task ManageLinksAsync(CancellationToken token)
         {
             if (_selected is not { } file || _documents is not { } client || _http?.BaseAddress is not { } service) return;
             using var form = new AccessLinkManager(client, service, file, token);
-            var dialog = new ContentDialog { Title = "共享链接", Content = form, CloseButtonText = "完成" };
+            await ShowLinkManagerAsync("共享链接", form);
+        }
+
+        private async Task ManageFolderLinksAsync(CancellationToken token)
+        {
+            if (CurrentFolder is not { CanManage: true } folder || _files is not { } client || _http?.BaseAddress is not { } service) return;
+            using var form = new AccessLinkManager(client, service, folder, token);
+            await ShowLinkManagerAsync("文件夹共享链接", form);
+            await RefreshAsync(token);
+        }
+
+        private Task<ContentDialogResult> ShowLinkManagerAsync(string title, AccessLinkManager form)
+        {
+            var dialog = new ContentDialog { Title = title, Content = form, CloseButtonText = "完成" };
             dialog.Opened += (_, _) => _ = form.LoadAsync();
-            await _owner.ShowLinkDialogAsync(dialog);
+            return _owner.ShowLinkDialogAsync(dialog);
         }
 
         private async Task OpenLinkAsync(CancellationToken token)
         {
-            if (await _owner.ReadLinkAsync() is not { } input ||
-                !WorksSharedDocumentClient.TryGetServiceAddress(input.Link, out var endpoint)) return;
+            if (await _owner.ReadLinkAsync() is not { } input) return;
+            bool isFolder = WorksSharedFolderClient.TryGetServiceAddress(input.Link, out var endpoint);
+            if (!isFolder && !WorksSharedDocumentClient.TryGetServiceAddress(input.Link, out endpoint)) return;
             var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(65) };
             bool editorOwnsConnection = false;
             try
             {
-                var client = new WorksSharedDocumentClient(http, endpoint == _http?.BaseAddress ? _shareCredentials : null);
-                var shared = await client.OpenAsync(input.Link, input.Password, token);
-                var file = shared.Document;
-                bool canEdit = file.Access == RemoteLinkAccess.Edit;
-                string action = canEdit ? "编辑" : "查看预览";
-                string permission = canEdit ? "可编辑" : file.Access == RemoteLinkAccess.Comment ? "可查看和通过 SDK 评论" : "可查看";
-                var dialog = new ContentDialog
+                var credentials = endpoint == _http?.BaseAddress ? _shareCredentials : null;
+                if (isFolder)
                 {
-                    Title = file.Name, Content = $"{permission} · 当前修订 {file.Version.Revision}",
-                    PrimaryButtonText = action,
-                    SecondaryButtonText = file.CanDownload ? "下载文件" : canEdit ? "查看预览" : "",
-                    CloseButtonText = "关闭", DefaultButton = ContentDialogButton.Primary
-                };
-                var choice = await _owner.ShowLinkDialogAsync(dialog);
-                if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return;
-                if (choice == ContentDialogResult.Secondary && file.CanDownload)
-                {
-                    await SaveSharedDownloadAsync(shared, token);
+                    var folders = new WorksSharedFolderClient(http, credentials);
+                    var folder = await folders.OpenAsync(input.Link, input.Password, token);
+                    if (await ChooseSharedFileAsync(folder, token) is not { } fileId) return;
+                    var shared = await folder.OpenFileAsync(fileId, token);
+                    editorOwnsConnection = await OpenSharedFileAsync(http, shared, async ct =>
+                    {
+                        var refreshed = await folders.OpenAsync(input.Link, input.Password, ct);
+                        return await refreshed.OpenFileAsync(fileId, ct);
+                    }, token);
                     return;
                 }
-                if (choice == ContentDialogResult.Primary && canEdit)
-                {
-                    var storage = new SharedDocumentStorage(http, shared, ct => client.OpenAsync(input.Link, input.Password, ct));
-                    try { await _owner._openSharedEditor(storage, token); editorOwnsConnection = true; }
-                    finally { if (!editorOwnsConnection) storage.Dispose(); }
-                    return;
-                }
-                await OpenSharedPreviewAsync(shared, token);
+                var documents = new WorksSharedDocumentClient(http, credentials);
+                var document = await documents.OpenAsync(input.Link, input.Password, token);
+                editorOwnsConnection = await OpenSharedFileAsync(http, document, ct => documents.OpenAsync(input.Link, input.Password, ct), token);
             }
             finally { if (!editorOwnsConnection) http.Dispose(); }
+        }
+
+        private async Task<Guid?> ChooseSharedFileAsync(WorksSharedFolderSession folder, CancellationToken token)
+        {
+            var picker = new SharedFolderPicker(await folder.GetAsync(token), Glyph, Bytes);
+            var dialog = new ContentDialog
+            {
+                Title = "共享文件夹", Content = picker, PrimaryButtonText = "继续",
+                IsPrimaryButtonEnabled = false, CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
+            };
+            picker.SelectionChanged += () => dialog.IsPrimaryButtonEnabled = picker.SelectedFileId.HasValue;
+            return await _owner.ShowLinkDialogAsync(dialog) == ContentDialogResult.Primary ? picker.SelectedFileId : null;
+        }
+
+        private async Task<bool> OpenSharedFileAsync(HttpClient http, WorksSharedDocumentSession shared,
+            Func<CancellationToken, Task<WorksSharedDocumentSession>> renew, CancellationToken token)
+        {
+            var file = shared.Document;
+            bool canEdit = file.Access == RemoteLinkAccess.Edit;
+            string permission = canEdit ? "可编辑" : file.Access == RemoteLinkAccess.Comment ? "可查看和通过 SDK 评论" : "可查看";
+            var dialog = new ContentDialog
+            {
+                Title = file.Name, Content = $"{permission} · 当前修订 {file.Version.Revision}",
+                PrimaryButtonText = canEdit ? "编辑" : "查看预览",
+                SecondaryButtonText = file.CanDownload ? "下载文件" : canEdit ? "查看预览" : "",
+                CloseButtonText = "关闭", DefaultButton = ContentDialogButton.Primary
+            };
+            var choice = await _owner.ShowLinkDialogAsync(dialog);
+            if (choice is not (ContentDialogResult.Primary or ContentDialogResult.Secondary)) return false;
+            if (choice == ContentDialogResult.Secondary && file.CanDownload)
+                await SaveSharedDownloadAsync(shared, token);
+            else if (choice == ContentDialogResult.Primary && canEdit)
+            {
+                var storage = new SharedDocumentStorage(http, shared, renew);
+                try { await _owner._openSharedEditor(storage, token); }
+                catch { storage.Dispose(); throw; }
+                return true;
+            }
+            else
+                await OpenSharedPreviewAsync(shared, token);
+            return false;
         }
 
         private async Task OpenSharedPreviewAsync(WorksSharedDocumentSession shared, CancellationToken token)

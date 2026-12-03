@@ -41,7 +41,7 @@ public sealed record RemoteFileSpaceRequest(long BaseRevision, RemoteFileSpaceCh
 public sealed record RemoteFileSpaceResult(long Revision, Guid AffectedId, string? DisplayName = null);
 
 /// <summary>Manages file-space metadata while document bytes and access remain in WorksDocumentClient.</summary>
-public sealed class WorksFileSpaceClient
+public sealed partial class WorksFileSpaceClient
 {
     private const string Route = "v1/files";
     private readonly WorksServiceTransport _transport;

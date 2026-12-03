@@ -23,6 +23,10 @@
     button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #548160; outline-offset: 2px; }
     button:disabled { opacity: .58; cursor: wait; }
     .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 17px; }
+    .entries { display: grid; gap: 6px; margin-top: 14px; }
+    .entry { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; text-align: left; }
+    .entry span:first-child { overflow-wrap: anywhere; min-width: 0; }
+    .entry span:last-child { flex-shrink: 0; color: #50635a; font-size: 13px; font-weight: 500; }
     details { margin-top: 14px; font-size: 14px; color: #50635a; }
     summary { cursor: pointer; }
     iframe { display: block; width: 100%; height: max(440px, 68vh); border: 1px solid #dbe7db; border-radius: 10px; margin-top: 13px; }
@@ -45,10 +49,22 @@
       </details>
       <div class="actions"><button id="continue" class="primary" type="submit">打开</button></div>
     </form>
+    <section id="folder-viewer" class="panel" hidden>
+      <h1 id="folder-title"></h1>
+      <p id="folder-rights"></p>
+      <div class="actions">
+        <button id="folder-up" type="button" disabled>上一级</button>
+        <button id="folder-refresh" type="button">刷新</button>
+        <button id="folder-copy" type="button" hidden>复制文件夹链接到桌面端</button>
+      </div>
+      <p id="folder-path" aria-label="当前目录" hidden></p>
+      <div id="folder-entries" class="entries" role="group" aria-label="文件夹内容"></div>
+    </section>
     <section id="viewer" class="panel" hidden>
       <h1 id="title"></h1>
       <p id="revision"></p>
       <div class="actions">
+        <button id="folder-back" type="button" hidden>返回文件夹</button>
         <button id="preview" class="primary" type="button">加载预览</button>
         <button id="download" type="button" hidden>下载文件</button>
         <button id="copy" type="button" hidden>复制链接到桌面端打开</button>

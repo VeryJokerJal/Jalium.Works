@@ -735,6 +735,32 @@ var shared = await reader.OpenAsync(address, token: token);
 
 调用者持有 HTTP 客户端和输入输出流。服务重启或短期会话到期后可重新 `OpenAsync`。每次服务读取和写入都会复核链接。链接地址包含访问凭证，应通过预定的共享渠道传递。 [服务端点与失效语义](Service.md#文件共享链接)
 
+### 文件夹链接
+
+`WorksFileSpaceClient` 提供 `CreateFolderLinkAsync`、`ListFolderLinksAsync` 和 `RevokeFolderLinkAsync`。所有者使用与文件链接相同的 `RemoteLinkOptions` 设置范围、角色、有效期、密码和下载权。
+
+接收者使用 `WorksSharedFolderClient`。从 `GetAsync` 读取有权访问的子文件夹和文件，使用 `FolderId` 和 `ParentId` 组织层级。`OpenFileAsync` 取得指定文件的 `WorksSharedDocumentSession`，继续使用相同的预览、下载、编辑和评论接口。
+
+```csharp
+var fileSpace = new WorksFileSpaceClient(ownerHttp, ownerCredentials);
+var created = await fileSpace.CreateFolderLinkAsync(folderId,
+    new(RemoteLinkAudience.Anyone, RemoteLinkAccess.View, DateTimeOffset.UtcNow.AddDays(7)), token);
+var address = WorksSharedFolderClient.GetLinkAddress(ownerHttp.BaseAddress!, created);
+
+if (!WorksSharedFolderClient.TryGetServiceAddress(address, out var service))
+    throw new ArgumentException("无效的文件夹链接。");
+using var folderHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { BaseAddress = service };
+var folder = await new WorksSharedFolderClient(folderHttp).OpenAsync(address, token: token);
+var index = await folder.GetAsync(token);
+if (index.Files.FirstOrDefault() is { } entry)
+{
+    var file = await folder.OpenFileAsync(entry.DocumentId, token);
+    var preview = await file.PreparePreviewAsync(token);
+}
+```
+
+文件夹链接随其稳定标识保留。文件在共享目录内移动时可继续访问。移出、回收或撤销链接会使旧文件会话的后续操作失效。PDF 继承查看权限。 [目录授权与接口](Service.md#文件夹链接)
+
 ## 嵌入与换肤
 
 在 Windows Jalium 宿主里引用所需产品包，然后在应用资源中合并它的默认主题。产品主题内置所需的共享基础资源。下例使用 `Jalium.Works.Word`，主题路径也可从 `WordSdk.ThemeUri` 取得。

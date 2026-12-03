@@ -23,20 +23,26 @@ public sealed class WorksSharedDocumentClient
     }
 
     /// <summary>Constructs the recipient URL with its secret in the fragment.</summary>
-    public static Uri GetLinkAddress(Uri serviceAddress, RemoteCreatedLink created)
+    public static Uri GetLinkAddress(Uri serviceAddress, RemoteCreatedLink created) => CreateAddress(serviceAddress, created, "");
+
+    internal static Uri CreateAddress(Uri serviceAddress, RemoteCreatedLink created, string prefix)
     {
         ArgumentNullException.ThrowIfNull(created);
         if (!WorksServiceCredentials.IsServiceAddress(serviceAddress) || !serviceAddress.AbsolutePath.EndsWith('/') || !IsKey(created.Key))
             throw new ArgumentException("共享链接地址或密钥无效。");
-        return new UriBuilder(new Uri(serviceAddress, Entry)) { Fragment = created.Key }.Uri;
+        return new UriBuilder(new Uri(serviceAddress, Entry)) { Fragment = prefix + created.Key }.Uri;
     }
 
-    public static bool TryGetServiceAddress(Uri? link, [NotNullWhen(true)] out Uri? serviceAddress)
+    public static bool TryGetServiceAddress(Uri? link, [NotNullWhen(true)] out Uri? serviceAddress) =>
+        TryGetSharedAddress(link, "", out serviceAddress);
+
+    internal static bool TryGetSharedAddress(Uri? link, string prefix, [NotNullWhen(true)] out Uri? serviceAddress)
     {
         serviceAddress = null;
         if (link is not { IsAbsoluteUri: true } || link.UserInfo.Length != 0 || link.Query.Length != 0 ||
             !link.AbsolutePath.EndsWith("/" + Entry, StringComparison.Ordinal) ||
-            link.Fragment.Length < 2 || !IsKey(link.Fragment[1..])) return false;
+            !link.Fragment.StartsWith("#" + prefix, StringComparison.Ordinal) ||
+            !IsKey(link.Fragment[(1 + prefix.Length)..])) return false;
         var address = new UriBuilder(link) { Path = link.AbsolutePath[..^Entry.Length], Fragment = "" }.Uri;
         if (!WorksServiceCredentials.IsServiceAddress(address)) return false;
         serviceAddress = address;

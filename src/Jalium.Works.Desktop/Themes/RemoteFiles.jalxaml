@@ -54,6 +54,8 @@
         <ScrollViewer MaxHeight="515" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
           <StackPanel x:Name="PART_LinkManagerSurface" Width="490" Margin="0,0,7,0">
             <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,0,12" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding ScopeVisibility}" TextWrapping="Wrap"
+                       Text="链接包含此文件夹及其子文件夹中你拥有的文件。" Margin="0,-6,0,12" />
             <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                     CornerRadius="9" Padding="13" Margin="0,0,0,13">
               <StackPanel>
@@ -129,6 +131,42 @@
     </Setter>
   </Style>
 
+  <Style TargetType="{x:Type local:SharedFolderPicker}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:SharedFolderPicker}">
+        <StackPanel x:Name="PART_SharedFolderSurface" Width="476">
+          <DockPanel LastChildFill="True" Margin="0,0,0,10">
+            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Icon="&#xE70E;"
+                            Content="上一级" Height="31" Command="{Binding Up}" Margin="8,0,0,0" />
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding FolderPath}"
+                         TextTrimming="CharacterEllipsis" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Permission}" Margin="0,3,0,0" />
+            </StackPanel>
+          </DockPanel>
+          <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                  CornerRadius="8" MinHeight="64" Padding="5">
+            <Grid>
+              <ListBox ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource RemoteFiles.Row}" BorderThickness="0"
+                       Background="Transparent" MaxHeight="325" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       ScrollViewer.VerticalScrollBarVisibility="Auto" automation:AutomationProperties.Name="共享文件夹内容">
+                <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                <ListBox.ItemContainerStyle>
+                  <Style TargetType="ListBoxItem">
+                    <Setter Property="Padding" Value="0" />
+                    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                  </Style>
+                </ListBox.ItemContainerStyle>
+              </ListBox>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding EmptyVisibility}"
+                         Text="此文件夹暂无可访问的文件" Margin="10,12" />
+            </Grid>
+          </Border>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type local:RemoteFilesWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type local:RemoteFilesWorkspace}">
@@ -139,6 +177,8 @@
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="打开共享链接" Height="34"
                                 Command="{Binding OpenLink}" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="共享此文件夹" Height="34"
+                                Command="{Binding ManageFolderLinks}" Visibility="{Binding FolderSelected}" Margin="0,0,6,0" />
                 <sdk:WorkButton Content="取消当前操作" Height="34" Command="{Binding Cancel}" Visibility="{Binding BusyVisible}" Margin="0,0,5,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="上传文件" Height="34" Icon="&#xE898;" Command="{Binding Upload}"
                                 Visibility="{Binding TitleActions}" Margin="0,0,6,0" />

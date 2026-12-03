@@ -87,11 +87,16 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'restart'
     Verify 'persisted' '--restart'
+    Verify 'folder' '--folders'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'folder-restart'
+    Verify 'folder-persisted' '--folder-restart'
 }
 finally { Stop-OwnedProcess $service }
 
 $shareSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-link.txt') -Raw)).Fragment.Substring(1)
-$needles = @($owner.Token, $member.Token, $foreign.Token, $shareSecret, '本地共享验收-Password')
+$folderSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-folder-link.txt') -Raw)).Fragment.Substring('#folder.'.Length)
+$needles = @($owner.Token, $member.Token, $foreign.Token, $shareSecret, $folderSecret, '本地共享验收-Password', '本地目录验收-Password')
 $records = @(Get-ChildItem -LiteralPath $data -Recurse -File -Include '*.json','*.jsonl')
 $records += @(Get-ChildItem -LiteralPath $proof -File | Where-Object Extension -In '.out','.err')
 foreach ($file in $records) {

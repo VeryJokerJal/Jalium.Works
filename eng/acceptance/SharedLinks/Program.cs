@@ -4,6 +4,7 @@ using System.Text;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
 using Jalium.Works.Sdk;
+using static LinkProof;
 
 var origin = new Uri(args[0]);
 if (!origin.IsLoopback) throw new InvalidOperationException("The acceptance service must be on loopback.");
@@ -19,6 +20,17 @@ var owner = new WorksDocumentClient(ownerHttp);
 var member = new WorksSharedDocumentClient(memberHttp);
 var foreign = new WorksSharedDocumentClient(foreignHttp);
 var anonymous = new WorksSharedDocumentClient(anonymousHttp);
+
+if (args.Contains("--folders"))
+{
+    await FolderLinkProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);
+    return;
+}
+if (args.Contains("--folder-restart"))
+{
+    await FolderLinkProof.VerifyRestartAsync(anonymousHttp, folder);
+    return;
+}
 
 if (args.Contains("--restart"))
 {
@@ -174,34 +186,37 @@ HttpClient Client(string? role)
     return client;
 }
 
-static async Task<byte[]> PreviewAsync(WorksSharedDocumentSession session)
+internal static class LinkProof
 {
-    for (int attempt = 0; attempt < 100; attempt++)
+    internal static async Task<byte[]> PreviewAsync(WorksSharedDocumentSession session)
     {
-        var result = await session.PreparePreviewAsync();
-        if (result.State is WorksJobState.Failed or WorksJobState.Cancelled)
-            throw new InvalidOperationException($"Preview job failed: {result.Error?.Code}.");
-        if (result.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)
+        for (int attempt = 0; attempt < 100; attempt++)
         {
-            using var bytes = new MemoryStream();
-            await session.DownloadPreviewAsync(result.Revision, bytes);
-            return bytes.ToArray();
+            var result = await session.PreparePreviewAsync();
+            if (result.State is WorksJobState.Failed or WorksJobState.Cancelled)
+                throw new InvalidOperationException($"Preview job failed: {result.Error?.Code}.");
+            if (result.State is WorksJobState.Succeeded or WorksJobState.SucceededWithWarnings)
+            {
+                using var bytes = new MemoryStream();
+                await session.DownloadPreviewAsync(result.Revision, bytes);
+                return bytes.ToArray();
+            }
+            await Task.Delay(350);
         }
-        await Task.Delay(350);
+        throw new TimeoutException("The preview did not finish.");
     }
-    throw new TimeoutException("The preview did not finish.");
-}
 
-static async Task Denied(string code, Func<Task> action)
-{
-    try { await action(); }
-    catch (WorksSdkException error) when (error.Diagnostic.Code == code) { return; }
-    throw new InvalidOperationException("Expected denial " + code + ".");
-}
+    internal static async Task Denied(string code, Func<Task> action)
+    {
+        try { await action(); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code == code) { return; }
+        throw new InvalidOperationException("Expected denial " + code + ".");
+    }
 
-static void Require(bool condition, string message)
-{
-    if (!condition) throw new InvalidOperationException(message);
+    internal static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
 }
 
 file sealed class CacheVerificationHandler : DelegatingHandler

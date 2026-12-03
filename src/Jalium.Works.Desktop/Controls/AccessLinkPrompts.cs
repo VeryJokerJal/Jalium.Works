@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.Collections.Immutable;
 using System.Diagnostics.CodeAnalysis;
 using Jalium.UI;
 using Jalium.UI.Controls;
@@ -18,10 +19,24 @@ internal sealed class AccessLinkManager : Control, IDisposable
     static AccessLinkManager() => DefaultStyleKeyProperty.OverrideMetadata(typeof(AccessLinkManager),
         new FrameworkPropertyMetadata(typeof(AccessLinkManager)));
 
+    public AccessLinkManager(WorksDocumentClient client, Uri service, RemoteSpaceFile file, CancellationToken token)
+        : this(file.Name, file.Kind == DocumentKind.Pdf, isFolder: false,
+            new(async ct => (await client.ListLinksAsync(file.DocumentId, ct)).Links,
+                (options, ct) => client.CreateLinkAsync(file.DocumentId, options, ct),
+                (id, ct) => client.RevokeLinkAsync(file.DocumentId, id, ct),
+                created => WorksSharedDocumentClient.GetLinkAddress(service, created)), token) { }
+
+    public AccessLinkManager(WorksFileSpaceClient client, Uri service, RemoteFileFolder folder, CancellationToken token)
+        : this(folder.Name, pdfOnly: false, isFolder: true,
+            new(async ct => (await client.ListFolderLinksAsync(folder.Id, ct)).Links,
+                (options, ct) => client.CreateFolderLinkAsync(folder.Id, options, ct),
+                (id, ct) => client.RevokeFolderLinkAsync(folder.Id, id, ct),
+                created => WorksSharedFolderClient.GetLinkAddress(service, created)), token) { }
+
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(State))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LinkRow))]
-    public AccessLinkManager(WorksDocumentClient client, Uri service, RemoteSpaceFile file, CancellationToken token)
-        => _state = new(this, client, service, file, token);
+    private AccessLinkManager(string name, bool pdfOnly, bool isFolder, LinkOperations operations, CancellationToken token)
+        => _state = new(this, name, pdfOnly, isFolder, operations, token);
 
     public override void OnApplyTemplate()
     {
@@ -39,25 +54,27 @@ internal sealed class AccessLinkManager : Control, IDisposable
     private sealed class State : Bindable, IDisposable
     {
         private readonly AccessLinkManager _owner;
-        private readonly WorksDocumentClient _client;
-        private readonly Uri _service;
-        private readonly RemoteSpaceFile _file;
+        private readonly LinkOperations _operations;
         private readonly CancellationTokenSource _lifetime;
         private string _subject = "", _days = "7", _status = "";
         private int _audience = 1, _access;
         private bool _download, _busy, _disposed;
         private RemoteCreatedLink? _created;
 
-        internal State(AccessLinkManager owner, WorksDocumentClient client, Uri service, RemoteSpaceFile file, CancellationToken token)
+        internal State(AccessLinkManager owner, string name, bool pdfOnly, bool isFolder, LinkOperations operations, CancellationToken token)
         {
-            _owner = owner; _client = client; _service = service; _file = file;
+            _owner = owner;
+            _operations = operations;
+            Name = name;
+            ScopeVisibility = UiState.Visible(isFolder);
             _lifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
-            AccessChoices = file.Kind == DocumentKind.Pdf ? ["查看"] : ["查看", "评论", "编辑"];
+            AccessChoices = pdfOnly ? ["查看"] : ["查看", "评论", "编辑"];
             Create = new(() => _ = RunAsync(CreateAsync), () => !_busy);
             Copy = new(CopyLink, () => !_busy && _created is not null);
         }
 
-        public string Name => _file.Name;
+        public string Name { get; }
+        public Visibility ScopeVisibility { get; }
         public string[] AudienceChoices { get; } = ["指定账户", "当前组织", "知道链接的人"];
         public string[] AccessChoices { get; }
         public int AudienceIndex
@@ -81,9 +98,9 @@ internal sealed class AccessLinkManager : Control, IDisposable
 
         private async Task RefreshAsync()
         {
-            var links = await _client.ListLinksAsync(_file.DocumentId, _lifetime.Token);
+            var links = await _operations.List(_lifetime.Token);
             Links.Clear();
-            foreach (var link in links.Links)
+            foreach (var link in links)
             {
                 string scope = link.Audience switch
                 {
@@ -118,7 +135,7 @@ internal sealed class AccessLinkManager : Control, IDisposable
             _owner._password?.Clear();
             var options = new RemoteLinkOptions((RemoteLinkAudience)AudienceIndex, (RemoteLinkAccess)AccessIndex,
                 DateTimeOffset.UtcNow.AddDays(days), Download, subject, string.IsNullOrEmpty(password) ? null : password);
-            _created = await _client.CreateLinkAsync(_file.DocumentId, options, _lifetime.Token);
+            _created = await _operations.Create(options, _lifetime.Token);
             Notify(nameof(CopyVisibility));
             await RefreshAsync();
             Status = "链接已创建，可以复制。";
@@ -126,7 +143,7 @@ internal sealed class AccessLinkManager : Control, IDisposable
 
         private async Task RevokeAsync(Guid id)
         {
-            await _client.RevokeLinkAsync(_file.DocumentId, id, _lifetime.Token);
+            await _operations.Revoke(id, _lifetime.Token);
             if (_created?.Link.Id == id)
             {
                 _created = null;
@@ -141,7 +158,7 @@ internal sealed class AccessLinkManager : Control, IDisposable
             if (_created is not { } created) return;
             try
             {
-                Clipboard.SetText(WorksSharedDocumentClient.GetLinkAddress(_service, created).AbsoluteUri);
+                Clipboard.SetText(_operations.GetAddress(created).AbsoluteUri);
                 Status = "已复制共享链接。";
             }
             catch (Exception error) when (error is InvalidOperationException or System.Runtime.InteropServices.ExternalException)
@@ -178,6 +195,12 @@ internal sealed class AccessLinkManager : Control, IDisposable
         }
     }
 
+    private sealed record LinkOperations(
+        Func<CancellationToken, Task<ImmutableArray<RemoteAccessLink>>> List,
+        Func<RemoteLinkOptions, CancellationToken, Task<RemoteCreatedLink>> Create,
+        Func<Guid, CancellationToken, Task> Revoke,
+        Func<RemoteCreatedLink, Uri> GetAddress);
+
     private sealed record LinkRow(string Title, string Detail, WorksCommand Revoke);
 }
 
@@ -208,7 +231,8 @@ internal sealed class OpenAccessLinkPrompt : Control
     internal bool TryRead(out Uri? link, out string? password)
     {
         password = null;
-        if (!Uri.TryCreate(_address?.Text.Trim(), UriKind.Absolute, out link) || !WorksSharedDocumentClient.TryGetServiceAddress(link, out _))
+        if (!Uri.TryCreate(_address?.Text.Trim(), UriKind.Absolute, out link) ||
+            !WorksSharedDocumentClient.TryGetServiceAddress(link, out _) && !WorksSharedFolderClient.TryGetServiceAddress(link, out _))
         {
             Error = "请输入完整的 Jalium Works 共享链接。";
             _address?.Focus();

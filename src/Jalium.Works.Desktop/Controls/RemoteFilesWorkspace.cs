@@ -110,6 +110,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             ShareEdit = Command(token => SetShareAsync(RemoteDocumentRole.Editor, token), () => OwnActiveFile);
             Revoke = Command(token => SetShareAsync(null, token), () => OwnActiveFile);
             ManageLinks = Command(ManageLinksAsync, () => OwnActiveFile);
+            ManageFolderLinks = Command(ManageFolderLinksAsync, () => CurrentFolder?.CanManage == true);
             OpenLink = Command(OpenLinkAsync, () => true);
             ChooseMove = new(() =>
             {
@@ -535,7 +536,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         {
             foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
-                ManageLinks, OpenLink }) action.Requery();
+                ManageLinks, ManageFolderLinks, OpenLink }) action.Requery();
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();

@@ -79,7 +79,7 @@ app.Use(async (context, next) =>
         {
             await scope.StartAsync(context, audit);
             recorded = true;
-            if (ticket is not null) ServiceAuditScope.SetResource(context, ticket.Identity.Document, relatedSubject: ticket.Identity.Link);
+            if (ticket is not null) ServiceAuditScope.SetResource(context, ticket.ResourceId, relatedSubject: ticket.Identity.Link);
         }
         await next(context);
     }

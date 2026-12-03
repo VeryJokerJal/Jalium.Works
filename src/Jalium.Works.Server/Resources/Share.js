@@ -2,25 +2,38 @@
 
 const byId = id => document.getElementById(id);
 const address = location.href;
-const key = location.hash.slice(1);
+const fragment = location.hash.slice(1);
+const folderLink = fragment.startsWith("folder.");
+const key = folderLink ? fragment.slice("folder.".length) : fragment;
 history.replaceState(null, "", location.pathname);
 const api = new URL("../v1/shared", location.href);
+const folderApi = new URL("../v1/shared-folder", location.href);
 let grant;
+let folderGrant;
+let folderSnapshot;
+let path = [];
+let fileRequest = 0;
+let previewRequest = 0;
 let previewUrl;
 
 function status(message) {
     byId("status").textContent = message;
 }
 
-async function request(path, options = {}) {
+async function request(target, suffix, options = {}, ticket) {
     const headers = new Headers(options.headers);
-    if (grant) headers.set("Authorization", "Bearer " + grant.ticket);
-    const response = await fetch(api.href + path, { ...options, headers, cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
+    if (ticket) headers.set("Authorization", "Bearer " + ticket);
+    const response = await fetch(target.href + suffix, { ...options, headers, cache: "no-store", redirect: "error", referrerPolicy: "no-referrer" });
     if (response.ok) return response;
     const diagnostic = await response.json().catch(() => null);
-    if (grant && response.status === 401) {
+    const blockedFolder = ticket === folderGrant?.ticket && diagnostic?.code === "SHARE_UNAVAILABLE";
+    if (ticket && (blockedFolder || response.status === 401 && (ticket === grant?.ticket || ticket === folderGrant?.ticket))) {
         grant = undefined;
+        folderGrant = undefined;
+        folderSnapshot = undefined;
+        path = [];
         clearPreview();
+        byId("folder-viewer").hidden = true;
         byId("viewer").hidden = true;
         byId("unlock").hidden = false;
     }
@@ -44,13 +57,19 @@ function clearPreview() {
 }
 
 async function loadPreview() {
+    const session = grant;
+    if (!session) return;
+    const serial = ++previewRequest;
     clearPreview();
     status("正在准备预览…");
     for (let attempt = 0; attempt < 60; attempt++) {
-        const result = await (await request("/preview", { method: "POST" })).json();
+        const result = await (await request(api, "/preview", { method: "POST" }, session.ticket)).json();
+        if (session !== grant || serial !== previewRequest) return;
         if (result.state === "Succeeded" || result.state === "SucceededWithWarnings") {
-            const content = await request("/preview/" + result.revision);
-            previewUrl = URL.createObjectURL(await content.blob());
+            const content = await request(api, "/preview/" + result.revision, {}, session.ticket);
+            const bytes = await content.blob();
+            if (session !== grant || serial !== previewRequest) return;
+            previewUrl = URL.createObjectURL(bytes);
             byId("document").src = previewUrl;
             byId("document").hidden = false;
             byId("revision").textContent = "修订 " + result.revision;
@@ -63,10 +82,91 @@ async function loadPreview() {
     status("预览仍在生成，可再次加载。");
 }
 
+async function showDocument(session) {
+    grant = session;
+    const item = session.document;
+    byId("title").textContent = item.name;
+    byId("revision").textContent = "修订 " + item.version.revision;
+    byId("download").hidden = !item.canDownload;
+    byId("copy").hidden = item.access === 0;
+    byId("folder-back").hidden = !folderGrant;
+    byId("unlock").hidden = true;
+    byId("folder-viewer").hidden = true;
+    byId("viewer").hidden = false;
+    await loadPreview();
+}
+
+async function refreshFolder() {
+    const session = folderGrant;
+    const snapshot = await (await request(folderApi, "", {}, session.ticket)).json();
+    if (session !== folderGrant) return;
+    folderSnapshot = snapshot;
+    const parentIds = new Map(snapshot.subfolders.map(folder => [folder.id, folder.parentId]));
+    let depth = 1;
+    if (path[0] === snapshot.folder.folderId)
+        while (depth < path.length && parentIds.get(path[depth]) === path[depth - 1]) depth++;
+    path = [snapshot.folder.folderId, ...path.slice(1, depth)];
+    renderFolder();
+}
+
+function renderFolder() {
+    fileRequest++;
+    const current = path.at(-1);
+    const { folder, subfolders, files } = folderSnapshot;
+    const names = new Map(subfolders.map(entry => [entry.id, entry.name]));
+    names.set(folder.folderId, folder.name);
+    byId("folder-title").textContent = folder.name;
+    const rights = ["可查看", "可查看和通过 SDK 评论", "可编辑"][folder.access] ?? "可查看";
+    byId("folder-rights").textContent = folder.canDownload ? rights + " · 可下载文件" : rights;
+    byId("folder-path").textContent = path.map(id => names.get(id)).join(" / ");
+    byId("folder-path").hidden = path.length <= 1;
+    byId("folder-up").disabled = path.length <= 1;
+    byId("folder-copy").hidden = folder.access === 0;
+    const entries = byId("folder-entries");
+    entries.replaceChildren();
+    for (const child of subfolders.filter(entry => entry.parentId === current)) {
+        const row = folderEntry(child.name, "文件夹");
+        row.addEventListener("click", () => { path.push(child.id); renderFolder(); });
+        entries.append(row);
+    }
+    for (const file of files.filter(entry => entry.folderId === current)) {
+        const row = folderEntry(file.name, "修订 " + file.revision);
+        row.addEventListener("click", () => run(row, async () => {
+            const serial = ++fileRequest;
+            const owner = folderGrant;
+            const opened = await (await request(folderApi, "/files/" + encodeURIComponent(file.documentId),
+                { method: "POST" }, owner.ticket)).json();
+            if (serial === fileRequest && owner === folderGrant) await showDocument(opened);
+        }));
+        entries.append(row);
+    }
+    if (entries.childElementCount === 0) {
+        const empty = document.createElement("p");
+        empty.textContent = "此文件夹暂无可访问的文件。";
+        entries.append(empty);
+    }
+    byId("unlock").hidden = true;
+    byId("viewer").hidden = true;
+    byId("folder-viewer").hidden = false;
+}
+
+function folderEntry(name, detail) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "entry";
+    const title = document.createElement("span");
+    title.textContent = name;
+    const summary = document.createElement("span");
+    summary.textContent = detail;
+    button.append(title, summary);
+    return button;
+}
+
 if (!/^[\w-]{107}$/.test(key)) {
     byId("continue").disabled = true;
     status("请从文件所有者提供的完整链接进入。");
 }
+if (folderLink) byId("unlock").querySelector("h1").textContent = "打开共享文件夹";
 
 byId("unlock").addEventListener("submit", event => {
     event.preventDefault();
@@ -78,34 +178,49 @@ byId("unlock").addEventListener("submit", event => {
         byId("password").value = "";
         byId("account").value = "";
         try {
-            grant = await (await request("/open", {
+            const session = await (await request(folderLink ? folderApi : api, "/open", {
                 method: "POST", headers, body: JSON.stringify({ key, password: password || null })
             })).json();
-            const item = grant.document;
-            byId("title").textContent = item.name;
-            byId("revision").textContent = "修订 " + item.version.revision;
-            byId("download").hidden = !item.canDownload;
-            byId("copy").hidden = item.access === 0;
-            byId("unlock").hidden = true;
-            byId("viewer").hidden = false;
-            await run(byId("preview"), loadPreview);
+            if (folderLink) {
+                folderGrant = session;
+                await refreshFolder();
+            } else {
+                await showDocument(session);
+            }
         } finally { delete headers.Authorization; }
     });
 });
 
 byId("preview").addEventListener("click", () => run(byId("preview"), loadPreview));
 byId("download").addEventListener("click", () => run(byId("download"), async () => {
-    const info = await (await request("")).json();
-    const response = await request("/artifact");
-    const url = URL.createObjectURL(await response.blob());
+    const active = grant;
+    const info = await (await request(api, "", {}, active.ticket)).json();
+    const response = await request(api, "/artifact", {}, active.ticket);
+    const bytes = await response.blob();
+    if (active !== grant) return;
+    const url = URL.createObjectURL(bytes);
     const file = document.createElement("a");
     file.href = url;
     file.download = info.version.name;
     file.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
 }));
-byId("copy").addEventListener("click", () => run(byId("copy"), async () => {
-    await navigator.clipboard.writeText(address);
-    status("链接已复制。在 Jalium Works 的「文件空间 → 打开共享链接」中粘贴。");
+for (const id of ["copy", "folder-copy"]) {
+    byId(id).addEventListener("click", () => run(byId(id), async () => {
+        await navigator.clipboard.writeText(address);
+        status("链接已复制。在 Jalium Works 的「文件空间 → 打开共享链接」中粘贴。");
+    }));
+}
+byId("folder-up").addEventListener("click", () => {
+    if (path.length <= 1) return;
+    path.pop();
+    renderFolder();
+});
+byId("folder-refresh").addEventListener("click", () => run(byId("folder-refresh"), refreshFolder));
+byId("folder-back").addEventListener("click", () => run(byId("folder-back"), async () => {
+    grant = undefined;
+    clearPreview();
+    byId("viewer").hidden = true;
+    await refreshFolder();
 }));
 window.addEventListener("pagehide", clearPreview);

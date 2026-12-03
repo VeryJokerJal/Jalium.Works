@@ -55,15 +55,21 @@ internal sealed partial class DocumentArchive
             _ => throw Invalid("文件空间操作无效。")
         };
         if (ReferenceEquals(edit.State, state)) return new RemoteFileSpaceResult(state.Revision, edit.Id, edit.Name);
-        var updated = edit.State with { Revision = checked(state.Revision + 1) };
+        var updated = await CommitFileSpaceAsync(caller.TenantId, edit.State, token);
+        return new RemoteFileSpaceResult(updated.Revision, edit.Id, edit.Name);
+    }, token);
+
+    private async Task<FileSpaceState> CommitFileSpaceAsync(Guid tenant, FileSpaceState state, CancellationToken token)
+    {
+        var updated = state with { Revision = checked(state.Revision + 1) };
         FileSpaceStore.Validate(updated);
         var content = JsonSerializer.SerializeToUtf8Bytes(updated, FileSpaceStorageJson.Default.FileSpaceState);
         if (content.Length > FileSpaceStore.MaximumBytes) throw Limit("租户的文件空间索引已达到容量上限。");
-        string directory = Tenant(caller.TenantId);
+        string directory = Tenant(tenant);
         Directory.CreateDirectory(directory);
         await AtomicFile.WriteAsync(Path.Combine(directory, FileSpaceStore.Name), content, true, token);
-        return new RemoteFileSpaceResult(updated.Revision, edit.Id, edit.Name);
-    }, token);
+        return updated;
+    }
 
     private static FileSpaceEdit AddTeam(FileSpaceState state, Guid owner, CreateFileTeam request)
     {

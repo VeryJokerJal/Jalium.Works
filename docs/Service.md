@@ -100,7 +100,22 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 使用链接会话令牌访问 `/v1/shared` 及其受保护端点。会话最多持续 45 分钟，最迟随链接到期。服务在每次操作及新修订提交前复核当前权限。撤销、到期或回收文件后，旧会话无法发起新的预览、下载或保存。包含链接凭证与制品的响应使用 `Cache-Control: no-store`。已经合法取得的页面和文件副本由接收者管理。
 
-同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑提交生成 JWORK，保留先前版本。浏览器支持查看和下载，桌面提供原生编辑器。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。目录共享链接和浏览器编辑仍待实现。
+同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑提交生成 JWORK，保留先前版本。浏览器支持查看和下载，桌面提供原生编辑器。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。
+
+### 文件夹链接
+
+文件夹链接覆盖指定目录及其子目录。接收者可以访问目录所有者拥有且当前位于其中的文件。团队成员保有各自文件的分享权限。接收者沿用链接中配置的角色、到期时间和下载权。PDF 的访问角色为查看。
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| POST | `/v1/files/folders/{id}/links` | 目录所有者创建链接，响应中返回一次链接密钥 |
+| GET | `/v1/files/folders/{id}/links` | 目录所有者查看已创建的链接 |
+| DELETE | `/v1/files/folders/{id}/links/{link}` | 目录所有者撤销链接 |
+| POST | `/v1/shared-folder/open` | 使用链接密钥、可选密码及适用的账户令牌，取得目录会话 |
+| GET | `/v1/shared-folder` | 使用目录会话读取授权子目录和文件 |
+| POST | `/v1/shared-folder/files/{file}` | 使用目录会话打开目录内的授权文件，取得该文件的会话 |
+
+复制的目录链接使用 `/share/#folder.<密钥>`。打开文件后，使用文件会话访问 `/v1/shared` 下的端点。每次请求及修订提交前都复核现行目录权限、文件所有权、当前位置及回收状态。文件移出目录、被回收、目录删除或链接撤销后，已发出的会话无法发起新的受保护操作。文件在目录内移动或目录更名时保持访问。独立文件链接沿用各自的授权。
 
 ## 文件空间与数据导出
 
@@ -143,4 +158,4 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `eng/Verify-ServiceFileSpace.ps1` 接收 `-ServerPath`、`-WorkerPath`、`-SdkSamplePath` 和 `-OutputDirectory`。它为环回服务和 SDK 样例提供临时测试身份，验证稳定文档 ID、授权隔离、修订冲突、回收和重名恢复，并在服务重启后复查记录。
 
-`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证链接范围、密码、到期、预览、修订冲突、幂等重试、撤销、服务重启及审计记录中的凭据排除。为 Native AOT 探针添加 `-RequireNative`。
+`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、修订冲突、幂等重试、撤销、重启和审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。为 Native AOT 探针添加 `-RequireNative`。
