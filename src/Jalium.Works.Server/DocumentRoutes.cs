@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Jalium.Works.Engine;
@@ -35,7 +36,7 @@ internal static class DocumentRoutes
             if (name.Length is 0 or > 160 || name is "." or ".." || name.IndexOfAny(['/', '\\', ':', '<', '>', '"', '|', '?', '*']) >= 0 ||
                 name.Any(char.IsControl))
                 throw DocumentArchive.Invalid("文件名提示无效。");
-            var result = await archive.CreateAsync(principal(context), name, key, context.Request.Body, token);
+            var result = await archive.CreateAsync(principal(context), name, key, context.Request.Body, ReadSourceFile(context), token);
             ServiceAuditScope.SetResource(context, result.Id, result.CurrentVersion.Revision);
             return TypedResults.Created($"/v1/documents/{result.Id:D}", result);
         }).WithAudit(RemoteServiceOperation.ImportDocument);
@@ -101,10 +102,23 @@ internal static class DocumentRoutes
         }).WithAudit(RemoteServiceOperation.RevokeDocumentAccess);
     }
 
+    private static RemoteSourceFileProperties? ReadSourceFile(HttpContext context)
+    {
+        var headers = context.Request.Headers;
+        string timestamp = headers["X-Works-File-Modified"].ToString();
+        string readOnly = headers["X-Works-File-ReadOnly"].ToString();
+        if (timestamp.Length == 0 && readOnly.Length == 0) return null;
+        if (readOnly is not ("0" or "1") ||
+            !DateTimeOffset.TryParseExact(timestamp, "O", CultureInfo.InvariantCulture, DateTimeStyles.None, out var modified) ||
+            modified.Offset != TimeSpan.Zero || modified.UtcDateTime < DateTime.FromFileTimeUtc(0))
+            throw DocumentArchive.Invalid("文件的原始修改时间或只读属性无效。");
+        return new(modified, readOnly == "1");
+    }
+
     private static IResult Download(HttpContext context, Guid id, (string Path, RemoteDocumentVersion Version) file)
     {
         ServiceAuditScope.SetResource(context, id, file.Version.Revision);
-        return Results.File(file.Path, "application/octet-stream", file.Version.Name, lastModified: file.Version.CreatedAt,
+        return Results.File(file.Path, "application/octet-stream", file.Version.Name, lastModified: file.Version.SourceFile?.LastModifiedAt ?? file.Version.CreatedAt,
             entityTag: new EntityTagHeaderValue($"\"{file.Version.Sha256}\""), enableRangeProcessing: true);
     }
 

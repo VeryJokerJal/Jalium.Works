@@ -28,7 +28,8 @@ internal sealed partial class DocumentArchive
                     ConversionQueue.Clean(scratch);
     }
 
-    internal async Task<RemoteDocument> CreateAsync(ServicePrincipal caller, string name, Guid key, Stream input, CancellationToken token)
+    internal async Task<RemoteDocument> CreateAsync(ServicePrincipal caller, string name, Guid key, Stream input,
+        RemoteSourceFileProperties? sourceFile, CancellationToken token)
     {
         if (key == Guid.Empty) throw Invalid("创建文档需要幂等键。");
         Guid id = NewDocumentId(caller, key);
@@ -36,13 +37,14 @@ internal sealed partial class DocumentArchive
         try
         {
             string sha256 = await ConversionQueue.WriteInput(input, temporary, token);
-            string signature = $"import:{name}:{sha256}";
+            string signature = sourceFile is null ? $"import:{name}:{sha256}" :
+                FormattableString.Invariant($"import:{name}:{sha256}:{sourceFile.LastModifiedAt.UtcTicks}:{sourceFile.IsReadOnly}");
             var priorImport = await Locked(() => FindImportAsync(caller.TenantId, id, token), token);
             if (priorImport is not null) return ImportReplay(priorImport, caller, signature);
             await using var session = await OpenAsync(temporary, name, true, token);
             var format = session.SourceFormat ?? throw Invalid("无法识别上传文档的格式。");
             var version = new RemoteDocumentVersion(0, name, session.DocumentId, DateTimeOffset.UtcNow, caller.SubjectId,
-                sha256, new FileInfo(temporary).Length, format, Targets: []);
+                sha256, new FileInfo(temporary).Length, format, Targets: []) { SourceFile = sourceFile };
             var record = new ArchiveDocument(id, caller.TenantId, caller.SubjectId, name, session.Kind, session.Compatibility,
                 [new ArchiveVersion(version, key, signature)], ImmutableDictionary<Guid, RemoteShare>.Empty);
 

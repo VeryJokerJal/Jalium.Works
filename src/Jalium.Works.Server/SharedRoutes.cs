@@ -3,6 +3,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
+using Microsoft.Net.Http.Headers;
 
 namespace Jalium.Works.Server;
 
@@ -50,12 +51,16 @@ internal static partial class SharedRoutes
             Record(context, ticket, document.Version.Revision);
             return document;
         }).WithAudit(RemoteServiceOperation.ReadSharedLink);
-        shared.MapGet("/artifact", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        shared.MapGet("/artifact", async (HttpContext context, DocumentArchive archive, long? revision, CancellationToken token) =>
         {
             var ticket = Ticket(context);
             var source = await archive.SharedArtifactAsync(ticket, download: true, token);
             Record(context, ticket, source.Version.Revision);
-            return Results.File(source.Path, "application/octet-stream", source.Version.Name);
+            if (revision is { } expected && expected != source.Version.Revision)
+                throw ConversionQueue.Failure(409, "REVISION_CONFLICT", "共享文件已有更新。", "重新获取当前文件后继续下载。", true);
+            return Results.File(source.Path, "application/octet-stream", source.Version.Name,
+                lastModified: source.Version.SourceFile?.LastModifiedAt ?? source.Version.CreatedAt,
+                entityTag: new EntityTagHeaderValue($"\"{source.Version.Sha256}\""), enableRangeProcessing: true);
         }).WithAudit(RemoteServiceOperation.DownloadSharedDocument);
         shared.MapGet("/editing/{revision:long}", async (HttpContext context, DocumentArchive archive, long revision, CancellationToken token) =>
         {

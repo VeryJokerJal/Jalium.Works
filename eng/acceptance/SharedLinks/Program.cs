@@ -41,6 +41,11 @@ if (args.Contains("--synchronization"))
     await SharedSynchronizationProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
     return;
 }
+if (args.Contains("--offline-files"))
+{
+    await OfflineFileSpaceProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp, folder);
+    return;
+}
 if (args.Contains("--presentation-merge"))
 {
     await SharedPresentationMergeProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);

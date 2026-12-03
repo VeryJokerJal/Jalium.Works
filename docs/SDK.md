@@ -848,6 +848,23 @@ if (draft.Matches(shared))
 
 `OpenAsync` 可离线恢复内容。重新连接使用原链接、服务与账户。草稿保存用于匹配的授权标识，访问凭证由当前会话提供。提交回执丢失时，可以重放原请求并确认原修订。提交期间产生的较新编辑仍保留在草稿中。修订无法安全合并时，用 `HasConflict` 提示另存副本。旧服务的草稿可恢复和另存，重连需要服务提供稳定的草稿匹配标识。
 
+### 断点下载与离线文件
+
+`WorksDocumentClient.DownloadFileAsync` 下载指定修订或当前修订。`WorksSharedDocumentSession.DownloadFileAsync` 使用同一套机制下载链接当前允许的文件。使用相同保存位置重试时，SDK 重新核对服务权限和修订，通过 Range 续传缺失的文件尾部。结果的 `ReusedBytes` 记录沿用的字节数。进度为已接收字节与总字节。已有目标一直保留到摘要校验完成。
+
+`ImportFileAsync` 从源文件记录最后修改时间和只读属性。下载到独立文件时恢复这些属性。由流导入的文件使用服务的修订时间。服务不支持 Range 时可重新读取完整文件。
+
+`WorksOfflineFileCache` 在宿主传入的目录中写入确认修订和续传信息。通过 `PinAsync` 固定一份文件，通过 `SynchronizeAsync` 检查当前服务、租户和账户的固定文件，通过 `InspectAsync` 读取已用空间，通过 `RemoveAsync` 释放指定缓存。缓存上限可由宿主设置，默认 512 MiB，包含未完成的文件制品。中断更新时，之前校验通过的修订仍可读。固定的文件属于本机已下载数据，后续网络请求使用当前授权。
+
+```csharp
+var cache = new WorksOfflineFileCache(cacheDirectory);
+var pinned = await cache.PinAsync(fileSpaceClient, documentId, cancellationToken: token);
+var offline = await cache.OpenReadAsync(pinned.Id, token);
+await using var content = offline.Content;
+var document = await DocumentStore.OpenAsync(content, offline.File.Version!.Name,
+    readOnly: true, cancellationToken: token);
+```
+
 ### 文件夹链接
 
 `WorksFileSpaceClient` 提供 `CreateFolderLinkAsync`、`ListFolderLinksAsync` 和 `RevokeFolderLinkAsync`。所有者使用与文件链接相同的 `RemoteLinkOptions` 设置范围、角色、有效期、密码和下载权。

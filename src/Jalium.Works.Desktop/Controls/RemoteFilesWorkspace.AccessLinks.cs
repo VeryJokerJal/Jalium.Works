@@ -1,5 +1,4 @@
 using System.Net.Http;
-using System.Security.Cryptography;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Threading;
@@ -53,7 +52,7 @@ internal sealed partial class RemoteFilesWorkspace
         public WorksCommand DelegateDocumentLinks { get; }
         public WorksCommand DelegateFolderLinks { get; }
         public WorksCommand ReceivedDelegations { get; }
-        public Visibility ReceivedDelegationsVisibility => UiState.Visible(_snapshot is { ReceivedLinkDelegations.IsDefaultOrEmpty: false });
+        public Visibility ReceivedDelegationsVisibility => UiState.Visible(!_showOffline && _snapshot is { ReceivedLinkDelegations.IsDefaultOrEmpty: false });
         public WorksCommand OpenLink { get; }
 
         private async Task ManageLinksAsync(CancellationToken token)
@@ -236,25 +235,8 @@ internal sealed partial class RemoteFilesWorkspace
                 Filter = $"文档文件|*{extension}"
             };
             if (dialog.ShowDialog(window) != true) return;
-            string target = dialog.FileName;
-            string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
-            try
-            {
-                await using (var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65_536, useAsync: true))
-                {
-                    using var bounded = new DownloadLimit(output, version.Bytes);
-                    await shared.DownloadAsync(bounded, token);
-                    output.Position = 0;
-                    var digest = await SHA256.HashDataAsync(output, token);
-                    if (version.Bytes != output.Length || !Convert.ToHexString(digest).Equals(version.Sha256, StringComparison.OrdinalIgnoreCase))
-                        throw new InvalidDataException("共享文件在下载期间发生变化，请重新下载。");
-                    output.Flush(flushToDisk: true);
-                }
-                token.ThrowIfCancellationRequested();
-                File.Move(temporary, target, overwrite: true);
-                Status = "已校验并保存共享文件。";
-            }
-            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+            var result = await shared.DownloadFileAsync(dialog.FileName, version.Revision, overwrite: true, TransferProgress(), token);
+            Status = result.ReusedBytes > 0 ? "已续传、校验并保存共享文件。" : "已校验并保存共享文件。";
         }
     }
 }

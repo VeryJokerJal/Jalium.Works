@@ -87,6 +87,9 @@ internal sealed class WorksServiceTransport
     internal Task DeleteAsync(HttpRequestMessage request, CancellationToken token) =>
         ExecuteAsync(request, (_, _) => Task.FromResult(true), token);
 
+    internal Task<T> ReceiveAsync<T>(HttpRequestMessage request, Func<HttpResponseMessage, Task<T>> receive, CancellationToken token) =>
+        ExecuteAsync(request, (response, _) => receive(response), token);
+
     private async Task<T> ExecuteAsync<T>(HttpRequestMessage request, Func<HttpResponseMessage, string?, Task<T>> read, CancellationToken token)
     {
         using (request)

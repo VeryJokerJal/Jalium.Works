@@ -267,6 +267,28 @@
     </Setter>
   </Style>
 
+  <DataTemplate x:Key="RemoteFiles.OfflineRow">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,9">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="打开" Height="32" Command="{Binding Open}"
+                          AccessibleName="{Binding OpenName}" Margin="0,0,6,0" />
+          <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74D;" Height="32" Width="36"
+                          Command="{Binding Remove}" AccessibleName="{Binding RemoveName}" ToolTip="移除本机离线副本" />
+        </StackPanel>
+        <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="9" Margin="0,0,11,0"
+                VerticalAlignment="Center" Background="{DynamicResource Works.Selection}">
+          <sdk:WorkGlyph Text="{Binding Icon}" FontSize="17" Foreground="{DynamicResource Works.Accent}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
   <Style TargetType="{x:Type local:RemoteFilesWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type local:RemoteFilesWorkspace}">
@@ -275,6 +297,10 @@
           <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="20,13">
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE896;" Content="{Binding OfflineToggleLabel}" Height="34"
+                                Command="{Binding ToggleOffline}" Margin="0,0,6,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Icon="&#xE72C;" Content="同步离线文件" Height="34"
+                                Command="{Binding SyncOffline}" Visibility="{Binding OfflineSyncVisible}" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="打开共享链接" Height="34"
                                 Command="{Binding OpenLink}" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="收到的委派" Height="34"
@@ -293,7 +319,7 @@
                                 Visibility="{Binding TitleActions}" AccessibleName="刷新文件空间" ToolTip="刷新文件空间" />
                 <sdk:WorkButton Content="断开" Height="34" Command="{Binding Disconnect}" Visibility="{Binding TitleActions}" AccessibleName="断开文件空间" />
               </StackPanel>
-              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="文件空间" FontSize="24" VerticalAlignment="Center" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding FileSpaceTitle}" FontSize="24" VerticalAlignment="Center" />
             </DockPanel>
           </Border>
 
@@ -397,6 +423,8 @@
                   <WrapPanel Margin="0,0,0,14">
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打开本地副本" Height="33" Command="{Binding OpenLocal}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="下载副本" Height="33" Command="{Binding Download}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE896;" Content="保存离线副本" Height="33"
+                                    Command="{Binding SaveOffline}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Content="{Binding FavoriteLabel}" Height="33" Command="{Binding Favorite}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="恢复文件" Height="33" Command="{Binding Restore}" Visibility="{Binding RestoreVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Content="导出文档归档" Height="33" Command="{Binding Export}" Visibility="{Binding OwnerExport}" Margin="0,0,5,5" />
@@ -446,8 +474,44 @@
             </Grid>
           </Grid>
 
+          <DockPanel Grid.Row="1" Visibility="{Binding OfflineVisible}" Margin="24,20,24,22" MaxWidth="900">
+            <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="12" Padding="15,12" Margin="0,0,0,12">
+              <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Width="130" Margin="14,0,0,0" VerticalAlignment="Center">
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding OfflineUsage}" HorizontalAlignment="Right" />
+                  <ProgressBar Maximum="100" Value="{Binding OfflineUsagePercent}" Height="5" Margin="0,5,0,0"
+                               Foreground="{DynamicResource Works.Accent}" automation:AutomationProperties.Name="离线缓存用量" />
+                </StackPanel>
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="本机缓存" FontSize="17" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="可在断开连接后打开，编辑时可另存副本。"
+                             TextWrapping="Wrap" Margin="0,4,0,0" />
+                </StackPanel>
+              </DockPanel>
+            </Border>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="12" Padding="4,0" MinHeight="72" VerticalAlignment="Top">
+              <Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding OfflineRows}" ItemTemplate="{StaticResource RemoteFiles.OfflineRow}"
+                                        automation:AutomationProperties.Name="本机离线文件" />
+                </ScrollViewer>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding OfflineEmpty}" Text="暂无离线文件"
+                           Margin="20,15" HorizontalAlignment="Center" VerticalAlignment="Center" />
+              </Grid>
+            </Border>
+          </DockPanel>
+
           <Border Grid.Row="2" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,5">
-            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" MinHeight="16" TextWrapping="Wrap" />
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Right" Width="148" Margin="9,0,0,0" Visibility="{Binding TransferVisible}">
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding TransferText}" HorizontalAlignment="Right" />
+                <ProgressBar Maximum="100" Value="{Binding TransferPercent}" Height="4" Margin="0,3,0,0"
+                             Foreground="{DynamicResource Works.Accent}" automation:AutomationProperties.Name="文件下载进度" />
+              </StackPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" MinHeight="16" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
           </Border>
         </Grid>
       </ControlTemplate>

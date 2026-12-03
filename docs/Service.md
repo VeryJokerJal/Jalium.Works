@@ -93,7 +93,7 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | GET | `/v1/shared` | 查询当前版本及链接权限 |
 | POST | `/v1/shared/preview` | 查询或启动当前版本的 PDF 页面预览 |
 | GET | `/v1/shared/preview/{revision}` | 读取已生成的当前版本页面预览 |
-| GET | `/v1/shared/artifact` | 下载授权的当前版本文件 |
+| GET | `/v1/shared/artifact` | 下载授权的当前版本，支持 Range 与可选的 `revision` 前置检查 |
 | GET | `/v1/shared/review` | 评论及编辑角色读取可见审阅位置和分页批注，接受 `position`、`cell`、`offset`。PDF 的 `position` 为页码 |
 | POST | `/v1/shared/review` | 评论及编辑角色提交 `RemoteReviewPost`，追加批注或回复 |
 | GET | `/v1/shared/editing/{revision}` | 编辑者读取指定当前版本的 JWORK 模型 |
@@ -181,11 +181,15 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 | 方式 | 路径 | 请求与结果 |
 | --- | --- | --- |
-| GET | `/v1/files` | 文件空间修订、当前主体可见的团队和文件夹、文档位置、收藏、最近打开时间、回收状态及当前账户收到的分享委派 |
+| GET | `/v1/files` | 文件空间修订、当前租户与主体、可见的团队和文件夹、文档位置、收藏、最近打开时间、回收状态及收到的分享委派 |
 | POST | `/v1/files/changes` | 使用 `baseRevision` 和类型化 `change` 管理团队成员、文件夹、文件移动、收藏、最近打开及回收状态 |
 | POST | `/v1/documents/portability` | 指定 1–8 个文档 ID，下载含 `manifest.json` 的 ZIP，归档内容预算为 96 MiB |
 
 `WorksFileSpaceClient.GetAsync` 返回文件空间快照。写入时将其 `Revision` 传入 `RemoteFileSpaceRequest`，冲突后重新读取再决定是否重试。移动沿用文档 ID。团队成员资格控制文件夹可见范围，文档读取和编辑仍按文档级授权判断。团队文件夹内的名称使用统一的冲突检查。收藏及近期记录按主体保存。所有者可恢复回收站文件，重名时服务分配可用名称。
+
+文件和授权共享下载的制品响应携带 SHA-256 ETag 与修改时间。续传指定修订并发送 `Range` 与 `If-Range`，收到 `206` 后检查返回区间、总长度和摘要。共享制品的 `revision` 参数只接受当前修订，版本已变化时返回 `409 REVISION_CONFLICT`。每次续传都先核验文档或链接授权。
+
+文件导入可同时提供 `X-Works-File-Modified` 和 `X-Works-File-ReadOnly`。前者为 UTC 的 ISO 8601 往返格式，后者为 `0` 或 `1`。属性随原始版本记录，使用带属性的幂等键重新提交时也核对属性。 [SDK 与离线缓存](SDK.md#断点下载与离线文件)
 
 `WorksDocumentClient.ExportPortabilityAsync` 将文档所有者可获取的原件、当前版本及可生成的标准格式写入宿主流。`ReadPortabilityManifestAsync` 读取各版本的路径、格式、摘要、现行授权、回收状态和省略原因。资源随各版本文件嵌入，历史中间版本可通过版本接口获取。现有文档格式存在保真差异时，归档清单记录省略原因，宿主可通过 `AllowLoss` 明确允许相应转换。
 

@@ -7,12 +7,17 @@ namespace Jalium.Works.Sdk;
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteDocumentRole>))]
 public enum RemoteDocumentRole { Reader = 1, Editor, Owner }
 
+public sealed record RemoteSourceFileProperties(DateTimeOffset LastModifiedAt, bool IsReadOnly);
+
 public sealed record RemoteDocumentVersion(long Revision, string Name, Guid ModelId, DateTimeOffset CreatedAt, Guid CreatedBy,
     string Sha256, long Bytes, [property: JsonConverter(typeof(JsonStringEnumConverter<DocumentFormat>))] DocumentFormat Format,
     long? RestoredFrom = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<Guid> Targets = default)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public long? RebasedFromRevision { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RemoteSourceFileProperties? SourceFile { get; init; }
 }
 
 public sealed record RemoteDocument(Guid Id, string Name,

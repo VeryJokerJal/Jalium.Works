@@ -16,6 +16,18 @@ public sealed partial class WorksDocumentClient
         _transport = new(client, "documents", credentials ?? throw new ArgumentNullException(nameof(credentials)));
 
     public Task<RemoteDocument> ImportAsync(Stream input, string fileName, Guid idempotencyKey, CancellationToken token = default)
+        => ImportAsync(input, fileName, idempotencyKey, sourceFile: null, token);
+
+    /// <summary>Imports a file with the last modification time and read-only attribute of the original.</summary>
+    public async Task<RemoteDocument> ImportFileAsync(string path, Guid idempotencyKey, CancellationToken cancellationToken = default)
+    {
+        var file = new FileInfo(path);
+        await using var input = new FileStream(file.FullName, FileMode.Open, FileAccess.Read, FileShare.Read, 65_536, FileOptions.Asynchronous);
+        return await ImportAsync(input, file.Name, idempotencyKey, new(file.LastWriteTimeUtc, file.IsReadOnly), cancellationToken).ConfigureAwait(false);
+    }
+
+    private Task<RemoteDocument> ImportAsync(Stream input, string fileName, Guid idempotencyKey,
+        RemoteSourceFileProperties? sourceFile, CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
@@ -25,6 +37,11 @@ public sealed partial class WorksDocumentClient
         request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
         request.Headers.Add("Idempotency-Key", idempotencyKey.ToString("D"));
         request.Headers.Add("X-Works-Filename", Uri.EscapeDataString(Path.GetFileName(fileName)));
+        if (sourceFile is not null)
+        {
+            request.Headers.Add("X-Works-File-Modified", FormattableString.Invariant($"{sourceFile.LastModifiedAt:O}"));
+            request.Headers.Add("X-Works-File-ReadOnly", sourceFile.IsReadOnly ? "1" : "0");
+        }
         return _transport.ReadAsync(request, WorksProtocolJson.Default.RemoteDocument, token);
     }
 

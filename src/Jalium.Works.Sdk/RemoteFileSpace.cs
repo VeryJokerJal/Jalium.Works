@@ -15,6 +15,8 @@ public sealed record RemoteSpaceFile(Guid DocumentId, string Name, DocumentKind 
 public sealed record RemoteFileSpaceSnapshot(long Revision, Guid SubjectId, ImmutableArray<RemoteFileTeam> Teams,
     ImmutableArray<RemoteFileFolder> Folders, ImmutableArray<RemoteSpaceFile> Files)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public Guid TenantId { get; init; }
     public ImmutableArray<RemoteDelegatedLinkTarget> ReceivedLinkDelegations { get; init; } = [];
 }
 
@@ -53,6 +55,8 @@ public sealed partial class WorksFileSpaceClient
 
     public WorksFileSpaceClient(HttpClient client, WorksServiceCredentials credentials) =>
         _transport = new(client, "file-space", credentials ?? throw new ArgumentNullException(nameof(credentials)));
+
+    internal WorksServiceTransport OfflineTransport => _transport;
 
     public Task<RemoteFileSpaceSnapshot> GetAsync(CancellationToken cancellationToken = default) =>
         _transport.ReadAsync(new HttpRequestMessage(HttpMethod.Get, Route), FileSpaceProtocolJson.Default.RemoteFileSpaceSnapshot, cancellationToken);

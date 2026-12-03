@@ -99,6 +99,23 @@ public sealed partial class WorksSharedDocumentSession
     public Task DownloadAsync(Stream output, CancellationToken token = default) =>
         _transport.DownloadAsync(Request(HttpMethod.Get, "/artifact"), output, token);
 
+    /// <summary>Downloads the current authorized artifact with resumable staging and checksum verification.</summary>
+    public async Task<WorksFileDownloadResult> DownloadFileAsync(string destination, long? expectedRevision = null, bool overwrite = false,
+        IProgress<WorksDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(destination);
+        var shared = await GetAsync(cancellationToken).ConfigureAwait(false);
+        if (!shared.CanDownload)
+            throw WorksSdk.Error("SHARE_PERMISSION_DENIED", "shared-download", "此链接未授予文件下载权限。", "请联系文件分享者。");
+        var version = shared.Version;
+        if (expectedRevision.HasValue && expectedRevision != version.Revision)
+            throw WorksSdk.Error("REVISION_CONFLICT", "shared-download", "共享文件已有更新。", "重新获取当前文件后继续下载。", retryable: true);
+        long reused = await WorksArtifactDownload.SaveAsync(_transport,
+            () => Request(HttpMethod.Get, FormattableString.Invariant($"/artifact?revision={version.Revision}")),
+            shared.DocumentId, version, destination, overwrite, restoreReadOnly: true, progress, cancellationToken).ConfigureAwait(false);
+        return new(version, reused);
+    }
+
     public Task DownloadEditingSnapshotAsync(long revision, Stream output, CancellationToken token = default)
     {
         var request = Request(HttpMethod.Get, FormattableString.Invariant($"/editing/{revision}"));

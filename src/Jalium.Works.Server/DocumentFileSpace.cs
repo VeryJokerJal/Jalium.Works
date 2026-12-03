@@ -41,6 +41,7 @@ internal sealed partial class DocumentArchive
                 .Select(folder => new RemoteFileFolder(folder.Id, folder.TeamId, folder.ParentId, folder.Name, folder.Owner == caller.SubjectId))],
             [.. files.OrderBy(file => file.Name, StringComparer.OrdinalIgnoreCase).ThenBy(file => file.DocumentId)])
         {
+            TenantId = caller.TenantId,
             ReceivedLinkDelegations = [.. delegated.OrderBy(item => item.Name, StringComparer.OrdinalIgnoreCase).ThenBy(item => item.TargetId)]
         };
     }, token);

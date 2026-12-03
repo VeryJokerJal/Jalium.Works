@@ -25,12 +25,14 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(View))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
-    public RemoteFilesWorkspace(string copyDirectory, Func<string, Task> openCopy, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OfflineRow))]
+    public RemoteFilesWorkspace(string copyDirectory, string offlineDirectory, Func<string, Task> openCopy,
+        Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
         Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> openSharedPreview)
     {
         _openSharedEditor = openSharedEditor;
         _openSharedPreview = openSharedPreview;
-        _view = new(this, copyDirectory, openCopy, _lifetime.Token);
+        _view = new(this, copyDirectory, offlineDirectory, openCopy, openOffline, _lifetime.Token);
         Unloaded += OnUnloaded;
     }
 
@@ -88,12 +90,18 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         private FileList _list = FileList.Personal;
         private string _endpoint = "http://127.0.0.1:5184/", _profile = "default", _status = "", _query = "", _newName = "", _fileName = "", _subject = "";
 
-        internal View(RemoteFilesWorkspace owner, string copyDirectory, Func<string, Task> openCopy, CancellationToken lifetime)
+        internal View(RemoteFilesWorkspace owner, string copyDirectory, string offlineDirectory, Func<string, Task> openCopy,
+            Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline, CancellationToken lifetime)
         {
             _owner = owner;
             _copyDirectory = copyDirectory;
             _openCopy = openCopy;
             _lifetime = lifetime;
+            _offlineCache = new(offlineDirectory);
+            _openOffline = openOffline;
+            ToggleOffline = Command(ToggleOfflineAsync, () => true);
+            SaveOffline = Command(PinOfflineAsync, () => ActiveFile && _files is not null);
+            SyncOffline = Command(SyncOfflineAsync, () => _files is not null && OfflineRows.Length != 0);
             Connect = Command(ConnectAsync, () => _http is null);
             Disconnect = new(DisconnectNow, () => _http is not null && _operation is null);
             Cancel = new(() => _operation?.Cancel(), () => _operation is not null);
@@ -183,8 +191,8 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             FileList.Shared => "与我共享", FileList.Favorite => "收藏", FileList.Recent => "最近打开", FileList.Trash => "回收站", _ => "个人文件"
         };
         public string Count => $"{Rows.Length} 项";
-        public Visibility LoginVisible => UiState.Visible(_snapshot is null);
-        public Visibility BrowserVisible => UiState.Visible(_snapshot is not null);
+        public Visibility LoginVisible => UiState.Visible(!_showOffline && _snapshot is null);
+        public Visibility BrowserVisible => UiState.Visible(!_showOffline && _snapshot is not null);
         public Visibility TitleActions => BrowserVisible;
         public Visibility BusyVisible => UiState.Visible(_operation is not null);
         public Visibility EmptyList => UiState.Visible(Rows.Length == 0);
@@ -193,7 +201,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public Visibility OrganizerVisible => UiState.Visible(_organizing);
         public Visibility MembersVisible => UiState.Visible(CurrentTeam?.CanManage == true);
         public Visibility FolderActionVisible => UiState.Visible(ManageCurrentPlace);
-        public Visibility FolderSelected => UiState.Visible(CurrentFolder?.CanManage == true);
+        public Visibility FolderSelected => UiState.Visible(!_showOffline && CurrentFolder?.CanManage == true);
         public Visibility ParentVisible => UiState.Visible(_folder is not null);
         public Visibility OpenVisible => UiState.Visible(ActiveFile);
         public Visibility OwnerControls => UiState.Visible(OwnActiveFile);
@@ -459,8 +467,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 Filter = $"办公文档|*.docx;{WorkbookPackageFormat.OpenWorkbookPatterns};{WorkspaceModel.PresentationPatterns};*.pdf;*.jwork|所有文件|*.*"
             };
             if (dialog.ShowDialog(window) != true) return;
-            await using var stream = new FileStream(dialog.FileName, FileMode.Open, FileAccess.Read, FileShare.Read, 65_536, true);
-            var document = await (_documents ?? throw NotConnected()).ImportAsync(stream, Path.GetFileName(dialog.FileName), Guid.NewGuid(), token);
+            var document = await (_documents ?? throw NotConnected()).ImportFileAsync(dialog.FileName, Guid.NewGuid(), token);
             await RefreshAsync(token);
             if (_team is not null || _folder is not null)
             {
@@ -497,9 +504,9 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 if (dialog.ShowDialog(window) != true) return;
                 path = dialog.FileName;
             }
-            await VerifiedDownloadAsync(client, file.DocumentId, version, path, openInEditor, token);
             if (openInEditor)
             {
+                await VerifiedCopyAsync(client, file.DocumentId, version, path, token);
                 try { await ChangeAsync(new MarkRemoteFileOpened(file.DocumentId), token); }
                 catch (WorksSdkException error) when (error.Diagnostic.Code == "FILE_SPACE_REVISION_CONFLICT")
                 {
@@ -510,7 +517,12 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 await _openCopy(path);
                 Status = "已打开可独立编辑的本地副本。";
             }
-            else Status = "已校验并保存文档副本。";
+            else
+            {
+                var result = await client.DownloadFileAsync(file.DocumentId, path, version.Revision,
+                    overwrite: true, TransferProgress(), token);
+                Status = result.ReusedBytes > 0 ? "已续传、校验并保存文档副本。" : "已校验并保存文档副本。";
+            }
         }
 
         private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool> enabled) => new(() => _ = RunAsync(action), () => _operation is null && enabled());
@@ -525,12 +537,19 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Requery();
             try { await action(source.Token); }
             catch (WorksSdkException error) { Status = error.Diagnostic.Message; }
-            catch (OperationCanceledException) { if (!_lifetime.IsCancellationRequested) Status = "操作已取消或超时。"; }
+            catch (OperationCanceledException)
+            {
+                if (!_lifetime.IsCancellationRequested)
+                    Status = _transferProgress is { CompletedBytes: > 0 } ? "下载已暂停。重新下载到相同位置或同步离线文件可继续。" : "操作已取消或超时。";
+            }
+            catch (Exception error) when (_transferProgress is { CompletedBytes: > 0 } && error is IOException or HttpRequestException)
+            { Status = "下载中断。检查网络和磁盘空间后可继续下载。"; }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException)
             { Status = error is InvalidDataException or InvalidOperationException ? error.Message : "文件空间操作未完成，请检查连接、地址和本地权限。"; }
             finally
             {
                 _operation = null;
+                FinishTransfer();
                 Notify(nameof(BusyVisible));
                 Requery();
             }
@@ -540,10 +559,12 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         {
             foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
-                ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink }) action.Requery();
+                ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink,
+                ToggleOffline, SaveOffline, SyncOffline }) action.Requery();
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();
+            foreach (var item in OfflineRows) { item.Open.Requery(); item.Remove.Requery(); }
         }
 
         public void Dispose() => _http?.Dispose();
@@ -573,7 +594,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public ValueTask DeleteAsync(string target, CancellationToken cancellationToken = default) { _bearer = null; return ValueTask.CompletedTask; }
     }
 
-    private static async Task VerifiedDownloadAsync(WorksDocumentClient client, Guid id, RemoteDocumentVersion version, string path, bool isNewFile, CancellationToken token)
+    private static async Task VerifiedCopyAsync(WorksDocumentClient client, Guid id, RemoteDocumentVersion version, string path, CancellationToken token)
     {
         if (version.Bytes is < 0 or > 512L * 1024 * 1024 || version.Sha256 is not { Length: 64 }) throw new InvalidDataException("服务文件大小或摘要无效。");
         string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
@@ -590,7 +611,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 await file.FlushAsync(token);
             }
             token.ThrowIfCancellationRequested();
-            File.Move(temporary, path, overwrite: !isNewFile);
+            File.Move(temporary, path);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

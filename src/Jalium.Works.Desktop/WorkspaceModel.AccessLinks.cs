@@ -7,6 +7,17 @@ namespace Jalium.Works.Desktop;
 
 internal sealed partial class WorkspaceModel
 {
+    private async Task OpenOfflineFileAsync(Stream input, WorksOfflineFile file, CancellationToken token)
+    {
+        var version = file.Version ?? throw new InvalidOperationException("离线文件尚未下载完成。");
+        var session = await DocumentStore.OpenAsync(input, version.Name, readOnly: true, cancellationToken: token);
+        token.ThrowIfCancellationRequested();
+        if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
+            throw new InvalidOperationException("工作区暂时无法打开离线文件。");
+        string title = Path.GetFileNameWithoutExtension(file.Name) + " · 离线";
+        AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
+    }
+
     private async Task OpenSharedEditorAsync(SharedDocumentConnection connection, CancellationToken token)
     {
         if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
