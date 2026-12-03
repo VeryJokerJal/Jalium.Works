@@ -289,7 +289,8 @@ internal sealed class ConversionQueue : BackgroundService
                     updated = updated with { Status = updated.Status with
                     {
                         PageCount = converted.PageCount, Sha256 = converted.Digest, Bytes = converted.Length,
-                        RenderEnvironment = converted.Environment, PdfTextRecovery = converted.PdfTextRecovery
+                        RenderEnvironment = converted.Environment, PdfTextRecovery = converted.PdfTextRecovery,
+                        Conversion = converted.Conversion
                     } };
                 }
                 await Commit(updated, CancellationToken.None);
@@ -410,6 +411,7 @@ internal sealed class ConversionQueue : BackgroundService
         bool warnings = false;
         FixedPageEnvironment? environment = null;
         PdfTextRecoveryReport? textRecovery = null;
+        WorksConversionReport? conversion = null;
         try
         {
             using var json = JsonDocument.Parse(outputText);
@@ -420,6 +422,14 @@ internal sealed class ConversionQueue : BackgroundService
             if (entry.OutputFormat == DocumentFormat.Docx && json.RootElement.TryGetProperty("mode", out var mode)
                 && mode.ValueKind == JsonValueKind.String && mode.GetString() == "text-structure")
                 textRecovery = json.RootElement.Deserialize(WorkerJson.Default.PdfTextRecoveryReport);
+            if (json.RootElement.TryGetProperty("sourceFormat", out _))
+            {
+                conversion = json.RootElement.Deserialize(WorkerJson.Default.WorksConversionReport);
+                if (conversion is null || !Enum.IsDefined(conversion.SourceFormat) || conversion.SourceDocumentId == Guid.Empty ||
+                    conversion.Revision < 0 || conversion.Format != entry.OutputFormat || conversion.AllowLoss != entry.AllowLoss ||
+                    conversion.Notices.IsDefault)
+                    throw new JsonException("Invalid source snapshot in the worker conversion report.");
+            }
         }
         catch (JsonException)
         {
@@ -427,7 +437,7 @@ internal sealed class ConversionQueue : BackgroundService
         }
         if (entry.ReplayEnvironment is { } expected && (environment is null || !expected.Matches(environment)))
             throw Failure(409, "RENDER_ENVIRONMENT_MISMATCH", "当前环境生成的字体或页面布局与原作业不同。", "恢复原始渲染环境后重试。");
-        return new WorkerReceipt(digest, info.Length, pages, warnings, environment, textRecovery);
+        return new WorkerReceipt(digest, info.Length, pages, warnings, environment, textRecovery, conversion);
     }
 
     private static async Task<string> ReadReport(StreamReader reader, int limit)
@@ -479,7 +489,7 @@ internal sealed class ConversionQueue : BackgroundService
         => record with { Status = record.Status with { State = state, Stage = stage, UpdatedAt = DateTimeOffset.UtcNow } };
     private static bool IsActive(JobRecord job) => job.Status.State is WorksJobState.Queued or WorksJobState.Running or WorksJobState.CancelRequested;
 
-    internal static bool IsExtension(string extension) => extension is ".docx" or ".xlsx" or ".xlsm" or ".xltx" or ".xltm" or
+    internal static bool IsExtension(string extension) => extension is ".docx" or ".xlsx" or ".xlsm" or ".xltx" or ".xltm" or ".ods" or
         ".pptx" or ".pdf" or ".jwork" or ".txt" or ".csv" or ".tsv" or ".bin";
     internal static JobFailure Failure(int status, string code, string message, string action, bool retryable = false)
         => new(status, Issue(code, message, action, retryable));
@@ -495,5 +505,5 @@ internal sealed class ConversionQueue : BackgroundService
     }
 
     private readonly record struct WorkerReceipt(string Digest, long Length, int? PageCount, bool Warning,
-        FixedPageEnvironment? Environment, PdfTextRecoveryReport? PdfTextRecovery);
+        FixedPageEnvironment? Environment, PdfTextRecoveryReport? PdfTextRecovery, WorksConversionReport? Conversion);
 }

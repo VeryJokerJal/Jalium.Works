@@ -982,6 +982,12 @@ else
 
 源文件的 VBA 签名在兼容报告中标记为未验证。原样复制时保留签名部件。写入编辑副本时，`XLS-VBA-SIGNATURE` 提示移除旧签名。Excel 4.0 宏工作表与未建模的控件、嵌入和关系按兼容报告处理。运行保留的 VBA 项目需要支持 VBA 的宿主。 [VBA 数字签名](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-oshared/1281abcc-ebd9-419f-8c0b-e995c5789d7d)
 
+### OpenDocument 电子表格
+
+`ExcelSdk.OpenAsync` 按包内容识别 ODS，`WorksSession.SourceFormat` 返回 `DocumentFormat.Ods`。可以使用常规命令编辑单元格、合并区域、名称、样式、传统备注和绑定到连续工作表区域的基础图表。保存到 `.ods` 或通过 `SaveCopyAsync` 选择 `DocumentFormat.Ods`。原格式写入保留文档元数据和当前模型中的稳定标识。 [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html) · [OpenFormula](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part4-formula/OpenDocument-v1.3-os-part4-formula.html)
+
+`PreviewSave` 提供转换诊断。高级表格规则、原生扩展、复杂图表与无法映射的公式会列明位置，列宽按参考字宽换算。旧软件读取 ODS 与 XLSX 的能力也可能不同。使用 `SaveCopyAsync` 获取 `WriteReceipt.Revision`、输出摘要、目标格式和预览。 [Microsoft Excel 格式差异](https://support.microsoft.com/en-us/excel/differences-between-the-opendocument-spreadsheet-ods-format-and-the-excel-for-windows-xlsx-format)
+
 ### Excel 原包保存
 
 对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式、清空与单元格格式可跨多个工作表提交，也可同时保存窗格及视图。支持 Strict 和 Transitional 工作簿。直接保存检查源文件摘要，重开后可继续使用原有文档、工作表和图表标识。

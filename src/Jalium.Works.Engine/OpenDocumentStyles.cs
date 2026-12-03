@@ -69,6 +69,18 @@ internal static class OpenDocumentStyles
 
         internal XElement? Definition(string family, string? name) => name is null ? null : _named.GetValueOrDefault((family, name));
         internal XElement? DefaultDefinition(string family) => _defaultDefinitions.GetValueOrDefault(family);
+        internal IEnumerable<XElement> Inheritance(string family, string? name)
+        {
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            while (name is not null && _named.TryGetValue((family, name), out var current))
+            {
+                if (seen.Count == 64 || !seen.Add(name))
+                    throw new InvalidDataException("OpenDocument 的样式继承包含循环或超出层级预算。");
+                yield return current;
+                name = Value(current, Style + "parent-style-name");
+            }
+            if (_defaultDefinitions.TryGetValue(family, out var fallback)) yield return fallback;
+        }
         internal XElement? ListDefinition(string? name) => name is null ? null : _lists.GetValueOrDefault(name);
         internal IEnumerable<KeyValuePair<(string Family, string Name), XElement>> NamedStyles => _regular;
         internal static Properties OwnProperties(XElement definition) => Collect(definition);

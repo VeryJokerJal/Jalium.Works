@@ -92,9 +92,11 @@ try
             {
                 if (settings is not null)
                     throw new ArgumentException("排版环境选项适用于生成的 PDF。");
-                var preview = DocumentStore.PreviewSave(session, destination);
-                await DocumentStore.SaveAsync(session, destination, new SaveOptions(allowLoss, overwrite), token);
-                Json(new ConversionReport(destination, session.Snapshot.Revision, preview.Format, preview.Notices), json.ConversionReport);
+                var sourceFormat = session.SourceFormat ?? throw new InvalidDataException("无法识别输入文档的格式。");
+                Guid sourceId = session.Snapshot.Document.Id;
+                var receipt = await DocumentStore.SaveFileAsync(session, destination, new SaveOptions(allowLoss, overwrite), token);
+                Json(new ConversionReport(destination, receipt.Revision, receipt.Format, receipt.Preview.Notices, sourceFormat, sourceId, allowLoss),
+                    json.ConversionReport);
             }
             return 0;
         }

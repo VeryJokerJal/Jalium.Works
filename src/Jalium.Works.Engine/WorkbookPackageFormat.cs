@@ -15,6 +15,8 @@ internal static class WorkbookPackageFormat
     internal static string OpenFilePatterns { get; } =
         string.Join(';', MainParts.Select(part => "*" + DocumentStore.Extension(part.Format)));
 
+    internal static string OpenWorkbookPatterns => OpenFilePatterns + ";*.ods";
+
     internal static bool IsWorkbookPackage(this DocumentFormat format) =>
         format is DocumentFormat.Xlsx or DocumentFormat.Xltx or DocumentFormat.Xlsm or DocumentFormat.Xltm;
 

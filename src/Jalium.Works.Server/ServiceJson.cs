@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Jalium.Works.Output;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Server;
 
@@ -19,4 +20,5 @@ internal sealed partial class ServiceJson : JsonSerializerContext;
     GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(FixedPageEnvironment))]
 [JsonSerializable(typeof(PdfTextRecoveryReport))]
+[JsonSerializable(typeof(WorksConversionReport))]
 internal sealed partial class WorkerJson : JsonSerializerContext;

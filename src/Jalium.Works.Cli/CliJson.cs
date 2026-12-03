@@ -19,7 +19,8 @@ internal sealed record PresentationContent(int Slides, double Width, double Heig
 internal sealed record PdfContent(int Bytes) : InspectContent;
 internal sealed record InspectReport(int Schema, Guid Id, DocumentKind Kind, long Revision, bool IsReadOnly,
     InspectContent Content, ImmutableArray<CompatibilityNotice> Notices);
-internal sealed record ConversionReport(string Path, long Revision, DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices);
+internal sealed record ConversionReport(string Path, long Revision, DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices,
+    DocumentFormat SourceFormat, Guid SourceDocumentId, bool AllowLoss);
 internal sealed record PdfRecoveryReport(string Path, long Revision, string Mode, int SourcePageCount,
     ImmutableArray<PdfRecoveredPage> Pages, ImmutableArray<CompatibilityNotice> Notices);
 internal sealed record PdfExportReport(string Path, long Revision, int PageCount, ImmutableArray<CompatibilityNotice> Notices,

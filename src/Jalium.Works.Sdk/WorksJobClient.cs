@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Net.Http.Headers;
 using System.Text.Json.Serialization;
 using Jalium.Works.Engine;
@@ -16,7 +17,16 @@ public sealed record WorksJob(Guid Id, WorksJobState State, string Format, DateT
     public FixedPageEnvironment? RenderEnvironment { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PdfTextRecoveryReport? PdfTextRecovery { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksConversionReport? Conversion { get; init; }
 }
+
+/// <summary>The source snapshot and compatibility diagnostics for an editable-format conversion.</summary>
+public sealed record WorksConversionReport(
+    [property: JsonConverter(typeof(JsonStringEnumConverter<DocumentFormat>))] DocumentFormat SourceFormat,
+    Guid SourceDocumentId, long Revision,
+    [property: JsonConverter(typeof(JsonStringEnumConverter<DocumentFormat>))] DocumentFormat Format,
+    bool AllowLoss, ImmutableArray<CompatibilityNotice> Notices);
 
 /// <summary>Calls a Works v1 conversion service. The caller owns the HttpClient.</summary>
 public sealed class WorksJobClient

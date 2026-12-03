@@ -56,6 +56,8 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成可编辑段落。成功状态为 `SucceededWithWarnings`，`pdfTextRecovery` 提供页码、恢复段落范围、阅读顺序策略、无文字页和图形省略说明。源 PDF 保留在作业数据中。这一路径每次最多处理 160 页。
 
+可编辑格式作业使用现有的 `format` 参数，XLSX 转 ODS 可用 `format=Ods`。新版工作进程的成功结果在 `conversion` 字段包含源文档标识、修订、源与目标格式、`allowLoss` 和逐项兼容性诊断。SDK 通过 `WorksJob.Conversion` 读取同一报告。 [OpenDocument 转换与 SDK](SDK.md#opendocument-电子表格)
+
 ## 文档、版本与共享
 
 | 方式 | 路径 | 请求与结果 |

@@ -1,0 +1,282 @@
+using System.Collections.Immutable;
+using System.Xml.Linq;
+using static Jalium.Works.Engine.OpenDocumentStyles;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenDocumentSpreadsheet
+{
+    private const string ChartMediaType = "application/vnd.oasis.opendocument.chart";
+    private const double EmusPerPoint = WorksheetGridLayout.EmusPerPixel / WorksheetGridLayout.PointsPerPixel;
+
+    private sealed partial class Reader
+    {
+        private ImmutableArray<WorksheetChart> ReadCharts(Worksheet sheet, string key, List<(XElement Frame, CellAddress? Anchor)> frames)
+        {
+            var result = ImmutableArray.CreateBuilder<WorksheetChart>();
+            int frameIndex = 0;
+            foreach (var (frame, anchor) in frames)
+            {
+                token.ThrowIfCancellationRequested();
+                string chartKey = $"{key}:chart:{frameIndex++}";
+                var document = frame.Element(Draw + "object");
+                string? href = Attr(document, Link + "href");
+                string? path = OpenDocumentPackage.ResourcePath(href?.TrimEnd('/'));
+                XElement? root = path is null ? document?.Element(Office + "document") : package.Xml(path + "/content.xml");
+                if (root?.Element(Office + "body")?.Element(Office + "chart")?.Element(Chart + "chart") is not { } source ||
+                    source.Element(Chart + "plot-area") is not { } plot || result.Count >= WorkbookCharts.MaximumChartsPerSheet)
+                {
+                    Loss("ODS-DRAWING", sheet.Name, "图形、外部对象或此类型的嵌入图表需要源文件保留。");
+                    continue;
+                }
+                var chartStyles = new StyleCatalog(path is null ? null : package.Xml(path + "/styles.xml"), root);
+                var plotStyle = chartStyles.Get("chart", Attr(plot, Chart + "style-name"));
+                string? kind = Class(source);
+                WorksheetChartKind? type = kind switch
+                {
+                    "bar" => True(plotStyle[Chart + "vertical"]) ? WorksheetChartKind.Bar : WorksheetChartKind.Column,
+                    "line" => WorksheetChartKind.Line, "area" => WorksheetChartKind.Area, "circle" => WorksheetChartKind.Pie,
+                    "ring" => WorksheetChartKind.Doughnut, "scatter" => WorksheetChartKind.Scatter, _ => null
+                };
+                if (type is null)
+                {
+                    Loss("ODS-CHART-TYPE", sheet.Name, "此图表类型当前需要原件保留。");
+                    continue;
+                }
+                var axes = plot.Elements(Chart + "axis").ToArray();
+                var xAxis = axes.FirstOrDefault(item => Attr(item, Chart + "dimension") == "x");
+                var yAxis = axes.FirstOrDefault(item => Attr(item, Chart + "dimension") == "y");
+                if (axes.Length > 2 || True(plotStyle[Chart + "stacked"]) || True(plotStyle[Chart + "percentage"]) ||
+                    True(plotStyle[Chart + "three-dimensional"]) || source.Element(Chart + "subtitle") is not null ||
+                    source.Element(Chart + "footer") is not null)
+                    Loss("ODS-CHART-STYLE", sheet.Name, "堆叠、三维布局、次坐标轴或副标题需要原件保留。");
+                bool scatter = type == WorksheetChartKind.Scatter;
+                bool dates = !scatter && type is not (WorksheetChartKind.Pie or WorksheetChartKind.Doughnut) &&
+                    Attr(xAxis, Chart + "axis-type") == "date";
+                string? category = Attr(xAxis?.Element(Chart + "categories"), Table + "cell-range-address");
+                var series = ImmutableArray.CreateBuilder<WorksheetChartSeries>();
+                bool omitted = false;
+                var chartId = Id(frame, chartKey);
+                foreach (var item in plot.Elements(Chart + "series"))
+                {
+                    var values = Source(Attr(item, Chart + "values-cell-range-address"), WorksheetChartDataKind.Numbers);
+                    var categories = Source(scatter ? Attr(item.Element(Chart + "domain"), Table + "cell-range-address") : category,
+                        scatter || dates ? WorksheetChartDataKind.Numbers : WorksheetChartDataKind.Labels);
+                    if (values is null || (scatter || dates) && categories is null || Class(item) is { } seriesType && seriesType != kind ||
+                        series.Count == WorkbookCharts.MaximumSeries || (type is WorksheetChartKind.Pie or WorksheetChartKind.Doughnut && series.Count == 1))
+                    {
+                        omitted = true;
+                        continue;
+                    }
+                    var header = Source(Attr(item, Chart + "label-cell-address"), WorksheetChartDataKind.Labels);
+                    string title = $"系列 {series.Count + 1}";
+                    if (header?.Formula is { } reference && CellAddress.TryParse(reference.AsSpan(reference.LastIndexOf('!') + 1), out var cell) &&
+                        sheet.Cells.TryGetValue(cell, out var label) && !label.IsFormula && label.Input.Length is > 0 and <= 255)
+                        title = label.Input;
+                    var formats = chartStyles.Get("chart", Attr(item, Chart + "style-name"));
+                    string? color = Color(formats[Draw + "fill-color"] ?? formats[Svg + "stroke-color"]);
+                    if (item.Elements().Any(child => child.Name != Chart + "domain" && child.Name != Chart + "data-point") ||
+                        item.Elements(Chart + "data-point").Any(point => Attr(point, Chart + "style-name") is not null) ||
+                        formats[Chart + "data-label-number"] is not (null or "none") || True(formats[Chart + "data-label-text"]))
+                        Loss("ODS-CHART-STYLE", sheet.Name, "单个数据点样式、数据标签或趋势和误差设置需要原件保留。");
+                    series.Add(new(Id(null, ChartSeriesKey(chartId, series.Count)), title, values, categories, header)
+                        { Formatting = color is null ? null : new(Color: color) });
+                }
+                if (omitted || series.Count == 0)
+                    Loss("ODS-CHART-SOURCE", sheet.Name, "无法绑定到本工作簿或超出预算的图表系列需要源文件保留。");
+                if (series.Count == 0) continue;
+                var position = Position(frame, anchor, source);
+                var legend = source.Element(Chart + "legend");
+                var legendPosition = Attr(legend, Chart + "legend-position") switch
+                {
+                    "top" => WorksheetChartLegendPosition.Top, "start" => WorksheetChartLegendPosition.Left,
+                    "end" => WorksheetChartLegendPosition.Right, _ => WorksheetChartLegendPosition.Bottom
+                };
+                string? description = frame.Element(Svg + "desc")?.Value;
+                if (description is { Length: > 2048 })
+                {
+                    description = description[..2048];
+                    Loss("ODS-CHART-STYLE", sheet.Name, "过长的图表说明已缩短，全文需要原件保留。");
+                }
+                var formatting = new WorksheetChartFormatting(
+                    type is WorksheetChartKind.Doughnut or WorksheetChartKind.Pie ? null : ReadAxis(xAxis, dates || scatter, chartStyles),
+                    type is WorksheetChartKind.Doughnut or WorksheetChartKind.Pie ? null : ReadAxis(yAxis, true, chartStyles),
+                    LegendPosition: legendPosition, Description: string.IsNullOrEmpty(description) ? null : description);
+                string nativeTitle = source.Element(Chart + "title") is { } titleElement ? ReadText(titleElement) : "";
+                if (nativeTitle.Length > 255)
+                {
+                    nativeTitle = nativeTitle[..255];
+                    Loss("ODS-CHART-STYLE", sheet.Name, "过长的图表标题已缩短，全文需要原件保留。");
+                }
+                var chart = new WorksheetChart(chartId, nativeTitle, type.Value, position, series.ToImmutable(),
+                    ShowLegend: legend is not null, DateAxis: dates)
+                {
+                    Formatting = formatting == new WorksheetChartFormatting() ? null : formatting,
+                    DrawingOrder = Math.Max(result.Count, Integer(Attr(frame, Draw + "z-index"), result.Count))
+                };
+                if (!WorkbookCharts.Valid(chart))
+                {
+                    Loss("ODS-CHART-STYLE", sheet.Name, "此图表的坐标或格式超出编辑器的支持范围。");
+                    continue;
+                }
+                result.Add(chart);
+                foreach (var preview in frame.Elements(Draw + "image"))
+                    package.MarkRead(OpenDocumentPackage.ResourcePath(Attr(preview, Link + "href")));
+            }
+            return result.ToImmutable();
+
+            WorksheetChartSource? Source(string? reference, WorksheetChartDataKind kind)
+            {
+                string? value = WorkbookReferences.ReadOpenRange(reference, SheetName, sheet.Name);
+                return value is null ? null : new("=" + value, kind);
+            }
+
+            string? Class(XElement owner)
+            {
+                string? value = Attr(owner, Chart + "class");
+                int marker = value?.IndexOf(':') ?? -1;
+                return marker > 0 && owner.GetNamespaceOfPrefix(value![..marker]) == Chart ? value[(marker + 1)..] : null;
+            }
+        }
+
+        private static WorksheetChartAxis? ReadAxis(XElement? axis, bool numeric, StyleCatalog styles)
+        {
+            if (axis is null) return null;
+            var format = styles.Get("chart", Attr(axis, Chart + "style-name"));
+            var settings = new WorksheetChartAxis(axis.Element(Chart + "title") is { } title ? ReadText(title) : "",
+                numeric ? Bound("minimum") : null, numeric ? Bound("maximum") : null,
+                numeric && Bound("interval-major") is > 0 and var step ? step : null,
+                LogarithmicBase: numeric && True(format[Chart + "logarithmic"]) ? 10 : null,
+                Reversed: True(format[Chart + "reverse-direction"]),
+                MajorGridlines: axis.Elements(Chart + "grid").Any(element => Attr(element, Chart + "class") == "major"),
+                MinorGridlines: axis.Elements(Chart + "grid").Any(element => Attr(element, Chart + "class") == "minor"),
+                ShowTickLabels: format[Chart + "display-label"] != "false");
+            return settings == new WorksheetChartAxis() ? null : settings;
+
+            double? Bound(string name) => Real(format[Chart + name]) is var value && double.IsFinite(value) ? value : null;
+        }
+    }
+
+    private static WorksheetChartAnchor Position(XElement frame, CellAddress? anchor, XElement chart)
+    {
+        long x = ToEmus(Attr(frame, Svg + "x"), 0);
+        long y = ToEmus(Attr(frame, Svg + "y"), 0);
+        long width = ToEmus(Attr(frame, Svg + "width") ?? Attr(chart, Svg + "width"), 4_572_000);
+        long height = ToEmus(Attr(frame, Svg + "height") ?? Attr(chart, Svg + "height"), 2_743_200);
+        return anchor is { } cell
+            ? new(new(cell, x, y), Width: Math.Max(1, width), Height: Math.Max(1, height), Behavior: WorksheetChartAnchorBehavior.MoveOnly)
+            : new(default, Width: Math.Max(1, width), Height: Math.Max(1, height), Absolute: new(x, y));
+
+        static long ToEmus(string? value, long fallback) => Length(value) is var points && double.IsFinite(points)
+            ? (long)Math.Round(Math.Clamp(points * EmusPerPoint, 0, int.MaxValue)) : fallback;
+    }
+
+    private static bool TryChartAddresses(WorksheetChart chart, string sheet, out string? category,
+        out (string Values, string? Label, string? Domain)[] addresses)
+    {
+        addresses = new (string, string?, string?)[chart.Series.Length];
+        category = null;
+        for (int index = 0; index < chart.Series.Length; index++)
+        {
+            var series = chart.Series[index];
+            string? values = WorkbookReferences.WriteOpenRange(series.Values.Formula, sheet, absoluteSheet: false);
+            string? label = WorkbookReferences.WriteOpenRange(series.NameSource?.Formula, sheet, absoluteSheet: false);
+            string? x = WorkbookReferences.WriteOpenRange(series.Categories?.Formula, sheet, absoluteSheet: false);
+            if (values is null || series.Categories is not null && x is null || chart.Kind == WorksheetChartKind.Scatter && x is null)
+                return false;
+            if (chart.Kind != WorksheetChartKind.Scatter)
+            {
+                if (index == 0) category = x;
+                else if (x != category) return false;
+            }
+            addresses[index] = (values, label, chart.Kind == WorksheetChartKind.Scatter ? x : null);
+        }
+        return true;
+    }
+
+    private static string ChartSeriesKey(Guid chart, int index) => $"series:{chart:N}:{index}";
+
+    private sealed partial class Writer
+    {
+        private XElement? ChartFrame(Worksheet sheet, WorksheetChart chart, WorksheetGridLayout grid)
+        {
+            if (!TryChartAddresses(chart, sheet.Name, out string? category, out var addresses)) return null;
+            var bounds = grid.ChartBounds(chart.Anchor);
+            if (bounds.Width <= 0 || bounds.Height <= 0) return null;
+            string path = $"Object {_objects.Count + 1}";
+            string kind = chart.Kind switch
+            {
+                WorksheetChartKind.Line => "line", WorksheetChartKind.Area => "area", WorksheetChartKind.Pie => "circle",
+                WorksheetChartKind.Doughnut => "ring", WorksheetChartKind.Scatter => "scatter", _ => "bar"
+            };
+            var styles = new XElement(Office + "automatic-styles");
+            styles.Add(new XElement(Style + "style", Attribute(Style + "name", "Plot"), Attribute(Style + "family", "chart"),
+                new XElement(Style + "chart-properties", Attribute(Chart + "vertical", chart.Kind == WorksheetChartKind.Bar ? "true" : "false"))));
+            var plot = new XElement(Chart + "plot-area", Attribute(Chart + "style-name", "Plot"));
+            var format = chart.Formatting;
+            plot.Add(Axis("x", format?.CategoryAxis, category, chart.DateAxis), Axis("y", format?.ValueAxis, null, false));
+            for (int index = 0; index < chart.Series.Length; index++)
+            {
+                var series = chart.Series[index];
+                var binding = addresses[index];
+                _ids[ChartSeriesKey(chart.Id, index)] = series.Id;
+                string? style = null;
+                if (series.Formatting?.Color is { } color)
+                {
+                    style = $"Series{index + 1}";
+                    styles.Add(new XElement(Style + "style", Attribute(Style + "name", style), Attribute(Style + "family", "chart"),
+                        new XElement(Style + "graphic-properties", Attribute(Draw + "fill", "solid"), Attribute(Draw + "fill-color", color),
+                            Attribute(Draw + "stroke", "solid"), Attribute(Svg + "stroke-color", color))));
+                }
+                plot.Add(new XElement(Chart + "series", Attribute(Chart + "class", "chart:" + kind),
+                    Attribute(Chart + "style-name", style), Attribute(Chart + "attached-axis", "primary-y"),
+                    Attribute(Chart + "values-cell-range-address", binding.Values), Attribute(Chart + "label-cell-address", binding.Label),
+                    binding.Domain is null ? null : new XElement(Chart + "domain", Attribute(Table + "cell-range-address", binding.Domain))));
+            }
+            // Chart geometry is stored both on the worksheet frame and in the editable chart subdocument.
+            string width = Point(bounds.Width * WorksheetGridLayout.PointsPerPixel);
+            string height = Point(bounds.Height * WorksheetGridLayout.PointsPerPixel);
+            var component = new XElement(Chart + "chart", Attribute(Chart + "class", "chart:" + kind),
+                Attribute(Svg + "width", width), Attribute(Svg + "height", height),
+                chart.Title.Length == 0 ? null : new XElement(Chart + "title", Paragraph(chart.Title)),
+                chart.ShowLegend ? new XElement(Chart + "legend", Attribute(Chart + "legend-position", format?.LegendPosition switch
+                {
+                    WorksheetChartLegendPosition.Left => "start", WorksheetChartLegendPosition.Right => "end",
+                    WorksheetChartLegendPosition.Top => "top", _ => "bottom"
+                })) : null, plot);
+            _objects.Add(path, new(ChartMediaType,
+                Root(Office + "document-content", styles, new XElement(Office + "body", new XElement(Office + "chart", component))),
+                Root(Office + "document-styles", new XElement(Office + "styles"))));
+            double x = chart.Anchor.Absolute is { } absolute ? absolute.X / EmusPerPoint : chart.Anchor.From.ColumnOffset / EmusPerPoint;
+            double y = chart.Anchor.Absolute is { } point ? point.Y / EmusPerPoint : chart.Anchor.From.RowOffset / EmusPerPoint;
+            return new XElement(Draw + "frame", XmlId(chart.Id), Attribute(Draw + "name", chart.Title.Length == 0 ? path : chart.Title),
+                Attribute(Draw + "z-index", chart.DrawingOrder), Attribute(Svg + "x", Point(x)), Attribute(Svg + "y", Point(y)),
+                Attribute(Svg + "width", width), Attribute(Svg + "height", height),
+                new XElement(Draw + "object", Attribute(Link + "href", path + "/"), Attribute(Link + "type", "simple"),
+                    Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad")),
+                format?.Description is { Length: > 0 } description ? new XElement(Svg + "desc", description) : null);
+
+            XElement Axis(string dimension, WorksheetChartAxis? axis, string? categories, bool date)
+            {
+                string? style = null;
+                if (axis is not null)
+                {
+                    style = "Axis" + dimension;
+                    styles.Add(new XElement(Style + "style", Attribute(Style + "name", style), Attribute(Style + "family", "chart"),
+                        new XElement(Style + "chart-properties", Attribute(Chart + "minimum", axis.Minimum),
+                            Attribute(Chart + "maximum", axis.Maximum), Attribute(Chart + "interval-major", axis.MajorUnit),
+                            Attribute(Chart + "logarithmic", axis.LogarithmicBase is null ? "false" : "true"),
+                            Attribute(Chart + "reverse-direction", axis.Reversed ? "true" : "false"),
+                            Attribute(Chart + "display-label", axis.ShowTickLabels ? "true" : "false"))));
+                }
+                return new XElement(Chart + "axis", Attribute(Chart + "dimension", dimension),
+                    Attribute(Chart + "name", "primary-" + dimension), Attribute(Chart + "style-name", style),
+                    Attribute(Chart + "axis-type", date ? "date" : null),
+                    axis is { Title.Length: > 0 } ? new XElement(Chart + "title", Paragraph(axis.Title)) : null,
+                    categories is null ? null : new XElement(Chart + "categories", Attribute(Table + "cell-range-address", categories)),
+                    axis?.MajorGridlines == true ? new XElement(Chart + "grid", Attribute(Chart + "class", "major")) : null,
+                    axis?.MinorGridlines == true ? new XElement(Chart + "grid", Attribute(Chart + "class", "minor")) : null);
+            }
+        }
+    }
+}

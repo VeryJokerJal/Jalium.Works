@@ -39,6 +39,7 @@ internal sealed class OpenDocumentPackage
         {
             OpenDocumentPresentation.MediaType => OpenDocumentPresentation.Read(package, identity, token),
             OpenDocumentText.MediaType => OpenDocumentText.Read(package, identity, token),
+            OpenDocumentSpreadsheet.MediaType => OpenDocumentSpreadsheet.Read(package, identity, token),
             _ => throw new NotSupportedException("当前 OpenDocument 媒体类型不受支持。")
         };
     }
@@ -122,8 +123,11 @@ internal sealed class OpenDocumentPackage
         return bytes;
     }
 
+    internal sealed record EmbeddedDocument(string MediaType, XElement Content, XElement? Styles = null);
+
     internal static byte[] Write(string mediaType, XElement content, XElement styles, XElement? metadata,
-        IReadOnlyDictionary<string, (string Media, ImmutableArray<byte> Bytes)> resources, CancellationToken token)
+        IReadOnlyDictionary<string, (string Media, ImmutableArray<byte> Bytes)> resources, CancellationToken token,
+        IReadOnlyDictionary<string, EmbeddedDocument>? embedded = null)
     {
         using var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
@@ -139,7 +143,18 @@ internal sealed class OpenDocumentPackage
                     new XAttribute(Manifest + "media-type", mediaType), new XAttribute(Manifest + "version", Version)),
                 Entry("content.xml", "text/xml"), Entry("styles.xml", "text/xml"),
                 metadata is null ? null : Entry("meta.xml", "text/xml"),
-                resources.Select(resource => Entry(resource.Key, resource.Value.Media))));
+                resources.Select(resource => Entry(resource.Key, resource.Value.Media)),
+                embedded?.Select(document => new[]
+                {
+                    Entry(document.Key + "/", document.Value.MediaType), Entry(document.Key + "/content.xml", "text/xml"),
+                    document.Value.Styles is null ? null : Entry(document.Key + "/styles.xml", "text/xml")
+                })));
+            if (embedded is not null)
+                foreach (var (path, document) in embedded)
+                {
+                    XmlPart(path + "/content.xml", document.Content);
+                    if (document.Styles is not null) XmlPart(path + "/styles.xml", document.Styles);
+                }
             foreach (var (path, resource) in resources)
             {
                 token.ThrowIfCancellationRequested();

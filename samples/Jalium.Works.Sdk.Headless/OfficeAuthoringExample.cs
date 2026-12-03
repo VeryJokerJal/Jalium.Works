@@ -40,6 +40,14 @@ internal static class OfficeAuthoringExample
             ExcelSdk.GetLocalizedFormula(reopened, sheetId, cell, WorksheetFormulaLocale.ZhCn) != canonical ||
             result.Cells.Single().Value.Number != 4.25)
             throw new InvalidDataException("The localized formula changed after the XLSX round-trip.");
+
+        string ods = Path.Combine(directory, "Localized.ods");
+        await reopened.SaveAsync(ods, cancellationToken: token);
+        await using var converted = await ExcelSdk.OpenAsync(ods, token);
+        var odfResult = await converted.CalculateAsync(sheetId, new(cell, cell), cancellationToken: token);
+        if (converted.SourceFormat != DocumentFormat.Ods || converted.DocumentId != reopened.DocumentId ||
+            odfResult.Cells.Single().Value.Number != 4.25)
+            throw new InvalidDataException("The ODS copy lost the workbook identity or the OpenFormula result.");
     }
 
     private static async Task VerifyProofingAsync(string directory, CancellationToken token)
