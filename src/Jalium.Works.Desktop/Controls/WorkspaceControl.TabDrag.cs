@@ -12,6 +12,7 @@ namespace Jalium.Works.Desktop;
 [TemplatePart(Name = "PART_TabDropMarker", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDragPreview", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDetachHint", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_EmptyTabDropArea", Type = typeof(FrameworkElement))]
 public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
@@ -23,6 +24,7 @@ public partial class WorkspaceControl
     private FrameworkElement? _tabDropMarker;
     private FrameworkElement? _tabDragPreview;
     private FrameworkElement? _tabDetachHint;
+    private FrameworkElement? _emptyTabDropArea;
     private TabDrag? _tabDrag;
 
     public WorkspaceControl()
@@ -37,6 +39,7 @@ public partial class WorkspaceControl
         _tabDropMarker = GetTemplateChild("PART_TabDropMarker") as FrameworkElement;
         _tabDragPreview = GetTemplateChild("PART_TabDragPreview") as FrameworkElement;
         _tabDetachHint = GetTemplateChild("PART_TabDetachHint") as FrameworkElement;
+        _emptyTabDropArea = GetTemplateChild("PART_EmptyTabDropArea") as FrameworkElement;
     }
 
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
@@ -77,11 +80,6 @@ public partial class WorkspaceControl
             drag.Started = true;
             drag.Tab.IsDragging = true;
             drag.Model.DismissTabMenu();
-            if (_tabDragPreview is { } preview)
-            {
-                preview.DataContext = drag.Tab;
-                preview.Visibility = Visibility.Visible;
-            }
         }
         UpdateTabDrag(drag, position);
         e.Handled = true;
@@ -99,15 +97,21 @@ public partial class WorkspaceControl
         }
 
         // The release can arrive at a new position before a corresponding move event.
-        var viewport = TabViewport();
-        bool detach = IsDetachedDrop(position, viewport);
-        var windowPosition = detach ? e.GetPosition(drag.Model.Window) : (Point?)null;
-        int destination = detach ? -1 : FindTabSlot(drag, viewport, position.X).Index;
+        var target = FindTabDropTarget(drag, position);
         CancelTabDrag();
         e.Handled = true;
-        _ = drag.Model.Run(() => detach
-            ? drag.Model.DetachTabAsync(drag.Tab, windowPosition)
-            : drag.Model.ReorderTabAsync(drag.Tab, destination));
+        if (target is not { } drop)
+        {
+            var windowPosition = e.GetPosition(drag.Model.Window);
+            _ = drag.Model.Run(() => drag.Model.DetachTabAsync(drag.Tab, windowPosition));
+        }
+        else if (drop.CanDrop(drag.Tab))
+        {
+            int index = drop.Workspace.FindTabSlot(drop, drag.Tab).Index;
+            _ = drag.Model.Run(() => ReferenceEquals(drop.Workspace, this)
+                ? drag.Model.ReorderTabAsync(drag.Tab, index)
+                : drag.Model.MoveTabToWindowAsync(drag.Tab, drop.Model, index));
+        }
     }
 
     protected override void OnLostMouseCapture()
@@ -133,12 +137,20 @@ public partial class WorkspaceControl
         if (_tabDrag is not { } drag) return false;
         _tabDrag = null;
         _tabScrollTimer.Stop();
+        drag.HitTest.Dispose();
         if (!drag.Started)
         {
             drag.Header.ReleaseMouseCapture();
             return true;
         }
         drag.Tab.IsDragging = false;
+        drag.PreviewWorkspace?.HideTabDragPreview();
+        if (IsMouseCaptured) ReleaseMouseCapture();
+        return true;
+    }
+
+    private void HideTabDragPreview()
+    {
         if (_tabDragPreview is { } preview)
         {
             preview.Visibility = Visibility.Collapsed;
@@ -146,8 +158,7 @@ public partial class WorkspaceControl
         }
         if (_tabDropMarker is { } marker) marker.Visibility = Visibility.Collapsed;
         if (_tabDetachHint is { } hint) hint.Visibility = Visibility.Collapsed;
-        if (IsMouseCaptured) ReleaseMouseCapture();
-        return true;
+        if (_emptyTabDropArea is { } empty) empty.Opacity = 0;
     }
 
     private WorkButton? TabHeaderFromSource(object? source)
@@ -172,6 +183,36 @@ public partial class WorkspaceControl
         position.X < 0 || position.X >= ActualWidth ||
         position.Y < viewport.Top - TabBandTolerance || position.Y > viewport.Bottom + TabBandTolerance;
 
+    private TabDropTarget? FindTabDropTarget(TabDrag drag, Point position)
+    {
+        var source = drag.Model.Window;
+        var window = drag.HitTest.FindOtherWindow(source, TranslatePoint(position, source), out var windowPosition);
+        if (window is not null)
+        {
+            var workspace = window.WorkspaceView;
+            return workspace.IncomingTabTarget(window.TranslatePoint(windowPosition, workspace));
+        }
+        var viewport = TabViewport();
+        return IsDetachedDrop(position, viewport) ? null : new TabDropTarget(this, drag.Model, position, viewport);
+    }
+
+    private TabDropTarget? IncomingTabTarget(Point position)
+    {
+        if (DataContext is not WorkspaceModel model || _tabScroll is null || _tabItems is null) return null;
+        Rect viewport;
+        if (model.Tabs.Count == 0)
+        {
+            if (_emptyTabDropArea is not { } empty) return null;
+            var origin = empty.TranslatePoint(new Point(), this);
+            viewport = new Rect(origin.X, origin.Y, empty.ActualWidth, empty.ActualHeight);
+        }
+        else
+        {
+            viewport = TabViewport();
+        }
+        return viewport.Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
+    }
+
     private void UpdateTabDrag(TabDrag drag, Point position)
     {
         // MouseEnter can queue a tooltip before PreviewMouseMove reaches the drag handler.
@@ -182,33 +223,13 @@ public partial class WorkspaceControl
                 ToolTipService.HideToolTip(owner);
         }
 
-        var viewport = TabViewport();
         drag.Position = position;
-        drag.Detach = IsDetachedDrop(position, viewport);
-
-        if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(drag.Detach);
-        if (_tabDragPreview is { } preview)
-        {
-            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4, Math.Max(4, ActualWidth - Math.Max(preview.ActualWidth, 144) - 4));
-            double height = Math.Max(preview.ActualHeight, 36);
-            double bottom = Math.Max(4, ActualHeight - height - 4);
-            double top = drag.Detach ? position.Y + 12 : viewport.Bottom + 7;
-            if (drag.Detach && top > bottom) top = position.Y - height - 12;
-            Canvas.SetLeft(preview, left);
-            Canvas.SetTop(preview, Math.Clamp(top, 4, bottom));
-        }
-
-        (int index, double edge) = drag.Detach ? (-1, viewport.Left) : FindTabSlot(drag, viewport, position.X);
-        if (_tabDropMarker is { } marker)
-        {
-            marker.Visibility = WorkspaceModel.Visible(index >= 0 && index != drag.Model.Tabs.IndexOf(drag.Tab));
-            double width = double.IsNaN(marker.Width) ? marker.ActualWidth : marker.Width;
-            double height = double.IsNaN(marker.Height) ? marker.ActualHeight : marker.Height;
-            double rowHeight = Math.Min(viewport.Height, _tabItems!.ActualHeight);
-            Canvas.SetLeft(marker, Math.Clamp(edge - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
-            Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
-        }
-        if (TabScrollVelocity(drag, viewport) == 0)
+        drag.Target = FindTabDropTarget(drag, position);
+        var workspace = drag.Target?.Workspace ?? this;
+        if (drag.PreviewWorkspace != workspace) drag.PreviewWorkspace?.HideTabDragPreview();
+        drag.PreviewWorkspace = workspace;
+        workspace.ShowTabDragPreview(drag, drag.Target?.Position ?? position, drag.Target?.Viewport ?? TabViewport());
+        if (TabScrollVelocity(drag) == 0)
         {
             _tabScrollTimer.Stop();
         }
@@ -219,17 +240,52 @@ public partial class WorkspaceControl
         }
     }
 
-    private (int Index, double Marker) FindTabSlot(TabDrag drag, Rect viewport, double x)
+    private void ShowTabDragPreview(TabDrag drag, Point position, Rect viewport)
+    {
+        bool detach = drag.Target is null;
+        bool canInsert = drag.Target is { } target && target.CanDrop(drag.Tab);
+        if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(detach);
+        if (_emptyTabDropArea is { } empty)
+            empty.Opacity = canInsert && drag.Target?.Model.Tabs.Count == 0 ? 1 : 0;
+        if (_tabDragPreview is { } preview)
+        {
+            preview.DataContext = drag.Tab;
+            preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
+            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4, Math.Max(4, ActualWidth - Math.Max(preview.ActualWidth, 144) - 4));
+            double previewHeight = Math.Max(preview.ActualHeight, 36);
+            double bottom = Math.Max(4, ActualHeight - previewHeight - 4);
+            double top = detach ? position.Y + 12 : viewport.Bottom + 7;
+            if (detach && top > bottom) top = position.Y - previewHeight - 12;
+            Canvas.SetLeft(preview, left);
+            Canvas.SetTop(preview, Math.Clamp(top, 4, bottom));
+        }
+
+        if (_tabDropMarker is not { } marker) return;
+        if (!canInsert || drag.Target is not { } drop)
+        {
+            marker.Visibility = Visibility.Collapsed;
+            return;
+        }
+        (int index, double edge) = FindTabSlot(drop, drag.Tab);
+        marker.Visibility = WorkspaceModel.Visible(index != drop.Model.Tabs.IndexOf(drag.Tab));
+        double width = double.IsNaN(marker.Width) ? marker.ActualWidth : marker.Width;
+        double height = double.IsNaN(marker.Height) ? marker.ActualHeight : marker.Height;
+        double rowHeight = drop.Model.Tabs.Count == 0 ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
+        Canvas.SetLeft(marker, Math.Clamp(edge - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
+        Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
+    }
+
+    private (int Index, double Marker) FindTabSlot(TabDropTarget target, DocumentTab tab)
     {
         int index = 0;
-        double slot = viewport.Left;
-        foreach (var item in drag.Model.Tabs)
+        double slot = target.Viewport.Left;
+        foreach (var item in target.Model.Tabs)
         {
-            if (ReferenceEquals(item, drag.Tab)) continue;
+            if (ReferenceEquals(item, tab)) continue;
             if (_tabItems!.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement container)
             {
                 double left = container.TranslatePoint(new Point(), this).X;
-                if (x < left + container.ActualWidth * .5) return (index, left);
+                if (target.Position.X < left + container.ActualWidth * .5) return (index, left);
                 slot = left + container.ActualWidth;
             }
             index++;
@@ -237,11 +293,12 @@ public partial class WorkspaceControl
         return (index, slot);
     }
 
-    private double TabScrollVelocity(TabDrag drag, Rect viewport)
+    private static double TabScrollVelocity(TabDrag drag)
     {
-        if (drag.Detach || _tabScroll is not { } scroll) return 0;
-        double fromLeft = drag.Position.X - viewport.Left;
-        double fromRight = viewport.Right - drag.Position.X;
+        if (drag.Target is not { } target || !target.CanDrop(drag.Tab) ||
+            target.Workspace._tabScroll is not { IsVisible: true } scroll) return 0;
+        double fromLeft = target.Position.X - target.Viewport.Left;
+        double fromRight = target.Viewport.Right - target.Position.X;
         bool towardLeft = fromLeft <= fromRight;
         if (towardLeft ? scroll.HorizontalOffset <= 0 : scroll.HorizontalOffset >= scroll.ScrollableWidth)
             return 0;
@@ -252,12 +309,13 @@ public partial class WorkspaceControl
 
     private void ScrollDuringTabDrag(object? sender, EventArgs e)
     {
-        if (_tabDrag is not { Started: true } drag || _tabScroll is not { } scroll) return;
+        if (_tabDrag is not { Started: true, Target: { } target } drag ||
+            target.Workspace._tabScroll is not { } scroll) return;
         long now = Stopwatch.GetTimestamp();
         double seconds = Math.Min(Stopwatch.GetElapsedTime(drag.ScrollTimestamp, now).TotalSeconds, 0.08);
         drag.ScrollTimestamp = now;
 
-        double velocity = TabScrollVelocity(drag, TabViewport());
+        double velocity = TabScrollVelocity(drag);
         if (velocity != 0)
         {
             double offset = scroll.HorizontalOffset + velocity * seconds;
@@ -269,18 +327,25 @@ public partial class WorkspaceControl
     private sealed class TabDrag(WorkspaceModel model, DocumentTab tab, WorkButton header, Point origin, double grabX)
     {
         internal WorkspaceModel Model { get; } = model;
+        internal WorksWindow.TabDropHitTest HitTest { get; } = new(model.Windows);
         internal DocumentTab Tab { get; } = tab;
         internal WorkButton Header { get; } = header;
         internal double GrabX { get; } = grabX;
+        internal WorkspaceControl? PreviewWorkspace { get; set; }
+        internal TabDropTarget? Target { get; set; }
         internal Point Position { get; set; }
         internal long ScrollTimestamp { get; set; }
         internal bool Started { get; set; }
-        internal bool Detach { get; set; }
 
         internal bool HasMoved(Point position)
         {
             var movement = position - origin;
             return movement.X * movement.X + movement.Y * movement.Y >= DragThreshold * DragThreshold;
         }
+    }
+
+    private readonly record struct TabDropTarget(WorkspaceControl Workspace, WorkspaceModel Model, Point Position, Rect Viewport)
+    {
+        internal bool CanDrop(DocumentTab tab) => Workspace.IsEnabled && (ReferenceEquals(Model, tab.Workspace) || Model.CanReceiveTab);
     }
 }

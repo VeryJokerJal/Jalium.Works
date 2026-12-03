@@ -32,11 +32,10 @@ public partial class WorksWindow
             }
         }
 
-        if (OperatingSystem.IsLinux() && GetPlatform() == LinuxX11)
+        if (OperatingSystem.IsLinux() && GetPlatform() == LinuxX11 &&
+            ((IWindowHost)source).TryGetClientOriginOnScreen(out var origin))
         {
-            var anchor = new Point(
-                ((double.IsFinite(source.Left) ? source.Left : 0) + drop.X) * source.DpiScale,
-                ((double.IsFinite(source.Top) ? source.Top : 0) + drop.Y) * source.DpiScale);
+            var anchor = new Point(origin.X + drop.X * source.DpiScale, origin.Y + drop.Y * source.DpiScale);
             var workArea = GetX11WorkArea(anchor);
             double scale = GetPlatformDpiScale();
             if (!workArea.IsEmpty && scale > 0)

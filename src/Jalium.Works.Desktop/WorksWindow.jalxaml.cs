@@ -42,6 +42,7 @@ public partial class WorksWindow : Window
     }
 
     internal WorkspaceModel Model => _model;
+    internal WorkspaceControl WorkspaceView => Workspace;
     internal bool IsClosingWorkspace => _closing || _approvedClose;
 
     internal void CloseApproved()

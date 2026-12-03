@@ -271,6 +271,9 @@
               </Grid>
             </Border>
           </Grid>
+          <Border x:Name="PART_EmptyTabDropArea" Grid.RowSpan="3" VerticalAlignment="Top" Height="46"
+                  Margin="12,6" Opacity="0" IsHitTestVisible="False" CornerRadius="12" BorderThickness="1"
+                  BorderBrush="{DynamicResource Works.TabActiveEdge}" Background="{DynamicResource Works.TabRail}" />
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
             <Border x:Name="PART_TabDragPreview" MaxWidth="310" Padding="12,7" Visibility="Collapsed"
                     CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource Works.TabActiveEdge}"
