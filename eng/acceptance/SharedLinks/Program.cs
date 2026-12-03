@@ -36,6 +36,11 @@ if (args.Contains("--draft"))
     await SharedDraftProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
     return;
 }
+if (args.Contains("--presence"))
+{
+    await DocumentPresenceProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp);
+    return;
+}
 if (args.Contains("--pdf-review"))
 {
     await SharedPdfReviewProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp);

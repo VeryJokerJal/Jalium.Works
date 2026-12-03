@@ -179,7 +179,7 @@ internal static partial class SharedRoutes
         return (owner, new Guid(digest[16..]));
     }
 
-    private static DocumentArchive.LinkTicket Ticket(HttpContext context) =>
+    internal static DocumentArchive.LinkTicket Ticket(HttpContext context) =>
         (DocumentArchive.LinkTicket)context.Items[TicketKey]!;
 
     private static void Record(HttpContext context, DocumentArchive.LinkTicket ticket, long revision) =>

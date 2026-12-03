@@ -12,7 +12,7 @@ namespace Jalium.Works.Desktop;
 internal sealed partial class RemoteFilesWorkspace
 {
     private readonly Func<SharedDocumentConnection, CancellationToken, Task> _openSharedEditor;
-    private readonly Func<Stream, string, SharedReviewWorkspace?, CancellationToken, Task> _openSharedPreview;
+    private readonly Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> _openSharedPreview;
 
     private Task<ContentDialogResult> ShowLinkDialogAsync(ContentDialog dialog) =>
         Window.GetWindow(this) is WorksWindow window
@@ -213,12 +213,13 @@ internal sealed partial class RemoteFilesWorkspace
                     using var limited = new DownloadLimit(preview, 96L * 1024 * 1024);
                     await shared.DownloadPreviewAsync(result.Revision, limited, token);
                     preview.Position = 0;
+                    var connection = new SharedDocumentConnection(http, shared, renew);
                     SharedReviewWorkspace? review = reviewEnabled
-                        ? new(http, shared, renew, await shared.ReadReviewAsync(token: token), result.Revision) : null;
-                    try { await _owner._openSharedPreview(preview, shared.Document.Name, review, token); }
+                        ? new(connection, await shared.ReadReviewAsync(token: token), result.Revision) : null;
+                    try { await _owner._openSharedPreview(preview, shared.Document.Name, new(connection, result.Revision, review), token); }
                     catch { review?.Dispose(); throw; }
                     Status = $"已打开修订 {result.Revision} 的共享预览。";
-                    return review is not null;
+                    return true;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), token);
             }

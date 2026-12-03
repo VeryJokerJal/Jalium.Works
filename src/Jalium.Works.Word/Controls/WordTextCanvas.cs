@@ -103,6 +103,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     protected override void OnPostRender(DrawingContext drawingContext)
     {
         base.OnPostRender(drawingContext);
+        DrawPresence(drawingContext);
         bool hasMarkers = _hasEquations || _hasControls || _assets?.Count > 0;
         if (_inlineTableSlots.Count == 0 && !hasMarkers || RenderSize.Width <= 0 || RenderSize.Height <= 0)
             return;

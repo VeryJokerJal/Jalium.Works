@@ -68,6 +68,17 @@ internal sealed class DocumentTab : Bindable, IDisposable
             reader.ExternalLinkRequested += OpenPdfLink;
         }
         Frame = new EditorFrame { Content = Editor, DataContext = this };
+        if (document.SharedStorage is not null || document.SharedPreview is not null)
+        {
+            Presence = new DocumentPresenceWorkspace(this);
+            PresencePane = new PresencePane { DataContext = Presence };
+        }
+        TogglePresence = new(() =>
+        {
+            _presenceVisible = !_presenceVisible;
+            if (_presenceVisible) _reviewVisible = false;
+            NotifySidebars();
+        }, () => Presence is not null);
         if (document.SharedReview is { } review)
         {
             ReviewPane = new SharedReviewPane { DataContext = review };
@@ -77,8 +88,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
         ToggleReview = new(() =>
         {
             _reviewVisible = !_reviewVisible;
-            Notify(nameof(ReviewVisibility));
-            Notify(nameof(ReviewIsOpen));
+            if (_reviewVisible) _presenceVisible = false;
+            NotifySidebars();
         }, () => ReviewPane is not null);
 
         HomeCommand = new(() => _workspace.GoHome());
@@ -119,6 +130,21 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public DocumentPane Editor { get; }
     public EditorFrame Frame { get; }
     public SharedReviewPane? ReviewPane { get; }
+    public PresencePane? PresencePane { get; }
+    public DocumentPresenceWorkspace? Presence { get; }
+    public WorksCommand TogglePresence { get; }
+    public Visibility PresenceVisibility => WorkspaceModel.Visible(_presenceVisible);
+    public Visibility PresenceActionVisibility => WorkspaceModel.Visible(PresencePane is not null);
+    public bool PresenceIsOpen => _presenceVisible;
+    private bool _presenceVisible;
+
+    private void NotifySidebars()
+    {
+        Notify(nameof(ReviewVisibility));
+        Notify(nameof(ReviewIsOpen));
+        Notify(nameof(PresenceVisibility));
+        Notify(nameof(PresenceIsOpen));
+    }
     public WorksCommand ToggleReview { get; }
     public bool ReviewIsOpen => _reviewVisible;
     public Visibility ReviewVisibility => WorkspaceModel.Visible(_reviewVisible);
@@ -223,7 +249,14 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     private void OnSessionChanged(object? sender, DocumentSnapshot eventArgs)
     {
-        RefreshStorageState();
+        if (Frame.Dispatcher.CheckAccess()) Apply();
+        else _ = Frame.Dispatcher.BeginInvoke(Apply);
+
+        void Apply()
+        {
+            Presence?.RefreshSurface();
+            RefreshStorageState();
+        }
     }
 
     internal void RefreshStorageState()
@@ -283,7 +316,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     public void Dispose()
     {
-        Document.Release(this);
+        Document.Release(this, Presence?.CloseAsync() ?? Task.CompletedTask);
         Session.Changed -= OnSessionChanged;
         Editor.StatusChanged -= OnViewState;
         Editor.ZoomChanged -= OnZoomChanged;

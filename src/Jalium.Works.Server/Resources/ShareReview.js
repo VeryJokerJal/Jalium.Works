@@ -35,13 +35,47 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
         byId("reading").classList.toggle("has-review", visible);
     }
 
-    function suspend() {
+    function suspend(message) {
         session = undefined;
         busy = false;
         board = undefined;
         reply = undefined;
         render();
-        setVisible(false);
+        status.textContent = message ?? "";
+        if (!message) setVisible(false);
+        button("toggle").hidden = true;
+    }
+
+    function presencePosition() {
+        const target = board?.target;
+        if (!session || panel.hidden || !target || board.revision !== preview) return undefined;
+        let location;
+        switch (session.document.kind) {
+            case 0:
+                location = { kind: "text", startParagraph: target.id, startOffset: 0, endParagraph: target.id,
+                    endOffset: 0, caretParagraph: target.id, caretOffset: 0 };
+                break;
+            case 1: {
+                const address = /^([A-Z]{1,3})(\d+)$/.exec(target.cell);
+                if (!address) return undefined;
+                let column = 0;
+                for (const part of address[1]) column = column * 26 + part.charCodeAt(0) - 64;
+                const row = Number(address[2]) - 1;
+                column--;
+                location = { kind: "cells", sheetId: target.id, top: row, bottom: row, left: column, right: column,
+                    caretRow: row, caretColumn: column };
+                break;
+            }
+            case 2:
+                location = { kind: "slide", slideId: target.id, objectIds: [] };
+                break;
+            case 3:
+                if (!target.pdfPageNumber) return undefined;
+                location = { kind: "page", pageNumber: target.pdfPageNumber };
+                break;
+            default: return undefined;
+        }
+        return { revision: board.revision, location };
     }
 
     async function open() {
@@ -216,6 +250,6 @@ function createSharedReview(byId, request, showPdfPage, refreshPreview) {
     window.addEventListener("beforeunload", event => {
         if (body.value.trim() || pending) { event.preventDefault(); event.returnValue = ""; }
     });
-    return { setDocument, suspend, open, updatePreview,
+    return { setDocument, suspend, open, updatePreview, presencePosition,
         confirmLeave: () => !(body.value.trim() || pending) || window.confirm("此文档有待提交的批注。要离开审阅吗？") };
 }

@@ -3,6 +3,8 @@ using Jalium.Works.Excel;
 
 namespace Jalium.Works.Desktop;
 
+internal sealed record SharedDocumentPreview(SharedDocumentConnection Connection, long Revision, SharedReviewWorkspace? Review);
+
 internal sealed class WorkspaceDocument(DocumentSession session, string title, string recoveryPath)
 {
     private readonly List<DocumentTab> _views = [];
@@ -10,7 +12,9 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
 
     internal DocumentSession Session { get; } = session;
     internal SharedDocumentStorage? SharedStorage { get; init; }
-    internal SharedReviewWorkspace? SharedReview { get; init; }
+    internal SharedDocumentPreview? SharedPreview { get; init; }
+    internal SharedReviewWorkspace? SharedReview => SharedPreview?.Review;
+    internal SharedDocumentConnection? PresenceConnection => SharedStorage?.Connection ?? SharedPreview?.Connection;
     internal string Title { get; private set; } = title;
     internal string RecoveryPath { get; } = recoveryPath;
     internal bool LocalSaveFailed { get; set; }
@@ -37,16 +41,26 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
         RefreshViews();
     }
 
-    internal void Release(DocumentTab tab)
+    internal void Release(DocumentTab tab, Task leavePresence)
     {
         if (!_views.Remove(tab)) return;
         if (tab.Editor is ExcelEditor editor) editor.WorkbookViewportScrolled -= ViewportScrolled;
         if (_views.Count == 0)
         {
-            SharedStorage?.Dispose();
             SharedReview?.Dispose();
+            if (SharedStorage is not null || SharedPreview is not null) _ = CloseSharedConnectionAsync(leavePresence);
         }
         RefreshViews();
+    }
+
+    private async Task CloseSharedConnectionAsync(Task leavePresence)
+    {
+        try { await leavePresence; }
+        finally
+        {
+            SharedStorage?.Dispose();
+            SharedPreview?.Connection.Dispose();
+        }
     }
 
     internal string ViewTitle(DocumentTab tab)

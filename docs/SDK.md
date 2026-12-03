@@ -751,6 +751,23 @@ if (page.Target is { CanPost: true } target)
 
 新建 Word 批注时可传入段落中唯一匹配的 `Quote`。回复使用当前目标消息中的 `ThreadId`。同一评论请求遇到网络故障时，沿用原请求及幂等键重试。修订冲突后重新读取目标并核对内容，再用新幂等键提交。共享审阅接口返回定位信息、段落节选和批注线程，编辑快照仍由编辑权限控制。已有 Excel 传统备注的单元格会显示备注状态。 [共享审阅端点](Service.md#文件共享链接)
 
+### 协作会话
+
+`WorksSharedDocumentSession` 和 `WorksDocumentClient` 提供 `ReadPresenceAsync`、`PulsePresenceAsync` 和 `LeavePresenceAsync`。后者需要文档 ID 并按普通文档权限授权。读取只返回当前在线列表。发布从随机连接 ID 和序号零开始，随后递增。参与者列表返回会话期间有效的匿名别名和公开参与者 ID。
+
+```csharp
+var connection = Guid.NewGuid();
+var room = await shared.PulsePresenceAsync(new(connection, 0, RemotePresenceMode.Watching), token);
+// 具有评论或编辑权限时，可发布当前已提交修订中的逻辑位置。
+var paragraph = new RemoteTextPresence(paragraphId, 2, paragraphId, 6, paragraphId, 6);
+room = await shared.PulsePresenceAsync(new(connection, 1, RemotePresenceMode.Active, room.Revision, paragraph), token);
+await shared.LeavePresenceAsync(connection, token);
+```
+
+`RemoteTextPresence` 使用段落 ID 与零起点的 UTF-16 偏移，行内图片占一个位置。`RemoteCellPresence` 使用工作表 ID、零起点的单元格范围和焦点。`RemoteSlidePresence` 使用幻灯片 ID 和至多 24 个对象 ID。`RemotePagePresence` 使用从 1 开始的 PDF 页码。
+
+连接持续时定期发布心跳，间隔应小于响应中的 `LeaseSeconds`。收到 `PRESENCE_EXPIRED` 后重新生成连接 ID，从序号零加入。观看者可以读取列表，其位置始终为空。显示位置前请确认模型版本等于快照的 `Revision`，并在本地解析逻辑 ID。 [会话端点与部署边界](Service.md#协作会话)
+
 ### 共享 PDF 批注
 
 PDF 的审阅位置为一开始编号的物理页。评论链接允许读取该页可见批注、追加批注和回复。新标记的坐标从旋转后可见裁剪框的左上角开始，在每条轴上使用 0 到 1 的范围。手绘轨迹使用相同坐标系。页级便笺可以省略边界。

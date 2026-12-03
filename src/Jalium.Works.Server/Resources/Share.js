@@ -17,7 +17,9 @@ let previewRequest = 0;
 let previewUrl;
 let previewRevision;
 let pdfPage = 1;
-const review = createSharedReview(byId, (active, path, options) => request(api, path, options, active.ticket), showPdfPage, loadPreview);
+const sharedRequest = (active, path, options) => request(api, path, options, active.ticket);
+const review = createSharedReview(byId, sharedRequest, showPdfPage, loadPreview);
+const presence = createSharedPresence(byId, sharedRequest, review.presencePosition, () => previewRevision, showPdfPage);
 
 function previewAddress() {
     return grant?.document.kind === 3 ? previewUrl + "#page=" + pdfPage : previewUrl;
@@ -43,6 +45,9 @@ async function request(target, suffix, options = {}, ticket) {
     if (ticket && ticket === grant?.ticket && diagnostic?.code === "SHARE_UNAVAILABLE") {
         previewRequest++;
         clearPreview();
+        review.suspend(diagnostic.message);
+        presence.suspend();
+        status(diagnostic.message);
     }
     if (ticket && (blockedFolder || response.status === 401 && (ticket === grant?.ticket || ticket === folderGrant?.ticket))) {
         grant = undefined;
@@ -51,6 +56,7 @@ async function request(target, suffix, options = {}, ticket) {
         path = [];
         clearPreview();
         review.suspend();
+        presence.suspend();
         byId("folder-viewer").hidden = true;
         byId("viewer").hidden = true;
         byId("unlock").hidden = false;
@@ -118,6 +124,7 @@ async function showDocument(session) {
     byId("unlock").hidden = true;
     byId("folder-viewer").hidden = true;
     byId("viewer").hidden = false;
+    presence.setDocument(session);
     if (item.access === 1) await Promise.all([loadPreview(), review.open()]);
     else await loadPreview();
 }
@@ -246,9 +253,19 @@ byId("folder-refresh").addEventListener("click", () => run(byId("folder-refresh"
 byId("folder-back").addEventListener("click", () => run(byId("folder-back"), async () => {
     if (!review.confirmLeave()) return;
     review.setDocument(null, null);
+    presence.suspend();
     grant = undefined;
     clearPreview();
     byId("viewer").hidden = true;
     await refreshFolder();
 }));
-window.addEventListener("pagehide", clearPreview);
+window.addEventListener("pagehide", () => {
+    previewRequest++;
+    clearPreview();
+    presence.suspend();
+});
+window.addEventListener("pageshow", event => {
+    if (!event.persisted || !grant) return;
+    presence.setDocument(grant);
+    void loadPreview().catch(error => status(error.message));
+});

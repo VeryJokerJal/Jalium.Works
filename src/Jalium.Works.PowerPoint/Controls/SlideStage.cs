@@ -597,6 +597,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             DrawMotion(context, slide, area, scale, motion);
         else
             DrawSlide(context, slide, area, scale);
+        DrawPresence(context, slide, area, scale);
         context.Pop();
         if (EditingView?.ShowRulers == true) DrawRulers(context, area, scale);
         context.Pop();

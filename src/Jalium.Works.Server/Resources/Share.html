@@ -48,10 +48,25 @@
     .review article small, .review #review-range, .review #review-version { color: #50635a; font-size: 13px; }
     .review textarea { font: inherit; width: 100%; min-height: 72px; border: 1px solid #cdd8ce; border-radius: 8px; padding: 8px; resize: vertical; color: inherit; }
     .review textarea:focus-visible { outline: 3px solid #548160; outline-offset: 2px; }
+    .presence-panel { border: 1px solid #dbe7db; background: #f7faf6; border-radius: 10px; padding: 12px 14px; margin-top: 12px; }
+    .presence-panel h2 { font-size: 16px; margin: 0; }
+    .presence-panel p { margin: 4px 0 0; font-size: 13px; }
+    .presence-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+    .presence-heading button { min-height: 32px; padding: 4px 10px; font-size: 13px; }
+    .presence-panel ul { display: flex; list-style: none; flex-wrap: wrap; gap: 6px; margin: 9px 0 0; padding: 0; }
+    .presence-panel ul:empty { margin: 0; }
+    .presence-panel li { display: flex; align-items: center; gap: 7px; border-radius: 7px; padding: 6px 8px; background: #fff; font-size: 13px; }
+    .presence-panel small { color: #50635a; }
+    .presence-panel li button { min-height: 26px; padding: 2px 6px; font-size: 12px; }
+    .presence-color { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .presence-color-0 { background: #5944ad; } .presence-color-1 { background: #19714f; }
+    .presence-color-2 { background: #1d62a5; } .presence-color-3 { background: #9c396b; }
+    .presence-color-4 { background: #9b4c15; } .presence-color-5 { background: #27717a; }
     [hidden] { display: none !important; }
     #status { margin: 10px 0; }
   </style>
   <script src="review.js" defer></script>
+  <script src="presence.js" defer></script>
   <script src="client.js" defer></script>
 </head>
 <body>
@@ -85,10 +100,19 @@
       <div class="actions">
         <button id="folder-back" type="button" hidden>返回文件夹</button>
         <button id="preview" class="primary" type="button">加载预览</button>
+        <button id="presence-toggle" type="button" hidden aria-expanded="false" aria-controls="presence-panel">协作者</button>
         <button id="review-toggle" type="button" hidden aria-expanded="false" aria-controls="review-panel">共享批注</button>
         <button id="download" type="button" hidden>下载文件</button>
         <button id="copy" type="button" hidden>复制链接到桌面端打开</button>
       </div>
+      <section id="presence-panel" class="presence-panel" aria-labelledby="presence-heading" hidden>
+        <div class="presence-heading">
+          <h2 id="presence-heading">共享协作者</h2>
+          <button id="presence-mode" type="button" hidden>共享审阅位置</button>
+        </div>
+        <p id="presence-status" role="status"></p>
+        <ul id="presence-people" aria-label="在线协作者"></ul>
+      </section>
       <div class="reading" id="reading">
         <iframe id="document" title="文件预览" referrerpolicy="no-referrer" hidden></iframe>
         <aside class="review" id="review-panel" aria-labelledby="review-heading" hidden>

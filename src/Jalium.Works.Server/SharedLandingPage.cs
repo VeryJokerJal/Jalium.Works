@@ -7,9 +7,11 @@ internal static partial class SharedRoutes
         string page = ReadAsset("Share.html");
         string script = ReadAsset("Share.js");
         string review = ReadAsset("ShareReview.js");
+        string presence = ReadAsset("SharePresence.js");
         app.MapGet("/share/", (HttpContext context) => Asset(context, page, "text/html; charset=utf-8"));
         app.MapGet("/share/client.js", (HttpContext context) => Asset(context, script, "text/javascript; charset=utf-8"));
         app.MapGet("/share/review.js", (HttpContext context) => Asset(context, review, "text/javascript; charset=utf-8"));
+        app.MapGet("/share/presence.js", (HttpContext context) => Asset(context, presence, "text/javascript; charset=utf-8"));
     }
 
     private static string ReadAsset(string name)

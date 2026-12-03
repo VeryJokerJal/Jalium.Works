@@ -830,7 +830,7 @@ public partial class CellGrid : Control
 }
 
 /// <summary>Viewport drawing primitive mounted by the CellGrid control template.</summary>
-public sealed class CellSurface : FrameworkElement
+public sealed partial class CellSurface : FrameworkElement
 {
     private const int TextCacheCapacity = 4_096;
     private readonly Dictionary<string, Brush> _colors = new(StringComparer.OrdinalIgnoreCase);
@@ -1103,6 +1103,7 @@ public sealed class CellSurface : FrameworkElement
                 context.DrawLine(ink, new Point(x, bottom), new Point(x, y));
             }
         }
+        DrawPresence(context, grid, sheet, rows, columns, area);
         context.Pop();
         var divider = new Pen(PaneDivider, 1.5);
         if (grid.FrozenRows > 0)

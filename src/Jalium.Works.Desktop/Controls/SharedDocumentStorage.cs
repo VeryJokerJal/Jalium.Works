@@ -7,15 +7,41 @@ namespace Jalium.Works.Desktop;
 internal sealed class SharedDocumentConnection(HttpClient client, WorksSharedDocumentSession session,
     Func<CancellationToken, Task<WorksSharedDocumentSession>> renew) : IDisposable
 {
-    internal WorksSharedDocumentSession Session { get; private set; } = session;
+    private readonly SemaphoreSlim _renewing = new(1);
+    private WorksSharedDocumentSession _session = session;
 
-    internal async Task<WorksSharedDocumentSession> AuthorizeAsync(CancellationToken token)
+    internal WorksSharedDocumentSession Session => Volatile.Read(ref _session);
+
+    internal Task<WorksSharedDocumentSession> AuthorizeAsync(CancellationToken token)
     {
-        if (Session.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(30)) await RenewAsync(token);
-        return Session;
+        var current = Session;
+        return current.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(30)
+            ? RefreshAsync(current, token) : Task.FromResult(current);
     }
 
-    internal async Task RenewAsync(CancellationToken token) => Session = await renew(token);
+    internal Task RenewAsync(CancellationToken token) => RefreshAsync(Session, token);
+
+    internal async Task<T> UseAsync<T>(Func<WorksSharedDocumentSession, CancellationToken, Task<T>> action, CancellationToken token)
+    {
+        var current = await AuthorizeAsync(token).ConfigureAwait(false);
+        try { return await action(current, token).ConfigureAwait(false); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code is "SHARE_SESSION_EXPIRED" or "SHARE_SESSION_REQUIRED")
+        {
+            return await action(await RefreshAsync(current, token).ConfigureAwait(false), token).ConfigureAwait(false);
+        }
+    }
+
+    private async Task<WorksSharedDocumentSession> RefreshAsync(WorksSharedDocumentSession previous, CancellationToken token)
+    {
+        await _renewing.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (ReferenceEquals(previous, Session))
+                Volatile.Write(ref _session, await renew(token).ConfigureAwait(false));
+            return Session;
+        }
+        finally { _renewing.Release(); }
+    }
 
     public void Dispose() => client.Dispose();
 }
@@ -28,6 +54,7 @@ internal sealed class SharedDocumentStorage(WorksSharedDraft draft, SharedDocume
 
     internal WorksSharedDraft Draft { get; } = draft;
     internal bool IsConnected => _connection is not null;
+    internal SharedDocumentConnection? Connection => _connection;
     internal bool HasChanges(DocumentSession working) => working.IsDirty || Draft.HasPendingSubmission;
     internal bool DiscardOnClose { get; set; }
     internal long? CloseRevision { get; set; }

@@ -16,12 +16,11 @@ internal sealed class SharedReviewPane : Control
 
 internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
 {
-    private readonly HttpClient _connection;
-    private readonly Func<CancellationToken, Task<WorksSharedDocumentSession>> _renew;
+    private readonly SharedDocumentConnection _connection;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly DocumentKind _kind;
     private readonly long _previewRevision;
-    private WorksSharedDocumentSession _session;
+
     private RemoteReviewPage _page;
     private RemoteReviewPost? _pending;
     private Guid? _reply;
@@ -30,13 +29,10 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SharedReviewWorkspace))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReviewRow))]
-    public SharedReviewWorkspace(HttpClient connection, WorksSharedDocumentSession session, Func<CancellationToken, Task<WorksSharedDocumentSession>> renew,
-        RemoteReviewPage page, long previewRevision)
+    public SharedReviewWorkspace(SharedDocumentConnection connection, RemoteReviewPage page, long previewRevision)
     {
         _connection = connection;
-        _session = session;
-        _renew = renew;
-        _kind = session.Document.Kind;
+        _kind = connection.Session.Document.Kind;
         _previewRevision = previewRevision;
         _page = page;
         PreviousTarget = Command(ct => ReadAsync(_page.Position - 1, null, 0, ct), () => _page.Position > 1);
@@ -148,16 +144,23 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
         }
     }
 
-    private async Task<T> UseSessionAsync<T>(Func<WorksSharedDocumentSession, CancellationToken, Task<T>> action,
-        CancellationToken token)
+    private Task<T> UseSessionAsync<T>(Func<WorksSharedDocumentSession, CancellationToken, Task<T>> action,
+        CancellationToken token) => _connection.UseAsync(action, token);
+
+    internal (long Revision, RemotePresenceLocation? Location) PresencePosition()
     {
-        if (_session.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(30)) _session = await _renew(token);
-        try { return await action(_session, token); }
-        catch (WorksSdkException error) when (error.Diagnostic.Code is "SHARE_SESSION_EXPIRED" or "SHARE_SESSION_REQUIRED")
+        var target = _page.Target;
+        if (target is null) return (_page.Revision, null);
+        RemotePresenceLocation? location = _kind switch
         {
-            _session = await _renew(token);
-            return await action(_session, token);
-        }
+            DocumentKind.Text => new RemoteTextPresence(target.Id, 0, target.Id, 0, target.Id, 0),
+            DocumentKind.Workbook when target.Cell is { } cell && CellAddress.TryParse(cell, out var address) =>
+                new RemoteCellPresence(target.Id, address.Row, address.Column, address.Row, address.Column, address.Row, address.Column),
+            DocumentKind.Presentation => new RemoteSlidePresence(target.Id, []),
+            DocumentKind.Pdf when target.PdfPageNumber is { } page => new RemotePagePresence(page),
+            _ => null
+        };
+        return (_page.Revision, location);
     }
 
     private void ShowPage(RemoteReviewPage page)
@@ -263,7 +266,6 @@ internal sealed partial class SharedReviewWorkspace : Bindable, IDisposable
             pdf.ReviewPageChanged -= OnPdfPageChanged;
             pdf.ClearReviewCue();
         }
-        _connection.Dispose();
     }
 
     internal sealed record ReviewRow(string Author, string Kind, string Time, string Body, string State, WorksCommand Reply,

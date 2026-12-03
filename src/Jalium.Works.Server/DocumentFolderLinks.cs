@@ -114,22 +114,27 @@ internal sealed partial class DocumentArchive
         if (place.TrashedAt.HasValue || !IsInSharedFolder(share, place.FolderId)) throw LinkUnavailable();
         var record = await ReadAsync(ticket.Identity.Tenant, id, token);
         if (record is null || record.Owner != share.Folder.Owner) throw LinkUnavailable();
-        var link = record.Kind == DocumentKind.Pdf && share.Link.Public.Access == RemoteLinkAccess.Edit
-            ? share.Link with { Public = share.Link.Public with { Access = RemoteLinkAccess.Comment } }
-            : share.Link;
-        return (record, link);
+        var access = FolderDocumentAccess(record.Kind, share.Link.Public.Access);
+        return (record, access == share.Link.Public.Access
+            ? share.Link : share.Link with { Public = share.Link.Public with { Access = access } });
     }
 
     private async Task<FolderShare> FindActiveFolderLinkAsync(LinkIdentity identity, Guid actor, CancellationToken token)
     {
         var state = await ReadFileSpaceAsync(identity.Tenant, token);
-        var folder = state.Folders.FirstOrDefault(candidate => candidate.Id == identity.TargetId);
-        if (folder is null || !folder.Links.TryGetValue(identity.Link, out var link) ||
-            link.Public.ExpiresAt <= DateTimeOffset.UtcNow || !LinkDelegationIsLive(identity.Tenant, link, folder.LinkDelegations) ||
-            !MatchesAudience(link.Public, identity, actor))
-            throw LinkUnavailable();
-        return new(state, folder, link);
+        return ActiveFolderLink(state, identity, actor, DateTimeOffset.UtcNow) ?? throw LinkUnavailable();
     }
+
+    private FolderShare? ActiveFolderLink(FileSpaceState state, LinkIdentity identity, Guid actor, DateTimeOffset now)
+    {
+        var folder = state.Folders.FirstOrDefault(candidate => candidate.Id == identity.TargetId);
+        return folder is not null && folder.Links.TryGetValue(identity.Link, out var link) &&
+            link.Public.ExpiresAt > now && LinkDelegationIsLive(identity.Tenant, link, folder.LinkDelegations) &&
+            MatchesAudience(link.Public, identity, actor) ? new(state, folder, link) : null;
+    }
+
+    private static RemoteLinkAccess FolderDocumentAccess(DocumentKind kind, RemoteLinkAccess access) =>
+        kind == DocumentKind.Pdf && access == RemoteLinkAccess.Edit ? RemoteLinkAccess.Comment : access;
 
     private static bool IsInSharedFolder(FolderShare share, Guid? current)
     {

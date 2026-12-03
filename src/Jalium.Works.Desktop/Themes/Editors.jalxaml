@@ -106,6 +106,49 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <DataTemplate x:Key="Presence.Participant">
+    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="{DynamicResource Works.Surface}"
+            CornerRadius="9" Padding="10,8" Margin="0,0,0,6">
+      <DockPanel LastChildFill="True">
+        <Border DockPanel.Dock="Left" Background="{Binding Color}" CornerRadius="11" Width="23" Height="23"
+                VerticalAlignment="Top" Margin="0,2,8,0">
+          <widgets:WorkGlyph Text="&#xE77B;" Foreground="White" FontSize="11" />
+        </Border>
+        <widgets:WorkButton DockPanel.Dock="Right" Content="定位" Command="{Binding Locate}"
+                            Visibility="{Binding LocateVisibility}" Height="26" Margin="5,0,0,0"
+                            AccessibleName="定位协作者选区" />
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Label}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Mode}" Margin="0,2,0,0" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding LocationLabel}" Visibility="{Binding LocationVisibility}"
+                     TextTrimming="CharacterEllipsis" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type works:PresencePane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PresencePane}">
+        <Border Width="286" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <DockPanel Margin="12,13" LastChildFill="True">
+            <StackPanel DockPanel.Dock="Top" Margin="0,0,0,11">
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="在线协作者" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding CurrentMode}" Margin="0,4,0,0" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,2,0,0"
+                         Visibility="{Binding StatusVisibility}" automation:AutomationProperties.LiveSetting="Polite" />
+              <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="30" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                  Content="{Binding ModeAction}" Command="{Binding ToggleMode}" Visibility="{Binding ModeVisibility}" />
+            </StackPanel>
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+              <widgets:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource Presence.Participant}" />
+            </ScrollViewer>
+          </DockPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:EditorFrame}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:EditorFrame}">
@@ -146,6 +189,9 @@
                 </StackPanel>
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding FindCommand}" ToolTip="查找（Ctrl+F）" automation:AutomationProperties.Name="查找" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE749;" Command="{Binding PreviewCommand}" ToolTip="打印预览（Ctrl+P）" automation:AutomationProperties.Name="打印预览" />
+                <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="33" Icon="&#xE716;" Content="{Binding Presence.Header}"
+                                    Command="{Binding TogglePresence}" IsCurrent="{Binding PresenceIsOpen}"
+                                    Visibility="{Binding PresenceActionVisibility}" AccessibleName="共享协作者" Margin="4,0" />
                 <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="33" Content="共享批注" Command="{Binding ToggleReview}"
                                     IsCurrent="{Binding ReviewIsOpen}" Visibility="{Binding ReviewActionVisibility}" Margin="4,0" />
                 <widgets:WorkButton Height="33" Content="导出 PDF" Command="{Binding ExportCommand}" Visibility="{Binding ExportVisibility}" />
@@ -170,6 +216,8 @@
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
             <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
             <ContentPresenter Grid.Column="1" Content="{Binding ReviewPane}" Visibility="{Binding ReviewVisibility}"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+            <ContentPresenter Grid.Column="1" Content="{Binding PresencePane}" Visibility="{Binding PresenceVisibility}"
                               HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
           </Grid>
           <Border Grid.Row="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,0,12,0">

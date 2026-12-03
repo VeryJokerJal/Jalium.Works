@@ -318,12 +318,17 @@ internal sealed partial class DocumentArchive
     private async Task<(ArchiveDocument Record, ArchiveLink Link)> FindActiveLink(LinkIdentity identity, Guid actor, CancellationToken token)
     {
         var record = await ReadAsync(identity.Tenant, identity.TargetId, token);
-        if (record is null || !record.Links.TryGetValue(identity.Link, out var link) ||
-            link.Public.ExpiresAt <= DateTimeOffset.UtcNow || !LinkDelegationIsLive(identity.Tenant, link, record.LinkDelegations) ||
-            !MatchesAudience(link.Public, identity, actor) || await IsFileTrashedAsync(identity.Tenant, identity.TargetId, token))
+        if (record is null || ActiveDirectLink(record, identity, actor, DateTimeOffset.UtcNow) is not { } link ||
+            await IsFileTrashedAsync(identity.Tenant, identity.TargetId, token))
             throw LinkUnavailable();
         return (record, link);
     }
+
+    private ArchiveLink? ActiveDirectLink(ArchiveDocument record, LinkIdentity identity, Guid actor, DateTimeOffset now) =>
+        record.Tenant == identity.Tenant && record.Id == identity.TargetId &&
+        record.Links.TryGetValue(identity.Link, out var link) &&
+        link.Public.ExpiresAt > now && LinkDelegationIsLive(identity.Tenant, link, record.LinkDelegations) &&
+        MatchesAudience(link.Public, identity, actor) ? link : null;
 
     private Task<(ArchiveDocument Record, ArchiveLink Link)> RequireLink(LinkTicket ticket, CancellationToken token)
     {

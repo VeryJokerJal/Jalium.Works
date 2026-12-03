@@ -125,6 +125,9 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'pdf-review-service'
     Verify 'pdf-review' '--pdf-review'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'presence-service'
+    Verify 'presence' '--presence'
 }
 finally { Stop-OwnedProcess $service }
 

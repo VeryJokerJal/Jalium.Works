@@ -14,7 +14,7 @@
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
     <ProjectReference Include="../Jalium.Works.Pdf/Jalium.Works.Pdf.csproj" />
-    <EmbeddedResource Include="Resources/Share.html;Resources/Share.js;Resources/ShareReview.js" />
+    <EmbeddedResource Include="Resources/Share.html;Resources/Share.js;Resources/ShareReview.js;Resources/SharePresence.js" />
     <Content Update="packages*.lock.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>
