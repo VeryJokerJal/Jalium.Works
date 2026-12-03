@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>共享文件 · Jalium Works</title>
+  <style>
+    :root { color-scheme: light; font-family: system-ui, "Segoe UI", sans-serif; color: #182d24; background: #f2f5ef; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    header { background: #173d30; color: #fff; padding: 14px clamp(20px, 5vw, 70px); font-size: 15px; font-weight: 650; }
+    main { width: min(calc(100% - 32px), 1050px); margin: clamp(26px, 9vh, 96px) auto 24px; }
+    .panel { background: #fff; border: 1px solid #dbe7db; border-radius: 16px; padding: clamp(19px, 4vw, 35px); }
+    .login { max-width: 470px; margin-inline: auto; }
+    h1 { font-size: clamp(23px, 4vw, 32px); line-height: 1.2; margin: 0 0 12px; overflow-wrap: anywhere; }
+    p { line-height: 1.5; margin: 8px 0 0; color: #50635a; }
+    label { display: block; font-weight: 600; font-size: 14px; margin: 15px 0 6px; }
+    input, button { font: inherit; border-radius: 8px; min-height: 40px; }
+    input { width: 100%; border: 1px solid #cdd8ce; padding: 8px 11px; color: inherit; }
+    button { cursor: pointer; border: 1px solid #cdd8ce; background: #fff; color: #214735; padding: 7px 14px; font-weight: 600; }
+    button.primary { color: #fff; background: #226349; border-color: #226349; }
+    button:hover:not(:disabled) { filter: brightness(.94); }
+    button:focus-visible, input:focus-visible, summary:focus-visible { outline: 3px solid #548160; outline-offset: 2px; }
+    button:disabled { opacity: .58; cursor: wait; }
+    .actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 17px; }
+    details { margin-top: 14px; font-size: 14px; color: #50635a; }
+    summary { cursor: pointer; }
+    iframe { display: block; width: 100%; height: max(440px, 68vh); border: 1px solid #dbe7db; border-radius: 10px; margin-top: 13px; }
+    [hidden] { display: none !important; }
+    #status { margin: 10px 0; }
+  </style>
+  <script src="client.js" defer></script>
+</head>
+<body>
+  <header>Jalium Works</header>
+  <main>
+    <form id="unlock" class="panel login" autocomplete="off">
+      <h1>打开共享文件</h1>
+      <label for="password">链接密码（如有）</label>
+      <input id="password" type="password" maxlength="256" autocomplete="off">
+      <details>
+        <summary>使用指定账户访问</summary>
+        <label for="account">当前服务的访问令牌</label>
+        <input id="account" type="password" maxlength="240" autocomplete="off">
+      </details>
+      <div class="actions"><button id="continue" class="primary" type="submit">打开</button></div>
+    </form>
+    <section id="viewer" class="panel" hidden>
+      <h1 id="title"></h1>
+      <p id="revision"></p>
+      <div class="actions">
+        <button id="preview" class="primary" type="button">加载预览</button>
+        <button id="download" type="button" hidden>下载文件</button>
+        <button id="copy" type="button" hidden>复制链接到桌面端打开</button>
+      </div>
+      <iframe id="document" title="文件预览" referrerpolicy="no-referrer" hidden></iframe>
+    </section>
+    <p id="status" role="status"></p>
+  </main>
+</body>
+</html>

@@ -1,0 +1,103 @@
+[CmdletBinding()]
+param(
+    [Parameter(Mandatory)][string] $ServerPath,
+    [Parameter(Mandatory)][string] $WorkerPath,
+    [Parameter(Mandatory)][string] $ProbePath,
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [switch] $RequireNative
+)
+
+$ErrorActionPreference = 'Stop'
+$server = (Resolve-Path -LiteralPath $ServerPath).ProviderPath
+$worker = (Resolve-Path -LiteralPath $WorkerPath).ProviderPath
+$probe = (Resolve-Path -LiteralPath $ProbePath).ProviderPath
+$proof = (New-Item -Path (Join-Path $OutputDirectory ("shared-links-" + [guid]::NewGuid().ToString('N'))) -ItemType Directory).FullName
+$data = Join-Path $proof 'data'
+$keyFile = Join-Path $proof 'principals.json'
+$tenant = [guid]::NewGuid()
+
+function New-Principal([guid] $TenantId) {
+    $secret = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32))
+    $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($secret)))
+    @{ Token = $secret; Config = @{ tenantId = $TenantId; subjectId = [guid]::NewGuid(); tokenSha256 = $hash } }
+}
+
+$owner = New-Principal $tenant
+$member = New-Principal $tenant
+$foreign = New-Principal ([guid]::NewGuid())
+@($owner.Config, $member.Config, $foreign.Config) | ConvertTo-Json | Set-Content -LiteralPath $keyFile -Encoding utf8
+$listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, 0)
+try {
+    $listener.Start()
+    $origin = "http://127.0.0.1:$($listener.LocalEndpoint.Port)/"
+}
+finally { $listener.Stop() }
+
+function Launch([string] $Program, [string] $Arguments, [hashtable] $Variables, [string] $Name) {
+    $start = @{
+        FilePath = $Program; ArgumentList = $Arguments; PassThru = $true; Environment = $Variables
+        RedirectStandardOutput = (Join-Path $proof "$Name.out")
+        RedirectStandardError = (Join-Path $proof "$Name.err")
+    }
+    if ($IsWindows) { $start.WindowStyle = 'Hidden' }
+    if ($Program.EndsWith('.dll', [StringComparison]::OrdinalIgnoreCase)) {
+        $start.FilePath = 'dotnet'
+        $start.ArgumentList = ('"{0}" {1}' -f $Program, $Arguments)
+    }
+    Start-Process @start
+}
+
+function Stop-OwnedProcess($Child) {
+    if ($Child -and !$Child.HasExited) { Stop-Process -Id $Child.Id; $Child.WaitForExit() }
+}
+
+function Start-Service([string] $Name) {
+    $child = Launch $server "--urls $origin" @{
+        JALIUM_WORKS_SERVICE_KEYS = $keyFile; JALIUM_WORKS_SERVICE_DATA = $data
+        JALIUM_WORKS_WORKER = $worker; Logging__LogLevel__Default = 'Warning'
+    } $Name
+    for ($attempt = 0; $attempt -lt 100 -and !$child.HasExited; $attempt++) {
+        try {
+            if ((Invoke-RestMethod ($origin + 'healthz') -TimeoutSec 2).status -ceq 'ready') { return $child }
+        }
+        catch { Start-Sleep -Milliseconds 100 }
+    }
+    Stop-OwnedProcess $child
+    throw 'The isolated service did not start.'
+}
+
+function Verify([string] $Name, [string] $Mode = '') {
+    $native = if ($RequireNative) { '--require-native' } else { '' }
+    $child = Launch $probe "$origin ""$proof"" $Mode $native" @{
+        WORKS_LINK_OWNER_TOKEN = $owner.Token; WORKS_LINK_MEMBER_TOKEN = $member.Token
+        WORKS_LINK_FOREIGN_TOKEN = $foreign.Token; WORKS_LINK_MEMBER_ID = [string]$member.Config.subjectId
+    } $Name
+    try {
+        if (!$child.WaitForExit(90000)) { throw 'The shared-links probe did not finish.' }
+        if ($child.ExitCode -ne 0) { throw "The shared-links probe failed. See $proof/$Name.err." }
+        Get-Content -LiteralPath (Join-Path $proof "$Name.out")
+    }
+    finally { Stop-OwnedProcess $child }
+}
+
+$service = $null
+try {
+    $service = Start-Service 'service'
+    Verify 'probe'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'restart'
+    Verify 'persisted' '--restart'
+}
+finally { Stop-OwnedProcess $service }
+
+$shareSecret = ([uri](Get-Content -LiteralPath (Join-Path $proof 'restart-link.txt') -Raw)).Fragment.Substring(1)
+$needles = @($owner.Token, $member.Token, $foreign.Token, $shareSecret, '本地共享验收-Password')
+$records = @(Get-ChildItem -LiteralPath $data -Recurse -File -Include '*.json','*.jsonl')
+$records += @(Get-ChildItem -LiteralPath $proof -File | Where-Object Extension -In '.out','.err')
+foreach ($file in $records) {
+    $content = [IO.File]::ReadAllText($file.FullName)
+    if ($needles | Where-Object { $content.Contains($_, [StringComparison]::Ordinal) }) {
+        throw 'A fixture credential appeared in service records or logs.'
+    }
+}
+Write-Output 'Verified that link and account credentials were excluded from service records and logs.'

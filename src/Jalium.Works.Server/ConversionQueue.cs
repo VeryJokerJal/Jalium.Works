@@ -150,6 +150,13 @@ internal sealed class ConversionQueue : BackgroundService
         finally { _gate.Release(); }
     }
 
+    internal async Task<WorksJob?> FindByRequestAsync(ServicePrincipal principal, Guid key, CancellationToken token)
+    {
+        await _gate.WaitAsync(token);
+        try { return _idempotent.TryGetValue((principal.TenantId, principal.SubjectId, key), out var id) ? _jobs[id].Status : null; }
+        finally { _gate.Release(); }
+    }
+
     internal async Task<WorksJob> ReplayAsync(ServicePrincipal principal, Guid id, Guid key, CancellationToken token, Guid? auditTraceId)
     {
         JobRecord original;

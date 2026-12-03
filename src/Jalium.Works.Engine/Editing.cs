@@ -726,6 +726,19 @@ public sealed partial class DocumentSession
         }
     }
 
+    /// <summary>Marks an acknowledged snapshot as saved by an external document store.</summary>
+    public void AcknowledgeStoredSnapshot(DocumentSnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        lock (_gate)
+        {
+            if (snapshot.Document.Id != _snapshot.Document.Id || snapshot.Revision < 0 || snapshot.Revision > _snapshot.Revision)
+                throw new ArgumentException("已保存的快照不属于当前文档会话。", nameof(snapshot));
+            _savedDocument = snapshot.Document;
+            _lastUndoGroup = null;
+        }
+    }
+
     private sealed record HistoryEntry(OfficeDocument Before, OfficeDocument After,
         ImmutableDictionary<Guid, WorksheetSplitView> BeforeViews, ImmutableDictionary<Guid, WorksheetSplitView>? AfterViews = null);
 }

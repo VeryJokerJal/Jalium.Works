@@ -9,6 +9,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
     private bool _busy, _scrollLinked;
 
     internal DocumentSession Session { get; } = session;
+    internal SharedDocumentStorage? SharedStorage { get; init; }
     internal string Title { get; private set; } = title;
     internal string RecoveryPath { get; } = recoveryPath;
     internal long RecoveryRevision { get; set; } = -1;
@@ -38,6 +39,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
     {
         if (!_views.Remove(tab)) return;
         if (tab.Editor is ExcelEditor editor) editor.WorkbookViewportScrolled -= ViewportScrolled;
+        if (_views.Count == 0) SharedStorage?.Dispose();
         RefreshViews();
     }
 

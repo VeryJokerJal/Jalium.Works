@@ -9,7 +9,8 @@ public enum RemoteServiceOperation
     ImportDocument = 1, ReadDocument, ReadHistory, DownloadDocument, EditDocument, RestoreDocument,
     GrantDocumentAccess, RevokeDocumentAccess, SearchDocuments, ResolveSearchHit, ReadDocumentAudit,
     SubmitJob, ReadJob, CancelJob, ReplayJob, DownloadJob, ExecuteConversion, ExportPortability,
-    ReadFileSpace, ChangeFileSpace
+    ReadFileSpace, ChangeFileSpace, CreateShareLink, RevokeShareLink, ListShareLinks, ReadSharedLink, PreviewSharedDocument,
+    DownloadSharedDocument, EditSharedDocument
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteAuditStage>))]

@@ -68,6 +68,16 @@ public sealed partial class WorksDocumentClient
     public Task RevokeAsync(Guid id, Guid subjectId, CancellationToken token = default)
         => _transport.DeleteAsync($"{DocumentPath(id)}/shares/{subjectId:D}", token);
 
+    public Task<RemoteCreatedLink> CreateLinkAsync(Guid id, RemoteLinkOptions options, CancellationToken token = default)
+        => Post(DocumentPath(id) + "/links", options, WorksProtocolJson.Default.RemoteLinkOptions,
+            WorksProtocolJson.Default.RemoteCreatedLink, token);
+
+    public Task<RemoteDocumentLinks> ListLinksAsync(Guid id, CancellationToken token = default)
+        => Read(DocumentPath(id) + "/links", WorksProtocolJson.Default.RemoteDocumentLinks, token);
+
+    public Task RevokeLinkAsync(Guid id, Guid linkId, CancellationToken token = default)
+        => _transport.DeleteAsync($"{DocumentPath(id)}/links/{linkId:D}", token);
+
     /// <summary>Read the latest audit events while the caller has owner access to the document.</summary>
     public Task<RemoteDocumentAuditPage> ListAuditAsync(Guid id, Guid? after = null, int limit = 50, CancellationToken token = default)
         => Read(FormattableString.Invariant($"{DocumentPath(id)}/audit?limit={limit}") +

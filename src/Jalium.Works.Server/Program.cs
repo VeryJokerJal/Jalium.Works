@@ -1,4 +1,5 @@
 using System.Net;
+using System.Threading.RateLimiting;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 using Jalium.Works.Server;
@@ -22,6 +23,15 @@ builder.Services.AddSingleton<ConversionQueue>();
 builder.Services.AddSingleton<DocumentArchive>();
 builder.Services.AddSingleton<ServiceAuditJournal>();
 builder.Services.AddHostedService(services => services.GetRequiredService<ConversionQueue>());
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = 429;
+    options.AddPolicy("share-unlock", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown", _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0
+        }));
+});
 builder.Services.ConfigureHttpJsonOptions(options =>
 {
     options.SerializerOptions.TypeInfoResolverChain.Insert(0, ServiceJson.Default);
@@ -31,6 +41,7 @@ builder.Services.ConfigureHttpJsonOptions(options =>
 var app = builder.Build();
 var subjectKey = new object();
 var audit = app.Services.GetRequiredService<ServiceAuditJournal>();
+var access = app.Services.GetRequiredService<DocumentArchive>();
 app.UseRouting();
 app.Use(async (context, next) =>
 {
@@ -53,17 +64,22 @@ app.Use(async (context, next) =>
 
     try
     {
+        context.Response.Headers.CacheControl = "no-store";
         if (!context.Request.IsHttps && (context.Connection.RemoteIpAddress is not { } host || !IPAddress.IsLoopback(host)))
             throw ConversionQueue.Failure(403, "TRANSPORT_REQUIRED", "远程请求需要 HTTPS。", "使用服务的 HTTPS 入口。");
-        if (configuration.Authenticate(context.Request) is not { } principal)
+        var shareRoute = context.GetEndpoint()?.Metadata.GetMetadata<SharedRoute>();
+        var ticket = shareRoute is { Unlock: false } ? access.ReadLinkTicket(context.Request) : null;
+        var principal = ticket?.Principal ?? configuration.Authenticate(context.Request);
+        if (principal is null && shareRoute is not { Unlock: true })
             throw ConversionQueue.Failure(401, "AUTH_REQUIRED", "需要有效的服务凭据。", "使用管理员分配的访问令牌。");
         context.Items[subjectKey] = principal;
-        context.Response.Headers.CacheControl = "no-store";
-        scope = ServiceAuditScope.ForRequest(context, principal);
+        if (ticket is not null) context.Items[SharedRoutes.TicketKey] = ticket;
+        if (principal is not null) scope = ServiceAuditScope.ForRequest(context, principal);
         if (scope is not null)
         {
             await scope.StartAsync(context, audit);
             recorded = true;
+            if (ticket is not null) ServiceAuditScope.SetResource(context, ticket.Identity.Document, relatedSubject: ticket.Identity.Link);
         }
         await next(context);
     }
@@ -123,10 +139,12 @@ app.Use(async (context, next) =>
         }
     }
 });
+app.UseRateLimiter();
 
 ServicePrincipal Principal(HttpContext context) => (ServicePrincipal)context.Items[subjectKey]!;
 
 DocumentRoutes.Map(app, Principal);
+SharedRoutes.Map(app, Principal, context => context.Items[subjectKey] as ServicePrincipal);
 FileSpaceRoutes.Map(app, Principal);
 ServicePortabilityRoutes.Map(app, Principal);
 ServiceAuditRoutes.Map(app, Principal);

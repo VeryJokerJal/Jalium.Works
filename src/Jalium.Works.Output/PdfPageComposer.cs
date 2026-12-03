@@ -23,6 +23,19 @@ public static partial class PdfPageComposer
         ImmutableArray<PdfPagePlacement> pages, string title, bool allowLoss = false, CancellationToken token = default)
         => Task.Run(() => Compose(sources, pages, title, allowLoss, token), token);
 
+    /// <summary>Rebuilds an unsigned page-only preview using the excerpt writer.</summary>
+    public static Task<PdfModel> CreatePagePreviewAsync(PdfModel source, CancellationToken token = default) =>
+        Task.Run(() =>
+        {
+            int count = ReadPageTree(source, token).Count;
+            if (count is < 1 or > MaximumPages) throw new InvalidDataException("预览页数超出预算。");
+            var pages = Enumerable.Range(1, count).Select(page => new PdfPagePlacement(0, page)).ToImmutableArray();
+            if (!NativePdfStructure.TryComposePages([source], pages, "共享文件预览", out var preview, token,
+                allowLoss: true, pagePreview: true))
+                throw new NotSupportedException("此 PDF 的页面资源无法生成共享预览。");
+            return preview.Document;
+        }, token);
+
     private static PdfPageComposition Compose(ImmutableArray<PdfModel> sources, ImmutableArray<PdfPagePlacement> pages,
         string title, bool allowLoss, CancellationToken token)
     {

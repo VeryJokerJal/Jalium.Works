@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <EmbeddedResource Include="Resources/Share.html;Resources/Share.js" />
     <Content Update="packages*.lock.json" CopyToOutputDirectory="Never" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>

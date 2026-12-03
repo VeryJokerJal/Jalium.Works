@@ -1,0 +1,127 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net.Http.Headers;
+using System.Net.Http.Json;
+using System.Text.Json.Serialization.Metadata;
+
+namespace Jalium.Works.Sdk;
+
+/// <summary>Opens a revocable document link on its originating service. The caller owns the HttpClient.</summary>
+public sealed class WorksSharedDocumentClient
+{
+    internal const string Root = "v1/shared";
+    internal const string Entry = "share/";
+    private readonly Uri _service;
+    private readonly WorksServiceTransport _unlock;
+    private readonly WorksServiceTransport _transport;
+
+    public WorksSharedDocumentClient(HttpClient client, WorksServiceCredentials? credentials = null)
+    {
+        _unlock = new(client, "shared-document", credentials);
+        _transport = new(client, "shared-document");
+        _service = client.BaseAddress!;
+    }
+
+    /// <summary>Constructs the recipient URL with its secret in the fragment.</summary>
+    public static Uri GetLinkAddress(Uri serviceAddress, RemoteCreatedLink created)
+    {
+        ArgumentNullException.ThrowIfNull(created);
+        if (!WorksServiceCredentials.IsServiceAddress(serviceAddress) || !serviceAddress.AbsolutePath.EndsWith('/') || !IsKey(created.Key))
+            throw new ArgumentException("共享链接地址或密钥无效。");
+        return new UriBuilder(new Uri(serviceAddress, Entry)) { Fragment = created.Key }.Uri;
+    }
+
+    public static bool TryGetServiceAddress(Uri? link, [NotNullWhen(true)] out Uri? serviceAddress)
+    {
+        serviceAddress = null;
+        if (link is not { IsAbsoluteUri: true } || link.UserInfo.Length != 0 || link.Query.Length != 0 ||
+            !link.AbsolutePath.EndsWith("/" + Entry, StringComparison.Ordinal) ||
+            link.Fragment.Length < 2 || !IsKey(link.Fragment[1..])) return false;
+        var address = new UriBuilder(link) { Path = link.AbsolutePath[..^Entry.Length], Fragment = "" }.Uri;
+        if (!WorksServiceCredentials.IsServiceAddress(address)) return false;
+        serviceAddress = address;
+        return true;
+    }
+
+    public async Task<WorksSharedDocumentSession> OpenAsync(Uri link, string? password = null, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        if (!TryGetServiceAddress(link, out var service) || service != _service)
+            throw new ArgumentException("共享链接需要使用与其服务地址一致的连接。", nameof(link));
+        var request = new HttpRequestMessage(HttpMethod.Post, Root + "/open")
+        {
+            Content = JsonContent.Create(new RemoteLinkUnlock(link.Fragment[1..], password), WorksProtocolJson.Default.RemoteLinkUnlock)
+        };
+        var grant = await _unlock.ReadAsync(request, WorksProtocolJson.Default.RemoteLinkGrant, token).ConfigureAwait(false);
+        return new(_transport, grant);
+    }
+
+    private static bool IsKey(string? key) => key is { Length: 107 } &&
+        key.All(character => char.IsAsciiLetterOrDigit(character) || character is '_' or '-');
+}
+
+/// <summary>A short-lived grant bound to one link. The server checks the link on each operation.</summary>
+public sealed class WorksSharedDocumentSession
+{
+    private const string Root = WorksSharedDocumentClient.Root;
+    private readonly WorksServiceTransport _transport;
+    private readonly string _ticket;
+
+    internal WorksSharedDocumentSession(WorksServiceTransport transport, RemoteLinkGrant grant)
+    {
+        _transport = transport;
+        _ticket = grant.Ticket;
+        Document = grant.Document;
+        ExpiresAt = grant.ExpiresAt;
+    }
+
+    public RemoteSharedDocument Document { get; }
+    public DateTimeOffset ExpiresAt { get; }
+
+    public Task<RemoteSharedDocument> GetAsync(CancellationToken token = default) =>
+        Read(Request(HttpMethod.Get, ""), WorksProtocolJson.Default.RemoteSharedDocument, token);
+
+    public Task<RemoteSharedPreview> PreparePreviewAsync(CancellationToken token = default) =>
+        Read(Request(HttpMethod.Post, "/preview"), WorksProtocolJson.Default.RemoteSharedPreview, token);
+
+    public Task DownloadPreviewAsync(long revision, Stream output, CancellationToken token = default) =>
+        _transport.DownloadAsync(Request(HttpMethod.Get, FormattableString.Invariant($"/preview/{revision}")), output, token);
+
+    public Task DownloadAsync(Stream output, CancellationToken token = default) =>
+        _transport.DownloadAsync(Request(HttpMethod.Get, "/artifact"), output, token);
+
+    public Task DownloadEditingSnapshotAsync(long revision, Stream output, CancellationToken token = default) =>
+        _transport.DownloadAsync(Request(HttpMethod.Get, FormattableString.Invariant($"/editing/{revision}")), output, token);
+
+    public Task<RemoteDocumentVersion> ApplyCommandsAsync(RemoteApplyRequest value, CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(value);
+        var request = Request(HttpMethod.Post, "/commands");
+        request.Content = JsonContent.Create(value, WorksProtocolJson.Default.RemoteApplyRequest);
+        return Read(request, WorksProtocolJson.Default.RemoteDocumentVersion, token);
+    }
+
+    public Task<RemoteDocumentVersion> SubmitEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
+        CancellationToken token = default)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+        if (!input.CanRead || baseRevision < 0 || idempotencyKey == Guid.Empty)
+            throw new ArgumentException("提交共享修订需要可读的 JWORK、有效基线和幂等键。");
+        var request = Request(HttpMethod.Put, "/editing");
+        request.Headers.Add("X-Works-Base-Revision", baseRevision.ToString(CultureInfo.InvariantCulture));
+        request.Headers.Add("Idempotency-Key", idempotencyKey.ToString("D"));
+        request.Content = new BorrowedInputContent(input);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+        return Read(request, WorksProtocolJson.Default.RemoteDocumentVersion, token);
+    }
+
+    private HttpRequestMessage Request(HttpMethod method, string path)
+    {
+        var request = new HttpRequestMessage(method, Root + path);
+        request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _ticket);
+        return request;
+    }
+
+    private Task<T> Read<T>(HttpRequestMessage request, JsonTypeInfo<T> type, CancellationToken token) where T : class =>
+        _transport.ReadAsync(request, type, token);
+}

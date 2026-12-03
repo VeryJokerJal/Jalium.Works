@@ -12,7 +12,7 @@ namespace Jalium.Works.Desktop;
 
 [TemplatePart(Name = "PART_FileSpaceSurface", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_FileSpaceToken", Type = typeof(PasswordBox))]
-internal sealed class RemoteFilesWorkspace : Control, IDisposable
+internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
     private readonly View _view;
@@ -25,8 +25,11 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(View))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
-    public RemoteFilesWorkspace(string copyDirectory, Func<string, Task> openCopy)
+    public RemoteFilesWorkspace(string copyDirectory, Func<string, Task> openCopy, Func<SharedDocumentStorage, CancellationToken, Task> openSharedEditor,
+        Func<Stream, string, CancellationToken, Task> openSharedPreview)
     {
+        _openSharedEditor = openSharedEditor;
+        _openSharedPreview = openSharedPreview;
         _view = new(this, copyDirectory, openCopy, _lifetime.Token);
         Unloaded += OnUnloaded;
     }
@@ -68,7 +71,7 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
     private sealed record Choice(string Title, string Icon, string AccessibleName, bool IsCurrent, WorksCommand Open);
     private sealed record FileRow(string Title, string Detail, string Icon, string AccessibleName, bool IsCurrent, WorksCommand Open);
 
-    private sealed class View : Bindable, IDisposable
+    private sealed partial class View : Bindable, IDisposable
     {
         private readonly RemoteFilesWorkspace _owner;
         private readonly string _copyDirectory;
@@ -106,6 +109,8 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
             ShareRead = Command(token => SetShareAsync(RemoteDocumentRole.Reader, token), () => OwnActiveFile);
             ShareEdit = Command(token => SetShareAsync(RemoteDocumentRole.Editor, token), () => OwnActiveFile);
             Revoke = Command(token => SetShareAsync(null, token), () => OwnActiveFile);
+            ManageLinks = Command(ManageLinksAsync, () => OwnActiveFile);
+            OpenLink = Command(OpenLinkAsync, () => true);
             ChooseMove = new(() =>
             {
                 _choosingDestination = !_choosingDestination;
@@ -220,6 +225,7 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
                 var snapshot = await new WorksFileSpaceClient(candidate, authentication).GetAsync(token);
                 if (!ReferenceEquals(authentication, credentials)) await credentials.SaveAsync(password, token);
                 _http = candidate;
+                _shareCredentials = credentials;
                 _files = new(candidate, credentials);
                 _documents = new(candidate, credentials);
                 ApplySnapshot(snapshot);
@@ -232,6 +238,7 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
         {
             _http?.Dispose();
             _http = null;
+            _shareCredentials = null;
             _files = null;
             _documents = null;
             _snapshot = null;
@@ -527,7 +534,8 @@ internal sealed class RemoteFilesWorkspace : Control, IDisposable
         private void Requery()
         {
             foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, Favorite, Rename, Trash, Restore, ChooseMove, Move,
-                Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke }) action.Requery();
+                Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
+                ManageLinks, OpenLink }) action.Requery();
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();

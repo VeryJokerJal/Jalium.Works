@@ -34,6 +34,101 @@
     <Setter Property="Margin" Value="0,4,0,12" />
   </Style>
 
+  <DataTemplate x:Key="RemoteFiles.AccessLink">
+    <Border CornerRadius="8" Padding="10,7" Margin="0,0,0,5" BorderBrush="{DynamicResource Works.Line}"
+            BorderThickness="1" Background="{DynamicResource Works.Surface}">
+      <DockPanel>
+        <sdk:WorkButton DockPanel.Dock="Right" Content="撤销" Height="30" Command="{Binding Revoke}"
+                        AccessibleName="撤销共享链接" Margin="8,0,0,0" />
+        <StackPanel>
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,3,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type local:AccessLinkManager}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:AccessLinkManager}">
+        <ScrollViewer MaxHeight="515" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel x:Name="PART_LinkManagerSurface" Width="490" Margin="0,0,7,0">
+            <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}" TextTrimming="CharacterEllipsis" Margin="0,0,0,12" />
+            <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="9" Padding="13" Margin="0,0,0,13">
+              <StackPanel>
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="共享范围" Margin="0,0,0,4" />
+                    <ComboBox Height="35" ItemsSource="{Binding AudienceChoices}" SelectedIndex="{Binding AudienceIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="共享链接范围" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="访问权限" Margin="0,0,0,4" />
+                    <ComboBox Height="35" ItemsSource="{Binding AccessChoices}" SelectedIndex="{Binding AccessIndex, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="共享链接权限" />
+                  </StackPanel>
+                </Grid>
+                <StackPanel Visibility="{Binding PersonVisibility}" Margin="0,9,0,0">
+                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="账户主体 ID" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="36" Margin="0,4,0,0"
+                           Text="{Binding Subject, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="共享链接主体 ID" />
+                </StackPanel>
+                <Grid Margin="0,9,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="136" /><ColumnDefinition Width="10" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="有效期（天）" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="34" MaxLength="9" Margin="0,4,0,0"
+                             Text="{Binding Days, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="共享链接有效期" />
+                  </StackPanel>
+                  <StackPanel Grid.Column="2">
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="链接密码（可选）" />
+                    <PasswordBox x:Name="PART_LinkNewPassword" Height="34" MaxLength="256" Margin="0,4,0,0"
+                                 automation:AutomationProperties.Name="新建共享链接密码" />
+                  </StackPanel>
+                </Grid>
+                <CheckBox Content="允许下载文件" IsChecked="{Binding Download, Mode=TwoWay}" Margin="0,9,0,5"
+                          automation:AutomationProperties.Name="允许下载共享文件" />
+                <WrapPanel>
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Icon="&#xE71B;" Content="创建链接" Command="{Binding Create}"
+                                  Height="33" Margin="0,0,6,0" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制链接" Command="{Binding Copy}"
+                                  Height="33" Visibility="{Binding CopyVisibility}" />
+                </WrapPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="1,6,0,0" />
+              </StackPanel>
+            </Border>
+            <TextBlock Text="已创建的链接" Style="{StaticResource Works.GroupLabel}" Margin="1,0,0,6" />
+            <TextBlock Text="暂无链接" Style="{StaticResource Works.SecondaryText}" Visibility="{Binding EmptyVisibility}" Margin="1,2,0,0" />
+            <sdk:WorkItemsControl ItemsSource="{Binding Links}" ItemTemplate="{StaticResource RemoteFiles.AccessLink}" />
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style TargetType="{x:Type local:OpenAccessLinkPrompt}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:OpenAccessLinkPrompt}">
+        <StackPanel Width="425">
+          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="共享链接" />
+          <TextBox x:Name="PART_LinkAddress" Style="{StaticResource RemoteFiles.Field}" MaxLength="1024"
+                   PlaceholderText="粘贴所有者提供的完整链接" automation:AutomationProperties.Name="共享链接地址" />
+          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="链接密码（如有）" />
+          <PasswordBox x:Name="PART_LinkOpenPassword" Height="36" MaxLength="256" Margin="0,4,0,5"
+                       automation:AutomationProperties.Name="打开共享链接密码" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="指定账户或组织的链接使用已连接的文件空间账户。"
+                     TextWrapping="Wrap" Margin="0,4,0,5" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Red}"
+                     Text="{TemplateBinding Error}" TextWrapping="Wrap" />
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type local:RemoteFilesWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type local:RemoteFilesWorkspace}">
@@ -42,6 +137,8 @@
           <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="20,13">
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="打开共享链接" Height="34"
+                                Command="{Binding OpenLink}" Margin="0,0,6,0" />
                 <sdk:WorkButton Content="取消当前操作" Height="34" Command="{Binding Cancel}" Visibility="{Binding BusyVisible}" Margin="0,0,5,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="上传文件" Height="34" Icon="&#xE898;" Command="{Binding Upload}"
                                 Visibility="{Binding TitleActions}" Margin="0,0,6,0" />
@@ -162,6 +259,8 @@
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文档 ID" />
                   <TextBox Style="{StaticResource RemoteFiles.Field}" IsReadOnly="True" Text="{Binding SelectedId}" automation:AutomationProperties.Name="文件空间文档 ID" />
                   <StackPanel Visibility="{Binding OwnerControls}">
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE71B;" Content="管理共享链接"
+                                    Command="{Binding ManageLinks}" HorizontalAlignment="Left" Height="33" Margin="0,8,0,5" />
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文件名" />
                     <TextBox Style="{StaticResource RemoteFiles.Field}" MaxLength="160" Text="{Binding FileName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                              automation:AutomationProperties.Name="文件空间文件名" />

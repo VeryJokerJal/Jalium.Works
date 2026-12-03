@@ -181,7 +181,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private CalendarWorkspace CalendarPane => _calendar ??= new CalendarWorkspace { StoragePath = CalendarStoragePath };
     private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
     private TasksWorkspace TasksPane => _tasks ??= new TasksWorkspace { StoragePath = CalendarStoragePath, OpenMailCommand = OpenTaskMailCommand };
-    private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Path.Combine(Storage.Folder, "ServiceCopies"), path => Run(() => OpenPathAsync(path)));
+    private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Path.Combine(Storage.Folder, "ServiceCopies"),
+        path => Run(() => OpenPathAsync(path)), OpenSharedEditorAsync, OpenSharedPreviewAsync);
 
     private void OpenPersonalWorkspace(WorkspacePage page)
     {
@@ -663,6 +664,19 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             string? password = null;
+            if (tab.Document.SharedStorage is { } shared)
+            {
+                if (setPassword) return false;
+                if (saveAs) return await SaveSharedCopyAsync(tab);
+                tab.Document.CaptureWorkbookBounds();
+                await shared.SaveAsync(tab.Session, _lifetime.Token);
+                foreach (var view in tab.Document.Views) view.RefreshViewTitle();
+                await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+                try { if (!tab.Session.IsDirty) File.Delete(tab.Document.RecoveryPath); }
+                finally { _group.RecoveryGate.Release(); }
+                Inform(tab.Session.IsDirty ? "先前修订已提交，后续修改可继续提交。" : $"已提交共享修订 {shared.Revision}。");
+                return !confirmExit || !tab.Session.IsDirty;
+            }
             if (setPassword)
             {
                 password = await RequestOfficePasswordAsync(tab.PasswordActionLabel, "保存后的文件需要此密码才能打开。", "", confirm: true);

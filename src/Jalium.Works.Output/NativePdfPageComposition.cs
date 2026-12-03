@@ -28,7 +28,8 @@ internal sealed partial class NativePdfStructure
     private static readonly string[] ExcerptInfoValues = ["Author", "Subject", "Keywords"];
 
     internal static bool TryComposePages(ImmutableArray<PdfModel> sources, ImmutableArray<PdfPagePlacement> pages,
-        string title, [NotNullWhen(true)] out PdfPageComposition? result, CancellationToken token, bool allowLoss = false)
+        string title, [NotNullWhen(true)] out PdfPageComposition? result, CancellationToken token, bool allowLoss = false,
+        bool pagePreview = false)
     {
         token.ThrowIfCancellationRequested();
         result = null;
@@ -56,7 +57,7 @@ internal sealed partial class NativePdfStructure
 
             int origin = pages[0].SourceIndex;
             bool oneSource = pages.All(page => page.SourceIndex == origin);
-            bool complete = oneSource && pages.Length == inputs[origin]._pages.Count;
+            bool complete = !pagePreview && oneSource && pages.Length == inputs[origin]._pages.Count;
             var preview = new SavePreview(DocumentFormat.Pdf, []);
             if (complete && !pages.Where((page, index) => page.PageNumber != index + 1 || page.ClockwiseTurns != 0 ||
                     page.Crop is not null).Any())
@@ -65,8 +66,9 @@ internal sealed partial class NativePdfStructure
                 return true;
             }
 
-            foreach (int index in pages.Select(page => page.SourceIndex).Distinct())
-                if (inputs[index]._signatureSensitive) throw PdfPageComposer.SignedComposition();
+            if (!pagePreview)
+                foreach (int index in pages.Select(page => page.SourceIndex).Distinct())
+                    if (inputs[index]._signatureSensitive) throw PdfPageComposer.SignedComposition();
 
             if (complete)
             {
@@ -167,7 +169,7 @@ internal sealed partial class NativePdfStructure
                 omittedArticles[page.SourceIndex])).ToArray();
             if (preview.RequiresConfirmation && !allowLoss) throw new CompatibilityException(preview);
             byte[] bytesOut = new PageCompositionWriter(inputs, token, retainedCatalog, extensions, excludedObjects)
-                .Write(selected, title, version, complete, oneSource ? origin : null);
+                .Write(selected, title, version, complete, oneSource && !pagePreview ? origin : null);
             result = new(new PdfModel(Guid.NewGuid(), ImmutableCollectionsMarshal.AsImmutableArray(bytesOut)), pages.Length, preview);
             return true;
         }

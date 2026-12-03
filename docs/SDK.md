@@ -708,6 +708,33 @@ await documents.DownloadAsync(doc.Id, copy, committed.Revision, token);
 
 重试沿用同一幂等键与请求内容。收到版本冲突时读取最新版本并根据应用策略重新编辑。`ListVersionsAsync` 与 `ReadChangesAsync` 返回可续读游标。`RestoreAsync` 基于当前修订新建版本，同租户的所有者可以用 `ShareAsync` 与 `RevokeAsync` 管理读取和编辑权。[文档接口](Service.md#文档版本与共享)
 
+## 文件共享链接
+
+所有者使用 `WorksDocumentClient.CreateLinkAsync` 创建链接。`Person` 需要指定同租户的主体 ID，`Organization` 面向同租户登记账户，`Anyone` 可匿名打开。密码、到期时间和当前版本下载权在创建时指定。用 `ListLinksAsync` 管理链接列表，用 `RevokeLinkAsync` 撤回访问。
+
+```csharp
+var documents = new WorksDocumentClient(ownerHttp, ownerCredentials);
+var created = await documents.CreateLinkAsync(documentId,
+    new(RemoteLinkAudience.Anyone, RemoteLinkAccess.View,
+        DateTimeOffset.UtcNow.AddDays(7)), token);
+var address = WorksSharedDocumentClient.GetLinkAddress(ownerHttp.BaseAddress!, created);
+
+if (!WorksSharedDocumentClient.TryGetServiceAddress(address, out var service))
+    throw new ArgumentException("无效的 Works 共享链接。");
+using var recipientHttp = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
+{
+    BaseAddress = service
+};
+var reader = new WorksSharedDocumentClient(recipientHttp);
+var shared = await reader.OpenAsync(address, token: token);
+```
+
+通过构造函数提供来自该服务的 `WorksServiceCredentials` 可打开指定账户和组织链接。`OpenAsync` 的 `password` 参数接收密码。`GetAsync` 查询当前修订。用 `PreparePreviewAsync` 检查 PDF 预览作业，成功后将返回的修订号传给 `DownloadPreviewAsync`。启用下载权限后可通过 `DownloadAsync` 取得完整的当前版本文件。
+
+编辑会话可用 `DownloadEditingSnapshotAsync` 取得当前修订的 JWORK 模型。编辑后用 `SubmitEditingSnapshotAsync` 提交同标识、同文档类型的 JWORK 和基线修订，也可直接用 `ApplyCommandsAsync` 提交类型化命令。重试时沿用已提交的内容和幂等键。评论会话可追加 Word 或 PowerPoint 的批注与回复，或在 Excel 单元格创建线程及追加回复。Excel 的批注命令需要调用者已有的工作表、单元格和线程信息。
+
+调用者持有 HTTP 客户端和输入输出流。服务重启或短期会话到期后可重新 `OpenAsync`。每次服务读取和写入都会复核链接。链接地址包含访问凭证，应通过预定的共享渠道传递。 [服务端点与失效语义](Service.md#文件共享链接)
+
 ## 嵌入与换肤
 
 在 Windows Jalium 宿主里引用所需产品包，然后在应用资源中合并它的默认主题。产品主题内置所需的共享基础资源。下例使用 `Jalium.Works.Word`，主题路径也可从 `WordSdk.ThemeUri` 取得。

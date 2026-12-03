@@ -91,7 +91,11 @@ internal sealed partial class DocumentArchive
             return (path, version);
         }, token);
 
-    internal async Task<RemoteDocumentVersion> ApplyAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request, CancellationToken token)
+    internal Task<RemoteDocumentVersion> ApplyAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request, CancellationToken token) =>
+        ApplyCoreAsync(caller, id, request, async () => ((await Authorize(caller, id, RemoteDocumentRole.Editor, token)).Record, false), token);
+
+    private async Task<RemoteDocumentVersion> ApplyCoreAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request,
+        Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize, CancellationToken token)
     {
         if (request.IdempotencyKey == Guid.Empty || request.Edits.IsDefaultOrEmpty)
             throw Invalid("事务需要幂等键和编辑命令。");
@@ -100,11 +104,11 @@ internal sealed partial class DocumentArchive
         string signature = $"edit:{request.AllowLoss}:{digest}";
         var initial = await Locked(async () =>
         {
-            var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Editor, token);
+            var (record, commentsOnly) = await authorize();
             if (Replay(record, caller, request.IdempotencyKey, signature) is { } prior)
-                return (Record: record, Replay: prior);
+                return (Record: record, commentsOnly, Replay: prior);
             RequireRevision(record, request.BaseRevision);
-            return (Record: record, Replay: (RemoteDocumentVersion?)null);
+            return (Record: record, commentsOnly, Replay: (RemoteDocumentVersion?)null);
         }, token);
         if (initial.Replay is { } replay) return replay;
         var before = initial.Record.Current;
@@ -113,7 +117,9 @@ internal sealed partial class DocumentArchive
         try
         {
             await using var session = await OpenAsync(Blob(initial.Record, before.Sha256), before.Name, false, token);
-            var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, session.GetSnapshot().Revision,
+            var snapshot = session.GetSnapshot();
+            if (initial.commentsOnly) RequireAppendOnlyComments(snapshot.Document, request.Edits);
+            var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision,
                 request.IdempotencyKey, actor, request.Edits, "Remote"));
             WriteReceipt output;
             if (result.Changed)
@@ -127,7 +133,7 @@ internal sealed partial class DocumentArchive
 
             return await Locked(async () =>
             {
-                var (record, _) = await Authorize(caller, id, RemoteDocumentRole.Editor, token);
+                var (record, _) = await authorize();
                 if (Replay(record, caller, request.IdempotencyKey, signature) is { } repeated) return repeated;
                 RequireRevision(record, request.BaseRevision);
                 string name = result.Changed ? Path.GetFileNameWithoutExtension(record.Name) + ".jwork" : before.Name;
@@ -257,7 +263,8 @@ internal sealed partial class DocumentArchive
         var record = JsonSerializer.Deserialize(bytes, ServiceJson.Default.ArchiveDocument);
         if (record is null || record.Id != id || record.Tenant != tenant || record.Owner == Guid.Empty ||
             record.Versions.IsDefaultOrEmpty || record.Versions.Length > MaximumVersions ||
-            record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any())
+            record.Versions.Where((entry, position) => entry.Public.Revision != position || !IsDigest(entry.Public.Sha256)).Any() ||
+            record.Links is null || record.Links.Count > MaximumAccessLinks || record.Links.Any(pair => !ValidStoredLink(pair.Key, pair.Value)))
             throw new InvalidDataException("版本索引无效。");
         return record;
     }
@@ -335,6 +342,8 @@ internal sealed partial class DocumentArchive
     internal sealed record ArchiveDocument(Guid Id, Guid Tenant, Guid Owner, string Name, DocumentKind Kind,
         ImmutableArray<CompatibilityNotice> Compatibility, ImmutableArray<ArchiveVersion> Versions, ImmutableDictionary<Guid, RemoteShare> Shares)
     {
+        public ImmutableDictionary<Guid, ArchiveLink> Links { get; init; } = ImmutableDictionary<Guid, ArchiveLink>.Empty;
+
         [JsonIgnore]
         public RemoteDocumentVersion Current => Versions[^1].Public;
     }

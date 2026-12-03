@@ -79,6 +79,29 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 文档上传上限为 96 MiB，类型化命令请求上限为 8 MiB。单租户最多创建 256 份文档，每份文档最多保留 128 个版本及 512 MiB 独立制品。按租户保存版本和内容摘要。同租户的访问者须具有显式角色，撤回后新请求需要重新授权。
 
+## 文件共享链接
+
+每份文件可创建最多 32 个有效链接。所有者选择指定账户、组织账户或持有链接的任何人，并配置最长 90 天的有效期及可选密码。指定账户和组织链接使用登记在该租户的 Works 账户。公开链接可匿名打开。查看和评论权限提供按当前修订生成的 PDF 页面预览。评论权限可追加支持的 Word、Excel 和 PowerPoint 批注。编辑权限还可读取 JWORK 编辑快照并提交修订。下载权限单独授权当前版本的完整文件。PDF 文件可以创建查看链接。
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| GET | `/share/` | 浏览器链接入口。复制的链接将密钥放在地址片段中 |
+| POST | `/v1/documents/{id}/links` | 所有者创建链接，响应中返回一次链接密钥 |
+| GET | `/v1/documents/{id}/links` | 所有者查看链接的权限、范围和到期时间 |
+| DELETE | `/v1/documents/{id}/links/{link}` | 所有者撤销链接 |
+| POST | `/v1/shared/open` | 提交链接密钥和可选密码。使用账户链接时附带该账户的 Bearer 令牌。返回文件信息和链接会话令牌 |
+| GET | `/v1/shared` | 查询当前版本及链接权限 |
+| POST | `/v1/shared/preview` | 查询或启动当前版本的 PDF 页面预览 |
+| GET | `/v1/shared/preview/{revision}` | 读取已生成的当前版本页面预览 |
+| GET | `/v1/shared/artifact` | 下载授权的当前版本文件 |
+| GET | `/v1/shared/editing/{revision}` | 编辑者读取指定当前版本的 JWORK 模型 |
+| PUT | `/v1/shared/editing` | 提交 JWORK，附带 `X-Works-Base-Revision` 和 `Idempotency-Key` |
+| POST | `/v1/shared/commands` | 提交编辑命令，评论会话仅可追加授权类型的批注 |
+
+使用链接会话令牌访问 `/v1/shared` 及其受保护端点。会话最多持续 45 分钟，最迟随链接到期。服务在每次操作及新修订提交前复核当前权限。撤销、到期或回收文件后，旧会话无法发起新的预览、下载或保存。包含链接凭证与制品的响应使用 `Cache-Control: no-store`。已经合法取得的页面和文件副本由接收者管理。
+
+同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑提交生成 JWORK，保留先前版本。浏览器支持查看和下载，桌面提供原生编辑器。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。目录共享链接和浏览器编辑仍待实现。
+
 ## 文件空间与数据导出
 
 | 方式 | 路径 | 请求与结果 |
@@ -119,3 +142,5 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 `eng/Verify-ServiceAudit.ps1` 接收 `-ServerPath`、`-WorkerPath` 和 `-OutputDirectory`。它使用隔离的合成文件与临时身份，验证审计权限及撤权、HTTP 和后台阶段的追踪关联、重启保留、篡改拒绝和敏感数据排除。无界面的 SDK 示例可通过 `--remote <地址>` 检查类型化审计、诊断预览和下载。
 
 `eng/Verify-ServiceFileSpace.ps1` 接收 `-ServerPath`、`-WorkerPath`、`-SdkSamplePath` 和 `-OutputDirectory`。它为环回服务和 SDK 样例提供临时测试身份，验证稳定文档 ID、授权隔离、修订冲突、回收和重名恢复，并在服务重启后复查记录。
+
+`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证链接范围、密码、到期、预览、修订冲突、幂等重试、撤销、服务重启及审计记录中的凭据排除。为 Native AOT 探针添加 `-RequireNative`。
