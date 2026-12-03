@@ -76,16 +76,22 @@ internal static class OfficeAuthoringExample
         var command = new ApplyRequest(template.DocumentId, template.GetSnapshot().Revision, Guid.NewGuid(), "authoring", [replacement]);
         var changed = template.ApplyCommands(command);
         var cellChanged = WordSdk.SetTableCellText(template, table.Id, new(0, 0), "Forecast pending");
+        var followUp = TextParagraph.Create("Review agenda");
+        var revision = template.GetSnapshot();
+        var paragraphs = WordSdk.GetDocument(template, revision.Revision).Paragraphs.Add(followUp);
+        var inserted = template.ApplyCommands(new ApplyRequest(template.DocumentId, revision.Revision, Guid.NewGuid(), "authoring",
+            [new ReplaceParagraphs(paragraphs)]));
         var preview = template.PreviewSave(path);
-        if (!changed.Changed || !cellChanged.Changed || preview.RequiresConfirmation ||
+        if (!changed.Changed || !cellChanged.Changed || !inserted.Changed || preview.RequiresConfirmation ||
             !preview.Notices.Any(notice => notice.Code == "DOC-PACKAGE-PRESERVED"))
-            throw new InvalidDataException("Text edits in a Word template's body and table must preserve the original package.");
+            throw new InvalidDataException("Paragraph and table edits in a Word template must preserve the original package.");
         await template.SaveAsync(path, cancellationToken: token);
 
         await using var reopened = await WordSdk.OpenAsync(path, token);
         var saved = WordSdk.GetDocument(reopened);
-        if (reopened.SourceFormat != DocumentFormat.Dotx || saved.Paragraphs.Single() is not
-            { Text: "Quarterly forecast review", Id: var id } || id != paragraph.Id || !ReadStyles(path).AsSpan().SequenceEqual(originalStyles))
+        if (reopened.SourceFormat != DocumentFormat.Dotx || saved.Paragraphs is not
+            [{ Text: "Quarterly forecast review", Id: var id }, { Text: "Review agenda", Id: var agenda }] ||
+            id != paragraph.Id || agenda != followUp.Id || !ReadStyles(path).AsSpan().SequenceEqual(originalStyles))
             throw new InvalidDataException("The Word template lost its format, paragraph identity, or original styles.");
         if (saved.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().Text != "Forecast pending")
             throw new InvalidDataException("The Word template lost the edited table cell.");

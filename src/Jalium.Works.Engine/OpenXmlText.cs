@@ -37,10 +37,12 @@ internal static partial class OpenXmlFormat
         var elements = body.Elements().ToArray();
         var editable = package.IdentityPart is null || package.IdentityIsReadable
             ? new Dictionary<XElement, Guid>(ReferenceEqualityComparer.Instance) : null;
+        var bodyBlocks = editable is null ? null : ImmutableArray.CreateBuilder<WordSourceBodyBlock>(elements.Length);
         int tableIndex = 0;
         foreach (var element in elements)
         {
             package.CheckCancellation();
+            int firstParagraph = paragraphs.Count;
             if (element.Name.LocalName == "p")
             {
                 var paragraph = ParseParagraph(element, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures,
@@ -77,6 +79,8 @@ internal static partial class OpenXmlFormat
                     paragraphs.Add(ParseParagraph(paragraph, package.Identity($"paragraph:{paragraphs.Count}"), part, notices, navigation, pictures, numbering, revisions, notes, controls, styleIds: styleIds));
                 notices.Add(Loss("DOC-STRUCTURE", part, "表格、文档控件等复杂正文结构以文字投影显示。"));
             }
+            bodyBlocks?.Add(DescribeWordBodyBlock(element, body.Name.Namespace, paragraphs.Count - firstParagraph,
+                ReferenceEquals(element, elements[^1])));
         }
 
         if (Child(settings, "mailMerge") is not null)
@@ -132,7 +136,10 @@ internal static partial class OpenXmlFormat
             notices.Add(Loss("DOC-RELATIONS", part, "部分未识别的关联对象需要在源文件中保留。"));
         if (paragraphs.Count == 0)
             paragraphs.Add(new TextParagraph(package.Identity("paragraph:0"), [new TextRun("")]));
-        nativeLayout = editable is null ? null : IndexWordParagraphs(body, editable, package.Cancellation);
+        var characterStyles = styles?.CharacterStyles.Select(style => style.Id).ToImmutableHashSet(StringComparer.Ordinal)
+            ?? ImmutableHashSet<string>.Empty;
+        nativeLayout = editable is null ? null : new(IndexWordParagraphs(body, editable, characterStyles, package.Cancellation),
+            bodyBlocks!.MoveToImmutable(), numbering.NativeListIds, characterStyles);
 
         var document = new TextDocument(package.Identity("document"), paragraphs.ToImmutable(), firstLayout.Page)
         {
@@ -765,22 +772,8 @@ internal static partial class OpenXmlFormat
     private static XElement WriteParagraph(TextParagraph paragraph, TextNavigationWriter navigation, WordPictureWriter pictures,
         WordNumberingWriter numbering, WordContentControlWriter controls)
     {
-        var properties = new XElement(W + "pPr", numbering.WriteParagraphStyle(paragraph), WriteWordPagination(paragraph.Pagination),
-            numbering.WriteNumbering(paragraph.Numbering),
-            paragraph.SuppressLineNumbering ? new XElement(W + "suppressLineNumbers") : null,
-            WriteWordTabs(paragraph.Layout),
-            ParagraphFlag("kinsoku", paragraph.Typography?.UseKinsoku),
-            ParagraphFlag("autoSpaceDE", paragraph.Typography?.SpaceLatin),
-            ParagraphFlag("autoSpaceDN", paragraph.Typography?.SpaceDigits),
-            ParagraphFlag("snapToGrid", paragraph.Typography?.SnapToGrid),
-            WriteWordSpacing(paragraph.Layout),
-            WriteWordParagraphIndent(paragraph.Layout, paragraph.Numbering));
-        if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left)
-            properties.Add(WriteWordStyleAlignment(paragraph.Alignment));
-        if (paragraph.OutlineLevel is { } level)
-            properties.Add(new XElement(W + "outlineLvl", new XAttribute(W + "val", level == 0 ? 9 : level - 1)));
-        if (paragraph.Proofing is { } proofing && (proofing.Language is not null || proofing.Disabled))
-            properties.Add(new XElement(W + "rPr", WriteProofingProperties(proofing.Language, proofing.Disabled)));
+        var properties = WriteWordParagraphProperties(paragraph, numbering.WriteParagraphStyle(paragraph),
+            numbering.WriteNumbering(paragraph.Numbering));
         var result = new XElement(W + "p", properties.HasElements ? properties : null);
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
         if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
@@ -799,6 +792,27 @@ internal static partial class OpenXmlFormat
             }
             return run.Picture is { } picture ? pictures.Write(picture, paragraph.Id, pictureIndex++) : WriteProofedRun(run, paragraph.Proofing);
         }
+    }
+
+    private static XElement WriteWordParagraphProperties(TextParagraph paragraph, XElement? style, XElement? numbering)
+    {
+        var properties = new XElement(W + "pPr", style, WriteWordPagination(paragraph.Pagination), numbering,
+            paragraph.SuppressLineNumbering ? new XElement(W + "suppressLineNumbers") : null,
+            WriteWordTabs(paragraph.Layout),
+            ParagraphFlag("kinsoku", paragraph.Typography?.UseKinsoku),
+            ParagraphFlag("autoSpaceDE", paragraph.Typography?.SpaceLatin),
+            ParagraphFlag("autoSpaceDN", paragraph.Typography?.SpaceDigits),
+            ParagraphFlag("snapToGrid", paragraph.Typography?.SnapToGrid),
+            WriteWordSpacing(paragraph.Layout),
+            WriteWordParagraphIndent(paragraph.Layout, paragraph.Numbering));
+        if (paragraph.ExplicitAlignment || paragraph.Alignment != ParagraphAlignment.Left)
+            properties.Add(WriteWordStyleAlignment(paragraph.Alignment));
+        if (paragraph.OutlineLevel is { } level)
+            properties.Add(new XElement(W + "outlineLvl", new XAttribute(W + "val", level == 0 ? 9 : level - 1)));
+        if (paragraph.Proofing is { } proofing && (proofing.Language is not null || proofing.Disabled))
+            properties.Add(new XElement(W + "rPr", WriteProofingProperties(proofing.Language, proofing.Disabled)));
+        return properties;
+
         static XElement? ParagraphFlag(string name, bool? enabled) => enabled is { } value
             ? new XElement(W + name, new XAttribute(W + "val", value ? "1" : "0")) : null;
     }
@@ -893,6 +907,10 @@ internal static partial class OpenXmlFormat
         ParagraphRole.Title => "Title", ParagraphRole.Heading => "Heading1", ParagraphRole.Subheading => "Heading2",
         ParagraphRole.Caption => "Caption", _ => "Normal"
     };
+
+    internal static string? WordParagraphStyleName(TextParagraph paragraph)
+        => paragraph.StyleId ?? (paragraph.Numbering?.ParagraphStyleId is { Length: > 0 } listStyle
+            ? listStyle : paragraph.Role == ParagraphRole.Body ? null : RoleName(paragraph.Role));
 
     private static XElement WriteRun(TextRun run)
     {

@@ -87,7 +87,9 @@ else
 
 同格式保存时，`DOC-PACKAGE-PRESERVED` 表示可以在原包写入正文和表格中已有纯文本段落的修改。用 `WordSdk.PreviewReplace` 和 `WordSdk.ApplyReplace` 替换文字可沿用已有字符格式。对包含单个段落的单元格，`WordSdk.SetTableCellText` 可填入或清空文字，合并格按其首格更新。原包保留表格网格、合并关系、嵌套位置、页眉页脚、VBA 及未涉及的部件。Strict DOCX 沿用原方言。 [WordprocessingML 表格单元格](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecell?view=openxml-3.0.1)
 
-源包级数字签名、需要重建的表格结构和复杂段落走兼容性预览。使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
+`ReplaceParagraphs` 可在保留现有顺序和锚点的前提下插入、删除、拆分和合并正文中的普通段落。保留现有段落的 `Id`，为新增段落分配新 `Id`。沿用现有 `TextListAssignment` 可继续原生编号。连续保存会更新正文位置映射，并保留表格和分节已有的标识。 [WordprocessingML 正文](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.body?view=openxml-3.0.1)
+
+源包级数字签名、分节或表格结构变化以及需要重建的复杂段落走兼容性预览。使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
 
 ## Word 查找与替换
 

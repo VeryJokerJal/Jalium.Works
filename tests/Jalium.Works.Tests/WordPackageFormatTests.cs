@@ -123,12 +123,82 @@ public sealed class WordPackageFormatTests
             Assert.True(body.Runs[0].Format.Bold);
             Assert.True(body.Runs[^1].Format.Italic);
 
-            var appended = WordSdk.GetDocument(reopened).Paragraphs.Add(new(Guid.NewGuid(), [new TextRun("New paragraph")]));
-            Apply(reopened, new ReplaceParagraphs(appended));
+            Apply(reopened, new SetTextSectionBreak(new(body.Id)));
             Assert.True(reopened.PreviewSave(file).RequiresConfirmation);
             var current = await File.ReadAllBytesAsync(file);
             await Assert.ThrowsAsync<WorksSdkException>(() => reopened.SaveAsync(file));
             Assert.Equal(current, await File.ReadAllBytesAsync(file));
+        }
+        finally { File.Delete(file); }
+    }
+
+    [Fact]
+    public async Task BodyParagraphEditsPreserveTheOriginalPackageAndRebaseSubsequentSaves()
+    {
+        string file = Path.Combine(Path.GetTempPath(), $"works-word-paragraphs-{Guid.NewGuid():N}.docm");
+        try
+        {
+            var document = Document();
+            var opening = document.Paragraphs[0];
+            var left = TextParagraph.Create("First half ");
+            var right = new TextParagraph(Guid.NewGuid(), [new("second half", new TextFormat(Italic: true))]);
+            var sectionEnd = TextParagraph.Create("End of section");
+            var tableAnchor = TextParagraph.Create("Project register");
+            var cell = new TextTableCell(Guid.NewGuid(), [TextParagraph.Create("Open")]);
+            var table = new TextTable(Guid.NewGuid(), tableAnchor.Id, [95], [new(Guid.NewGuid(), [cell])]);
+            await using var seed = WordSdk.FromDocument(document with
+            {
+                Paragraphs = [opening, left, right, sectionEnd, tableAnchor],
+                SectionBreaks = [new(sectionEnd.Id, TextSectionStart.NextPage)],
+                Tables = [table],
+                VbaProject = Project()
+            });
+            await File.WriteAllBytesAsync(file, await Copy(seed, WorksFormat.Docm));
+            using (var package = ZipFile.Open(file, ZipArchiveMode.Update))
+            {
+                using var part = package.CreateEntry("customXml/paragraph-metadata.xml").Open();
+                part.Write("<record xmlns=\"urn:works:test\">Original metadata</record>"u8);
+            }
+            var original = Parts(file);
+            await using var session = await WordSdk.OpenAsync(file);
+            var loaded = WordSdk.GetDocument(session);
+            var first = loaded.Paragraphs[0];
+            var splitOff = new TextParagraph(Guid.NewGuid(), [first.Runs[^1]]);
+            var lead = TextParagraph.Create("Opening note");
+            var closing = TextParagraph.Create("Next\tstep");
+            Apply(session, new ReplaceParagraphs(
+            [
+                lead, first with { Runs = first.Runs.RemoveAt(first.Runs.Length - 1) }, splitOff,
+                loaded.Paragraphs[1] with { Runs = loaded.Paragraphs[1].Runs.AddRange(loaded.Paragraphs[2].Runs) },
+                loaded.Paragraphs[3], loaded.Paragraphs[4], closing
+            ]));
+            AssertNativeSave(session, file);
+            await session.SaveAsync(file);
+
+            var afterFirstSave = WordSdk.GetDocument(session).Paragraphs;
+            Apply(session, new ReplaceParagraphs(afterFirstSave.SetItem(afterFirstSave.Length - 1, closing with { Runs = [new("Next\taction")] })));
+            Assert.True(WordSdk.SetTableCellText(session, table.Id, new(0, 0), "Closed").Changed);
+            AssertNativeSave(session, file);
+            await session.SaveAsync(file);
+
+            await using var reopened = await WordSdk.OpenAsync(file);
+            var result = WordSdk.GetDocument(reopened);
+            Assert.Equal(new[] { lead.Id, opening.Id, splitOff.Id, left.Id, sectionEnd.Id, tableAnchor.Id, closing.Id },
+                result.Paragraphs.Select(paragraph => paragraph.Id));
+            Assert.Equal(new[] { "Opening note", "Budget draft", " review", "First half second half", "End of section", "Project register", "Next\taction" },
+                result.Paragraphs.Select(paragraph => paragraph.Text));
+            Assert.True(result.Paragraphs[1].Runs[0].Format.Bold);
+            Assert.True(result.Paragraphs[2].Runs[0].Format.Italic);
+            Assert.True(result.Paragraphs[3].Runs[^1].Format.Italic);
+            Assert.Equal(sectionEnd.Id, Assert.Single(result.SectionBreaks).AfterParagraphId);
+            var restoredTable = Assert.Single(result.Tables);
+            Assert.Equal(tableAnchor.Id, restoredTable.AfterParagraphId);
+            Assert.Equal(cell.Id, restoredTable.Rows[0].Cells[0].Id);
+            Assert.Equal("Closed", restoredTable.Rows[0].Cells[0].Paragraphs[0].Text);
+            var saved = Parts(file);
+            Assert.Equal(original.Keys.Order(), saved.Keys.Order());
+            foreach (var part in original)
+                if (part.Key is not ("word/document.xml" or "jalium/identities.xml")) Assert.Equal(part.Value, saved[part.Key]);
         }
         finally { File.Delete(file); }
     }
@@ -196,13 +266,13 @@ public sealed class WordPackageFormatTests
             Assert.DoesNotContain(reopened.PreviewSave(file).Notices, notice => notice.Code == "DOC-PACKAGE-PRESERVED");
         }
         finally { File.Delete(file); }
+    }
 
-        static void AssertNativeSave(WorksSession session, string path)
-        {
-            var preview = session.PreviewSave(path);
-            Assert.False(preview.RequiresConfirmation);
-            Assert.Contains(preview.Notices, item => item.Code == "DOC-PACKAGE-PRESERVED");
-        }
+    private static void AssertNativeSave(WorksSession session, string path)
+    {
+        var preview = session.PreviewSave(path);
+        Assert.DoesNotContain(preview.Notices, item => item.Impact == CompatibilityImpact.PotentialLoss);
+        Assert.Contains(preview.Notices, item => item.Code == "DOC-PACKAGE-PRESERVED");
     }
 
     private static TextDocument Document() => new(Guid.NewGuid(),

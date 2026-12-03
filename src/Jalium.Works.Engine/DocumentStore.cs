@@ -171,7 +171,7 @@ public static partial class DocumentStore
             if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
                 throw new IOException("当前格式有保真差异。请将编辑结果另存到新文件，源文件会保留。");
 
-            byte[] bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, cancellationToken)
+            var (bytes, savedWordLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, cancellationToken)
                 .ConfigureAwait(false);
 
             await WithDestinationAsync(target, async () =>
@@ -198,7 +198,7 @@ public static partial class DocumentStore
                 plan.KeepsSource && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
                     ? plan.ExactCopy ? capture.Source!.NativeVersion : SchemaVersion : null,
                 StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows, WorkbookLayout: layout,
-                WordLayout: plan.KeepsSource ? capture.Source?.WordLayout : null));
+                WordLayout: plan.KeepsSource ? savedWordLayout ?? capture.Source?.WordLayout : null));
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
         }
         finally
@@ -233,7 +233,7 @@ public static partial class DocumentStore
         if (preview.RequiresNewDestination || preview.RequiresConfirmation && !allowLoss)
             throw new CompatibilityException(preview);
         cancellationToken.ThrowIfCancellationRequested();
-        var bytes = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, cancellationToken).ConfigureAwait(false);
+        var (bytes, _) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
         return new WriteReceipt(capture.Snapshot.Revision, format, Digest(bytes), bytes.Length, false, preview);
     }
@@ -369,20 +369,20 @@ public static partial class DocumentStore
         (current?.Additional ?? book.AdditionalWindows).Select(window => window.Id)
             .SequenceEqual((stored?.Additional ?? original.AdditionalWindows).Select(window => window.Id));
 
-    private static async Task<byte[]> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
+    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout)> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
         WorkbookSaveView view, SourceSavePlan plan, CancellationToken token)
     {
         if (!plan.KeepsSource)
-            return await Task.Run(() => Write(WithSavedViews(document, view), format, token), token).ConfigureAwait(false);
+            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token), token).ConfigureAwait(false), null);
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
-        if (plan.ExactCopy) return bytes;
+        if (plan.ExactCopy) return (bytes, null);
         if (plan.TextEdits is { } textEdits)
-            return await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, format, token), token).ConfigureAwait(false);
-        return await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
+            return await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, source!.WordLayout!, format, token), token).ConfigureAwait(false);
+        return (await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
-                plan.PatchViews, plan.CellEdits, plan.Structure, source.WorkbookLayout, token), token).ConfigureAwait(false);
+                plan.PatchViews, plan.CellEdits, plan.Structure, source.WorkbookLayout, token), token).ConfigureAwait(false), null);
     }
 
     private static OfficeDocument WithSavedViews(OfficeDocument document, WorkbookSaveView view)
@@ -428,9 +428,11 @@ public static partial class DocumentStore
     {
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         plan = PlanSourceSave(document, source, format, view, originalNotices);
-        if (plan.TextEdits is not null)
+        if (plan.TextEdits is { } textEdits)
             return new SavePreview(format, [new("DOC-PACKAGE-PRESERVED", "Word 内容", CompatibilityImpact.Information,
-                "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。")]);
+                textEdits.Structure is null
+                    ? "保存将更新原包中的正文或表格文字。源文件的格式、关系和无关部件会随文件保留。"
+                    : "保存将在原包插入或删除正文段落并更新文字，继续使用原文件的表格、分节和相关部件。")]);
         if (plan.Structure is { } structure)
             return new SavePreview(format, [new("XLS-PACKAGE-STRUCTURE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将在原包中更新编辑区域、表格、引用和绘图坐标。"),

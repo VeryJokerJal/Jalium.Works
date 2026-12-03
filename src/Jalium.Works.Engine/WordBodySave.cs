@@ -4,9 +4,14 @@ using System.Xml;
 
 namespace Jalium.Works.Engine;
 
-internal sealed record WordPackageLayout(ImmutableDictionary<Guid, int> TextParagraphs);
+internal sealed record WordPackageLayout(ImmutableDictionary<Guid, WordSourceParagraph> TextParagraphs,
+    ImmutableArray<WordSourceBodyBlock> Body, ImmutableDictionary<Guid, int> ListIds, ImmutableHashSet<string> CharacterStyles);
 
-internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs)
+internal readonly record struct WordSourceParagraph(int Position, bool Literal, bool CanRewriteRuns);
+internal readonly record struct WordSourceBodyBlock(int ParagraphCount, bool CanRemove, bool FinalSection);
+
+internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Paragraphs,
+    ImmutableArray<WordParagraphRunChange> RunChanges, WordBodyStructureSave? Structure)
 {
     internal static WordBodySave? ForChanges(TextDocument before, TextDocument after, WordPackageLayout layout)
     {
@@ -24,36 +29,56 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
             } != before)
             return null;
         var changes = ImmutableArray.CreateBuilder<WordParagraphTextChange>();
-        if (!CollectParagraphs(before.Paragraphs, after.Paragraphs) || !CollectTables(before.Tables, after.Tables))
+        var runChanges = ImmutableArray.CreateBuilder<WordParagraphRunChange>();
+        WordBodyStructureSave? structure = null;
+        if (before.Paragraphs == after.Paragraphs || (layout.Body.Any(block => block.ParagraphCount != 0) &&
+            before.Paragraphs.Select(paragraph => paragraph.Id).SequenceEqual(after.Paragraphs.Select(paragraph => paragraph.Id))))
+        {
+            if (!CollectParagraphs(before.Paragraphs, after.Paragraphs)) return null;
+        }
+        else
+        {
+            structure = WordBodyStructureSave.ForChanges(before, after, layout,
+                (previous, current) => CollectParagraph(previous, current, structureChanged: true));
+            if (structure is null) return null;
+        }
+        if (!CollectTables(before.Tables, after.Tables))
             return null;
-        return new(changes.ToImmutable());
+        return new(changes.ToImmutable(), runChanges.ToImmutable(), structure);
 
         bool CollectParagraphs(ImmutableArray<TextParagraph> originals, ImmutableArray<TextParagraph> updates)
         {
             if (originals == updates) return true;
             if (originals.Length != updates.Length) return false;
             for (int index = 0; index < originals.Length; index++)
+                if (!CollectParagraph(originals[index], updates[index])) return false;
+            return true;
+        }
+
+        bool CollectParagraph(TextParagraph previous, TextParagraph current, bool structureChanged = false)
+        {
+            if (current == previous) return true;
+            if (current with
+                {
+                    Runs = previous.Runs,
+                    Links = ReuseUnchanged(previous.Links, current.Links),
+                    Bookmarks = ReuseUnchanged(previous.Bookmarks, current.Bookmarks),
+                    Fields = ReuseUnchanged(previous.Fields, current.Fields)
+                } != previous)
+                return false;
+            if (current.Runs.AsSpan().SequenceEqual(previous.Runs.AsSpan())) return true;
+            if (!layout.TextParagraphs.TryGetValue(previous.Id, out var source) || structureChanged && !source.CanRewriteRuns)
+                return false;
+            var baseline = GroupText(previous.Runs);
+            var edited = GroupText(current.Runs);
+            if (source.Literal && !baseline.IsDefault && !edited.IsDefault && (baseline.IsEmpty || edited.IsEmpty ||
+                baseline.Select(group => group.Format).SequenceEqual(edited.Select(group => group.Format))))
             {
-                var previous = originals[index];
-                var current = updates[index];
-                if (current == previous) continue;
-                if (current with
-                    {
-                        Runs = previous.Runs,
-                        Links = ReuseUnchanged(previous.Links, current.Links),
-                        Bookmarks = ReuseUnchanged(previous.Bookmarks, current.Bookmarks),
-                        Fields = ReuseUnchanged(previous.Fields, current.Fields)
-                    } != previous)
-                    return false;
-                if (current.Runs.AsSpan().SequenceEqual(previous.Runs.AsSpan())) continue;
-                if (!layout.TextParagraphs.TryGetValue(previous.Id, out int position)) return false;
-                var baseline = GroupText(previous.Runs);
-                var edited = GroupText(current.Runs);
-                if (baseline.IsDefault || edited.IsDefault || !baseline.IsEmpty && !edited.IsEmpty &&
-                    !baseline.Select(group => group.Format).SequenceEqual(edited.Select(group => group.Format)))
-                    return false;
-                if (!baseline.SequenceEqual(edited)) changes.Add(new(position, baseline, edited));
+                if (!baseline.SequenceEqual(edited)) changes.Add(new(source.Position, baseline, edited));
+                return true;
             }
+            if (!source.CanRewriteRuns || !CanWriteRuns(current.Runs)) return false;
+            runChanges.Add(new(source.Position, current));
             return true;
         }
 
@@ -94,6 +119,19 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
     private static ImmutableArray<T> ReuseUnchanged<T>(ImmutableArray<T> original, ImmutableArray<T> edited) where T : IEquatable<T> =>
         original == edited || original.AsSpan().SequenceEqual(edited.AsSpan()) ? original : edited;
 
+    internal static bool CanWriteRuns(ImmutableArray<TextRun> runs)
+    {
+        foreach (var run in runs)
+        {
+            if (run.Picture is not null || run.Equation is not null || run.ContentControl is not null) return false;
+            var text = run.Text.Replace(TextParagraphPagination.PageBreak.ToString(), "")
+                .Replace(TextColumnLayout.Break.ToString(), "");
+            try { XmlConvert.VerifyXmlChars(text); }
+            catch (XmlException) { return false; }
+        }
+        return true;
+    }
+
     private static ImmutableArray<WordTextGroup> GroupText(ImmutableArray<TextRun> runs)
     {
         var groups = ImmutableArray.CreateBuilder<WordTextGroup>();
@@ -123,4 +161,5 @@ internal sealed record WordBodySave(ImmutableArray<WordParagraphTextChange> Para
 internal sealed record WordParagraphTextChange(int Position,
     ImmutableArray<WordTextGroup> Before, ImmutableArray<WordTextGroup> After);
 
+internal sealed record WordParagraphRunChange(int Position, TextParagraph Paragraph);
 internal sealed record WordTextGroup(TextFormat Format, string Text);

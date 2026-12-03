@@ -114,6 +114,8 @@ internal static partial class OpenXmlFormat
 
         internal ImmutableArray<TextListStyle> Styles => _sharedStyles.Values.ToImmutableArray();
         internal ImmutableArray<TextListInstance> Lists => _lists.Values.ToImmutableArray();
+        internal ImmutableDictionary<Guid, int> NativeListIds => _lists.GroupBy(pair => pair.Value.Id)
+            .Where(group => group.Count() == 1).ToImmutableDictionary(group => group.Key, group => group.Single().Key);
 
         private static bool SameDefinition(TextListStyle left, TextListStyle right)
         {
@@ -305,12 +307,10 @@ internal static partial class OpenXmlFormat
 
         internal XElement? WriteParagraphStyle(TextParagraph paragraph)
         {
-            if (paragraph.StyleId is { } named)
-                return Property("pStyle", named);
-            if (paragraph.Numbering?.ParagraphStyleId is not { Length: > 0 } style)
-                return paragraph.Role == ParagraphRole.Body ? null : Property("pStyle", RoleName(paragraph.Role));
-            _paragraphStyles.TryAdd(style, paragraph.Role);
-            return Property("pStyle", style);
+            string? style = WordParagraphStyleName(paragraph);
+            if (paragraph.StyleId is null && paragraph.Numbering?.ParagraphStyleId is { Length: > 0 } listStyle)
+                _paragraphStyles.TryAdd(listStyle, paragraph.Role);
+            return style is null ? null : Property("pStyle", style);
         }
 
         internal XElement? WriteNumbering(TextListAssignment? value) => value is null ? null :

@@ -8,49 +8,142 @@ internal static partial class OpenXmlFormat
 {
     private static void RememberWordParagraph(Dictionary<XElement, Guid>? editable, XElement paragraph, Guid id)
     {
-        if (editable is not null && WordLiteralTextNodes(paragraph) is not null) editable.Add(paragraph, id);
+        editable?.Add(paragraph, id);
     }
 
-    private static WordPackageLayout IndexWordParagraphs(XElement body, Dictionary<XElement, Guid> editable, CancellationToken token)
+    private static ImmutableDictionary<Guid, WordSourceParagraph> IndexWordParagraphs(XElement body,
+        Dictionary<XElement, Guid> editable, ImmutableHashSet<string> characterStyles, CancellationToken token)
     {
-        var positions = ImmutableDictionary.CreateBuilder<Guid, int>();
+        var positions = ImmutableDictionary.CreateBuilder<Guid, WordSourceParagraph>();
         int position = 0;
         foreach (var paragraph in body.Descendants(body.Name.Namespace + "p"))
         {
             token.ThrowIfCancellationRequested();
-            if (editable.TryGetValue(paragraph, out Guid id)) positions.Add(id, position);
+            if (editable.TryGetValue(paragraph, out Guid id))
+            {
+                var ns = paragraph.Name.Namespace;
+                bool knownStyles = paragraph.Elements(ns + "r").All(run =>
+                    Attr(Child(Child(run, "rPr"), "rStyle"), "val") is not { } style || characterStyles.Contains(style));
+                if (knownStyles)
+                {
+                    bool literal = ReadWordLiteralTextNodes(paragraph, null);
+                    bool rewritable = paragraph.Parent == body && CanRewriteWordRuns(paragraph);
+                    if (literal || rewritable) positions.Add(id, new(position, literal, rewritable));
+                }
+            }
             position++;
         }
-        return new(positions.ToImmutable());
+        return positions.ToImmutable();
     }
 
     private static XElement[]? WordLiteralTextNodes(XElement paragraph)
     {
-        var ns = paragraph.Name.Namespace;
-        if (paragraph.Name != ns + "p") return null;
         var texts = new List<XElement>();
+        return ReadWordLiteralTextNodes(paragraph, texts) ? texts.ToArray() : null;
+    }
+
+    private static bool ReadWordLiteralTextNodes(XElement paragraph, List<XElement>? texts)
+    {
+        var ns = paragraph.Name.Namespace;
+        if (paragraph.Name != ns + "p") return false;
         bool first = true;
         foreach (var element in paragraph.Elements())
         {
             if (first && element.Name == ns + "pPr") { first = false; continue; }
             first = false;
-            if (element.Name != ns + "r") return null;
+            if (element.Name != ns + "r") return false;
             bool opening = true;
             foreach (var text in element.Elements())
             {
                 if (opening && text.Name == ns + "rPr" && text.Element(ns + "rPrChange") is null) { opening = false; continue; }
                 opening = false;
                 if (text.Name != ns + "t" || text.Nodes().Any(node => node is not XText) ||
-                    text.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != XNamespace.Xml + "space")) return null;
-                if (text.Value.Length != 0) texts.Add(text);
+                    text.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration && attribute.Name != XNamespace.Xml + "space")) return false;
+                if (texts is not null && text.Value.Length != 0) texts.Add(text);
             }
         }
-        return texts.ToArray();
+        return true;
     }
 
-    internal static byte[] PatchWordBody(byte[] bytes, WordBodySave edit, DocumentFormat format, CancellationToken token)
+    private static WordSourceBodyBlock DescribeWordBodyBlock(XElement element, XNamespace ns, int paragraphs, bool last)
     {
-        if (edit.Paragraphs.IsEmpty) return bytes;
+        var properties = element.Element(ns + "pPr");
+        bool removable = element.Name == ns + "p" && paragraphs == 1 &&
+            element.Attributes().All(attribute => IsWordRevisionId(attribute, ns) ||
+                attribute.Name.Namespace == Word14 && attribute.Name.LocalName is "paraId" or "textId") &&
+            (properties is null || properties.DescendantsAndSelf().All(node => node.Name.Namespace == ns &&
+                node.Name.LocalName is not ("sectPr" or "pPrChange" or "rPrChange") &&
+                node.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name.Namespace == ns)));
+        return new(paragraphs, removable, last && element.Name == ns + "sectPr");
+    }
+
+    private static bool IsWordRevisionId(XAttribute attribute, XNamespace ns)
+        => attribute.IsNamespaceDeclaration || attribute.Name.Namespace == ns &&
+            attribute.Name.LocalName is "rsidR" or "rsidRPr" or "rsidRDefault" or "rsidP" or "rsidDel";
+
+    private static bool CanRewriteWordRuns(XElement paragraph)
+    {
+        var ns = paragraph.Name.Namespace;
+        int spelling = 0, grammar = 0;
+        var elements = paragraph.Elements();
+        if (elements.FirstOrDefault()?.Name == ns + "pPr") elements = elements.Skip(1);
+        foreach (var element in elements)
+        {
+            if (element.Name == ns + "proofErr" && element.IsEmpty &&
+                element.Attributes().Count(attribute => !attribute.IsNamespaceDeclaration) == 1)
+            {
+                switch ((string?)element.Attribute(ns + "type"))
+                {
+                    case "spellStart": spelling++; break;
+                    case "spellEnd" when spelling > 0: spelling--; break;
+                    case "gramStart": grammar++; break;
+                    case "gramEnd" when grammar > 0: grammar--; break;
+                    default: return false;
+                }
+                continue;
+            }
+            if (element.Name != ns + "r" || !element.Attributes().All(attribute => IsWordRevisionId(attribute, ns)))
+                return false;
+            var properties = element.Element(ns + "rPr");
+            if (properties is not null && (properties != element.Elements().First() || !CanRewriteWordRunProperties(properties)))
+                return false;
+            foreach (var child in element.Elements().Where(child => child != properties))
+            {
+                if (child.Name == ns + "t" && child.Nodes().All(node => node is XText) &&
+                    child.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == XNamespace.Xml + "space"))
+                    continue;
+                if (!child.IsEmpty || child.Name.Namespace != ns) return false;
+                if ((child.Name.LocalName is "tab" or "lastRenderedPageBreak") &&
+                    child.Attributes().All(attribute => attribute.IsNamespaceDeclaration)) continue;
+                if (child.Name == ns + "br" && child.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+                    attribute.Name == ns + "type" && attribute.Value is "textWrapping" or "page" or "column")) continue;
+                return false;
+            }
+        }
+        return spelling == 0 && grammar == 0;
+    }
+
+    private static bool CanRewriteWordRunProperties(XElement properties)
+    {
+        if (properties.Attributes().Any(attribute => !attribute.IsNamespaceDeclaration)) return false;
+        if (!properties.HasElements) return true;
+        var equivalents = InWordNamespace(WriteWordRunFormat(ReadWordRunFormat(properties)), properties.Name.Namespace);
+        var seen = new HashSet<XName>();
+        foreach (var property in properties.Elements())
+        {
+            if (!seen.Add(property.Name) || equivalents.Element(property.Name) is not { } copy ||
+                !XNode.DeepEquals(property, copy) && !(property.Name.LocalName is "b" or "i" or "snapToGrid" &&
+                    property.IsEmpty && property.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+                        attribute.Name == property.Name.Namespace + "val" && attribute.Value is "0" or "1" or "true" or "false" or "on" or "off")))
+                return false;
+        }
+        return true;
+    }
+
+    internal static (byte[] Bytes, WordPackageLayout? Layout) PatchWordBody(byte[] bytes, WordBodySave edit,
+        WordPackageLayout layout, DocumentFormat format, CancellationToken token)
+    {
+        if (edit is { Paragraphs.IsEmpty: true, RunChanges.IsEmpty: true, Structure: null }) return (bytes, null);
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures || package.IdentityPart is not null && !package.IdentityIsReadable)
             throw new InvalidDataException("原生 Word 包的签名或标识无法在正文编辑后保留。");
@@ -68,9 +161,71 @@ internal static partial class OpenXmlFormat
                 throw InvalidParagraph();
             PatchWordParagraph(paragraphs[change.Position], text, change, token);
         }
+        foreach (var change in edit.RunChanges)
+        {
+            token.ThrowIfCancellationRequested();
+            if ((uint)change.Position >= paragraphs.Length || paragraphs[change.Position].Parent != body ||
+                !CanRewriteWordRuns(paragraphs[change.Position])) throw InvalidParagraph();
+            var paragraph = paragraphs[change.Position];
+            var ns = paragraph.Name.Namespace;
+            paragraph.Elements().Where(child => child.Name == ns + "r" || child.Name == ns + "proofErr").Remove();
+            paragraph.Add(change.Paragraph.Runs.Select(run => InWordNamespace(WriteProofedRun(run, change.Paragraph.Proofing), ns)));
+        }
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase) { [part] = root };
-        PreservePackageIdentityScope(package, parts, "jalium/word-identities");
-        return WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token);
+        string identities = PreservePackageIdentityScope(package, parts, "jalium/word-identities");
+        WordPackageLayout? saved = null;
+        if (edit.Structure is not null || !edit.RunChanges.IsEmpty)
+        {
+            var editable = new Dictionary<XElement, Guid>(layout.TextParagraphs.Count, ReferenceEqualityComparer.Instance);
+            foreach (var (id, source) in layout.TextParagraphs) editable.Add(paragraphs[source.Position], id);
+            if (edit.Structure is { } structure)
+            {
+                RewriteWordBody(body, structure, editable, token);
+                var table = PackageXml(package, parts, identities);
+                table.Elements(Id + "object").Where(element => Attr(element, "key") is { } key &&
+                    key.StartsWith("paragraph:", StringComparison.Ordinal) && int.TryParse(key.AsSpan("paragraph:".Length), out _)).Remove();
+                for (int i = 0; i < structure.ParagraphIds.Length; i++)
+                    table.Add(new XElement(Id + "object", new XAttribute("key", $"paragraph:{i}"), new XAttribute("id", structure.ParagraphIds[i])));
+            }
+            var elements = body.Elements().ToArray();
+            var counts = edit.Structure?.SavedParagraphCounts;
+            if (elements.Length != (counts?.Length ?? layout.Body.Length)) throw InvalidParagraph();
+            var blocks = ImmutableArray.CreateBuilder<WordSourceBodyBlock>(elements.Length);
+            for (int i = 0; i < elements.Length; i++)
+                blocks.Add(DescribeWordBodyBlock(elements[i], body.Name.Namespace, counts?[i] ?? layout.Body[i].ParagraphCount, i == elements.Length - 1));
+            saved = layout with
+            {
+                TextParagraphs = IndexWordParagraphs(body, editable, layout.CharacterStyles, token),
+                Body = blocks.MoveToImmutable()
+            };
+        }
+        return (WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token), saved);
+    }
+
+    private static void RewriteWordBody(XElement body, WordBodyStructureSave structure,
+        Dictionary<XElement, Guid> editable, CancellationToken token)
+    {
+        var original = body.Elements().ToArray();
+        foreach (var insertion in structure.Insertions)
+        {
+            token.ThrowIfCancellationRequested();
+            var model = insertion.Paragraph;
+            var style = insertion.Style is { } name ? StyleProperty("pStyle", name) : null;
+            var numbering = insertion.NativeListId is { } list
+                ? new XElement(W + "numPr", StyleProperty("ilvl", model.Numbering!.Level), StyleProperty("numId", list)) : null;
+            var properties = WriteWordParagraphProperties(model, style, numbering);
+            var paragraph = InWordNamespace(new XElement(W + "p", properties.HasElements ? properties : null,
+                model.Runs.Select(run => WriteProofedRun(run, model.Proofing))), body.Name.Namespace);
+            if (insertion.BeforeBlock == original.Length) body.Add(paragraph);
+            else original[insertion.BeforeBlock].AddBeforeSelf(paragraph);
+            editable.Add(paragraph, model.Id);
+        }
+        foreach (int index in structure.Removals)
+        {
+            token.ThrowIfCancellationRequested();
+            if (original[index].Name != body.Name.Namespace + "p") throw InvalidParagraph();
+            original[index].Remove();
+        }
     }
 
     private static void PatchWordParagraph(XElement paragraph, XElement[] texts, WordParagraphTextChange change, CancellationToken token)
@@ -102,10 +257,12 @@ internal static partial class OpenXmlFormat
     }
 
     private static XElement WriteWordLiteralRun(WordTextGroup group, XNamespace target)
+        => InWordNamespace(WriteRun(new(group.Text, group.Format)), target);
+
+    private static XElement InWordNamespace(XElement root, XNamespace target)
     {
-        var run = WriteRun(new(group.Text, group.Format));
-        if (target == W) return run;
-        foreach (var element in run.DescendantsAndSelf())
+        if (target == W) return root;
+        foreach (var element in root.DescendantsAndSelf())
         {
             if (element.Name.Namespace == W) element.Name = target + element.Name.LocalName;
             foreach (var attribute in element.Attributes().Where(item => item.Name.Namespace == W).ToArray())
@@ -114,7 +271,7 @@ internal static partial class OpenXmlFormat
                 attribute.Remove();
             }
         }
-        return run;
+        return root;
     }
 
     private static void ReplaceWordText(ReadOnlySpan<XElement> texts, string before, string after)
