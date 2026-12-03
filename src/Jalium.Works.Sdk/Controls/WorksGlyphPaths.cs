@@ -30,6 +30,7 @@ internal static class WorksGlyphPaths
         ['\uE721'] = Outline("M16 10 A6 6 0 1 1 4 10 A6 6 0 1 1 16 10 M14.5 14.5 L20 20"), // Search
         ['\uECA5'] = Outline("M4 4 H10 V10 H4 Z M14 4 H20 V10 H14 Z M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z"), // Workspace
         ['\uE723'] = Outline("M8 14 L15 7 A2.4 2.4 0 0 1 18.4 10.4 L10.5 18.3 A4.3 4.3 0 0 1 4.4 12.2 L13 3.6 A5.5 5.5 0 0 1 20.8 11.4 L12 20.2"), // Attach
+        ['\uE724'] = Outline("M3 9 L21 3 L15 21 L10 14 Z M10 14 L21 3"), // Send
         ['\uE72B'] = Outline("M10 5 L3 12 L10 19 M3 12 H21"), // Back
         ['\uE72C'] = Outline("M20 8.5 A8 8 0 1 0 20 15.5 M20 3 V9 H14"), // Refresh
         ['\uE72D'] = Outline("M8 8 H5 Q3 8 3 10 V19 Q3 21 5 21 H17 Q19 21 19 19 V16 M9 14 C10 9 13 8 18 8 H21 M16.5 3.5 L21 8 L16.5 12.5"), // Share

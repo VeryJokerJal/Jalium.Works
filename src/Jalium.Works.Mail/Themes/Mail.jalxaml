@@ -206,7 +206,7 @@
                               Command="{Binding NewDraftCommand}" Margin="0,0,7,0" automation:AutomationProperties.Name="新建邮件" />
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="导入 EML" Icon="&#xE8E5;" Height="35"
                               Command="{Binding ImportCommand}" automation:AutomationProperties.Name="导入 EML 邮件" />
-              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE895;" Height="35"
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="收取邮件" Icon="&#xE72C;" Height="35"
                               Command="{Binding RefreshInboxCommand}" automation:AutomationProperties.Name="收取邮件" />
             </DockPanel>
           </Border>
