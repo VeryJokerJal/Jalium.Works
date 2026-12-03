@@ -45,4 +45,11 @@ public static partial class WordSdk
 
     public static Task<WorksSession> OpenAsync(Stream input, WorksOpenOptions options, CancellationToken cancellationToken = default) =>
         ProductSession.OpenAsync(WorksSdk.OpenAsync(input, options, cancellationToken), DocumentKind.Text);
+
+    public static Task<WorksSession> OpenProtectedAsync(string path, string password, CancellationToken cancellationToken = default) =>
+        ProductSession.OpenAsync(WorksSdk.OpenProtectedAsync(path, password, cancellationToken), DocumentKind.Text);
+
+    public static Task<WorksSession> OpenProtectedAsync(Stream input, WorksOpenOptions options, string password,
+        CancellationToken cancellationToken = default) =>
+        ProductSession.OpenAsync(WorksSdk.OpenProtectedAsync(input, options, password, cancellationToken), DocumentKind.Text);
 }

@@ -11,6 +11,6 @@ public static partial class DocumentStore
 
         string? title = capture.Path is { } path ? Path.GetFileNameWithoutExtension(path) : template.DisplayName;
         return new DocumentSession(workbook with { Id = Guid.NewGuid() }, notices: template.Notices,
-            displayName: title is null ? null : title + " 副本");
+            displayName: title is null ? null : title + " 副本", protection: capture.Protection);
     }
 }

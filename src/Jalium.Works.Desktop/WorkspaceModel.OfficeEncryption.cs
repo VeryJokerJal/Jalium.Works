@@ -1,0 +1,58 @@
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+
+namespace Jalium.Works.Desktop;
+
+internal sealed partial class WorkspaceModel
+{
+    private async Task<DocumentSession?> OpenOfficeSessionAsync(string path, bool allowPrompt)
+    {
+        try { return await DocumentStore.OpenAsync(path, _lifetime.Token); }
+        catch (OfficePasswordRequiredException)
+        {
+            if (!allowPrompt)
+            {
+                Inform("请从最近文件重新打开受密码保护的文档。");
+                return null;
+            }
+        }
+
+        string error = "";
+        while (await RequestOfficePasswordAsync("打开受保护的文档", Path.GetFileName(path), error, confirm: false) is { } password)
+        {
+            try { return await DocumentStore.OpenProtectedAsync(path, password, _lifetime.Token); }
+            catch (OfficePasswordIncorrectException rejected) { error = rejected.Message; }
+        }
+        return null;
+    }
+
+    private async Task<string?> RequestOfficePasswordAsync(string title, string message, string error, bool confirm)
+    {
+        var content = new OfficePasswordPrompt
+        {
+            Message = message, Error = error, RequiresConfirmation = confirm, MaximumLength = confirm ? 255 : 1024
+        };
+        var dialog = new ContentDialog
+        {
+            Title = title, Content = content, PrimaryButtonText = confirm ? "继续保存" : "打开",
+            CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
+        };
+        string? password = null;
+        dialog.Opened += (_, _) => content.FocusPassword();
+        dialog.PrimaryButtonClick += (_, e) => e.Cancel = !content.TryReadPassword(out password);
+        try { return await _window.ShowContentDialogAsync(dialog) == ContentDialogResult.Primary ? password : null; }
+        finally { content.Clear(); }
+    }
+
+    private async Task ClearRecoveryBeforeEncryptingAsync(WorkspaceDocument document)
+    {
+        await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+        try
+        {
+            File.Delete(document.RecoveryPath);
+            document.RecoveryRevision = -1;
+            document.RecoveryWorkbookView = null;
+        }
+        finally { _group.RecoveryGate.Release(); }
+    }
+}

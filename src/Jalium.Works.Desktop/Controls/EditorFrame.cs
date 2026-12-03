@@ -73,6 +73,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
         CloseCommand = new(() => _ = _workspace.Run(() => _workspace.CloseTabAsync(this)), () => !Busy);
         SaveCommand = new(() => _ = _workspace.Run(() => _workspace.SaveAsync(this)), () => !Busy);
         SaveAsCommand = new(() => _ = _workspace.Run(() => _workspace.SaveAsync(this, true)), () => !Busy);
+        SavePasswordCommand = new(() => _ = _workspace.Run(() => _workspace.SaveAsync(this, setPassword: true)),
+            () => Kind != DocumentKind.Pdf && !Busy);
         UndoCommand = new(Undo, () => Session.CanUndo && !Busy);
         RedoCommand = new(Redo, () => Session.CanRedo && !Busy);
         FindCommand = new(Editor.Find);
@@ -121,8 +123,10 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Notify(nameof(Tint));
     }
 
-    public string FileStatus => Busy ? "正在处理…" : Session.IsReadOnly ? "只读" : IsUncreated ? "尚未首次保存" :
-        Session.IsDirty ? "有未保存的修改" : "已保存到此设备";
+    public string FileStatus => Busy ? "正在处理…" : (Session.IsReadOnly ? "只读" : IsUncreated ? "尚未首次保存" :
+        Session.IsDirty ? "有未保存的修改" : "已保存到此设备") + (Session.IsPasswordProtected ? " · 有打开密码" : "");
+    public string PasswordActionLabel => Session.IsPasswordProtected ? "更改打开密码" : "设置打开密码";
+    public Visibility PasswordActionVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf);
     public string SaveLabel => Session.IsReadOnly ? "保存副本" : "保存";
     public string PageStatus => Editor.ViewStatus;
     public string SelectionSummary => Editor.ViewSelectionSummary;
@@ -146,6 +150,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public WorksCommand CloseCommand { get; }
     public WorksCommand SaveCommand { get; }
     public WorksCommand SaveAsCommand { get; }
+    public WorksCommand SavePasswordCommand { get; }
     public WorksCommand UndoCommand { get; }
     public WorksCommand RedoCommand { get; }
     public WorksCommand FindCommand { get; }
@@ -199,6 +204,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     private void NotifyStorageState()
     {
         Notify(nameof(FileStatus)); Notify(nameof(TabName));
+        Notify(nameof(PasswordActionLabel));
         Notify(nameof(IsUncreated)); Notify(nameof(IsModifiedFile)); Notify(nameof(HasPendingStorage));
     }
 
@@ -237,7 +243,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     private void Requery()
     {
-        CloseCommand.Requery(); SaveCommand.Requery(); SaveAsCommand.Requery(); UndoCommand.Requery();
+        CloseCommand.Requery(); SaveCommand.Requery(); SaveAsCommand.Requery(); SavePasswordCommand.Requery(); UndoCommand.Requery();
         RedoCommand.Requery(); ExportCommand.Requery(); ValidatePdfCommand.Requery(); PreviewCommand.Requery();
     }
 

@@ -19,6 +19,20 @@ SDK 包版本为 `0.38.0`，文档接口契约号为 `WorksSdk.ProtocolVersion =
 
 无窗口宿主可通过 `PublishAot` 发布。命令摘要、JWORK、恢复记录与 HTTP 契约使用生成的 JSON 元数据。桌面宿主可同时设置 `UseJaliumNativeAot`，链接 Jalium 原生归档。替换控件模板时，如果宿主添加了自己的字符串路径绑定，应保留这些路径访问的公开属性。[发布配置和示例](Aot.md)
 
+## Office 文件打开密码
+
+`WordSdk`、`ExcelSdk`、`PowerPointSdk` 和通用 `WorksSdk` 都提供 `OpenProtectedAsync` 的路径和流重载。支持采用 AES-CBC 和 SHA-1、SHA-256、SHA-384 或 SHA-512 的 Office Agile 密码文件。会话用 `IsPasswordProtected` 表示文件保护状态。
+
+```csharp
+await using var workbook = await ExcelSdk.OpenProtectedAsync(path, openingPassword, cancellationToken);
+await workbook.SaveAsync(path, cancellationToken: cancellationToken);
+await workbook.SaveProtectedAsync(path, replacementPassword, cancellationToken: cancellationToken);
+```
+
+普通保存沿用当前打开密码。用 `SaveProtectedAsync` 首次设置或更改密码，新写的加密封装使用 AES-256 和 SHA-512。`SaveProtectedCopyAsync` 为流生成独立的加密副本。模板会话可以交给各产品的 `CreateFromTemplate`，新文档继承模板的保护。
+
+缺少密码、密码错误和密文完整性检查失败分别返回 `OFFICE_PASSWORD_REQUIRED`、`OFFICE_PASSWORD_INCORRECT` 和 `OFFICE_ENCRYPTION_INTEGRITY`。明文输出需要确认 `OFFICE-ENCRYPTION-REMOVED`。当前支持范围为 Office Open XML 的 Agile 密码加密，旧版二进制 Office、Standard 加密和证书加密仍待支持。 [Microsoft Office 加密规范](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-offcrypto/)
+
 ## 编辑器视图
 
 图形宿主可以调用编辑器的 `CaptureViewState()`，将返回的产品视图对象保存到自己的设置。在新编辑器绑定 `SdkSession` 后调用 `RestoreViewState(state)`。缩放以 1 表示 100%，页码和幻灯片序号从 1 开始。滚动位置使用捕获时缩放比例下的设备无关像素。

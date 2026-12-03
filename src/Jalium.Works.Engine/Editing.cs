@@ -440,6 +440,7 @@ public sealed partial class DocumentSession
     private OfficeDocument? _savedDocument;
     private string? _path;
     private SourceFile? _source;
+    private OfficePackageEncryption? _protection;
     private string? _displayName;
     private string? _lastUndoGroup;
     private WorksheetTabSelection? _worksheetTabs;
@@ -455,7 +456,8 @@ public sealed partial class DocumentSession
 
     internal DocumentSession(OfficeDocument document, string? path = null, SourceFile? source = null,
         ImmutableArray<CompatibilityNotice> notices = default, bool readOnly = false, long revision = 0,
-        bool recovered = false, string? displayName = null, CancellationToken cancellationToken = default)
+        bool recovered = false, string? displayName = null, CancellationToken cancellationToken = default,
+        OfficePackageEncryption? protection = null)
     {
         DocumentValidation.Validate(document);
         if (document is PresentationDocument { Design: { } design } presentation)
@@ -478,6 +480,7 @@ public sealed partial class DocumentSession
         _savedDocument = (path is null && source is null) || recovered ? null : document;
         _path = path;
         _source = source;
+        _protection = protection;
         _displayName = displayName;
         IsReadOnly = readOnly;
         IsRecovered = recovered;
@@ -489,6 +492,7 @@ public sealed partial class DocumentSession
 
     public DocumentSnapshot Snapshot { get { lock (_gate) return _snapshot; } }
     public bool IsDirty { get { lock (_gate) return !ReferenceEquals(_savedDocument, _snapshot.Document); } }
+    public bool IsPasswordProtected { get { lock (_gate) return _protection is not null; } }
     public string? Path { get { lock (_gate) return _path; } }
     public DocumentFormat? SourceFormat { get { lock (_gate) return _source?.Format; } }
     public string? DisplayName { get { lock (_gate) return _displayName; } }
@@ -703,18 +707,19 @@ public sealed partial class DocumentSession
             throw new InvalidOperationException("当前文档以只读方式打开。");
     }
 
-    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorkbookSaveView View) Capture()
+    internal (DocumentSnapshot Snapshot, string? Path, SourceFile? Source, WorkbookSaveView View, OfficePackageEncryption? Protection) Capture()
     {
         lock (_gate)
-            return (_snapshot, _path, _source, new(_worksheetTabs, _splitViewOverrides, _workbookWindowChanges));
+            return (_snapshot, _path, _source, new(_worksheetTabs, _splitViewOverrides, _workbookWindowChanges), _protection);
     }
 
-    internal void MarkSaved(DocumentSnapshot snapshot, string path, SourceFile source)
+    internal void MarkSaved(DocumentSnapshot snapshot, string path, SourceFile source, OfficePackageEncryption? protection)
     {
         lock (_gate)
         {
             _path = path;
             _source = source;
+            _protection = protection;
             _displayName = null;
             _savedDocument = snapshot.Document;
             _lastUndoGroup = null;

@@ -7,7 +7,7 @@ internal sealed partial class WorkspaceModel
     internal static WorkspaceDocumentKey? StoredKey(DocumentTab tab, bool keepRecovery)
     {
         var path = tab.Session.Path;
-        var recoveryId = keepRecovery && tab.Session.IsDirty && !tab.Session.IsReadOnly
+        var recoveryId = keepRecovery && tab.Session.IsDirty && !tab.Session.IsReadOnly && !tab.Session.IsPasswordProtected
             ? WorkspaceDocumentKey.ReadRecoveryId(tab) : null;
         return path is not null || recoveryId is not null ? new(path, recoveryId) : null;
     }
@@ -92,7 +92,7 @@ internal sealed partial class WorkspaceModel
             document = FindOpenTab(file)?.Document;
             if (document is null)
             {
-                var session = await DocumentStore.OpenAsync(file, _lifetime.Token);
+                if (await OpenOfficeSessionAsync(file, allowPrompt: false) is not { } session) return null;
                 document = new(session, Path.GetFileNameWithoutExtension(file), Storage.RecoveryPath(Guid.NewGuid()));
             }
         }

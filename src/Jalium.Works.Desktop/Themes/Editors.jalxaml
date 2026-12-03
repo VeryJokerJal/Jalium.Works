@@ -35,6 +35,9 @@
                 <widgets:WorkButton Height="33" Content="导出 PDF" Command="{Binding ExportCommand}" Visibility="{Binding ExportVisibility}" />
                 <widgets:WorkButton Height="33" Content="合规验证" Command="{Binding ValidatePdfCommand}" Visibility="{Binding PdfValidationVisibility}" />
                 <widgets:WorkButton Height="33" Content="另存为" Command="{Binding SaveAsCommand}" Visibility="{Binding EditingVisibility}" />
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE72E;" Command="{Binding SavePasswordCommand}"
+                                    AccessibleName="{Binding PasswordActionLabel}" ToolTip="{Binding PasswordActionLabel}"
+                                    Visibility="{Binding PasswordActionVisibility}" />
                 <widgets:WorkButton Style="{StaticResource Works.Primary}" Height="33" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}"
                                   Padding="15,0" Margin="5,0,0,0" ToolTip="保存（Ctrl+S）" />
               </StackPanel>

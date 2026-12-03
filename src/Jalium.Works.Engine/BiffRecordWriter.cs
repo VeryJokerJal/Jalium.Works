@@ -12,7 +12,7 @@ internal sealed class BiffRecordWriter : IDisposable
 
     internal BiffRecordWriter() => _writer = new(_record, Encoding.Unicode, leaveOpen: true);
     internal int Position => (int)_stream.Position;
-    internal ReadOnlySpan<byte> Bytes => _stream.GetBuffer().AsSpan(0, Position);
+    internal ReadOnlyMemory<byte> Bytes => _stream.GetBuffer().AsMemory(0, Position);
 
     internal void Record(ushort type, Action<BinaryWriter>? payload = null)
     {

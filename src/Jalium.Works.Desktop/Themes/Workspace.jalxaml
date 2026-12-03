@@ -556,4 +556,39 @@
       </ControlTemplate>
     </Setter>
   </Style>
+
+  <Style TargetType="{x:Type works:OfficePasswordPrompt}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:OfficePasswordPrompt}">
+        <StackPanel MinWidth="310" MaxWidth="400">
+          <DockPanel LastChildFill="True" Margin="0,0,0,16">
+            <Border DockPanel.Dock="Left" Width="36" Height="36" CornerRadius="8" Margin="0,0,10,0"
+                    Background="{DynamicResource Works.BlueTint}">
+              <widgets:WorkGlyph Text="&#xE72E;" FontSize="17" Foreground="{DynamicResource Works.Blue}" />
+            </Border>
+            <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" VerticalAlignment="Center"
+                       Text="{TemplateBinding Message}" TextWrapping="Wrap" />
+          </DockPanel>
+          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="打开密码" Margin="0,0,0,5" />
+          <PasswordBox x:Name="PART_Password" Height="39" Padding="10,4" MaxLength="{TemplateBinding MaximumLength}"
+                       automation:AutomationProperties.Name="打开密码" />
+          <StackPanel x:Name="ConfirmationFields" Visibility="Collapsed" Margin="0,12,0,0">
+            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="确认打开密码" Margin="0,0,0,5" />
+            <PasswordBox x:Name="PART_Confirmation" Height="39" Padding="10,4" MaxLength="{TemplateBinding MaximumLength}"
+                         automation:AutomationProperties.Name="确认打开密码" />
+          </StackPanel>
+          <TextBlock x:Name="PasswordError" Style="{StaticResource Works.SecondaryText}" Text="{TemplateBinding Error}"
+                     Foreground="{DynamicResource Works.Red}" TextWrapping="Wrap" Margin="0,9,0,0" />
+        </StackPanel>
+        <ControlTemplate.Triggers>
+          <Trigger Property="RequiresConfirmation" Value="True">
+            <Setter TargetName="ConfirmationFields" Property="Visibility" Value="Visible" />
+          </Trigger>
+          <Trigger Property="Error" Value="">
+            <Setter TargetName="PasswordError" Property="Visibility" Value="Collapsed" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
 </ResourceDictionary>

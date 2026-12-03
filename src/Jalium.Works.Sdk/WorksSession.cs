@@ -67,6 +67,10 @@ public sealed class WorksSession : IAsyncDisposable
     {
         get { lock (_gate) { EnsureOpen(); return Engine.IsDirty; } }
     }
+    public bool IsPasswordProtected
+    {
+        get { lock (_gate) { EnsureOpen(); return Engine.IsPasswordProtected; } }
+    }
     public WorksSessionState State
     {
         get
@@ -294,6 +298,16 @@ public sealed class WorksSession : IAsyncDisposable
         CancellationToken cancellationToken = default)
         => Start(token => DocumentStore.WriteCopyAsync(Engine, output, format, allowLoss, token), cancellationToken, "save");
 
+    /// <summary>Saves the Office file with an opening password and commits the protection to this session.</summary>
+    public Task<WriteReceipt> SaveProtectedAsync(string path, string password, SaveOptions? options = null,
+        CancellationToken cancellationToken = default)
+        => Start(token => DocumentStore.SaveProtectedFileAsync(Engine, path, password, options, token), cancellationToken, "save");
+
+    /// <summary>Writes a password-protected Office copy to a stream.</summary>
+    public Task<WriteReceipt> SaveProtectedCopyAsync(Stream output, DocumentFormat format, string password, bool allowLoss = false,
+        CancellationToken cancellationToken = default)
+        => Start(token => DocumentStore.WriteProtectedCopyAsync(Engine, output, format, password, allowLoss, token), cancellationToken, "save");
+
     internal Task<WriteReceipt> SaveCompactPresentationCopyAsync(Stream output, DocumentFormat format, long? revision,
         bool allowLoss, CancellationToken cancellationToken) =>
         Start(token => DocumentStore.WriteCompactPresentationCopyAsync(Engine, output, format, revision, allowLoss, token),
@@ -315,8 +329,9 @@ public sealed class WorksSession : IAsyncDisposable
             ArgumentNullException.ThrowIfNull(output);
             if (!output.CanWrite)
                 throw new ArgumentException("输出流需要可写。", nameof(output));
-            if (!allowLoss && Compatibility.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
-                throw new CompatibilityException(new SavePreview(DocumentFormat.Pdf, Compatibility));
+            var notices = Engine.IsPasswordProtected ? Compatibility.Add(DocumentStore.PasswordProtectionLoss) : Compatibility;
+            if (!allowLoss && notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
+                throw new CompatibilityException(new SavePreview(DocumentFormat.Pdf, notices));
             var snapshot = GetSnapshot(revision);
             var source = WorksheetSource(snapshot);
             if (settings is { WorksheetSource: null } && source is not null) settings = settings with { WorksheetSource = source };

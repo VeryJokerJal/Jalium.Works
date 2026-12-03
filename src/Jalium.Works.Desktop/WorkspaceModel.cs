@@ -593,7 +593,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             return;
         try
         {
-            var session = await DocumentStore.OpenAsync(path, _lifetime.Token);
+            if (await OpenOfficeSessionAsync(path, allowPrompt: activate) is not { } session) return;
             AddSession(session, Path.GetFileNameWithoutExtension(path), activate);
             if (remember)
             {
@@ -655,26 +655,36 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             _ = Run(() => SaveAsync(active, asCopy));
     }
 
-    internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false, bool confirmExit = false)
+    internal async Task<bool> SaveAsync(DocumentTab tab, bool saveAs = false, bool confirmExit = false, bool setPassword = false)
     {
         if (_group.IsChangingWindows && !confirmExit || tab.Busy || !Tabs.Contains(tab) || !tab.Document.TryCommitInput())
             return false;
         tab.Busy = true;
-        try { return await SaveDocumentAsync(tab, saveAs); }
+        try
+        {
+            string? password = null;
+            if (setPassword)
+            {
+                password = await RequestOfficePasswordAsync(tab.PasswordActionLabel, "保存后的文件需要此密码才能打开。", "", confirm: true);
+                if (password is null) return false;
+            }
+            return await SaveDocumentAsync(tab, saveAs, password);
+        }
         finally { tab.Busy = false; }
     }
 
-    private async Task<bool> SaveDocumentAsync(DocumentTab tab, bool saveAs)
+    private async Task<bool> SaveDocumentAsync(DocumentTab tab, bool saveAs, string? password)
     {
         tab.Document.CaptureWorkbookBounds();
         string? current = tab.Session.Path;
         var currentPreview = current is null ? null : DocumentStore.PreviewSave(tab.Session, current);
-        bool upgradesWorks = currentPreview is { Format: DocumentFormat.Works, RequiresNewDestination: true };
+        bool upgradesWorks = password is null && currentPreview is { Format: DocumentFormat.Works, RequiresNewDestination: true };
         if (tab.Session.IsReadOnly)
             saveAs = true;
         var path = current;
         bool overwrite = false;
-        if (currentPreview is { RequiresConfirmation: true } or { RequiresNewDestination: true })
+        if (currentPreview is { RequiresConfirmation: true } or { RequiresNewDestination: true } ||
+            password is not null && currentPreview is { Format: var currentFormat } && !DocumentStore.SupportsPasswordProtection(currentFormat))
             saveAs = true;
 
         var doc = tab.Session.Snapshot.Document;
@@ -695,6 +705,12 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 WorkbookDocument workbook => PreferredWorkbookSaveFormat(tab.Session.SourceFormat, workbook),
                 _ => DocumentStore.DefaultFormat(doc.Kind)
             };
+            if (password is not null)
+            {
+                destinations = destinations?.Where(option => DocumentStore.SupportsPasswordProtection(option.Format)).ToArray()
+                    ?? throw new NotSupportedException("当前文档需要使用 Office Open XML 格式设置打开密码。");
+                if (!DocumentStore.SupportsPasswordProtection(preferred)) preferred = DocumentStore.DefaultFormat(doc.Kind);
+            }
             // The Linux portal selection returns the path without the changed file-type filter.
             bool chooseFormat = OperatingSystem.IsLinux() && destinations is not null;
             if (chooseFormat)
@@ -755,6 +771,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             var preview = DocumentStore.PreviewSave(tab.Session, path);
+            if (password is not null && !DocumentStore.SupportsPasswordProtection(preview.Format))
+                throw new NotSupportedException("请选择支持打开密码的 Office Open XML 格式。");
             if (preview.RequiresNewDestination)
                 throw new IOException(preview.Notices[0].Message);
             if (preview.RequiresConfirmation)
@@ -766,13 +784,20 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             }
             if (!tab.Document.TryCommitInput()) return false;
             tab.Document.CaptureWorkbookBounds();
-            var saved = await DocumentStore.SaveAsync(tab.Session, path, new SaveOptions(preview.RequiresConfirmation, overwrite), _lifetime.Token);
-            tab.Document.Rename(Path.GetFileNameWithoutExtension(saved));
+            var options = new SaveOptions(preview.RequiresConfirmation, overwrite);
+            if (password is not null)
+            {
+                await ClearRecoveryBeforeEncryptingAsync(tab.Document);
+                await DocumentStore.SaveProtectedFileAsync(tab.Session, path, password, options, _lifetime.Token);
+            }
+            else
+                await DocumentStore.SaveFileAsync(tab.Session, path, options, _lifetime.Token);
+            tab.Document.Rename(Path.GetFileNameWithoutExtension(path));
             tab.Document.RecoveryRevision = -1;
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
-            try { if (!tab.Session.IsDirty) File.Delete(tab.Document.RecoveryPath); }
+            try { if (!tab.Session.IsDirty || tab.Session.IsPasswordProtected) File.Delete(tab.Document.RecoveryPath); }
             finally { _group.RecoveryGate.Release(); }
-            Remember(saved, doc.Kind);
+            Remember(path, doc.Kind);
             await PersistAsync();
             Inform("");
             return true;
@@ -785,10 +810,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (tab.Busy)
             return;
         if (!tab.Editor.TryCommitPendingInput()) return;
-        if (tab.Session.Notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
+        var notices = tab.Session.IsPasswordProtected ? tab.Session.Notices.Add(DocumentStore.PasswordProtectionLoss) : tab.Session.Notices;
+        if (notices.Any(notice => notice.Impact == CompatibilityImpact.PotentialLoss))
         {
             var answer = await Prompt("导出当前可显示内容", "PDF 会使用当前编辑器的内容和版式。", "继续", null, "取消",
-                string.Join(Environment.NewLine, tab.Session.Notices.Select(n => "• " + n.Message).Distinct()));
+                string.Join(Environment.NewLine, notices.Select(n => "• " + n.Message).Distinct()));
             if (answer != ContentDialogResult.Primary)
                 return;
         }
@@ -1083,7 +1109,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             foreach (var tab in Tabs.ToArray())
             {
-                if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Busy)
+                if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Session.IsPasswordProtected || tab.Busy)
                     continue;
                 var document = tab.Document;
                 document.CaptureWorkbookBounds();

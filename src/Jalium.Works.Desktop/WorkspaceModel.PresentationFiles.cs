@@ -72,7 +72,7 @@ internal sealed partial class WorkspaceModel
         };
         if (picker.ShowDialog(_window) != true) return;
 
-        var template = await DocumentStore.OpenAsync(picker.FileName, _lifetime.Token);
+        if (await OpenOfficeSessionAsync(picker.FileName, allowPrompt: true) is not { } template) return;
         var session = template.Snapshot.Document.Kind switch
         {
             DocumentKind.Text => DocumentStore.CreateWordFromTemplate(template),

@@ -84,24 +84,38 @@ public static partial class DocumentStore
         _ => null
     };
 
-    public static async Task<DocumentSession> OpenAsync(string path, CancellationToken cancellationToken = default)
+    public static Task<DocumentSession> OpenAsync(string path, CancellationToken cancellationToken = default) =>
+        OpenFileAsync(path, null, cancellationToken);
+
+    public static Task<DocumentSession> OpenProtectedAsync(string path, string password, CancellationToken cancellationToken = default) =>
+        OpenFileAsync(path, password ?? throw new ArgumentNullException(nameof(password)), cancellationToken);
+
+    private static async Task<DocumentSession> OpenFileAsync(string path, string? password, CancellationToken cancellationToken)
     {
         var fullPath = Path.GetFullPath(path);
         var bytes = await ReadFileAsync(fullPath, cancellationToken).ConfigureAwait(false);
         return await Task.Run(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            var (document, format, notices, foreign) = Read(bytes, fullPath, cancellationToken,
-                out int? nativeVersion, out var workbookLayout, out var wordLayout);
+            var (document, format, notices, foreign) = Read(bytes, fullPath, password, MaximumFileBytes, cancellationToken,
+                out int? nativeVersion, out var workbookLayout, out var wordLayout, out var protection);
             bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
             return new DocumentSession(document, fullPath, new SourceFile(format, Digest(bytes), document, foreign, NativeVersion: nativeVersion,
                 WorkbookLayout: workbookLayout, WordLayout: wordLayout),
-                notices, readOnly, cancellationToken: cancellationToken);
+                notices, readOnly, cancellationToken: cancellationToken, protection: protection);
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    public static async Task<DocumentSession> OpenAsync(Stream input, string fileNameHint, bool readOnly = false,
-        int maximumBytes = MaximumFileBytes, CancellationToken cancellationToken = default)
+    public static Task<DocumentSession> OpenAsync(Stream input, string fileNameHint, bool readOnly = false,
+        int maximumBytes = MaximumFileBytes, CancellationToken cancellationToken = default) =>
+        OpenStreamAsync(input, fileNameHint, null, readOnly, maximumBytes, cancellationToken);
+
+    public static Task<DocumentSession> OpenProtectedAsync(Stream input, string fileNameHint, string password, bool readOnly = false,
+        int maximumBytes = MaximumFileBytes, CancellationToken cancellationToken = default) =>
+        OpenStreamAsync(input, fileNameHint, password ?? throw new ArgumentNullException(nameof(password)), readOnly, maximumBytes, cancellationToken);
+
+    private static async Task<DocumentSession> OpenStreamAsync(Stream input, string fileNameHint, string? password,
+        bool readOnly, int maximumBytes, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(input);
         ArgumentException.ThrowIfNullOrWhiteSpace(fileNameHint);
@@ -120,13 +134,13 @@ public static partial class DocumentStore
         byte[] bytes = temporary.ToArray();
         return await Task.Run(() =>
         {
-            var (document, format, notices, foreign) = Read(bytes, fileNameHint, cancellationToken,
-                out int? nativeVersion, out var workbookLayout, out var wordLayout);
+            var (document, format, notices, foreign) = Read(bytes, fileNameHint, password, maximumBytes, cancellationToken,
+                out int? nativeVersion, out var workbookLayout, out var wordLayout, out var protection);
             var detached = System.Runtime.InteropServices.ImmutableCollectionsMarshal.AsImmutableArray(bytes);
             return new DocumentSession(document, source: new SourceFile(format, Digest(bytes), document, foreign, detached, nativeVersion,
                 WorkbookLayout: workbookLayout, WordLayout: wordLayout),
                 notices: notices, readOnly: readOnly || document.Kind == DocumentKind.Pdf,
-                displayName: Path.GetFileNameWithoutExtension(fileNameHint), cancellationToken: cancellationToken);
+                displayName: Path.GetFileNameWithoutExtension(fileNameHint), cancellationToken: cancellationToken, protection: protection);
         }, cancellationToken).ConfigureAwait(false);
     }
 
@@ -138,13 +152,14 @@ public static partial class DocumentStore
         if (NeedsNewNativeDestination(capture.Source, capture.Snapshot.Document, samePath)) return ProtectedLegacySave();
         var preview = Preview(capture.Snapshot.Document, capture.Source, session.Notices,
             TargetFormat(target, capture.Path, capture.Source), capture.View, out _);
-        return ProtectBinaryWorkbookSource(preview, capture.Source, samePath);
+        return ProtectBinaryWorkbookSource(PreviewPasswordProtection(preview, capture.Protection), capture.Source, samePath);
     }
 
     public static SavePreview PreviewSave(DocumentSession session, DocumentFormat format)
     {
         var capture = session.Capture();
-        return Preview(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.View, out _);
+        return PreviewPasswordProtection(Preview(capture.Snapshot.Document, capture.Source, session.Notices, format, capture.View, out _),
+            capture.Protection);
     }
 
     public static async Task<string> SaveAsync(DocumentSession session, string path, SaveOptions? options = null,
@@ -155,8 +170,16 @@ public static partial class DocumentStore
         return target;
     }
 
-    public static async Task<WriteReceipt> SaveFileAsync(DocumentSession session, string path, SaveOptions? options = null,
-        CancellationToken cancellationToken = default)
+    public static Task<WriteReceipt> SaveFileAsync(DocumentSession session, string path, SaveOptions? options = null,
+        CancellationToken cancellationToken = default) =>
+        SaveFileAsync(session, path, options, null, cancellationToken);
+
+    public static Task<WriteReceipt> SaveProtectedFileAsync(DocumentSession session, string path, string password,
+        SaveOptions? options = null, CancellationToken cancellationToken = default) =>
+        SaveFileAsync(session, path, options, password ?? throw new ArgumentNullException(nameof(password)), cancellationToken);
+
+    private static async Task<WriteReceipt> SaveFileAsync(DocumentSession session, string path, SaveOptions? options,
+        string? password, CancellationToken cancellationToken)
     {
         var target = Path.GetFullPath(path);
         options ??= new SaveOptions();
@@ -170,15 +193,18 @@ public static partial class DocumentStore
             if (samePath && session.IsReadOnly)
                 throw new IOException("原文件处于只读模式，请使用另存副本。");
             var format = TargetFormat(target, capture.Path, capture.Source);
+            CheckPasswordProtectionFormat(format, password);
             var document = capture.Snapshot.Document;
             var preview = Preview(document, capture.Source, session.Notices, format, capture.View, out var plan);
-            preview = ProtectBinaryWorkbookSource(preview, capture.Source, samePath);
+            preview = ProtectBinaryWorkbookSource(PreviewPasswordProtection(preview, capture.Protection), capture.Source, samePath);
             if (preview.RequiresNewDestination || preview.RequiresConfirmation && !options.AllowLoss)
                 throw new CompatibilityException(preview);
             if (samePath && preview.RequiresConfirmation && capture.Source is { FromExternal: true })
                 throw new IOException("当前格式有保真差异。请将编辑结果另存到新文件，源文件会保留。");
 
-            var (bytes, savedWordLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, cancellationToken)
+            var protection = await PrepareProtectionAsync(capture.Protection, format, password, cancellationToken).ConfigureAwait(false);
+            var (bytes, savedWordLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
+                    capture.Protection, protection, cancellationToken)
                 .ConfigureAwait(false);
 
             await WithDestinationAsync(target, async () =>
@@ -189,7 +215,7 @@ public static partial class DocumentStore
                 Func<CancellationToken, Task>? verify = samePath && capture.Source is { } previous
                     ? token => AssertUnchangedAsync(target, previous, token)
                     : replace ? token => ProtectNativeDestinationAsync(target, token) : null;
-                if (samePath && plan.ExactCopy)
+                if (samePath && plan.ExactCopy && ReferenceEquals(capture.Protection, protection))
                 {
                     if (verify is not null) await verify(cancellationToken).ConfigureAwait(false);
                 }
@@ -205,7 +231,7 @@ public static partial class DocumentStore
                 plan.KeepsSource && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
                     ? plan.ExactCopy ? capture.Source!.NativeVersion : SchemaVersion : null,
                 StoredTabs: capture.View.Tabs, StoredSplits: capture.View.Splits, StoredWindows: capture.View.Windows, WorkbookLayout: layout,
-                WordLayout: plan.KeepsSource ? savedWordLayout ?? capture.Source?.WordLayout : null));
+                WordLayout: plan.KeepsSource ? savedWordLayout ?? capture.Source?.WordLayout : null), protection);
             return new WriteReceipt(capture.Snapshot.Revision, format, digest, bytes.Length, true, preview);
         }
         finally
@@ -216,31 +242,40 @@ public static partial class DocumentStore
 
     public static Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
         bool allowLoss = false, CancellationToken cancellationToken = default) =>
-        WriteCopyAsync(session, output, format, allowLoss, null, false, cancellationToken);
+        WriteCopyAsync(session, output, format, allowLoss, null, false, null, cancellationToken);
+
+    public static Task<WriteReceipt> WriteProtectedCopyAsync(DocumentSession session, Stream output, DocumentFormat format, string password,
+        bool allowLoss = false, CancellationToken cancellationToken = default) =>
+        WriteCopyAsync(session, output, format, allowLoss, null, false,
+            password ?? throw new ArgumentNullException(nameof(password)), cancellationToken);
 
     internal static Task<WriteReceipt> WriteCompactPresentationCopyAsync(DocumentSession session, Stream output,
         DocumentFormat format, long? expectedRevision, bool allowLoss, CancellationToken token)
     {
         if (!format.IsPresentationPackage() && format != DocumentFormat.Works) throw new ArgumentOutOfRangeException(nameof(format));
-        return WriteCopyAsync(session, output, format, allowLoss, expectedRevision, true, token);
+        return WriteCopyAsync(session, output, format, allowLoss, expectedRevision, true, null, token);
     }
 
     private static async Task<WriteReceipt> WriteCopyAsync(DocumentSession session, Stream output, DocumentFormat format,
-        bool allowLoss, long? expectedRevision, bool compact, CancellationToken cancellationToken)
+        bool allowLoss, long? expectedRevision, bool compact, string? password, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(output);
         if (!output.CanWrite)
             throw new ArgumentException("输出流需要可写。", nameof(output));
+        CheckPasswordProtectionFormat(format, password);
         var capture = session.Capture();
         if (expectedRevision is { } revision && revision != capture.Snapshot.Revision)
             throw new EditConflictException("文档已变化，请重新确认压缩副本。");
         var document = compact ? SlidePictureAssets.CompactCopy(capture.Snapshot.Document as PresentationDocument ??
             throw new InvalidOperationException("当前文档不是演示文稿。")) : capture.Snapshot.Document;
         var preview = Preview(document, capture.Source, session.Notices, format, capture.View, out var plan);
+        preview = PreviewPasswordProtection(preview, capture.Protection);
         if (preview.RequiresNewDestination || preview.RequiresConfirmation && !allowLoss)
             throw new CompatibilityException(preview);
         cancellationToken.ThrowIfCancellationRequested();
-        var (bytes, _) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, cancellationToken).ConfigureAwait(false);
+        var protection = await PrepareProtectionAsync(capture.Protection, format, password, cancellationToken).ConfigureAwait(false);
+        var (bytes, _) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan, capture.Protection,
+            protection, cancellationToken).ConfigureAwait(false);
         await output.WriteAsync(bytes, cancellationToken).ConfigureAwait(false);
         return new WriteReceipt(capture.Snapshot.Revision, format, Digest(bytes), bytes.Length, false, preview);
     }
@@ -257,6 +292,8 @@ public static partial class DocumentStore
     public static RecoveryRecord CaptureRecovery(DocumentSession session, string title)
     {
         var capture = session.Capture();
+        if (capture.Protection is not null)
+            throw new InvalidOperationException("受打开密码保护的 Office 文件不能写入明文恢复副本。");
         return new(RecoverySchemaVersion, DateTimeOffset.UtcNow, capture.Path, title, capture.Snapshot.Revision,
             WithSavedViews(capture.Snapshot.Document, capture.View));
     }
@@ -381,7 +418,21 @@ public static partial class DocumentStore
             .SequenceEqual((stored?.Additional ?? original.AdditionalWindows).Select(window => window.Id));
 
     private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout)> EncodeAsync(OfficeDocument document, string? path, SourceFile? source, DocumentFormat format,
-        WorkbookSaveView view, SourceSavePlan plan, CancellationToken token)
+        WorkbookSaveView view, SourceSavePlan plan, OfficePackageEncryption? sourceProtection, OfficePackageEncryption? targetProtection,
+        CancellationToken token)
+    {
+        if (plan.ExactCopy && ReferenceEquals(sourceProtection, targetProtection))
+            return (await ReadOriginalAsync(path, source!, token).ConfigureAwait(false), null);
+
+        var (bytes, layout) = await EncodeClearAsync(document, path, source, format, view, plan, sourceProtection, token).ConfigureAwait(false);
+        if (targetProtection is null) return (bytes, layout);
+        try { return (await Task.Run(() => targetProtection.WritePackage(bytes, token), token).ConfigureAwait(false), layout); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private static async Task<(byte[] Bytes, WordPackageLayout? WordLayout)> EncodeClearAsync(OfficeDocument document, string? path,
+        SourceFile? source, DocumentFormat format, WorkbookSaveView view, SourceSavePlan plan, OfficePackageEncryption? protection,
+        CancellationToken token)
     {
         if (!plan.KeepsSource)
         {
@@ -390,14 +441,23 @@ public static partial class DocumentStore
             return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null);
         }
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
+        if (protection is not null)
+        {
+            var encrypted = bytes;
+            bytes = await Task.Run(() => protection.ReadOriginal(encrypted, token), token).ConfigureAwait(false);
+        }
         if (plan.ExactCopy) return (bytes, null);
-        if (plan.TextEdits is { } textEdits)
-            return await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, source!.WordLayout!, format, token), token).ConfigureAwait(false);
-        return (await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
+        try
+        {
+            if (plan.TextEdits is { } textEdits)
+                return await Task.Run(() => OpenXmlFormat.PatchWordBody(bytes, textEdits, source!.WordLayout!, format, token), token).ConfigureAwait(false);
+            return (await Task.Run(() => OpenXmlFormat.PatchWorkbook(bytes,
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
                 plan.PatchViews, plan.CellEdits, plan.Structure, source.WorkbookLayout, token), token).ConfigureAwait(false), null);
+        }
+        finally { if (protection is not null) CryptographicOperations.ZeroMemory(bytes); }
     }
 
     private static OfficeDocument WithSavedViews(OfficeDocument document, WorkbookSaveView view)
@@ -591,13 +651,29 @@ public static partial class DocumentStore
     }
 
     private static (OfficeDocument Document, DocumentFormat Format, ImmutableArray<CompatibilityNotice> Notices, bool Foreign)
-        Read(byte[] bytes, string path, CancellationToken token, out int? nativeVersion, out WorkbookPackageLayout? workbookLayout,
-            out WordPackageLayout? wordLayout)
+        Read(byte[] bytes, string path, string? password, int maximumBytes, CancellationToken token,
+            out int? nativeVersion, out WorkbookPackageLayout? workbookLayout, out WordPackageLayout? wordLayout,
+            out OfficePackageEncryption? protection)
     {
         nativeVersion = null;
         workbookLayout = null;
         wordLayout = null;
+        protection = null;
         var prefix = bytes.AsSpan();
+        var storage = CompoundFileReader.Matches(prefix) ? new CompoundFileReader(bytes, token) : null;
+        if (storage is not null && (storage.Contains("EncryptedPackage") || storage.Contains("EncryptionInfo")))
+        {
+            var opened = OfficePackageEncryption.Open(storage, password, maximumBytes, token);
+            try
+            {
+                var result = OpenXmlFormat.Read(opened.Package, token, out workbookLayout, out wordLayout);
+                protection = opened.Protection;
+                return result;
+            }
+            finally { CryptographicOperations.ZeroMemory(opened.Package); }
+        }
+        if (password is not null)
+            throw new NotSupportedException("此文件没有受支持的 Office 打开密码。");
         if (prefix.StartsWith(PackageMarker))
         {
             var (document, version) = ReadNativePackage(prefix[PackageMarker.Length..]);
@@ -606,11 +682,8 @@ public static partial class DocumentStore
         }
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
             return OpenDocumentPackage.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout, out wordLayout);
-        if (CompoundFileReader.Matches(prefix))
+        if (storage is not null)
         {
-            var storage = new CompoundFileReader(bytes, token);
-            if (storage.Contains("EncryptedPackage") || storage.Contains("EncryptionInfo"))
-                throw new NotSupportedException("加密的 Office 容器需要先解密。");
             if (storage.Contains("WordDocument")) return BinaryWord.Read(storage, Digest(bytes), token);
             if (storage.Contains("PowerPoint Document")) return BinaryPresentation.Read(storage, Digest(bytes), token);
             if (storage.Contains("Workbook") || storage.Contains("Book")) return BinaryWorkbook.Read(storage, Digest(bytes), token);

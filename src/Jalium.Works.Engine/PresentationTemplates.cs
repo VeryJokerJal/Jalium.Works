@@ -15,6 +15,6 @@ public static partial class DocumentStore
                 "新文稿继承幻灯片、版式和主题。VBA 项目随原模板保留。"));
         string? title = capture.Path is { } path ? Path.GetFileNameWithoutExtension(path) : template.DisplayName;
         return new DocumentSession(presentation with { Id = Guid.NewGuid(), VbaProject = null }, notices: notices,
-            displayName: title is null ? null : title + " 副本");
+            displayName: title is null ? null : title + " 副本", protection: capture.Protection);
     }
 }

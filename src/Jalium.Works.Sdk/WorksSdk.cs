@@ -27,6 +27,19 @@ public static partial class WorksSdk
             options.ReadOnly, options.MaximumBytes, cancellationToken).ConfigureAwait(false)), "open");
     }
 
+    /// <summary>Opens an Office Open XML file encrypted with an Office Agile password.</summary>
+    public static Task<WorksSession> OpenProtectedAsync(string path, string password, CancellationToken cancellationToken = default)
+        => Guard(async () => new WorksSession(await DocumentStore.OpenProtectedAsync(path, password, cancellationToken).ConfigureAwait(false)), "open");
+
+    /// <summary>Opens a password-protected Office package from a readable stream.</summary>
+    public static Task<WorksSession> OpenProtectedAsync(Stream input, WorksOpenOptions options, string password,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(options);
+        return Guard(async () => new WorksSession(await DocumentStore.OpenProtectedAsync(input, options.FileNameHint, password,
+            options.ReadOnly, options.MaximumBytes, cancellationToken).ConfigureAwait(false)), "open");
+    }
+
     internal static async Task<T> Guard<T>(Func<Task<T>> action, string location)
     {
         try { return await action().ConfigureAwait(false); }
@@ -39,6 +52,12 @@ public static partial class WorksSdk
     internal static WorksSdkException Fault(Exception error, string location) => error switch
     {
         NativeSchemaException schema => NativeSchemaFault(schema, location),
+        OfficePasswordRequiredException => Error("OFFICE_PASSWORD_REQUIRED", location, error.Message,
+            "提供打开密码后重试。", true, error),
+        OfficePasswordIncorrectException => Error("OFFICE_PASSWORD_INCORRECT", location, error.Message,
+            "核对打开密码后重试。", true, error),
+        OfficeIntegrityException => Error("OFFICE_ENCRYPTION_INTEGRITY", location, error.Message,
+            "使用通过完整性验证的文件副本。", false, error),
         CompatibilityException compatible => new WorksSdkException(Diagnostic("EXPORT_LOSS_BLOCKED", location,
             "输出需要确认兼容性损失。", "检查差异报告，再选择保留原件或允许转换。"), compatible, compatible.Preview.Notices),
         EditConflictException => Error("REVISION_CONFLICT", location, "文档版本或编辑目标已变化。", "重新读取快照，再提交修改。", true, error),
