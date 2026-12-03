@@ -9,6 +9,7 @@ using Jalium.Works.Sdk.UI;
 namespace Jalium.Works.Desktop;
 
 [TemplatePart(Name = "PART_TabScroll", Type = typeof(ScrollViewer))]
+[TemplatePart(Name = "PART_TabRail", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDropMarker", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDragPreview", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDetachHint", Type = typeof(FrameworkElement))]
@@ -16,11 +17,11 @@ namespace Jalium.Works.Desktop;
 public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
-    private const double TabBandTolerance = 10;
     private const double ScrollEdge = 32;
     private const double MaximumTabScrollSpeed = 1200;
     private readonly DispatcherTimer _tabScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
     private ScrollViewer? _tabScroll;
+    private FrameworkElement? _tabRail;
     private FrameworkElement? _tabDropMarker;
     private FrameworkElement? _tabDragPreview;
     private FrameworkElement? _tabDetachHint;
@@ -36,6 +37,7 @@ public partial class WorkspaceControl
     private void BindTabDragParts()
     {
         _tabScroll = GetTemplateChild("PART_TabScroll") as ScrollViewer;
+        _tabRail = GetTemplateChild("PART_TabRail") as FrameworkElement;
         _tabDropMarker = GetTemplateChild("PART_TabDropMarker") as FrameworkElement;
         _tabDragPreview = GetTemplateChild("PART_TabDragPreview") as FrameworkElement;
         _tabDetachHint = GetTemplateChild("PART_TabDetachHint") as FrameworkElement;
@@ -172,45 +174,38 @@ public partial class WorkspaceControl
         return null;
     }
 
-    private Rect TabViewport()
-    {
-        var scroll = _tabScroll!;
-        var topLeft = scroll.TranslatePoint(new Point(), this);
-        return new Rect(topLeft.X, topLeft.Y, scroll.ActualWidth, scroll.ActualHeight);
-    }
+    private Rect TabViewport() => BoundsInWorkspace(_tabScroll!);
 
-    private bool IsDetachedDrop(Point position, Rect viewport) =>
-        position.X < 0 || position.X >= ActualWidth ||
-        position.Y < viewport.Top - TabBandTolerance || position.Y > viewport.Bottom + TabBandTolerance;
+    private Rect TabRailBounds(Rect viewport) =>
+        _tabRail is { IsVisible: true } rail ? BoundsInWorkspace(rail) : viewport;
+
+    private Rect BoundsInWorkspace(FrameworkElement element)
+    {
+        var topLeft = element.TranslatePoint(new Point(), this);
+        return new Rect(topLeft.X, topLeft.Y, element.ActualWidth, element.ActualHeight);
+    }
 
     private TabDropTarget? FindTabDropTarget(TabDrag drag, Point position)
     {
         var source = drag.Model.Window;
         var window = drag.HitTest.FindOtherWindow(source, TranslatePoint(position, source), out var windowPosition);
-        if (window is not null)
-        {
-            var workspace = window.WorkspaceView;
-            return workspace.IncomingTabTarget(window.TranslatePoint(windowPosition, workspace));
-        }
-        var viewport = TabViewport();
-        return IsDetachedDrop(position, viewport) ? null : new TabDropTarget(this, drag.Model, position, viewport);
+        if (window is null) return TabTargetAt(position);
+
+        var workspace = window.WorkspaceView;
+        return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));
     }
 
-    private TabDropTarget? IncomingTabTarget(Point position)
+    private TabDropTarget? TabTargetAt(Point position)
     {
         if (DataContext is not WorkspaceModel model || _tabScroll is null || _tabItems is null) return null;
-        Rect viewport;
         if (model.Tabs.Count == 0)
         {
             if (_emptyTabDropArea is not { } empty) return null;
-            var origin = empty.TranslatePoint(new Point(), this);
-            viewport = new Rect(origin.X, origin.Y, empty.ActualWidth, empty.ActualHeight);
+            var area = BoundsInWorkspace(empty);
+            return area.Contains(position) ? new TabDropTarget(this, model, position, area) : null;
         }
-        else
-        {
-            viewport = TabViewport();
-        }
-        return viewport.Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
+        var viewport = TabViewport();
+        return TabRailBounds(viewport).Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
     }
 
     private void UpdateTabDrag(TabDrag drag, Point position)

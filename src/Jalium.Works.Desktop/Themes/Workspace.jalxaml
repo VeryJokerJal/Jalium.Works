@@ -126,7 +126,7 @@
             <RowDefinition Height="Auto" />
           </Grid.RowDefinitions>
 
-          <Border Background="{DynamicResource Works.TabRail}" BorderBrush="{DynamicResource Works.TabEdge}" BorderThickness="1"
+          <Border x:Name="PART_TabRail" Background="{DynamicResource Works.TabRail}" BorderBrush="{DynamicResource Works.TabEdge}" BorderThickness="1"
                   CornerRadius="12" Margin="12,6" Padding="6,4" Visibility="{Binding TabVisibility}">
             <DockPanel LastChildFill="True">
               <widgets:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.TabAction}" Command="{Binding HomeCommand}"
