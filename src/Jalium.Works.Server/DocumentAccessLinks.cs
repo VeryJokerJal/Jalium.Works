@@ -447,7 +447,8 @@ internal sealed partial class DocumentArchive
     }
 
     private static RemoteSharedDocument DescribeLink(ArchiveDocument record, ArchiveLink link) =>
-        new(record.Id, record.Name, record.Kind, link.Public.Access, link.Public.CanDownload, record.Current);
+        new(record.Id, record.Name, record.Kind, link.Public.Access, link.Public.CanDownload, record.Current)
+        { SupportsWordReconciliation = record.Kind == DocumentKind.Text && link.Public.Access == RemoteLinkAccess.Edit };
 
     private RemoteLinkGrant CreateDocumentGrant(ArchiveDocument record, ArchiveLink link, LinkTicket ticket)
     {

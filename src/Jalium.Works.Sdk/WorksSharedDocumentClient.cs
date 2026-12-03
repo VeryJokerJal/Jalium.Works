@@ -111,12 +111,28 @@ public sealed partial class WorksSharedDocumentSession
     }
 
     public Task<RemoteDocumentVersion> SubmitEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
+        CancellationToken token = default) => SubmitSnapshotAsync("/editing", input, baseRevision, idempotencyKey, token);
+
+    /// <summary>Rebases eligible body text changes from an older revision onto the current Word document.</summary>
+    public Task<RemoteDocumentVersion> MergeWordEditingSnapshotAsync(Stream input, long baseRevision, Guid idempotencyKey,
+        CancellationToken token = default) => SubmitSnapshotAsync("/editing/merge", input, baseRevision, idempotencyKey, token);
+
+    /// <summary>Reads exactly the merged revision, or its predecessor, using the submitting share and operation ID.</summary>
+    public Task DownloadWordMergeSnapshotAsync(Guid idempotencyKey, Stream output, bool before = false,
         CancellationToken token = default)
+    {
+        if (idempotencyKey == Guid.Empty) throw new ArgumentException("需要合并的幂等键。", nameof(idempotencyKey));
+        return _transport.DownloadAsync(Request(HttpMethod.Get, $"/editing/merge/{idempotencyKey:D}" + (before ? "?before=true" : "")),
+            output, token, Jalium.Works.Engine.DocumentStore.MaximumFileBytes);
+    }
+
+    private Task<RemoteDocumentVersion> SubmitSnapshotAsync(string path, Stream input, long baseRevision, Guid idempotencyKey,
+        CancellationToken token)
     {
         ArgumentNullException.ThrowIfNull(input);
         if (!input.CanRead || baseRevision < 0 || idempotencyKey == Guid.Empty)
             throw new ArgumentException("提交共享修订需要可读的 JWORK、有效基线和幂等键。");
-        var request = Request(HttpMethod.Put, "/editing");
+        var request = Request(HttpMethod.Put, path);
         request.Headers.Add("X-Works-Base-Revision", baseRevision.ToString(CultureInfo.InvariantCulture));
         request.Headers.Add("Idempotency-Key", idempotencyKey.ToString("D"));
         request.Content = new BorrowedInputContent(input);

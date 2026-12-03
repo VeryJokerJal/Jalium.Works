@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Sdk;
@@ -36,7 +37,11 @@ public sealed record RemoteSharedFolderSnapshot(long FileSpaceRevision, RemoteSh
     ImmutableArray<RemoteSharedSubfolder> Subfolders, ImmutableArray<RemoteSharedFolderFile> Files);
 
 public sealed record RemoteSharedDocument(Guid DocumentId, string Name, DocumentKind Kind, RemoteLinkAccess Access,
-    bool CanDownload, RemoteDocumentVersion Version);
+    bool CanDownload, RemoteDocumentVersion Version)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SupportsWordReconciliation { get; init; }
+}
 
 public sealed record RemoteSharedPreview(long Revision, WorksJobState State, WorksDiagnostic? Error = null);
 

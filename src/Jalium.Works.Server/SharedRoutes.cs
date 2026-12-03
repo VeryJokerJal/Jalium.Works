@@ -74,6 +74,24 @@ internal static partial class SharedRoutes
             Record(context, ticket, revision.Revision);
             return revision;
         }).WithAudit(RemoteServiceOperation.EditSharedDocument);
+        shared.MapPut("/editing/merge", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            if (!long.TryParse(context.Request.Headers["X-Works-Base-Revision"], NumberStyles.None, CultureInfo.InvariantCulture, out long baseline) ||
+                !Guid.TryParse(context.Request.Headers["Idempotency-Key"], out Guid key) || key == Guid.Empty)
+                throw DocumentArchive.Invalid("请提供合并基线和幂等键。");
+            var revision = await archive.MergeSharedWordAsync(ticket, baseline, key, context.Request.Body, token);
+            Record(context, ticket, revision.Revision);
+            return revision;
+        }).WithAudit(RemoteServiceOperation.EditSharedDocument);
+        shared.MapGet("/editing/merge/{key:guid}", async (HttpContext context, DocumentArchive archive, Guid key, bool? before,
+            CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var source = await archive.OpenSharedWordMergeAsync(ticket, key, before == true, token);
+            Record(context, ticket, source.Revision);
+            return Results.File(source.Content, "application/octet-stream", "document.jwork");
+        }).WithAudit(RemoteServiceOperation.ReadSharedLink);
         shared.MapPost("/commands", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
         {
             var ticket = Ticket(context);

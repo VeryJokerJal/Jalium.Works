@@ -9,7 +9,11 @@ public enum RemoteDocumentRole { Reader = 1, Editor, Owner }
 
 public sealed record RemoteDocumentVersion(long Revision, string Name, Guid ModelId, DateTimeOffset CreatedAt, Guid CreatedBy,
     string Sha256, long Bytes, [property: JsonConverter(typeof(JsonStringEnumConverter<DocumentFormat>))] DocumentFormat Format,
-    long? RestoredFrom = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<Guid> Targets = default);
+    long? RestoredFrom = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] ImmutableArray<Guid> Targets = default)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? RebasedFromRevision { get; init; }
+}
 
 public sealed record RemoteDocument(Guid Id, string Name,
     [property: JsonConverter(typeof(JsonStringEnumConverter<DocumentKind>))] DocumentKind Kind, RemoteDocumentRole Role,

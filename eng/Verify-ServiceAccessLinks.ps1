@@ -128,6 +128,9 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'presence-service'
     Verify 'presence' '--presence'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'word-merge-service'
+    Verify 'word-merge' '--word-merge'
 }
 finally { Stop-OwnedProcess $service }
 

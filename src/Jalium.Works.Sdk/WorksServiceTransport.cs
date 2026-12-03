@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
@@ -43,7 +44,7 @@ internal sealed class WorksServiceTransport
     internal Task DownloadAsync(string path, Stream output, CancellationToken token)
         => DownloadAsync(new HttpRequestMessage(HttpMethod.Get, path), output, token);
 
-    internal async Task DownloadAsync(HttpRequestMessage request, Stream output, CancellationToken token)
+    internal async Task DownloadAsync(HttpRequestMessage request, Stream output, CancellationToken token, long? limit = null)
     {
         if (output is null || !output.CanWrite)
         {
@@ -53,9 +54,31 @@ internal sealed class WorksServiceTransport
         }
         await ExecuteAsync(request, async (response, _) =>
         {
-            await response.Content.CopyToAsync(output, token).ConfigureAwait(false);
+            if (limit is { } budget)
+                await CopyLimitedAsync(response.Content, output, budget, token).ConfigureAwait(false);
+            else
+                await response.Content.CopyToAsync(output, token).ConfigureAwait(false);
             return true;
         }, token).ConfigureAwait(false);
+    }
+
+    private static async Task CopyLimitedAsync(HttpContent content, Stream destination, long remaining, CancellationToken token)
+    {
+        if (content.Headers.ContentLength > remaining) throw new InvalidDataException("下载的编辑副本超出大小预算。");
+        await using var input = await content.ReadAsStreamAsync(token).ConfigureAwait(false);
+        const int blockSize = 65_536;
+        byte[] bytes = ArrayPool<byte>.Shared.Rent(blockSize);
+        try
+        {
+            int read;
+            while ((read = await input.ReadAsync(bytes.AsMemory(0, blockSize), token).ConfigureAwait(false)) != 0)
+            {
+                remaining -= read;
+                if (remaining < 0) throw new InvalidDataException("下载的编辑副本超出大小预算。");
+                await destination.WriteAsync(bytes.AsMemory(0, read), token).ConfigureAwait(false);
+            }
+        }
+        finally { ArrayPool<byte>.Shared.Return(bytes, clearArray: true); }
     }
 
     internal Task DeleteAsync(string path, CancellationToken token) =>

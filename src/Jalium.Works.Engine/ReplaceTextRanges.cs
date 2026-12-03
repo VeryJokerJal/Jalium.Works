@@ -13,9 +13,13 @@ public sealed record ReplaceTextRanges(ImmutableArray<TextRangeReplacement> Repl
     internal const int MaximumRanges = 20_000;
     public override ImmutableArray<Guid> Targets => [.. Replacements.Select(range => range.ParagraphId).Distinct()];
 
-    internal override OfficeDocument Apply(OfficeDocument document)
+    internal override OfficeDocument Apply(OfficeDocument document) => ApplyText(
+        document as TextDocument ?? throw new InvalidOperationException("当前文档不支持文字替换。"), allowInsertions: false);
+
+    internal TextDocument ApplyForReconciliation(TextDocument text) => ApplyText(text, allowInsertions: true);
+
+    private TextDocument ApplyText(TextDocument text, bool allowInsertions)
     {
-        if (document is not TextDocument text) throw new InvalidOperationException("当前文档不支持文字替换。");
         if (Replacements.IsDefault || Replacements.Length > MaximumRanges || Replacements.Any(range => range is null) || !TextRevisions.IsAuthor(Author))
             throw new InvalidDataException("文字替换数量或作者无效。");
         if (Replacements.IsEmpty) return text;
@@ -31,7 +35,7 @@ public sealed record ReplaceTextRanges(ImmutableArray<TextRangeReplacement> Repl
             long length = content.Length;
             foreach (var range in ranges)
             {
-                if (range.Original is not { Length: > 0 } || range.Replacement is null ||
+                if (range.Original is null || !allowInsertions && range.Original.Length == 0 || range.Replacement is null ||
                     !TextComments.ValidRange(content, range.Start, range.Original.Length) ||
                     range.Start + range.Original.Length > previous ||
                     !content.AsSpan(range.Start, range.Original.Length).SequenceEqual(range.Original))

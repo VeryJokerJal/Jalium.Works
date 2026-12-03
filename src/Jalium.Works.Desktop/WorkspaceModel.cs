@@ -680,7 +680,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 tab.Document.CaptureWorkbookBounds();
                 var receipt = await shared.SaveAsync(tab.Session, tab.Document.RefreshStorageViews, _lifetime.Token);
                 if (receipt is not null)
-                    Inform(shared.HasChanges(tab.Session) ? "先前修订已提交，后续修改可继续提交。" : $"已提交共享修订 {receipt.Revision}。");
+                    Inform(shared.HasChanges(tab.Session) ? "先前修订已提交，后续修改可继续提交。" : receipt.RebasedFromRevision is not null
+                        ? $"已合并协作者的修改并提交修订 {receipt.Revision}。" : $"已提交共享修订 {receipt.Revision}。");
                 return !confirmExit || !shared.HasChanges(tab.Session);
             }
             if (setPassword)

@@ -807,6 +807,14 @@ await ownerDocuments.RevokeLinkDelegationAsync(documentId, grant.Id, token);
 
 修改现有委派时将 `ExpectedId` 设置为列表中的委派标识。相同策略可安全重试。修改策略会生成新标识并使原委派下发的链接失效。遇到 `LINK_DELEGATION_CONFLICT` 时刷新委派列表，核对当前策略再重试。新建链接仍须遵守最长 90 天的有效期。受托账户可列出和撤销自己创建的链接。所有者可操作该资源的全部链接。 [端点与生命周期](Service.md#分享委派)
 
+### Word 共享正文合并
+
+编辑授权的 `RemoteSharedDocument.SupportsWordReconciliation` 表示服务支持 Word 正文合并。旧基线提交遇到修订冲突时，`WorksSharedDraft.SubmitAsync` 会尝试合并可独立应用的文字修改。它先保存合并请求的字节和幂等键。重连后沿用原请求，并从回执恢复合并后的编辑副本。
+
+SDK 调用者可将从共同基线打开并编辑的 JWORK 流交给 `MergeWordEditingSnapshotAsync`，传入基线修订和唯一的幂等键。`RebasedFromRevision` 记录请求基线。`DownloadWordMergeSnapshotAsync` 可按同一键读取合并结果。设置 `before: true` 可读取合并前的已提交编辑副本，用于核对本次提交中自己的修改。后续修订不会改变这两个副本的内容。两种读取都需要原提交会话对应的链接、文档和账户仍可编辑。
+
+草稿工作会话以合并修订为新基线。一条撤销记录对应本次合并的本机修改，起点是另一位协作者已经提交的版本。合并前的旧撤销记录不跨越此次基线更新。合并后产生的较新本机修改会单独保留。 [端点与冲突规则](Service.md#word-共享正文合并)
+
 ### 离线共享草稿
 
 `WorksSharedDraft.Create` 将已授权的编辑会话与宿主指定的草稿路径关联。宿主可以对由共享 JWORK 快照打开的 `DocumentSession` 调用 `CheckpointAsync`，保留当前内容和基线修订。`SubmitAsync` 在发送前原子保存待提交的字节和幂等键。本地写入出错时，工作会话继续保留编辑内容。
@@ -818,7 +826,7 @@ if (draft.Matches(shared))
     await draft.SubmitAsync(shared, document, token);
 ```
 
-`OpenAsync` 可离线恢复内容。重新连接使用原链接、服务与账户。草稿保存用于匹配的授权标识，访问凭证由当前会话提供。提交回执丢失时，可以重放原请求并确认原修订。提交期间产生的较新编辑仍保留在草稿中。遇到修订冲突时，用 `HasConflict` 提示另存副本。旧服务的草稿可恢复和另存，重连需要服务提供稳定的草稿匹配标识。
+`OpenAsync` 可离线恢复内容。重新连接使用原链接、服务与账户。草稿保存用于匹配的授权标识，访问凭证由当前会话提供。提交回执丢失时，可以重放原请求并确认原修订。提交期间产生的较新编辑仍保留在草稿中。修订无法安全合并时，用 `HasConflict` 提示另存副本。旧服务的草稿可恢复和另存，重连需要服务提供稳定的草稿匹配标识。
 
 ### 文件夹链接
 

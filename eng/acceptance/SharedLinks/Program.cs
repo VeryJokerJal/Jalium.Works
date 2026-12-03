@@ -36,6 +36,11 @@ if (args.Contains("--draft"))
     await SharedDraftProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
     return;
 }
+if (args.Contains("--word-merge"))
+{
+    await SharedWordMergeProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
+    return;
+}
 if (args.Contains("--presence"))
 {
     await DocumentPresenceProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp);
