@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Xml.Linq;
+using static Jalium.Works.Engine.OpenDocumentStyles;
 
 namespace Jalium.Works.Engine;
 
@@ -107,7 +108,7 @@ internal static partial class OpenDocumentPresentation
             if (shape.Name == Draw + "frame" && shape.Element(Table + "table") is { } table)
             {
                 foreach (var image in shape.Elements(Draw + "image"))
-                    _package.MarkRead(OdpPackage.ResourcePath(Value(image, Link + "href")));
+                    _package.MarkRead(OpenDocumentPackage.ResourcePath(Value(image, Link + "href")));
                 var editable = ReadTable(table, bounds, name, catalog, location);
                 item = new SlideObject(id, SlideObjectKind.Table, bounds, AlternateText: alternate) { Table = editable };
             }
@@ -189,7 +190,7 @@ internal static partial class OpenDocumentPresentation
             foreach (var image in frame.Elements(Draw + "image"))
             {
                 string? source = Value(image, Link + "href");
-                string? path = OdpPackage.ResourcePath(source);
+                string? path = OpenDocumentPackage.ResourcePath(source);
                 bool isSvg = path?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true ||
                     Value(image, Draw + "mime-type") == "image/svg+xml";
                 try
@@ -256,7 +257,7 @@ internal static partial class OpenDocumentPresentation
 
         private SlideMedia? ReadMedia(XElement plugin, string? name, string location)
         {
-            if (OdpPackage.ResourcePath(Value(plugin, Link + "href")) is not { } path)
+            if (OpenDocumentPackage.ResourcePath(Value(plugin, Link + "href")) is not { } path)
             {
                 MediaLoss();
                 return null;

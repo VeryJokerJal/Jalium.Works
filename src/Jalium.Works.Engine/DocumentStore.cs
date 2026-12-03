@@ -7,7 +7,7 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm }
+public enum DocumentFormat { Works, Text, Csv, Tsv, Docx, Xlsx, Pptx, Pdf, Potx, Ppsx, Pptm, Potm, Ppsm, Odp, Ppt, Xlsm, Xltx, Xltm, Docm, Dotx, Dotm, Odt }
 public enum CompatibilityImpact { Information, Limited, PotentialLoss }
 
 public sealed record CompatibilityNotice(string Code, string Location, CompatibilityImpact Impact, string Message);
@@ -50,7 +50,7 @@ public static partial class DocumentStore
     {
         DocumentFormat.Works => ".jwork", DocumentFormat.Text => ".txt", DocumentFormat.Csv => ".csv",
         DocumentFormat.Tsv => ".tsv", DocumentFormat.Docx => ".docx", DocumentFormat.Xlsx => ".xlsx",
-        DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm",
+        DocumentFormat.Docm => ".docm", DocumentFormat.Dotx => ".dotx", DocumentFormat.Dotm => ".dotm", DocumentFormat.Odt => ".odt",
         DocumentFormat.Xlsm => ".xlsm", DocumentFormat.Xltx => ".xltx", DocumentFormat.Xltm => ".xltm",
         DocumentFormat.Pptx => ".pptx", DocumentFormat.Potx => ".potx", DocumentFormat.Ppsx => ".ppsx",
         DocumentFormat.Pptm => ".pptm", DocumentFormat.Potm => ".potm", DocumentFormat.Ppsm => ".ppsm",
@@ -72,7 +72,7 @@ public static partial class DocumentStore
     {
         ".jwork" => DocumentFormat.Works, ".txt" => DocumentFormat.Text, ".csv" => DocumentFormat.Csv,
         ".tsv" => DocumentFormat.Tsv, ".docx" => DocumentFormat.Docx, ".xlsx" => DocumentFormat.Xlsx,
-        ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm,
+        ".docm" => DocumentFormat.Docm, ".dotx" => DocumentFormat.Dotx, ".dotm" => DocumentFormat.Dotm, ".odt" => DocumentFormat.Odt,
         ".xlsm" => DocumentFormat.Xlsm, ".xltx" => DocumentFormat.Xltx, ".xltm" => DocumentFormat.Xltm,
         ".pptx" => DocumentFormat.Pptx, ".potx" => DocumentFormat.Potx, ".ppsx" => DocumentFormat.Ppsx,
         ".pptm" => DocumentFormat.Pptm, ".potm" => DocumentFormat.Potm, ".ppsm" => DocumentFormat.Ppsm,
@@ -373,7 +373,11 @@ public static partial class DocumentStore
         WorkbookSaveView view, SourceSavePlan plan, CancellationToken token)
     {
         if (!plan.KeepsSource)
-            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token), token).ConfigureAwait(false), null);
+        {
+            byte[]? metadataSource = format == DocumentFormat.Odt && source is { Format: DocumentFormat.Odt }
+                ? await ReadOriginalAsync(path, source, token).ConfigureAwait(false) : null;
+            return (await Task.Run(() => Write(WithSavedViews(document, view), format, token, metadataSource), token).ConfigureAwait(false), null);
+        }
         byte[] bytes = await ReadOriginalAsync(path, source!, token).ConfigureAwait(false);
         if (plan.ExactCopy) return (bytes, null);
         if (plan.TextEdits is { } textEdits)
@@ -451,7 +455,7 @@ public static partial class DocumentStore
         bool matches = (document.Kind, format) switch
         {
             (DocumentKind.Pdf, DocumentFormat.Pdf) => true,
-            (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Text or DocumentFormat.Works,
+            (DocumentKind.Text, _) => format.IsWordPackage() || format is DocumentFormat.Odt or DocumentFormat.Text or DocumentFormat.Works,
             (DocumentKind.Workbook, _) => format.IsWorkbookPackage() || format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Works,
             (DocumentKind.Presentation, _) => format is DocumentFormat.Works or DocumentFormat.Odp || format.IsPresentationPackage(),
             _ => false
@@ -459,8 +463,10 @@ public static partial class DocumentStore
         if (!matches)
             throw new NotSupportedException("目标格式与当前文档类型不匹配。");
 
-        if ((source is null or { FromExternal: true }) && !originalNotices.IsDefaultOrEmpty)
-            notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss));
+        if (!originalNotices.IsDefaultOrEmpty)
+            notices.AddRange(originalNotices.Where(notice => notice.Impact == CompatibilityImpact.PotentialLoss &&
+                (notice.Code == "ODT-METADATA" && source?.Format == DocumentFormat.Odt
+                    ? format != DocumentFormat.Odt : source is null or { FromExternal: true })));
         if (plan.Blocked is { } blocked)
             notices.Add(blocked);
         if (format.IsWorkbookPackage() && source is { FromExternal: true, Original: WorkbookDocument sourceWorkbook, WorkbookLayout: { } layout })
@@ -493,6 +499,8 @@ public static partial class DocumentStore
         }
         if (document is PresentationDocument odp && format == DocumentFormat.Odp)
             OpenDocumentPresentation.Preview(odp, notices);
+        if (document is TextDocument odt && format == DocumentFormat.Odt)
+            OpenDocumentText.Preview(odt, notices);
         if (document is TextDocument text && format == DocumentFormat.Text
             && (text.Page != new PageSetup() || text.PageBinding != TextPageBinding.Standard || !text.Tables.IsEmpty ||
                 !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
@@ -568,7 +576,7 @@ public static partial class DocumentStore
             return (document, DocumentFormat.Works, NativeNotices(version), false);
         }
         if (prefix.StartsWith("\u0050\u004b\u0003\u0004"u8))
-            return OpenDocumentPresentation.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout, out wordLayout);
+            return OpenDocumentPackage.TryRead(bytes, token) ?? OpenXmlFormat.Read(bytes, token, out workbookLayout, out wordLayout);
         if (CompoundFileReader.Matches(prefix))
             return BinaryPresentation.Read(bytes, token);
         if (prefix.StartsWith("%PDF-"u8) || PdfFileHeader.HasOffsetHeader(prefix))
@@ -616,7 +624,7 @@ public static partial class DocumentStore
         return Utf8.GetString(bytes);
     }
 
-    private static byte[] Write(OfficeDocument document, DocumentFormat format, CancellationToken token)
+    private static byte[] Write(OfficeDocument document, DocumentFormat format, CancellationToken token, byte[]? metadataSource = null)
     {
         var bytes = format switch
         {
@@ -624,6 +632,8 @@ public static partial class DocumentStore
             DocumentFormat.Text => Utf8.GetBytes(TextProjection((TextDocument)document)),
             DocumentFormat.Csv or DocumentFormat.Tsv => Utf8.GetBytes(DelimitedText.Write((WorkbookDocument)document, format == DocumentFormat.Csv ? ',' : '\t', token)),
             DocumentFormat.Odp => OpenDocumentPresentation.Write((PresentationDocument)document, token),
+            DocumentFormat.Odt => OpenDocumentText.Write((TextDocument)document, token,
+                metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
             _ when format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
                 OpenXmlFormat.Write(document, format, token),
             DocumentFormat.Pdf => ((PdfDocument)document).Bytes.ToArray(),

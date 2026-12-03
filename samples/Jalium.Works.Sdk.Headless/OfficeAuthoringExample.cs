@@ -96,6 +96,22 @@ internal static class OfficeAuthoringExample
         if (saved.Tables.Single().Rows.Single().Cells.Single().Paragraphs.Single().Text != "Forecast pending")
             throw new InvalidDataException("The Word template lost the edited table cell.");
 
+        string odt = Path.Combine(directory, "Review.odt");
+        var odtPreview = reopened.PreviewSave(odt);
+        if (odtPreview.Notices.Any(notice =>
+            notice.Impact == CompatibilityImpact.PotentialLoss && notice.Code != "EXPORT-ODT-TABLE-STYLE"))
+            throw new InvalidDataException("The OpenDocument copy has an unexpected compatibility loss.");
+        await reopened.SaveAsync(odt, new SaveOptions(AllowLoss: odtPreview.RequiresConfirmation), token);
+        await using var openDocument = await WordSdk.OpenAsync(odt, token);
+        var edit = WordSdk.PreviewReplace(openDocument, new("pending"), "approved", cancellationToken: token);
+        if (openDocument.SourceFormat != DocumentFormat.Odt || !WordSdk.ApplyReplace(openDocument, edit).Changed)
+            throw new InvalidDataException("The OpenDocument text copy could not be edited.");
+        await openDocument.SaveAsync(odt, cancellationToken: token);
+        await using var current = await WordSdk.OpenAsync(odt, token);
+        if (WordSdk.GetDocument(current).Paragraphs[^1].Id != followUp.Id ||
+            WordSdk.GetTable(current, table.Id).Rows[0].Cells[0].Paragraphs[0].Text != "Forecast approved")
+            throw new InvalidDataException("The OpenDocument text copy lost its paragraph identity or table edit.");
+
         static byte[] ReadStyles(string path)
         {
             using var zip = ZipFile.OpenRead(path);

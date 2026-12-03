@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Xml.Linq;
+using static Jalium.Works.Engine.OpenDocumentStyles;
 
 namespace Jalium.Works.Engine;
 

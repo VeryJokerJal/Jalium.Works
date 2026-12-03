@@ -91,6 +91,10 @@ else
 
 源包级数字签名、分节或表格结构变化以及需要重建的复杂段落走兼容性预览。使用含宏格式重建时可保留识别到的 VBA 项目与补充数据。`DOC-VBA-SIGNATURE` 提示重建文件会省略未验证的 VBA 签名。
 
+## OpenDocument 文字文档
+
+用 `WordSdk.OpenAsync` 打开 ODT，也可通过 `WordSdk.OpenAsync(Stream, WorksOpenOptions)` 按包媒体类型识别。使用同一套段落、查找替换、编号和表格命令编辑。可通过 `.odt` 保存路径写回，或向 `SaveCopyAsync` 传入 `DocumentFormat.Odt`。本格式保留段落与字符样式、合并和嵌套表格、包内 PNG 与 JPEG、文字链接以及页眉页脚。使用 `PreviewSave` 查看旧有复合版式、浮动图片、修订及扩展内容涉及的限制。未编辑的原包可逐字节复制。写出的文档采用 ODF 1.3。 [OpenDocument 包规范](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part2-packages/OpenDocument-v1.3-os-part2-packages.html) · [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+
 ## Word 查找与替换
 
 `WordSdk.Find` 返回精确的源文本、UTF-16 偏移、上下文和段落、单元格或附属内容的稳定标识。`WordSearchOptions.Scope` 可组合正文、表格、页眉页脚、脚注尾注、批注、文本框和艺术字。`Selection` 可限定一个或连续多个段落和单元格。`Format` 筛选文字的有效粗体、斜体或下划线，可单独使用，也可和关键词组合。
