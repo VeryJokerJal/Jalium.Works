@@ -731,9 +731,25 @@ var shared = await reader.OpenAsync(address, token: token);
 
 通过构造函数提供来自该服务的 `WorksServiceCredentials` 可打开指定账户和组织链接。`OpenAsync` 的 `password` 参数接收密码。`GetAsync` 查询当前修订。用 `PreparePreviewAsync` 检查 PDF 预览作业，成功后将返回的修订号传给 `DownloadPreviewAsync`。启用下载权限后可通过 `DownloadAsync` 取得完整的当前版本文件。
 
-编辑会话可用 `DownloadEditingSnapshotAsync` 取得当前修订的 JWORK 模型。编辑后用 `SubmitEditingSnapshotAsync` 提交同标识、同文档类型的 JWORK 和基线修订，也可直接用 `ApplyCommandsAsync` 提交类型化命令。重试时沿用已提交的内容和幂等键。评论会话可追加 Word 或 PowerPoint 的批注与回复，或在 Excel 单元格创建线程及追加回复。Excel 的批注命令需要调用者已有的工作表、单元格和线程信息。
+编辑会话可用 `DownloadEditingSnapshotAsync` 取得当前修订的 JWORK 模型。编辑后用 `SubmitEditingSnapshotAsync` 提交同标识、同文档类型的 JWORK 和基线修订，也可直接用 `ApplyCommandsAsync` 提交类型化命令。重试时沿用已提交的内容和幂等键。
 
 调用者持有 HTTP 客户端和输入输出流。服务重启或短期会话到期后可重新 `OpenAsync`。每次服务读取和写入都会复核链接。链接地址包含访问凭证，应通过预定的共享渠道传递。 [服务端点与失效语义](Service.md#文件共享链接)
+
+### 共享审阅
+
+具有评论或编辑权限的文件会话可用 `ReadReviewAsync` 查询当前修订的批注位置和消息。位置从 1 开始，对应 Word 正文或表格段落、Excel 可见工作表或 PowerPoint 可见幻灯片。Excel 支持用 A1 地址选择可见单元格。消息用 `PreviousOffset` 和 `NextOffset` 分页。
+
+```csharp
+var page = await shared.ReadReviewAsync(token: token);
+if (page.Target is { CanPost: true } target)
+{
+    var post = new RemoteReviewPost(page.Revision, Guid.NewGuid(), target.Id,
+        "请复核这里的内容。", target.Cell);
+    await shared.PostReviewAsync(post, token);
+}
+```
+
+新建 Word 批注时可传入段落中唯一匹配的 `Quote`。回复使用当前目标消息中的 `ThreadId`。同一评论请求遇到网络故障时，沿用原请求及幂等键重试。修订冲突后重新读取目标并核对内容，再用新幂等键提交。共享审阅接口返回定位信息、段落节选和批注线程，编辑快照仍由编辑权限控制。已有 Excel 传统备注的单元格会显示备注状态。 [共享审阅端点](Service.md#文件共享链接)
 
 ### 文件夹链接
 

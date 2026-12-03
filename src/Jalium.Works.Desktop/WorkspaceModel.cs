@@ -1076,6 +1076,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private async Task<bool> ConfirmClose(DocumentTab tab, bool lastView, bool confirmExit = false)
     {
         if (!tab.Editor.TryCommitPendingInput()) return false;
+        if (lastView && tab.Document.SharedReview is { HasDraft: true })
+            return await Prompt("离开共享审阅", $"「{tab.Title}」还有待提交的批注。", null, "放弃草稿", "继续编辑") == ContentDialogResult.Secondary;
         if (!lastView || !tab.Session.IsDirty || tab.Session.IsReadOnly)
             return true;
         var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");

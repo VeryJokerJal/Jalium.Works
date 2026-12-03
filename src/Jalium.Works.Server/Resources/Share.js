@@ -15,6 +15,8 @@ let path = [];
 let fileRequest = 0;
 let previewRequest = 0;
 let previewUrl;
+let previewRevision;
+const review = createSharedReview(byId, (active, path, options) => request(api, path, options, active.ticket));
 
 function status(message) {
     byId("status").textContent = message;
@@ -33,11 +35,14 @@ async function request(target, suffix, options = {}, ticket) {
         folderSnapshot = undefined;
         path = [];
         clearPreview();
+        review.suspend();
         byId("folder-viewer").hidden = true;
         byId("viewer").hidden = true;
         byId("unlock").hidden = false;
     }
-    throw new Error(diagnostic?.message ?? (response.status === 429 ? "请求太频繁，请稍后重试。" : "无法打开共享文件。"));
+    const error = new Error(diagnostic?.message ?? (response.status === 429 ? "请求太频繁，请稍后重试。" : "无法打开共享文件。"));
+    error.code = diagnostic?.code;
+    throw error;
 }
 
 async function run(button, operation) {
@@ -73,6 +78,8 @@ async function loadPreview() {
             byId("document").src = previewUrl;
             byId("document").hidden = false;
             byId("revision").textContent = "修订 " + result.revision;
+            previewRevision = result.revision;
+            review.updatePreview(previewRevision);
             status("");
             return;
         }
@@ -84,6 +91,8 @@ async function loadPreview() {
 
 async function showDocument(session) {
     grant = session;
+    previewRevision = session.document.version.revision;
+    review.setDocument(session, previewRevision);
     const item = session.document;
     byId("title").textContent = item.name;
     byId("revision").textContent = "修订 " + item.version.revision;
@@ -93,7 +102,8 @@ async function showDocument(session) {
     byId("unlock").hidden = true;
     byId("folder-viewer").hidden = true;
     byId("viewer").hidden = false;
-    await loadPreview();
+    if (item.access === 1) await Promise.all([loadPreview(), review.open()]);
+    else await loadPreview();
 }
 
 async function refreshFolder() {
@@ -218,6 +228,8 @@ byId("folder-up").addEventListener("click", () => {
 });
 byId("folder-refresh").addEventListener("click", () => run(byId("folder-refresh"), refreshFolder));
 byId("folder-back").addEventListener("click", () => run(byId("folder-back"), async () => {
+    if (!review.confirmLeave()) return;
+    review.setDocument(null, null);
     grant = undefined;
     clearPreview();
     byId("viewer").hidden = true;

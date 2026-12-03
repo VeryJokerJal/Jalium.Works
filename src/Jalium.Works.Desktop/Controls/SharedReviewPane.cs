@@ -1,0 +1,244 @@
+using System.Diagnostics.CodeAnalysis;
+using System.Globalization;
+using System.Net.Http;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Desktop;
+
+internal sealed class SharedReviewPane : Control
+{
+    static SharedReviewPane() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SharedReviewPane),
+        new FrameworkPropertyMetadata(typeof(SharedReviewPane)));
+}
+
+internal sealed class SharedReviewWorkspace : Bindable, IDisposable
+{
+    private readonly HttpClient _connection;
+    private readonly Func<CancellationToken, Task<WorksSharedDocumentSession>> _renew;
+    private readonly CancellationTokenSource _lifetime = new();
+    private readonly DocumentKind _kind;
+    private readonly long _previewRevision;
+    private WorksSharedDocumentSession _session;
+    private RemoteReviewPage _page;
+    private RemoteReviewPost? _pending;
+    private Guid? _reply;
+    private string _position = "", _cell = "", _body = "", _quote = "", _status = "";
+    private bool _busy, _disposed;
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SharedReviewWorkspace))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReviewRow))]
+    public SharedReviewWorkspace(HttpClient connection, WorksSharedDocumentSession session, Func<CancellationToken, Task<WorksSharedDocumentSession>> renew,
+        RemoteReviewPage page, long previewRevision)
+    {
+        _connection = connection;
+        _session = session;
+        _renew = renew;
+        _kind = session.Document.Kind;
+        _previewRevision = previewRevision;
+        _page = page;
+        PreviousTarget = Command(ct => ReadAsync(_page.Position - 1, null, 0, ct), () => _page.Position > 1);
+        NextTarget = Command(ct => ReadAsync(_page.Position + 1, null, 0, ct), () => _page.Position < _page.TargetCount);
+        Jump = Command(JumpAsync, () => _page.TargetCount != 0);
+        LocateCell = Command(ct => ReadAsync(_page.Position, Cell, 0, ct), () => IsWorksheet && _page.Target is not null);
+        Refresh = Command(ct => ReadAsync(Math.Max(1, _page.Position), _page.Target?.Cell, _page.Offset, ct), allowPending: true);
+        PreviousMessages = Command(ct => ReadAsync(_page.Position, _page.Target?.Cell, _page.PreviousOffset ?? 0, ct), () => _page.PreviousOffset.HasValue);
+        NextMessages = Command(ct => ReadAsync(_page.Position, _page.Target?.Cell, _page.NextOffset ?? 0, ct), () => _page.NextOffset.HasValue);
+        Post = Command(PostAsync, CanPost, allowPending: true);
+        CancelReply = new(() => SetReply(null), () => !_busy && _pending is null);
+        ShowPage(page);
+    }
+
+    public string VersionLabel => _page.Revision == _previewRevision
+        ? $"修订 {_page.Revision}" : $"审阅修订 {_page.Revision} · 页面预览修订 {_previewRevision}";
+    public string TargetLabel => _page.Target?.Label ?? "暂无可批注位置";
+    public string Excerpt => _page.Target?.Excerpt ?? "";
+    public string PositionCount => $" / {_page.TargetCount}";
+    public string Position { get => _position; set { if (Set(ref _position, value)) Post.Requery(); } }
+    public string Cell { get => _cell; set { if (Set(ref _cell, value)) Post.Requery(); } }
+    public string Body { get => _body; set { if (Set(ref _body, value)) Post.Requery(); } }
+    public string Quote { get => _quote; set => Set(ref _quote, value); }
+    public string Status { get => _status; private set => Set(ref _status, value); }
+    public string MessageRange => _page.MessageCount == 0 ? "暂无批注" : $"第 {_page.Offset + 1}–{_page.Offset + _page.Messages.Length} 条，共 {_page.MessageCount} 条";
+    public string ReplyLabel => EffectiveThread is not null ? "回复当前线程" : "";
+    public string PostLabel => _pending is not null ? "重试提交" : EffectiveThread is not null ? "发送回复" : "发布批注";
+    public Visibility CellVisibility => UiState.Visible(IsWorksheet);
+    public Visibility QuoteVisibility => UiState.Visible(_kind == DocumentKind.Text && EffectiveThread is null && _page.Target is not null);
+    public Visibility ReplyVisibility => UiState.Visible(EffectiveThread is not null);
+    public Visibility CancelReplyVisibility => UiState.Visible(_reply.HasValue && !IsWorksheet);
+    public Visibility PagerVisibility => UiState.Visible(_page.NextOffset.HasValue || _page.PreviousOffset.HasValue);
+    public ReviewRow[] Messages { get; private set; } = [];
+    public WorksCommand PreviousTarget { get; }
+    public WorksCommand NextTarget { get; }
+    public WorksCommand Jump { get; }
+    public WorksCommand LocateCell { get; }
+    public WorksCommand Refresh { get; }
+    public WorksCommand PreviousMessages { get; }
+    public WorksCommand NextMessages { get; }
+    public WorksCommand Post { get; }
+    public WorksCommand CancelReply { get; }
+
+    internal bool HasDraft => !string.IsNullOrWhiteSpace(Body) || _pending is not null;
+    private bool IsWorksheet => _kind == DocumentKind.Workbook;
+    private Guid? EffectiveThread => _reply ?? (IsWorksheet ? _page.Messages.FirstOrDefault()?.ThreadId : null);
+
+    private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool>? enabled = null, bool allowPending = false) =>
+        new(() => _ = RunAsync(action), () => !_busy && !_disposed && (allowPending || _pending is null) && (enabled?.Invoke() ?? true));
+
+    private bool CanPost() => _pending is not null ||
+        _page.Target is { CanPost: true } target && !string.IsNullOrWhiteSpace(Body) &&
+        (!IsWorksheet || Cell.Trim().Equals(target.Cell, StringComparison.OrdinalIgnoreCase)) &&
+        int.TryParse(Position, NumberStyles.None, CultureInfo.InvariantCulture, out int position) && position == _page.Position;
+
+    private Task JumpAsync(CancellationToken token)
+    {
+        if (!int.TryParse(Position, NumberStyles.None, CultureInfo.InvariantCulture, out int position) ||
+            position < 1 || position > _page.TargetCount)
+        {
+            Status = $"请输入 1 至 {_page.TargetCount} 之间的位置。";
+            return Task.CompletedTask;
+        }
+        return ReadAsync(position, null, 0, token);
+    }
+
+    private async Task ReadAsync(int position, string? cell, int offset, CancellationToken token)
+    {
+        var page = await UseSessionAsync((session, ct) => session.ReadReviewAsync(position, cell, offset, ct), token);
+        if (!_disposed) ShowPage(page);
+    }
+
+    private async Task PostAsync(CancellationToken token)
+    {
+        _pending ??= new(_page.Revision, Guid.NewGuid(), _page.Target!.Id, Body.Trim(), _page.Target.Cell, EffectiveThread,
+            QuoteVisibility == Visibility.Visible ? Quote.Trim() : null);
+        var request = _pending;
+        RemoteDocumentVersion accepted;
+        try { accepted = await UseSessionAsync((session, ct) => session.PostReviewAsync(request, ct), token); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code is "REVISION_CONFLICT" or "INVALID_ARGUMENT" or "SHARE_PERMISSION_DENIED" or "SHARE_UNAVAILABLE")
+        {
+            _pending = null;
+            if (error.Diagnostic.Code == "REVISION_CONFLICT")
+                throw new InvalidOperationException("文档已更新。草稿已保留，刷新批注后请确认位置。", error);
+            throw;
+        }
+        _pending = null;
+        if (Body.Trim() == request.Body) Body = "";
+        if (Quote.Trim() == request.Quote) Quote = "";
+        SetReply(null);
+        try
+        {
+            int offset = request.ThreadId.HasValue ? _page.Offset : _page.MessageCount;
+            await ReadAsync(Math.Max(1, _page.Position), _page.Target?.Cell, offset, token);
+            Status = $"已提交批注，修订 {accepted.Revision}。";
+        }
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException ||
+            error is WorksSdkException { Diagnostic.Code: not ("SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED") })
+        {
+            if (!_disposed) Status = $"批注已提交至修订 {accepted.Revision}，请刷新列表。";
+        }
+    }
+
+    private async Task<T> UseSessionAsync<T>(Func<WorksSharedDocumentSession, CancellationToken, Task<T>> action,
+        CancellationToken token)
+    {
+        if (_session.ExpiresAt <= DateTimeOffset.UtcNow.AddSeconds(30)) _session = await _renew(token);
+        try { return await action(_session, token); }
+        catch (WorksSdkException error) when (error.Diagnostic.Code is "SHARE_SESSION_EXPIRED" or "SHARE_SESSION_REQUIRED")
+        {
+            _session = await _renew(token);
+            return await action(_session, token);
+        }
+    }
+
+    private void ShowPage(RemoteReviewPage page)
+    {
+        if (_page.Target?.Id != page.Target?.Id || _page.Target?.Cell != page.Target?.Cell)
+            _reply = null;
+        _page = page;
+        Position = page.Position.ToString(CultureInfo.InvariantCulture);
+        Cell = page.Target?.Cell ?? "";
+        Messages = [.. page.Messages.Select(message => new ReviewRow(message.Author,
+            message.IsReply ? "回复" : "批注", message.CreatedAt?.ToLocalTime().ToString("MM-dd HH:mm") ?? "",
+            message.Body, message.IsResolved ? "已解决" : "", new(() => SetReply(message.ThreadId), () => !_busy && _pending is null)))];
+        Notify(nameof(VersionLabel));
+        Notify(nameof(TargetLabel));
+        Notify(nameof(Excerpt));
+        Notify(nameof(PositionCount));
+        Notify(nameof(Messages));
+        Notify(nameof(MessageRange));
+        Notify(nameof(PagerVisibility));
+        RefreshComposer();
+        Requery();
+    }
+
+    private void SetReply(Guid? thread)
+    {
+        _reply = thread;
+        RefreshComposer();
+        Requery();
+    }
+
+    private void RefreshComposer()
+    {
+        Notify(nameof(ReplyLabel));
+        Notify(nameof(ReplyVisibility));
+        Notify(nameof(CancelReplyVisibility));
+        Notify(nameof(QuoteVisibility));
+        Notify(nameof(PostLabel));
+    }
+
+    private void Requery()
+    {
+        foreach (var command in new[] { PreviousTarget, NextTarget, Jump, LocateCell, Refresh, PreviousMessages, NextMessages, Post, CancelReply })
+            command.Requery();
+        foreach (var row in Messages) row.Reply.Requery();
+    }
+
+    private async Task RunAsync(Func<CancellationToken, Task> action)
+    {
+        if (_disposed || _busy) return;
+        _busy = true;
+        Status = "";
+        Requery();
+        try { await action(_lifetime.Token); }
+        catch (OperationCanceledException) when (_disposed) { }
+        catch (WorksSdkException error)
+        {
+            if (_disposed) return;
+            if (error.Diagnostic.Code is "SHARE_UNAVAILABLE" or "SHARE_PERMISSION_DENIED")
+            {
+                _pending = null;
+                _reply = null;
+                ShowPage(new(_page.Revision, 0, 0, null, 0, 0, []));
+            }
+            Status = error.Diagnostic.Message;
+        }
+        catch (InvalidOperationException error) { if (!_disposed) Status = error.Message; }
+        catch (Exception error) when (error is HttpRequestException or IOException or OperationCanceledException)
+        {
+            if (!_disposed) Status = "服务连接中断，未发送的批注仍保留。";
+        }
+        finally
+        {
+            _busy = false;
+            if (!_disposed)
+            {
+                RefreshComposer();
+                Requery();
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _lifetime.Cancel();
+        _lifetime.Dispose();
+        _connection.Dispose();
+    }
+
+    internal sealed record ReviewRow(string Author, string Kind, string Time, string Body, string State, WorksCommand Reply);
+}

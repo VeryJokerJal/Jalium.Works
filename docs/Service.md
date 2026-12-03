@@ -94,13 +94,15 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | POST | `/v1/shared/preview` | 查询或启动当前版本的 PDF 页面预览 |
 | GET | `/v1/shared/preview/{revision}` | 读取已生成的当前版本页面预览 |
 | GET | `/v1/shared/artifact` | 下载授权的当前版本文件 |
+| GET | `/v1/shared/review` | 评论及编辑角色读取可见审阅位置和分页批注，接受 `position`、`cell`、`offset` |
+| POST | `/v1/shared/review` | 评论及编辑角色提交 `RemoteReviewPost`，追加批注或回复 |
 | GET | `/v1/shared/editing/{revision}` | 编辑者读取指定当前版本的 JWORK 模型 |
 | PUT | `/v1/shared/editing` | 提交 JWORK，附带 `X-Works-Base-Revision` 和 `Idempotency-Key` |
 | POST | `/v1/shared/commands` | 提交编辑命令，评论会话仅可追加授权类型的批注 |
 
 使用链接会话令牌访问 `/v1/shared` 及其受保护端点。会话最多持续 45 分钟，最迟随链接到期。服务在每次操作及新修订提交前复核当前权限。撤销、到期或回收文件后，旧会话无法发起新的预览、下载或保存。包含链接凭证与制品的响应使用 `Cache-Control: no-store`。已经合法取得的页面和文件副本由接收者管理。
 
-同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑提交生成 JWORK，保留先前版本。浏览器支持查看和下载，桌面提供原生编辑器。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。
+同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑及批注提交生成 JWORK，保留先前版本。桌面和浏览器均提供预览旁的批注界面，桌面另提供原生编辑器。服务从已授权身份生成批注署名，并在读取审阅数据及提交前复核访问权限与文档修订。批注响应使用 `Cache-Control: no-store`。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。
 
 ### 文件夹链接
 
@@ -158,4 +160,4 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `eng/Verify-ServiceFileSpace.ps1` 接收 `-ServerPath`、`-WorkerPath`、`-SdkSamplePath` 和 `-OutputDirectory`。它为环回服务和 SDK 样例提供临时测试身份，验证稳定文档 ID、授权隔离、修订冲突、回收和重名恢复，并在服务重启后复查记录。
 
-`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、修订冲突、幂等重试、撤销、重启和审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。为 Native AOT 探针添加 `-RequireNative`。
+`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、批注锚点与回复、修订冲突、幂等重试、撤销、重启，以及审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。为 Native AOT 探针添加 `-RequireNative`。

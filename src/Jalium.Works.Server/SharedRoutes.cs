@@ -85,8 +85,31 @@ internal static partial class SharedRoutes
 
         shared.MapPost("/preview", PreparePreviewAsync).WithAudit(RemoteServiceOperation.PreviewSharedDocument);
         shared.MapGet("/preview/{revision:long}", ReadPreviewAsync).WithAudit(RemoteServiceOperation.PreviewSharedDocument);
+        MapReview(shared);
         MapFolderLinks(app, principal, authenticated);
         MapLandingPage(app);
+    }
+
+    private static void MapReview(RouteGroupBuilder shared)
+    {
+        shared.MapGet("/review", async (HttpContext context, DocumentArchive archive, int? position, string? cell,
+            int? offset, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var page = await archive.ReadSharedReviewAsync(ticket, position ?? 1, cell, offset ?? 0, token);
+            Record(context, ticket, page.Revision);
+            return page;
+        }).WithAudit(RemoteServiceOperation.ReadSharedReview);
+
+        shared.MapPost("/review", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var ticket = Ticket(context);
+            var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteReviewPost, token, 64 * 1024);
+            Record(context, ticket, request.BaseRevision);
+            var version = await archive.PostSharedReviewAsync(ticket, request, token);
+            Record(context, ticket, version.Revision);
+            return version;
+        }).WithAudit(RemoteServiceOperation.PostSharedComment);
     }
 
     private static async Task RecordUnlockAsync(HttpContext context, ServiceAuditJournal audit, DocumentArchive.LinkTicket ticket,

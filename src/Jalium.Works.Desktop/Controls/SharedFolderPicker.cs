@@ -57,7 +57,7 @@ internal sealed class SharedFolderPicker : Control
             {
                 string access = _snapshot.Folder.Access switch
                 {
-                    RemoteLinkAccess.Edit => "可编辑", RemoteLinkAccess.Comment => "可查看和通过 SDK 评论", _ => "可查看"
+                    RemoteLinkAccess.Edit => "可编辑", RemoteLinkAccess.Comment => "可查看与批注", _ => "可查看"
                 };
                 return _snapshot.Folder.CanDownload ? access + " · 可下载文件" : access;
             }

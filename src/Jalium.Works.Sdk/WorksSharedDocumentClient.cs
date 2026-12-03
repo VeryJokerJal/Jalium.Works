@@ -67,7 +67,7 @@ public sealed class WorksSharedDocumentClient
 }
 
 /// <summary>A short-lived grant bound to one link. The server checks the link on each operation.</summary>
-public sealed class WorksSharedDocumentSession
+public sealed partial class WorksSharedDocumentSession
 {
     private const string Root = WorksSharedDocumentClient.Root;
     private readonly WorksServiceTransport _transport;

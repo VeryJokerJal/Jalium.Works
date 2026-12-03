@@ -19,13 +19,15 @@ internal sealed partial class WorkspaceModel
         AddSession(document, activate: true);
     }
 
-    private async Task OpenSharedPreviewAsync(Stream input, string name, CancellationToken token)
+    private async Task OpenSharedPreviewAsync(Stream input, string name, SharedReviewWorkspace? review, CancellationToken token)
     {
         var session = await DocumentStore.OpenAsync(input, "preview.pdf", readOnly: true, cancellationToken: token);
         token.ThrowIfCancellationRequested();
         if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
             throw new InvalidOperationException("工作区暂时无法打开共享预览。");
-        AddSession(session, Path.GetFileNameWithoutExtension(name) + " · 共享预览");
+        string title = Path.GetFileNameWithoutExtension(name) + (review is null ? " · 共享预览" : " · 共享审阅");
+        var document = new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())) { SharedReview = review };
+        AddSession(document, activate: true);
     }
 
     private async Task<bool> SaveSharedCopyAsync(DocumentTab tab)

@@ -3,6 +3,94 @@
                     xmlns:works="clr-namespace:Jalium.Works.Desktop"
                     xmlns:widgets="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
                     xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <DataTemplate x:Key="SharedReview.Message">
+    <Border Padding="10,8" Margin="0,0,0,7" CornerRadius="7" BorderThickness="1"
+            BorderBrush="{DynamicResource Works.Line}" Background="{DynamicResource Works.Surface}">
+      <StackPanel>
+        <DockPanel LastChildFill="True">
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Time}" />
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Author}" TextTrimming="CharacterEllipsis" />
+        </DockPanel>
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Kind}" Margin="0,3,0,4" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Body}" TextWrapping="Wrap" />
+        <DockPanel LastChildFill="True" Margin="0,6,0,0">
+          <widgets:WorkButton DockPanel.Dock="Right" Content="回复" Command="{Binding Reply}" Height="28"
+                              AccessibleName="回复此批注" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding State}" VerticalAlignment="Center" />
+        </DockPanel>
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <Style TargetType="{x:Type works:SharedReviewPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:SharedReviewPane}">
+        <Border Width="352" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+          <Grid Margin="14,12">
+            <Grid.RowDefinitions>
+              <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+            <DockPanel LastChildFill="True" Margin="0,0,0,10">
+              <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Icon="&#xE72C;" Content="刷新"
+                                  AccessibleName="刷新批注" Height="30" Command="{Binding Refresh}" />
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="共享批注" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding VersionLabel}" Margin="0,4,0,0" />
+              </StackPanel>
+            </DockPanel>
+            <Border Grid.Row="1" Background="{DynamicResource Works.Paper}" CornerRadius="8" Padding="10" Margin="0,0,0,9">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding TargetLabel}" TextTrimming="CharacterEllipsis" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Excerpt}" TextWrapping="Wrap" MaxHeight="54" Margin="0,4,0,3" />
+                <WrapPanel Margin="0,2,0,0">
+                  <widgets:WorkButton Content="上一处" Height="28" Command="{Binding PreviousTarget}" />
+                  <TextBox Width="44" Height="28" Style="{StaticResource Works.Field}" Text="{Binding Position, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="批注位置序号" Margin="4,0,0,0" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PositionCount}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                  <widgets:WorkButton Content="跳转" Height="28" Command="{Binding Jump}" />
+                  <widgets:WorkButton Content="下一处" Height="28" Command="{Binding NextTarget}" Margin="4,0,0,0" />
+                </WrapPanel>
+                <DockPanel LastChildFill="True" Visibility="{Binding CellVisibility}" Margin="0,7,0,0">
+                  <TextBlock DockPanel.Dock="Left" Style="{StaticResource Works.GroupLabel}" Text="单元格" VerticalAlignment="Center" Margin="0,0,7,0" />
+                  <widgets:WorkButton DockPanel.Dock="Right" Content="定位" Height="28" Command="{Binding LocateCell}" Margin="6,0,0,0" />
+                  <TextBox Style="{StaticResource Works.Field}" Height="28" MaxLength="24"
+                           Text="{Binding Cell, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="审阅单元格地址" />
+                </DockPanel>
+              </StackPanel>
+            </Border>
+            <DockPanel Grid.Row="2" LastChildFill="True">
+              <DockPanel DockPanel.Dock="Top" LastChildFill="True" Margin="0,0,0,5">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Visibility="{Binding PagerVisibility}">
+                  <widgets:WorkButton Content="上一页" Height="27" Command="{Binding PreviousMessages}" />
+                  <widgets:WorkButton Content="下一页" Height="27" Command="{Binding NextMessages}" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding MessageRange}" VerticalAlignment="Center" />
+              </DockPanel>
+              <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <widgets:WorkItemsControl ItemsSource="{Binding Messages}" ItemTemplate="{StaticResource SharedReview.Message}" />
+              </ScrollViewer>
+            </DockPanel>
+            <StackPanel Grid.Row="3" Margin="0,7,0,0">
+              <DockPanel Visibility="{Binding ReplyVisibility}" LastChildFill="True" Margin="0,0,0,5">
+                <widgets:WorkButton DockPanel.Dock="Right" Content="取消回复" Command="{Binding CancelReply}" Height="27" Visibility="{Binding CancelReplyVisibility}" />
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding ReplyLabel}" VerticalAlignment="Center" />
+              </DockPanel>
+              <TextBox Style="{StaticResource Works.Field}" Height="31" MaxLength="512" Margin="0,0,0,5" Visibility="{Binding QuoteVisibility}"
+                       PlaceholderText="引用段落中的文字（可选）" Text="{Binding Quote, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       automation:AutomationProperties.Name="共享批注引用文字" />
+              <TextBox Style="{StaticResource Works.Field}" Height="74" MaxLength="8192" AcceptsReturn="True" TextWrapping="Wrap"
+                       PlaceholderText="输入批注内容" Text="{Binding Body, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       automation:AutomationProperties.Name="共享批注内容" />
+              <DockPanel LastChildFill="True" Margin="0,6,0,0">
+                <widgets:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="33"
+                                    Content="{Binding PostLabel}" Command="{Binding Post}" Margin="8,0,0,0" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" VerticalAlignment="Center" />
+              </DockPanel>
+            </StackPanel>
+          </Grid>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:EditorFrame}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:EditorFrame}">
@@ -32,6 +120,8 @@
                 </StackPanel>
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding FindCommand}" ToolTip="查找（Ctrl+F）" automation:AutomationProperties.Name="查找" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE749;" Command="{Binding PreviewCommand}" ToolTip="打印预览（Ctrl+P）" automation:AutomationProperties.Name="打印预览" />
+                <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="33" Content="共享批注" Command="{Binding ToggleReview}"
+                                    IsCurrent="{Binding ReviewIsOpen}" Visibility="{Binding ReviewActionVisibility}" Margin="4,0" />
                 <widgets:WorkButton Height="33" Content="导出 PDF" Command="{Binding ExportCommand}" Visibility="{Binding ExportVisibility}" />
                 <widgets:WorkButton Height="33" Content="合规验证" Command="{Binding ValidatePdfCommand}" Visibility="{Binding PdfValidationVisibility}" />
                 <widgets:WorkButton Height="33" Content="另存为" Command="{Binding SaveAsCommand}" Visibility="{Binding EditingVisibility}" />
@@ -50,7 +140,12 @@
               <TextBlock Style="{StaticResource Works.BodyText}" Foreground="{DynamicResource Works.Warn}" Text="{Binding NoticeHeading}" VerticalAlignment="Center" />
             </DockPanel>
           </Border>
-          <ContentPresenter Grid.Row="2" Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+          <Grid Grid.Row="2">
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+            <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+            <ContentPresenter Grid.Column="1" Content="{Binding ReviewPane}" Visibility="{Binding ReviewVisibility}"
+                              HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
+          </Grid>
           <Border Grid.Row="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="14,0,12,0">
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">

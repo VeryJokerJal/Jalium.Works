@@ -94,20 +94,31 @@ internal sealed partial class DocumentArchive
     internal Task<RemoteDocumentVersion> ApplyAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request, CancellationToken token) =>
         ApplyCoreAsync(caller, id, request, async () => ((await Authorize(caller, id, RemoteDocumentRole.Editor, token)).Record, false), token);
 
-    private async Task<RemoteDocumentVersion> ApplyCoreAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request,
+    private Task<RemoteDocumentVersion> ApplyCoreAsync(ServicePrincipal caller, Guid id, RemoteApplyRequest request,
         Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize, CancellationToken token)
     {
         if (request.IdempotencyKey == Guid.Empty || request.Edits.IsDefaultOrEmpty)
             throw Invalid("事务需要幂等键和编辑命令。");
         string actor = caller.SubjectId.ToString("N");
         string digest = WorksSession.Digest(new ApplyRequest(id, request.BaseRevision, request.IdempotencyKey, actor, request.Edits, "Remote"));
-        string signature = $"edit:{request.AllowLoss}:{digest}";
+        return CommitCommandsAsync(caller, request.BaseRevision, request.IdempotencyKey, $"edit:{request.AllowLoss}:{digest}",
+            request.AllowLoss, authorize, (document, commentsOnly) =>
+            {
+                if (commentsOnly) RequireAppendOnlyComments(document, request.Edits);
+                return request.Edits;
+            }, token);
+    }
+
+    private async Task<RemoteDocumentVersion> CommitCommandsAsync(ServicePrincipal caller, long baseline, Guid key, string signature,
+        bool allowLoss, Func<Task<(ArchiveDocument Record, bool CommentsOnly)>> authorize,
+        Func<OfficeDocument, bool, ImmutableArray<DocumentEdit>> prepare, CancellationToken token)
+    {
         var initial = await Locked(async () =>
         {
             var (record, commentsOnly) = await authorize();
-            if (Replay(record, caller, request.IdempotencyKey, signature) is { } prior)
+            if (Replay(record, caller, key, signature) is { } prior)
                 return (Record: record, commentsOnly, Replay: prior);
-            RequireRevision(record, request.BaseRevision);
+            RequireRevision(record, baseline);
             return (Record: record, commentsOnly, Replay: (RemoteDocumentVersion?)null);
         }, token);
         if (initial.Replay is { } replay) return replay;
@@ -118,14 +129,14 @@ internal sealed partial class DocumentArchive
         {
             await using var session = await OpenAsync(Blob(initial.Record, before.Sha256), before.Name, false, token);
             var snapshot = session.GetSnapshot();
-            if (initial.commentsOnly) RequireAppendOnlyComments(snapshot.Document, request.Edits);
+            var edits = prepare(snapshot.Document, initial.commentsOnly);
             var result = session.ApplyCommands(new ApplyRequest(session.DocumentId, snapshot.Revision,
-                request.IdempotencyKey, actor, request.Edits, "Remote"));
+                key, caller.SubjectId.ToString("N"), edits, "Remote"));
             WriteReceipt output;
             if (result.Changed)
             {
                 await using var destination = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous);
-                output = await session.SaveCopyAsync(destination, DocumentFormat.Works, request.AllowLoss, token);
+                output = await session.SaveCopyAsync(destination, DocumentFormat.Works, allowLoss, token);
                 destination.Flush(flushToDisk: true);
             }
             else
@@ -134,12 +145,12 @@ internal sealed partial class DocumentArchive
             return await Locked(async () =>
             {
                 var (record, _) = await authorize();
-                if (Replay(record, caller, request.IdempotencyKey, signature) is { } repeated) return repeated;
-                RequireRevision(record, request.BaseRevision);
+                if (Replay(record, caller, key, signature) is { } repeated) return repeated;
+                RequireRevision(record, baseline);
                 string name = result.Changed ? Path.GetFileNameWithoutExtension(record.Name) + ".jwork" : before.Name;
                 var version = new RemoteDocumentVersion(before.Revision + 1, name, before.ModelId, DateTimeOffset.UtcNow,
                     caller.SubjectId, output.Sha256, output.ByteLength, output.Format, Targets: result.Targets);
-                await Append(record, version, request.IdempotencyKey, signature, result.Changed ? temporary : null, token);
+                await Append(record, version, key, signature, result.Changed ? temporary : null, token);
                 return version;
             }, token);
         }

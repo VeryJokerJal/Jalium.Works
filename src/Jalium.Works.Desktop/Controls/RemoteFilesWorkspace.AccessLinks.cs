@@ -12,7 +12,7 @@ namespace Jalium.Works.Desktop;
 internal sealed partial class RemoteFilesWorkspace
 {
     private readonly Func<SharedDocumentStorage, CancellationToken, Task> _openSharedEditor;
-    private readonly Func<Stream, string, CancellationToken, Task> _openSharedPreview;
+    private readonly Func<Stream, string, SharedReviewWorkspace?, CancellationToken, Task> _openSharedPreview;
 
     private Task<ContentDialogResult> ShowLinkDialogAsync(ContentDialog dialog) =>
         Window.GetWindow(this) is WorksWindow window
@@ -114,11 +114,12 @@ internal sealed partial class RemoteFilesWorkspace
         {
             var file = shared.Document;
             bool canEdit = file.Access == RemoteLinkAccess.Edit;
-            string permission = canEdit ? "可编辑" : file.Access == RemoteLinkAccess.Comment ? "可查看和通过 SDK 评论" : "可查看";
+            bool canReview = file.Access != RemoteLinkAccess.View && file.Kind != DocumentKind.Pdf;
+            string permission = canEdit ? "可编辑" : canReview ? "可查看与批注" : "可查看";
             var dialog = new ContentDialog
             {
                 Title = file.Name, Content = $"{permission} · 当前修订 {file.Version.Revision}",
-                PrimaryButtonText = canEdit ? "编辑" : "查看预览",
+                PrimaryButtonText = canEdit ? "编辑" : canReview ? "查看并批注" : "查看预览",
                 SecondaryButtonText = file.CanDownload ? "下载文件" : canEdit ? "查看预览" : "",
                 CloseButtonText = "关闭", DefaultButton = ContentDialogButton.Primary
             };
@@ -134,11 +135,12 @@ internal sealed partial class RemoteFilesWorkspace
                 return true;
             }
             else
-                await OpenSharedPreviewAsync(shared, token);
+                return await OpenSharedPreviewAsync(http, shared, renew, canReview, token);
             return false;
         }
 
-        private async Task OpenSharedPreviewAsync(WorksSharedDocumentSession shared, CancellationToken token)
+        private async Task<bool> OpenSharedPreviewAsync(HttpClient http, WorksSharedDocumentSession shared,
+            Func<CancellationToken, Task<WorksSharedDocumentSession>> renew, bool reviewEnabled, CancellationToken token)
         {
             Status = "正在准备共享预览…";
             while (true)
@@ -152,9 +154,12 @@ internal sealed partial class RemoteFilesWorkspace
                     using var limited = new DownloadLimit(preview, 96L * 1024 * 1024);
                     await shared.DownloadPreviewAsync(result.Revision, limited, token);
                     preview.Position = 0;
-                    await _owner._openSharedPreview(preview, shared.Document.Name, token);
+                    SharedReviewWorkspace? review = reviewEnabled
+                        ? new(http, shared, renew, await shared.ReadReviewAsync(token: token), result.Revision) : null;
+                    try { await _owner._openSharedPreview(preview, shared.Document.Name, review, token); }
+                    catch { review?.Dispose(); throw; }
                     Status = $"已打开修订 {result.Revision} 的共享预览。";
-                    return;
+                    return review is not null;
                 }
                 await Task.Delay(TimeSpan.FromSeconds(1), token);
             }

@@ -34,6 +34,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     private bool _current;
     private bool _leading;
     private bool _dragging;
+    private bool _reviewVisible;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DocumentTab))]
     internal DocumentTab(WorkspaceModel workspace, WorkspaceDocument document, Guid? workbookWindowId = null)
@@ -67,6 +68,17 @@ internal sealed class DocumentTab : Bindable, IDisposable
             reader.ExternalLinkRequested += OpenPdfLink;
         }
         Frame = new EditorFrame { Content = Editor, DataContext = this };
+        if (document.SharedReview is { } review)
+        {
+            ReviewPane = new SharedReviewPane { DataContext = review };
+            _reviewVisible = true;
+        }
+        ToggleReview = new(() =>
+        {
+            _reviewVisible = !_reviewVisible;
+            Notify(nameof(ReviewVisibility));
+            Notify(nameof(ReviewIsOpen));
+        }, () => ReviewPane is not null);
 
         HomeCommand = new(() => _workspace.GoHome());
         SelectCommand = new(() => _workspace.SelectTab(this));
@@ -104,6 +116,11 @@ internal sealed class DocumentTab : Bindable, IDisposable
     internal DocumentOutput.PresentationPageCache? PresentationPages { get; }
     public DocumentPane Editor { get; }
     public EditorFrame Frame { get; }
+    public SharedReviewPane? ReviewPane { get; }
+    public WorksCommand ToggleReview { get; }
+    public bool ReviewIsOpen => _reviewVisible;
+    public Visibility ReviewVisibility => WorkspaceModel.Visible(_reviewVisible);
+    public Visibility ReviewActionVisibility => WorkspaceModel.Visible(ReviewPane is not null);
     public string Title => Document.Title;
     public string ViewTitle => Document.ViewTitle(this);
     public bool IsLeading { get => _leading; internal set => Set(ref _leading, value); }

@@ -30,9 +30,28 @@
     details { margin-top: 14px; font-size: 14px; color: #50635a; }
     summary { cursor: pointer; }
     iframe { display: block; width: 100%; height: max(440px, 68vh); border: 1px solid #dbe7db; border-radius: 10px; margin-top: 13px; }
+    .reading { display: grid; align-items: start; gap: 12px; }
+    .reading > * { min-width: 0; }
+    @media (min-width: 880px) { .reading.has-review { grid-template-columns: minmax(0, 1fr) 340px; } }
+    .review { border: 1px solid #dbe7db; border-radius: 10px; margin-top: 13px; padding: 14px; background: #f7faf6; }
+    .review h2 { margin: 0; font-size: 19px; }
+    .review .target { margin-top: 12px; font-weight: 650; }
+    .review .actions { margin-top: 8px; }
+    .review button, .review input { min-height: 32px; }
+    .review button { font-size: 13px; padding: 5px 9px; }
+    .review input[type=number] { width: 57px; }
+    .review input[type=number] + span { color: #50635a; }
+    .review #review-cell { width: 78px; }
+    .review .messages { max-height: 310px; overflow: auto; padding-right: 2px; }
+    .review article { border: 1px solid #dbe7db; border-radius: 7px; background: #fff; margin: 5px 0; padding: 9px; }
+    .review article p { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; margin: 4px 0 6px; }
+    .review article small, .review #review-range, .review #review-version { color: #50635a; font-size: 13px; }
+    .review textarea { font: inherit; width: 100%; min-height: 72px; border: 1px solid #cdd8ce; border-radius: 8px; padding: 8px; resize: vertical; color: inherit; }
+    .review textarea:focus-visible { outline: 3px solid #548160; outline-offset: 2px; }
     [hidden] { display: none !important; }
     #status { margin: 10px 0; }
   </style>
+  <script src="review.js" defer></script>
   <script src="client.js" defer></script>
 </head>
 <body>
@@ -66,10 +85,51 @@
       <div class="actions">
         <button id="folder-back" type="button" hidden>返回文件夹</button>
         <button id="preview" class="primary" type="button">加载预览</button>
+        <button id="review-toggle" type="button" hidden aria-expanded="false" aria-controls="review-panel">共享批注</button>
         <button id="download" type="button" hidden>下载文件</button>
         <button id="copy" type="button" hidden>复制链接到桌面端打开</button>
       </div>
-      <iframe id="document" title="文件预览" referrerpolicy="no-referrer" hidden></iframe>
+      <div class="reading" id="reading">
+        <iframe id="document" title="文件预览" referrerpolicy="no-referrer" hidden></iframe>
+        <aside class="review" id="review-panel" aria-labelledby="review-heading" hidden>
+          <h2 id="review-heading">共享批注</h2>
+          <p id="review-version"></p>
+          <p class="target" id="review-target"></p>
+          <p id="review-excerpt"></p>
+          <div class="actions">
+            <button id="review-prev" type="button">上一处</button>
+            <input id="review-position" type="number" min="1" aria-label="批注位置序号">
+            <span id="review-position-count"></span>
+            <button id="review-jump" type="button">跳转</button>
+            <button id="review-next" type="button">下一处</button>
+          </div>
+          <div class="actions" id="review-sheet" hidden>
+            <input id="review-cell" maxlength="24" aria-label="审阅单元格地址">
+            <button id="review-locate" type="button">定位</button>
+          </div>
+          <div class="actions">
+            <span id="review-range"></span>
+            <button id="review-earlier" type="button" hidden>上一页</button>
+            <button id="review-later" type="button" hidden>下一页</button>
+            <button id="review-refresh" type="button">刷新批注</button>
+          </div>
+          <div id="review-messages" class="messages" role="group" aria-label="批注列表"></div>
+          <form id="review-form" autocomplete="off">
+            <div id="review-reply" class="actions" hidden>
+              <span>回复当前线程</span>
+              <button id="review-cancel" type="button">取消回复</button>
+            </div>
+            <div id="review-quote-field" hidden>
+              <label for="review-quote">引用文字（可选）</label>
+              <input id="review-quote" maxlength="512">
+            </div>
+            <label for="review-body">批注内容</label>
+            <textarea id="review-body" maxlength="8192"></textarea>
+            <div class="actions"><button id="review-post" type="submit" class="primary" disabled>发布批注</button></div>
+            <p id="review-status" role="status"></p>
+          </form>
+        </aside>
+      </div>
     </section>
     <p id="status" role="status"></p>
   </main>
