@@ -751,6 +751,19 @@ if (page.Target is { CanPost: true } target)
 
 新建 Word 批注时可传入段落中唯一匹配的 `Quote`。回复使用当前目标消息中的 `ThreadId`。同一评论请求遇到网络故障时，沿用原请求及幂等键重试。修订冲突后重新读取目标并核对内容，再用新幂等键提交。共享审阅接口返回定位信息、段落节选和批注线程，编辑快照仍由编辑权限控制。已有 Excel 传统备注的单元格会显示备注状态。 [共享审阅端点](Service.md#文件共享链接)
 
+### 离线共享草稿
+
+`WorksSharedDraft.Create` 将已授权的编辑会话与宿主指定的草稿路径关联。宿主可以对由共享 JWORK 快照打开的 `DocumentSession` 调用 `CheckpointAsync`，保留当前内容和基线修订。`SubmitAsync` 在发送前原子保存待提交的字节和幂等键。本地写入出错时，工作会话继续保留编辑内容。
+
+```csharp
+var (restored, document) = await WorksSharedDraft.OpenAsync(draftPath, token);
+using var draft = restored;
+if (draft.Matches(shared))
+    await draft.SubmitAsync(shared, document, token);
+```
+
+`OpenAsync` 可离线恢复内容。重新连接使用原链接、服务与账户。草稿保存用于匹配的授权标识，访问凭证由当前会话提供。提交回执丢失时，可以重放原请求并确认原修订。提交期间产生的较新编辑仍保留在草稿中。遇到修订冲突时，用 `HasConflict` 提示另存副本。旧服务的草稿可恢复和另存，重连需要服务提供稳定的草稿匹配标识。
+
 ### 文件夹链接
 
 `WorksFileSpaceClient` 提供 `CreateFolderLinkAsync`、`ListFolderLinksAsync` 和 `RevokeFolderLinkAsync`。所有者使用与文件链接相同的 `RemoteLinkOptions` 设置范围、角色、有效期、密码和下载权。

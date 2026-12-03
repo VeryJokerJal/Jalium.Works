@@ -109,7 +109,18 @@
                 </Border>
                 <StackPanel VerticalAlignment="Center">
                   <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" FontWeight="SemiBold" Text="{Binding Title}" MaxWidth="340" TextTrimming="CharacterEllipsis" />
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" FontSize="11" Text="{Binding FileStatus}" Margin="0,2,0,0" />
+                  <TextBlock FontSize="11" Text="{Binding FileStatus}" Margin="0,2,0,0" MaxWidth="340"
+                             TextTrimming="CharacterEllipsis" automation:AutomationProperties.LiveSetting="Polite">
+                    <TextBlock.Style>
+                      <Style TargetType="{x:Type TextBlock}" BasedOn="{StaticResource Works.SecondaryText}">
+                        <Style.Triggers>
+                          <DataTrigger Binding="{Binding StorageNeedsAttention}" Value="True">
+                            <Setter Property="Foreground" Value="{DynamicResource Works.Warn}" />
+                          </DataTrigger>
+                        </Style.Triggers>
+                      </Style>
+                    </TextBlock.Style>
+                  </TextBlock>
                 </StackPanel>
               </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
@@ -129,7 +140,7 @@
                                     AccessibleName="{Binding PasswordActionLabel}" ToolTip="{Binding PasswordActionLabel}"
                                     Visibility="{Binding PasswordActionVisibility}" />
                 <widgets:WorkButton Style="{StaticResource Works.Primary}" Height="33" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}"
-                                  Padding="15,0" Margin="5,0,0,0" ToolTip="保存（Ctrl+S）" />
+                                  Padding="15,0" Margin="5,0,0,0" ToolTip="{Binding SaveHint}" AccessibleName="{Binding SaveLabel}" />
               </StackPanel>
             </Grid>
           </Border>

@@ -668,21 +668,34 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             {
                 if (setPassword) return false;
                 if (saveAs) return await SaveSharedCopyAsync(tab);
+                if (!shared.CanAct(tab.Session)) return !shared.HasChanges(tab.Session);
+                if (!shared.IsConnected)
+                {
+                    if (confirmExit) return false;
+                    await RemoteFilesPane.ReconnectAsync(shared, _window, _lifetime.Token);
+                    tab.Document.RefreshStorageViews();
+                    if (shared.IsConnected) Inform("已重新连接，草稿可以提交到文件空间。");
+                    return false;
+                }
                 tab.Document.CaptureWorkbookBounds();
-                await shared.SaveAsync(tab.Session, _lifetime.Token);
-                foreach (var view in tab.Document.Views) view.RefreshViewTitle();
-                await _group.RecoveryGate.WaitAsync(_lifetime.Token);
-                try { if (!tab.Session.IsDirty) File.Delete(tab.Document.RecoveryPath); }
-                finally { _group.RecoveryGate.Release(); }
-                Inform(tab.Session.IsDirty ? "先前修订已提交，后续修改可继续提交。" : $"已提交共享修订 {shared.Revision}。");
-                return !confirmExit || !tab.Session.IsDirty;
+                var receipt = await shared.SaveAsync(tab.Session, tab.Document.RefreshStorageViews, _lifetime.Token);
+                if (receipt is not null)
+                    Inform(shared.HasChanges(tab.Session) ? "先前修订已提交，后续修改可继续提交。" : $"已提交共享修订 {receipt.Revision}。");
+                return !confirmExit || !shared.HasChanges(tab.Session);
             }
             if (setPassword)
             {
                 password = await RequestOfficePasswordAsync(tab.PasswordActionLabel, "保存后的文件需要此密码才能打开。", "", confirm: true);
                 if (password is null) return false;
             }
-            return await SaveDocumentAsync(tab, saveAs, password);
+            bool saved = await SaveDocumentAsync(tab, saveAs, password);
+            if (saved) tab.Document.LocalSaveFailed = false;
+            return saved;
+        }
+        catch (Exception error) when (tab.Document.SharedStorage is null && error is (IOException or UnauthorizedAccessException))
+        {
+            tab.Document.LocalSaveFailed = true;
+            throw;
         }
         finally { tab.Busy = false; }
     }
@@ -1013,8 +1026,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 await _group.RecoveryGate.WaitAsync(_lifetime.Token);
                 try
                 {
+                    if (lastView && !SharedDraftCloseReady(tab)) return;
                     _group.CaptureFileView(tab);
-                    if (!tab.Document.Views.Any(view => view != tab)) File.Delete(tab.Document.RecoveryPath);
+                    if (!tab.Document.Views.Any(view => view != tab)) tab.Document.FinishRecoveryOnClose();
                     CloseWorkbookView(tab);
                     RemoveTab(tab);
                     tab.Dispose();
@@ -1056,9 +1070,15 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             await _group.RecoveryGate.WaitAsync(_lifetime.Token);
             try
             {
+                if (Tabs.Any(tab => !tab.Document.Views.Any() && !SharedDraftCloseReady(tab)))
+                {
+                    _closing = false;
+                    _recoveryTimer.Start();
+                    return false;
+                }
                 await _group.PersistAsync(closing: this);
                 foreach (var tab in Tabs)
-                    if (!tab.Document.Views.Any()) File.Delete(tab.Document.RecoveryPath);
+                    if (!tab.Document.Views.Any()) tab.Document.FinishRecoveryOnClose();
             }
             finally { _group.RecoveryGate.Release(); }
             foreach (var tab in Tabs) CloseWorkbookView(tab);
@@ -1078,6 +1098,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         if (!tab.Editor.TryCommitPendingInput()) return false;
         if (lastView && tab.Document.SharedReview is { HasDraft: true })
             return await Prompt("离开共享审阅", $"「{tab.Title}」还有待提交的批注。", null, "放弃草稿", "继续编辑") == ContentDialogResult.Secondary;
+        if (lastView && tab.Document.SharedStorage is { } shared)
+            return await ConfirmSharedDraftCloseAsync(tab, shared);
         if (!lastView || !tab.Session.IsDirty || tab.Session.IsReadOnly)
             return true;
         var answer = await Prompt("保存修改", $"「{tab.Title}」还有未保存的内容。", "保存", "放弃修改", "取消");
@@ -1125,9 +1147,15 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             foreach (var tab in Tabs.ToArray())
             {
-                if (!tab.Session.IsDirty || tab.Session.IsReadOnly || tab.Session.IsPasswordProtected || tab.Busy)
+                if (tab.Session.IsReadOnly || tab.Session.IsPasswordProtected || tab.Busy)
                     continue;
                 var document = tab.Document;
+                if (document.SharedStorage is { } shared)
+                {
+                    await CheckpointSharedDraftAsync(tab, shared);
+                    continue;
+                }
+                if (!tab.Session.IsDirty) continue;
                 document.CaptureWorkbookBounds();
                 var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
                 var position = WorkspaceEditorView.Capture(tab);

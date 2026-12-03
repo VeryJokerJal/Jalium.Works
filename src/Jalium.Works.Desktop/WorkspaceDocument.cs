@@ -13,6 +13,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
     internal SharedReviewWorkspace? SharedReview { get; init; }
     internal string Title { get; private set; } = title;
     internal string RecoveryPath { get; } = recoveryPath;
+    internal bool LocalSaveFailed { get; set; }
     internal long RecoveryRevision { get; set; } = -1;
     internal WorkbookDocument? RecoveryWorkbookView { get; set; }
     internal IEnumerable<DocumentTab> Views => _views.Where(tab => !tab.Workspace.CloseCommitted);
@@ -62,6 +63,16 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
     }
 
     internal bool TryCommitInput() => Views.ToArray().All(tab => tab.Editor.TryCommitPendingInput());
+
+    internal void RefreshStorageViews()
+    {
+        foreach (var tab in Views) tab.RefreshStorageState();
+    }
+
+    internal void FinishRecoveryOnClose()
+    {
+        if (SharedStorage is null || SharedStorage.DiscardOnClose) File.Delete(RecoveryPath);
+    }
 
     internal void CaptureWorkbookBounds()
     {

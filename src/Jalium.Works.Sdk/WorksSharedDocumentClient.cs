@@ -79,10 +79,13 @@ public sealed partial class WorksSharedDocumentSession
         _ticket = grant.Ticket;
         Document = grant.Document;
         ExpiresAt = grant.ExpiresAt;
+        DraftScope = grant.DraftScope;
     }
 
     public RemoteSharedDocument Document { get; }
     public DateTimeOffset ExpiresAt { get; }
+    internal Uri ServiceAddress => _transport.ServiceAddress;
+    internal Guid? DraftScope { get; }
 
     public Task<RemoteSharedDocument> GetAsync(CancellationToken token = default) =>
         Read(Request(HttpMethod.Get, ""), WorksProtocolJson.Default.RemoteSharedDocument, token);

@@ -42,7 +42,7 @@ internal sealed record RemoteLinkUnlock(string Key, string? Password = null)
     public override string ToString() => nameof(RemoteLinkUnlock);
 }
 
-internal sealed record RemoteLinkGrant(RemoteSharedDocument Document, DateTimeOffset ExpiresAt, string Ticket)
+internal sealed record RemoteLinkGrant(RemoteSharedDocument Document, DateTimeOffset ExpiresAt, string Ticket, Guid? DraftScope = null)
 {
     public override string ToString() => $"{nameof(RemoteLinkGrant)} · {ExpiresAt:O}";
 }

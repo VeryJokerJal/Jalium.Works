@@ -104,6 +104,8 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 同一基线只接受一个新的修订。使用原请求和幂等键重试会取得已有结果。编辑及批注提交生成 JWORK，保留先前版本。桌面和浏览器均提供预览旁的批注界面，桌面另提供原生编辑器。服务从已授权身份生成批注署名，并在读取审阅数据及提交前复核访问权限与文档修订。批注响应使用 `Cache-Control: no-store`。部分复杂 PDF 无法生成独立页面预览时，服务返回 `SHARE_PREVIEW_UNSUPPORTED`。
 
+编辑授权响应提供 `draftScope`，用于跨会话及服务重启匹配本机草稿。它绑定租户、链接、文件和实际访问者。读取和提交继续使用当前有效的链接会话。恢复同步前，SDK 查询当前授权。服务在读取编辑上传流前及正式提交前分别核验访问权限。 [离线草稿接口](SDK.md#离线共享草稿)
+
 ### 文件夹链接
 
 文件夹链接覆盖指定目录及其子目录。接收者可以访问目录所有者拥有且当前位于其中的文件。团队成员保有各自文件的分享权限。接收者沿用链接中配置的角色、到期时间和下载权。PDF 的访问角色为查看。
@@ -160,4 +162,4 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `eng/Verify-ServiceFileSpace.ps1` 接收 `-ServerPath`、`-WorkerPath`、`-SdkSamplePath` 和 `-OutputDirectory`。它为环回服务和 SDK 样例提供临时测试身份，验证稳定文档 ID、授权隔离、修订冲突、回收和重名恢复，并在服务重启后复查记录。
 
-`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、批注锚点与回复、修订冲突、幂等重试、撤销、重启，以及审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。为 Native AOT 探针添加 `-RequireNative`。
+`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、批注锚点与回复、修订冲突、幂等重试、撤销、重启，以及审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。草稿用例覆盖断网、丢失回执、磁盘写入失败、授权匹配及撤权。为 Native AOT 探针添加 `-RequireNative`。

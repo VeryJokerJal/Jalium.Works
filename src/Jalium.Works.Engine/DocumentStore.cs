@@ -300,17 +300,7 @@ public static partial class DocumentStore
 
     public static async Task WriteRecoveryAsync(string path, RecoveryRecord record, CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(record);
-        if (record.SchemaVersion is not (LegacySchemaVersion or RecoverySchemaVersion))
-            throw new NativeSchemaException(NativeSchemaFailure.UnsupportedEnvelope, "恢复副本版本不受支持。", record.SchemaVersion);
-        if (record.Revision < 0 || record.Document is null || record.Title is null || record.SavedAt == default)
-            throw UnrecognizedContent(record.SchemaVersion);
-        cancellationToken.ThrowIfCancellationRequested();
-        DocumentValidation.Validate(record.Document);
-        var envelope = new CurrentRecoveryPackage(RecoverySchemaVersion, ModelSchemaVersion, record.SavedAt,
-            record.OriginalPath, record.Title, record.Revision, record.Document);
-        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, StrictNativeJson.CurrentRecoveryPackage);
-        if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("恢复副本超过当前 96 MB 写入预算。");
+        var bytes = EncodeRecovery(record, cancellationToken);
         string target = Path.GetFullPath(path);
         await WithDestinationAsync(target, () =>
         {
@@ -330,6 +320,27 @@ public static partial class DocumentStore
     public static async Task<DocumentSession> RecoverAsync(string path, CancellationToken cancellationToken = default)
     {
         var bytes = await ReadFileAsync(path, cancellationToken).ConfigureAwait(false);
+        return Recover(bytes, cancellationToken);
+    }
+
+    internal static byte[] EncodeRecovery(RecoveryRecord record, CancellationToken token)
+    {
+        ArgumentNullException.ThrowIfNull(record);
+        if (record.SchemaVersion is not (LegacySchemaVersion or RecoverySchemaVersion))
+            throw new NativeSchemaException(NativeSchemaFailure.UnsupportedEnvelope, "恢复副本版本不受支持。", record.SchemaVersion);
+        if (record.Revision < 0 || record.Document is null || record.Title is null || record.SavedAt == default)
+            throw UnrecognizedContent(record.SchemaVersion);
+        token.ThrowIfCancellationRequested();
+        DocumentValidation.Validate(record.Document);
+        var envelope = new CurrentRecoveryPackage(RecoverySchemaVersion, ModelSchemaVersion, record.SavedAt,
+            record.OriginalPath, record.Title, record.Revision, record.Document);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, StrictNativeJson.CurrentRecoveryPackage);
+        if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("恢复副本超过当前 96 MB 写入预算。");
+        return bytes;
+    }
+
+    internal static DocumentSession Recover(byte[] bytes, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         var recovered = ReadNativeRecovery(bytes);
         return new DocumentSession(recovered.Document, revision: recovered.Revision, recovered: true, displayName: recovered.Title);

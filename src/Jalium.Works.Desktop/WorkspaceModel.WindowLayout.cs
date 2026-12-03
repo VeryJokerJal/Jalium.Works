@@ -1,4 +1,5 @@
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Desktop;
 
@@ -7,7 +8,10 @@ internal sealed partial class WorkspaceModel
     internal static WorkspaceDocumentKey? StoredKey(DocumentTab tab, bool keepRecovery)
     {
         var path = tab.Session.Path;
-        var recoveryId = keepRecovery && tab.Session.IsDirty && !tab.Session.IsReadOnly && !tab.Session.IsPasswordProtected
+        bool recoverable = tab.Document.SharedStorage is { } shared
+            ? shared.Draft.StoredWorkingRevision.HasValue
+            : tab.Session.IsDirty && !tab.Session.IsReadOnly && !tab.Session.IsPasswordProtected;
+        var recoveryId = keepRecovery && recoverable
             ? WorkspaceDocumentKey.ReadRecoveryId(tab) : null;
         return path is not null || recoveryId is not null ? new(path, recoveryId) : null;
     }
@@ -79,7 +83,7 @@ internal sealed partial class WorkspaceModel
         string? recoveryPath = null;
         if (saved.Key.RecoveryId is { } id && id != Guid.Empty)
         {
-            var path = Storage.RecoveryPath(id);
+            var path = Storage.FindRecoveryPath(id);
             if (File.Exists(path))
             {
                 document = _group.Tabs.FirstOrDefault(tab => tab.Session.Path is null && PathComparer.Equals(tab.Document.RecoveryPath, path))?.Document;
@@ -125,6 +129,14 @@ internal sealed partial class WorkspaceModel
 
     private async Task<WorkspaceDocument> RecoverDocumentAsync(string path)
     {
+        if (Path.GetExtension(path) == ".shared")
+        {
+            var (draft, working) = await WorksSharedDraft.OpenAsync(path, _lifetime.Token);
+            return new(working, Path.GetFileNameWithoutExtension(draft.Name), path)
+            {
+                SharedStorage = new SharedDocumentStorage(draft)
+            };
+        }
         var session = await DocumentStore.RecoverAsync(path, _lifetime.Token);
         string title = session.DisplayName ?? "未命名";
         if (!title.EndsWith("（恢复）", StringComparison.Ordinal)) title += "（恢复）";

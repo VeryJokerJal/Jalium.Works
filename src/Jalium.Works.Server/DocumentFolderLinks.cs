@@ -94,7 +94,7 @@ internal sealed partial class DocumentArchive
         RequireLiveTicket(ticket);
         var child = ticket with { FolderFileId = fileId };
         var (record, link) = await RequireFolderFileAsync(child, token);
-        return new RemoteLinkGrant(DescribeLink(record, link), child.ExpiresAt, Sign(child));
+        return CreateDocumentGrant(record, link, child);
     }, token);
 
     private Task<FolderShare> RequireFolderRootAsync(LinkTicket ticket, CancellationToken token)

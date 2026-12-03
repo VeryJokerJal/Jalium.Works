@@ -18,10 +18,13 @@ internal sealed class WorksServiceTransport
         if (client.BaseAddress is not { } address || !WorksServiceCredentials.IsServiceAddress(address))
             throw new ArgumentException("服务客户端需要 HTTPS 或环回 HTTP 地址。", nameof(client));
         credentials?.MatchAddress(address);
+        ServiceAddress = address;
         _http = client;
         _location = location;
         _credentials = credentials;
     }
+
+    internal Uri ServiceAddress { get; }
 
     internal Task<T> ReadAsync<T>(HttpRequestMessage request, JsonTypeInfo<T> resultType, CancellationToken token) where T : class =>
         ExecuteAsync(request, async (response, bearer) =>

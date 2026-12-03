@@ -119,7 +119,7 @@ internal sealed partial class DocumentArchive
         {
             var (record, stored) = await FindActiveLink(identity, actor, token);
             var ticket = new LinkTicket(identity, actor, LinkSessionExpiry(stored));
-            return (new RemoteLinkGrant(DescribeLink(record, stored), ticket.ExpiresAt, Sign(ticket)), ticket);
+            return (CreateDocumentGrant(record, stored, ticket), ticket);
         }, token);
     }
 
@@ -428,6 +428,24 @@ internal sealed partial class DocumentArchive
 
     private static RemoteSharedDocument DescribeLink(ArchiveDocument record, ArchiveLink link) =>
         new(record.Id, record.Name, record.Kind, link.Public.Access, link.Public.CanDownload, record.Current);
+
+    private RemoteLinkGrant CreateDocumentGrant(ArchiveDocument record, ArchiveLink link, LinkTicket ticket)
+    {
+        Guid? scope = null;
+        if (link.Public.Access == RemoteLinkAccess.Edit)
+        {
+            Span<byte> identity = stackalloc byte[80];
+            ticket.Identity.Tenant.TryWriteBytes(identity);
+            ticket.Identity.TargetId.TryWriteBytes(identity[16..]);
+            ticket.Identity.Link.TryWriteBytes(identity[32..]);
+            ticket.ResourceId.TryWriteBytes(identity[48..]);
+            ticket.Subject.TryWriteBytes(identity[64..]);
+            Span<byte> digest = stackalloc byte[32];
+            SHA256.HashData(identity, digest);
+            scope = new Guid(digest[..16]);
+        }
+        return new(DescribeLink(record, link), ticket.ExpiresAt, Sign(ticket), scope);
+    }
 
     private static JobFailure LinkUnavailable() =>
         Error(404, "SHARE_UNAVAILABLE", "共享链接不可用。", "检查当前账户或请文件所有者提供有效链接。");

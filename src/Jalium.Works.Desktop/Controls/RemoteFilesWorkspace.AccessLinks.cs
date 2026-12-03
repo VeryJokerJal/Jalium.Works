@@ -11,19 +11,23 @@ namespace Jalium.Works.Desktop;
 
 internal sealed partial class RemoteFilesWorkspace
 {
-    private readonly Func<SharedDocumentStorage, CancellationToken, Task> _openSharedEditor;
+    private readonly Func<SharedDocumentConnection, CancellationToken, Task> _openSharedEditor;
     private readonly Func<Stream, string, SharedReviewWorkspace?, CancellationToken, Task> _openSharedPreview;
 
     private Task<ContentDialogResult> ShowLinkDialogAsync(ContentDialog dialog) =>
         Window.GetWindow(this) is WorksWindow window
             ? window.ShowContentDialogAsync(dialog) : Task.FromResult(ContentDialogResult.None);
 
-    private async Task<(Uri Link, string? Password)?> ReadLinkAsync()
+    internal Task ReconnectAsync(SharedDocumentStorage draft, WorksWindow window, CancellationToken token) =>
+        _view.OpenLinkAsync(token, draft, window);
+
+    private async Task<(Uri Link, string? Password)?> ReadLinkAsync(WorksWindow? window)
     {
         var form = new OpenAccessLinkPrompt();
         var dialog = new ContentDialog
         {
-            Title = "打开共享链接", Content = form, PrimaryButtonText = "打开",
+            Title = window is null ? "打开共享链接" : "重新连接共享草稿", Content = form,
+            PrimaryButtonText = window is null ? "打开" : "连接",
             CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
         };
         Uri? link = null;
@@ -33,7 +37,11 @@ internal sealed partial class RemoteFilesWorkspace
             if (dialog.IsVisible) form.FocusAddress();
         });
         dialog.PrimaryButtonClick += (_, e) => e.Cancel = !form.TryRead(out link, out password);
-        try { return await ShowLinkDialogAsync(dialog) == ContentDialogResult.Primary && link is not null ? (link, password) : null; }
+        try
+        {
+            var choice = await (window is null ? ShowLinkDialogAsync(dialog) : window.ShowContentDialogAsync(dialog));
+            return choice == ContentDialogResult.Primary && link is not null ? (link, password) : null;
+        }
         finally { form.Clear(); }
     }
 
@@ -66,11 +74,15 @@ internal sealed partial class RemoteFilesWorkspace
             return _owner.ShowLinkDialogAsync(dialog);
         }
 
-        private async Task OpenLinkAsync(CancellationToken token)
+        private Task OpenLinkAsync(CancellationToken token) => OpenLinkAsync(token, null, null);
+
+        internal async Task OpenLinkAsync(CancellationToken token, SharedDocumentStorage? resume, WorksWindow? window)
         {
-            if (await _owner.ReadLinkAsync() is not { } input) return;
+            if (await _owner.ReadLinkAsync(window) is not { } input) return;
             bool isFolder = WorksSharedFolderClient.TryGetServiceAddress(input.Link, out var endpoint);
             if (!isFolder && !WorksSharedDocumentClient.TryGetServiceAddress(input.Link, out endpoint)) return;
+            if (resume is not null && resume.Draft.ServiceAddress != endpoint)
+                throw new InvalidOperationException("请使用草稿原来的文件空间地址。");
             var http = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false })
             { BaseAddress = endpoint, Timeout = TimeSpan.FromSeconds(65) };
             bool editorOwnsConnection = false;
@@ -81,18 +93,19 @@ internal sealed partial class RemoteFilesWorkspace
                 {
                     var folders = new WorksSharedFolderClient(http, credentials);
                     var folder = await folders.OpenAsync(input.Link, input.Password, token);
-                    if (await ChooseSharedFileAsync(folder, token) is not { } fileId) return;
+                    var selected = resume?.Draft.DocumentId ?? await ChooseSharedFileAsync(folder, token);
+                    if (selected is not { } fileId) return;
                     var shared = await folder.OpenFileAsync(fileId, token);
                     editorOwnsConnection = await OpenSharedFileAsync(http, shared, async ct =>
                     {
                         var refreshed = await folders.OpenAsync(input.Link, input.Password, ct);
                         return await refreshed.OpenFileAsync(fileId, ct);
-                    }, token);
+                    }, token, resume);
                     return;
                 }
                 var documents = new WorksSharedDocumentClient(http, credentials);
                 var document = await documents.OpenAsync(input.Link, input.Password, token);
-                editorOwnsConnection = await OpenSharedFileAsync(http, document, ct => documents.OpenAsync(input.Link, input.Password, ct), token);
+                editorOwnsConnection = await OpenSharedFileAsync(http, document, ct => documents.OpenAsync(input.Link, input.Password, ct), token, resume);
             }
             finally { if (!editorOwnsConnection) http.Dispose(); }
         }
@@ -110,8 +123,13 @@ internal sealed partial class RemoteFilesWorkspace
         }
 
         private async Task<bool> OpenSharedFileAsync(HttpClient http, WorksSharedDocumentSession shared,
-            Func<CancellationToken, Task<WorksSharedDocumentSession>> renew, CancellationToken token)
+            Func<CancellationToken, Task<WorksSharedDocumentSession>> renew, CancellationToken token, SharedDocumentStorage? resume)
         {
+            if (resume is not null)
+            {
+                resume.Connect(new(http, shared, renew));
+                return true;
+            }
             var file = shared.Document;
             bool canEdit = file.Access == RemoteLinkAccess.Edit;
             bool canReview = file.Access != RemoteLinkAccess.View && file.Kind != DocumentKind.Pdf;
@@ -129,9 +147,9 @@ internal sealed partial class RemoteFilesWorkspace
                 await SaveSharedDownloadAsync(shared, token);
             else if (choice == ContentDialogResult.Primary && canEdit)
             {
-                var storage = new SharedDocumentStorage(http, shared, renew);
-                try { await _owner._openSharedEditor(storage, token); }
-                catch { storage.Dispose(); throw; }
+                var connection = new SharedDocumentConnection(http, shared, renew);
+                try { await _owner._openSharedEditor(connection, token); }
+                catch { connection.Dispose(); throw; }
                 return true;
             }
             else

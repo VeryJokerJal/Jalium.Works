@@ -1,22 +1,119 @@
+using Jalium.UI.Controls;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 using Microsoft.Win32;
 
 namespace Jalium.Works.Desktop;
 
 internal sealed partial class WorkspaceModel
 {
-    private async Task OpenSharedEditorAsync(SharedDocumentStorage storage, CancellationToken token)
+    private async Task OpenSharedEditorAsync(SharedDocumentConnection connection, CancellationToken token)
     {
+        if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
+            throw new InvalidOperationException("工作区暂时无法打开共享文档。");
+        var authorized = connection.Session;
+        if (TryConnectOpenSharedDocument(connection)) return;
         using var input = new MemoryStream();
-        await storage.DownloadAsync(input, token);
+        await authorized.DownloadEditingSnapshotAsync(authorized.Document.Version.Revision, input, token);
         input.Position = 0;
         var session = await DocumentStore.OpenAsync(input, "shared.jwork", cancellationToken: token);
         token.ThrowIfCancellationRequested();
-        if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
+        if (_group.IsChangingWindows || _window.IsClosingWorkspace)
             throw new InvalidOperationException("工作区暂时无法打开共享文档。");
-        var document = new WorkspaceDocument(session, Path.GetFileNameWithoutExtension(storage.Document.Name),
-            Storage.RecoveryPath(Guid.NewGuid())) { SharedStorage = storage };
-        AddSession(document, activate: true);
+        if (TryConnectOpenSharedDocument(connection)) return;
+        var draft = WorksSharedDraft.Create(Storage.SharedRecoveryPath(Guid.NewGuid()), authorized);
+        var storage = new SharedDocumentStorage(draft, connection);
+        try
+        {
+            AddSession(new WorkspaceDocument(session, Path.GetFileNameWithoutExtension(authorized.Document.Name), draft.Path)
+            { SharedStorage = storage }, activate: true);
+        }
+        catch { storage.Dispose(); throw; }
+    }
+
+    private bool TryConnectOpenSharedDocument(SharedDocumentConnection connection)
+    {
+        if (_group.Tabs.FirstOrDefault(tab => tab.Document.SharedStorage?.Draft.Matches(connection.Session) == true) is not { } opened)
+            return false;
+        if (opened.Busy || opened.Workspace.Window.IsClosingWorkspace)
+            throw new InvalidOperationException("共享文档正在保存或关闭，请稍后重试。");
+        opened.Document.SharedStorage!.Connect(connection);
+        opened.Workspace.SelectTab(opened);
+        opened.Workspace.Window.Activate();
+        opened.Document.RefreshStorageViews();
+        return true;
+    }
+
+    private async Task<bool> ConfirmSharedDraftCloseAsync(DocumentTab tab, SharedDocumentStorage shared)
+    {
+        shared.DiscardOnClose = false;
+        if (!shared.HasChanges(tab.Session))
+        {
+            shared.DiscardOnClose = true;
+            shared.CloseRevision = tab.Session.Snapshot.Revision;
+            return true;
+        }
+        var answer = await Prompt("关闭共享文档", $"「{tab.Title}」还有待同步的修改。", "保留本地草稿", "放弃草稿", "继续编辑",
+            "保留的草稿可从此设备重新打开。");
+        if (answer == ContentDialogResult.Secondary)
+        {
+            shared.DiscardOnClose = true;
+            shared.CloseRevision = tab.Session.Snapshot.Revision;
+            return true;
+        }
+        if (answer != ContentDialogResult.Primary) return false;
+        await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+        try
+        {
+            tab.Document.CaptureWorkbookBounds();
+            await shared.CheckpointAsync(tab.Session, _lifetime.Token);
+            shared.CloseRevision = shared.Draft.StoredWorkingRevision;
+            _group.CaptureRecoveryView(tab, WorkspaceEditorView.Capture(tab));
+            return true;
+        }
+        finally
+        {
+            _group.RecoveryGate.Release();
+            tab.Document.RefreshStorageViews();
+        }
+    }
+
+    private bool SharedDraftCloseReady(DocumentTab tab)
+    {
+        if (tab.Document.SharedStorage is not { } shared ||
+            tab.Document.TryCommitInput() && shared.CloseRevision == tab.Session.Snapshot.Revision)
+            return true;
+        Inform("关闭确认后有新修改，请检查后再关闭共享文档。");
+        return false;
+    }
+
+    private async Task CheckpointSharedDraftAsync(DocumentTab tab, SharedDocumentStorage shared)
+    {
+        var document = tab.Document;
+        bool dirty = shared.HasChanges(tab.Session);
+        bool stored = shared.Draft.StoredWorkingRevision.HasValue;
+        if (!dirty && !stored) return;
+        document.CaptureWorkbookBounds();
+        var record = DocumentStore.CaptureRecovery(tab.Session, tab.Title);
+        var workbook = record.Document as WorkbookDocument;
+        if (dirty && shared.Draft.StoredWorkingRevision == record.Revision && File.Exists(shared.Draft.Path) &&
+            SameRecoveryView(workbook, document.RecoveryWorkbookView))
+        {
+            _group.CaptureRecoveryView(tab, WorkspaceEditorView.Capture(tab));
+            return;
+        }
+        try
+        {
+            await shared.CheckpointAsync(tab.Session, _lifetime.Token);
+            document.RecoveryWorkbookView = workbook;
+            if (shared.Draft.StoredWorkingRevision.HasValue)
+                _group.CaptureRecoveryView(tab, WorkspaceEditorView.Capture(tab));
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            // The editor reports the local failure and continues to offer an editable copy.
+        }
+        finally { document.RefreshStorageViews(); }
     }
 
     private async Task OpenSharedPreviewAsync(Stream input, string name, SharedReviewWorkspace? review, CancellationToken token)
@@ -34,7 +131,8 @@ internal sealed partial class WorkspaceModel
     {
         var picker = new SaveFileDialog
         {
-            Title = "保存共享编辑副本", FileName = tab.Title + ".jwork",
+            Title = "保存共享编辑副本",
+            FileName = tab.Title + (tab.Document.SharedStorage?.Draft.HasConflict == true ? "（冲突副本）" : "") + ".jwork",
             DefaultExt = ".jwork", Filter = "Works 文件|*.jwork"
         };
         if (picker.ShowDialog(_window) != true) return false;

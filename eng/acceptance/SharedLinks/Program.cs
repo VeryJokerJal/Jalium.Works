@@ -21,6 +21,11 @@ var member = new WorksSharedDocumentClient(memberHttp);
 var foreign = new WorksSharedDocumentClient(foreignHttp);
 var anonymous = new WorksSharedDocumentClient(anonymousHttp);
 
+if (args.Contains("--draft"))
+{
+    await SharedDraftProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);
+    return;
+}
 if (args.Contains("--review"))
 {
     await SharedReviewProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp);

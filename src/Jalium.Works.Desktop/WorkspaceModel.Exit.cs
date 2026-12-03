@@ -51,7 +51,7 @@ internal sealed partial class WorkspaceModel
             try
             {
                 await _group.PersistAsync(exiting: this);
-                foreach (var tab in tabs) File.Delete(tab.Document.RecoveryPath);
+                foreach (var tab in tabs) tab.Document.FinishRecoveryOnClose();
             }
             catch
             {

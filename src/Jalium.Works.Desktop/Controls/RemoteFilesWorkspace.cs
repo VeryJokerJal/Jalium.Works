@@ -25,7 +25,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(View))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
-    public RemoteFilesWorkspace(string copyDirectory, Func<string, Task> openCopy, Func<SharedDocumentStorage, CancellationToken, Task> openSharedEditor,
+    public RemoteFilesWorkspace(string copyDirectory, Func<string, Task> openCopy, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
         Func<Stream, string, SharedReviewWorkspace?, CancellationToken, Task> openSharedPreview)
     {
         _openSharedEditor = openSharedEditor;

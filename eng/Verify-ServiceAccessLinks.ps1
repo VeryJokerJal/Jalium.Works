@@ -113,6 +113,9 @@ try {
     $service = Start-Service 'folder-restart'
     Verify 'folder-persisted' '--folder-restart'
     Verify 'review' '--review'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'draft-service'
+    Verify 'draft' '--draft'
 }
 finally { Stop-OwnedProcess $service }
 

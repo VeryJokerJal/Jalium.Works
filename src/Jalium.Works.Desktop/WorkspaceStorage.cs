@@ -58,8 +58,11 @@ internal sealed class WorkspaceStorage
     private string SettingsPath => Path.Combine(Folder, "workspace.json");
     private string RecoveryFolder => Path.Combine(Folder, "Recovery");
     public string RecoveryPath(Guid id) => Path.Combine(RecoveryFolder, id.ToString("N") + ".json");
+    public string SharedRecoveryPath(Guid id) => Path.Combine(RecoveryFolder, id.ToString("N") + ".shared");
+    public string FindRecoveryPath(Guid id) => File.Exists(SharedRecoveryPath(id)) ? SharedRecoveryPath(id) : RecoveryPath(id);
     public IEnumerable<string> RecoveryPaths() => Directory.Exists(RecoveryFolder)
-        ? Directory.EnumerateFiles(RecoveryFolder, "*.json").OrderBy(File.GetLastWriteTimeUtc) : [];
+        ? Directory.EnumerateFiles(RecoveryFolder, "*.json").Concat(Directory.EnumerateFiles(RecoveryFolder, "*.shared"))
+            .OrderBy(File.GetLastWriteTimeUtc) : [];
 
     public async Task<WorkspacePreferences> LoadAsync()
     {
