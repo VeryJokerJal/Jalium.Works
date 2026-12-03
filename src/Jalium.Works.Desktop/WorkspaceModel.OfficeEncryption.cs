@@ -1,4 +1,5 @@
 using Jalium.UI.Controls;
+using Jalium.UI.Threading;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Desktop;
@@ -38,7 +39,10 @@ internal sealed partial class WorkspaceModel
             CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
         };
         string? password = null;
-        dialog.Opened += (_, _) => content.FocusPassword();
+        dialog.Opened += (_, _) => _ = dialog.Dispatcher.BeginInvoke(DispatcherPriority.Input, () =>
+        {
+            if (dialog.IsVisible) content.FocusPassword();
+        });
         dialog.PrimaryButtonClick += (_, e) => e.Cancel = !content.TryReadPassword(out password);
         try { return await _window.ShowContentDialogAsync(dialog) == ContentDialogResult.Primary ? password : null; }
         finally { content.Clear(); }
