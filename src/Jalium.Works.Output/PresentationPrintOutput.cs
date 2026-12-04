@@ -1,3 +1,4 @@
+using System.Numerics;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
@@ -50,28 +51,133 @@ public static partial class DocumentOutput
 
         private void RenderPrintDeck(PageTarget target, PresentationDocument deck, PresentationPrintJob job, PngBackground background)
         {
-            var printable = Rect(job.PrintableArea);
-            var source = Rect(job.SlideRegion);
-            foreach (int number in job.SlideNumbers)
+            var printable = PrintRect(job.PrintableArea);
+            var source = PrintRect(job.SlideRegion);
+            var composition = job.Composite;
+            var master = job.Master;
+            var artwork = master is { Artwork.IsEmpty: false } ? new Slide(Guid.Empty, null, master.Artwork) : null;
+            foreach (var sheet in job.Sheets)
             {
                 var canvas = Begin(target, job.Paper.Width, job.Paper.Height, FixedPageColor.White);
                 if (canvas is null) continue;
-                var slide = deck.Slides[number - 1];
                 canvas.Save();
                 canvas.ClipRect(printable);
-                canvas.Transform(job.Projection);
-                canvas.ClipRect(source);
-                if (background == PngBackground.Document && slide.Background is { } fill)
-                    Fill(canvas, source, Color(fill, FixedPageColor.White));
-                var recording = job.Pages.Acquire(deck, slide, () => RecordSlide(deck, slide));
-                recording.Drawing.Replay(canvas, token);
+                if (composition is not null && master is not null)
+                {
+                    if (background == PngBackground.Document && master.Background is { } paperColor)
+                        Fill(canvas, printable, Color(paperColor, FixedPageColor.White));
+                    if (artwork is not null)
+                    {
+                        canvas.Save();
+                        canvas.Transform(composition.MasterTransform);
+                        RenderSlide(canvas, deck, artwork);
+                        canvas.Restore();
+                    }
+                }
+
+                foreach (var placement in sheet.Page.Slides)
+                {
+                    var projection = PlacePrintedSlide(job, placement.Bounds);
+                    var slide = deck.Slides[placement.SlideNumber - 1];
+                    canvas.Save();
+                    canvas.ClipRect(PrintRect(placement.Bounds));
+                    canvas.Transform(projection.Transform);
+                    canvas.ClipRect(source);
+                    if (background == PngBackground.Document && slide.Background is { } fill)
+                        Fill(canvas, source, Color(fill, FixedPageColor.White));
+                    var drawing = job.SlideDrawings.Acquire(deck, slide, () => RecordSlide(deck, slide));
+                    drawing.Drawing.Replay(canvas, token);
+                    canvas.Restore();
+                    if (composition is not null)
+                        DrawPrintedSlideCaption(canvas, job, sheet.Page, placement, projection.Visible, composition);
+                }
+
+                sheet.Notes?.Replay(canvas, token);
+                if (composition is not null) DrawPaperFields(canvas, job, sheet.Page.Number, composition);
                 canvas.Restore();
                 target.End();
                 if (target.LastPage == _pageCount) return;
             }
-
-            static FixedPageRect Rect(LogicalBounds bounds) =>
-                FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
         }
+
+        private static (Matrix3x2 Transform, LogicalBounds Visible) PlacePrintedSlide(PresentationPrintJob job, LogicalBounds slot)
+        {
+            var source = job.SlideRegion;
+            double horizontal = slot.Width / source.Width;
+            double vertical = slot.Height / source.Height;
+            double scale = job.Options.Scale switch
+            {
+                PresentationPrintScale.Fill => Math.Max(horizontal, vertical),
+                PresentationPrintScale.ActualSize => 1,
+                _ => Math.Min(horizontal, vertical)
+            };
+            double left = slot.X + (slot.Width - source.Width * scale) / 2;
+            double top = slot.Y + (slot.Height - source.Height * scale) / 2;
+            var translation = Matrix3x2.CreateTranslation((float)(left - source.X * scale), (float)(top - source.Y * scale));
+            return (Matrix3x2.CreateScale((float)scale) * translation,
+                PresentationPaperLayout.Intersect(new(left, top, source.Width * scale, source.Height * scale), slot));
+        }
+
+        private void DrawPrintedSlideCaption(FixedPageCanvas canvas, PresentationPrintJob job, PresentationPrintPage page,
+            PresentationPrintPlacement placement, LogicalBounds visible, PresentationPaperLayout layout)
+        {
+            var outline = new FixedPagePaint(Color("#9DAAB0", FixedPageColor.White), .55f);
+            canvas.DrawRect(PrintRect(visible), outline);
+            if (job.Options.Layout == PresentationPrintLayout.Handouts && job.Options.SlidesPerHandout == 3)
+            {
+                float start = (float)(layout.Body.X + layout.Body.Width - placement.Bounds.Width);
+                float end = (float)(layout.Body.X + layout.Body.Width);
+                float bottom = (float)(visible.Y + visible.Height);
+                for (float y = (float)visible.Y + 12; y <= bottom; y += 12)
+                    canvas.DrawLine(start, y, end, y, outline);
+            }
+
+            if (!job.Options.ShowSlideNumbers) return;
+            string number = placement.SlideNumber.ToString(culture);
+            var style = new PresentationMasterText { PointSize = 9, Color = "#4D5B63" };
+            if (page.NotesPart is { } part)
+            {
+                string label = part > 1 ? $"幻灯片 {number}　·　续页 {part.ToString(culture)}" : $"幻灯片 {number}";
+                DrawPaperText(canvas, label, style with { Bold = true }, placement.Bounds with
+                {
+                    Y = placement.Bounds.Y - 15, Height = 14
+                });
+                return;
+            }
+            DrawPaperText(canvas, number, style with { Alignment = ParagraphAlignment.Right },
+                new(visible.X, visible.Y + visible.Height + 1, visible.Width, 13));
+        }
+
+        private void DrawPaperFields(FixedPageCanvas canvas, PresentationPrintJob job, int page, PresentationPaperLayout layout)
+        {
+            foreach (var field in layout.Fields)
+            {
+                string text = field.Kind switch
+                {
+                    PresentationPaperField.Number => page.ToString(culture),
+                    PresentationPaperField.Date when field.Text.AutomaticDate => job.Environment.CalculationTime.ToString("d", culture),
+                    _ => field.Text.Text
+                };
+                DrawPaperText(canvas, text, field.Text, field.Bounds);
+            }
+        }
+
+        private void DrawPaperText(FixedPageCanvas canvas, string text, PresentationMasterText style, LogicalBounds bounds)
+        {
+            var clip = PrintRect(bounds);
+            canvas.Save();
+            canvas.ClipRect(clip);
+            float y = clip.Top;
+            foreach (var line in Lines(PaperText(text.ReplaceLineEndings("\n"), style), clip.Width, (float)style.PointSize))
+            {
+                if (y >= clip.Bottom) break;
+                DrawLine(canvas, line, clip.Left, y, clip.Width, style.Alignment);
+                y += line.Height;
+            }
+            canvas.Restore();
+        }
+
+        private static FixedPageRect PrintRect(LogicalBounds bounds) =>
+            FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
     }
 }

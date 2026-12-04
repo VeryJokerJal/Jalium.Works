@@ -28,11 +28,104 @@
     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     <Setter Property="Margin" Value="0,0,0,8" />
   </Style>
+  <Style TargetType="{x:Type works:PresentationHandoutMasterEditor}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PresentationHandoutMasterEditor}">
+        <StackPanel x:Name="PART_MasterFields" Margin="0,3,0,0">
+          <Border Style="{StaticResource Works.PrintSection}">
+            <StackPanel>
+              <Grid Margin="0,0,0,10">
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,7,0">
+                  <CheckBox Content="页眉" IsChecked="{Binding ShowHeader, Mode=TwoWay}" Margin="0,0,0,4" />
+                  <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding Header, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           MaxLength="8192" automation:AutomationProperties.Name="讲义页眉文字" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                  <CheckBox Content="页脚" IsChecked="{Binding ShowFooter, Mode=TwoWay}" Margin="0,0,0,4" />
+                  <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding Footer, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           MaxLength="8192" automation:AutomationProperties.Name="讲义页脚文字" />
+                </StackPanel>
+              </Grid>
+              <Grid>
+                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                <StackPanel Margin="0,0,7,0">
+                  <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="日期" />
+                  <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding DateMode, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="讲义日期方式">
+                    <ComboBoxItem Content="隐藏" /><ComboBoxItem Content="打印日期" /><ComboBoxItem Content="固定日期" />
+                  </ComboBox>
+                  <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding FixedDate, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           Visibility="{Binding FixedDateVisibility}" MaxLength="8192" automation:AutomationProperties.Name="讲义固定日期" />
+                </StackPanel>
+                <StackPanel Grid.Column="1" Margin="7,0,0,0">
+                  <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="纸张底色（#RRGGBB）" />
+                  <TextBox Style="{StaticResource Works.PrintField}" PlaceholderText="留空使用白色" MaxLength="7"
+                           Text="{Binding Background, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           automation:AutomationProperties.Name="讲义底色" />
+                </StackPanel>
+              </Grid>
+              <CheckBox Content="显示纸面页码" IsChecked="{Binding ShowPageNumber, Mode=TwoWay}" Margin="0,5,0,0" />
+            </StackPanel>
+          </Border>
+          <Border Visibility="{Binding MessageVisibility}" CornerRadius="7" Padding="9,6" Margin="0,8,0,0"
+                  Background="{DynamicResource Works.WarnTint}">
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Warn}"
+                       Text="{Binding Message}" TextWrapping="Wrap" automation:AutomationProperties.Name="讲义母版验证结果" />
+          </Border>
+        </StackPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:PresentationPrintSetup}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:PresentationPrintSetup}">
         <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="560">
           <StackPanel x:Name="PART_PrintFields" Margin="0,2,2,0">
+            <Border Style="{StaticResource Works.PrintSection}" Margin="0,0,0,10">
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印版式" Margin="0,0,0,8" />
+                <Grid>
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,8,0">
+                    <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="内容" />
+                    <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Layout, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="打印内容">
+                      <ComboBoxItem Content="整页幻灯片" /><ComboBoxItem Content="备注页" /><ComboBoxItem Content="讲义" />
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Margin="4,0,8,0" Visibility="{Binding HandoutVisibility}">
+                    <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="每页幻灯片" />
+                    <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding HandoutSize, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="讲义每页幻灯片">
+                      <ComboBoxItem Content="1 张" /><ComboBoxItem Content="2 张" /><ComboBoxItem Content="3 张 · 带笔记线" />
+                      <ComboBoxItem Content="4 张" /><ComboBoxItem Content="6 张" /><ComboBoxItem Content="9 张" />
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="2" Margin="4,0,0,0" Visibility="{Binding OrderVisibility}">
+                    <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="排列顺序" />
+                    <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Order, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="讲义排列顺序">
+                      <ComboBoxItem Content="先横后纵" /><ComboBoxItem Content="先纵后横" />
+                    </ComboBox>
+                  </StackPanel>
+                </Grid>
+                <Grid Visibility="{Binding CompositeVisibility}">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <StackPanel Margin="0,0,8,0">
+                    <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="纸面页码" />
+                    <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding PageNumbers, Mode=TwoWay}"
+                              automation:AutomationProperties.Name="纸面页码">
+                      <ComboBoxItem Content="跟随母版" /><ComboBoxItem Content="显示" /><ComboBoxItem Content="隐藏" />
+                    </ComboBox>
+                  </StackPanel>
+                  <StackPanel Grid.Column="1" Grid.ColumnSpan="2" Margin="4,0,0,0" VerticalAlignment="Center">
+                    <CheckBox Content="标注原始幻灯片编号" IsChecked="{Binding ShowSlideNumbers, Mode=TwoWay}" />
+                    <CheckBox Content="使用文档母版" IsChecked="{Binding UseMaster, Mode=TwoWay}" Visibility="{Binding MasterVisibility}" />
+                  </StackPanel>
+                </Grid>
+              </StackPanel>
+            </Border>
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
               <Border Style="{StaticResource Works.PrintSection}" VerticalAlignment="Top">
@@ -41,7 +134,7 @@
                   <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="纸张" />
                   <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Paper, Mode=TwoWay}"
                     automation:AutomationProperties.Name="纸张">
-                    <ComboBoxItem Content="与幻灯片相同" />
+                    <ComboBoxItem Content="{Binding DefaultPaperLabel}" />
                     <ComboBoxItem Content="A4" />
                     <ComboBoxItem Content="Letter" />
                     <ComboBoxItem Content="自定义尺寸" />

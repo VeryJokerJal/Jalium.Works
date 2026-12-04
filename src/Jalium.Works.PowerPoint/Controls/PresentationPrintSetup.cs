@@ -7,7 +7,7 @@ using Jalium.Works.Output;
 
 namespace Jalium.Works.PowerPoint;
 
-/// <summary>A replaceable template for choosing the paper, slide range, crop, and color of a print job.</summary>
+/// <summary>A replaceable template for configuring slides, notes pages, and handouts.</summary>
 [TemplatePart(Name = "PART_PrintFields", Type = typeof(FrameworkElement))]
 public sealed class PresentationPrintSetup : Control
 {
@@ -46,10 +46,13 @@ public sealed class PresentationPrintSetup : Control
 
     private sealed class Form : Bindable
     {
+        private static readonly int[] HandoutSizes = [1, 2, 3, 4, 6, 9];
         private readonly DocumentSnapshot _snapshot;
         private readonly PresentationDocument _deck;
         private string _message = "";
         private int _paper;
+        private int _layout;
+        private int _handoutSize;
 
         internal Form(DocumentSnapshot snapshot, PresentationDocument deck, PresentationPrintOptions initial, double dpi)
         {
@@ -67,7 +70,15 @@ public sealed class PresentationPrintSetup : Control
                 CropBottom = Millimeters(Math.Max(0, deck.Height - crop.Y - crop.Height));
                 UseCrop = true;
             }
-            var paper = initial.Paper ?? new PresentationPrintPaper(deck.Width, deck.Height);
+            _layout = (int)initial.Layout;
+            _handoutSize = Math.Max(0, Array.IndexOf(HandoutSizes, initial.SlidesPerHandout));
+            Order = (int)initial.HandoutOrder;
+            UseMaster = initial.UseMaster;
+            ShowSlideNumbers = initial.ShowSlideNumbers;
+            PageNumbers = initial.ShowPageNumbers switch { true => 1, false => 2, _ => 0 };
+            var notes = deck.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
+            var paper = initial.Paper ?? (initial.Layout == PresentationPrintLayout.Slides
+                ? new PresentationPrintPaper(deck.Width, deck.Height) : new(notes.Width, notes.Height));
             PaperWidth = Millimeters(paper.Width);
             PaperHeight = Millimeters(paper.Height);
             Orientation = paper.Width >= paper.Height ? 0 : 1;
@@ -83,6 +94,37 @@ public sealed class PresentationPrintSetup : Control
                 Math.Abs(Math.Min(paper.Width, paper.Height) / PointsPerMillimeter - shortEdge) < .001 &&
                 Math.Abs(Math.Max(paper.Width, paper.Height) / PointsPerMillimeter - longEdge) < .001;
         }
+
+        public int Layout
+        {
+            get => _layout;
+            set
+            {
+                if (!Set(ref _layout, value)) return;
+                Notify(nameof(DefaultPaperLabel));
+                Notify(nameof(CompositeVisibility));
+                Notify(nameof(HandoutVisibility));
+                Notify(nameof(OrderVisibility));
+                Notify(nameof(MasterVisibility));
+            }
+        }
+
+        public int HandoutSize
+        {
+            get => _handoutSize;
+            set { if (Set(ref _handoutSize, value)) Notify(nameof(OrderVisibility)); }
+        }
+
+        public string DefaultPaperLabel => Layout == 0 ? "与幻灯片相同" : "使用文档纸张";
+        public Visibility CompositeVisibility => Visible(Layout is 1 or 2);
+        public Visibility HandoutVisibility => Visible(Layout == 2);
+        public Visibility OrderVisibility => Visible(Layout == 2 && HandoutSize is >= 3 and <= 5);
+        public Visibility MasterVisibility => Visible(Layout == 1 && _deck.NotesMaster is not null ||
+            Layout == 2 && _deck.HandoutMaster is not null);
+        public bool ShowSlideNumbers { get; set; }
+        public bool UseMaster { get; set; }
+        public int PageNumbers { get; set; }
+        public int Order { get; set; }
 
         public int Paper
         {
@@ -151,11 +193,17 @@ public sealed class PresentationPrintSetup : Control
                     crop = new(left, top, _deck.Width - left - Points(CropRight, "右侧裁切"),
                         _deck.Height - top - Points(CropBottom, "下侧裁切"));
                 }
+                if (Layout == (int)PresentationPrintLayout.Handouts && (uint)HandoutSize >= HandoutSizes.Length)
+                    throw new ArgumentException("请选择每页幻灯片数量。");
                 var prepared = DocumentOutput.PreparePresentationPrint(_snapshot, new()
                 {
                     Paper = paper, Margins = margins, SlideCrop = crop,
                     FirstSlide = first, LastSlide = last, IncludeHiddenSlides = IncludeHidden,
-                    Scale = (PresentationPrintScale)Scale, Color = (PresentationPrintColor)Color
+                    Scale = (PresentationPrintScale)Scale, Color = (PresentationPrintColor)Color,
+                    Layout = (PresentationPrintLayout)Layout,
+                    SlidesPerHandout = (uint)HandoutSize < HandoutSizes.Length ? HandoutSizes[HandoutSize] : 3,
+                    HandoutOrder = (PresentationHandoutOrder)Order, UseMaster = UseMaster, ShowSlideNumbers = ShowSlideNumbers,
+                    ShowPageNumbers = PageNumbers switch { 1 => true, 2 => false, _ => null }
                 });
                 _ = PngPageWriter.Prepare(prepared.Revision, new(Dpi: dpi), prepared.Paper.Width, prepared.Paper.Height);
                 SetMessage("");
@@ -178,6 +226,8 @@ public sealed class PresentationPrintSetup : Control
         {
             if (Set(ref _message, value, nameof(Message))) Notify(nameof(ErrorVisibility));
         }
+
+        private static Visibility Visible(bool shown) => shown ? Visibility.Visible : Visibility.Collapsed;
 
         private static string Millimeters(double points) => (points / PointsPerMillimeter).ToString("0.###", CultureInfo.CurrentCulture);
 

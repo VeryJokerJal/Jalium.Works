@@ -356,7 +356,7 @@ internal sealed class SlideDesignProjection
         }
     }
 
-    private static void ValidateArtwork(ImmutableArray<SlideObject> artwork)
+    internal static void ValidateArtwork(ImmutableArray<SlideObject> artwork)
     {
         if (artwork.IsDefault || artwork.Length > 512) throw new InvalidDataException("母版装饰数量超出范围。");
         var ids = new HashSet<Guid>();
@@ -385,9 +385,12 @@ internal sealed class SlideDesignProjection
         (shape.PictureOpacity is null or >= 0 and <= 1) && SlidePictureGeometry.ValidMask(shape);
 
     internal static void ValidateArtworkResources(PresentationDesign design, ImmutableDictionary<Guid, RasterAsset> assets,
+        ImmutableDictionary<Guid, SlideVisualAsset> visuals) => ValidateArtworkResources(design.ArtworkObjects(), assets, visuals);
+
+    internal static void ValidateArtworkResources(IEnumerable<SlideObject> artwork, ImmutableDictionary<Guid, RasterAsset> assets,
         ImmutableDictionary<Guid, SlideVisualAsset> visuals)
     {
-        foreach (var item in design.ArtworkObjects())
+        foreach (var item in artwork)
         {
             if (item.AssetId is { } assetId && !assets.ContainsKey(assetId))
                 throw new InvalidDataException("母版或版式图片缺少对应的资源。");

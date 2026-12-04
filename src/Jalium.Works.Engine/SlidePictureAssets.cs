@@ -20,7 +20,7 @@ internal static class SlidePictureAssets
 
     internal static PresentationDocument CompactCopy(PresentationDocument deck)
     {
-        var originals = PresentationDocument.SourceObjects(deck.Slides, deck.Design)
+        var originals = deck.SourceObjects(deck.Slides, deck.Design)
             .Select(item => item.OriginalPictureAssetId).OfType<Guid>().ToHashSet();
         if (originals.Count == 0) throw new InvalidOperationException("请先压缩演示文稿中的图片。");
 
@@ -30,8 +30,17 @@ internal static class SlidePictureAssets
             Masters = template.Masters.Select(master => master with { Artwork = WithoutOriginals(master.Artwork) }).ToImmutableArray(),
             Layouts = template.Layouts.Select(layout => layout with { Artwork = WithoutOriginals(layout.Artwork) }).ToImmutableArray()
         };
-        var remaining = References(PresentationDocument.SourceObjects(slides, design)).ToHashSet();
-        return deck with { Slides = slides, Design = design, Assets = deck.Assets.RemoveRange(originals.Except(remaining)) };
+        var compact = deck with
+        {
+            Slides = slides, Design = design,
+            HandoutMaster = WithoutMasterOriginals(deck.HandoutMaster),
+            NotesMaster = WithoutMasterOriginals(deck.NotesMaster)
+        };
+        var remaining = References(compact.SourceObjects(slides, design)).ToHashSet();
+        return compact with { Assets = deck.Assets.RemoveRange(originals.Except(remaining)) };
+
+        static PresentationPrintMaster? WithoutMasterOriginals(PresentationPrintMaster? master) =>
+            master is null ? null : master with { Artwork = WithoutOriginals(master.Artwork) };
 
         static ImmutableArray<SlideObject> WithoutOriginals(ImmutableArray<SlideObject> items) =>
             SlideObjectTree.Map(items, item => item.OriginalPictureAssetId is null ? item : item with { OriginalPictureAssetId = null });

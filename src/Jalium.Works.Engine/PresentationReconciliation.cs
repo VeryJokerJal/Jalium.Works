@@ -22,13 +22,17 @@ internal static class PresentationReconciliation
 
         var slides = MergeOrdered(basis.Slides, draft.Slides, head.Slides, slide => slide.Id,
             (old, local, shared) => MergeSlide(old, local, shared, token), "幻灯片", token);
-        var objects = PresentationDocument.SourceObjects(slides, design).ToArray();
-        var result = head with
+        var notes = Pick(basis.NotesMaster, draft.NotesMaster, head.NotesMaster, "备注母版", Same);
+        var handout = Pick(basis.HandoutMaster, draft.HandoutMaster, head.HandoutMaster, "讲义母版", Same);
+        var document = head with { NotesMaster = notes, HandoutMaster = handout };
+        var objects = document.SourceObjects(slides, design).ToArray();
+        var result = document with
         {
             Slides = slides,
             Width = size.Width,
             Height = size.Height,
             Design = design,
+            NotesPaper = Pick(basis.NotesPaper, draft.NotesPaper, head.NotesPaper, "备注和讲义纸张"),
             VbaProject = Pick(basis.VbaProject, draft.VbaProject, head.VbaProject, "宏项目", Same),
             ViewSettings = Pick(basis.ViewSettings, draft.ViewSettings, head.ViewSettings, "参考线和网格", Same),
             Sections = Pick(basis.Sections, draft.Sections, head.Sections, "分节", Same),

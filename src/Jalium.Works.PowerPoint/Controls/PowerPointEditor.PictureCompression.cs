@@ -200,7 +200,7 @@ public partial class PowerPointEditor
             if (!ReferenceEquals(_copyDocument, _owner._document))
             {
                 _copyDocument = _owner._document;
-                _canSaveCopy = _copyDocument is { } deck && PresentationDocument.SourceObjects(deck.Slides, deck.Design)
+                _canSaveCopy = _copyDocument is { } deck && deck.SourceObjects(deck.Slides, deck.Design)
                     .Any(item => item.OriginalPictureAssetId is not null);
             }
             if (_input is { } input && (!ReferenceEquals(input.Session, _owner.Session) ||

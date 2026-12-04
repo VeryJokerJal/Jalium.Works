@@ -756,11 +756,21 @@ public sealed record PresentationDocument(Guid Id, ImmutableArray<Slide> Slides,
     public SlideViewSettings? ViewSettings { get; init; }
     public ImmutableArray<SlideCommentThread> CommentThreads { get; init; } = [];
     public ImmutableArray<PresentationSection> Sections { get; init; } = [];
+    /// <summary>Paper coordinate system for native notes and handout masters, in points.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PresentationPageSize? NotesPaper { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PresentationPrintMaster? NotesMaster { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PresentationPrintMaster? HandoutMaster { get; init; }
     [JsonIgnore]
     public override DocumentKind Kind => DocumentKind.Presentation;
 
-    internal static IEnumerable<SlideObject> SourceObjects(ImmutableArray<Slide> slides, PresentationDesign? design) =>
-        slides.SelectMany(slide => SlideObjectTree.All(slide.Objects)).Concat(design?.ArtworkObjects() ?? []);
+    public static PresentationPageSize DefaultNotesPaper { get; } = new PresentationPageSize(210 * 72 / 25.4, 297 * 72 / 25.4).Normalize();
+
+    internal IEnumerable<SlideObject> SourceObjects(ImmutableArray<Slide> slides, PresentationDesign? design) =>
+        slides.SelectMany(slide => SlideObjectTree.All(slide.Objects)).Concat(design?.ArtworkObjects() ?? [])
+            .Concat(NotesMaster?.Artwork ?? []).Concat(HandoutMaster?.Artwork ?? []);
 }
 
 public sealed record PdfDocument(Guid Id, ImmutableArray<byte> Bytes)

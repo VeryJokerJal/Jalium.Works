@@ -122,7 +122,7 @@ public sealed record SetPresentationDesign(PresentationDesign Design, Guid? Init
         var previousArtwork = deck.Design?.ArtworkObjects().Where(item => item.Kind == SlideObjectKind.Image).ToArray() ?? [];
         if (previousArtwork.Length != 0 || !AddAssets.IsDefaultOrEmpty || !AddVisualAssets.IsDefaultOrEmpty)
         {
-            var objects = PresentationDocument.SourceObjects(slides, Design);
+            var objects = deck.SourceObjects(slides, Design);
             var rasterIds = SlidePictureAssets.References(objects).ToHashSet();
             var vectorIds = objects.Select(item => item.Visual?.AssetId).OfType<Guid>().ToHashSet();
             var leaveRaster = SlidePictureAssets.References(previousArtwork)

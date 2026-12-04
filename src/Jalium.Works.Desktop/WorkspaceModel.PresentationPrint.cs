@@ -12,19 +12,30 @@ internal sealed partial class WorkspaceModel
 {
     private async Task PreviewPresentationAsync(DocumentTab tab, DocumentSnapshot snapshot)
     {
-        var setup = new PresentationPrintSetup();
-        setup.Configure(snapshot, tab.PresentationPrint?.Options, tab.PresentationPrint?.Dpi ?? 300);
-        var dialog = new ContentDialog
-        {
-            Title = "演示文稿打印", Content = setup, MaxWidth = 670, MinWidth = 440,
-            PrimaryButtonText = "预览", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
-        };
         PresentationPrintJob? job = null;
         double dpi = 0;
-        dialog.PrimaryButtonClick += (_, e) => e.Cancel = !setup.TryPrepare(out job, out dpi);
-        if (await _window.ShowContentDialogAsync(dialog) != ContentDialogResult.Primary || job is null ||
-            _closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab))
-            return;
+        while (true)
+        {
+            var setup = new PresentationPrintSetup();
+            setup.Configure(snapshot, tab.PresentationPrint?.Options, tab.PresentationPrint?.Dpi ?? 300);
+            var dialog = new ContentDialog
+            {
+                Title = "演示文稿打印", Content = setup, MaxWidth = 700, MinWidth = 475,
+                PrimaryButtonText = "预览", SecondaryButtonText = tab.Session.IsReadOnly ? "" : "讲义母版",
+                CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
+            };
+            dialog.PrimaryButtonClick += (_, e) => e.Cancel = !setup.TryPrepare(out job, out dpi);
+            var result = await _window.ShowContentDialogAsync(dialog);
+            if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab)) return;
+            if (result != ContentDialogResult.Secondary)
+            {
+                if (result != ContentDialogResult.Primary || job is null) return;
+                break;
+            }
+            await EditHandoutMasterAsync(tab);
+            if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab)) return;
+            snapshot = tab.Session.Snapshot;
+        }
 
         tab.PresentationPrint = (job.Options, dpi);
         var sourcePath = tab.Session.Path;
@@ -37,12 +48,39 @@ internal sealed partial class WorkspaceModel
             PresentationPrintColor.BlackAndWhite => "纯黑白",
             _ => "彩色"
         };
-        string details = $"{job.Paper.Width * millimetersPerPoint:0.##} × {job.Paper.Height * millimetersPerPoint:0.##} mm · {color} · {job.PageCount} 页 · PNG {dpi:0.##} DPI";
+        string layout = job.Options.Layout switch
+        {
+            PresentationPrintLayout.Notes => "备注页",
+            PresentationPrintLayout.Handouts => $"讲义 · 每页 {job.Options.SlidesPerHandout} 张",
+            _ => "整页幻灯片"
+        };
+        string details = $"{layout} · {job.Paper.Width * millimetersPerPoint:0.##} × {job.Paper.Height * millimetersPerPoint:0.##} mm · {color} · {job.PageCount} 页 · PNG {dpi:0.##} DPI";
         var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
             (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
                 (output, cancellation) => job.ExportPagePngAsync(output, new(page, dpi), overwrite: true, cancellation), token),
             (owner, token) => SavePrintPdfAsync(sourcePath, owner, _ => Task.FromResult(pdf), token), details);
         preview.Show();
+    }
+
+    private async Task EditHandoutMasterAsync(DocumentTab tab)
+    {
+        if (tab.Session.IsReadOnly || tab.Session.Snapshot.Document is not PresentationDocument original) return;
+
+        var editor = new PresentationHandoutMasterEditor();
+        editor.Configure(original);
+        var dialog = new ContentDialog
+        {
+            Title = "讲义母版", Content = editor, MaxWidth = 620, MinWidth = 440,
+            PrimaryButtonText = "应用母版", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Primary
+        };
+        PresentationPrintMaster? master = null;
+        dialog.PrimaryButtonClick += (_, e) => e.Cancel = !editor.TryPrepare(out master);
+        if (await _window.ShowContentDialogAsync(dialog) != ContentDialogResult.Primary || master is null ||
+            !Tabs.Contains(tab) || _closing || _lifetime.IsCancellationRequested) return;
+
+        if (tab.Session.Snapshot.Document is not PresentationDocument current || original.HandoutMaster != current.HandoutMaster)
+            throw new EditConflictException("讲义母版已更新，请重新打开后再编辑。");
+        tab.Session.Execute(new SetPresentationHandoutMaster(master), "Desktop");
     }
 
     private async Task SavePrintPdfAsync(string? sourcePath, Window owner, Func<CancellationToken, Task<PdfArtifact>> render,

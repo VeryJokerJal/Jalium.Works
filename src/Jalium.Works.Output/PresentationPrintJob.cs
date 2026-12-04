@@ -1,11 +1,23 @@
 using System.Collections.Immutable;
-using System.Numerics;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
 public enum PresentationPrintScale { Fit, Fill, ActualSize }
 public enum PresentationPrintColor { Color, Grayscale, BlackAndWhite }
+public enum PresentationPrintLayout { Slides, Notes, Handouts }
+public enum PresentationHandoutOrder { Rows, Columns }
+
+/// <summary>The position of a source slide on one printed page, in paper points.</summary>
+public sealed record PresentationPrintPlacement(int SlideNumber, LogicalBounds Bounds);
+
+/// <summary>One physical printed page and the source slides it contains.</summary>
+/// <param name="Number">One-based printed page number.</param>
+/// <param name="Slides">Source slides in reading order.</param>
+/// <param name="NotesPart">One-based continuation number for notes pages. Other layouts return null.</param>
+public sealed record PresentationPrintPage(int Number, ImmutableArray<PresentationPrintPlacement> Slides, int? NotesPart = null);
+
+internal readonly record struct PresentationPrintSheet(PresentationPrintPage Page, FixedPageRecording? Notes = null);
 
 /// <summary>Paper dimensions in points, after applying the desired orientation.</summary>
 public sealed record PresentationPrintPaper(double Width, double Height);
@@ -13,10 +25,10 @@ public sealed record PresentationPrintPaper(double Width, double Height);
 /// <summary>Paper margins in points.</summary>
 public sealed record PresentationPrintMargins(double Left = 0, double Top = 0, double Right = 0, double Bottom = 0);
 
-/// <summary>A full-slide print layout. Slide ranges use one-based source slide numbers.</summary>
+/// <summary>Presentation printing options. Slide ranges use one-based source slide numbers.</summary>
 public sealed record PresentationPrintOptions
 {
-    /// <summary>Uses the slide dimensions when omitted.</summary>
+    /// <summary>When omitted, uses the slide size for slides and the document's notes paper for composite layouts.</summary>
     public PresentationPrintPaper? Paper { get; init; }
     public PresentationPrintMargins Margins { get; init; } = new();
     /// <summary>The source slide rectangle to retain, in points from the top left.</summary>
@@ -26,12 +38,20 @@ public sealed record PresentationPrintOptions
     public int FirstSlide { get; init; } = 1;
     public int? LastSlide { get; init; }
     public bool IncludeHiddenSlides { get; init; }
+    public PresentationPrintLayout Layout { get; init; }
+    /// <summary>Handouts accept 1, 2, 3, 4, 6, or 9 slides per page.</summary>
+    public int SlidesPerHandout { get; init; } = 3;
+    public PresentationHandoutOrder HandoutOrder { get; init; }
+    public bool UseMaster { get; init; } = true;
+    public bool ShowSlideNumbers { get; init; } = true;
+    /// <summary>An explicit value overrides the composite layout's master page-number setting.</summary>
+    public bool? ShowPageNumbers { get; init; }
 }
 
 /// <summary>A fixed revision and one page layout for preview, PDF, and PNG.</summary>
 public sealed class PresentationPrintJob
 {
-    private const int MaximumPages = 1_000;
+    internal const int MaximumPages = 1_000;
     private const double MaximumPaperSize = 14_400;
 
     internal PresentationPrintJob(DocumentSnapshot snapshot, PresentationPrintOptions options, FixedPageSettings environment)
@@ -39,13 +59,24 @@ public sealed class PresentationPrintJob
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Document is not PresentationDocument deck)
             throw new ArgumentException("演示文稿打印需要演示文稿快照。", nameof(snapshot));
-        if (!Enum.IsDefined(options.Scale) || !Enum.IsDefined(options.Color))
-            throw new ArgumentOutOfRangeException(nameof(options), "请选择有效的缩放方式和色彩模式。");
+        if (!Enum.IsDefined(options.Scale) || !Enum.IsDefined(options.Color) || !Enum.IsDefined(options.Layout) ||
+            !Enum.IsDefined(options.HandoutOrder))
+            throw new ArgumentOutOfRangeException(nameof(options), "请选择有效的打印版式、顺序、缩放方式和色彩模式。");
+        if (options.Layout == PresentationPrintLayout.Handouts && options.SlidesPerHandout is not (1 or 2 or 3 or 4 or 6 or 9))
+            throw new ArgumentOutOfRangeException(nameof(options), "讲义每页可放置 1、2、3、4、6 或 9 张幻灯片。");
 
         Snapshot = snapshot;
         Options = options;
         Environment = environment;
-        Paper = options.Paper ?? new(deck.Width, deck.Height);
+        var documentPaper = deck.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
+        Paper = options.Paper ?? (options.Layout == PresentationPrintLayout.Slides
+            ? new(deck.Width, deck.Height) : new(documentPaper.Width, documentPaper.Height));
+        Master = !options.UseMaster ? null : options.Layout switch
+        {
+            PresentationPrintLayout.Notes => deck.NotesMaster,
+            PresentationPrintLayout.Handouts => deck.HandoutMaster,
+            _ => null
+        };
         if (!(Paper.Width is >= 1 and <= MaximumPaperSize && Paper.Height is >= 1 and <= MaximumPaperSize))
             throw new ArgumentOutOfRangeException(nameof(options), "纸张宽度和高度必须在 1 到 14,400 pt 之间。");
         var margins = options.Margins;
@@ -66,42 +97,39 @@ public sealed class PresentationPrintJob
         if (options.FirstSlide < 1 || last < options.FirstSlide || last > deck.Slides.Length)
             throw new ArgumentOutOfRangeException(nameof(options), "请选择演示文稿内有效的起止幻灯片。");
         var pages = ImmutableArray.CreateBuilder<int>();
+        int slidesPerPage = options.Layout == PresentationPrintLayout.Handouts ? options.SlidesPerHandout : 1;
         for (int index = options.FirstSlide - 1; index < last; index++)
         {
             if (!options.IncludeHiddenSlides && deck.Slides[index].Hidden) continue;
-            if (pages.Count == MaximumPages) throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
+            if (pages.Count == MaximumPages * slidesPerPage)
+                throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
             pages.Add(index + 1);
         }
         if (pages.Count == 0)
             throw new InvalidOperationException("所选范围没有可打印的幻灯片。");
         SlideNumbers = pages.ToImmutable();
 
-        double horizontal = PrintableArea.Width / SlideRegion.Width;
-        double vertical = PrintableArea.Height / SlideRegion.Height;
-        double scale = options.Scale switch
-        {
-            PresentationPrintScale.Fill => Math.Max(horizontal, vertical),
-            PresentationPrintScale.ActualSize => 1,
-            _ => Math.Min(horizontal, vertical)
-        };
-        double left = PrintableArea.X + (PrintableArea.Width - SlideRegion.Width * scale) / 2 - SlideRegion.X * scale;
-        double top = PrintableArea.Y + (PrintableArea.Height - SlideRegion.Height * scale) / 2 - SlideRegion.Y * scale;
-        Projection = Matrix3x2.CreateScale((float)scale) * Matrix3x2.CreateTranslation((float)left, (float)top);
+        Composite = options.Layout == PresentationPrintLayout.Slides ? null : new(this, documentPaper);
+        Sheets = DocumentOutput.PlanPresentationPrint(this, deck);
+        Pages = Sheets.Select(sheet => sheet.Page).ToImmutableArray();
     }
 
     internal DocumentSnapshot Snapshot { get; }
     internal FixedPageSettings Environment { get; }
-    internal Matrix3x2 Projection { get; }
-    internal DocumentOutput.PresentationPageCache Pages { get; } = new();
+    internal PresentationPrintMaster? Master { get; }
+    internal PresentationPaperLayout? Composite { get; }
+    internal ImmutableArray<PresentationPrintSheet> Sheets { get; }
+    internal DocumentOutput.PresentationPageCache SlideDrawings { get; } = new();
 
     public long Revision => Snapshot.Revision;
     public PresentationPrintOptions Options { get; }
     public PresentationPrintPaper Paper { get; }
     public LogicalBounds PrintableArea { get; }
     public LogicalBounds SlideRegion { get; }
-    /// <summary>The one-based source slide number for each page in print order.</summary>
+    /// <summary>The selected one-based source slide numbers, in presentation order.</summary>
     public ImmutableArray<int> SlideNumbers { get; }
-    public int PageCount => SlideNumbers.Length;
+    public ImmutableArray<PresentationPrintPage> Pages { get; }
+    public int PageCount => Pages.Length;
 
     public Task<PdfArtifact> RenderPdfAsync(string title, CancellationToken cancellationToken = default) =>
         DocumentOutput.RenderPresentationPrintPdfAsync(this, title, cancellationToken);

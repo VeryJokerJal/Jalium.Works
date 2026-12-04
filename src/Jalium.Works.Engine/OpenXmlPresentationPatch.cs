@@ -161,6 +161,7 @@ internal static partial class OpenXmlFormat
                 PatchDrawingTextBody(body, notes, token);
             }
         }
+        if (edit.Handout is { } handout) PatchHandoutMaster(package, parts, handout, token);
         PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
         return WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token);
     }

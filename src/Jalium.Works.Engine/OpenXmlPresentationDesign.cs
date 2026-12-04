@@ -9,7 +9,7 @@ internal static partial class OpenXmlFormat
     private const string PresentationDesignIdentity = "presentation:design";
     private static readonly Guid PresentationDesignMarker = new("64368bdd-f4ef-4cbc-a98f-c383f849a142");
 
-    private sealed class PresentationDesignReader
+    private sealed partial class PresentationDesignReader
     {
         private readonly PackageReader _package;
         private readonly PresentationImageReader _images;

@@ -21,9 +21,10 @@ internal static partial class OpenXmlFormat
         var images = new PresentationImageReader(package, notices);
         var visualReader = new SlideVisualReader(package, notices);
         var designs = new PresentationDesignReader(package, part, main, images, visualReader);
-        if (package.UsesWorksIdentities && package.Related(part, "notesMaster") is { } notesMaster &&
-            package.Related(notesMaster, "theme") is { } notesTheme)
-            _ = package.TryXml(notesTheme);
+        string? notesMasterPart = package.Related(part, "notesMaster");
+        string? handoutMasterPart = package.Related(part, "handoutMaster");
+        var notesMaster = designs.PrintMaster(notesMasterPart, notes: true);
+        var handoutMaster = designs.PrintMaster(handoutMasterPart, notes: false);
         var slides = ImmutableArray.CreateBuilder<Slide>();
         var tableStyles = package.Related(part, "tableStyles") is { } stylePart ? package.TryXml(stylePart) : null;
         var tableDefaults = Child(Child(Child(main, "defaultTextStyle"), "lvl1pPr"), "defRPr");
@@ -102,7 +103,7 @@ internal static partial class OpenXmlFormat
             {
                 var bodies = PresentationNotesBodies(notesContent).ToArray();
                 notes = string.Join('\n', bodies.SelectMany(body => Items(body, "p"))
-                    .Select(paragraph => string.Concat(ChildrenDeep(paragraph, "t").Select(text => text.Value))));
+                    .Select(PrintParagraph));
                 if (bodies is [var body] && !sharedNotes.Contains(notesPart) &&
                     package.RelationshipTypes(slidePart).Count(type => type == "notesSlide") == 1)
                     notesSource = InspectPresentationText(body, PresentationTextEdit.Paragraphs(notes));
@@ -356,6 +357,7 @@ internal static partial class OpenXmlFormat
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
+                NotesPaper = ReadNotesPaper(main), NotesMaster = notesMaster, HandoutMaster = handoutMaster,
                 Sections = ReadPresentationSections(package, part, main, nativeSlideIds, slideOrder.Length, pages, notices) };
 
         static XElement? MatchPlaceholder(XElement? candidates, XElement target) => candidates?.Elements().FirstOrDefault(shape =>
@@ -379,7 +381,8 @@ internal static partial class OpenXmlFormat
     private static void WritePresentation(PackageWriter package, PresentationDocument document, DocumentFormat format)
     {
         const string part = "ppt/presentation.xml";
-        bool hasNotes = document.Slides.Any(slide => slide.Notes.Length != 0);
+        bool hasNotes = document.NotesMaster is not null || document.Slides.Any(slide => slide.Notes.Length != 0);
+        var notesPaper = document.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
         var relations = new List<(string Id, string Type, string Target)>();
         var visualWriter = new SlideVisualWriter(package, document);
         var design = document.Design is { } catalog ? new PresentationDesignWriter(package, catalog, document.Assets, visualWriter) : null;
@@ -439,22 +442,21 @@ internal static partial class OpenXmlFormat
             {
                 string notesPart = $"ppt/notesSlides/notesSlide{i + 1}.xml";
                 slideRelations.Add(("rId2", "notesSlide", $"../notesSlides/notesSlide{i + 1}.xml"));
-                var notes = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new LogicalBounds(44, 390, 450, 275), slide.Notes, 12);
-                package.Add(notesPart, new XElement(P + "notes", DeckNamespaces(), CommonSlide([WriteSlideObject(notes, 2, "body")]), ColorMapOverride()), DeckMime + "notesSlide+xml");
+                var notes = (document.NotesMaster?.NotesBody ?? new PresentationMasterText
+                {
+                    PointSize = 12,
+                    Bounds = new(notesPaper.Width * .08, notesPaper.Height * .54, notesPaper.Width * .84, notesPaper.Height * .38)
+                }) with { Text = slide.Notes };
+                package.Add(notesPart, new XElement(P + "notes", DeckNamespaces(), CommonSlide([WritePrintMasterField(notes, "body", 2)]), ColorMapOverride()), DeckMime + "notesSlide+xml");
                 package.Relationships(notesPart, ("rId1", "notesMaster", "../notesMasters/notesMaster1.xml"), ("rId2", "slide", $"../{target}"));
             }
             comments.WriteSlide(package, slide, i + 1, slideRelations);
             package.Relationships(slidePart, slideRelations, external);
         }
         if (hasNotes)
-        {
-            relations.Add(("rIdNotes", "notesMaster", "notesMasters/notesMaster1.xml"));
-            package.Add("ppt/notesMasters/notesMaster1.xml", new XElement(P + "notesMaster", DeckNamespaces(), CommonSlide([]), ColorMap()), DeckMime + "notesMaster+xml");
-            // PowerPoint requires a separate theme part for notes and slide masters.
-            string notesTheme = design?.NotesThemeFile ?? "theme2.xml";
-            package.Relationships("ppt/notesMasters/notesMaster1.xml", ("rId1", "theme", "../theme/" + notesTheme));
-            package.Add("ppt/theme/" + notesTheme, DeckTheme(), ThemeMime);
-        }
+            WritePrintMaster(package, document, document.NotesMaster, true, design?.NotesThemeFile ?? "theme2.xml", visualWriter, relations);
+        if (document.HandoutMaster is { } handout)
+            WritePrintMaster(package, document, handout, false, "themeHandout.xml", visualWriter, relations);
         comments.WriteAuthors(package, relations);
         WriteRehearsalShowSettings(package, document, relations);
         WritePresentationView(package, document.ViewSettings, relations);
@@ -462,8 +464,10 @@ internal static partial class OpenXmlFormat
         package.Main(part, PresentationPackageFormat.MainContentType(format), new XElement(P + "presentation", DeckNamespaces(),
             masters,
             hasNotes ? new XElement(P + "notesMasterIdLst", new XElement(P + "notesMasterId", new XAttribute(R + "id", "rIdNotes"))) : null,
+            document.HandoutMaster is null ? null :
+                new XElement(P + "handoutMasterIdLst", new XElement(P + "handoutMasterId", new XAttribute(R + "id", "rIdHandout"))),
             slideList, SlideSize(document.Width, document.Height),
-            new XElement(P + "notesSz", new XAttribute("cx", Emu(540)), new XAttribute("cy", Emu(720))),
+            new XElement(P + "notesSz", new XAttribute("cx", Emu(notesPaper.Width)), new XAttribute("cy", Emu(notesPaper.Height))),
             WritePresentationSections(document.Sections, slideNumbers)));
         package.Relationships(part, relations.ToArray());
 

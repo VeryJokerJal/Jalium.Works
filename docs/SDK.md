@@ -613,7 +613,9 @@ PowerPointSdk.SetPageSize(session, 720, 540, PresentationResizeMode.Fit,
 
 ## 演示文稿打印版式
 
-`PowerPointSdk.PreparePrint` 返回绑定到指定修订的 `PresentationPrintJob`。纸张宽高、四侧边距和 `SlideCrop` 使用点单位。省略纸张时使用幻灯片尺寸，`SlideCrop` 以原幻灯片左上角为原点。缩放可等比适应版心、等比填满并裁切，或以原尺寸居中。起止编号指源幻灯片，`SlideNumbers` 将输出页码映射到源编号。隐藏页默认跳过。
+`PowerPointSdk.PreparePrint` 返回绑定到指定修订的 `PresentationPrintJob`。纸张宽高、四侧边距和 `SlideCrop` 使用点单位，裁切坐标以源幻灯片左上角为原点。整页版式默认使用幻灯片尺寸。备注和讲义默认使用源演示文稿的备注纸张，新文稿使用 A4。缩放可等比适应版心、等比填满并裁切，或以原尺寸居中。起止编号使用源幻灯片编号，隐藏页默认跳过。
+
+`SlideNumbers` 返回选中的源幻灯片编号。通过 `Pages` 可取得每个实体页的编号、所放置的源幻灯片及其裁切框。备注版式中 `NotesPart` 是同一源幻灯片的续页序号，首页为 1。讲义版式接受每页 1、2、3、4、6 或 9 张，提供横向和纵向排列。一页 3 张时附加笔记线。
 
 ```csharp
 using Jalium.Works.Engine;
@@ -629,13 +631,22 @@ var job = PowerPointSdk.PreparePrint(session, new()
     Margins = new(12 * ptPerMm, 14 * ptPerMm, 16 * ptPerMm, 18 * ptPerMm),
     SlideCrop = new LogicalBounds(4, 4, deck.Width - 8, deck.Height - 8),
     Scale = PresentationPrintScale.Fit,
-    Color = PresentationPrintColor.Grayscale
+    Color = PresentationPrintColor.Grayscale,
+    Layout = PresentationPrintLayout.Handouts,
+    SlidesPerHandout = 6,
+    HandoutOrder = PresentationHandoutOrder.Columns
 });
 await job.ExportPdfAsync("运营复盘", "report-print.pdf");
 await job.ExportPagePngAsync("report-page-1.png", new(PageNumber: 1, Dpi: 300));
 ```
 
 出图页码从 1 开始，`PngPageOptions.Clip` 使用输出纸张坐标。二值黑白以亮度阈值转换绘制颜色，PNG 同时将抗锯齿边缘量化为黑色或白色。透明背景可用于位图合成。SDK 可以传入 `FixedPageSettings.FontAssets` 为任务固定字体资源，PDF 和 PNG 使用该任务的字体设置。桌面宿主可以使用带默认模板的 `PresentationPrintSetup`，不需要创建打印设备也能生成 PDF 或 PNG。
+
+### 讲义母版和备注页
+
+`PowerPointSdk.GetHandoutMaster` 读取讲义母版。`SetHandoutMaster` 作为一次可撤销的演示文稿编辑更新母版。支持打印字段、底色、基础装饰图形和图片，文档保存为 PPTX 系列格式或 JWORK 时保留。可使用 `PresentationPrintMaster` 的 `Header`、`Footer`、`Date` 和 `PageNumber` 设置字段。日期可以固定为文字，也可以随打印任务捕获的时间和区域格式化。复杂母版效果在源包兼容报告中列出。 [PowerPoint 讲义母版部件](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-handout-master-slides)
+
+备注版式使用同一修订的讲者备注，并按纸面空间续页。`UseMaster` 控制在当前任务使用文档母版，`ShowSlideNumbers` 控制源编号，`ShowPageNumbers` 可覆盖母版的实体页码设置。桌面用户可在「打印预览」中的「讲义母版」修改文档级设置。
 
 ## 演示文稿母版与主题
 

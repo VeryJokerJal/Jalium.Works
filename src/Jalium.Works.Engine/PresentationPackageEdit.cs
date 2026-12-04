@@ -46,13 +46,32 @@ internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit
 internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
     bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
 
-internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides)
+internal sealed record PresentationHandoutEdit(string MainPart, PresentationPrintMaster Before, PresentationPrintMaster After);
+
+internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides, PresentationHandoutEdit? Handout)
 {
     internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
         PresentationPackageLayout layout, out CompatibilityNotice? blocked)
     {
         blocked = null;
-        if (after with { Slides = before.Slides } != before || before.Slides.Length != after.Slides.Length)
+        PresentationHandoutEdit? handout = null;
+        if (before.HandoutMaster != after.HandoutMaster)
+        {
+            var original = before.HandoutMaster ?? new();
+            if (after.HandoutMaster is not { } proposed || proposed with
+                {
+                    Background = original.Background, Header = original.Header, Footer = original.Footer,
+                    Date = original.Date, PageNumber = original.PageNumber
+                } != original)
+            {
+                blocked = Unsupported(layout.MainPart, "讲义母版装饰或其结构发生了变化。");
+                return null;
+            }
+            handout = new(layout.MainPart, original, proposed);
+        }
+
+        if (after with { HandoutMaster = before.HandoutMaster, Slides = before.Slides } != before ||
+            before.Slides.Length != after.Slides.Length)
         {
             blocked = Unsupported(layout.MainPart, "演示文稿结构或资源发生了变化。");
             return null;
@@ -85,7 +104,7 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
             if (notes is not null || hidden.HasValue || shapes.Count != 0)
                 edits.Add(new(source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable()));
         }
-        return edits.Count == 0 ? null : new(edits.ToImmutable());
+        return edits.Count == 0 && handout is null ? null : new(edits.ToImmutable(), handout);
     }
 
     private static bool PlanShapes(ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,

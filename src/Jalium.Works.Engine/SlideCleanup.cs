@@ -60,7 +60,7 @@ internal static class SlideCleanup
 
     internal static IEnumerable<Guid> UnusedImages(PresentationDocument deck)
     {
-        var used = SlidePictureAssets.References(PresentationDocument.SourceObjects(deck.Slides, deck.Design)).ToHashSet();
+        var used = SlidePictureAssets.References(deck.SourceObjects(deck.Slides, deck.Design)).ToHashSet();
         return deck.Assets.Keys.Where(id => !used.Contains(id)).Order();
     }
 

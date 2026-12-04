@@ -71,6 +71,41 @@ public sealed class PresentationPackagePreservationTests : IDisposable
     }
 
     [Fact]
+    public async Task AddingAndEditingNativeHandoutFieldsKeepsTheSourceSlidesAndNotes()
+    {
+        string path = await Fixture();
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var master = new PresentationPrintMaster
+        {
+            Header = new("Planning packet"),
+            Footer = new("Internal distribution"),
+            PageNumber = new(Visible: false),
+            Background = "#E5F6F2"
+        };
+        PowerPointSdk.SetHandoutMaster(session, master);
+        Assert.False(session.PreviewSave(path).RequiresConfirmation);
+        Assert.True((await session.SaveAsync(path)).SourceCommitted);
+        var created = Parts(path);
+        AssertUnchanged(original, created, "[Content_Types].xml", "_rels/.rels", "ppt/presentation.xml", "ppt/_rels/presentation.xml.rels");
+        const string masterPath = "ppt/handoutMasters/worksHandoutMaster.xml";
+        var root = Parse(created[masterPath]);
+        Assert.Equal("0", (string?)root.Element(P + "hf")?.Attribute("sldNum"));
+        Assert.Contains(root.Descendants(A + "t"), value => value.Value == "Planning packet");
+
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var loaded = Assert.IsType<PresentationPrintMaster>(PowerPointSdk.GetHandoutMaster(reopened));
+        Assert.Equal(master.Background, loaded.Background);
+        Assert.False(loaded.PageNumber!.Visible);
+        Assert.Equal(master.Footer.Text, loaded.Footer!.Text);
+        PowerPointSdk.SetHandoutMaster(reopened, loaded with { Header = loaded.Header! with { Text = "Revised packet" } });
+        Assert.True((await reopened.SaveAsync(path)).SourceCommitted);
+        var patched = Parts(path);
+        AssertUnchanged(created, patched, masterPath);
+        Assert.Contains(Parse(patched[masterPath]).Descendants(A + "t"), value => value.Value == "Revised packet");
+    }
+
+    [Fact]
     public async Task SourceCopyRetainsEmbeddedContentWhenOpenedFromAStream()
     {
         string path = await Fixture();

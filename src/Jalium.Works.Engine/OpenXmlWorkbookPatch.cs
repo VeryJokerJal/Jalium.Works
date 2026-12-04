@@ -198,7 +198,11 @@ internal static partial class OpenXmlFormat
     }
 
     private static string AttachLocalWorkbookPart(PackageReader package, string ownerPart, string nameStem, string type,
-        string contentType, string preferredId, Dictionary<string, XElement> parts)
+        string contentType, string preferredId, Dictionary<string, XElement> parts) =>
+        AttachLocalXmlPart(package, ownerPart, nameStem, type, contentType, preferredId, parts, out _);
+
+    private static string AttachLocalXmlPart(PackageReader package, string ownerPart, string nameStem, string type,
+        string contentType, string preferredId, Dictionary<string, XElement> parts, out string relationship)
     {
         int slash = ownerPart.LastIndexOf('/') + 1;
         string owner = ownerPart[..slash];
@@ -208,7 +212,7 @@ internal static partial class OpenXmlFormat
         if (!parts.TryGetValue(relations, out var relationships))
             parts.Add(relations, relationships = package.ContainsPart(relations) ? package.Xml(relations) : new XElement(Relations + "Relationships"));
         var ids = relationships.Elements(Relations + "Relationship").Select(item => Attr(item, "Id")).ToHashSet(StringComparer.Ordinal);
-        string relationship = preferredId;
+        relationship = preferredId;
         for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"{preferredId}{suffix}";
         relationships.Add(new XElement(Relations + "Relationship", new XAttribute("Id", relationship),
             new XAttribute("Type", type), new XAttribute("Target", name)));

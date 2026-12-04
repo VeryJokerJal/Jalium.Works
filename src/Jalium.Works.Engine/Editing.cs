@@ -146,6 +146,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(ConvertWorkbookTableToRange), "convertWorkbookTableToRange")]
 [JsonDerivedType(typeof(SetSlides), "setSlides")]
 [JsonDerivedType(typeof(SetPresentationPageSize), "setPresentationPageSize")]
+[JsonDerivedType(typeof(SetPresentationHandoutMaster), "setPresentationHandoutMaster")]
 [JsonDerivedType(typeof(SetPresentationSections), "setPresentationSections")]
 [JsonDerivedType(typeof(DuplicatePresentationSlide), "duplicatePresentationSlide")]
 [JsonDerivedType(typeof(SetPresentationDesign), "setPresentationDesign")]
@@ -413,7 +414,7 @@ public sealed record SetSlides(ImmutableArray<Slide> Slides,
         }
         else SlideDesignProjection.ValidateWithoutDesign(slides);
         DocumentValidation.Slides(slides, assets, mediaAssets, visualAssets);
-        var objects = PresentationDocument.SourceObjects(slides, presentation.Design);
+        var objects = presentation.SourceObjects(slides, presentation.Design);
         var references = SlidePictureAssets.References(objects).ToHashSet();
         assets = assets.RemoveRange(assets.Keys.Where(id => !references.Contains(id)));
         var mediaReferences = objects.Select(shape => shape.Media?.EmbeddedAssetId).OfType<Guid>().ToHashSet();
@@ -821,6 +822,10 @@ internal static class DocumentValidation
                     SlideDesignProjection.ValidateArtworkResources(design, presentation.Assets, presentation.VisualAssets);
                 }
                 else SlideDesignProjection.ValidateWithoutDesign(presentation.Slides);
+                if (presentation.NotesPaper is { } paper && !paper.IsValid)
+                    throw new InvalidDataException("备注和讲义的母版纸张无效。");
+                presentation.NotesMaster?.Validate(presentation);
+                presentation.HandoutMaster?.Validate(presentation);
                 SlideComments.Validate(presentation.CommentThreads);
                 break;
             case PdfDocument pdf when pdf.Bytes.IsDefaultOrEmpty:
