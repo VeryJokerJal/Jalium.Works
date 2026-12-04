@@ -60,6 +60,20 @@ public sealed partial class WordPageView : Control, IDisposable
         QueueRestoredViewport();
     }
 
+    internal int CurrentPageNumber => _page + 1;
+
+    internal WordPagePreview? GetPreparedPreview(DocumentSnapshot snapshot) =>
+        ReferenceEquals(_snapshot, snapshot) ? _pages : null;
+
+    internal void ShowPreparedPreview(WordPagePreview preview, int pageNumber)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        _snapshot = null;
+        ResetPages();
+        _pages = preview;
+        _ = RenderAsync(Math.Clamp(pageNumber, 1, preview.PageCount) - 1);
+    }
+
     internal void SetSnapshot(DocumentSnapshot? snapshot)
     {
         if (_disposed || ReferenceEquals(_snapshot, snapshot)) return;
@@ -240,9 +254,23 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void UpdateNavigation()
     {
-        _tools.PageNumber = _pages is null ? "" : (_page + 1).ToString(CultureInfo.InvariantCulture);
-        _tools.PageCount = _pages is { } pages ? $"/  {pages.PageCount:N0}" : "";
-        _tools.PageLabel = _pages is { } layout ? $"分页页面，第 {_page + 1} 页，共 {layout.PageCount} 页" : "分页页面";
+        if (_pages is { } layout)
+        {
+            int number = CurrentPageNumber;
+            var paper = layout.GetPageBounds(number);
+            const double millimetersPerPoint = 25.4 / 72;
+            _tools.PageNumber = number.ToString(CultureInfo.InvariantCulture);
+            _tools.PageCount = $"/  {layout.PageCount:N0}";
+            _tools.PageLabel = $"分页页面，第 {number} 页，共 {layout.PageCount} 页";
+            _tools.PaperSize = $"{paper.Width * millimetersPerPoint:0.##} × {paper.Height * millimetersPerPoint:0.##} mm";
+        }
+        else
+        {
+            _tools.PageNumber = "";
+            _tools.PageCount = "";
+            _tools.PageLabel = "分页页面";
+            _tools.PaperSize = "";
+        }
         _tools.UpdateCommands();
     }
 
@@ -278,7 +306,7 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private sealed class PageTools : Bindable
     {
-        private string _pageNumber = "", _pageCount = "", _pageLabel = "分页页面", _message = "";
+        private string _pageNumber = "", _pageCount = "", _pageLabel = "分页页面", _paperSize = "", _message = "";
         private BitmapImage? _image;
         private Geometry? _selectionGeometry, _caretGeometry;
         private double _width, _height;
@@ -300,6 +328,7 @@ public sealed partial class WordPageView : Control, IDisposable
         public string PageNumber { get => _pageNumber; set => Set(ref _pageNumber, value); }
         public string PageCount { get => _pageCount; set => Set(ref _pageCount, value); }
         public string PageLabel { get => _pageLabel; set => Set(ref _pageLabel, value); }
+        public string PaperSize { get => _paperSize; set => Set(ref _paperSize, value); }
         public double PageWidth { get => _width; set => Set(ref _width, value); }
         public double PageHeight { get => _height; set => Set(ref _height, value); }
         public BitmapImage? PageImage

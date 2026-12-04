@@ -1078,6 +1078,10 @@
               </StackPanel>
             </DockPanel>
           </Border>
+          <Border DockPanel.Dock="Top" Padding="16,8" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="0,0,0,1" Visibility="{Binding OutputMessageVisibility, FallbackValue=Collapsed}">
+            <TextBlock Text="{Binding OutputMessage}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" />
+          </Border>
           <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" />
         </DockPanel>
       </ControlTemplate>

@@ -335,7 +335,9 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 ### Word 页面选区
 
-`WordSdk.OpenPagePreviewAsync(session, revision)` 冻结当前或指定修订并计算实体页数。调用 `RenderPageAsync(pageNumber, zoom)` 获取指定页的 RGBA8 位图、显示尺寸和 `TextLayout`。像素从上到下排列，每行长度为 `PixelWidth * 4`。显示尺寸以 DIP 表示，文字位置与真实纸张尺寸以磅表示。页面视图只绘制请求的页，最近页的绘图和文字坐标可以跨缩放重用。Windows 与 Linux 的 Word 页面视图均从同一接口取图和定位文字。
+`WordSdk.OpenPagePreviewAsync(session, revision)` 冻结当前或指定修订并计算实体页数。调用 `RenderPageAsync(pageNumber, zoom)` 获取指定页的 RGBA8 位图、显示尺寸和 `TextLayout`。像素从上到下排列，每行长度为 `PixelWidth * 4`。显示尺寸以 DIP 表示，文字位置与真实纸张尺寸以磅表示。页面视图只绘制请求的页，最近页的绘图和文字坐标可以跨缩放重用。Windows 与 Linux 的 Word 页面视图和打印预览均从同一接口取图和定位文字。
+
+`GetPageBounds(pageNumber)` 返回各物理页的纸幅，单位为磅，包含不同分节的纵横尺寸。`RenderPdfAsync(title)` 从预览修订生成可搜索 PDF。`RenderPagePngAsync` 和 `ExportPagePngAsync` 复用所选页的绘图记录，支持 36–600 DPI、纸张坐标裁剪和背景选项。PNG 输出沿用打开预览时的排版区域设置。继续编辑会生成新的文档修订，已打开的打印预览和 SDK 对象仍使用各自的冻结修订。
 
 ```csharp
 var preview = await WordSdk.OpenPagePreviewAsync(session);

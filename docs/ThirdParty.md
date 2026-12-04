@@ -18,7 +18,7 @@ Jalium Works 源码采用 Apache-2.0。项目文件和 NuGet 锁文件记录实�
 | [MailKitLite](https://github.com/jstedfast/MailKit) | 邮件 SDK 的 IMAP 和 SMTP 连接 | MIT |
 | [.NET 与 ASP.NET Core](https://dotnet.microsoft.com/) | 运行时、AOT 与服务端 | MIT，发布分发包含相应的第三方声明 |
 
-Word 编辑器的页面视图由 Works 自有的分页器和栅格绘制生成，位图和选区来自同一次排版。Linux 桌面的 PDF 阅读和 PDF 打印预览使用发行版提供的 Poppler GLib 和 Cairo。桌面包随附 Jalium 的原生组件，Poppler 与 Cairo 由系统包管理器提供。`Jalium.Works.Output` 与无窗口 CLI 的 PDF 和 PNG 输出依赖 .NET 和 Works Engine。 [Poppler GLib API](https://poppler.freedesktop.org/api/glib/PopplerDocument.html)
+Word 编辑器的页面视图、打印预览和打印页面由 Works 自有的分页器和绘制生成，位图和选区来自同一次排版。Linux 桌面的 PDF 阅读和由 PDF 提供的预览使用发行版提供的 Poppler GLib 和 Cairo。桌面包随附 Jalium 的原生组件，Poppler 与 Cairo 由系统包管理器提供。`Jalium.Works.Output` 与无窗口 CLI 的 PDF 和 PNG 输出依赖 .NET 和 Works Engine。 [Poppler GLib API](https://poppler.freedesktop.org/api/glib/PopplerDocument.html)
 
 `Jalium.Works.Output` 使用 .NET 实现 SVG 预览、纯图形幻灯片的标准 PDF 和分块 PNG 输出，以及部分未加密 PDF 的页面属性、导航、文字读取、搜索、单栏文字恢复、页面提取与合并。托管读取器支持符合条件的增量版、线性化版、混合交叉引用和对象流。对于带前导数据的文件，交叉引用偏移可以从文件起点或 PDF 文件头起算。页数读取可容忍部分不影响页树的页面几何缺陷。普通读取支持最多 256 个修订，受总解析预算约束。文字读取覆盖符合条件的 TrueType 和带 ToUnicode 映射的水平复合字体，也支持 WinAnsi Type 1 字体，以及采用 Adobe StandardEncoding、MacRoman 和受支持的字形替换的标准 Courier、Helvetica 和 Times。托管搜索覆盖符合条件的旋转文字、复用内容和语义标记。整本重排保留符合条件的 PDF 永久文件标识、文档信息、目录名称树、印前分色组和文件尾部的私有字符串。摘页可保留存于间接对象中的作者、主题和关键词，并在用户确认后移除受支持的名称树和分色关联。Word PDF/UA 的结构标签由托管写入器生成，合规校验使用 veraPDF。
 

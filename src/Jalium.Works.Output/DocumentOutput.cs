@@ -230,6 +230,11 @@ public static partial class DocumentOutput
             if (!archival && WordTags is null && FontAssets.IsDefaultOrEmpty && snapshot.Document is TextDocument text &&
                 TryCreateNativeWordPdf(text, title) is { } positioned)
                 return positioned;
+            return CreateFixedPagePdf(title, archival);
+        }
+
+        internal PdfArtifact CreateFixedPagePdf(string title, bool archival, int? wordPageCount = null)
+        {
             using var stream = new MemoryStream();
             var output = new NativePdfWriter(title, $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}");
             var printColors = PrintColors();
@@ -245,7 +250,7 @@ public static partial class DocumentOutput
                 page.FillRectangle(new(0, 0, width, height), FixedPageColor.Pdf(background));
                 return new PdfPageCanvas(output, page, number, fonts, images, requireSubsets: !FontAssets.IsDefaultOrEmpty,
                     printColors: printColors);
-            }, static () => { }));
+            }, static () => { }), wordPageCount: wordPageCount);
             _wordPdfNavigation?.WriteTo(output, WordTags);
             if (!output.TryWrite(stream, 64 * 1024 * 1024, token, archival))
                 throw new InvalidDataException("固定版式 PDF 超出字体程序或归档元数据的支持范围。");
@@ -283,13 +288,28 @@ public static partial class DocumentOutput
         internal async Task<PngPageReceipt> WritePngPageAsync(Stream output, PngPageOptions options)
         {
             var page = RecordPngPage(options);
-            using var raster = new ManagedPageRaster(page.Receipt, page.Width, page.Height, page.Background, token);
             var printColors = PrintColors();
-            page.Drawing.Replay(new RasterPageCanvas(raster, printColors), token);
-            raster.VerifyState();
+            using var raster = ReplayPageRaster(page, token, printColors);
             await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token,
                 binary: printColors?.IsBinary == true).ConfigureAwait(false);
             return page.Receipt;
+        }
+
+        private static ManagedPageRaster ReplayPageRaster(RecordedPngPage page, CancellationToken token,
+            PresentationPrintColorConversion? printColors = null)
+        {
+            var raster = new ManagedPageRaster(page.Receipt, page.Width, page.Height, page.Background, token);
+            try
+            {
+                page.Drawing.Replay(new RasterPageCanvas(raster, printColors), token);
+                raster.VerifyState();
+                return raster;
+            }
+            catch
+            {
+                raster.Dispose();
+                throw;
+            }
         }
 
         private static uint PageBackground(PngPageOptions options, uint document) => options.Background switch
@@ -299,11 +319,11 @@ public static partial class DocumentOutput
             _ => document
         };
 
-        private void Render(PageTarget target, PngBackground background = PngBackground.Document)
+        private void Render(PageTarget target, PngBackground background = PngBackground.Document, int? wordPageCount = null)
         {
             switch (snapshot.Document)
             {
-                case TextDocument text: RenderText(target, text); break;
+                case TextDocument text: RenderText(target, text, wordPageCount); break;
                 case WorkbookDocument workbook: RenderWorkbook(target, workbook); break;
                 case PresentationDocument deck when PresentationPrint is { } print: RenderPrintDeck(target, deck, print, background); break;
                 case PresentationDocument deck: RenderDeck(target, deck); break;
@@ -324,11 +344,11 @@ public static partial class DocumentOutput
             return _pageCount;
         }
 
-        private void RenderText(PageTarget target, TextDocument document)
+        private void RenderText(PageTarget target, TextDocument document, int? pageCount)
         {
             var layouts = document.GetSectionLayouts();
             var drawing = new FixedWordDrawing(this, target);
-            LayoutText(drawing, document, layouts, CountPagesForRunningText(document, layouts), navigation: _wordPdfNavigation);
+            LayoutText(drawing, document, layouts, pageCount ?? CountPagesForRunningText(document, layouts), navigation: _wordPdfNavigation);
         }
 
         private int LayoutText(IWordCompatibilityDrawing? drawing, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,

@@ -2514,6 +2514,55 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.WordPrintPage" TargetType="{x:Type works:WordPageView}">
+    <Setter Property="Focusable" Value="True" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WordPageView}">
+        <DockPanel x:Name="PART_PageSurface" LastChildFill="True" Background="{DynamicResource Works.Stage}">
+          <Border DockPanel.Dock="Bottom" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="0,1,0,0" Padding="16,6">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PaperSize}" VerticalAlignment="Center" />
+              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
+                                AccessibleName="上一页版式" ToolTip="上一页（Page Up）" />
+                <TextBox x:Name="PART_PageInput" Style="{StaticResource Works.Field}" Width="52" Height="31" Margin="5,0,0,0"
+                         TextAlignment="Center" MaxLength="7" Text="{Binding PageNumber, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         automation:AutomationProperties.Name="打印预览页码" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageCount}" Margin="6,0,5,0" VerticalAlignment="Center" />
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}"
+                                AccessibleName="下一页版式" ToolTip="下一页（Page Down）" />
+              </StackPanel>
+              <sdk:WorkButton Grid.Column="2" HorizontalAlignment="Right" Style="{StaticResource Works.Outline}" Content="复制"
+                              Command="{Binding CopySelection}" AccessibleName="复制页面选区" ToolTip="复制页面选区（Ctrl+C）" Height="31" />
+            </Grid>
+          </Border>
+          <Grid>
+            <Viewbox Margin="24,18" Stretch="Uniform" StretchDirection="DownOnly"
+                     HorizontalAlignment="Center" VerticalAlignment="Center" Visibility="{Binding ImageVisibility}">
+              <Border Background="{DynamicResource Works.DocumentPaper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                <Grid Width="{Binding PageWidth}" Height="{Binding PageHeight}" ClipToBounds="True">
+                  <Image x:Name="PART_PageImage" Source="{Binding PageImage}" Stretch="Uniform"
+                         automation:AutomationProperties.Name="{Binding PageLabel}" />
+                  <Path Data="{Binding SelectionGeometry}" Fill="{DynamicResource Works.DocumentSelection}" Stretch="None"
+                        IsHitTestVisible="False" />
+                  <Path Data="{Binding CaretGeometry}" Fill="{DynamicResource Works.DocumentFocus}" Stretch="None"
+                        IsHitTestVisible="False" />
+                </Grid>
+              </Border>
+            </Viewbox>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                    BorderThickness="1" CornerRadius="8" MaxWidth="460" Margin="14" Padding="12,8" HorizontalAlignment="Center"
+                    VerticalAlignment="Top" Visibility="{Binding MessageVisibility}">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}" TextWrapping="Wrap" />
+            </Border>
+          </Grid>
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="{x:Type works:WordPageView}">
     <Setter Property="Focusable" Value="True" />
     <Setter Property="Template">

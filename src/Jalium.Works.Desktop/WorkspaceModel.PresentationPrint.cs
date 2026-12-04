@@ -38,14 +38,15 @@ internal sealed partial class WorkspaceModel
             _ => "彩色"
         };
         string details = $"{job.Paper.Width * millimetersPerPoint:0.##} × {job.Paper.Height * millimetersPerPoint:0.##} mm · {color} · {job.PageCount} 页 · PNG {dpi:0.##} DPI";
-        var preview = new PdfPreviewWindow(_window, tab.Title, pdf.Bytes, Inform,
+        var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
             (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
                 (output, cancellation) => job.ExportPagePngAsync(output, new(page, dpi), overwrite: true, cancellation), token),
-            (owner, token) => SavePresentationPrintPdfAsync(sourcePath, owner, pdf, token), details);
+            (owner, token) => SavePrintPdfAsync(sourcePath, owner, _ => Task.FromResult(pdf), token), details);
         preview.Show();
     }
 
-    private async Task SavePresentationPrintPdfAsync(string? sourcePath, Window owner, PdfArtifact pdf, CancellationToken previewToken)
+    private async Task SavePrintPdfAsync(string? sourcePath, Window owner, Func<CancellationToken, Task<PdfArtifact>> render,
+        CancellationToken previewToken)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, previewToken);
         var token = operation.Token;
@@ -63,6 +64,7 @@ internal sealed partial class WorkspaceModel
             if (!string.Equals(Path.GetExtension(output), ".pdf", StringComparison.OrdinalIgnoreCase) ||
                 _group.Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
                 throw new IOException("请选择单独的 .pdf 输出路径。");
+            var pdf = await render(token);
             await AtomicFile.WriteAsync(output, pdf.Bytes, overwrite: true, token);
             token.ThrowIfCancellationRequested();
             Inform($"已保存「{Path.GetFileName(output)}」，共 {pdf.PageCount} 页。");

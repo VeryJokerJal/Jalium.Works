@@ -29,7 +29,7 @@ dotnet publish samples/Jalium.Works.Sdk.Embedded -c Release -p:WorksNativeAot=tr
 
 ## Linux x64 桌面
 
-在 Linux x64 安装 `global.json` 指定的 .NET SDK、Clang 和 zlib 开发包。在桌面会话中运行程序。使用系统 XDG Desktop Portal 及当前桌面对应的后端打开或保存文件。Word 编辑器的页面视图由 Works 自有渲染器输出。Ubuntu 24.04 的 PDF 阅读和 PDF 打印预览需要 `libpoppler-glib8t64`，它会安装所需的 Cairo 组件。可安装 `fonts-noto-cjk` 覆盖中日韩文。 [Jalium.UI 原生平台状态](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/docs/linux-parity-status.md)
+在 Linux x64 安装 `global.json` 指定的 .NET SDK、Clang 和 zlib 开发包。在桌面会话中运行程序。使用系统 XDG Desktop Portal 及当前桌面对应的后端打开或保存文件。Word 编辑器的页面视图、打印预览和打印页面由 Works 自有渲染器输出，打印提交使用 XDG Print Portal。Ubuntu 24.04 的 PDF 阅读和由 PDF 提供的预览需要 `libpoppler-glib8t64`，它会安装所需的 Cairo 组件。可安装 `fonts-noto-cjk` 覆盖中日韩文。 [Jalium.UI 原生平台状态](https://github.com/VeryJokerJal/Jalium.UI/blob/v26.11.1/docs/linux-parity-status.md)
 
 ```bash
 dotnet publish src/Jalium.Works.Desktop -c Release -p:WorksLinuxDesktop=true -p:WorksNativeAot=true -p:RestoreLockedMode=true -o artifacts/desktop-linux-x64-aot

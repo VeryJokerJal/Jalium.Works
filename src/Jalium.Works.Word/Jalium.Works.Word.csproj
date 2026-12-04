@@ -5,6 +5,8 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />
+    <InternalsVisibleTo Include="Jalium.Works" />
+    <InternalsVisibleTo Include="Jalium.Works.Tests" />
     <Using Include="Jalium.Works.Sdk.UI" Condition="'$(WorksJaliumUi)' == 'true'" />
   </ItemGroup>
 </Project>

@@ -73,6 +73,10 @@ public partial class WordEditor : DocumentPane
     public Visibility PageViewVisibility { get => (Visibility)GetValue(PageViewVisibilityProperty)!; private set => SetValue(PageViewVisibilityProperty, value); }
     private bool IsPageViewOpen => PageViewVisibility == Visibility.Visible;
 
+    internal (WordPagePreview Preview, int PageNumber)? GetOpenPagePreview(DocumentSnapshot snapshot) =>
+        IsPageViewOpen && !_showingMergePreview && _pageView?.GetPreparedPreview(snapshot) is { } preview
+            ? (preview, _pageView.CurrentPageNumber) : null;
+
     public override void OnApplyTemplate()
     {
         UnbindInlineCellEditor();

@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.Works.Engine;
 
@@ -7,11 +8,18 @@ public static partial class DocumentOutput
 {
     internal sealed record WordPreviewScene(FixedPageRecording Drawing, double Width, double Height, uint Background);
 
-    internal static int CountWordPreviewPages(DocumentSnapshot snapshot, CultureInfo culture, CancellationToken token)
+    internal static ImmutableArray<LogicalBounds> GetWordPreviewPageBounds(DocumentSnapshot snapshot, CultureInfo culture,
+        CancellationToken token)
     {
-        var document = (TextDocument)snapshot.Document;
         using var renderer = new PageRenderer(snapshot, token, culture: culture);
-        return renderer.CountWordPreviewPages(document);
+        return renderer.GetWordPreviewPageBounds((TextDocument)snapshot.Document);
+    }
+
+    internal static PdfArtifact RenderWordPreviewPdf(DocumentSnapshot snapshot, CultureInfo culture,
+        int pageCount, string title, CancellationToken token)
+    {
+        using var renderer = new PageRenderer(snapshot, token, culture: culture);
+        return renderer.CreateFixedPagePdf(title, archival: false, wordPageCount: pageCount);
     }
 
     internal static (WordPreviewScene Scene, WordTextPageGeometry Text) RecordWordPreviewPage(DocumentSnapshot snapshot,
@@ -24,20 +32,44 @@ public static partial class DocumentOutput
     internal static DecodedRaster RasterizeWordPreviewPage(WordPreviewScene scene, long revision, int pageNumber,
         double dpi, CancellationToken token) => PageRenderer.RasterizeWordPreviewPage(scene, revision, pageNumber, dpi, token);
 
+    internal static Task<PngPageReceipt> WriteWordPreviewPngAsync(Stream output, WordPreviewScene scene, long revision,
+        PngPageOptions options, CancellationToken token) => PageRenderer.WriteWordPreviewPngAsync(output, scene, revision, options, token);
+
     private sealed partial class PageRenderer
     {
         internal static DecodedRaster RasterizeWordPreviewPage(WordPreviewScene scene, long revision, int pageNumber,
             double dpi, CancellationToken token)
         {
-            var receipt = PngPageWriter.Prepare(revision, new(pageNumber, dpi), scene.Width, scene.Height);
-            using var raster = new ManagedPageRaster(receipt, scene.Width, scene.Height, scene.Background, token);
-            scene.Drawing.Replay(new RasterPageCanvas(raster), token);
-            raster.VerifyState();
-            return new(receipt.PixelWidth, receipt.PixelHeight, PngPageWriter.RenderManagedPixels(receipt, raster.DrawTile, token),
-                scene.Background >> 24 != 255);
+            var page = PreparePreviewPng(scene, revision, new(pageNumber, dpi));
+            using var raster = ReplayPageRaster(page, token);
+            return new(page.Receipt.PixelWidth, page.Receipt.PixelHeight,
+                PngPageWriter.RenderManagedPixels(page.Receipt, raster.DrawTile, token), page.Background >> 24 != 255);
         }
 
-        internal int CountWordPreviewPages(TextDocument document) => LayoutText(null, document, document.GetSectionLayouts(), 0);
+        internal static async Task<PngPageReceipt> WriteWordPreviewPngAsync(Stream output, WordPreviewScene scene, long revision,
+            PngPageOptions options, CancellationToken token)
+        {
+            var page = PreparePreviewPng(scene, revision, options);
+            using var raster = ReplayPageRaster(page, token);
+            await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token).ConfigureAwait(false);
+            return page.Receipt;
+        }
+
+        private static RecordedPngPage PreparePreviewPng(WordPreviewScene scene, long revision, PngPageOptions options) =>
+            new(scene.Drawing, PngPageWriter.Prepare(revision, options, scene.Width, scene.Height),
+                PageBackground(options, scene.Background), scene.Width, scene.Height);
+
+        internal ImmutableArray<LogicalBounds> GetWordPreviewPageBounds(TextDocument document)
+        {
+            var sizes = ImmutableArray.CreateBuilder<LogicalBounds>();
+            var target = new PageTarget((_, width, height, _) =>
+            {
+                sizes.Add(new(0, 0, width, height));
+                return null;
+            }, static () => { });
+            LayoutText(new FixedWordDrawing(this, target), document, document.GetSectionLayouts(), 0);
+            return sizes.ToImmutable();
+        }
 
         internal (WordPreviewScene Scene, WordTextPageGeometry Text) RecordWordPreviewPage(TextDocument document,
             int pageNumber, int pageCount)

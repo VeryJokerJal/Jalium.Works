@@ -4,7 +4,7 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Jalium.Works.Pdf;
 
-/// <summary>Owns the printer DC returned by the system print dialog for one PDF job.</summary>
+/// <summary>Owns the printer DC returned by the system print dialog for one fixed-page job.</summary>
 [SupportedOSPlatform("windows")]
 internal sealed partial class WindowsPrintDevice : IDisposable
 {
@@ -56,7 +56,7 @@ internal sealed partial class WindowsPrintDevice : IDisposable
         {
             Size = (uint)sizeof(BitmapInfo),
             Width = width,
-            Height = -height, // PDF bitmaps are already ordered from top to bottom.
+            Height = -height, // The page pixels are ordered from top to bottom.
             Planes = 1,
             Bits = 32,
             ImageSize = (uint)bgra.Length

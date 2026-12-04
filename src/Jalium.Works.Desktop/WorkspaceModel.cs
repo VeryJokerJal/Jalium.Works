@@ -1003,6 +1003,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 await PreviewPresentationAsync(tab, snapshot);
                 return;
             }
+            if (snapshot.Document is TextDocument)
+            {
+                await PreviewWordAsync(tab, snapshot);
+                return;
+            }
             var sourcePath = tab.Session.Path;
             var calculationTime = DateTimeOffset.Now;
             var pages = tab.PresentationPages;
@@ -1010,7 +1015,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             var pdf = await DocumentOutput.RenderPdfAsync(snapshot, tab.Title, calculationTime, pages, _lifetime.Token, printSource);
             if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab))
                 return;
-            var preview = new PdfPreviewWindow(_window, tab.Title, pdf.Bytes, Inform,
+            var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
                 snapshot.Document.Kind == DocumentKind.Pdf ? null :
                     (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
                         (output, cancellation) => DocumentOutput.ExportPagePngAsync(snapshot, output,

@@ -1,0 +1,145 @@
+using System.Collections.Immutable;
+using System.Diagnostics.CodeAnalysis;
+using Jalium.UI;
+using Jalium.UI.Controls;
+using Jalium.UI.Threading;
+using ModelPdf = Jalium.Works.Engine.PdfDocument;
+using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Pdf;
+
+internal sealed class PrintPreviewWindow : Window
+{
+    internal static PrintPreviewWindow ForPdf(Window owner, string title, byte[] document, Action<string> notify,
+        Func<Window, int, CancellationToken, Task>? savePng = null,
+        Func<Window, CancellationToken, Task>? savePdf = null, string? outputDetails = null)
+    {
+        var reader = new PdfReader
+        {
+            IsPageOrganizationEnabled = false,
+            Report = notify,
+            Session = DocumentSession.FromDocument(new ModelPdf(Guid.NewGuid(), ImmutableArray.Create(document)))
+        };
+        if (outputDetails is not null) reader.SetResourceReference(StyleProperty, "Works.PdfPrintPage");
+        return new(owner, title, reader, () => reader.CurrentPageNumber, (_, _, token) => reader.PrintAsync(title, token),
+            notify, savePng, savePdf, outputDetails);
+    }
+
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PreviewActions))]
+    internal PrintPreviewWindow(Window owner, string title, FrameworkElement pageView, Func<int> currentPage,
+        Func<Window, int, CancellationToken, Task> print, Action<string> notify,
+        Func<Window, int, CancellationToken, Task>? savePng = null,
+        Func<Window, CancellationToken, Task>? savePdf = null, string? outputDetails = null)
+    {
+        Owner = owner;
+        Title = title + " · 打印预览";
+        TitleBarStyle = WindowTitleBarStyle.Native;
+        Width = 950;
+        Height = 830;
+        MinWidth = 640;
+        MinHeight = 500;
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        var actions = new PreviewActions(title, outputDetails, pageView.Dispatcher, currentPage, Close, notify,
+            (page, token) => print(this, page, token),
+            savePng is null ? null : (page, token) => savePng(this, page, token),
+            savePdf is null ? null : (_, token) => savePdf(this, token));
+        Content = new PrintPreviewControl { Content = pageView, DataContext = actions };
+        Closed += (_, _) =>
+        {
+            actions.Dispose();
+            if (pageView is IDisposable disposable) disposable.Dispose();
+        };
+    }
+
+    private sealed class PreviewActions : Bindable, IDisposable
+    {
+        private readonly Dispatcher _dispatcher;
+        private readonly Func<int> _currentPage;
+        private readonly Action<string> _notify;
+        private readonly LatestUiRequest _output = new();
+        private bool _busy, _printing;
+        private bool _closed;
+        private string _outputMessage = "";
+
+        public PreviewActions(string title, string? outputDetails, Dispatcher dispatcher, Func<int> currentPage,
+            Action close, Action<string> notify, Func<int, CancellationToken, Task> print,
+            Func<int, CancellationToken, Task>? savePng, Func<int, CancellationToken, Task>? savePdf)
+        {
+            _dispatcher = dispatcher;
+            _currentPage = currentPage;
+            _notify = notify;
+            Title = title;
+            OutputDetails = outputDetails;
+            PrintCommand = new(() => BeginOutput(print, printing: true), () => !_busy && !_closed);
+            CloseCommand = new(close);
+            SavePngVisibility = savePng is null ? Visibility.Collapsed : Visibility.Visible;
+            SavePdfVisibility = savePdf is null ? Visibility.Collapsed : Visibility.Visible;
+            SavePngCommand = new(() => BeginOutput(savePng), () => !_busy && !_closed && savePng is not null);
+            SavePdfCommand = new(() => BeginOutput(savePdf), () => !_busy && !_closed && savePdf is not null);
+        }
+
+        private void BeginOutput(Func<int, CancellationToken, Task>? output, bool printing = false)
+        {
+            if (_busy || _closed || output is null) return;
+            int page = _currentPage();
+            OutputMessage = "";
+            _busy = true;
+            Set(ref _printing, printing, nameof(PrintLabel));
+            RefreshCommands();
+            _dispatcher.BeginInvoke(() => _ = RunOutputAsync(output, page));
+        }
+
+        private async Task RunOutputAsync(Func<int, CancellationToken, Task> output, int page)
+        {
+            using var request = _output.Begin();
+            if (request is null) return;
+            try { await output(page, request.Token); }
+            catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
+            catch (Exception error)
+            {
+                if (request.IsCurrent)
+                {
+                    OutputMessage = error.Message;
+                    _notify(error.Message);
+                }
+            }
+            finally
+            {
+                _busy = false;
+                Set(ref _printing, false, nameof(PrintLabel));
+                if (!_closed) RefreshCommands();
+            }
+        }
+
+        private void RefreshCommands()
+        {
+            PrintCommand.Requery();
+            SavePngCommand.Requery();
+            SavePdfCommand.Requery();
+        }
+
+        public void Dispose()
+        {
+            _closed = true;
+            _output.Dispose();
+        }
+
+        public string Title { get; }
+        public string? OutputDetails { get; }
+        public Visibility OutputDetailsVisibility => OutputDetails is null ? Visibility.Collapsed : Visibility.Visible;
+        public Visibility SavePngVisibility { get; }
+        public Visibility SavePdfVisibility { get; }
+        public string PrintLabel => _printing ? "正在打印…" : "打印";
+        public Visibility OutputMessageVisibility => UiState.Visible(OutputMessage.Length != 0);
+        public string OutputMessage
+        {
+            get => _outputMessage;
+            private set { if (Set(ref _outputMessage, value)) Notify(nameof(OutputMessageVisibility)); }
+        }
+        public WorksCommand PrintCommand { get; }
+        public WorksCommand CloseCommand { get; }
+        public WorksCommand SavePngCommand { get; }
+        public WorksCommand SavePdfCommand { get; }
+    }
+}

@@ -12,7 +12,7 @@ internal sealed partial class WindowsPrintDevice
 
     internal static unsafe WindowsPrintDevice? ShowDialog(nint owner, PdfPrintSize paper, int pages, int current)
     {
-        if (owner == 0) throw new InvalidOperationException("请在窗口中打开 PDF 打印预览。");
+        if (owner == 0) throw new InvalidOperationException("请在窗口中打开打印预览。");
 
         Span<PrinterPageRange> ranges = stackalloc PrinterPageRange[MaximumRanges];
         ranges.Clear();
