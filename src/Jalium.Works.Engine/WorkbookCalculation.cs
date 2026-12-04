@@ -99,6 +99,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     private readonly object _gate = new();
     private readonly TimeProvider _timeProvider = TimeProvider.System;
     private readonly DateTime _evaluationTime = TimeProvider.System.GetLocalNow().DateTime;
+    private readonly CultureInfo _dateCulture = CultureInfo.CurrentCulture;
     private int _remaining;
 
     public WorkbookCalculation(WorkbookDocument document, TimeProvider timeProvider) : this(document)
@@ -296,6 +297,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 book.ExternalRange(area.Sheet, area.Range);
         internal bool Charge() => --book._remaining >= 0;
         internal WorkbookDateSystem DateSystem => book.DateSystem;
+        internal CultureInfo DateCulture => book._dateCulture;
         internal DateTime Time
         {
             get
@@ -579,6 +581,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (context.TryBinding(Name, out var binding)) return InvokeLambda(context, binding, Arguments).First;
             if (IsArrayFunction) return DynamicFunction(context).First;
             if (IsFinancialFunction) return Financial(context);
+            if (IsExtendedDateFunction) return ExtendedDates(context, arrays: false).First;
             if (IsStatisticsFunction) return Statistics(context);
             if (IsNormalDistributionFunction) return NormalDistribution(context);
             if (IsInformationFunction) return Information(context);

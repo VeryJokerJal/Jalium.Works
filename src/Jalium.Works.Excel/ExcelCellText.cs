@@ -57,10 +57,15 @@ public static partial class ExcelSdk
     private static CellNumberFormat? DateFormulaFormat(string text)
     {
         var formula = text.AsSpan(1).TrimStart();
-        if (formula.StartsWith("DATE(", StringComparison.OrdinalIgnoreCase) || formula.StartsWith("TODAY(", StringComparison.OrdinalIgnoreCase))
-            return CellNumberFormat.Date;
-        if (formula.StartsWith("TIME(", StringComparison.OrdinalIgnoreCase)) return CellNumberFormat.Time;
-        if (formula.StartsWith("NOW(", StringComparison.OrdinalIgnoreCase)) return CellNumberFormat.DateTime;
-        return null;
+        int opening = formula.IndexOf('(');
+        if (opening < 0) return null;
+        string name = formula[..opening].TrimEnd().ToString().ToUpperInvariant();
+        return name switch
+        {
+            "DATE" or "TODAY" or "DATEVALUE" or "EDATE" or "EOMONTH" or "WORKDAY" or "WORKDAY.INTL" => CellNumberFormat.Date,
+            "TIME" or "TIMEVALUE" => CellNumberFormat.Time,
+            "NOW" => CellNumberFormat.DateTime,
+            _ => null
+        };
     }
 }

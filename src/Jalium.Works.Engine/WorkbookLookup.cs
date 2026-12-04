@@ -148,8 +148,28 @@ public sealed partial class WorkbookCalculation
                 ? source.At(context, hit.Index, source.Columns - 1) : source.At(context, source.Rows - 1, hit.Index));
         }
 
+        private bool HasArrayIndexInput => Name == "INDEX" && Arguments.Count is 2 or 3 &&
+            Arguments[0] is not (Reference or RangeExpression or StructuredTableReference or NameReference or ReferenceUnion or
+                SpillReference or Function { ReturnsReference: true });
+
+        private ArrayResult IndexArray(Evaluation context, bool allowSpill)
+        {
+            var input = Arguments[0].EvaluateArray(context);
+            if (input.Callable is not null) return ArrayResult.Failure("#VALUE!");
+            if (ScalarError(input)) return input;
+            var error = ReadIndexPosition(context, input.Rows, input.Columns, out int row, out int column);
+            if (error.Kind == FormulaValueKind.Error) return ArrayResult.One(error);
+            int rows = row == 0 ? input.Rows : 1;
+            int columns = column == 0 ? input.Columns : 1;
+            int top = Math.Max(row - 1, 0), left = Math.Max(column - 1, 0);
+            return !allowSpill || rows == 1 && columns == 1
+                ? ArrayResult.One(ResolvedValue(input.At(top, left)))
+                : NewArray(context, rows, columns, (y, x) => ResolvedValue(input.At(top + y, left + x)));
+        }
+
         private FormulaValue ReferenceValue(Evaluation context)
         {
+            if (HasArrayIndexInput) return IndexArray(context, allowSpill: false).First;
             var result = ReferenceArea(context);
             return result.Area is not { } area ? result.Error : ResolvedValue(context.ScalarReference(area));
         }
@@ -177,16 +197,21 @@ public sealed partial class WorkbookCalculation
 
         private AreaResult IndexArea(Evaluation context, CellArea area)
         {
-            var error = ReadInteger(context, 1, 0, out int row);
-            if (error.Kind == FormulaValueKind.Error) return new(null, error);
-            error = ReadInteger(context, 2, 0, out int column);
-            if (error.Kind == FormulaValueKind.Error) return new(null, error);
-            if (area.Rows == 1 && area.Columns > 1 && !IsPresent(2))
-                (row, column) = (1, row);
-            if (row < 0 || column < 0 || row > area.Rows || column > area.Columns)
-                return AreaResult.Failure("#REF!");
-            return Subarea(area, Math.Max(row - 1, 0), Math.Max(column - 1, 0),
-                row == 0 ? area.Rows : 1, column == 0 ? area.Columns : 1);
+            var error = ReadIndexPosition(context, area.Rows, area.Columns, out int row, out int column);
+            return error.Kind == FormulaValueKind.Error ? new(null, error)
+                : Subarea(area, Math.Max(row - 1, 0), Math.Max(column - 1, 0),
+                    row == 0 ? area.Rows : 1, column == 0 ? area.Columns : 1);
+        }
+
+        private FormulaValue ReadIndexPosition(Evaluation context, int rows, int columns, out int row, out int column)
+        {
+            column = 0;
+            var error = ReadInteger(context, 1, 0, out row);
+            if (error.Kind == FormulaValueKind.Error) return error;
+            error = ReadInteger(context, 2, 0, out column);
+            if (error.Kind == FormulaValueKind.Error) return error;
+            if (rows == 1 && columns > 1 && !IsPresent(2)) (row, column) = (1, row);
+            return row < 0 || column < 0 || row > rows || column > columns ? FormulaValue.Error("#REF!") : default;
         }
 
         private AreaResult OffsetArea(Evaluation context, CellArea area)

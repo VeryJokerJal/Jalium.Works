@@ -227,6 +227,10 @@ var location = ExcelSdk.LocateWorksheetSelection(session, sheetId, "BudgetBand")
 
 `WorkbookDocument.DateSystem` 保存工作簿的 1900 或 1904 日期系统。`SetWorkbookDateSystem` 保留底层序列号，随后按新系统计算和显示。`WorkbookCalendar.TryGetSerial` 和 `TryParseInput` 可用于构造日期时间单元格。`TryConvertSerial` 保留两套系统都能表示的日期及小数部分。直接构造 `WorkbookCalculation` 时可传入 `TimeProvider`，同一计算快照中的 `TODAY` 和 `NOW` 使用同一取样时间。
 
+`WORKDAY` 与 `WORKDAY.INTL` 返回目标工作日的序列值。`NETWORKDAYS` 与 `NETWORKDAYS.INTL` 统计起止日期内的工作日。节假日可以来自其他工作表、命名区域或数组。自定义休息日可用编号或从周一到周日排列的七位字符串，`1` 表示休息。`EDATE` 和 `EOMONTH` 计算到期日和月末。`DAYS`、`DATEDIF`、`DAYS360` 和 `YEARFRAC` 提供日期间隔和计息计算。 [Excel WORKDAY.INTL](https://support.microsoft.com/en-us/excel/functions/workday-intl-function) · [Excel YEARFRAC](https://support.microsoft.com/en-us/excel/functions/yearfrac-function)
+
+`DATEVALUE` 和 `TIMEVALUE` 按计算实例捕获的区域设置解释日期或时间文本。省略年份时使用计算快照的本地年份。日期型公式写入常规格式的单元格时会应用日期格式，底层值仍是工作簿的序列值。桌面和 `ExcelSdk` 共用计算引擎，XLSX、ODS 和 JWORK 保存公式及日期系统。
+
 跨日期系统的工作表剪贴板保留日期常量对应的日历日期和时间。粘贴公式时，原公式在目标工作簿中重算。仅值粘贴也会换算按日期显示的公式结果。数值、仅时间格式、时长和文本保留原值。`WorksheetCellPastePreview.ConvertedDateCells` 记录换算的单元格数。遇到目标系统无法表示的日期时，`EXCEL_PASTE_DATE_RANGE` 给出源单元格，整个粘贴尚未提交。选择性粘贴可勾选「保留源日期序列值」，SDK 可设置 `WorksheetCellPasteOptions.PreserveDateSerials` 来按目标系统解读原数值。
 
 `WorkbookCalculation.WithDocument` 从已有计算创建新修订的计算，复用未受影响的公式结果。`DependencyStatistics` 提供求值、复用、失效和依赖计数。Excel 编辑器和 `WorksSession.CalculateAsync` 在修订之间复用这一计算图。整列及整行引用用范围记录，常用聚合按已填单元格计算。名称、表结构及筛选配置变化可触发重建，跨工作簿外链计算仍待实现。

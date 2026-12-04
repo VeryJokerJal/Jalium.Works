@@ -20,7 +20,7 @@ public sealed record SetWorkbookDateSystem(WorkbookDateSystem System) : Document
 }
 
 /// <summary>Converts spreadsheet date and time values while retaining their serial number representation.</summary>
-public static class WorkbookCalendar
+public static partial class WorkbookCalendar
 {
     private static readonly DateOnly Epoch1900 = new(1899, 12, 31);
     private static readonly DateOnly Epoch1904 = new(1904, 1, 1);

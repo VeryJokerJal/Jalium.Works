@@ -10,7 +10,7 @@ public static partial class WorkbookReferences
     {
         "ABS", "ACOS", "AND", "ASIN", "ATAN", "ATAN2", "AVERAGE", "AVERAGEIF", "AVERAGEIFS", "CHAR", "CHOOSE",
         "CLEAN", "CODE", "COLUMN", "COLUMNS", "CONCATENATE", "COS", "COUNT", "COUNTA", "COUNTBLANK", "COUNTIF",
-        "COUNTIFS", "DATE", "DATEVALUE", "DAY", "DAYS", "EDATE", "EOMONTH", "ERROR.TYPE", "EXACT", "EXP", "FALSE",
+        "COUNTIFS", "DATE", "DATEDIF", "DATEVALUE", "DAY", "DAYS", "DAYS360", "EDATE", "EOMONTH", "ERROR.TYPE", "EXACT", "EXP", "FALSE",
         "FIND", "HLOOKUP", "HOUR", "IF", "IFERROR", "IFNA", "INDEX", "INT", "ISBLANK", "ISERR", "ISERROR",
         "ISEVEN", "ISLOGICAL", "ISNA", "ISNONTEXT", "ISNUMBER", "ISODD", "ISTEXT", "LARGE", "LEFT", "LEN", "LN",
         "LOG", "LOG10", "LOWER", "MATCH", "MAX", "MEDIAN", "MID", "MIN", "MINUTE", "MOD", "MONTH", "N", "NA",
@@ -18,12 +18,12 @@ public static partial class WorkbookReferences
         "RANK", "REPLACE", "REPT", "RIGHT", "ROUND", "ROUNDDOWN", "ROUNDUP", "ROW", "ROWS", "SEARCH", "SECOND",
         "SIGN", "SIN", "SMALL", "SQRT", "STDEV", "STDEVP", "SUBSTITUTE", "SUBTOTAL", "SUM", "SUMIF", "SUMIFS",
         "SUMPRODUCT", "T", "TAN", "TEXT", "TIME", "TIMEVALUE", "TODAY", "TRANSPOSE", "TRIM", "TRUE", "TRUNC",
-        "UPPER", "VALUE", "VAR", "VARP", "VLOOKUP", "WEEKDAY", "WEEKNUM", "WORKDAY", "YEAR"
+        "UPPER", "VALUE", "VAR", "VARP", "VLOOKUP", "WEEKDAY", "WEEKNUM", "WORKDAY", "YEAR", "YEARFRAC"
     };
     private static readonly HashSet<string> ExcelFormulaFunctions = new(StringComparer.OrdinalIgnoreCase)
     {
         "CEILING.MATH", "CEILING.PRECISE", "FLOOR.MATH", "FLOOR.PRECISE", "IFS", "MAXIFS", "MINIFS", "SWITCH",
-        "TEXTJOIN", "XLOOKUP", "XMATCH"
+        "NETWORKDAYS.INTL", "TEXTJOIN", "WORKDAY.INTL", "XLOOKUP", "XMATCH"
     };
 
     internal static string? FromOpenFormula(string formula, Func<string, string?> sheetName)

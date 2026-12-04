@@ -13,7 +13,8 @@ public sealed partial class WorkbookCalculation
         ["AVERAGEIFS"] = "MITTELWERTWENNS", ["CONCAT"] = "TEXTKETTE", ["CONCATENATE"] = "VERKETTEN",
         ["CORREL"] = "KORREL", ["COUNT"] = "ANZAHL", ["COUNTA"] = "ANZAHL2", ["COUNTIF"] = "ZÄHLENWENN",
         ["COUNTIFS"] = "ZÄHLENWENNS", ["COVAR"] = "KOVAR", ["COVARIANCE.P"] = "KOVARIANZ.P",
-        ["COVARIANCE.S"] = "KOVARIANZ.S", ["DATE"] = "DATUM", ["DAY"] = "TAG", ["DROP"] = "WEGLASSEN",
+        ["COVARIANCE.S"] = "KOVARIANZ.S", ["DATE"] = "DATUM", ["DATEVALUE"] = "DATWERT", ["DAY"] = "TAG",
+        ["DAYS"] = "TAGE", ["DAYS360"] = "TAGE360", ["DROP"] = "WEGLASSEN", ["EDATE"] = "EDATUM", ["EOMONTH"] = "MONATSENDE",
         ["FALSE"] = "FALSCH", ["FORECAST"] = "SCHÄTZER", ["FORECAST.LINEAR"] = "PROGNOSE.LINEAR",
         ["FV"] = "ZW", ["HLOOKUP"] = "WVERWEIS", ["HOUR"] = "STUNDE", ["HSTACK"] = "HSTAPELN",
         ["IF"] = "WENN", ["IFERROR"] = "WENNFEHLER", ["INDIRECT"] = "INDIREKT", ["INT"] = "GANZZAHL",
@@ -22,7 +23,8 @@ public sealed partial class WorkbookCalculation
         ["ISNA"] = "ISTNV", ["ISNONTEXT"] = "ISTKTEXT", ["ISNUMBER"] = "ISTZAHL", ["ISOMITTED"] = "ISTAUSGELASSEN",
         ["ISTEXT"] = "ISTTEXT", ["LEN"] = "LÄNGE", ["LOOKUP"] = "VERWEIS", ["LOWER"] = "KLEIN",
         ["MAP"] = "KARTE", ["MATCH"] = "VERGLEICH", ["MIRR"] = "QIKV", ["MOD"] = "REST",
-        ["MONTH"] = "MONAT", ["NA"] = "NV", ["NORM.DIST"] = "NORM.VERT", ["NORM.S.DIST"] = "NORM.S.VERT",
+        ["MONTH"] = "MONAT", ["NA"] = "NV", ["NETWORKDAYS"] = "NETTOARBEITSTAGE", ["NETWORKDAYS.INTL"] = "NETTOARBEITSTAGE.INTL",
+        ["NORM.DIST"] = "NORM.VERT", ["NORM.S.DIST"] = "NORM.S.VERT",
         ["NORMDIST"] = "NORMVERT", ["NORMINV"] = "NORMINV", ["NORMSDIST"] = "STANDNORMVERT",
         ["NORMSINV"] = "STANDNORMINV", ["NOT"] = "NICHT", ["NOW"] = "JETZT", ["NPER"] = "ZZR",
         ["NPV"] = "NBW", ["OFFSET"] = "BEREICH.VERSCHIEBEN", ["OR"] = "ODER", ["PMT"] = "RMZ",
@@ -32,11 +34,12 @@ public sealed partial class WorkbookCalculation
         ["SQRT"] = "WURZEL", ["STDEV"] = "STABW", ["STDEV.P"] = "STABW.N", ["STDEV.S"] = "STABW.S",
         ["STDEVP"] = "STABWN", ["SUBTOTAL"] = "TEILERGEBNIS", ["SUM"] = "SUMME", ["SUMIF"] = "SUMMEWENN",
         ["SUMIFS"] = "SUMMEWENNS", ["SUMPRODUCT"] = "SUMMENPRODUKT", ["TAKE"] = "ÜBERNEHMEN", ["TIME"] = "ZEIT",
-        ["TOCOL"] = "ZUSPALTE", ["TODAY"] = "HEUTE", ["TOROW"] = "ZUZEILE", ["TRANSPOSE"] = "MTRANS",
+        ["TIMEVALUE"] = "ZEITWERT", ["TOCOL"] = "ZUSPALTE", ["TODAY"] = "HEUTE", ["TOROW"] = "ZUZEILE", ["TRANSPOSE"] = "MTRANS",
         ["TRIM"] = "GLÄTTEN", ["TRUE"] = "WAHR", ["UNIQUE"] = "EINDEUTIG", ["UPPER"] = "GROSS",
         ["VALUE"] = "WERT", ["VAR"] = "VARIANZ",
-        ["VARP"] = "VARIANZEN", ["VLOOKUP"] = "SVERWEIS", ["VSTACK"] = "VSTAPELN", ["XIRR"] = "XINTZINSFUSS",
-        ["XLOOKUP"] = "XVERWEIS", ["XMATCH"] = "XVERGLEICH", ["XNPV"] = "XKAPITALWERT", ["YEAR"] = "JAHR"
+        ["VARP"] = "VARIANZEN", ["VLOOKUP"] = "SVERWEIS", ["VSTACK"] = "VSTAPELN", ["WORKDAY"] = "ARBEITSTAG",
+        ["WORKDAY.INTL"] = "ARBEITSTAG.INTL", ["XIRR"] = "XINTZINSFUSS", ["XLOOKUP"] = "XVERWEIS",
+        ["XMATCH"] = "XVERGLEICH", ["XNPV"] = "XKAPITALWERT", ["YEAR"] = "JAHR", ["YEARFRAC"] = "BRTEILJAHRE"
     };
 
     private static readonly Dictionary<string, string> CanonicalFunctions = ReverseAliases(GermanFunctions);

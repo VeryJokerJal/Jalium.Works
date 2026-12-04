@@ -91,7 +91,7 @@ public sealed partial class WorkbookCalculation
 
     private sealed partial record Function
     {
-        internal bool IsNamedCall => !IsArrayFunction && !IsFinancialFunction && !IsStatisticsFunction && !IsNormalDistributionFunction &&
+        internal bool IsNamedCall => !IsArrayFunction && !IsFinancialFunction && !IsExtendedDateFunction && !IsStatisticsFunction && !IsNormalDistributionFunction &&
             !IsInformationFunction && Name is not
             ("LAMBDA" or "LET" or "ISOMITTED" or "REDUCE" or "SUMPRODUCT" or "IF" or "IFERROR" or
              "MATCH" or "XMATCH" or "XLOOKUP" or "VLOOKUP" or "HLOOKUP" or "LOOKUP" or "INDEX" or "OFFSET" or "INDIRECT" or "AREAS" or
@@ -99,7 +99,7 @@ public sealed partial class WorkbookCalculation
              "SUMIF" or "SUMIFS" or "COUNTIF" or "COUNTIFS" or "AVERAGEIF" or "AVERAGEIFS" or "AND" or "OR" or "CONCAT" or "CONCATENATE" or
              "DATE" or "TIME" or "TODAY" or "NOW" or "YEAR" or "MONTH" or "DAY" or "HOUR" or "MINUTE" or "SECOND" or
              "NOT" or "ABS" or "INT" or "SQRT" or "LEN" or "TRIM" or "LOWER" or "UPPER" or "VALUE" or
-             "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE");
+             "ROUND" or "MOD" or "POWER" or "TRUE" or "FALSE" or "NA");
 
         private ArrayResult CreateLambda(Evaluation context)
         {

@@ -7,7 +7,8 @@ public sealed partial class WorkbookCalculation
         private bool IsArrayFunction => Name is "SEQUENCE" or "FILTER" or "SORT" or "SORTBY" or "UNIQUE" or "RANDARRAY" or
             "TAKE" or "DROP" or "HSTACK" or "VSTACK" or "TOROW" or "TOCOL" or "MAP" or "SCAN" or "TRANSPOSE" or "MMULT";
 
-        internal override bool MayReturnArray => IsArrayFunction || IsNamedCall || Name is "LET" or "REDUCE" ||
+        internal override bool MayReturnArray => IsArrayFunction || IsNamedCall || HasCalendarArrayArguments || HasArrayIndexInput ||
+            Name is "LET" or "REDUCE" ||
             IsInformationFunction && Arguments.Count == 1 && (Arguments[0].MayReturnArray || Arguments[0] is RangeExpression or StructuredTableReference) ||
             Name is "IF" or "IFERROR" && Arguments.Any(argument => argument.MayReturnArray);
 
@@ -19,6 +20,8 @@ public sealed partial class WorkbookCalculation
             if (Name == "REDUCE") return FoldArray(context, scan: false);
             if (IsNamedCall) return InvokeNamed(context);
             if (IsArrayFunction) return DynamicFunction(context);
+            if (IsExtendedDateFunction) return ExtendedDates(context, arrays: true);
+            if (HasArrayIndexInput) return IndexArray(context, allowSpill: true);
             if (!MayReturnArray && !context.FixedArray) return base.EvaluateArray(context);
             if (IsInformationFunction && Arguments.Count == 1)
             {
