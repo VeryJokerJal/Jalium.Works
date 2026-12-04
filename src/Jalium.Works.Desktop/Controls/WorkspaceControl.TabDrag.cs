@@ -18,6 +18,7 @@ public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
     private const double TabRailDragMargin = 8;
+    private const double TabRailSideMargin = 24;
     private const double ScrollEdge = 32;
     private const double MaximumTabScrollSpeed = 1200;
     private readonly DispatcherTimer _tabScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
@@ -52,11 +53,13 @@ public partial class WorkspaceControl
             return;
 
         var position = e.GetPosition(this);
-        if (!TabViewport().Contains(position) ||
+        var viewport = TabViewport();
+        if (!viewport.Contains(position) ||
             TabHeaderFromSource(e.OriginalSource) is not { DataContext: DocumentTab tab } header || !model.CanMoveTab(tab))
             return;
 
-        _tabDrag = new TabDrag(model, tab, header, position, e.GetPosition(header).X);
+        var grab = e.GetPosition(header);
+        _tabDrag = new TabDrag(model, tab, header, position, grab);
     }
 
     protected override void OnPreviewMouseMove(MouseEventArgs e)
@@ -103,8 +106,13 @@ public partial class WorkspaceControl
         e.Handled = true;
         if (target is not { } drop)
         {
-            var windowPosition = e.GetPosition(drag.Model.Window);
-            _ = drag.Model.Run(() => drag.Model.DetachTabAsync(drag.Tab, windowPosition));
+            var source = drag.Model.Window;
+            var windowPosition = e.GetPosition(source);
+            var viewportOrigin = _tabScroll!.TranslatePoint(default, source);
+            var headerOrigin = drag.Header.TranslatePoint(default, source);
+            // The detached tab starts at the leading edge of its new strip.
+            var grabOffset = new Point(viewportOrigin.X + drag.Grab.X, headerOrigin.Y + drag.Grab.Y);
+            _ = drag.Model.Run(() => drag.Model.DetachTabAsync(drag.Tab, windowPosition, grabOffset));
         }
         else if (drop.CanDrop(drag.Tab))
         {
@@ -190,8 +198,9 @@ public partial class WorkspaceControl
     {
         var source = drag.Model.Window;
         var window = drag.HitTest.FindWindow(source, TranslatePoint(position, source), out var windowPosition);
+        if (ReferenceEquals(window, source) || window is null && (position.X < 0 || position.X >= ActualWidth))
+            return TabTargetAt(position, isSourceRail: true);
         if (window is null) return null;
-        if (ReferenceEquals(window, source)) return TabTargetAt(position, isSourceRail: true);
 
         var workspace = window.WorkspaceView;
         return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));
@@ -210,10 +219,10 @@ public partial class WorkspaceControl
         var rail = TabRailBounds(viewport);
         if (isSourceRail)
         {
-            // Include the workspace margins so a drag to either end of the strip stays in this window.
+            // Keep small horizontal overshoots in the strip when no other workspace is under the pointer.
             double top = Math.Max(0, rail.Top - TabRailDragMargin);
             double bottom = Math.Min(ActualHeight, rail.Bottom + TabRailDragMargin);
-            rail = new Rect(0, top, ActualWidth, Math.Max(0, bottom - top));
+            rail = new Rect(-TabRailSideMargin, top, ActualWidth + 2 * TabRailSideMargin, Math.Max(0, bottom - top));
         }
         return rail.Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
     }
@@ -258,7 +267,7 @@ public partial class WorkspaceControl
             preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
             // The detach hint changes the size before the canvas's next layout pass.
             preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 0, preview.DesiredSize.Width), 4,
+            double left = Math.Clamp(position.X - Math.Clamp(drag.Grab.X, 0, preview.DesiredSize.Width), 4,
                 Math.Max(4, ActualWidth - preview.DesiredSize.Width - 4));
             double previewHeight = preview.DesiredSize.Height;
             double bottom = Math.Max(4, ActualHeight - previewHeight - 4);
@@ -332,13 +341,13 @@ public partial class WorkspaceControl
         UpdateTabDrag(drag, drag.Position);
     }
 
-    private sealed class TabDrag(WorkspaceModel model, DocumentTab tab, WorkButton header, Point origin, double grabX)
+    private sealed class TabDrag(WorkspaceModel model, DocumentTab tab, WorkButton header, Point origin, Point grab)
     {
         internal WorkspaceModel Model { get; } = model;
         internal WorksWindow.TabDropHitTest HitTest { get; } = new(model.Windows);
         internal DocumentTab Tab { get; } = tab;
         internal WorkButton Header { get; } = header;
-        internal double GrabX { get; } = grabX;
+        internal Point Grab { get; } = grab;
         internal WorkspaceControl? PreviewWorkspace { get; set; }
         internal TabDropTarget? Target { get; set; }
         internal Point Position { get; set; }

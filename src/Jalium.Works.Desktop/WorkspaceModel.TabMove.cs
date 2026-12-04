@@ -25,7 +25,7 @@ internal sealed partial class WorkspaceModel
         return PersistAsync();
     }
 
-    internal Task DetachTabAsync(DocumentTab tab, Point? windowPosition)
+    internal Task DetachTabAsync(DocumentTab tab, Point? windowPosition, Point? grabOffset = null)
     {
         if (!CanMoveTab(tab) || !tab.Editor.TryCommitPendingInput())
             return Task.CompletedTask;
@@ -33,7 +33,7 @@ internal sealed partial class WorkspaceModel
         var destination = new WorksWindow(_group);
         try
         {
-            destination.PlaceDetachedWindow(_window, windowPosition);
+            destination.PlaceDetachedWindow(_window, windowPosition, grabOffset);
             TransferTab(tab, destination.Model, 0, showWindow: true);
         }
         catch

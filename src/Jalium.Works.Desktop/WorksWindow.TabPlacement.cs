@@ -7,9 +7,10 @@ namespace Jalium.Works.Desktop;
 
 public partial class WorksWindow
 {
-    internal void PlaceDetachedWindow(WorksWindow source, Point? windowPosition)
+    internal void PlaceDetachedWindow(WorksWindow source, Point? windowPosition, Point? grabOffset = null)
     {
         var drop = windowPosition ?? new Point(185, 78);
+        var offset = grabOffset ?? new Point(108, 35);
         var minimum = new Size(MinWidth, MinHeight);
         var preferred = new Size(Math.Max(MinWidth, Math.Min(1160, source.ActualWidth * .86)),
             Math.Max(MinHeight, Math.Min(820, source.ActualHeight * .88)));
@@ -20,7 +21,7 @@ public partial class WorksWindow
             uint dpi = GetDpiForSystem();
             double initialScale = dpi > 0 ? dpi / 96.0 : 1;
             var workArea = GetWindowsWorkArea(anchor, initialScale);
-            PlaceWithin(workArea, anchor, preferred, minimum, initialScale);
+            PlaceWithin(workArea, anchor, preferred, minimum, initialScale, offset.X, offset.Y);
             SourceInitialized += AlignAfterMonitorDpiIsKnown;
             return;
 
@@ -28,7 +29,7 @@ public partial class WorksWindow
             {
                 SourceInitialized -= AlignAfterMonitorDpiIsKnown;
                 if (DpiScale > 0 && DpiScale != initialScale)
-                    PlaceWithin(workArea, anchor, preferred, minimum, DpiScale);
+                    PlaceWithin(workArea, anchor, preferred, minimum, DpiScale, offset.X, offset.Y);
             }
         }
 
@@ -40,7 +41,7 @@ public partial class WorksWindow
             double scale = GetPlatformDpiScale();
             if (!workArea.IsEmpty && scale > 0)
             {
-                PlaceWithin(workArea, anchor, preferred, minimum, scale);
+                PlaceWithin(workArea, anchor, preferred, minimum, scale, offset.X, offset.Y);
                 if (windowPosition.HasValue) SourceInitialized += MarkX11UserPosition;
                 return;
             }
