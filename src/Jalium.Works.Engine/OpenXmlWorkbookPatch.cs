@@ -29,6 +29,8 @@ internal static partial class OpenXmlFormat
             var native = structure?.Layout ?? layout;
             PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, structure?.Baseline ?? original,
                 edit, native, parts);
+            if (!edit.PrintAreas.IsEmpty)
+                PatchWorkbookPrintAreas(package, workbookPart, workbook, document, edit.PrintAreas, native, parts);
             if (edit.TableSettings is { } tables)
                 PatchWorkbookTableSettings(package, workbookPart, workbook, document, tables, native, parts);
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&

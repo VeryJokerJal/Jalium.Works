@@ -24,88 +24,101 @@ public static partial class DocumentOutput
                     .Select(drawing => new WorksheetPrintObject(drawing.DrawingOrder, layout.ChartBounds(drawing.Anchor), Drawing: drawing)))
                 .OrderBy(item => item.Order)
                 .Where(item => item.Bounds.Width > 0 && item.Bounds.Height > 0).ToArray();
-            var cells = settings.PrintArea ?? PrintableExtent(sheet, visibility, calculation, columnVisibility);
-            var spills = CollectWorksheetPrintSpills(sheet, calculation, cells, visibility, columnVisibility,
-                column => layout.ColumnPosition(column) * point, settings);
-            var area = settings.PrintArea ?? Extent(spills.Area);
             var (paperWidth, paperHeight) = settings.PaperPoints();
             var margins = settings.Margins;
             double width = paperWidth - (margins.Left + margins.Right) * 72;
             double height = paperHeight - (margins.Top + margins.Bottom) * 72;
             float headingWidth = settings.PrintHeadings ? PrintRowHeadingWidth : 0;
             float headingHeight = settings.PrintHeadings ? (float)(sheet.DefaultRowHeight ?? WorksheetGridLayout.DefaultRowHeightPoints) : 0;
-            var rows = new AnchoredPrintAxis(layout.RowRank(area.Top), layout.RowRank(area.Bottom + 1),
-                settings.RepeatRows is { } rowTitles ? layout.RowRank(rowTitles.First) : 0,
-                settings.RepeatRows is { } endRowTitles ? layout.RowRank(endRowTitles.Last + 1) : 0,
-                rank => layout.VisibleRowPosition(rank) * point);
-            var columns = new AnchoredPrintAxis(layout.ColumnRank(area.Left), layout.ColumnRank(area.Right + 1),
-                settings.RepeatColumns is { } columnTitles ? layout.ColumnRank(columnTitles.First) : 0,
-                settings.RepeatColumns is { } endColumnTitles ? layout.ColumnRank(endColumnTitles.Last + 1) : 0,
-                column => layout.VisibleColumnPosition(column) * point);
-            double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
-            if (settings.FitToPages)
-            {
-                scale = Fits(rows, height, headingHeight, settings.FitHeight, scale);
-                scale = Fits(columns, width, headingWidth, settings.FitWidth, scale);
-            }
-            if (scale < .1 - 1e-9) throw new InvalidDataException($"工作表「{sheet.Name}」需要低于 10% 的缩放。");
-            var rowPages = rows.Partition(height / scale - headingHeight, PageLimit);
-            var columnPages = columns.Partition(width / scale - headingWidth, PageLimit);
-            if (rowPages is null || columnPages is null || (long)_pageCount + (long)rowPages.Count * columnPages.Count > PageLimit)
-                throw new InvalidDataException("当前可打印区域容不下行或列，或分页超过 1,000 页。请调整边距或缩放。");
             var projections = new Dictionary<Guid, WorksheetChartProjection>();
-            int total = rowPages.Count * columnPages.Count;
-            for (int page = 0; page < total; page++)
+            int firstPage = _pageCount;
+            var areas = settings.PrintAreas;
+            if (areas.IsEmpty) RenderArea(null);
+            foreach (var area in areas)
             {
-                var drawing = BeginWorksheet(target, paperWidth, paperHeight);
-                if (drawing is null) continue;
-                bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
-                var rowSlice = rowPages[down ? page % rowPages.Count : page / columnPages.Count];
-                var colSlice = columnPages[down ? page / rowPages.Count : page % columnPages.Count];
-                int[] ranks = rows.Indices(rowSlice);
-                int[] cols = columns.Indices(colSlice);
-                var rowStops = rows.Stops(ranks);
-                var colStops = columns.Stops(cols);
-                double left = margins.Left * 72 + (settings.CenterHorizontally ? (width - (headingWidth + colStops[^1]) * scale) / 2 : 0);
-                double top = margins.Top * 72 + (settings.CenterVertically ? (height - (headingHeight + rowStops[^1]) * scale) / 2 : 0);
-                drawing.Save();
-                drawing.Translate((float)left, (float)top);
-                drawing.Scale((float)scale);
-                DrawWorksheetPrintPage(drawing, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
-                    cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops);
-                foreach (var y in rows.Runs(ranks, rowStops, headingHeight))
-                foreach (var x in columns.Runs(cols, colStops, headingWidth))
-                {
-                    foreach (var item in objects)
-                    {
-                        var visual = item.VisualBounds;
-                        var bounds = item.Bounds;
-                        if (visual.X * point >= x.End || (visual.X + visual.Width) * point <= x.Begin ||
-                            visual.Y * point >= y.End || (visual.Y + visual.Height) * point <= y.Begin) continue;
-                        drawing.Save();
-                        drawing.ClipRect(FixedPageRect.Create(x.Destination, y.Destination, (float)(x.End - x.Begin), (float)(y.End - y.Begin)));
-                        drawing.Translate((float)(x.Destination + bounds.X * point - x.Begin), (float)(y.Destination + bounds.Y * point - y.Begin));
-                        drawing.Scale((float)point);
-                        if (item.Drawing is { } artwork)
-                            DrawWorksheetObject(drawing, artwork, bounds, settings.Monochrome);
-                        else if (item.Chart is { } chart)
-                        {
-                            if (!projections.TryGetValue(chart.Id, out var projection))
-                                projections.Add(chart.Id, projection = calculation.CalculateChart(sheet.Id, chart));
-                            var clip = new ChartRect(x.Begin / point - bounds.X, y.Begin / point - bounds.Y,
-                                (x.End - x.Begin) / point, (y.End - y.Begin) / point);
-                            drawing.Fill(FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), FixedPageColor.White);
-                            drawing.Stroke(FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), FixedPageColor.Rgb(216, 226, 219), .8f);
-                            WorksheetChartGeometry.Draw(new FixedChartDrawing(drawing, clip, settings.Monochrome), projection,
-                                bounds.Width, bounds.Height, culture);
-                        }
-                        drawing.Restore();
-                    }
-                }
-                drawing.Restore();
-                DrawWorksheetPageBands(drawing, sheet.Name, settings, page + 1, scale);
-                target.End();
+                RenderArea(area);
                 if (target.LastPage == _pageCount) return;
+            }
+
+            void RenderArea(CellRange? requested)
+            {
+                token.ThrowIfCancellationRequested();
+                var cells = requested ?? PrintableExtent(sheet, visibility, calculation, columnVisibility);
+                var spills = CollectWorksheetPrintSpills(sheet, calculation, cells, visibility, columnVisibility,
+                    column => layout.ColumnPosition(column) * point, settings, requested.HasValue);
+                var area = requested ?? Extent(spills.Area);
+                var rows = new AnchoredPrintAxis(layout.RowRank(area.Top), layout.RowRank(area.Bottom + 1),
+                    settings.RepeatRows is { } rowTitles ? layout.RowRank(rowTitles.First) : 0,
+                    settings.RepeatRows is { } endRowTitles ? layout.RowRank(endRowTitles.Last + 1) : 0,
+                    rank => layout.VisibleRowPosition(rank) * point);
+                var columns = new AnchoredPrintAxis(layout.ColumnRank(area.Left), layout.ColumnRank(area.Right + 1),
+                    settings.RepeatColumns is { } columnTitles ? layout.ColumnRank(columnTitles.First) : 0,
+                    settings.RepeatColumns is { } endColumnTitles ? layout.ColumnRank(endColumnTitles.Last + 1) : 0,
+                    column => layout.VisibleColumnPosition(column) * point);
+                double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
+                if (settings.FitToPages)
+                {
+                    scale = Fits(rows, height, headingHeight, settings.FitHeight, scale);
+                    scale = Fits(columns, width, headingWidth, settings.FitWidth, scale);
+                }
+                if (scale < .1 - 1e-9) throw new InvalidDataException($"工作表「{sheet.Name}」需要低于 10% 的缩放。");
+                var rowPages = rows.Partition(height / scale - headingHeight, PageLimit);
+                var columnPages = columns.Partition(width / scale - headingWidth, PageLimit);
+                if (rowPages is null || columnPages is null || (long)_pageCount + (long)rowPages.Count * columnPages.Count > PageLimit)
+                    throw new InvalidDataException("当前可打印区域容不下行或列，或分页超过 1,000 页。请调整边距或缩放。");
+                int total = rowPages.Count * columnPages.Count;
+                for (int page = 0; page < total; page++)
+                {
+                    var drawing = BeginWorksheet(target, paperWidth, paperHeight);
+                    if (drawing is null) continue;
+                    bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
+                    var rowSlice = rowPages[down ? page % rowPages.Count : page / columnPages.Count];
+                    var colSlice = columnPages[down ? page / rowPages.Count : page % columnPages.Count];
+                    int[] ranks = rows.Indices(rowSlice);
+                    int[] cols = columns.Indices(colSlice);
+                    var rowStops = rows.Stops(ranks);
+                    var colStops = columns.Stops(cols);
+                    double left = margins.Left * 72 + (settings.CenterHorizontally ? (width - (headingWidth + colStops[^1]) * scale) / 2 : 0);
+                    double top = margins.Top * 72 + (settings.CenterVertically ? (height - (headingHeight + rowStops[^1]) * scale) / 2 : 0);
+                    drawing.Save();
+                    drawing.Translate((float)left, (float)top);
+                    drawing.Scale((float)scale);
+                    DrawWorksheetPrintPage(drawing, sheet, calculation, settings, ranks.Select(visibility.RowAt).ToArray(),
+                        cols.Select(columnVisibility.ColumnAt).ToArray(), headingWidth, headingHeight, spills, rowStops, colStops);
+                    foreach (var y in rows.Runs(ranks, rowStops, headingHeight))
+                    foreach (var x in columns.Runs(cols, colStops, headingWidth))
+                    {
+                        foreach (var item in objects)
+                        {
+                            var visual = item.VisualBounds;
+                            var bounds = item.Bounds;
+                            if (visual.X * point >= x.End || (visual.X + visual.Width) * point <= x.Begin ||
+                                visual.Y * point >= y.End || (visual.Y + visual.Height) * point <= y.Begin) continue;
+                            drawing.Save();
+                            drawing.ClipRect(FixedPageRect.Create(x.Destination, y.Destination, (float)(x.End - x.Begin), (float)(y.End - y.Begin)));
+                            drawing.Translate((float)(x.Destination + bounds.X * point - x.Begin), (float)(y.Destination + bounds.Y * point - y.Begin));
+                            drawing.Scale((float)point);
+                            if (item.Drawing is { } artwork)
+                                DrawWorksheetObject(drawing, artwork, bounds, settings.Monochrome);
+                            else if (item.Chart is { } chart)
+                            {
+                                if (!projections.TryGetValue(chart.Id, out var projection))
+                                    projections.Add(chart.Id, projection = calculation.CalculateChart(sheet.Id, chart));
+                                var clip = new ChartRect(x.Begin / point - bounds.X, y.Begin / point - bounds.Y,
+                                    (x.End - x.Begin) / point, (y.End - y.Begin) / point);
+                                drawing.Fill(FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), FixedPageColor.White);
+                                drawing.Stroke(FixedPageRect.Create(0, 0, (float)bounds.Width, (float)bounds.Height), FixedPageColor.Rgb(216, 226, 219), .8f);
+                                WorksheetChartGeometry.Draw(new FixedChartDrawing(drawing, clip, settings.Monochrome), projection,
+                                    bounds.Width, bounds.Height, culture);
+                            }
+                            drawing.Restore();
+                        }
+                    }
+                    drawing.Restore();
+                    DrawWorksheetPageBands(drawing, sheet.Name, settings, _pageCount - firstPage, scale);
+                    target.End();
+                    if (target.LastPage == _pageCount) return;
+                }
             }
 
             CellRange Extent(CellRange used)

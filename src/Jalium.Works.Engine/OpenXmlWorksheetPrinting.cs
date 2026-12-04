@@ -13,6 +13,17 @@ internal static partial class OpenXmlFormat
         string.Equals(name, PrintAreaName, StringComparison.OrdinalIgnoreCase) ||
         string.Equals(name, PrintTitlesName, StringComparison.OrdinalIgnoreCase);
 
+    private static bool IsPrintArea(XElement name) =>
+        string.Equals(Attr(name, "name"), PrintAreaName, StringComparison.OrdinalIgnoreCase);
+
+    private static bool CanPatchWorksheetPrintAreas(XElement workbook, IEnumerable<XElement> names, string sheet)
+    {
+        var areas = names.Where(IsPrintArea).Take(2).ToArray();
+        return !workbook.Elements(workbook.Name.Namespace + "definedNames").Skip(1).Any() &&
+            (areas.Length == 0 || areas is [var area] && !area.HasElements &&
+                TryPrintReferences(area.Value, sheet, out var references) && WorksheetPrintSettings.TryParseAreas(references, out _));
+    }
+
     private static WorksheetPrintSettings? ReadWorksheetPrinting(PackageReader package, XElement sheet, string sheetName,
         IEnumerable<XElement> names, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
@@ -64,7 +75,7 @@ internal static partial class OpenXmlFormat
             }
             if (string.Equals(name, PrintAreaName, StringComparison.OrdinalIgnoreCase))
             {
-                if (ranges.Count == 1 && WorksheetPrintSettings.TryParseArea(ranges[0], out var area)) settings = settings with { PrintArea = area };
+                if (WorksheetPrintSettings.TryParseAreas(ranges, out var areas)) settings = settings with { PrintAreas = areas };
                 else unsupported = true;
                 continue;
             }
@@ -131,7 +142,7 @@ internal static partial class OpenXmlFormat
                 if (formula[i] == '\'') quoted = !quoted;
                 if (formula[i] != ',' || quoted) continue;
             }
-            if (quoted || ranges.Count == 2) return false;
+            if (quoted) return false;
             string reference = formula[first..i].Trim();
             int separator = reference.LastIndexOf('!');
             if (separator < 1) return false;
@@ -181,7 +192,7 @@ internal static partial class OpenXmlFormat
     {
         if (sheet.PrintSettings is not { } settings) yield break;
         string qualifier = "'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!";
-        if (settings.PrintArea is { } range) yield return Name(PrintAreaName, qualifier + FilterRangeText(range, absolute: true));
+        if (!settings.PrintAreas.IsEmpty) yield return Name(PrintAreaName, PrintAreaFormula(qualifier, settings.PrintAreas));
         var titles = new List<string>(2);
         if (settings.RepeatRows is { } rows)
             titles.Add(FormattableString.Invariant($"{qualifier}${rows.First + 1}:${rows.Last + 1}"));
@@ -191,5 +202,60 @@ internal static partial class OpenXmlFormat
 
         XElement Name(string name, string formula) =>
             new(S + "definedName", new XAttribute("name", name), new XAttribute("localSheetId", index), formula);
+    }
+
+    private static string PrintAreaFormula(string qualifier, ImmutableArray<CellRange> areas) =>
+        string.Join(',', areas.Select(range => qualifier + FilterRangeText(range, absolute: true)));
+
+    private static void PatchWorkbookPrintAreas(PackageReader package, string workbookPart, XElement workbook, WorkbookDocument book,
+        ImmutableHashSet<Guid> edited, WorkbookPackageLayout layout, Dictionary<string, XElement> parts)
+    {
+        var ns = workbook.Name.Namespace;
+        var group = workbook.Element(ns + "definedNames");
+        for (int index = 0; index < book.Sheets.Length; index++)
+        {
+            var sheet = book.Sheets[index];
+            if (!edited.Contains(sheet.Id)) continue;
+            package.CheckCancellation();
+            var scoped = Items(group, "definedName").Where(name => Integer(Attr(name, "localSheetId"), -1) == index).ToArray();
+            var original = scoped.SingleOrDefault(IsPrintArea);
+            var areas = sheet.PrintSettings!.PrintAreas;
+            if (!areas.IsEmpty)
+            {
+                string formula = PrintAreaFormula("'" + sheet.Name.Replace("'", "''", StringComparison.Ordinal) + "'!", areas);
+                if (original is not null) original.Value = formula;
+                else
+                {
+                    if (group is null)
+                    {
+                        group = new XElement(ns + "definedNames");
+                        workbook.Elements().Last(element => element.Name.Namespace == ns &&
+                            element.Name.LocalName is "sheets" or "functionGroups" or "externalReferences").AddAfterSelf(group);
+                    }
+                    group.Add(new XElement(ns + "definedName", new XAttribute("name", PrintAreaName), new XAttribute("localSheetId", index), formula));
+                }
+                continue;
+            }
+
+            original?.Remove();
+            if (scoped.Any(name => string.Equals(Attr(name, "name"), PrintTitlesName, StringComparison.OrdinalIgnoreCase))) continue;
+            var part = layout.Worksheets[sheet.Id].Part;
+            var worksheet = parts.GetValueOrDefault(part) ?? package.Xml(part);
+            if (sheet.PrintSettings.PageBands is not null || Child(Child(worksheet, "sheetPr"), "pageSetUpPr") is not null ||
+                worksheet.Elements().Any(element => element.Name.Namespace == ns &&
+                    element.Name.LocalName is "printOptions" or "pageMargins" or "pageSetup"))
+                continue;
+            // The area was the only source of the configured page layout. Keep its default settings when clearing the name.
+            var setup = new XElement(ns + "pageSetup");
+            var before = worksheet.Elements().LastOrDefault(element => element.Name.Namespace == ns &&
+                element.Name.LocalName is "sheetData" or "sheetCalcPr" or "sheetProtection" or "protectedRanges" or
+                    "scenarios" or "autoFilter" or "sortState" or "dataConsolidate" or "customSheetViews" or
+                    "mergeCells" or "phoneticPr" or "conditionalFormatting" or "dataValidations" or "hyperlinks");
+            if (before is null) throw new InvalidDataException("源工作表缺少打印设置的插入位置。");
+            before.AddAfterSelf(setup);
+            parts[part] = worksheet;
+        }
+        if (group is { HasElements: false } && !group.HasAttributes) group.Remove();
+        parts[workbookPart] = workbook;
     }
 }

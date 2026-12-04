@@ -87,10 +87,11 @@ internal static partial class OpenDocumentSpreadsheet
                     if (chart.Anchor.Absolute is not null) objects.Add(frame);
                     else Update(chart.Anchor.From.Cell, entry => entry with { Frames = (entry.Frames ?? []).Append(frame).ToArray() });
                 }
-            string? area = sheet.PrintSettings?.PrintArea is { } range
-                ? WorkbookReferences.WriteOpenRange($"={Absolute(range.Start)}:{Absolute(range.End)}", sheet.Name) : null;
+            var areas = sheet.PrintSettings?.PrintAreas ?? [];
+            string? printRanges = areas.IsEmpty ? null : string.Join(' ', areas.Select(range =>
+                WorkbookReferences.WriteOpenRange($"={Absolute(range.Start)}:{Absolute(range.End)}", sheet.Name)));
             return new XElement(Table + "table", XmlId(sheet.Id), Attribute(Table + "name", sheet.Name),
-                Attribute(Table + "style-name", layoutName), Attribute(Table + "print-ranges", area),
+                Attribute(Table + "style-name", layoutName), Attribute(Table + "print-ranges", printRanges),
                 objects.Count == 0 ? null : new XElement(Table + "shapes", objects), Columns(sheet), Rows(sheet, rows),
                 Names(sheet.Id, sheet.Name));
 

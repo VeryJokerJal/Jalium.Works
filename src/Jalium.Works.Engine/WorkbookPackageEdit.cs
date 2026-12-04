@@ -8,7 +8,8 @@ internal sealed record WorkbookPackageEdit(
     ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
     int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
-    WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas)
+    WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
+    ImmutableHashSet<Guid> PrintAreas)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -57,6 +58,7 @@ internal sealed record WorkbookPackageEdit(
         var changed = ImmutableDictionary.CreateBuilder<Guid, ImmutableArray<WorkbookCellPatch>>();
         var grids = ImmutableDictionary.CreateBuilder<Guid, WorkbookGridPatch>();
         var shared = ImmutableDictionary.CreateBuilder<Guid, WorkbookSharedFormulaPatch>();
+        var printAreas = ImmutableHashSet.CreateBuilder<Guid>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
@@ -71,11 +73,25 @@ internal sealed record WorkbookPackageEdit(
             if (ReferenceEquals(sheet, baseline)) continue;
             var projected = tables is null ? baseline : tables.ProjectDependencies(baseline, sheet);
             if (projected is null) return null;
+            bool printAreaChanged = !(sheet.PrintSettings?.PrintAreas ?? []).SequenceEqual(projected.PrintSettings?.PrintAreas ?? []);
+            if (printAreaChanged)
+            {
+                if (sheet.PrintSettings is not { } print ||
+                    print with { PrintAreas = [] } != (projected.PrintSettings ?? new WorksheetPrintSettings()) with { PrintAreas = [] })
+                    return null;
+                if (!source.Worksheets.TryGetValue(sheet.Id, out var printLayout) || !printLayout.CanPatchPrintAreas)
+                {
+                    blocked = Loss("XLS-PACKAGE-PRINT-AREA", sheet.Name, "源打印区域无法确定。可将更改后的区域保存为独立副本。");
+                    return null;
+                }
+                printAreas.Add(sheet.Id);
+            }
             if (sheet with { Cells = baseline.Cells, FrozenPane = baseline.FrozenPane, SplitView = baseline.SplitView,
                 Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights, RowHeights = baseline.RowHeights,
                 ColumnWidths = baseline.ColumnWidths, ManuallyHiddenRows = baseline.ManuallyHiddenRows,
                 ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = projected.Charts,
-                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough } != projected ||
+                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough,
+                PrintSettings = printAreaChanged ? projected.PrintSettings : sheet.PrintSettings } != projected ||
                 WorkbookGridPatch.Create(projected, sheet) is not { } grid)
                 return null;
 
@@ -153,7 +169,7 @@ internal sealed record WorkbookPackageEdit(
                 shared.Add(sheet.Id, sharedPatch);
             changed.Add(sheet.Id, cellPatches);
         }
-        if ((changed.Count == 0 && grids.Count == 0 && tables is null) || rebuildFormulas) return null;
+        if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -181,7 +197,7 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
-            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable());
+            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable());
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

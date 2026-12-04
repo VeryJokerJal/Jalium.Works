@@ -12,59 +12,72 @@ public static partial class DocumentOutput
         private void RenderConfiguredWorksheet(WorksheetPageTarget target, Worksheet sheet, WorkbookCalculation calculator,
             WorksheetRowVisibility visibility, WorksheetPrintSettings settings)
         {
-            var spills = CollectWorksheetPrintSpills(sheet, calculator, settings.PrintArea ?? PrintableExtent(sheet, visibility, calculator),
-                visibility, WorksheetColumnVisibility.All, column => (double)column * PrintCellWidth, settings);
-            var area = spills.Area;
             var (pageWidth, pageHeight) = settings.PaperPoints();
             var margins = settings.Margins;
             double usableWidth = pageWidth - (margins.Left + margins.Right) * 72;
             double usableHeight = pageHeight - (margins.Top + margins.Bottom) * 72;
             float headingWidth = settings.PrintHeadings ? PrintRowHeadingWidth : 0;
             float headingHeight = settings.PrintHeadings ? PrintRowHeight : 0;
-            var rows = new PrintAxis(visibility.CountBefore(area.Top), visibility.CountBefore(area.Bottom + 1),
-                settings.RepeatRows is { } rowTitles ? visibility.CountBefore(rowTitles.First) : 0,
-                settings.RepeatRows is { } lastRowTitle ? visibility.CountBefore(lastRowTitle.Last + 1) : 0);
-            var columns = new PrintAxis(area.Left, area.Right + 1, settings.RepeatColumns?.First ?? 0,
-                (settings.RepeatColumns?.Last ?? -1) + 1);
-            double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
-            if (settings.FitToPages && settings.FitWidth > 0)
-                scale = Math.Min(scale, usableWidth / columns.FitSpan(settings.FitWidth, PrintCellWidth, headingWidth));
-            if (settings.FitToPages && settings.FitHeight > 0)
-                scale = Math.Min(scale, usableHeight / rows.FitSpan(settings.FitHeight, PrintRowHeight, headingHeight));
-            if (scale < .1 - 1e-9)
-                throw new InvalidDataException($"工作表「{sheet.Name}」需要低于 10% 的缩放。请增加目标页数或缩小打印区域。");
-
-            int columnCapacity = columns.Capacity(usableWidth, scale, PrintCellWidth, headingWidth);
-            int rowCapacity = rows.Capacity(usableHeight, scale, PrintRowHeight, headingHeight);
-            if (columnCapacity < 0 || rowCapacity < 0)
-                throw new InvalidDataException($"工作表「{sheet.Name}」的页边距、缩放或重复标题占满了打印区域。");
-            int horizontal = columns.Pages(columnCapacity), vertical = rows.Pages(rowCapacity);
-            long pageTotal = (long)horizontal * vertical;
-            if (_pageCount + pageTotal > PageLimit)
-                throw new InvalidDataException("当前一次输出最多支持 1,000 页。请缩小打印区域或缩放工作表。");
-
-            for (int page = 0; page < pageTotal; page++)
+            int firstPage = _pageCount;
+            var areas = settings.PrintAreas;
+            if (areas.IsEmpty) RenderArea(null);
+            foreach (var area in areas)
             {
-                var drawing = BeginWorksheet(target, pageWidth, pageHeight);
-                if (drawing is null) continue;
-                bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
-                int rowPage = down ? page % vertical : page / horizontal;
-                int columnPage = down ? page / vertical : page % horizontal;
-                int[] pageRows = rows.Indices(rowPage, rowCapacity);
-                for (int index = 0; index < pageRows.Length; index++) pageRows[index] = visibility.RowAt(pageRows[index]);
-                int[] pageColumns = columns.Indices(columnPage, columnCapacity);
-                double gridWidth = (headingWidth + pageColumns.Length * PrintCellWidth) * scale;
-                double gridHeight = (headingHeight + pageRows.Length * PrintRowHeight) * scale;
-                double left = margins.Left * 72 + (settings.CenterHorizontally ? (usableWidth - gridWidth) / 2 : 0);
-                double top = margins.Top * 72 + (settings.CenterVertically ? (usableHeight - gridHeight) / 2 : 0);
-                drawing.Save();
-                drawing.Translate((float)left, (float)top);
-                drawing.Scale((float)scale);
-                DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight, spills);
-                drawing.Restore();
-                DrawWorksheetPageBands(drawing, sheet.Name, settings, page + 1, scale);
-                target.End();
+                RenderArea(area);
                 if (target.LastPage == _pageCount) return;
+            }
+
+            void RenderArea(CellRange? requested)
+            {
+                token.ThrowIfCancellationRequested();
+                var spills = CollectWorksheetPrintSpills(sheet, calculator, requested ?? PrintableExtent(sheet, visibility, calculator),
+                    visibility, WorksheetColumnVisibility.All, column => (double)column * PrintCellWidth, settings, requested.HasValue);
+                var area = spills.Area;
+                var rows = new PrintAxis(visibility.CountBefore(area.Top), visibility.CountBefore(area.Bottom + 1),
+                    settings.RepeatRows is { } rowTitles ? visibility.CountBefore(rowTitles.First) : 0,
+                    settings.RepeatRows is { } lastRowTitle ? visibility.CountBefore(lastRowTitle.Last + 1) : 0);
+                var columns = new PrintAxis(area.Left, area.Right + 1, settings.RepeatColumns?.First ?? 0,
+                    (settings.RepeatColumns?.Last ?? -1) + 1);
+                double scale = settings.FitToPages ? 1 : settings.ScalePercent / 100.0;
+                if (settings.FitToPages && settings.FitWidth > 0)
+                    scale = Math.Min(scale, usableWidth / columns.FitSpan(settings.FitWidth, PrintCellWidth, headingWidth));
+                if (settings.FitToPages && settings.FitHeight > 0)
+                    scale = Math.Min(scale, usableHeight / rows.FitSpan(settings.FitHeight, PrintRowHeight, headingHeight));
+                if (scale < .1 - 1e-9)
+                    throw new InvalidDataException($"工作表「{sheet.Name}」需要低于 10% 的缩放。请增加目标页数或缩小打印区域。");
+
+                int columnCapacity = columns.Capacity(usableWidth, scale, PrintCellWidth, headingWidth);
+                int rowCapacity = rows.Capacity(usableHeight, scale, PrintRowHeight, headingHeight);
+                if (columnCapacity < 0 || rowCapacity < 0)
+                    throw new InvalidDataException($"工作表「{sheet.Name}」的页边距、缩放或重复标题占满了打印区域。");
+                int horizontal = columns.Pages(columnCapacity), vertical = rows.Pages(rowCapacity);
+                long pageTotal = (long)horizontal * vertical;
+                if (_pageCount + pageTotal > PageLimit)
+                    throw new InvalidDataException("当前一次输出最多支持 1,000 页。请缩小打印区域或缩放工作表。");
+
+                for (int page = 0; page < pageTotal; page++)
+                {
+                    var drawing = BeginWorksheet(target, pageWidth, pageHeight);
+                    if (drawing is null) continue;
+                    bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
+                    int rowPage = down ? page % vertical : page / horizontal;
+                    int columnPage = down ? page / vertical : page % horizontal;
+                    int[] pageRows = rows.Indices(rowPage, rowCapacity);
+                    for (int index = 0; index < pageRows.Length; index++) pageRows[index] = visibility.RowAt(pageRows[index]);
+                    int[] pageColumns = columns.Indices(columnPage, columnCapacity);
+                    double gridWidth = (headingWidth + pageColumns.Length * PrintCellWidth) * scale;
+                    double gridHeight = (headingHeight + pageRows.Length * PrintRowHeight) * scale;
+                    double left = margins.Left * 72 + (settings.CenterHorizontally ? (usableWidth - gridWidth) / 2 : 0);
+                    double top = margins.Top * 72 + (settings.CenterVertically ? (usableHeight - gridHeight) / 2 : 0);
+                    drawing.Save();
+                    drawing.Translate((float)left, (float)top);
+                    drawing.Scale((float)scale);
+                    DrawWorksheetPrintPage(drawing, sheet, calculator, settings, pageRows, pageColumns, headingWidth, headingHeight, spills);
+                    drawing.Restore();
+                    DrawWorksheetPageBands(drawing, sheet.Name, settings, _pageCount - firstPage, scale);
+                    target.End();
+                    if (target.LastPage == _pageCount) return;
+                }
             }
         }
 
@@ -278,10 +291,10 @@ public static partial class DocumentOutput
             Dictionary<int, List<WorksheetPrintSpill>> Rows);
 
         private WorksheetPrintSpills CollectWorksheetPrintSpills(Worksheet sheet, WorkbookCalculation calculation, CellRange area,
-            WorksheetRowVisibility rows, WorksheetColumnVisibility columns, Func<int, double> columnPosition, WorksheetPrintSettings settings)
+            WorksheetRowVisibility rows, WorksheetColumnVisibility columns, Func<int, double> columnPosition, WorksheetPrintSettings settings, bool clipToArea)
         {
             int left = area.Left, right = area.Right;
-            int first = settings.PrintArea?.Left ?? 0, last = settings.PrintArea?.Right ?? CellAddress.ColumnCount - 1;
+            int first = clipToArea ? area.Left : 0, last = clipToArea ? area.Right : CellAddress.ColumnCount - 1;
             var spills = new Dictionary<int, List<WorksheetPrintSpill>>();
             HashSet<CellAddress>? sparklines = null;
             foreach (var address in sheet.Cells.Keys.Union(calculation.CalculatedDestinations(sheet.Id)))

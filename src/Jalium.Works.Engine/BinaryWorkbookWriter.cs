@@ -68,7 +68,9 @@ internal static partial class BinaryWorkbook
                 Add("XLS-BIFF-EXPORT-ANNOTATION", sheet.Name, "旧格式副本省略备注、批注、条件格式和数据验证。");
             if (sheet.PrintSettings is { } printing)
             {
-                if (printing.PrintArea is { } area && !Fits(area) || printing.RepeatRows is { Last: >= RowLimit } ||
+                // The NAME record has a 16-byte header. A union adds 12 bytes per area and two bytes for the token prefix.
+                if ((long)printing.PrintAreas.Length * 12 + 18 > PayloadLimit || printing.PrintAreas.Any(area => !Fits(area)) ||
+                    printing.RepeatRows is { Last: >= RowLimit } ||
                     printing.RepeatColumns is { Last: >= ColumnLimit } || printing.FirstPageNumber > short.MaxValue ||
                     printing.Margins.Header >= 49 || printing.Margins.Footer >= 49)
                     Add("XLS-BIFF-EXPORT-PRINT-CAPACITY", sheet.Name, "打印区域、重复标题或页面设置超出旧格式容量。", true);

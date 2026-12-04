@@ -243,7 +243,8 @@ internal static partial class OpenXmlFormat
             }
             sheets.Add(modeledSheet);
             inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings!, dynamicCaches.Anchors,
-                notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas);
+                notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas,
+                CanPatchWorksheetPrintAreas(main, printNames[scopes.Count], sheetName));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
             workbookWindows.ReadWorksheet(sheet, modeledSheet, sheetPart, notices);
             if (view is not null && Flag(view, "tabSelected") && modeledSheet.IsVisible) selectedTabs.Add(sheetId);
@@ -625,7 +626,7 @@ internal static partial class OpenXmlFormat
     private static XElement? WriteDefinedNames(PackageWriter package, WorkbookDocument document)
     {
         if (document.DefinedNames.IsDefaultOrEmpty && document.Sheets.All(sheet => sheet.AutoFilter is null && sheet.AdvancedFilter is null &&
-                sheet.PrintSettings is null or { PrintArea: null, RepeatRows: null, RepeatColumns: null })) return null;
+                sheet.PrintSettings is null or { PrintAreas.IsEmpty: true, RepeatRows: null, RepeatColumns: null })) return null;
         var indices = document.Sheets.Select((sheet, index) => (sheet.Id, index)).ToDictionary(entry => entry.Id, entry => entry.index);
         var filterNames = NativeFilterNames(document).ToArray();
         var reserved = filterNames.Select(item => WorkbookNames.Key(item.Scope, item.Name)).ToHashSet();

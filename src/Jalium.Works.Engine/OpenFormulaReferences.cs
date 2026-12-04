@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 
 namespace Jalium.Works.Engine;
@@ -133,6 +134,33 @@ public static partial class WorkbookReferences
         return last is { } finish && (finish.Sheet is null ||
             string.Equals(owner, finish.Sheet, StringComparison.OrdinalIgnoreCase))
             ? prefix + start.Address + ":" + finish.Address : null;
+    }
+
+    internal static bool TryReadOpenPrintRanges(string text, Func<string, string?> sheetName, string sheet,
+        out ImmutableArray<CellRange> areas)
+    {
+        areas = [];
+        string prefix = QuoteWorksheet(sheet) + "!";
+        var references = new List<string>();
+        bool quoted = false;
+        int start = 0;
+        for (int end = 0; end <= text.Length; end++)
+        {
+            if (end < text.Length)
+            {
+                if (text[end] == '\'') quoted = !quoted;
+                if (quoted || !char.IsWhiteSpace(text[end])) continue;
+            }
+            if (quoted) return false;
+            if (end > start)
+            {
+                string? reference = ReadOpenRange(text[start..end], sheetName, sheet);
+                if (reference is null || !reference.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+                references.Add(reference[prefix.Length..]);
+            }
+            start = end + 1;
+        }
+        return references.Count != 0 && WorksheetPrintSettings.TryParseAreas(references, out areas);
     }
 
     internal static string? WriteOpenRange(string? formula, string? defaultSheet = null, bool absoluteSheet = true)

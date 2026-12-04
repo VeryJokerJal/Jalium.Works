@@ -43,6 +43,9 @@ public readonly record struct WorksheetPrintSpan(int First, int Last)
 
 public sealed record WorksheetPrintSettings
 {
+    private CellRange? _printArea;
+    private ImmutableArray<CellRange> _multiplePrintAreas;
+
     public WorksheetPaperSize Paper { get; init; }
     public WorksheetPageOrientation Orientation { get; init; }
     /// <summary>Margins in inches.</summary>
@@ -52,7 +55,27 @@ public sealed record WorksheetPrintSettings
     /// <summary>Zero leaves the corresponding page count unconstrained.</summary>
     public int FitWidth { get; init; } = 1;
     public int FitHeight { get; init; } = 1;
-    public CellRange? PrintArea { get; init; }
+    /// <summary>The print area for settings with one explicit range. Assigning this property replaces all areas.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public CellRange? PrintArea
+    {
+        get => _printArea;
+        init
+        {
+            _printArea = value;
+            _multiplePrintAreas = default;
+        }
+    }
+    /// <summary>Explicit ranges in print order. An empty array prints the used range.</summary>
+    public ImmutableArray<CellRange> PrintAreas
+    {
+        get => !_multiplePrintAreas.IsDefault ? _multiplePrintAreas : _printArea is { } area ? [area] : [];
+        init
+        {
+            _printArea = !value.IsDefaultOrEmpty && value.Length == 1 ? value[0] : null;
+            _multiplePrintAreas = !value.IsDefaultOrEmpty && value.Length > 1 ? value : default;
+        }
+    }
     public WorksheetPrintSpan? RepeatRows { get; init; }
     public WorksheetPrintSpan? RepeatColumns { get; init; }
     public WorksheetPageOrder PageOrder { get; init; }
@@ -76,6 +99,30 @@ public sealed record WorksheetPrintSettings
             new(Math.Max(first.Row, last.Row), Math.Max(first.Column, last.Column)));
         return true;
     }
+
+    public static bool TryParseAreas(string value, out ImmutableArray<CellRange> areas) =>
+        TryParseAreas(value.Split([',', '，', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), out areas);
+
+    internal static bool TryParseAreas(IEnumerable<string> references, out ImmutableArray<CellRange> areas)
+    {
+        var result = ImmutableArray.CreateBuilder<CellRange>();
+        foreach (string reference in references)
+        {
+            if (!TryParseArea(reference, out var area))
+            {
+                areas = [];
+                return false;
+            }
+            result.Add(area);
+        }
+        areas = result.ToImmutable();
+        return true;
+    }
+
+    internal static bool SameValues(WorksheetPrintSettings? first, WorksheetPrintSettings? second) =>
+        first == second || first is not null && second is not null &&
+        first.PrintAreas.AsSpan().SequenceEqual(second.PrintAreas.AsSpan()) &&
+        first with { PrintAreas = [] } == second with { PrintAreas = [] };
 
     public (double Width, double Height) PaperPoints()
     {
@@ -103,7 +150,7 @@ public sealed record WorksheetPrintSettings
         if (settings.ScalePercent is < 10 or > 400 || settings.FitWidth is < 0 or > 999 || settings.FitHeight is < 0 or > 999 ||
             settings.FitToPages && settings.FitWidth == 0 && settings.FitHeight == 0)
             throw new InvalidOperationException("缩放比例需为 10–400%。适合页数的宽或高至少有一项为 1–999 页。");
-        if (settings.PrintArea is { } area && (!area.Start.IsValid || !area.End.IsValid) ||
+        if (settings.PrintAreas.Any(area => !area.Start.IsValid || !area.End.IsValid) ||
             !ValidSpan(settings.RepeatRows, CellAddress.RowCount) || !ValidSpan(settings.RepeatColumns, CellAddress.ColumnCount))
             throw new InvalidOperationException("打印区域或重复标题超出工作表范围。");
         if (settings.FirstPageNumber is < 1 or > 100_000)
@@ -130,7 +177,7 @@ public sealed record SetWorksheetPrintSettings(Guid SheetId, WorksheetPrintSetti
         WorksheetPrintSettings.Validate(Settings);
         if (sheet.IsChartSheet && !WorksheetChartSheets.ValidPrintSettings(Settings))
             throw new InvalidOperationException("图表工作表按单页打印，支持纸张、方向、页边距和页眉页脚设置。");
-        return Settings == sheet.PrintSettings ? workbook :
+        return WorksheetPrintSettings.SameValues(Settings, sheet.PrintSettings) ? workbook :
             workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { PrintSettings = Settings }) };
     }
 }

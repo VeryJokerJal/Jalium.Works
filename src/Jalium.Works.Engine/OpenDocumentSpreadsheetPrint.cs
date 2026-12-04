@@ -20,15 +20,14 @@ internal static partial class OpenDocumentSpreadsheet
             string? rawRange = Attr(table, Table + "print-ranges");
             if (rawRange is not null)
             {
-                string? range = WorkbookReferences.ReadOpenRange(rawRange, SheetName, sheet);
-                if (range is not null && WorksheetPrintSettings.TryParseArea(range[(range.LastIndexOf('!') + 1)..], out var area))
-                    settings = settings with { PrintArea = area };
-                else Loss("ODS-PRINT", sheet, "多个打印区域或特殊打印地址需要源文件保留。");
+                if (WorkbookReferences.TryReadOpenPrintRanges(rawRange, SheetName, sheet, out var areas))
+                    settings = settings with { PrintAreas = areas };
+                else Loss("ODS-PRINT", sheet, "无法定位的打印区域需要源文件保留。");
             }
             if (table.Elements().Any(item => item.Name == Table + "table-header-rows" || item.Name == Table + "table-header-columns") ||
                 master?.Elements().Any(item => item.HasElements) == true || Attr(table, Table + "print") == "false")
                 Loss("ODS-PRINT", sheet, "重复打印标题、页眉页脚与跳过工作表的设置需要原件保留。");
-            if (layout is null) return settings.PrintArea is null ? null : settings;
+            if (layout is null) return settings.PrintAreas.IsEmpty ? null : settings;
             var direction = Attr(layout, Style + "print-orientation") == "landscape" ? WorksheetPageOrientation.Landscape : WorksheetPageOrientation.Portrait;
             double width = Length(Attr(layout, Fo + "page-width")), height = Length(Attr(layout, Fo + "page-height"));
             var paper = settings.Paper;

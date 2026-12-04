@@ -202,9 +202,11 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
     {
         if (print is null) return null;
         var change = this;
+        var areas = print.PrintAreas;
+        var moved = areas.Select(change.MoveCellRange).OfType<CellRange>().ToImmutableArray();
         return print with
         {
-            PrintArea = print.PrintArea is { } area ? MoveCellRange(area) : null,
+            PrintAreas = moved.SequenceEqual(areas) ? areas : moved,
             RepeatRows = Axis == WorksheetAxis.Row ? MoveTitles(print.RepeatRows) : print.RepeatRows,
             RepeatColumns = Axis == WorksheetAxis.Column ? MoveTitles(print.RepeatColumns) : print.RepeatColumns
         };

@@ -92,7 +92,7 @@ internal static class WorksheetChartSheets
 
     internal static bool ValidPrintSettings(WorksheetPrintSettings? settings) => settings is null or
     {
-        PrintArea: null, RepeatRows: null, RepeatColumns: null, PrintHeadings: false, PrintGridLines: false,
+        PrintAreas.IsEmpty: true, RepeatRows: null, RepeatColumns: null, PrintHeadings: false, PrintGridLines: false,
         CenterHorizontally: false, CenterVertically: false, FitToPages: false, ScalePercent: 100, Draft: false,
         FitWidth: 1, FitHeight: 1, PageOrder: WorksheetPageOrder.DownThenOver
     };

@@ -13,7 +13,7 @@ internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinat
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
     ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
     bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
-    WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas);
+    WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas, bool CanPatchPrintAreas);
 
 internal static partial class OpenXmlFormat
 {
@@ -64,7 +64,8 @@ internal static partial class OpenXmlFormat
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
-            IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters, WorksheetSharedFormulas sharedFormulas)
+            IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters, WorksheetSharedFormulas sharedFormulas,
+            bool canPatchPrintAreas)
         {
             var data = sheet.Elements(sheet.Name.Namespace + "sheetData").Take(2).ToArray();
             bool ordered = data.Length == 1 && sheet.Name == workbook.Name.Namespace + "worksheet";
@@ -138,7 +139,7 @@ internal static partial class OpenXmlFormat
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
                 manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",
-                structure, sharedFormulas));
+                structure, sharedFormulas, canPatchPrintAreas));
         }
     }
 

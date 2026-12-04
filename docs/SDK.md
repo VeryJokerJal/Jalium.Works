@@ -1328,6 +1328,22 @@ else
 
 `SetWorkbookTableFilter` 可以更新原生表格支持的值、比较、日期和排名等条件。保存同步更新表格筛选所隐藏的行以及当前可计算的汇总值。`PreviewSave` 返回 `XLS-PACKAGE-TABLE-SETTINGS` 时，相关表格定义、筛选格式或公式依赖需要通过兼容副本保存。
 
+### Excel 打印区域
+
+`WorksheetPrintSettings.PrintAreas` 是按打印顺序排列的区域列表。空列表使用工作表使用区。单区域调用方也可用 `PrintArea`，给它赋值会替换整个列表。`TryParseAreas` 接受以逗号或换行分隔的单元格范围。可在工作簿的「页面设置」中填写这些范围，也可用「用选区」载入不连续选区。
+
+```csharp
+var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+if (WorksheetPrintSettings.TryParseAreas("H20:J24, B2:D10", out var areas))
+{
+    var settings = (sheet.PrintSettings ?? new WorksheetPrintSettings()) with { PrintAreas = areas };
+    session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "print-areas",
+        [new SetWorksheetPrintSettings(sheet.Id, settings)]));
+}
+```
+
+各区域分别分页，重复行列标题和页码贯穿导出。预览、PDF 和按页 PNG 使用相同的页面布局。XLSX、XLS、ODS 和 JWORK 可保存区域列表。修改可定位的 XLSX 打印区域时可沿用原包，保留现有打印机部件及其它未改动内容。 [Microsoft Excel 打印区域](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
+
 ### Excel 行列尺寸与可见性
 
 `SetRowHeight` 和 `SetColumnWidth` 接收 `WorksheetSelection`。行高以磅计量，列宽使用 XLSX 的字符单位。`AutoFitRows` 恢复按内容计算行高，`AutoFitColumns` 按显示内容计算并保存所选列宽。`SetAxisVisibility` 接收行或列方向及 `hidden`，可以为多个区域一次提交手动隐藏或显示。各操作支持预期修订和撤销。取消手动隐藏后，原有筛选和折叠依然决定对应行列是否可见。 [SpreadsheetML 行属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.row)

@@ -15,7 +15,7 @@ internal static partial class BinaryWorkbook
         private List<CellRange>? PrintRanges(ReadOnlySpan<byte> tokens, SheetEntry sheet)
         {
             var ranges = new List<CellRange>(2);
-            int cursor = 0, unions = 0;
+            int cursor = 0, depth = 0;
             while (cursor < tokens.Length)
             {
                 int code = tokens[cursor++];
@@ -25,7 +25,10 @@ internal static partial class BinaryWorkbook
                     case 0x29: cursor += 2; break;
                     case 0x19 when Byte(tokens, cursor) is 0x40 or 0x41: cursor += 3; break;
                     case 0x15: break;
-                    case 0x10: unions++; break;
+                    case 0x10:
+                        if (depth < 2) return null;
+                        depth--;
+                        break;
                     case 0x3a: case 0x3b:
                         var target = SheetReference(U16(tokens, cursor));
                         if (!string.Equals(target, sheet.Name, StringComparison.OrdinalIgnoreCase)) return null;
@@ -33,14 +36,15 @@ internal static partial class BinaryWorkbook
                         int top = U16(tokens, cursor), bottom = code == 0x3b ? U16(tokens, cursor + 2) : top;
                         int left = U16(tokens, cursor + (code == 0x3b ? 4 : 2));
                         int right = code == 0x3b ? U16(tokens, cursor + 6) : left;
-                        if ((left | right) >= ColumnLimit || bottom < top || right < left || ranges.Count == 2) return null;
+                        if ((left | right) >= ColumnLimit || bottom < top || right < left) return null;
                         ranges.Add(new(new(top, left), new(bottom, right)));
+                        depth++;
                         cursor += code == 0x3b ? 8 : 4;
                         break;
                     default: return null;
                 }
             }
-            return cursor == tokens.Length && ranges.Count == unions + 1 ? ranges : null;
+            return cursor == tokens.Length && depth == 1 ? ranges : null;
         }
 
         private sealed partial class SheetBuilder
@@ -154,12 +158,12 @@ internal static partial class BinaryWorkbook
             {
                 foreach (var item in reader._printNames.Where(name => name.Scope == scope))
                 {
-                    if (reader.PrintRanges(item.Tokens.Span, entry) is not { } ranges || item.Area && ranges.Count != 1)
+                    if (reader.PrintRanges(item.Tokens.Span, entry) is not { } ranges || !item.Area && ranges.Count > 2)
                     {
-                        Loss("XLS-BIFF-PRINT-NAME", "不连续或跨工作表的打印范围随原文件保留。");
+                        Loss("XLS-BIFF-PRINT-NAME", "无法定位的打印区域或重复标题随原文件保留。");
                         continue;
                     }
-                    if (item.Area) _printing = _printing with { PrintArea = ranges[0] };
+                    if (item.Area) _printing = _printing with { PrintAreas = [.. ranges] };
                     else foreach (var range in ranges)
                     {
                         if (range.Left == 0 && range.Right == ColumnLimit - 1)
@@ -187,7 +191,8 @@ internal static partial class BinaryWorkbook
     {
         private static void WritePrintNames(BiffRecordWriter output, int sheet, WorksheetPrintSettings printing)
         {
-            if (printing.PrintArea is { } area) WriteName(output, "\u0006", sheet, 0x0020, PrintFormula(sheet, [area]));
+            if (!printing.PrintAreas.IsEmpty)
+                WriteName(output, "\u0006", sheet, 0x0020, PrintFormula(sheet, printing.PrintAreas));
             var titles = new List<CellRange>(2);
             if (printing.RepeatRows is { } rows) titles.Add(new(new(rows.First, 0), new(rows.Last, ColumnLimit - 1)));
             if (printing.RepeatColumns is { } columns) titles.Add(new(new(0, columns.First), new(RowLimit - 1, columns.Last)));
@@ -196,23 +201,25 @@ internal static partial class BinaryWorkbook
 
         private static byte[] PrintFormula(int sheet, IReadOnlyList<CellRange> areas)
         {
-            using var tokens = new MemoryStream(26);
+            using var tokens = new MemoryStream();
             using var writer = new BinaryWriter(tokens, Encoding.Unicode, leaveOpen: true);
-            if (areas.Count == 2)
+            if (areas.Count > 1)
             {
                 writer.Write((byte)0x29);
-                writer.Write((ushort)23);
+                // One 11-byte range token per area, with a one-byte union for each additional area.
+                writer.Write(checked((ushort)(12 * areas.Count - 1)));
             }
-            foreach (var range in areas)
+            for (int index = 0; index < areas.Count; index++)
             {
+                var range = areas[index];
                 writer.Write((byte)0x3b);
                 writer.Write((ushort)sheet);
                 writer.Write((ushort)range.Top);
                 writer.Write((ushort)range.Bottom);
                 writer.Write((ushort)range.Left);
                 writer.Write((ushort)range.Right);
+                if (index != 0) writer.Write((byte)0x10);
             }
-            if (areas.Count == 2) writer.Write((byte)0x10);
             return tokens.ToArray();
         }
 

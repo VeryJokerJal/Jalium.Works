@@ -2480,12 +2480,15 @@
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.SectionTitle}" Text="内容与标题" Margin="0,0,0,8" />
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="打印区域" Margin="0,0,0,3" />
-                        <DockPanel LastChildFill="True" Margin="0,0,0,8">
-                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Margin="5,0,0,0"
-                                          Padding="7,0" Content="用选区" Command="{Binding Print.UseSelection}" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="32" PlaceholderText="自动 · 使用区" MaxLength="30"
+                        <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="30" Margin="6,0,0,0"
+                                          VerticalAlignment="Top" Padding="7,0" Content="用选区" Command="{Binding Print.UseSelection}" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="58" AcceptsReturn="True" TextWrapping="Wrap"
+                                   VerticalContentAlignment="Top" VerticalScrollBarVisibility="Auto" PlaceholderText="自动 · 使用区"
                                    Text="{Binding Print.Area, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="打印区域" />
                         </DockPanel>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="可用逗号或换行分隔，按填写顺序分别分页。"
+                                   TextWrapping="Wrap" Margin="0,0,0,10" />
                         <Grid>
                           <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                           <StackPanel Margin="0,0,5,0">

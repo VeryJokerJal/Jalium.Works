@@ -30,11 +30,11 @@ internal static partial class OpenXmlFormat
                 !printNames.Add((index, name!.ToUpperInvariant())) || !TryPrintReferences(entry.Value, sheet, out var ranges))
                 return WorkbookStructureSave.BlockReference(part, "源打印名称包含无法确定的区域或作用域。");
             if (string.Equals(name, PrintAreaName, StringComparison.OrdinalIgnoreCase)
-                ? ranges.Count != 1 || !WorksheetPrintSettings.TryParseArea(ranges[0], out _)
+                ? !WorksheetPrintSettings.TryParseAreas(ranges, out _)
                 : ranges.Count > 2 || ranges.Count(range => WorksheetPrintSpan.TryParseRows(range, out _)) > 1 ||
                     ranges.Count(range => WorksheetPrintSpan.TryParseColumns(range, out _)) > 1 ||
                     ranges.Any(range => !WorksheetPrintSpan.TryParseRows(range, out _) && !WorksheetPrintSpan.TryParseColumns(range, out _)))
-                return WorkbookStructureSave.BlockReference(part, "源打印名称包含多重打印区域或重复标题。");
+                return WorkbookStructureSave.BlockReference(part, "源打印名称包含无法映射的打印区域或重复标题。");
         }
         return null;
     }

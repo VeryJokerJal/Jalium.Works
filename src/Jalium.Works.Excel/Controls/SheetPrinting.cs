@@ -23,7 +23,7 @@ public partial class ExcelEditor
             _owner = owner;
             Bands = new PageBandTools(owner);
             Toggle = new(TogglePanel, () => owner.ActiveTab is not null);
-            UseSelection = new(() => { if (owner._grid is { } grid) Area = grid.Selection.ToString(); },
+            UseSelection = new(() => { if (owner._grid is { } grid) Area = string.Join(Environment.NewLine, grid.SelectionSet.Areas); },
                 () => CanWrite && owner.ActiveSheet is not null && owner._grid is not null);
             Apply = new(ApplySettings, () => CanWrite);
             Reset = new(ResetSettings, () => CanWrite && _applied is not null);
@@ -102,7 +102,13 @@ public partial class ExcelEditor
             _sheetId = sheet.Id;
             _applied = sheet.PrintSettings;
             var current = _applied ?? CurrentDefaults;
-            string coverage = sheet.IsChartSheet ? "整页图表" : current.PrintArea?.ToString() ?? "使用区";
+            var areas = current.PrintAreas;
+            string coverage = sheet.IsChartSheet ? "整页图表" : areas.Length switch
+            {
+                0 => "使用区",
+                1 => areas[0].ToString(),
+                _ => $"{areas.Length} 个打印区域"
+            };
             string summary = $"{current.Paper} · {(current.Orientation == WorksheetPageOrientation.Portrait ? "纵向" : "横向")} · {coverage}";
             Summary = sheet.Name + "  /  " + summary;
             if (IsOpen && changed) Load();
@@ -147,7 +153,7 @@ public partial class ExcelEditor
             FooterMargin = Millimeters(current.Margins.Footer);
             FirstPage = current.FirstPageNumber?.ToString(CultureInfo.InvariantCulture) ?? "";
             Bands.Load(current.PageBands);
-            Area = current.PrintArea?.ToString() ?? "";
+            Area = string.Join(Environment.NewLine, current.PrintAreas);
             RepeatRows = current.RepeatRows is { } rows ? FormattableString.Invariant($"{rows.First + 1}:{rows.Last + 1}") : "";
             RepeatColumns = current.RepeatColumns is { } columns ? $"{CellAddress.ColumnLabel(columns.First)}:{CellAddress.ColumnLabel(columns.Last)}" : "";
             GridLines = current.PrintGridLines;
@@ -184,10 +190,9 @@ public partial class ExcelEditor
                 Status = "请以毫米输入非负的边距。";
                 return;
             }
-            var area = default(CellRange);
-            if (Area.Trim().Length != 0 && !WorksheetPrintSettings.TryParseArea(Area, out area))
+            if (!WorksheetPrintSettings.TryParseAreas(Area, out var areas))
             {
-                Status = "请输入一个打印区域，例如 A1:F20。";
+                Status = "请输入有效的单元格范围，多个区域用逗号或换行分隔。";
                 return;
             }
             var rows = default(WorksheetPrintSpan);
@@ -211,7 +216,7 @@ public partial class ExcelEditor
                 PageOrder = (WorksheetPageOrder)Order,
                 Margins = previous with { Left = left, Right = right, Top = top, Bottom = bottom, Header = header, Footer = footer },
                 FitToPages = fit, ScalePercent = scale, FitWidth = fitWidth, FitHeight = fitHeight,
-                PrintArea = Area.Trim().Length == 0 ? null : area,
+                PrintAreas = areas,
                 RepeatRows = RepeatRows.Trim().Length == 0 ? null : rows,
                 RepeatColumns = RepeatColumns.Trim().Length == 0 ? null : columns,
                 PrintGridLines = GridLines, PrintHeadings = Headings, Monochrome = Monochrome, Draft = Draft,
@@ -224,7 +229,7 @@ public partial class ExcelEditor
                 Status = "页边距超出所选纸张。请缩小页边距。";
                 return;
             }
-            if (_applied == settings || _owner.Execute(new SetWorksheetPrintSettings(sheet.Id, settings)))
+            if (WorksheetPrintSettings.SameValues(_applied, settings) || _owner.Execute(new SetWorksheetPrintSettings(sheet.Id, settings)))
             {
                 Refresh();
                 Status = "页面设置已应用。";
