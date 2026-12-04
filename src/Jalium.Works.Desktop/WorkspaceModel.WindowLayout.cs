@@ -84,12 +84,10 @@ internal sealed partial class WorkspaceModel
         if (saved.Key.RecoveryId is { } id && id != Guid.Empty)
         {
             var path = Storage.FindRecoveryPath(id);
-            if (File.Exists(path))
-            {
-                document = _group.Tabs.FirstOrDefault(tab => tab.Session.Path is null && PathComparer.Equals(tab.Document.RecoveryPath, path))?.Document;
-                if (document is null) await Run(async () => document = await RecoverDocumentAsync(path));
-                if (document is not null) recoveryPath = path;
-            }
+            document = _group.CompletedSaveRecoveries.GetValueOrDefault(path) ??
+                _group.Tabs.FirstOrDefault(tab => PathComparer.Equals(tab.Document.RecoveryPath, path))?.Document;
+            if (document is null && File.Exists(path)) await Run(async () => document = await RecoverDocumentAsync(path));
+            if (document is not null) recoveryPath = path;
         }
         if (document is null && saved.Key.Path is { } file && Path.IsPathFullyQualified(file) && File.Exists(file))
         {
@@ -137,7 +135,14 @@ internal sealed partial class WorkspaceModel
                 SharedStorage = new SharedDocumentStorage(draft)
             };
         }
-        var session = await DocumentStore.RecoverAsync(path, _lifetime.Token);
+        var recovery = await DocumentStore.RecoverSaveAsync(path, _lifetime.Token);
+        var session = recovery.Session;
+        if (recovery.DestinationCommitted && session.Path is { } destination)
+        {
+            var saved = FindOpenTab(destination)?.Document ?? new WorkspaceDocument(session, Path.GetFileNameWithoutExtension(destination), path);
+            _group.CompletedSaveRecoveries[path] = saved;
+            return saved;
+        }
         string title = session.DisplayName ?? "未命名";
         if (!title.EndsWith("（恢复）", StringComparison.Ordinal)) title += "（恢复）";
         return new(session, title, path);

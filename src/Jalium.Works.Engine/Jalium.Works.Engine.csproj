@@ -12,5 +12,6 @@
     <InternalsVisibleTo Include="Jalium.Works.PowerPoint" />
     <InternalsVisibleTo Include="Jalium.Works" />
     <InternalsVisibleTo Include="Jalium.Works.Tests" />
+    <InternalsVisibleTo Include="RecoverableSave" />
   </ItemGroup>
 </Project>

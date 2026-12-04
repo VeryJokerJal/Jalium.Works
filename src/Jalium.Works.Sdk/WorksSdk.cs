@@ -5,6 +5,8 @@ using Jalium.Works.Output;
 
 namespace Jalium.Works.Sdk;
 
+public sealed record WorksSaveRecovery(WorksSession Session, bool DestinationCommitted);
+
 public static partial class WorksSdk
 {
     public const int ProtocolVersion = 1;
@@ -19,6 +21,14 @@ public static partial class WorksSdk
 
     public static Task<WorksSession> OpenAsync(string path, CancellationToken cancellationToken = default)
         => Guard(async () => new WorksSession(await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false)), "open");
+
+    /// <summary>Open the verified completed save, or recover the unsaved working snapshot as an independent session.</summary>
+    public static Task<WorksSaveRecovery> RecoverSaveAsync(string recoveryPath, CancellationToken cancellationToken = default)
+        => Guard(async () =>
+        {
+            var recovery = await DocumentStore.RecoverSaveAsync(recoveryPath, cancellationToken).ConfigureAwait(false);
+            return new WorksSaveRecovery(new(recovery.Session), recovery.DestinationCommitted);
+        }, "recover-save");
 
     public static Task<WorksSession> OpenAsync(Stream input, WorksOpenOptions options, CancellationToken cancellationToken = default)
     {
@@ -80,6 +90,8 @@ public static partial class WorksSdk
             "使用可编辑区域，或先取消相应的保护。", error: error),
         TimeoutException when location is "pdf-archive" or "pdf-conformance" => Error("PDF_VALIDATION_TIMEOUT", location,
             "本地 PDF 验证达到超时限制。", "调整验证预算或重试。", true, error),
+        SaveRecoveryException => Error("SAVE_RECOVERY_UNAVAILABLE", location, error.Message,
+            "检查恢复位置后重试，也可以改用其他恢复目录。", true, error),
         InvalidDataException when error.Message.Contains("预算", StringComparison.Ordinal) => Error("RESOURCE_LIMIT", location,
             "文档超出当前操作的资源预算。", "拆分文档或缩小处理范围。", false, error),
         InvalidDataException or System.Text.Json.JsonException or System.Xml.XmlException or DecoderFallbackException => Error("DOCUMENT_CORRUPT", location,

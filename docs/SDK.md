@@ -605,6 +605,23 @@ PPTX 在母版或版式对应的部件中保存原生图片和嵌入关系。放
 - `ExportAsync` 绑定请求的修订；需要内容降级时抛出带报告的 `EXPORT_LOSS_BLOCKED`。确认兼容差异后宿主可传入 `allowLoss: true`。
 - `WorksSdkException.Diagnostic` 包含代码、位置、级别、可重试性、追踪标识和补救建议。长任务支持 `CancellationToken`。关闭会话时取消活跃任务，等待操作退出，并停止变更订阅。
 
+## 可恢复保存
+
+`WorksSession.SaveAsync` 在目标目录写入暂存文件，重新读取并验证长度及 SHA-256，随后通过单次文件替换提交。`SaveOptions.RecoveryPath` 可指定宿主管理的恢复文件。该位置与源文件及目标文件独立，所在目录由宿主创建。恢复记录包含与保存回执同一修订的工作内容和目标摘要。
+
+```csharp
+await session.SaveAsync(destination, new SaveOptions { RecoveryPath = recoveryPath });
+```
+
+进程中断后，调用 `WorksSdk.RecoverSaveAsync` 打开恢复记录。目标内容匹配时，`DestinationCommitted` 为 `true`，会话从已保存的文件打开。其他情况返回可继续编辑的独立会话，由宿主选择新的保存位置。原有的 `RecoverAsync` 始终以工作副本打开恢复记录。
+
+```csharp
+var recovered = await WorksSdk.RecoverSaveAsync(recoveryPath);
+await using var workingSession = recovered.Session;
+```
+
+SDK 在要求写入的恢复文件不可用时返回 `SAVE_RECOVERY_UNAVAILABLE`，已有目标文件保持原样。带打开密码的文件保存使用加密暂存和原子替换，恢复记录限于未加密文件。已验证 Windows 和 Linux x64 Native AOT 子进程在部分暂存写入、校验后、首次保存失败及提交后终止的恢复行为。[进程中断验收](../eng/acceptance/RecoverableSave/Program.cs)
+
 ## PDF 文字搜索
 
 `PdfSdk.SearchTextAsync` 返回命中数量、逐处位置及无文字层页码。每个命中的矩形按旋转和裁剪后页面从左上角归一化，跨行的匹配由多块矩形表示。重复词密集时报告完整命中数并限制逐处定位数量。授权阅读加密文档时可使用 `PdfReadAccess.SearchTextAsync`。[搜索示例](../samples/Jalium.Works.Sdk.Headless/PdfSearchExample.cs)

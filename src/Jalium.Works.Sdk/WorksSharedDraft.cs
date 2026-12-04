@@ -325,7 +325,9 @@ public sealed partial class WorksSharedDraft : IDisposable
         var header = JsonSerializer.SerializeToUtf8Bytes(state, SharedDraftJson.Default.SharedDraftState);
         if (header.Length > MetadataBudget)
             throw new InvalidDataException("共享草稿的服务或文件信息超出读取预算。");
-        await AtomicFile.WriteAsync(Path, overwrite: true, async (stream, ct) =>
+        string headerDigest = DocumentStore.Digest(header);
+        string workingDigest = DocumentStore.Digest(content);
+        await AtomicFile.WriteCheckedAsync(Path, overwrite: true, async (stream, ct) =>
         {
             using var package = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true);
             await WriteEntryAsync(package, MetadataEntry, header, CompressionLevel.Fastest, ct).ConfigureAwait(false);
@@ -333,9 +335,24 @@ public sealed partial class WorksSharedDraft : IDisposable
             if (submission is not null)
                 await WriteEntryAsync(package, SubmissionEntry, submission, CompressionLevel.NoCompression, ct).ConfigureAwait(false);
             return true;
+        }, async (staged, _, ct) =>
+        {
+            using var package = new ZipArchive(staged, ZipArchiveMode.Read, leaveOpen: true);
+            await VerifyEntryAsync(package, MetadataEntry, header.Length, headerDigest, ct).ConfigureAwait(false);
+            await VerifyEntryAsync(package, WorkingEntry, content.Length, workingDigest, ct).ConfigureAwait(false);
+            if (submission is not null)
+                await VerifyEntryAsync(package, SubmissionEntry, submission.Length, state.Pending!.Digest, ct).ConfigureAwait(false);
         }, token).ConfigureAwait(false);
         _state = state;
         StoredWorkingRevision = record.Revision;
+    }
+
+    private static async Task VerifyEntryAsync(ZipArchive package, string name, int length, string digest, CancellationToken token)
+    {
+        if (package.GetEntry(name) is not { } entry || entry.Length != length)
+            throw new InvalidDataException("暂存共享草稿的内容不完整。");
+        await using var input = entry.Open();
+        await AtomicFile.VerifyContentAsync(input, length, digest, token).ConfigureAwait(false);
     }
 
     private void RemoveCheckpoint()

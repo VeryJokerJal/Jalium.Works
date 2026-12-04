@@ -87,7 +87,7 @@ public sealed partial class WorksOfflineFileCache
         var key = Guid.NewGuid();
         string path = EditPath(editing.PinId, key);
         Directory.CreateDirectory(EntryDirectory(editing.PinId));
-        var receipt = await AtomicFile.WriteAsync(path, overwrite: false, async (stream, token) =>
+        var receipt = await AtomicFile.WriteCheckedAsync(path, overwrite: false, async (stream, token) =>
         {
             var written = await DocumentStore.WriteCopyAsync(document, stream, DocumentFormat.Works,
                 allowLoss: false, cancellationToken: token).ConfigureAwait(false);
@@ -96,7 +96,8 @@ public sealed partial class WorksOfflineFileCache
             if (written.ByteLength > DocumentStore.MaximumFileBytes || UsedBytes() > _maximumBytes - written.ByteLength)
                 throw Quota();
             return written;
-        }, cancellationToken).ConfigureAwait(false);
+        }, (staged, written, token) => AtomicFile.VerifyContentAsync(staged, written.ByteLength, written.Sha256, token),
+            cancellationToken).ConfigureAwait(false);
 
         bool recorded = false;
         try

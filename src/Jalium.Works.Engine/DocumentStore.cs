@@ -17,7 +17,11 @@ public sealed record SavePreview(DocumentFormat Format, ImmutableArray<Compatibi
     public bool RequiresNewDestination { get; init; }
 }
 
-public sealed record SaveOptions(bool AllowLoss = false, bool Overwrite = false);
+public sealed record SaveOptions(bool AllowLoss = false, bool Overwrite = false)
+{
+    /// <summary>Optional recovery file for the snapshot prepared before the destination is replaced.</summary>
+    public string? RecoveryPath { get; init; }
+}
 
 public sealed class CompatibilityException(SavePreview preview) : InvalidOperationException("保存前需确认以下格式差异。")
 {
@@ -36,7 +40,10 @@ public sealed record WriteReceipt(long Revision, DocumentFormat Format, string S
     bool SourceCommitted, SavePreview Preview);
 
 public sealed record RecoveryRecord(
-    int SchemaVersion, DateTimeOffset SavedAt, string? OriginalPath, string Title, long Revision, OfficeDocument Document);
+    int SchemaVersion, DateTimeOffset SavedAt, string? OriginalPath, string Title, long Revision, OfficeDocument Document)
+{
+    internal PreparedSave? Prepared { get; init; }
+}
 
 public static partial class DocumentStore
 {
@@ -94,16 +101,19 @@ public static partial class DocumentStore
     {
         var fullPath = Path.GetFullPath(path);
         var bytes = await ReadFileAsync(fullPath, cancellationToken).ConfigureAwait(false);
-        return await Task.Run(() =>
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var (document, format, notices, foreign) = Read(bytes, fullPath, password, MaximumFileBytes, cancellationToken,
-                out int? nativeVersion, out var workbookLayout, out var wordLayout, out var protection);
-            bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
-            return new DocumentSession(document, fullPath, new SourceFile(format, Digest(bytes), document, foreign, NativeVersion: nativeVersion,
-                WorkbookLayout: workbookLayout, WordLayout: wordLayout),
-                notices, readOnly, cancellationToken: cancellationToken, protection: protection);
-        }, cancellationToken).ConfigureAwait(false);
+        return await Task.Run(() => OpenLoadedFile(fullPath, bytes, password, cancellationToken), cancellationToken).ConfigureAwait(false);
+    }
+
+    private static DocumentSession OpenLoadedFile(string fullPath, byte[] bytes, string? password, CancellationToken token,
+        string? digest = null, long revision = 0)
+    {
+        token.ThrowIfCancellationRequested();
+        var (document, format, notices, foreign) = Read(bytes, fullPath, password, MaximumFileBytes, token,
+            out int? nativeVersion, out var workbookLayout, out var wordLayout, out var protection);
+        bool readOnly = document.Kind == DocumentKind.Pdf || new FileInfo(fullPath).IsReadOnly;
+        return new DocumentSession(document, fullPath, new SourceFile(format, digest ?? Digest(bytes), document, foreign, NativeVersion: nativeVersion,
+            WorkbookLayout: workbookLayout, WordLayout: wordLayout),
+            notices, readOnly, revision, cancellationToken: token, protection: protection);
     }
 
     public static Task<DocumentSession> OpenAsync(Stream input, string fileNameHint, bool readOnly = false,
@@ -206,6 +216,17 @@ public static partial class DocumentStore
             var (bytes, savedWordLayout) = await EncodeAsync(document, capture.Path, capture.Source, format, capture.View, plan,
                     capture.Protection, protection, cancellationToken)
                 .ConfigureAwait(false);
+            string digest = Digest(bytes);
+            bool keepOriginal = samePath && plan.ExactCopy && ReferenceEquals(capture.Protection, protection);
+            if (!keepOriginal && protection is null && capture.Protection is null && options.RecoveryPath is { } recoveryPath &&
+                document.Kind != DocumentKind.Pdf)
+            {
+                string journal = Path.GetFullPath(recoveryPath);
+                if (PathsEqual(journal, target) || PathsEqual(journal, capture.Path))
+                    throw new ArgumentException("恢复副本需要独立的文件位置。", nameof(options));
+                await PrepareRecoveryAsync(journal, target, bytes.Length, digest, capture.Snapshot,
+                    capture.Path, capture.View, cancellationToken).ConfigureAwait(false);
+            }
 
             await WithDestinationAsync(target, async () =>
             {
@@ -215,15 +236,14 @@ public static partial class DocumentStore
                 Func<CancellationToken, Task>? verify = samePath && capture.Source is { } previous
                     ? token => AssertUnchangedAsync(target, previous, token)
                     : replace ? token => ProtectNativeDestinationAsync(target, token) : null;
-                if (samePath && plan.ExactCopy && ReferenceEquals(capture.Protection, protection))
+                if (keepOriginal)
                 {
                     if (verify is not null) await verify(cancellationToken).ConfigureAwait(false);
                 }
                 else
-                    await AtomicFile.WriteVerifiedAsync(target, bytes, replace, verify, cancellationToken).ConfigureAwait(false);
+                    await AtomicFile.WriteVerifiedAsync(target, bytes, replace, verify, cancellationToken, digest).ConfigureAwait(false);
             }, cancellationToken).ConfigureAwait(false);
 
-            var digest = Digest(bytes);
             var layout = plan.KeepsSource ? plan.Structure?.Layout ?? capture.Source?.WorkbookLayout : null;
             if (layout is not null && plan.CellEdits is { } edits)
                 layout = edits.SavedLayout(layout);
@@ -333,7 +353,7 @@ public static partial class DocumentStore
         token.ThrowIfCancellationRequested();
         DocumentValidation.Validate(record.Document);
         var envelope = new CurrentRecoveryPackage(RecoverySchemaVersion, ModelSchemaVersion, record.SavedAt,
-            record.OriginalPath, record.Title, record.Revision, record.Document);
+            record.OriginalPath, record.Title, record.Revision, record.Document, record.Prepared);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(envelope, StrictNativeJson.CurrentRecoveryPackage);
         if (bytes.Length > MaximumFileBytes) throw new InvalidDataException("恢复副本超过当前 96 MB 写入预算。");
         return bytes;
@@ -854,53 +874,6 @@ internal static class StableIds
         Span<byte> hash = stackalloc byte[32];
         SHA256.HashData(Encoding.UTF8.GetBytes(scope + "\0" + path), hash);
         return new Guid(hash[..16]);
-    }
-}
-
-public static class AtomicFile
-{
-    public static Task WriteAsync(string destination, ReadOnlyMemory<byte> content, bool overwrite, CancellationToken token = default) =>
-        WriteVerifiedAsync(destination, content, overwrite, null, token);
-
-    internal static Task WriteVerifiedAsync(string destination, ReadOnlyMemory<byte> content, bool overwrite,
-        Func<CancellationToken, Task>? verify, CancellationToken token) =>
-        WriteCoreAsync(destination, overwrite, async (stream, cancellation) =>
-        {
-            await stream.WriteAsync(content, cancellation).ConfigureAwait(false);
-            return true;
-        }, verify, token);
-
-    public static Task<T> WriteAsync<T>(string destination, bool overwrite, Func<Stream, CancellationToken, Task<T>> write,
-        CancellationToken token = default) => WriteCoreAsync(destination, overwrite, write, null, token);
-
-    private static async Task<T> WriteCoreAsync<T>(string destination, bool overwrite, Func<Stream, CancellationToken, Task<T>> write,
-        Func<CancellationToken, Task>? verify, CancellationToken token)
-    {
-        ArgumentNullException.ThrowIfNull(write);
-        var path = Path.GetFullPath(destination);
-        var directory = Path.GetDirectoryName(path) ?? throw new IOException("找不到目标目录。");
-        string temporary = Path.Combine(directory, $".jalium-{Guid.NewGuid():N}.tmp");
-        try
-        {
-            T result;
-            await using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None, 65_536, FileOptions.Asynchronous))
-            {
-                result = await write(stream, token).ConfigureAwait(false);
-                await stream.FlushAsync(token).ConfigureAwait(false);
-                stream.Flush(flushToDisk: true);
-            }
-            token.ThrowIfCancellationRequested();
-            if (verify is not null) await verify(token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            File.Move(temporary, path, overwrite);
-            return result;
-        }
-        finally
-        {
-            try { File.Delete(temporary); }
-            catch (IOException) { }
-            catch (UnauthorizedAccessException) { }
-        }
     }
 }
 

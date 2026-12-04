@@ -172,6 +172,7 @@ public static partial class DocumentStore
                 ? JsonSerializer.Deserialize(payload, StrictNativeJson.RecoveryRecord)
                 : JsonSerializer.Deserialize(payload, StrictNativeJson.CurrentRecoveryPackage) is { } current
                     ? new RecoveryRecord(version, current.SavedAt, current.OriginalPath, current.Title, current.Revision, current.Model)
+                    { Prepared = current.Prepared }
                     : null;
             if (record is not { Revision: >= 0, Document: not null, Title: not null } || record.SavedAt == default)
                 throw UnrecognizedContent(version);
@@ -229,5 +230,6 @@ public static partial class DocumentStore
     internal sealed record LegacyNativePackage(int SchemaVersion, OfficeDocument Document);
     internal sealed record CurrentNativePackage(int SchemaVersion, int ModelSchemaVersion, OfficeDocument Model);
     internal sealed record CurrentRecoveryPackage(int SchemaVersion, int ModelSchemaVersion, DateTimeOffset SavedAt,
-        string? OriginalPath, string Title, long Revision, OfficeDocument Model);
+        string? OriginalPath, string Title, long Revision, OfficeDocument Model,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] PreparedSave? Prepared = null);
 }

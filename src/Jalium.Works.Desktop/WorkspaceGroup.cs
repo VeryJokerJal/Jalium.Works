@@ -17,6 +17,7 @@ internal sealed class WorkspaceGroup
     internal SemaphoreSlim CloseGate { get; } = new(1, 1);
     internal SemaphoreSlim RecoveryGate { get; } = new(1, 1);
     internal HashSet<string> PendingPaths { get; } = new(WorkspaceModel.PathComparer);
+    internal Dictionary<string, WorkspaceDocument> CompletedSaveRecoveries { get; } = new(WorkspaceModel.PathComparer);
     internal WorkspaceModel? Primary => _workspaces.FirstOrDefault();
     internal IReadOnlyList<WorkspaceModel> Windows => _workspaces;
     internal IEnumerable<DocumentTab> Tabs => _workspaces.SelectMany(workspace => workspace.Tabs);
@@ -123,5 +124,19 @@ internal sealed class WorkspaceGroup
         _savedViewVersion = version;
         _savedSelection = selection;
         _savedLayout = layout;
+
+        // The recorded workspace must be able to reopen a completed save before its journal is retired.
+        foreach (var (journal, document) in CompletedSaveRecoveries.ToArray())
+        {
+            if (document.Busy || document.Session.IsDirty || document.Session.Path is not { } saved ||
+                !paths.Contains(saved, WorkspaceModel.PathComparer))
+                continue;
+            try
+            {
+                File.Delete(journal);
+                CompletedSaveRecoveries.Remove(journal);
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
     }
 }

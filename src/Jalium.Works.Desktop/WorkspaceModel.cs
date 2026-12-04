@@ -359,7 +359,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             var activeWindow = await RestoreWindowLayoutAsync(layout, restoredRecovery);
             int unplaced = await RestoreRecoveryAsync(Storage.RecoveryPaths().Where(path => !restoredRecovery.Contains(path))
                 .Take(Math.Min(12, MaximumTabs - Tabs.Count)), activate: ActiveTab is null);
-            ReportRecovered(restoredRecovery.Count + unplaced);
+            ReportRecovered(restoredRecovery.Count(path => _group.Tabs.Any(tab => tab.Session.IsDirty &&
+                PathComparer.Equals(tab.Document.RecoveryPath, path))) + unplaced);
             return activeWindow;
         }
 
@@ -389,8 +390,10 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         {
             await Run(async () =>
             {
-                AddSession(await RecoverDocumentAsync(path), activate, recovery: true);
-                count++;
+                var document = await RecoverDocumentAsync(path);
+                if (document.Views.Any()) return;
+                AddSession(document, activate, recovery: true);
+                if (document.Session.IsDirty) count++;
             });
         }
         return count;
@@ -405,7 +408,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     {
         if (selection is null) return null;
         var tab = selection.RecoveryId is { } id
-            ? _group.Tabs.FirstOrDefault(view => view.Session.Path is null && WorkspaceDocumentKey.ReadRecoveryId(view) == id) : null;
+            ? _group.CompletedSaveRecoveries.GetValueOrDefault(Storage.FindRecoveryPath(id))?.Views.FirstOrDefault() ??
+                _group.Tabs.FirstOrDefault(view => view.Session.Path is null && WorkspaceDocumentKey.ReadRecoveryId(view) == id)
+            : null;
         if (tab is null && selection.Path is { } path) tab = FindOpenTab(path);
         if (tab is not null) tab.Workspace.SelectTab(tab);
         return tab?.Workspace;
@@ -821,21 +826,44 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             if (!tab.Document.TryCommitInput()) return false;
             tab.Document.CaptureWorkbookBounds();
             var options = new SaveOptions(preview.RequiresConfirmation, overwrite);
+            bool recoveryUnavailable = false;
             if (password is not null)
             {
                 await ClearRecoveryBeforeEncryptingAsync(tab.Document);
                 await DocumentStore.SaveProtectedFileAsync(tab.Session, path, password, options, _lifetime.Token);
             }
             else
-                await DocumentStore.SaveFileAsync(tab.Session, path, options, _lifetime.Token);
+            {
+                if (Preferences.RecoveryEnabled && tab.Session.IsDirty && !tab.Session.IsPasswordProtected)
+                    options = options with { RecoveryPath = tab.Document.RecoveryPath };
+                // A checkpoint already in progress must finish before this save prepares its journal.
+                bool prepareRecovery = options.RecoveryPath is not null;
+                if (prepareRecovery) await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+                try { await DocumentStore.SaveFileAsync(tab.Session, path, options, _lifetime.Token); }
+                catch (SaveRecoveryException)
+                {
+                    recoveryUnavailable = true;
+                    await DocumentStore.SaveFileAsync(tab.Session, path, options with { RecoveryPath = null }, _lifetime.Token);
+                }
+                finally { if (prepareRecovery) _group.RecoveryGate.Release(); }
+            }
             tab.Document.Rename(Path.GetFileNameWithoutExtension(path));
             tab.Document.RecoveryRevision = -1;
-            await _group.RecoveryGate.WaitAsync(_lifetime.Token);
-            try { if (!tab.Session.IsDirty || tab.Session.IsPasswordProtected) File.Delete(tab.Document.RecoveryPath); }
-            finally { _group.RecoveryGate.Release(); }
             Remember(path, doc.Kind);
-            await PersistAsync();
-            Inform("");
+            bool workspaceRecordUnavailable = false;
+            try
+            {
+                await PersistAsync();
+                if (!_group.Quitting)
+                {
+                    await _group.RecoveryGate.WaitAsync(_lifetime.Token);
+                    try { if (!tab.Session.IsDirty || tab.Session.IsPasswordProtected) File.Delete(tab.Document.RecoveryPath); }
+                    finally { _group.RecoveryGate.Release(); }
+                }
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { workspaceRecordUnavailable = true; }
+            Inform(workspaceRecordUnavailable ? "文档已保存。工作区记录暂未更新。" :
+                recoveryUnavailable ? "文档已保存。保存前的恢复副本暂不可用。" : "");
             return true;
         }
         finally { _group.PendingPaths.Remove(path); }
