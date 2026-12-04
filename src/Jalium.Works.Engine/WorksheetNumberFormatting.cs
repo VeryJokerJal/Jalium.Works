@@ -36,8 +36,10 @@ public static partial class WorksheetNumberFormatting
     public static bool SupportsCode(string code) => IsStoredCode(code) && Compile(code).Supported;
 
     public static string GetCode(CellStyle? style)
-        => style?.NumberFormatCode ?? (style?.BuiltInNumberFormatId is { } id ? BuiltInCode(id) : null) ??
-            PresetCode(style?.NumberFormat ?? CellNumberFormat.General);
+        => StoredCode(style) ?? PresetCode(style?.NumberFormat ?? CellNumberFormat.General);
+
+    private static string? StoredCode(CellStyle? style)
+        => style?.NumberFormatCode ?? (style?.BuiltInNumberFormatId is { } id ? BuiltInCode(id) : null);
 
     internal static bool IsStoredCode(string? code)
     {
@@ -65,11 +67,22 @@ public static partial class WorksheetNumberFormatting
         NumberFormat = Category(code), NumberFormatCode = code, BuiltInNumberFormatId = null
     };
 
+    internal static bool UsesCalendarDate(FormulaValue value, CellStyle? style)
+    {
+        if (style is null || value.Kind != FormulaValueKind.Number || !double.IsFinite(value.Number)) return false;
+        if (StoredCode(style) is not { } code)
+            return style.NumberFormat is CellNumberFormat.Date or CellNumberFormat.DateTime;
+        var format = Compile(code);
+        if (!format.Supported || format.NumericSections == 0) return false;
+        int index = NumericSectionIndex(format, value.Number);
+        return index >= 0 && format.Sections[index] is { Kind: SectionKind.Calendar, UsesDate: true };
+    }
+
     internal static bool TryPresent(FormulaValue value, CellStyle? style, CultureInfo culture, WorkbookDateSystem dateSystem,
         out WorksheetNumberPresentation result)
     {
         result = default;
-        string? code = style?.NumberFormatCode ?? (style?.BuiltInNumberFormatId is { } id ? BuiltInCode(id) : null);
+        string? code = StoredCode(style);
         if (code is null || value.Kind is not (FormulaValueKind.Number or FormulaValueKind.Text)) return false;
         return TryPresentCode(value, code, culture, dateSystem, out result);
     }
@@ -90,20 +103,12 @@ public static partial class WorksheetNumberFormatting
         if (value.Kind != FormulaValueKind.Number || !double.IsFinite(value.Number) || format.NumericSections == 0) return false;
 
         double number = value.Number;
-        int index;
-        if (format.HasConditions)
+        int index = NumericSectionIndex(format, number);
+        if (index < 0)
         {
-            index = Array.FindIndex(format.Sections, 0, format.NumericSections, section => section.Condition?.Matches(number) != false);
-            if (index < 0)
-            {
-                if (format.NumericSections == 1) return false;
-                result = new("########");
-                return true;
-            }
-        }
-        else
-        {
-            index = number < 0 && format.NumericSections >= 2 ? 1 : number == 0 && format.NumericSections >= 3 ? 2 : 0;
+            if (format.NumericSections == 1) return false;
+            result = new("########");
+            return true;
         }
         var selected = format.Sections[index];
         bool signed = number < 0 && index == 0 && selected.Condition is not { ImpliesNegative: true };
@@ -118,6 +123,10 @@ public static partial class WorksheetNumberFormatting
         };
         return true;
     }
+
+    private static int NumericSectionIndex(Format format, double number) => format.HasConditions
+        ? Array.FindIndex(format.Sections, 0, format.NumericSections, section => section.Condition?.Matches(number) != false)
+        : number < 0 && format.NumericSections >= 2 ? 1 : number == 0 && format.NumericSections >= 3 ? 2 : 0;
 
     private static Format Compile(string code)
     {

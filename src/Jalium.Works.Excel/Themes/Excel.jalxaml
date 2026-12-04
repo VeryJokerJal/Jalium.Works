@@ -779,6 +779,9 @@
                     <CheckBox Content="跳过空白" IsChecked="{Binding PasteSpecial.SkipBlanks, Mode=TwoWay}" Margin="0,0,14,0" VerticalAlignment="Center" />
                     <CheckBox Content="仅写入可见目标" IsChecked="{Binding PasteSpecial.VisibleOnly, Mode=TwoWay}" Margin="0,0,16,0"
                               ToolTip="跳过目标工作表中筛除或隐藏的行列" VerticalAlignment="Center" />
+                    <CheckBox Content="保留源日期序列值" IsChecked="{Binding PasteSpecial.PreserveDateSerials, Mode=TwoWay}"
+                              Visibility="{Binding PasteSpecial.DateSerialOptionVisibility}" Margin="0,0,16,0" VerticalAlignment="Center"
+                              ToolTip="按目标工作簿的日期系统解读原序列值" />
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="33" Padding="13,0" Content="应用粘贴"
                                     Command="{Binding PasteSpecial.Apply}" />
                   </WrapPanel>

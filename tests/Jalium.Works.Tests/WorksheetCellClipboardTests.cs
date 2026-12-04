@@ -129,21 +129,121 @@ public sealed class WorksheetCellClipboardTests
     }
 
     [Fact]
-    public async Task CalendarSerialsKeepTheirNumericValueAndDateFormulasUseTheDestinationSystem()
+    public async Task CrossCalendarPasteRetainsDatesAndRecalculatesFormulasWithoutShiftingTimesOrAmounts()
     {
-        var source = Sheet("Source", ("A1", Number(45000, new(NumberFormat: CellNumberFormat.Date))),
-            ("A2", new("=DATE(2023,3,15)", Style: new(NumberFormat: CellNumberFormat.Date))));
-        var target = Sheet("Target");
+        var date = new CellStyle(NumberFormat: CellNumberFormat.Date);
+        var mixedFormat = new CellStyle { NumberFormatCode = "[>=30000]yyyy-mm-dd hh:mm:ss;0.00" };
+        var source = Sheet("Source", ("A1", new("40729.5", CellValueKind.Number, mixedFormat)),
+            ("A2", new("=DATE(2011,7,5)", Style: date)), ("A3", new("0.5", CellValueKind.Number, new(NumberFormat: CellNumberFormat.Time))),
+            ("A4", new("2.5", CellValueKind.Number, new CellStyle { NumberFormatCode = "[h]:mm:ss" })),
+            ("A5", Number(45000)), ("A6", new("0021", CellValueKind.Text, date)),
+            ("A7", Number(1462, new CellStyle { BuiltInNumberFormatId = 14 })), ("A8", Number(12, mixedFormat)));
+        var target = Sheet("Target", ("A12", new("", Style: date)));
         await using var from = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [source]));
         await using var to = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [target]) { DateSystem = WorkbookDateSystem.Excel1904 });
-        var packet = ExcelSdk.CopyCells(from, source.Id, Range("A1", "A2"));
-        Paste(to, target, "A1", packet);
-        Paste(to, target, "A4", packet, new(WorksheetCellPasteMode.Values));
+        var packet = WorksheetCellClipboard.Decode(ExcelSdk.CopyCells(from, source.Id, Range("A1", "A8")).Encode());
+        var paste = ExcelSdk.PreviewPasteCells(to, target.Id, Addr("A1"), packet);
+        Assert.Equal(2, paste.ConvertedDateCells);
+        ExcelSdk.PasteCells(to, paste);
+        var values = ExcelSdk.PreviewPasteCells(to, target.Id, Addr("A11"), packet, new(WorksheetCellPasteMode.Values));
+        Assert.Equal(3, values.ConvertedDateCells);
+        ExcelSdk.PasteCells(to, values);
         var calculation = new WorkbookCalculation(Book(to));
-        Assert.Equal(FormulaValue.Numeric(45000), calculation.Value(target.Id, Addr("A1")));
-        Assert.Equal(FormulaValue.Numeric(43538), calculation.Value(target.Id, Addr("A2")));
-        Assert.Equal(FormulaValue.Numeric(45000), calculation.Value(target.Id, Addr("A4")));
-        Assert.Equal(FormulaValue.Numeric(45000), calculation.Value(target.Id, Addr("A5")));
+        Assert.Equal(new double[] { 39267.5, 39267, .5, 2.5, 45000 }, Enumerable.Range(1, 5).Select(row => Value(row).Number));
+        Assert.Equal(FormulaValue.String("0021"), Value(6));
+        Assert.Equal(FormulaValue.Numeric(0), Value(7));
+        Assert.Equal(FormulaValue.Numeric(12), Value(8));
+        Assert.Equal("=DATE(2011,7,5)", Current(to, target).Cells[Addr("A2")].Input);
+        Assert.Equal(FormulaValue.Numeric(39267.5), Value(11));
+        Assert.Equal(Number(39267, date), Current(to, target).Cells[Addr("A12")]);
+        Assert.Equal("2011-07-05 12:00:00", Value(1).Display(Current(to, target).Cells[Addr("A1")].Style,
+            System.Globalization.CultureInfo.InvariantCulture, WorkbookDateSystem.Excel1904));
+        Assert.True(to.Undo());
+        Assert.False(Current(to, target).Cells.ContainsKey(Addr("A11")));
+        Assert.True(to.Redo());
+
+        foreach (var format in new[] { WorksFormat.Xlsx, WorksFormat.Works })
+        {
+            using var output = new MemoryStream();
+            await to.SaveCopyAsync(output, format);
+            output.Position = 0;
+            await using var reopened = await ExcelSdk.OpenAsync(output, new("clipboard" + DocumentStore.Extension(format)));
+            var reopenedBook = Book(reopened);
+            var sheet = Assert.Single(reopenedBook.Sheets);
+            Assert.Equal(WorkbookDateSystem.Excel1904, reopenedBook.DateSystem);
+            var reopenedValues = new WorkbookCalculation(reopenedBook);
+            Assert.Equal(Value(1), reopenedValues.Value(sheet.Id, Addr("A1")));
+            Assert.Equal(Value(11), reopenedValues.Value(sheet.Id, Addr("A11")));
+            Assert.Equal(Value(12), reopenedValues.Value(sheet.Id, Addr("A12")));
+        }
+
+        FormulaValue Value(int row) => calculation.Value(target.Id, Addr($"A{row}"));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(59)]
+    [InlineData(60.5)]
+    [InlineData(61)]
+    [InlineData(-1)]
+    public async Task UnrepresentableCalendarDatesLeaveGroupPasteUntouchedUntilRawSerialsAreRequested(double serial)
+    {
+        var date = new CellStyle(NumberFormat: CellNumberFormat.DateTime);
+        var source = Sheet("Source", ("A1", Number(45000, date)), ("A2", new(
+            serial.ToString(System.Globalization.CultureInfo.InvariantCulture), CellValueKind.Number, date)));
+        var first = Sheet("First", ("B2", Number(21)));
+        var second = Sheet("Second", ("B2", Number(22)));
+        await using var from = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [source]));
+        await using var to = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [first, second]) { DateSystem = WorkbookDateSystem.Excel1904 });
+        var packet = ExcelSdk.CopyCells(from, source.Id, Range("A1", "A2"));
+        var error = Assert.Throws<WorksSdkException>(() =>
+            ExcelSdk.PreviewWorksheetGroupPaste(to, [first.Id, second.Id], Addr("B2"), packet));
+        Assert.Equal("EXCEL_PASTE_DATE_RANGE", error.Diagnostic.Code);
+        Assert.Equal("Source!A2", error.Diagnostic.Location);
+        Assert.Same(first, Current(to, first));
+        Assert.Same(second, Current(to, second));
+        Assert.Equal(0, to.GetSnapshot().Revision);
+
+        var paste = ExcelSdk.PreviewWorksheetGroupPaste(to, [first.Id, second.Id], Addr("B2"), packet,
+            new WorksheetCellPasteOptions { PreserveDateSerials = true });
+        ExcelSdk.ApplyWorksheetGroupEdit(to, paste);
+        var calculation = new WorkbookCalculation(Book(to));
+        Assert.All(new[] { first.Id, second.Id }, id =>
+        {
+            Assert.Equal(FormulaValue.Numeric(45000), calculation.Value(id, Addr("B2")));
+            Assert.Equal(FormulaValue.Numeric(serial), calculation.Value(id, Addr("B3")));
+        });
+        Assert.True(to.Undo());
+        Assert.Equal(Number(21), Current(to, first).Cells[Addr("B2")]);
+        Assert.Equal(Number(22), Current(to, second).Cells[Addr("B2")]);
+    }
+
+    [Fact]
+    public async Task ReverseCalendarPasteUsesTheEffectiveNamedFormatAndDoesNotRoundAcrossMidnight()
+    {
+        var dateTime = new CellStyle(NumberFormat: CellNumberFormat.DateTime);
+        var named = new WorksheetNamedStyle("Meeting", dateTime, WorksheetStyleParts.Number);
+        var namedCell = new CellStyle { NamedStyle = new(named.Name, WorksheetStyleParts.Number) };
+        var source = Sheet("Source", ("A1", new("59.5", CellValueKind.Number, namedCell)),
+            ("A2", new(Math.BitDecrement(1d).ToString("R", System.Globalization.CultureInfo.InvariantCulture), CellValueKind.Number, dateTime)));
+        var target = Sheet("Target", ("B1", Number(123)));
+        await using var from = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [source])
+        {
+            DateSystem = WorkbookDateSystem.Excel1904, NamedCellStyles = [named]
+        });
+        await using var to = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [target]));
+        var packet = ExcelSdk.CopyCells(from, source.Id, Range("A1", "A2"));
+        var formats = ExcelSdk.PreviewPasteCells(to, target.Id, Addr("B1"), packet, new(WorksheetCellPasteMode.Formats));
+        Assert.Equal(0, formats.ConvertedDateCells);
+        ExcelSdk.PasteCells(to, formats);
+        Assert.Equal("123", Current(to, target).Cells[Addr("B1")].Input);
+        var paste = ExcelSdk.PreviewPasteCells(to, target.Id, Addr("B1"), packet, new(Transpose: true));
+        Assert.Equal(2, paste.ConvertedDateCells);
+        ExcelSdk.PasteCells(to, paste);
+        var calculations = new WorkbookCalculation(Book(to));
+        Assert.Equal(1521.5, calculations.Value(target.Id, Addr("B1")).Number);
+        Assert.Equal(Math.BitDecrement(1463d), calculations.Value(target.Id, Addr("C1")).Number);
+        Assert.Equal(CellNumberFormat.DateTime, Current(to, target).Cells[Addr("B1")].Style?.NumberFormat);
     }
 
     [Fact]

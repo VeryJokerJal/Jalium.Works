@@ -227,6 +227,8 @@ var location = ExcelSdk.LocateWorksheetSelection(session, sheetId, "BudgetBand")
 
 `WorkbookDocument.DateSystem` 保存工作簿的 1900 或 1904 日期系统。`SetWorkbookDateSystem` 保留底层序列号，随后按新系统计算和显示。`WorkbookCalendar.TryGetSerial` 和 `TryParseInput` 可用于构造日期时间单元格。`TryConvertSerial` 保留两套系统都能表示的日期及小数部分。直接构造 `WorkbookCalculation` 时可传入 `TimeProvider`，同一计算快照中的 `TODAY` 和 `NOW` 使用同一取样时间。
 
+跨日期系统的工作表剪贴板保留日期常量对应的日历日期和时间。粘贴公式时，原公式在目标工作簿中重算。仅值粘贴也会换算按日期显示的公式结果。数值、仅时间格式、时长和文本保留原值。`WorksheetCellPastePreview.ConvertedDateCells` 记录换算的单元格数。遇到目标系统无法表示的日期时，`EXCEL_PASTE_DATE_RANGE` 给出源单元格，整个粘贴尚未提交。选择性粘贴可勾选「保留源日期序列值」，SDK 可设置 `WorksheetCellPasteOptions.PreserveDateSerials` 来按目标系统解读原数值。
+
 `WorkbookCalculation.WithDocument` 从已有计算创建新修订的计算，复用未受影响的公式结果。`DependencyStatistics` 提供求值、复用、失效和依赖计数。Excel 编辑器和 `WorksSession.CalculateAsync` 在修订之间复用这一计算图。整列及整行引用用范围记录，常用聚合按已填单元格计算。名称、表结构及筛选配置变化可触发重建，跨工作簿外链计算仍待实现。
 
 `ExcelSdk.FindNextAsync` 在指定修订的工作表中搜索，从指定单元格之后查找并在末尾回绕。结果含修订、地址和匹配数。可传入 `IProgress<WorksheetSearchProgress>` 接收按填充单元格计数的进度，并用 `CancellationToken` 取消。跨表查找和替换见 [Excel 查找与替换](#excel-查找与替换)。

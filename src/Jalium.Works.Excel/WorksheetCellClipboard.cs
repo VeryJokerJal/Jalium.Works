@@ -10,7 +10,11 @@ namespace Jalium.Works.Excel;
 public enum WorksheetCellPasteMode { All, Values, Formulas, Formats }
 
 public readonly record struct WorksheetCellPasteOptions(WorksheetCellPasteMode Mode = WorksheetCellPasteMode.All,
-    bool Transpose = false, bool SkipBlanks = false, bool VisibleDestinationOnly = false);
+    bool Transpose = false, bool SkipBlanks = false, bool VisibleDestinationOnly = false)
+{
+    /// <summary>Keeps the original numeric date serial when the workbooks use different date systems.</summary>
+    public bool PreserveDateSerials { get; init; }
+}
 
 public sealed record WorksheetClipboardCell(Cell? Source, FormulaValue Calculated)
 {

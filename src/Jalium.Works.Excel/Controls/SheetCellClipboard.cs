@@ -92,12 +92,14 @@ public partial class ExcelEditor
         if (HasSheetGroup)
         {
             var range = default(CellRange);
+            int convertedDates = 0;
             ApplyGroupPlan(snapshot, targets =>
             {
                 var plan = ExcelSdk.PlanGroupPaste(snapshot, targets, grid.Anchor, source, options);
                 range = plan.Range;
+                convertedDates = plan.ConvertedDateCells;
                 return plan.Edit;
-            }, () => SelectEditedRange(grid, range, "已粘贴到组内工作表"));
+            }, () => SelectEditedRange(grid, range, "已粘贴到组内工作表" + DateConversionStatus(convertedDates)));
             return;
         }
         var preview = ExcelSdk.PreviewPasteCells(snapshot, sheet.Id, grid.Anchor, source, options);
@@ -105,15 +107,17 @@ public partial class ExcelEditor
         {
             grid.Select(preview.Range.Start, preview.Range.End, scroll: false);
             string imported = preview.ImportedNames.IsEmpty ? "" : $" · 导入 {preview.ImportedNames.Length} 个名称";
-            SetStatus($"已粘贴到 {preview.Range}{imported}");
+            SetStatus($"已粘贴到 {preview.Range}{imported}{DateConversionStatus(preview.ConvertedDateCells)}");
         }, snapshot);
     }
+
+    private static string DateConversionStatus(int count) => count > 0 ? $" · 已换算 {count} 个日期值" : "";
 
     private sealed class PasteTools : Bindable
     {
         private readonly ExcelEditor _owner;
         private WorksheetCellClipboard? _source;
-        private bool _isOpen, _transpose, _skipBlanks, _visibleOnly;
+        private bool _isOpen, _transpose, _skipBlanks, _visibleOnly, _preserveDateSerials;
         private int _modeIndex;
         private string _message = "";
 
@@ -139,11 +143,17 @@ public partial class ExcelEditor
         public int ModeIndex
         {
             get => _modeIndex;
-            set { if (value is >= 0 and <= 3) Set(ref _modeIndex, value); }
+            set
+            {
+                if (value is >= 0 and <= 3 && Set(ref _modeIndex, value)) Notify(nameof(DateSerialOptionVisibility));
+            }
         }
         public bool Transpose { get => _transpose; set => Set(ref _transpose, value); }
         public bool SkipBlanks { get => _skipBlanks; set => Set(ref _skipBlanks, value); }
         public bool VisibleOnly { get => _visibleOnly; set => Set(ref _visibleOnly, value); }
+        public bool PreserveDateSerials { get => _preserveDateSerials; set => Set(ref _preserveDateSerials, value); }
+        public Visibility DateSerialOptionVisibility => UiState.Visible(ModeIndex != (int)WorksheetCellPasteMode.Formats &&
+            _source is { } source && _owner._workbook is { } book && source.DateSystem != book.DateSystem);
         public string Message
         {
             get => _message;
@@ -151,7 +161,11 @@ public partial class ExcelEditor
         }
         public Visibility MessageVisibility => UiState.Visible(Message.Length != 0);
 
-        internal void RefreshTarget() => Notify(nameof(Destination));
+        internal void RefreshTarget()
+        {
+            Notify(nameof(Destination));
+            Notify(nameof(DateSerialOptionVisibility));
+        }
 
         internal void Requery()
         {
@@ -175,6 +189,7 @@ public partial class ExcelEditor
             Transpose = false;
             SkipBlanks = false;
             VisibleOnly = false;
+            PreserveDateSerials = false;
             try
             {
                 if (Clipboard.GetDataObject() is { } data)
@@ -204,7 +219,10 @@ public partial class ExcelEditor
             {
                 _owner.CommitPendingInput();
                 if (_owner.ActiveSheet is not { } sheet) return;
-                var options = new WorksheetCellPasteOptions((WorksheetCellPasteMode)ModeIndex, Transpose, SkipBlanks, VisibleOnly);
+                var options = new WorksheetCellPasteOptions((WorksheetCellPasteMode)ModeIndex, Transpose, SkipBlanks, VisibleOnly)
+                {
+                    PreserveDateSerials = PreserveDateSerials
+                };
                 _owner.PasteWorksheetCells(grid, sheet, session.Snapshot, source, options);
                 Close();
                 _owner.Activate();

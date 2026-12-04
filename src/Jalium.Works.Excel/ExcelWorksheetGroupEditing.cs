@@ -132,7 +132,7 @@ public static partial class ExcelSdk
         })]);
     }
 
-    internal static (EditBatch Edit, CellRange Range) PlanGroupPaste(DocumentSnapshot snapshot, ImmutableArray<Worksheet> targets,
+    internal static (EditBatch Edit, CellRange Range, int ConvertedDateCells) PlanGroupPaste(DocumentSnapshot snapshot, ImmutableArray<Worksheet> targets,
         CellAddress destination, WorksheetCellClipboard source, WorksheetCellPasteOptions options)
     {
         ArgumentNullException.ThrowIfNull(source);
@@ -145,13 +145,16 @@ public static partial class ExcelSdk
         var opening = ImmutableArray.CreateBuilder<DocumentEdit>();
         var cellEdits = ImmutableArray.CreateBuilder<SetCells>();
         var finishing = ImmutableArray.CreateBuilder<DocumentEdit>();
+        int convertedDates = 0;
         foreach (var sheet in targets)
         {
             var map = WorksheetClipboardMap.Create(workbook, sheet.Id, destination, source, options);
             if (destinationMap is not null && !destinationMap.SameDestination(map))
                 throw new InvalidOperationException("组内工作表的可见目标行列不同。请调整筛选或关闭仅粘贴到可见目标。");
             destinationMap ??= map;
-            foreach (var edit in PlanWorksheetCellPaste(snapshot, sheet, map, source, options, grouped: true).Edit.Edits)
+            var paste = PlanWorksheetCellPaste(snapshot, sheet, map, source, options, grouped: true);
+            convertedDates += paste.ConvertedDateCells;
+            foreach (var edit in paste.Edit.Edits)
             {
                 if (edit is SetCells cells) cellEdits.Add(cells);
                 else if (edit is DeleteWorksheetMerge or SetWorkbookName) opening.Add(edit);
@@ -161,7 +164,7 @@ public static partial class ExcelSdk
         // Validation formulas must see all target values together, after any old merges have been removed.
         if (cellEdits.Count != 0) opening.Add(new SetWorkbookCells(cellEdits.ToImmutable()));
         opening.AddRange(finishing);
-        return (new EditBatch(opening.ToImmutable()), destinationMap!.Bounds);
+        return (new EditBatch(opening.ToImmutable()), destinationMap!.Bounds, convertedDates);
     }
 
     internal static EditBatch PlanFillAcross(DocumentSnapshot snapshot, ImmutableArray<Worksheet> group, Guid sourceSheetId,

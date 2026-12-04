@@ -50,7 +50,8 @@ public static class WorkbookCalendar
         int whole = (int)serial;
         if (source == WorkbookDateSystem.Excel1900 && whole < 1462)
             return false;
-        converted = serial + (destination == WorkbookDateSystem.Excel1900 ? 1462 : -1462);
+        int day = whole + (destination == WorkbookDateSystem.Excel1900 ? 1462 : -1462);
+        converted = Math.Min(day + (serial - whole), Math.BitDecrement(day + 1d));
         return true;
     }
 

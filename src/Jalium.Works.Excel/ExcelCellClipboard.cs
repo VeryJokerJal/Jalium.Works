@@ -20,6 +20,7 @@ public sealed class WorksheetCellPastePreview
     public CellRange Range { get; }
     public int WrittenCells { get; }
     public ImmutableArray<WorksheetPastedName> ImportedNames { get; init; } = [];
+    public int ConvertedDateCells { get; init; }
 }
 
 public static partial class ExcelSdk
@@ -59,7 +60,8 @@ public static partial class ExcelSdk
         {
             var address = new CellAddress(row, column);
             var source = sheet.Cells.GetValueOrDefault(address);
-            var style = CopyStyle(source?.Style, null);
+            var baseStyle = source?.Style?.NamedStyle is null ? source?.Style : calculation.BaseCellStyle(sheet.Id, address);
+            var style = CopyStyle(baseStyle, null);
             if (sheet.MergeAt(address) is { } merge && merge.Anchor != address)
             {
                 cells.Add(new(style is null ? null : new Cell("", Style: style), FormulaValue.Blank));
@@ -124,6 +126,8 @@ public static partial class ExcelSdk
         var edits = ImmutableArray.CreateBuilder<DocumentEdit>();
         var operationId = Guid.NewGuid();
         bool copyFormats = options.Mode is WorksheetCellPasteMode.All or WorksheetCellPasteMode.Formats;
+        bool convertDates = !options.PreserveDateSerials && source.DateSystem != workbook.DateSystem;
+        int convertedDates = 0;
         var newMerges = copyFormats ? PrepareMerges(sheet, source, map, edits) : [];
         var changes = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
         var flattened = FlattenedSpills(source, map, options);
@@ -137,10 +141,21 @@ public static partial class ExcelSdk
             var origin = new CellAddress(source.Rows[row], source.Columns[column]);
             var previous = sheet.Cells.GetValueOrDefault(address);
             var style = copyFormats ? CopyStyle(StyleAtDestination(cell.Source?.Style, source, workbook), previous?.Style) : previous?.Style;
+            bool pasteValue = options.Mode == WorksheetCellPasteMode.Values || flattened.Contains(origin);
             Cell? result;
             if (options.Mode == WorksheetCellPasteMode.Formats)
                 result = WithStyle(previous, style);
-            else if (options.Mode == WorksheetCellPasteMode.Values || flattened.Contains(origin))
+            else if (convertDates && (pasteValue || cell.Source is not { IsFormula: true }) &&
+                WorksheetNumberFormatting.UsesCalendarDate(cell.Calculated, cell.Source?.Style))
+            {
+                if (!WorkbookCalendar.TryConvertSerial(cell.Calculated.Number, source.DateSystem, workbook.DateSystem, out double date))
+                    throw WorksSdk.Error("EXCEL_PASTE_DATE_RANGE", source.SourceSheetName is { } name ? $"{name}!{origin}" : origin.ToString(),
+                        $"源单元格 {origin} 的日期无法在目标日期系统中表示。可在选择性粘贴中勾选「保留源日期序列值」。",
+                        "保留源日期序列值，或调整日期后重试。");
+                result = FormulaValue.Numeric(date).ToCell(style);
+                convertedDates++;
+            }
+            else if (pasteValue)
                 result = cell.Materialize(style);
             else
                 result = CopyInput(cell.Source, style, map, origin, address, names);
@@ -151,7 +166,8 @@ public static partial class ExcelSdk
         if (copyFormats) AddConditionalRules(sheet, source, map, edits, operationId, names);
         return new(snapshot, sheetId, operationId, map.Bounds, changes.Count, new EditBatch([.. names.Edits, .. edits]))
         {
-            ImportedNames = names.Changes
+            ImportedNames = names.Changes,
+            ConvertedDateCells = convertedDates
         };
     }
 
