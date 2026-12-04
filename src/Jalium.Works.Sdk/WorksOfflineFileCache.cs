@@ -10,14 +10,25 @@ namespace Jalium.Works.Sdk;
 public sealed record WorksOfflineAccount(Uri ServiceAddress, Guid TenantId, Guid SubjectId);
 
 public sealed record WorksOfflineFile(Guid Id, WorksOfflineAccount Account, Guid DocumentId, string Name, DocumentKind Kind,
-    RemoteDocumentVersion? Version, RemoteDocumentVersion? PendingVersion);
+    RemoteDocumentVersion? Version, RemoteDocumentVersion? PendingVersion)
+{
+    public RemoteDocumentRole? Role { get; init; }
+
+    [JsonIgnore]
+    public WorksOfflineEditStatus? Editing { get; init; }
+}
 
 public sealed record WorksOfflineCatalog(ImmutableArray<WorksOfflineFile> Files, long UsedBytes, long MaximumBytes);
 
-public readonly record struct WorksOfflineSyncResult(int Updated, int Current, int Unavailable);
+public readonly record struct WorksOfflineSyncResult(int Updated, int Current, int Unavailable)
+{
+    public int Uploaded { get; init; }
+    public int ConflictCopies { get; init; }
+    public int PendingEdits { get; init; }
+}
 
 /// <summary>Stores explicit, verified offline copies and resumable downloads in a host-owned directory.</summary>
-public sealed class WorksOfflineFileCache
+public sealed partial class WorksOfflineFileCache
 {
     private const int MaximumFiles = 256;
     private const string IndexName = "files.json";
@@ -37,7 +48,7 @@ public sealed class WorksOfflineFileCache
         cancellationToken.ThrowIfCancellationRequested();
         using var access = Lock();
         var state = await LoadAsync(cancellationToken).ConfigureAwait(false);
-        return new(state.Files, UsedBytes(), _maximumBytes);
+        return new([.. state.Files.Select(file => file with { Editing = FindCheckout(state, file.Id)?.Status() })], UsedBytes(), _maximumBytes);
     }
 
     /// <summary>Pins the current revision of a file readable by the authenticated account.</summary>
@@ -60,33 +71,63 @@ public sealed class WorksOfflineFileCache
     }
 
     /// <summary>Checks pinned files for the current account and transfers only changed artifacts.</summary>
-    public async Task<WorksOfflineSyncResult> SynchronizeAsync(WorksFileSpaceClient remote,
-        IProgress<WorksDownloadProgress>? progress = null, CancellationToken cancellationToken = default)
+    public Task<WorksOfflineSyncResult> SynchronizeAsync(WorksFileSpaceClient remote,
+        IProgress<WorksDownloadProgress>? progress = null, CancellationToken cancellationToken = default) =>
+        SynchronizeEditingAsync(remote, progress, uploadProgress: null, cancellationToken);
+
+    /// <summary>Publishes saved local edits and then updates pinned revisions for the authenticated account.</summary>
+    public async Task<WorksOfflineSyncResult> SynchronizeEditingAsync(WorksFileSpaceClient remote,
+        IProgress<WorksDownloadProgress>? downloadProgress = null, IProgress<WorksUploadProgress>? uploadProgress = null,
+        CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(remote);
         var snapshot = await remote.GetAsync(cancellationToken).ConfigureAwait(false);
         var account = Account(remote, snapshot);
+        var documents = new WorksDocumentClient(remote.OfflineTransport);
         var files = snapshot.Files.Where(file => file.TrashedAt is null).ToDictionary(file => file.DocumentId);
         using var access = Lock();
         var state = await LoadAsync(cancellationToken).ConfigureAwait(false);
-        int updated = 0, current = 0, unavailable = 0;
+        int updated = 0, current = 0, unavailable = 0, uploaded = 0, conflicts = 0;
         foreach (var entry in state.Files)
         {
             cancellationToken.ThrowIfCancellationRequested();
             if (entry.Account != account) continue;
+            var pushed = await PushEditingAsync(documents, entry, state, uploadProgress, cancellationToken).ConfigureAwait(false);
+            state = pushed.State;
+            uploaded += pushed.Uploaded;
+            conflicts += pushed.Conflicts;
             if (!files.TryGetValue(entry.DocumentId, out var file))
             {
+                state = await MarkPinUnavailableAsync(state, entry, cancellationToken).ConfigureAwait(false);
                 unavailable++;
                 continue;
             }
 
-            var result = await UpdateAsync(remote, file, entry, state, progress, cancellationToken).ConfigureAwait(false);
+            (WorksOfflineFile File, OfflineIndex State) result;
+            try { result = await UpdateAsync(remote, file, entry, state, downloadProgress, cancellationToken).ConfigureAwait(false); }
+            catch (WorksSdkException error) when (error.Diagnostic.Code == "DOCUMENT_NOT_FOUND")
+            {
+                state = await MarkPinUnavailableAsync(state, entry, cancellationToken).ConfigureAwait(false);
+                unavailable++;
+                continue;
+            }
             state = result.State;
             if (entry.Version?.Revision == result.File.Version?.Revision && entry.Version?.Sha256 == result.File.Version?.Sha256 &&
                 entry.Name == result.File.Name) current++;
             else updated++;
         }
-        return new(updated, current, unavailable);
+        int pending = state.Edits.Count(checkout => checkout.HasPendingChanges &&
+            state.Files.Any(file => file.Id == checkout.PinId && file.Account == account));
+        return new(updated, current, unavailable) { Uploaded = uploaded, ConflictCopies = conflicts, PendingEdits = pending };
+    }
+
+    private async Task<OfflineIndex> MarkPinUnavailableAsync(OfflineIndex state, WorksOfflineFile file, CancellationToken token)
+    {
+        var changed = file.Role is null ? state : WithEntry(state, file with { Role = null });
+        if (FindCheckout(state, file.Id) is { Unavailable: false } checkout && checkout.TargetId == file.DocumentId)
+            changed = WithCheckout(changed, checkout with { Unavailable = true });
+        if (!ReferenceEquals(changed, state)) await SaveAsync(changed, token).ConfigureAwait(false);
+        return changed;
     }
 
     /// <summary>Opens and verifies a saved revision without contacting the service. The caller owns the returned stream.</summary>
@@ -111,20 +152,29 @@ public sealed class WorksOfflineFileCache
 
     /// <summary>Removes one locally pinned copy and its checkpoint.</summary>
     public async Task RemoveAsync(Guid id, CancellationToken cancellationToken = default)
+        => await RemoveAsync(id, discardEdits: false, cancellationToken).ConfigureAwait(false);
+
+    /// <summary>Removes a pin and explicitly discards any saved local editing work for it.</summary>
+    public async Task RemoveAsync(Guid id, bool discardEdits, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         using var access = Lock();
         var state = await LoadAsync(cancellationToken).ConfigureAwait(false);
         if (state.Files.FirstOrDefault(item => item.Id == id) is not { } entry) return;
+        var checkout = FindCheckout(state, id);
+        if (!discardEdits && checkout?.HasPendingChanges == true)
+            throw WorksSdk.Error("OFFLINE_EDIT_PENDING", "offline-files", "此文件还保留着待同步的本地修改。", "另存本地副本或同步后移除。");
+        var edits = checkout is null ? state.Edits : state.Edits.Remove(checkout);
+        await SaveAsync(state with { Files = state.Files.Remove(entry), Edits = edits }, cancellationToken).ConfigureAwait(false);
         if (Directory.Exists(EntryDirectory(id)))
         {
             WorksArtifactDownload.Discard(Incoming(id));
             File.Delete(Incoming(id));
             ClearBlobs(id, keep: null);
+            ClearEditArtifacts(id, keep: null, pending: null);
             if (!Directory.EnumerateFileSystemEntries(EntryDirectory(id)).Any())
                 Directory.Delete(EntryDirectory(id));
         }
-        await SaveAsync(state with { Files = state.Files.Remove(entry) }, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<(WorksOfflineFile File, OfflineIndex State)> UpdateAsync(WorksFileSpaceClient remote, RemoteSpaceFile source,
@@ -158,7 +208,7 @@ public sealed class WorksOfflineFileCache
             if (OperatingSystem.IsWindows() && new DriveInfo(Path.GetPathRoot(directory)!).AvailableFreeSpace < remaining)
                 throw WorksSdk.Error("OFFLINE_DISK_FULL", "offline-files", "本机磁盘空间不足，无法保存完整的离线副本。", "释放磁盘空间后继续下载。");
 
-            var pending = entry with { Name = source.Name, Kind = document.Kind, PendingVersion = version };
+            var pending = entry with { Name = source.Name, Kind = document.Kind, PendingVersion = version, Role = document.Role };
             state = WithEntry(state, pending);
             await SaveAsync(state, token).ConfigureAwait(false);
             if (!incomingReady)
@@ -168,14 +218,15 @@ public sealed class WorksOfflineFileCache
             File.Move(incoming, ready, overwrite: true);
         }
 
-        var published = entry with { Name = source.Name, Kind = document.Kind, Version = version, PendingVersion = null };
+        var published = entry with { Name = source.Name, Kind = document.Kind, Version = version, PendingVersion = null, Role = document.Role };
         var updated = WithEntry(state, published);
         if (!updated.Files.SequenceEqual(state.Files))
             await SaveAsync(updated, token).ConfigureAwait(false);
 
         WorksArtifactDownload.Discard(incoming);
         File.Delete(incoming);
-        ClearBlobs(entry.Id, ready);
+        var checkout = FindCheckout(updated, entry.Id);
+        ClearBlobs(entry.Id, ready, checkout is { Saved: null } ? Blob(entry.Id, checkout.Baseline) : null);
         return (published, updated);
     }
 
@@ -224,7 +275,7 @@ public sealed class WorksOfflineFileCache
         OfflineIndex? state;
         try { state = await JsonSerializer.DeserializeAsync(input, OfflineFileCacheJson.Default.OfflineIndex, token).ConfigureAwait(false); }
         catch (JsonException error) { throw new InvalidDataException("离线文件目录的数据无效。", error); }
-        if (state is not { Schema: 1 } || state.Files.IsDefault || state.Files.Length > MaximumFiles ||
+        if (state is not { Schema: 1 or 2 } || state.Files.IsDefault || state.Files.Length > MaximumFiles ||
             state.Files.Any(file => file?.Account is not { } account || !IsAccountAddress(account.ServiceAddress) ||
                 file.Id != CacheId(file.Account, file.DocumentId) || file.Name is null ||
                 file.Version is null && file.PendingVersion is null) ||
@@ -235,12 +286,17 @@ public sealed class WorksOfflineFileCache
             if (file.Version is { } version) WorksArtifactDownload.Validate(version);
             if (file.PendingVersion is { } pending) WorksArtifactDownload.Validate(pending);
         }
+        if (state.Edits.IsDefault || state.Edits.Length > MaximumFiles ||
+            state.Edits.Any(edit => !ValidateCheckout(edit, state)) ||
+            state.Edits.Select(edit => edit.PinId).Distinct().Count() != state.Edits.Length)
+            throw new InvalidDataException("离线编辑目录的数据无效。");
         return state;
     }
 
     private Task SaveAsync(OfflineIndex state, CancellationToken token) =>
         AtomicFile.WriteAsync(Path.Combine(_directory, IndexName),
-            JsonSerializer.SerializeToUtf8Bytes(state, OfflineFileCacheJson.Default.OfflineIndex), overwrite: true, token);
+            JsonSerializer.SerializeToUtf8Bytes(state.Edits.IsEmpty ? state : state with { Schema = 2 },
+                OfflineFileCacheJson.Default.OfflineIndex), overwrite: true, token);
 
     private FileStream Lock()
     {
@@ -265,13 +321,15 @@ public sealed class WorksOfflineFileCache
     private long UsedBytes() => Directory.EnumerateDirectories(_directory)
         .Where(path => Guid.TryParseExact(Path.GetFileName(path), "N", out _) && new DirectoryInfo(path).LinkTarget is null)
         .SelectMany(path => Directory.EnumerateFiles(path))
-        .Where(path => IsBlob(path) || Path.GetFileName(path) == "incoming" || path.EndsWith(".part", StringComparison.Ordinal))
+        .Where(path => IsBlob(path) || Path.GetFileName(path) == "incoming" || path.EndsWith(".part", StringComparison.Ordinal) ||
+            Path.GetExtension(path) == ".jwork" && Guid.TryParseExact(Path.GetFileNameWithoutExtension(path), "N", out _))
         .Sum(path => new FileInfo(path).Length);
 
-    private void ClearBlobs(Guid id, string? keep)
+    private void ClearBlobs(Guid id, string? keep, string? workingBase = null)
     {
         foreach (string file in Directory.EnumerateFiles(EntryDirectory(id), "*.blob"))
-            if (IsBlob(file) && !string.Equals(file, keep, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal))
+            if (IsBlob(file) && !string.Equals(file, keep, StringComparison.OrdinalIgnoreCase) &&
+                !string.Equals(file, workingBase, StringComparison.OrdinalIgnoreCase))
                 File.Delete(file);
     }
 
@@ -285,7 +343,10 @@ public sealed class WorksOfflineFileCache
         WorksSdk.Error("OFFLINE_QUOTA", "offline-files", "离线文件缓存的空间不足。", "在离线文件列表移除不再需要的副本后重试。");
 }
 
-internal sealed record OfflineIndex(int Schema, ImmutableArray<WorksOfflineFile> Files);
+internal sealed record OfflineIndex(int Schema, ImmutableArray<WorksOfflineFile> Files)
+{
+    public ImmutableArray<OfflineCheckout> Edits { get; init; } = [];
+}
 
 [JsonSourceGenerationOptions(JsonSerializerDefaults.Web, GenerationMode = JsonSourceGenerationMode.Metadata)]
 [JsonSerializable(typeof(OfflineIndex))]

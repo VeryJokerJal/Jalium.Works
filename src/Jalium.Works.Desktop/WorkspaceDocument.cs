@@ -12,6 +12,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
 
     internal DocumentSession Session { get; } = session;
     internal SharedDocumentStorage? SharedStorage { get; init; }
+    internal OfflineDocumentStorage? OfflineStorage { get; init; }
     internal SharedDocumentPreview? SharedPreview { get; init; }
     internal SharedReviewWorkspace? SharedReview => SharedPreview?.Review;
     internal SharedDocumentConnection? PresenceConnection => SharedStorage?.Connection ?? SharedPreview?.Connection;

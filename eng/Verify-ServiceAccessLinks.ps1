@@ -149,6 +149,11 @@ try {
     Verify 'upload-crash-tail' '--upload-crash-tail'
     $service = Start-Service 'uploads-restart'
     Verify 'upload-resume' '--upload-resume'
+    Verify 'offline-edit-pin' '--offline-edit-pin'
+    Stop-OwnedProcess $service
+    Verify 'offline-edit-change' '--offline-edit-change'
+    $service = Start-Service 'offline-edit-restart'
+    Verify 'offline-edit-sync' '--offline-edit-sync'
 }
 finally { Stop-OwnedProcess $service }
 

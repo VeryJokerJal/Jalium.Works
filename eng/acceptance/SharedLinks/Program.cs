@@ -46,6 +46,21 @@ if (args.Contains("--offline-files"))
     await OfflineFileSpaceProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp, folder);
     return;
 }
+if (args.Contains("--offline-edit-pin"))
+{
+    await OfflineEditingProof.PinAsync(ownerHttp, memberHttp, folder);
+    return;
+}
+if (args.Contains("--offline-edit-change"))
+{
+    await OfflineEditingProof.ChangeOfflineAsync(folder);
+    return;
+}
+if (args.Contains("--offline-edit-sync"))
+{
+    await OfflineEditingProof.SynchronizeAsync(ownerHttp, memberHttp, folder);
+    return;
+}
 if (args.Contains("--upload-pause"))
 {
     await ResumableUploadProof.PauseAsync(ownerHttp, folder);

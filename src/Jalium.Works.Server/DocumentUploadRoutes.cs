@@ -33,6 +33,14 @@ internal static class DocumentUploadRoutes
             return document;
         }).WithAudit(RemoteServiceOperation.ImportDocument);
 
+        uploads.MapPost("/{id:guid}/complete-revision", async (HttpContext context, DocumentUploadStore store, Guid id, CancellationToken token) =>
+        {
+            var request = await DocumentRoutes.ReadJson(context, WorksProtocolJson.Default.RemoteBeginDocumentUpload, token, 8192);
+            var receipt = await store.CompleteRevisionAsync(principal(context), id, request, token);
+            ServiceAuditScope.SetResource(context, receipt.DocumentId, receipt.Version.Revision);
+            return receipt;
+        }).WithAudit(RemoteServiceOperation.EditDocument);
+
         uploads.MapDelete("/{id:guid}", async (HttpContext context, DocumentUploadStore store, Guid id, CancellationToken token) =>
         {
             ServiceAuditScope.SetResource(context, id);

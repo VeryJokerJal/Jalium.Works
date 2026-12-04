@@ -28,16 +28,19 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OfflineRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(UploadRow))]
     public RemoteFilesWorkspace(string workspaceDirectory, Func<string, Task> openCopy,
-        Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
+        Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline,
+        Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> openOfflineEditing, Action<WorksOfflineCatalog> applyOfflineCatalog,
+        Func<WorksOfflineFile, Task<bool>> confirmOfflineRemoval, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
         Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> openSharedPreview)
     {
         _openSharedEditor = openSharedEditor;
         _openSharedPreview = openSharedPreview;
-        _view = new(this, workspaceDirectory, openCopy, openOffline, _lifetime.Token);
+        _view = new(this, workspaceDirectory, openCopy, openOffline, openOfflineEditing, applyOfflineCatalog, confirmOfflineRemoval, _lifetime.Token);
         Unloaded += OnUnloaded;
     }
 
     public object TemplateState => _view;
+    internal void ReloadOfflineCatalog() => _view.ReloadOfflineCatalog();
 
     public override void OnApplyTemplate()
     {
@@ -93,7 +96,9 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         private string _endpoint = "http://127.0.0.1:5184/", _profile = "default", _status = "", _query = "", _newName = "", _fileName = "", _subject = "";
 
         internal View(RemoteFilesWorkspace owner, string workspaceDirectory, Func<string, Task> openCopy,
-            Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline, CancellationToken lifetime)
+            Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline,
+            Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> openOfflineEditing, Action<WorksOfflineCatalog> applyOfflineCatalog,
+            Func<WorksOfflineFile, Task<bool>> confirmOfflineRemoval, CancellationToken lifetime)
         {
             _owner = owner;
             _copyDirectory = Path.Combine(workspaceDirectory, "ServiceCopies");
@@ -102,6 +107,9 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             _offlineCache = new(Path.Combine(workspaceDirectory, "OfflineFiles"));
             _uploadDirectory = Path.Combine(workspaceDirectory, "PendingUploads");
             _openOffline = openOffline;
+            _openOfflineEditing = openOfflineEditing;
+            _applyOfflineCatalog = applyOfflineCatalog;
+            _confirmOfflineRemoval = confirmOfflineRemoval;
             ToggleOffline = Command(ToggleOfflineAsync, () => true);
             SaveOffline = Command(PinOfflineAsync, () => ActiveFile && _files is not null);
             SyncOffline = Command(SyncOfflineAsync, () => _files is not null && OfflineRows.Length != 0);
@@ -537,12 +545,12 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             catch (OperationCanceledException)
             {
                 if (!_lifetime.IsCancellationRequested)
-                    Status = _uploading ? "上传已暂停，可在待上传列表继续。" :
+                    Status = _showOffline ? "离线文件操作已暂停，本机修改仍已保留。" : _uploading ? "上传已暂停，可在待上传列表继续。" :
                         _transferProgress is { CompletedBytes: > 0 } ? "下载已暂停。重新下载到相同位置或同步离线文件可继续。" : "操作已取消或超时。";
             }
             catch (Exception error) when ((_uploading || _transferProgress is { CompletedBytes: > 0 }) && error is IOException or HttpRequestException)
             {
-                Status = _uploading ? "上传中断。检查网络和原文件后，可在待上传列表继续。" :
+                Status = _showOffline ? "离线同步中断。重新连接后可继续。" : _uploading ? "上传中断。检查网络和原文件后，可在待上传列表继续。" :
                     "下载中断。检查网络和磁盘空间后可继续下载。";
             }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException)
@@ -565,7 +573,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             foreach (var item in Lists) item.Open.Requery();
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();
-            foreach (var item in OfflineRows) { item.Open.Requery(); item.Remove.Requery(); }
+            foreach (var item in OfflineRows) { item.Open.Requery(); item.Edit.Requery(); item.Remove.Requery(); }
             foreach (var item in UploadRows) { item.Continue.Requery(); item.Discard.Requery(); }
         }
 

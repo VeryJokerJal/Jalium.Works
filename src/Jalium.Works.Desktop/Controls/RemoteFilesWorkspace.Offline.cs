@@ -5,13 +5,16 @@ namespace Jalium.Works.Desktop;
 
 internal sealed partial class RemoteFilesWorkspace
 {
-    private sealed record OfflineRow(string Title, string Detail, string Icon, string OpenName, string RemoveName,
-        WorksCommand Open, WorksCommand Remove);
+    private sealed record OfflineRow(string Title, string Detail, string Icon, string OpenName, string EditName, string EditCaption, string RemoveName,
+        Visibility EditVisible, WorksCommand Open, WorksCommand Edit, WorksCommand Remove);
 
     private sealed partial class View
     {
         private readonly WorksOfflineFileCache _offlineCache;
         private readonly Func<Stream, WorksOfflineFile, CancellationToken, Task> _openOffline;
+        private readonly Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> _openOfflineEditing;
+        private readonly Action<WorksOfflineCatalog> _applyOfflineCatalog;
+        private readonly Func<WorksOfflineFile, Task<bool>> _confirmOfflineRemoval;
         private bool _showOffline;
         private WorksDownloadProgress? _transferProgress;
 
@@ -27,6 +30,11 @@ internal sealed partial class RemoteFilesWorkspace
         public Visibility OfflineEmpty => UiState.Visible(OfflineRows.Length == 0);
         public Visibility OfflineSyncVisible => UiState.Visible(_showOffline && _files is not null && OfflineRows.Length != 0);
 
+        internal void ReloadOfflineCatalog()
+        {
+            if (_showOffline && _operation is null) _ = RunAsync(LoadOfflineAsync);
+        }
+
         private async Task ToggleOfflineAsync(CancellationToken token)
         {
             if (!_showOffline) await LoadOfflineAsync(token);
@@ -39,6 +47,7 @@ internal sealed partial class RemoteFilesWorkspace
         private async Task LoadOfflineAsync(CancellationToken token)
         {
             var catalog = await _offlineCache.InspectAsync(token);
+            _applyOfflineCatalog(catalog);
             OfflineRows = [.. catalog.Files.OrderBy(file => file.Name, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(file => file.Id).Select(CreateOfflineRow)];
             OfflineUsage = $"{LocalBytes(catalog.UsedBytes)} / {LocalBytes(catalog.MaximumBytes)}";
@@ -52,8 +61,17 @@ internal sealed partial class RemoteFilesWorkspace
         {
             string label = file.Version is { } saved ? $"修订 {saved.Revision} · {LocalBytes(saved.Bytes)}" : "等待下载";
             if (file.Version is not null && file.PendingVersion is not null) label += " · 更新待继续";
-            return new(file.Name, $"{label} · {file.Account.ServiceAddress.Host}", Glyph(file.Kind),
-                $"打开离线文件 {file.Name}", $"移除离线文件 {file.Name}",
+            string status = file.Editing switch
+            {
+                { HasPendingChanges: true, WriteAccessUnavailable: true } => " · 已保留本机修改",
+                { HasPendingChanges: true } => " · 离线待同步",
+                { IsConflictCopy: true } => " · 已保存冲突副本",
+                _ => ""
+            };
+            bool edit = file.Editing is not null || WorksOfflineFileCache.CanStartEdit(file);
+            return new(file.Name, $"{label}{status} · {file.Account.ServiceAddress.Host}", Glyph(file.Kind),
+                $"打开离线文件 {file.Name}", $"编辑离线文件 {file.Name}", file.Editing?.IsConflictCopy == true ? "编辑冲突副本" : "编辑",
+                $"移除离线文件 {file.Name}", UiState.Visible(edit),
                 Command(async token =>
                 {
                     var copy = await _offlineCache.OpenReadAsync(file.Id, token);
@@ -61,9 +79,11 @@ internal sealed partial class RemoteFilesWorkspace
                     await _openOffline(input, copy.File, token);
                     Status = "已打开离线副本。";
                 }, () => file.Version is not null),
+                Command(token => _openOfflineEditing(_offlineCache, file, token), () => edit),
                 Command(async token =>
                 {
-                    await _offlineCache.RemoveAsync(file.Id, token);
+                    if (!await _confirmOfflineRemoval(file)) return;
+                    await _offlineCache.RemoveAsync(file.Id, discardEdits: file.Editing?.HasPendingChanges == true, token);
                     await LoadOfflineAsync(token);
                     Status = "已移除本机离线副本。";
                 }, () => true));
@@ -79,16 +99,25 @@ internal sealed partial class RemoteFilesWorkspace
         private async Task SyncOfflineAsync(CancellationToken token)
         {
             if (_files is not { } remote) return;
-            var result = await _offlineCache.SynchronizeAsync(remote, TransferProgress(), token);
+            var result = await _offlineCache.SynchronizeEditingAsync(remote, TransferProgress(), UploadProgress(), token);
             await LoadOfflineAsync(token);
+            if (result.ConflictCopies != 0 || result.Uploaded != 0) await RefreshAsync(token);
             Status = $"已更新 {result.Updated} 个文件，{result.Current} 个文件已是最新。" +
-                (result.Unavailable == 0 ? "" : $" {result.Unavailable} 个文件当前无法同步。");
+                (result.Uploaded == 0 ? "" : $" 已提交 {result.Uploaded} 个离线修订。") +
+                (result.ConflictCopies == 0 ? "" : $" 已保留 {result.ConflictCopies} 个冲突副本。") +
+                (result.PendingEdits == 0 ? "" : $" {result.PendingEdits} 份本机修改待同步。") +
+                (result.Unavailable == 0 ? "" : $" {result.Unavailable} 个原文件当前不可访问。");
         }
 
         private IProgress<WorksDownloadProgress> TransferProgress()
         {
             var operation = _operation;
-            return new Progress<WorksDownloadProgress>(progress => ReportTransfer(operation, progress));
+            return new Progress<WorksDownloadProgress>(progress =>
+            {
+                if (operation is null || !ReferenceEquals(operation, _operation)) return;
+                _uploading = false;
+                ReportTransfer(operation, progress);
+            });
         }
 
         private void ReportTransfer(CancellationTokenSource? operation, WorksDownloadProgress progress)

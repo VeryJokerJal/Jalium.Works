@@ -143,19 +143,19 @@ internal sealed partial class WorkspaceModel
         AddSession(document, activate: true);
     }
 
-    private async Task<bool> SaveSharedCopyAsync(DocumentTab tab)
+    private async Task<bool> SaveEditingCopyAsync(DocumentTab tab, string title, bool conflict)
     {
         var picker = new SaveFileDialog
         {
-            Title = "保存共享编辑副本",
-            FileName = tab.Title + (tab.Document.SharedStorage?.Draft.HasConflict == true ? "（冲突副本）" : "") + ".jwork",
+            Title = title,
+            FileName = tab.Title + (conflict ? "（冲突副本）" : "") + ".jwork",
             DefaultExt = ".jwork", Filter = "Works 文件|*.jwork"
         };
         if (picker.ShowDialog(_window) != true) return false;
         string target = Path.GetFullPath(picker.FileName);
         if (Path.GetExtension(target).Length == 0) target += ".jwork";
         if (!Path.GetExtension(target).Equals(".jwork", StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("共享编辑副本使用 .jwork 扩展名。");
+            throw new InvalidOperationException("编辑副本使用 .jwork 扩展名。");
         string temporary = target + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {

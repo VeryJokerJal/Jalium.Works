@@ -865,6 +865,19 @@ var document = await DocumentStore.OpenAsync(content, offline.File.Version!.Name
     readOnly: true, cancellationToken: token);
 ```
 
+### 离线编辑与同步
+
+`WorksOfflineFileCache.OpenEditingAsync` 打开已固定的文字文档、工作簿或演示文稿。此前同步过的编辑权限用于开始本机工作副本。`SaveEditingAsync` 将当前编辑快照原子保存为 JWORK，并记录基线版本和待提交标识。缓存同时计入固定制品、下载暂存及本机编辑副本的字节数。宿主可通过 `InspectAsync` 查看本地保存、待同步、写入权限和冲突状态。
+
+```csharp
+var working = await cache.OpenEditingAsync(pinned.Id, token);
+// 用应用 SDK 或 DocumentSession 编辑 working.Document。
+await cache.SaveEditingAsync(working, token);
+var synced = await cache.SynchronizeEditingAsync(fileSpaceClient, cancellationToken: token);
+```
+
+同步核对原服务和账户，更新写权限，按原基线提交编辑快照。重试复用暂存的分块和提交回执。一次提交完成前保存的新修改可以在之后继续同步。基线仍为当前修订时，编辑生成原文档的新修订。远端已有更新时，服务创建独立的个人冲突副本，后续本机修改沿用该副本。回收或撤权时保留可另存的本地工作副本。已有版本由文件历史保存。 [服务权限与冲突协议](Service.md#离线修订)
+
 ### 断点上传
 
 `WorksDocumentClient.UploadFileAsync(path, idempotencyKey)` 分块上传本地文档。用同一个幂等键重试，SDK 根据服务回执从已确认的字节继续。进度报告已确认字节和总字节，结果的 `ReusedBytes` 为本次调用沿用的字节数。

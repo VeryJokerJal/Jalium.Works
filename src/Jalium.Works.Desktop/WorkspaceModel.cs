@@ -182,7 +182,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
     private TasksWorkspace TasksPane => _tasks ??= new TasksWorkspace { StoragePath = CalendarStoragePath, OpenMailCommand = OpenTaskMailCommand };
     private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Storage.Folder, path => Run(() => OpenPathAsync(path)),
-        OpenOfflineFileAsync, OpenSharedEditorAsync, OpenSharedPreviewAsync);
+        OpenOfflineFileAsync, OpenOfflineEditingAsync, ApplyOfflineCatalog, ConfirmOfflineRemovalAsync, OpenSharedEditorAsync, OpenSharedPreviewAsync);
 
     private void OpenPersonalWorkspace(WorkspacePage page)
     {
@@ -664,10 +664,17 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             string? password = null;
+            if (tab.Document.OfflineStorage is { } offline)
+            {
+                if (setPassword) return false;
+                if (saveAs) return await SaveEditingCopyAsync(tab, "保存离线编辑副本", offline.Status?.IsConflictCopy == true);
+                await SaveOfflineEditorAsync(tab, offline, report: true);
+                return !confirmExit || !tab.Session.IsDirty;
+            }
             if (tab.Document.SharedStorage is { } shared)
             {
                 if (setPassword) return false;
-                if (saveAs) return await SaveSharedCopyAsync(tab);
+                if (saveAs) return await SaveEditingCopyAsync(tab, "保存共享编辑副本", shared.Draft.HasConflict);
                 if (!shared.CanAct(tab.Session)) return !shared.HasChanges(tab.Session);
                 if (!shared.IsConnected)
                 {
@@ -1151,6 +1158,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 if (tab.Session.IsReadOnly || tab.Session.IsPasswordProtected || tab.Busy)
                     continue;
                 var document = tab.Document;
+                if (document.OfflineStorage is { } offline)
+                {
+                    await SaveOfflineEditorAsync(tab, offline, report: false);
+                    continue;
+                }
                 if (document.SharedStorage is { } shared)
                 {
                     await CheckpointSharedDraftAsync(tab, shared);

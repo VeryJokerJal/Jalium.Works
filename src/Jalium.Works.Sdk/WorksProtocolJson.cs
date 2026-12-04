@@ -11,6 +11,7 @@ namespace Jalium.Works.Sdk;
 [JsonSerializable(typeof(RemoteBeginDocumentUpload))]
 [JsonSerializable(typeof(RemoteCancelDocumentUpload))]
 [JsonSerializable(typeof(RemoteDocumentUpload))]
+[JsonSerializable(typeof(RemoteRevisionUploadReceipt))]
 [JsonSerializable(typeof(RemoteDocumentVersion))]
 [JsonSerializable(typeof(RemoteDocumentCapabilities))]
 [JsonSerializable(typeof(RemoteVersionPage))]

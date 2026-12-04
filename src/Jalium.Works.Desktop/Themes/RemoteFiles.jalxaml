@@ -271,8 +271,10 @@
     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="13,9">
       <DockPanel LastChildFill="True">
         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
-          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="打开" Height="32" Command="{Binding Open}"
+          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="只读打开" Height="32" Command="{Binding Open}"
                           AccessibleName="{Binding OpenName}" Margin="0,0,6,0" />
+          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="{Binding EditCaption}" Height="32" Command="{Binding Edit}"
+                          AccessibleName="{Binding EditName}" Visibility="{Binding EditVisible}" Margin="0,0,6,0" />
           <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74D;" Height="32" Width="36"
                           Command="{Binding Remove}" AccessibleName="{Binding RemoveName}" ToolTip="移除本机离线副本" />
         </StackPanel>
@@ -518,7 +520,7 @@
                 </StackPanel>
                 <StackPanel>
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="本机缓存" FontSize="17" />
-                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="可在断开连接后打开，编辑时可另存副本。"
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="本机编辑可离线保存，连接后可同步。"
                              TextWrapping="Wrap" Margin="0,4,0,0" />
                 </StackPanel>
               </DockPanel>

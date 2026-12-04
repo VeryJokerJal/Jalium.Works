@@ -53,15 +53,20 @@ internal sealed partial class DocumentArchive
             {
                 if (await FindImportAsync(caller.TenantId, id, token) is { } prior)
                     return ImportReplay(prior, caller, signature);
-                string tenant = Tenant(caller.TenantId);
-                if (Directory.Exists(tenant) && Directory.EnumerateDirectories(tenant)
-                    .Where(folder => File.Exists(Path.Combine(folder, "versions.json"))).Take(MaximumDocuments).Count() >= MaximumDocuments)
-                    throw Limit("租户的文档数量已达到上限。");
+                RequireDocumentCapacity(caller.TenantId);
                 await Commit(record, temporary, token);
                 return Describe(record, RemoteDocumentRole.Owner);
             }, token);
         }
         finally { EndWork(temporary); }
+    }
+
+    private void RequireDocumentCapacity(Guid tenantId)
+    {
+        string tenant = Tenant(tenantId);
+        if (Directory.Exists(tenant) && Directory.EnumerateDirectories(tenant)
+            .Where(folder => File.Exists(Path.Combine(folder, "versions.json"))).Take(MaximumDocuments).Count() >= MaximumDocuments)
+            throw Limit("租户的文档数量已达到上限。");
     }
 
     internal Task<RemoteDocument> GetAsync(ServicePrincipal caller, Guid id, CancellationToken token) => Locked(async () =>

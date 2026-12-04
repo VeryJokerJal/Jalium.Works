@@ -182,7 +182,12 @@ internal sealed partial class RemoteFilesWorkspace
         private IProgress<WorksUploadProgress> UploadProgress()
         {
             var operation = _operation;
-            return new Progress<WorksUploadProgress>(progress => ReportTransfer(operation, new(progress.ConfirmedBytes, progress.TotalBytes)));
+            return new Progress<WorksUploadProgress>(progress =>
+            {
+                if (operation is null || !ReferenceEquals(operation, _operation)) return;
+                _uploading = true;
+                ReportTransfer(operation, new(progress.ConfirmedBytes, progress.TotalBytes));
+            });
         }
 
         private static string UploadRecordPath(string directory, PendingWorkspaceUpload pending) =>

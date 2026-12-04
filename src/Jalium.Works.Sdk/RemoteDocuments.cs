@@ -18,6 +18,12 @@ public sealed record RemoteDocumentVersion(long Revision, string Name, Guid Mode
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public RemoteSourceFileProperties? SourceFile { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? ConflictOf { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public long? ConflictBaseRevision { get; init; }
 }
 
 public sealed record RemoteDocument(Guid Id, string Name,
