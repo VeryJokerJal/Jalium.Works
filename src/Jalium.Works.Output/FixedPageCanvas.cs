@@ -104,10 +104,12 @@ internal sealed class FixedPageRecording(CancellationToken token) : FixedPageCan
     private const int MaximumBytes = 48 * 1024 * 1024;
     private readonly List<Action<FixedPageCanvas>> _commands = [];
     private readonly HashSet<ReadOnlyMemory<byte>> _fontSources = [];
+    private HashSet<DecodedRaster>? _imageSources;
     private int _depth;
 
     private int _drawingBytes;
     internal long EstimatedBytes => _drawingBytes + _fontSources.Sum(source => (long)source.Length);
+    internal long ImageBytes => _imageSources?.Sum(image => (long)image.Pixels.Length) ?? 0;
 
     internal void Replay(FixedPageCanvas target, CancellationToken cancellation)
     {
@@ -145,8 +147,11 @@ internal sealed class FixedPageRecording(CancellationToken token) : FixedPageCan
     internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false) =>
         Add(target => target.DrawPath(path, fill, stroke, evenOdd), path.Length * 32L);
 
-    internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity) =>
+    internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity)
+    {
+        (_imageSources ??= new(ReferenceEqualityComparer.Instance)).Add(image);
         Add(target => target.DrawImage(image, bounds, opacity));
+    }
     internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity) =>
         Add(target => target.DrawPicturePaths(paths, bounds, opacity), paths.Sum(path => 96L + path.Segments.Length * 32L));
 

@@ -19,17 +19,16 @@ public sealed class WordPageTextLayout
     private readonly Dictionary<Guid, int> _paragraphIndices;
     private readonly ImmutableArray<WordTextLineGeometry> _lines;
 
-    internal WordPageTextLayout(DocumentSnapshot snapshot, int pageNumber, WordTextPageGeometry geometry, CancellationToken token)
+    internal WordPageTextLayout(DocumentSnapshot snapshot, int pageNumber, WordTextPageGeometry geometry, CancellationToken token,
+        TextSource? textSource = null)
     {
-        var document = (TextDocument)snapshot.Document;
-        DocumentId = document.Id;
+        DocumentId = snapshot.Document.Id;
         Revision = snapshot.Revision;
         PageNumber = pageNumber;
         Bounds = new(0, 0, geometry.Width, geometry.Height);
-        _paragraphs = [.. new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs)];
-        _paragraphIndices = new(_paragraphs.Length);
-        for (int index = 0; index < _paragraphs.Length; index++)
-            _paragraphIndices.Add(_paragraphs[index].Id, index);
+        textSource ??= new((TextDocument)snapshot.Document, token);
+        _paragraphs = textSource.Paragraphs;
+        _paragraphIndices = textSource.Indices;
 
         var boundaries = new Dictionary<Guid, (int[] Elements, int Length)>();
         var lines = ImmutableArray.CreateBuilder<WordTextLineGeometry>(geometry.Lines.Length);
@@ -67,6 +66,27 @@ public sealed class WordPageTextLayout
     public long Revision { get; }
     public int PageNumber { get; }
     public LayoutRect Bounds { get; }
+
+    internal long EstimatedGeometryBytes => _lines.Sum(line => 64L + line.Clusters.Length * 24L);
+
+    internal sealed class TextSource
+    {
+        internal TextSource(TextDocument document, CancellationToken token)
+        {
+            var paragraphs = new List<TextParagraph>();
+            Indices = new();
+            foreach (var paragraph in new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs))
+            {
+                token.ThrowIfCancellationRequested();
+                Indices.Add(paragraph.Id, paragraphs.Count);
+                paragraphs.Add(paragraph);
+            }
+            Paragraphs = paragraphs.ToArray();
+        }
+
+        internal TextParagraph[] Paragraphs { get; }
+        internal Dictionary<Guid, int> Indices { get; }
+    }
 
     /// <summary>Returns the source caret nearest the point on the visible text, with optional snapping beyond the line.</summary>
     public WordPageCaret? HitTest(LayoutPoint point, bool snapToText = false)

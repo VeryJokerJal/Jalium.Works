@@ -98,19 +98,36 @@ internal static partial class PngPageWriter
     {
         var surface = new FixedRasterSurface(TileWidth + Guard * 2, TileHeight + Guard * 2);
         var pageToDevice = PageToDevice(receipt);
-        return WriteTilesAsync(output, receipt, DrawTile, token);
+        return WriteTilesAsync(output, receipt, (tile, band) =>
+            DrawManagedTile(surface, tile, band, pageToDevice, draw, token, binary), token);
+    }
 
-        void DrawTile(PngTile tile, byte[] band)
+    internal static byte[] RenderManagedPixels(PngPageReceipt receipt,
+        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var pixels = new byte[checked(receipt.PixelWidth * receipt.PixelHeight * 4)];
+        var surface = new FixedRasterSurface(TileWidth + Guard * 2, TileHeight + Guard * 2);
+        var pageToDevice = PageToDevice(receipt);
+        foreach (var tile in Tiles(receipt))
         {
-            surface.MoveTo(tile.OriginX, tile.OriginY);
-            draw(surface, pageToDevice, token);
-            const int stride = (TileWidth + Guard * 2) * 4;
-            for (int y = 0; y < tile.Rows; y++)
-            {
-                var row = band.AsSpan(y * tile.BandStride + tile.BandOffset, tile.RowBytes);
-                surface.Pixels.Slice((tile.SourceY + y) * stride + tile.SourceX * 4, tile.RowBytes).CopyTo(row);
-                if (binary) PresentationPrintColorConversion.QuantizeRgba(row);
-            }
+            token.ThrowIfCancellationRequested();
+            DrawManagedTile(surface, tile, pixels.AsSpan(tile.OutputY * tile.BandStride), pageToDevice, draw, token, binary: false);
+        }
+        return pixels;
+    }
+
+    private static void DrawManagedTile(FixedRasterSurface surface, PngTile tile, Span<byte> band, Matrix3x2 pageToDevice,
+        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary)
+    {
+        surface.MoveTo(tile.OriginX, tile.OriginY);
+        draw(surface, pageToDevice, token);
+        const int stride = (TileWidth + Guard * 2) * 4;
+        for (int y = 0; y < tile.Rows; y++)
+        {
+            var row = band.Slice(y * tile.BandStride + tile.BandOffset, tile.RowBytes);
+            surface.Pixels.Slice((tile.SourceY + y) * stride + tile.SourceX * 4, tile.RowBytes).CopyTo(row);
+            if (binary) PresentationPrintColorConversion.QuantizeRgba(row);
         }
     }
 

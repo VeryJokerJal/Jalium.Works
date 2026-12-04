@@ -93,11 +93,6 @@ internal static partial class PngPageWriter
     {
         int width = receipt.PixelWidth, height = receipt.PixelHeight;
         int rowBytes = checked(width * 4);
-        double scale = receipt.Dpi / 72;
-        double left = DevicePixels(receipt.Region.X, receipt.Dpi), top = DevicePixels(receipt.Region.Y, receipt.Dpi);
-        int originX = (int)Math.Floor(left), originY = (int)Math.Floor(top);
-        int endX = originX + width, endY = originY + height;
-        float phaseX = (float)(left - originX), phaseY = (float)(top - originY);
         byte[] row = new byte[rowBytes + 1];
         byte[] band = new byte[rowBytes * Math.Min(height, TileHeight)];
 
@@ -114,20 +109,12 @@ internal static partial class PngPageWriter
         using var chunks = new ImageDataStream(output, token);
         await using (var compressed = new ZLibStream(chunks, CompressionLevel.Fastest, leaveOpen: true))
         {
-            // Clip on a fixed page-space grid to keep pixel-aligned crops identical to the full page.
-            for (int tileY = originY / TileHeight * TileHeight; tileY < endY; tileY += TileHeight)
+            foreach (var tile in Tiles(receipt))
             {
-                int firstY = Math.Max(originY, tileY), lastY = Math.Min(endY, tileY + TileHeight);
-                int rows = lastY - firstY;
-                for (int tileX = originX / TileWidth * TileWidth; tileX < endX; tileX += TileWidth)
-                {
-                    token.ThrowIfCancellationRequested();
-                    int firstX = Math.Max(originX, tileX), lastX = Math.Min(endX, tileX + TileWidth);
-                    draw(new(tileX - Guard, tileY - Guard, (float)scale, phaseX, phaseY,
-                        firstX - tileX + Guard, firstY - tileY + Guard, (lastX - firstX) * 4, rows,
-                        (firstX - originX) * 4, rowBytes), band);
-                }
-                for (int y = 0; y < rows; y++)
+                token.ThrowIfCancellationRequested();
+                draw(tile, band);
+                if (tile.BandOffset + tile.RowBytes != rowBytes) continue;
+                for (int y = 0; y < tile.Rows; y++)
                 {
                     band.AsSpan(y * rowBytes, rowBytes).CopyTo(row.AsSpan(1));
                     await compressed.WriteAsync(row, token).ConfigureAwait(false);
@@ -137,8 +124,30 @@ internal static partial class PngPageWriter
         await WriteChunkAsync(output, EndTag, ReadOnlyMemory<byte>.Empty, token).ConfigureAwait(false);
     }
 
+    // The fixed page-space grid keeps pixel-aligned regions identical to the corresponding full page.
+    private static IEnumerable<PngTile> Tiles(PngPageReceipt receipt)
+    {
+        double left = DevicePixels(receipt.Region.X, receipt.Dpi), top = DevicePixels(receipt.Region.Y, receipt.Dpi);
+        int originX = (int)Math.Floor(left), originY = (int)Math.Floor(top);
+        int endX = originX + receipt.PixelWidth, endY = originY + receipt.PixelHeight;
+        float scale = (float)(receipt.Dpi / 72), phaseX = (float)(left - originX), phaseY = (float)(top - originY);
+        int stride = receipt.PixelWidth * 4;
+        for (int tileY = originY / TileHeight * TileHeight; tileY < endY; tileY += TileHeight)
+        {
+            int firstY = Math.Max(originY, tileY);
+            int rows = Math.Min(endY, tileY + TileHeight) - firstY;
+            for (int tileX = originX / TileWidth * TileWidth; tileX < endX; tileX += TileWidth)
+            {
+                int firstX = Math.Max(originX, tileX);
+                yield return new(tileX - Guard, tileY - Guard, scale, phaseX, phaseY,
+                    firstX - tileX + Guard, firstY - tileY + Guard, (Math.Min(endX, tileX + TileWidth) - firstX) * 4,
+                    rows, (firstX - originX) * 4, stride, firstY - originY);
+            }
+        }
+    }
+
     private readonly record struct PngTile(int OriginX, int OriginY, float Scale, float PhaseX, float PhaseY,
-        int SourceX, int SourceY, int RowBytes, int Rows, int BandOffset, int BandStride);
+        int SourceX, int SourceY, int RowBytes, int Rows, int BandOffset, int BandStride, int OutputY);
 
     private static byte[] Header(int width, int height)
     {

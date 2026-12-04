@@ -6,7 +6,6 @@ using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
-using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
@@ -19,7 +18,7 @@ public sealed partial class WordPageView : Control, IDisposable
     private readonly PageTools _tools;
     private readonly LatestUiRequest _layoutRequest = new();
     private readonly LatestUiRequest _pageRequest = new();
-    private FixedPdfPages? _pages;
+    private WordPagePreview? _pages;
     private DocumentSnapshot? _snapshot;
     private TextBox? _pageInput;
     private Image? _pageImage;
@@ -82,16 +81,12 @@ public sealed partial class WordPageView : Control, IDisposable
         using var request = _layoutRequest.Begin();
         if (request is null) return;
         _tools.Message = "正在计算页面…";
-        FixedPdfPages? opened = null;
         try
         {
-            var pdf = await DocumentOutput.RenderPdfAsync(snapshot, "Jalium Works", request.Token).ConfigureAwait(false);
-            var loaded = await FixedPdfPages.OpenAsync(pdf.Bytes, request.Token).ConfigureAwait(false);
-            opened = loaded;
+            var loaded = await WordSdk.BuildPagePreviewAsync(snapshot, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 _pages = loaded;
-                opened = null;
                 int requested = _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view) : page);
                 _outlinePage = null;
                 _ = RenderAsync(Math.Min(requested, loaded.PageCount - 1));
@@ -103,7 +98,6 @@ public sealed partial class WordPageView : Control, IDisposable
             await UiState.PublishAsync(Dispatcher, request, () =>
                 _tools.Message = $"无法打开页面视图。{error.Message}").ConfigureAwait(false);
         }
-        finally { opened?.Dispose(); }
     }
 
     private async Task RenderAsync(int page)
@@ -114,21 +108,21 @@ public sealed partial class WordPageView : Control, IDisposable
         if (_page != page)
         {
             FinishTextDrag();
-            _textPageRequest.Cancel();
             ReplaceImage(null);
         }
         _page = page;
-        if (_textLayout?.PageNumber != page + 1 && _snapshot is { } snapshot) _ = LoadTextPageAsync(snapshot, page);
         UpdateNavigation();
         _tools.Message = "正在渲染页面…";
         try
         {
-            var frame = await pages.RenderPreviewAsync(page, _zoom, request.Token).ConfigureAwait(false);
+            var frame = await pages.RenderPageAsync(page + 1, _zoom, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
-                var image = BitmapImage.FromDecodedImage(frame.Image);
-                _tools.PageWidth = frame.DisplaySize.Width;
-                _tools.PageHeight = frame.DisplaySize.Height;
+                var image = BitmapImage.FromDecodedImage(new DecodedImage(frame.RgbaPixels, frame.PixelWidth,
+                    frame.PixelHeight, frame.PixelWidth * 4, NativePixelFormat.Rgba8));
+                _tools.PageWidth = frame.DisplayWidth;
+                _tools.PageHeight = frame.DisplayHeight;
+                _textLayout = frame.TextLayout;
                 ReplaceImage(image);
                 _tools.Message = "";
                 ApplyRestoredViewport();
@@ -248,7 +242,7 @@ public sealed partial class WordPageView : Control, IDisposable
     {
         _tools.PageNumber = _pages is null ? "" : (_page + 1).ToString(CultureInfo.InvariantCulture);
         _tools.PageCount = _pages is { } pages ? $"/  {pages.PageCount:N0}" : "";
-        _tools.PageLabel = _pages is { } pdf ? $"分页页面，第 {_page + 1} 页，共 {pdf.PageCount} 页" : "分页页面";
+        _tools.PageLabel = _pages is { } layout ? $"分页页面，第 {_page + 1} 页，共 {layout.PageCount} 页" : "分页页面";
         _tools.UpdateCommands();
     }
 
@@ -257,7 +251,6 @@ public sealed partial class WordPageView : Control, IDisposable
         _layoutRequest.Cancel();
         _pageRequest.Cancel();
         ResetTextPage();
-        _pages?.Dispose();
         _pages = null;
         _page = 0;
         _outlinePage = null;
@@ -277,7 +270,6 @@ public sealed partial class WordPageView : Control, IDisposable
         ResetPages();
         _layoutRequest.Dispose();
         _pageRequest.Dispose();
-        _textPageRequest.Dispose();
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
         PreviewKeyDown -= NavigationKey;

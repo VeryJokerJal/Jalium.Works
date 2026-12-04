@@ -1,16 +1,13 @@
 using Jalium.UI;
-using Jalium.UI.Controls;
 using Jalium.UI.Controls.Platform;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
-using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
 public sealed partial class WordPageView
 {
-    private readonly LatestUiRequest _textPageRequest = new();
     private WordPageTextLayout? _textLayout;
     private TextRangePoint? _selectionAnchor;
     private WordPageCaret? _selectionFocus;
@@ -23,31 +20,6 @@ public sealed partial class WordPageView
             _selectionAnchor is not { } anchor || _selectionFocus is not { } focus) return null;
         var (start, end) = layout.InDocumentOrder(anchor, focus.Position);
         return (start, end, focus.Position, layout.ParagraphCount(start, end));
-    }
-
-    private async Task LoadTextPageAsync(DocumentSnapshot snapshot, int page)
-    {
-        using var request = _textPageRequest.Begin();
-        if (request is null) return;
-        try
-        {
-            var layout = await WordSdk.BuildPageTextLayoutAsync(snapshot, page + 1, request.Token).ConfigureAwait(false);
-            await UiState.PublishAsync(Dispatcher, request, () =>
-            {
-                if (!ReferenceEquals(_snapshot, snapshot) || _page != page) return;
-                _textLayout = layout;
-                UpdateTextSelection();
-            }).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
-        catch (Exception error)
-        {
-            await UiState.PublishAsync(Dispatcher, request, () =>
-            {
-                if (ReferenceEquals(_snapshot, snapshot) && _page == page && _tools.PageImage is not null)
-                    _tools.Message = $"当前页无法定位文字。{error.Message}";
-            }).ConfigureAwait(false);
-        }
     }
 
     private bool BeginTextSelection(MouseButtonEventArgs args)
@@ -122,7 +94,6 @@ public sealed partial class WordPageView
 
     private void ResetTextPage()
     {
-        _textPageRequest.Cancel();
         _textLayout = null;
         ClearTextSelection();
     }

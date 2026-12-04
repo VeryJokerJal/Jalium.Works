@@ -335,6 +335,14 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 ### Word 页面选区
 
+`WordSdk.OpenPagePreviewAsync(session, revision)` 冻结当前或指定修订并计算实体页数。调用 `RenderPageAsync(pageNumber, zoom)` 获取指定页的 RGBA8 位图、显示尺寸和 `TextLayout`。像素从上到下排列，每行长度为 `PixelWidth * 4`。显示尺寸以 DIP 表示，文字位置与真实纸张尺寸以磅表示。页面视图只绘制请求的页，最近页的绘图和文字坐标可以跨缩放重用。Windows 与 Linux 的 Word 页面视图均从同一接口取图和定位文字。
+
+```csharp
+var preview = await WordSdk.OpenPagePreviewAsync(session);
+var frame = await preview.RenderPageAsync(pageNumber: 1, zoom: 1.25);
+var caret = frame.TextLayout.HitTest(new LayoutPoint(72, 90));
+```
+
 `WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符及整形簇在点击定位时保持完整。`GetSelectionBounds` 可计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
 
 桌面页面视图支持拖选，换页后按住 `Shift` 点击可扩展选区。`Ctrl+C` 复制原文。返回编辑时可在正文或单个单元格恢复相应选区。跨正文和单元格的选区返回编辑时定位到活动端点。

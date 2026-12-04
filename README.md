@@ -93,7 +93,7 @@ Word 的「段落格式」窗格可拖动标尺或输入磅值，调整左右缩
 
 在 Word 的「分节与分栏」窗格中，选择正文段落即可设置孤行控制、与下段同页、段中不分页和段前分页。`Ctrl+Enter` 插入分页符，在多栏文档中直接移到下一页。DOCX 与 JWORK 保留段落、样式及手动分页设置，页面预览、打印版式和 PDF、PNG 导出共用该分页结果。 [Word 分页接口](docs/SDK.md#word-段落分页)
 
-在 Word 的「页面视图」可以拖选正文和表格文字。换页后按住 `Shift` 点击，可将选区延伸到该页。使用 `Ctrl+C` 复制原文，或点「返回编辑」回到源文档中的对应位置。 [Word 页面选区 SDK](docs/SDK.md#word-页面选区)
+Word 的「页面视图」使用 Works 固定版式直接绘制文档。页面图像与文字坐标来自同一次分页，缩放可复用最近页面的场景。可以拖选正文和表格文字，换页后按住 `Shift` 点击延伸选区。使用「复制」或 `Ctrl+C` 复制原文，或点「返回编辑」回到源文档中的对应位置。 [Word 页面预览与选区 SDK](docs/SDK.md#word-页面选区)
 
 在 Word 的「页面 → 页眉页脚」可从光标所在的节查看和编辑页眉页脚。常规页、首页和偶数页可分别链接到前一节。面板显示内容来自哪一节，解除链接时会复制当前内容供独立修改。预览和导出按实际分页更新页码和总页数。 [Word 分节页眉页脚 SDK](docs/SDK.md#word-分节页眉页脚)
 
@@ -196,7 +196,7 @@ dotnet run --project src/Jalium.Works.Desktop --no-restore
 
 ### Linux 桌面
 
-在运行 X11 的 Linux x64 桌面会话中启用 `WorksLinuxDesktop`。文件对话框由系统 XDG Desktop Portal 提供。PDF 页面渲染使用系统 Poppler GLib 和 Cairo。Ubuntu 24.04 可安装 `libpoppler-glib8t64` 与桌面环境对应的 Portal 后端。中文字体可使用 `fonts-noto-cjk`，表情字形可使用 `fonts-noto-color-emoji`。 [Linux 桌面依赖与 Native AOT 命令](docs/Aot.md#linux-x64-桌面) · [Ubuntu 表情字体](https://packages.ubuntu.com/noble/fonts-noto-color-emoji)
+在运行 X11 的 Linux x64 桌面会话中启用 `WorksLinuxDesktop`。文件对话框由系统 XDG Desktop Portal 提供。Word 编辑器的页面视图使用 Works 自有的渲染器。Linux 上的 PDF 阅读和 PDF 打印预览使用系统 Poppler GLib 和 Cairo。Ubuntu 24.04 可安装 `libpoppler-glib8t64` 与桌面环境对应的 Portal 后端。中文字体可使用 `fonts-noto-cjk`，表情字形可使用 `fonts-noto-color-emoji`。 [Linux 桌面依赖与 Native AOT 命令](docs/Aot.md#linux-x64-桌面) · [Ubuntu 表情字体](https://packages.ubuntu.com/noble/fonts-noto-color-emoji)
 
 ```sh
 dotnet restore src/Jalium.Works.Desktop -p:WorksLinuxDesktop=true --locked-mode
