@@ -5,7 +5,6 @@ using System.Runtime.InteropServices;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Controls.Platform;
-using Jalium.UI.Documents;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
@@ -450,27 +449,6 @@ public partial class PdfReader : DocumentPane
         e.Handled = true;
     }
 
-    internal void Print(string title)
-    {
-        if (_pdf is not { } input)
-            return;
-        if (_access?.Info.MayPrint != true)
-        {
-            Report?.Invoke("当前 PDF 权限禁止打印。");
-            return;
-        }
-        try
-        {
-            var dialog = new PrintDialog { MinPage = 1, MaxPage = (uint)input.PageCount, PageRange = new PageRange(1, input.PageCount) };
-            if (dialog.ShowDialog() != true || !ReferenceEquals(input, _pdf))
-                return;
-            using var print = input.Retain();
-            using var output = new PdfPrintPages(input, new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight));
-            dialog.PrintDocument(output, title);
-        }
-        catch (Exception error) { Report?.Invoke(error.Message); }
-    }
-
     public override void Dispose()
     {
         if (_disposed) return;
@@ -680,32 +658,6 @@ public partial class PdfReader : DocumentPane
         }
     }
 
-    private sealed class PdfPrintPages(FixedPdfPages input, Size size) : DocumentPaginator, IDocumentPaginatorSource, IDisposable
-    {
-        private BitmapImage? _current;
-        public override bool IsPageCountValid => true;
-        public override int PageCount => input.PageCount;
-        public override Size PageSize { get; set; } = size;
-        public override IDocumentPaginatorSource Source => this;
-        public DocumentPaginator DocumentPaginator => this;
-
-        public override DocumentPage GetPage(int pageNumber)
-        {
-            if (pageNumber < 0 || pageNumber >= PageCount)
-                return DocumentPage.Missing;
-            var frame = input.RenderPrintAsync(pageNumber, PageSize).GetAwaiter().GetResult();
-            var size = frame.DisplaySize;
-            var rect = new Rect((PageSize.Width - size.Width) / 2, (PageSize.Height - size.Height) / 2, size.Width, size.Height);
-            _current?.Dispose();
-            _current = BitmapImage.FromDecodedImage(frame.Image);
-            var drawing = new DrawingVisual();
-            using (var context = drawing.RenderOpen())
-                context.DrawImage(_current, rect);
-            return new DocumentPage(drawing, PageSize, new Rect(new Point(0, 0), PageSize), rect);
-        }
-
-        public void Dispose() => _current?.Dispose();
-    }
 }
 
 public sealed class PrintPreviewControl : ContentControl
@@ -743,12 +695,12 @@ internal sealed class PdfPreviewWindow : Window
         };
     }
 
-    private sealed class PreviewActions : IDisposable
+    private sealed class PreviewActions : Bindable, IDisposable
     {
         private readonly PdfReader _reader;
         private readonly Action<string> _notify;
-        private readonly LatestUiRequest _export = new();
-        private bool _saving;
+        private readonly LatestUiRequest _output = new();
+        private bool _busy, _printing;
         private bool _closed;
 
         public PreviewActions(string title, string? outputDetails, PdfReader reader, Action close, Action<string> notify,
@@ -758,41 +710,45 @@ internal sealed class PdfPreviewWindow : Window
             _notify = notify;
             Title = title;
             OutputDetails = outputDetails;
-            PrintCommand = new(() => reader.Print(title));
+            PrintCommand = new(() => BeginOutput((_, token) => reader.PrintAsync(title, token), printing: true),
+                () => !_busy && !_closed);
             CloseCommand = new(close);
             SavePngVisibility = savePng is null ? Visibility.Collapsed : Visibility.Visible;
             SavePdfVisibility = savePdf is null ? Visibility.Collapsed : Visibility.Visible;
-            SavePngCommand = new(() => BeginSave(savePng), () => !_saving && !_closed && savePng is not null);
-            SavePdfCommand = new(() => BeginSave(savePdf), () => !_saving && !_closed && savePdf is not null);
+            SavePngCommand = new(() => BeginOutput(savePng), () => !_busy && !_closed && savePng is not null);
+            SavePdfCommand = new(() => BeginOutput(savePdf), () => !_busy && !_closed && savePdf is not null);
         }
 
-        private void BeginSave(Func<int, CancellationToken, Task>? save)
+        private void BeginOutput(Func<int, CancellationToken, Task>? output, bool printing = false)
         {
-            if (_saving || _closed || save is null) return;
+            if (_busy || _closed || output is null) return;
             int page = _reader.CurrentPageNumber;
-            _saving = true;
+            _busy = true;
+            Set(ref _printing, printing, nameof(PrintLabel));
             RefreshCommands();
-            _reader.Dispatcher.BeginInvoke(() => _ = SaveAsync(save, page));
+            _reader.Dispatcher.BeginInvoke(() => _ = RunOutputAsync(output, page));
         }
 
-        private async Task SaveAsync(Func<int, CancellationToken, Task> save, int page)
+        private async Task RunOutputAsync(Func<int, CancellationToken, Task> output, int page)
         {
-            using var request = _export.Begin();
+            using var request = _output.Begin();
             if (request is null) return;
-            try { await save(page, request.Token); }
+            try { await output(page, request.Token); }
             catch (Exception error)
             {
                 if (request.IsCurrent) _notify(error.Message);
             }
             finally
             {
-                _saving = false;
+                _busy = false;
+                Set(ref _printing, false, nameof(PrintLabel));
                 if (!_closed) RefreshCommands();
             }
         }
 
         private void RefreshCommands()
         {
+            PrintCommand.Requery();
             SavePngCommand.Requery();
             SavePdfCommand.Requery();
         }
@@ -800,7 +756,7 @@ internal sealed class PdfPreviewWindow : Window
         public void Dispose()
         {
             _closed = true;
-            _export.Dispose();
+            _output.Dispose();
         }
 
         public string Title { get; }
@@ -808,6 +764,7 @@ internal sealed class PdfPreviewWindow : Window
         public Visibility OutputDetailsVisibility => OutputDetails is null ? Visibility.Collapsed : Visibility.Visible;
         public Visibility SavePngVisibility { get; }
         public Visibility SavePdfVisibility { get; }
+        public string PrintLabel => _printing ? "正在打印…" : "打印";
         public WorksCommand PrintCommand { get; }
         public WorksCommand CloseCommand { get; }
         public WorksCommand SavePngCommand { get; }

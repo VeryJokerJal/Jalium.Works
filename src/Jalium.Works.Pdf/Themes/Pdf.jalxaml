@@ -1068,7 +1068,7 @@
                                 Visibility="{Binding SavePdfVisibility}" Height="33" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出本页 PNG" Command="{Binding SavePngCommand}"
                                 Visibility="{Binding SavePngVisibility}" Height="33" Margin="0,0,6,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打印" Command="{Binding PrintCommand}" Height="33" />
+                <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="{Binding PrintLabel}" Command="{Binding PrintCommand}" Height="33" />
               </StackPanel>
               <StackPanel VerticalAlignment="Center" Margin="4,3,0,3">
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印预览" FontSize="16" />

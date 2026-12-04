@@ -2,6 +2,7 @@
   <Import Project="../Works.JaliumSdk.props" />
   <PropertyGroup>
     <Description>PDF sessions, page composition, text search and a themeable Jalium PdfReader.</Description>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Jalium.Works.Sdk/Jalium.Works.Sdk.csproj" />

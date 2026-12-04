@@ -59,12 +59,12 @@ internal sealed class FixedPdfPages(nint document, int pageCount, bool limitPrin
     internal async Task<FixedPdfFrame> RenderPreviewAsync(int index, double zoom, CancellationToken token)
     {
         using var lease = Retain();
-        return await Task.Run(() => WithPage(index, token, (page, size) => Preview(page, size, zoom, null, token)), token).ConfigureAwait(false);
+        return await Task.Run(() => WithPage(index, token, (page, size) => Preview(page, size, zoom, false, token)), token).ConfigureAwait(false);
     }
 
     // The paginator retains the document for the full print job.
-    internal Task<FixedPdfFrame> RenderPrintAsync(int index, Size paper) =>
-        Task.Run(() => WithPage(index, CancellationToken.None, (page, size) => Preview(page, size, 1, paper, CancellationToken.None)));
+    internal Task<FixedPdfFrame> RenderPrintAsync(int index) =>
+        Task.Run(() => WithPage(index, CancellationToken.None, (page, size) => Preview(page, size, 1, true, CancellationToken.None)));
 
     internal async Task<ReadOnlyMemory<byte>> RenderExportPngAsync(int index, double widthPoints, double heightPoints,
         int width, int height, CancellationToken token)
@@ -104,18 +104,17 @@ internal sealed class FixedPdfPages(nint document, int pageCount, bool limitPrin
         }
     }
 
-    private FixedPdfFrame Preview(nint page, Size size, double zoom, Size? paper, CancellationToken token)
+    private FixedPdfFrame Preview(nint page, Size size, double zoom, bool print, CancellationToken token)
     {
         const double pixelsPerPoint = 96d / 72;
         var actual = new Size(size.Width * pixelsPerPoint, size.Height * pixelsPerPoint);
-        double scale = paper is { } sheet ? Math.Min(sheet.Width / actual.Width, sheet.Height / actual.Height) :
-            Math.Min(1, 840 / Math.Max(1, actual.Width)) * zoom;
+        double scale = print ? 1 : Math.Min(1, 840 / Math.Max(1, actual.Width)) * zoom;
         var displayed = new Size(actual.Width * scale, actual.Height * scale);
         double printScale = limitPrintResolution ? 150d / 96 : 2;
-        double width = paper.HasValue ? Math.Clamp(displayed.Width * printScale, 1, 2600) : Math.Clamp(displayed.Width * 1.5, 380, 2800);
+        double width = print ? Math.Clamp(displayed.Width * printScale, 1, 2600) : Math.Clamp(displayed.Width * 1.5, 380, 2800);
         double height = width * size.Height / size.Width;
         double fit = Math.Min(1, 4000 / Math.Max(width, height));
-        return new(displayed, Rasterize(page, size, Math.Max(1, (int)(width * fit)), Math.Max(1, (int)(height * fit)), paper.HasValue, token));
+        return new(displayed, Rasterize(page, size, Math.Max(1, (int)(width * fit)), Math.Max(1, (int)(height * fit)), print, token));
     }
 
     private static DecodedImage Rasterize(nint page, Size size, int width, int height, bool print, CancellationToken token)

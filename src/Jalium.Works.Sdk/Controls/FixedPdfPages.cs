@@ -18,6 +18,7 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
     private readonly PdfResourceLifetime _lifetime = new(input);
     private readonly SemaphoreSlim _pageGate = new(1);
     internal int PageCount { get; } = pageCount;
+    internal bool MayPrintHighQuality => !limitPrintResolution;
 
     internal static Task<FixedPdfPages> OpenAsync(ImmutableArray<byte> bytes, CancellationToken token) =>
         OpenAsync(bytes, null, false, token);
@@ -49,12 +50,33 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
     internal async Task<FixedPdfFrame> RenderPreviewAsync(int index, double zoom, CancellationToken token)
     {
         using var lease = Retain();
-        return await Task.Run(() => RenderCoreAsync(index, zoom, null, token), token).ConfigureAwait(false);
+        return await Task.Run(() => RenderCoreAsync(index, zoom, token), token).ConfigureAwait(false);
     }
 
-    // The paginator holds a document lease for the full print job.
-    internal Task<FixedPdfFrame> RenderPrintAsync(int index, Size paper) =>
-        Task.Run(() => RenderCoreAsync(index, 1, paper, CancellationToken.None));
+    // The print job retains the document across the driver dialog and rendering passes.
+    internal async Task<Size> GetPrintPageSizeAsync(int index, CancellationToken token)
+    {
+        await _pageGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            using var page = document.GetPage((uint)index);
+            var size = PageSize(page);
+            return new(size.Width, size.Height);
+        }
+        finally { _pageGate.Release(); }
+    }
+
+    internal Task<DecodedImage> RenderPrinterPageAsync(int index, int width, int height, CancellationToken token) =>
+        Task.Run(async () =>
+        {
+            await _pageGate.WaitAsync(token).ConfigureAwait(false);
+            try
+            {
+                using var page = document.GetPage((uint)index);
+                return await RenderBitmapAsync(page, width, height, token, opaque: true).ConfigureAwait(false);
+            }
+            finally { _pageGate.Release(); }
+        }, token);
 
     internal async Task<ReadOnlyMemory<byte>> RenderExportPngAsync(int index, double widthPoints, double heightPoints,
         int width, int height, CancellationToken token)
@@ -102,7 +124,7 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
         }, token).ConfigureAwait(false);
     }
 
-    private async Task<FixedPdfFrame> RenderCoreAsync(int index, double zoom, Size? paper, CancellationToken token)
+    private async Task<FixedPdfFrame> RenderCoreAsync(int index, double zoom, CancellationToken token)
     {
         await _pageGate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -110,24 +132,25 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
             token.ThrowIfCancellationRequested();
             using var page = document.GetPage((uint)index);
             var actual = PageSize(page);
-            double scale = paper is { } size
-                ? Math.Min(size.Width / actual.Width, size.Height / actual.Height)
-                : Math.Min(1, 840 / Math.Max(1, actual.Width)) * zoom;
+            double scale = Math.Min(1, 840 / Math.Max(1, actual.Width)) * zoom;
             var displayed = new Size(actual.Width * scale, actual.Height * scale);
-            int width = paper.HasValue
-                ? limitPrintResolution ? Math.Clamp((int)(displayed.Width * 150 / 96), 1, 2600)
-                    : Math.Clamp((int)(displayed.Width * 2), 400, 2600)
-                : Math.Clamp((int)(displayed.Width * 1.5), 380, 2800);
-            using var output = new InMemoryRandomAccessStream();
-            await RenderPngAsync(page, output, width, 0, token).ConfigureAwait(false);
-            using var stream = output.AsStreamForRead();
-            using var bytes = new MemoryStream((int)output.Size);
-            await stream.CopyToAsync(bytes, token).ConfigureAwait(false);
-            token.ThrowIfCancellationRequested();
-            var image = Decoder.Value.Decode(bytes.GetBuffer().AsSpan(0, (int)bytes.Length));
+            int width = Math.Clamp((int)(displayed.Width * 1.5), 380, 2800);
+            var image = await RenderBitmapAsync(page, width, 0, token).ConfigureAwait(false);
             return new FixedPdfFrame(displayed, image);
         }
         finally { _pageGate.Release(); }
+    }
+
+    private static async Task<DecodedImage> RenderBitmapAsync(PdfPage page, int width, int height, CancellationToken token,
+        bool opaque = false)
+    {
+        using var output = new InMemoryRandomAccessStream();
+        await RenderPngAsync(page, output, width, height, token, opaque).ConfigureAwait(false);
+        using var stream = output.AsStreamForRead();
+        using var bytes = new MemoryStream((int)output.Size);
+        await stream.CopyToAsync(bytes, token).ConfigureAwait(false);
+        token.ThrowIfCancellationRequested();
+        return Decoder.Value.Decode(bytes.GetBuffer().AsSpan(0, (int)bytes.Length));
     }
 
     private static Windows.Foundation.Size PageSize(PdfPage page)
@@ -139,7 +162,7 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
     }
 
     private static async Task RenderPngAsync(PdfPage page, InMemoryRandomAccessStream stream, int width, int height,
-        CancellationToken token)
+        CancellationToken token, bool opaque = false)
     {
         var options = new PdfPageRenderOptions
         {
@@ -148,6 +171,7 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
             BitmapEncoderId = NativeBitmapEncoder.PngEncoderId,
             IsIgnoringHighContrast = true
         };
+        if (opaque) options.BackgroundColor = Windows.UI.Color.FromArgb(255, 255, 255, 255);
         await page.RenderToStreamAsync(stream, options).AsTask(token).ConfigureAwait(false);
         if (stream.Size > 70_000_000)
             throw new InvalidDataException("PDF 页面位图超过渲染预算，请缩小比例。");
