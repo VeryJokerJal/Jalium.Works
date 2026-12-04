@@ -17,6 +17,7 @@ namespace Jalium.Works.Desktop;
 public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
+    private const double TabRailDragMargin = 8;
     private const double ScrollEdge = 32;
     private const double MaximumTabScrollSpeed = 1200;
     private readonly DispatcherTimer _tabScrollTimer = new() { Interval = TimeSpan.FromMilliseconds(32) };
@@ -189,13 +190,13 @@ public partial class WorkspaceControl
     {
         var source = drag.Model.Window;
         var window = drag.HitTest.FindOtherWindow(source, TranslatePoint(position, source), out var windowPosition);
-        if (window is null) return TabTargetAt(position);
+        if (window is null) return TabTargetAt(position, allowVerticalDrift: true);
 
         var workspace = window.WorkspaceView;
         return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));
     }
 
-    private TabDropTarget? TabTargetAt(Point position)
+    private TabDropTarget? TabTargetAt(Point position, bool allowVerticalDrift = false)
     {
         if (DataContext is not WorkspaceModel model || _tabScroll is null || _tabItems is null) return null;
         if (model.Tabs.Count == 0)
@@ -205,7 +206,15 @@ public partial class WorkspaceControl
             return area.Contains(position) ? new TabDropTarget(this, model, position, area) : null;
         }
         var viewport = TabViewport();
-        return TabRailBounds(viewport).Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
+        var rail = TabRailBounds(viewport);
+        if (allowVerticalDrift)
+        {
+            // Keep a horizontal drag on the source rail when the pointer slips past its edge.
+            double top = Math.Max(0, rail.Top - TabRailDragMargin);
+            double bottom = Math.Min(ActualHeight, rail.Bottom + TabRailDragMargin);
+            rail = new Rect(rail.Left, top, rail.Width, Math.Max(0, bottom - top));
+        }
+        return rail.Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
     }
 
     private void UpdateTabDrag(TabDrag drag, Point position)
@@ -246,8 +255,11 @@ public partial class WorkspaceControl
         {
             preview.DataContext = drag.Tab;
             preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
-            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4, Math.Max(4, ActualWidth - Math.Max(preview.ActualWidth, 144) - 4));
-            double previewHeight = Math.Max(preview.ActualHeight, 36);
+            // The detach hint changes the size before the canvas's next layout pass.
+            preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4,
+                Math.Max(4, ActualWidth - preview.DesiredSize.Width - 4));
+            double previewHeight = preview.DesiredSize.Height;
             double bottom = Math.Max(4, ActualHeight - previewHeight - 4);
             double top = detach ? position.Y + 12 : viewport.Bottom + 7;
             if (detach && top > bottom) top = position.Y - previewHeight - 12;

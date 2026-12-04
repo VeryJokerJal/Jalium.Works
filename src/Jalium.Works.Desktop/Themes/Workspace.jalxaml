@@ -275,7 +275,7 @@
                   Margin="12,6" Opacity="0" IsHitTestVisible="False" CornerRadius="12" BorderThickness="1"
                   BorderBrush="{DynamicResource Works.TabActiveEdge}" Background="{DynamicResource Works.TabRail}" />
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
-            <Border x:Name="PART_TabDragPreview" MaxWidth="310" Padding="12,7" Visibility="Collapsed"
+            <Border x:Name="PART_TabDragPreview" MaxWidth="336" Padding="12,7" Visibility="Collapsed"
                     CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource Works.TabActiveEdge}"
                     Background="{DynamicResource Works.TabActive}">
               <DockPanel LastChildFill="True">
@@ -287,7 +287,7 @@
                   <StackPanel Orientation="Horizontal">
                     <widgets:WorkGlyph Text="&#xE8A7;" FontSize="11" Margin="0,0,4,0"
                                        Foreground="{DynamicResource Works.TabActiveInk}" />
-                    <TextBlock Text="新窗口" FontSize="11" VerticalAlignment="Center"
+                    <TextBlock Text="松手打开新窗口" FontSize="11" VerticalAlignment="Center"
                                Foreground="{DynamicResource Works.TabActiveInk}" />
                   </StackPanel>
                 </Border>
