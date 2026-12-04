@@ -140,7 +140,7 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'synchronization-service'
     Verify 'synchronization' '--synchronization'
-    Stop-Service $service
+    Stop-OwnedProcess $service
     $service = Start-Service 'offline-files-service'
     Verify 'offline-files' '--offline-files'
 }

@@ -27,9 +27,10 @@ internal static class OfflineFileSpaceProof
         Require(result.ReusedBytes == Prefix && ownerTransfer.RangeStart == Prefix &&
             ownerTransfer.ResponseSize == file.CurrentVersion.Bytes - Prefix && ownerTransfer.Status == HttpStatusCode.PartialContent,
             "The service did not return only the missing suffix.");
-        Require(await DigestAsync(target) == file.CurrentVersion.Sha256.ToUpperInvariant() &&
-            Math.Abs((File.GetLastWriteTimeUtc(target) - file.CurrentVersion.CreatedAt.UtcDateTime).TotalMilliseconds) < 2,
-            "The published bytes or file timestamp differ from the version record.");
+        Require(await DigestAsync(target) == file.CurrentVersion.Sha256.ToUpperInvariant(),
+            "The published bytes differ from the version record.");
+        Require(File.GetLastWriteTimeUtc(target) == StoredTime(directory, file.CurrentVersion.CreatedAt.UtcDateTime),
+            "The file timestamp differs from the version record at the destination filesystem's precision.");
 
         string cacheFolder = Path.Combine(directory, "offline-cache");
         var cache = new WorksOfflineFileCache(cacheFolder, maximumBytes: 24 * 1024 * 1024);
@@ -93,10 +94,13 @@ internal static class OfflineFileSpaceProof
         File.SetAttributes(original, File.GetAttributes(original) | FileAttributes.ReadOnly);
         try
         {
+            var originalProperties = new RemoteSourceFileProperties(File.GetLastWriteTimeUtc(original),
+                (File.GetAttributes(original) & FileAttributes.ReadOnly) != 0);
             var document = await owner.ImportFileAsync(original, Guid.NewGuid());
-            Require(document.CurrentVersion.SourceFile == new RemoteSourceFileProperties(time, true), "The original file properties were not captured.");
+            Require(document.CurrentVersion.SourceFile == originalProperties, "The original file properties were not captured.");
             await owner.DownloadFileAsync(document.Id, copy);
-            Require(File.GetLastWriteTimeUtc(copy) == time && (File.GetAttributes(copy) & FileAttributes.ReadOnly) != 0,
+            Require(File.GetLastWriteTimeUtc(copy) == originalProperties.LastModifiedAt.UtcDateTime &&
+                ((File.GetAttributes(copy) & FileAttributes.ReadOnly) != 0) == originalProperties.IsReadOnly,
                 "The verified download did not restore both file properties.");
         }
         finally
@@ -110,6 +114,18 @@ internal static class OfflineFileSpaceProof
     {
         await using var stream = File.OpenRead(path);
         return Convert.ToHexString(await SHA256.HashDataAsync(stream));
+    }
+
+    private static DateTime StoredTime(string directory, DateTime requested)
+    {
+        string reference = Path.Combine(directory, "timestamp-reference.txt");
+        File.WriteAllText(reference, "");
+        try
+        {
+            File.SetLastWriteTimeUtc(reference, requested);
+            return File.GetLastWriteTimeUtc(reference);
+        }
+        finally { File.Delete(reference); }
     }
 
     private static async Task Interrupted(Func<Task> download)
