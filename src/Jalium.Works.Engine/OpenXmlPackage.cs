@@ -21,7 +21,8 @@ internal static partial class OpenXmlFormat
     private static readonly XNamespace Id = "https://works.jalium.app/identity/1";
 
     internal static (OfficeDocument, DocumentFormat, ImmutableArray<CompatibilityNotice>, bool) Read(byte[] bytes, CancellationToken token,
-        out WorkbookPackageLayout? workbookLayout, out WordPackageLayout? wordLayout)
+        out WorkbookPackageLayout? workbookLayout, out WordPackageLayout? wordLayout,
+        out PresentationPackageLayout? presentationLayout)
     {
         using var package = new PackageReader(bytes, token);
         var root = package.Related("", "officeDocument")
@@ -43,6 +44,7 @@ internal static partial class OpenXmlFormat
 
         var inspector = format.IsWorkbookPackage() ? new WorkbookPackageInspector(package, root, main) : null;
         wordLayout = null;
+        presentationLayout = null;
         OfficeDocument document = format switch
         {
             _ when format.IsWordPackage() => ReadText(package, root, main, notices, out wordLayout) with
@@ -50,7 +52,7 @@ internal static partial class OpenXmlFormat
                 VbaProject = ReadWordVba(package, root, format, notices)
             },
             _ when format.IsWorkbookPackage() => ReadWorkbook(package, root, main, notices, format, inspector),
-            _ when format.IsPresentationPackage() => ReadPresentation(package, root, main, notices) with
+            _ when format.IsPresentationPackage() => ReadPresentation(package, root, main, notices, out presentationLayout) with
             {
                 VbaProject = ReadPresentationVba(package, root, format, notices)
             },

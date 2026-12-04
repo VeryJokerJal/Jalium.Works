@@ -1,0 +1,228 @@
+using System.IO.Compression;
+using System.Xml.Linq;
+using Jalium.Works.Engine;
+using Jalium.Works.PowerPoint;
+using Jalium.Works.Sdk;
+using WorksFormat = Jalium.Works.Engine.DocumentFormat;
+
+namespace Jalium.Works.Tests;
+
+public sealed class PresentationPackagePreservationTests : IDisposable
+{
+    private static readonly XNamespace P = "http://schemas.openxmlformats.org/presentationml/2006/main";
+    private static readonly XNamespace A = "http://schemas.openxmlformats.org/drawingml/2006/main";
+    private static readonly XNamespace Vendor = "urn:example:original-presentation-content";
+    private readonly DirectoryInfo _folder = Directory.CreateTempSubdirectory("works-pptx-preservation-");
+
+    [Fact]
+    public async Task SourceEditsKeepUnrelatedPackagePartsNativeFormattingAndIdentities()
+    {
+        string path = await Fixture();
+        var original = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var model = PowerPointSdk.GetDocument(session);
+        var slide = model.Slides[0];
+        var title = slide.Objects[0];
+        var table = slide.Objects[1];
+        var rich = title.RichText!;
+        var changedTitle = title.WithRichText(new(rich.Paragraphs.SetItem(0, rich.Paragraphs[0].EditText("FY27 results"))))
+            with { Bounds = title.Bounds with { X = title.Bounds.X + 19 } };
+        var cell = table.Table!.Rows[0].Cells[0] with { Text = "West region" };
+        var changedTable = table with { Table = table.Table.WithCell(0, 0, cell) };
+        Apply(session, model.Slides.SetItem(0, slide with
+        {
+            Hidden = true,
+            Notes = "Read the west region summary.\nVerify revised figures.",
+            Objects = slide.Objects.SetItem(0, changedTitle).SetItem(1, changedTable)
+        }));
+
+        var preview = session.PreviewSave(path);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, item => item.Code == "PPT-PACKAGE-PRESERVED");
+
+        var first = await session.SaveAsync(path);
+        Assert.True(first.SourceCommitted);
+        var firstParts = Parts(path);
+        AssertUnchanged(original, firstParts, "[Content_Types].xml", "_rels/.rels", "ppt/slides/slide1.xml", "ppt/notesSlides/notesSlide1.xml");
+        Assert.Equal(original.Count + 1, firstParts.Count);
+        Assert.Equal("preserve shape metadata", (string?)Parse(firstParts["ppt/slides/slide1.xml"]).Descendants(P + "sp").First()
+            .Attribute(Vendor + "marker"));
+        Assert.Equal("preserve slide extension", Parse(firstParts["ppt/slides/slide1.xml"]).Descendants(Vendor + "record").Single().Value);
+        var firstProperties = Parse(original["ppt/slides/slide1.xml"]).Descendants(A + "rPr").First();
+        Assert.True(XNode.DeepEquals(firstProperties, Parse(firstParts["ppt/slides/slide1.xml"]).Descendants(A + "rPr").First()));
+
+        // The same session can save again. A new session keeps the original object identities too.
+        var updated = PowerPointSdk.GetDocument(session);
+        Apply(session, updated.Slides.SetItem(0, updated.Slides[0] with { Notes = "Final notes." }));
+        await session.SaveAsync(path);
+        AssertUnchanged(firstParts, Parts(path), "ppt/notesSlides/notesSlide1.xml");
+
+        await using var reopened = await PowerPointSdk.OpenAsync(path);
+        var result = PowerPointSdk.GetDocument(reopened);
+        Assert.Equal(model.Id, result.Id);
+        Assert.Equal(slide.Id, result.Slides[0].Id);
+        Assert.Equal(title.Id, result.Slides[0].Objects[0].Id);
+        Assert.Equal("FY27 results", result.Slides[0].Objects[0].Text);
+        Assert.Equal(changedTitle.Bounds.X, result.Slides[0].Objects[0].Bounds.X, 3);
+        Assert.Equal("West region", result.Slides[0].Objects[1].Table!.Rows[0].Cells[0].Text);
+        Assert.Equal(table.Table.Merges.ToArray(), result.Slides[0].Objects[1].Table!.Merges.ToArray());
+        Assert.Equal("Final notes.", result.Slides[0].Notes);
+        Assert.True(result.Slides[0].Hidden);
+    }
+
+    [Fact]
+    public async Task SourceCopyRetainsEmbeddedContentWhenOpenedFromAStream()
+    {
+        string path = await Fixture();
+        var original = Parts(path);
+        await using var input = File.OpenRead(path);
+        await using var session = await PowerPointSdk.OpenAsync(input, new("source.pptx"));
+        var model = PowerPointSdk.GetDocument(session);
+        Apply(session, model.Slides.SetItem(0, model.Slides[0] with { Notes = "Updated speaker notes" }));
+
+        using var output = new MemoryStream();
+        var receipt = await session.SaveCopyAsync(output, WorksFormat.Pptx);
+        Assert.False(receipt.SourceCommitted);
+        using var copy = new ZipArchive(output, ZipArchiveMode.Read, leaveOpen: true);
+        AssertUnchanged(original, ReadParts(copy), "[Content_Types].xml", "_rels/.rels", "ppt/notesSlides/notesSlide1.xml");
+        Assert.Equal(original["ppt/notesSlides/notesSlide1.xml"], Parts(path)["ppt/notesSlides/notesSlide1.xml"]);
+    }
+
+    [Fact]
+    public async Task RemovingAnObjectWithOpaquePackageContentRequiresAnExplicitCopy()
+    {
+        string path = await Fixture();
+        byte[] bytes = await File.ReadAllBytesAsync(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var model = PowerPointSdk.GetDocument(session);
+        var slide = model.Slides[0];
+        Apply(session, model.Slides.SetItem(0, slide with { Objects = slide.Objects.RemoveAt(0) }));
+
+        var preview = session.PreviewSave(path);
+        Assert.Contains(preview.Notices, item => item.Code == "PPT-PACKAGE-DEPENDENCY" && item.Location == "ppt/slides/slide1.xml");
+        Assert.True(preview.RequiresConfirmation);
+        await Assert.ThrowsAsync<WorksSdkException>(() => session.SaveAsync(path, new(AllowLoss: true)));
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+
+        string copy = Path.Combine(_folder.FullName, "revised.pptx");
+        await session.SaveAsync(copy, new(AllowLoss: true));
+        await using var result = await PowerPointSdk.OpenAsync(copy);
+        Assert.Single(PowerPointSdk.GetDocument(result).Slides[0].Objects);
+        Assert.Equal(bytes, await File.ReadAllBytesAsync(path));
+    }
+
+    [Fact]
+    public async Task UpdatingASeparateParagraphPreservesANativeFieldAndItsRelationships()
+    {
+        string path = await Fixture(withField: true);
+        var baseline = Parts(path);
+        await using var session = await PowerPointSdk.OpenAsync(path);
+        var deck = PowerPointSdk.GetDocument(session);
+        var slide = deck.Slides[0];
+        var title = slide.Objects[0];
+        var rich = title.RichText!;
+        var revised = rich.Paragraphs[0].EditText("FY27 results");
+        PowerPointSdk.SetRichText(session, slide.Id, title.Id, new(rich.Paragraphs.SetItem(0, revised)));
+        await session.SaveAsync(path);
+        var saved = Parts(path);
+        AssertUnchanged(baseline, saved, "[Content_Types].xml", "_rels/.rels", "ppt/slides/slide1.xml");
+        Assert.True(XNode.DeepEquals(Parse(baseline["ppt/slides/slide1.xml"]).Descendants(A + "fld").Single(),
+            Parse(saved["ppt/slides/slide1.xml"]).Descendants(A + "fld").Single()));
+
+        var reopened = PowerPointSdk.GetDocument(session);
+        rich = reopened.Slides[0].Objects[0].RichText!;
+        PowerPointSdk.SetRichText(session, slide.Id, title.Id,
+            new(rich.Paragraphs.SetItem(1, rich.Paragraphs[1].EditText("Try to overwrite field"))));
+        Assert.Contains(session.PreviewSave(path).Notices, item => item.Code == "PPT-PACKAGE-DEPENDENCY" &&
+            item.Location.StartsWith("ppt/slides/slide1.xml#shape-", StringComparison.Ordinal));
+    }
+
+    private async Task<string> Fixture(bool withField = false)
+    {
+        var table = new SlideTable([115, 115], [new(30, [new("East region"), new()]), new(30, [new("Actual"), new("Plan")])])
+            { Merges = [new(0, 0, 0, 1)] };
+        var title = new SlideObject(Guid.NewGuid(), SlideObjectKind.Text, new(36, 32, 480, 40)).WithRichText(new(
+            [new([new("FY26 ", new(Bold: true)), new("results", new(Italic: true))])]));
+        var grid = new SlideObject(Guid.NewGuid(), SlideObjectKind.Table, new(45, 105, table.Width, table.Height))
+            { Table = table };
+        var primary = new Slide(Guid.NewGuid(), "#FFFFFF", [title, grid], "Read the east region summary.");
+        var secondary = new Slide(Guid.NewGuid(), "#F7F7F7",
+            [new(Guid.NewGuid(), SlideObjectKind.Text, new(40, 50, 410, 40), "Appendix")], "Appendix notes.");
+        var deck = new PresentationDocument(Guid.NewGuid(), [primary, secondary]);
+        string path = Path.Combine(_folder.FullName, "source.pptx");
+        await using (var source = PowerPointSdk.FromDocument(deck))
+            await source.SaveAsync(path);
+        using var zip = ZipFile.Open(path, ZipArchiveMode.Update);
+        var relationships = ReadPart(zip, "_rels/.rels");
+        var identity = relationships.Elements().Single(element => ((string?)element.Attribute("Type"))?.EndsWith("/identity", StringComparison.Ordinal) == true);
+        string identityPath = ((string)identity.Attribute("Target")!).TrimStart('/');
+        identity.Remove();
+        zip.GetEntry(identityPath)!.Delete();
+        WritePart(zip, "_rels/.rels", relationships);
+        var types = ReadPart(zip, "[Content_Types].xml");
+        types.Elements().Where(element => (string?)element.Attribute("PartName") == "/" + identityPath).Remove();
+        types.Add(new XElement(types.Name.Namespace + "Override",
+            new XAttribute("PartName", "/ppt/embeddings/opaque.bin"), new XAttribute("ContentType", "application/octet-stream")));
+        WritePart(zip, "[Content_Types].xml", types);
+        using (var embedded = zip.CreateEntry("ppt/embeddings/opaque.bin").Open()) embedded.Write([16, 34, 155, 0]);
+        const string slidePart = "ppt/slides/slide1.xml";
+        var slide = ReadPart(zip, slidePart);
+        slide.SetAttributeValue(XNamespace.Xmlns + "vendor", Vendor);
+        slide.SetAttributeValue(XNamespace.Get("http://schemas.openxmlformats.org/markup-compatibility/2006") + "Ignorable", "vendor");
+        slide.Descendants(P + "sp").First().SetAttributeValue(Vendor + "marker", "preserve shape metadata");
+        slide.Add(new XElement(P + "extLst", new XElement(P + "ext", new XAttribute("uri", "{4B7D4758-A672-4DFB-BF41-975F31F20EA9}"),
+            new XElement(Vendor + "record", "preserve slide extension"))));
+        if (withField)
+            slide.Descendants(P + "txBody").First().Add(new XElement(A + "p", new XElement(A + "fld",
+                new XAttribute("id", "{76F29482-EC77-4BC0-94D1-C2E425A64962}"),
+                new XAttribute("type", "slidenum"), new XElement(A + "t", "1"))));
+        WritePart(zip, slidePart, slide);
+        const string rels = "ppt/slides/_rels/slide1.xml.rels";
+        var slideRelationships = ReadPart(zip, rels);
+        slideRelationships.Add(new XElement(slideRelationships.Name.Namespace + "Relationship",
+            new XAttribute("Id", "rIdOpaque"), new XAttribute("Type", "urn:example:extension-payload"),
+            new XAttribute("Target", "../embeddings/opaque.bin")));
+        WritePart(zip, rels, slideRelationships);
+        return path;
+    }
+
+    private static void Apply(WorksSession session, System.Collections.Immutable.ImmutableArray<Slide> slides) =>
+        session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "tests", [new SetSlides(slides)]));
+
+    private static Dictionary<string, byte[]> Parts(string path)
+    {
+        using var zip = ZipFile.OpenRead(path);
+        return ReadParts(zip);
+    }
+
+    private static Dictionary<string, byte[]> ReadParts(ZipArchive zip) => zip.Entries.ToDictionary(entry => entry.FullName, entry =>
+    {
+        using var input = entry.Open();
+        using var result = new MemoryStream();
+        input.CopyTo(result);
+        return result.ToArray();
+    });
+
+    private static void AssertUnchanged(Dictionary<string, byte[]> before, Dictionary<string, byte[]> after, params string[] changed)
+    {
+        foreach (var (name, bytes) in before)
+            if (!changed.Contains(name)) Assert.Equal(bytes, after[name]);
+    }
+
+    private static XElement ReadPart(ZipArchive zip, string part)
+    {
+        using var stream = zip.GetEntry(part)!.Open();
+        return XElement.Load(stream, LoadOptions.PreserveWhitespace);
+    }
+
+    private static void WritePart(ZipArchive zip, string name, XElement content)
+    {
+        zip.GetEntry(name)?.Delete();
+        using var output = zip.CreateEntry(name).Open();
+        content.Save(output, System.Xml.Linq.SaveOptions.DisableFormatting);
+    }
+
+    private static XElement Parse(byte[] bytes) => XElement.Load(new MemoryStream(bytes), LoadOptions.PreserveWhitespace);
+
+    public void Dispose() => _folder.Delete(recursive: true);
+}

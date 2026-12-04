@@ -364,6 +364,12 @@ await draft.SaveCopyAsync(show, DocumentFormat.Ppsx);
 
 PPTM、POTM、PPSM 和 JWORK 保留识别到的 `vbaProject.bin` 字节。Works 将部件作为数据处理。转换为无宏格式时，`PreviewSave` 报告 `EXPORT-PPT-VBA`，调用方确认后可传入 `allowLoss: true`。未知 VBA 关系、附加签名和源包未建模的动作会出现在兼容报告中。 [VBA 项目部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-offmacro/3a702445-ddfa-4eba-9f4c-a2d02bbb452a)
 
+### PowerPoint 原包保存
+
+打开已有的 PPTX、POTX、PPSX、PPTM、POTM 或 PPSM 后，修改可定位的文字、已有表格单元格、讲者备注、对象位置、旋转、翻转、替代文字或幻灯片隐藏状态，可用 `SaveAsync` 保持原格式保存。流式打开的会话可用同格式的 `SaveCopyAsync` 写出副本。更新写入原来的幻灯片或备注部件，沿用现有的文本格式、表格结构、关系和未涉及的部件。作品标识随包保存，以便再次打开后继续引用同一对象。 [PowerPoint 备注部件](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-notes-slides)
+
+`PreviewSave` 用 `PPT-PACKAGE-PRESERVED` 标记可沿用原包的修改。删除对象或更改源包中无法安全定位的结构时，如果可能丢失源内容，预览会提示另存副本，并通过 `PPT-PACKAGE-DEPENDENCY` 指向相关部件。签名及异常 VBA 部件沿用原有兼容性检查。 [原包保存回归用例](../tests/Jalium.Works.Tests/PresentationPackagePreservationTests.cs)
+
 ### 旧版 PowerPoint 文稿
 
 `PowerPointSdk.OpenAsync` 按二进制内容识别 PowerPoint 97–2003 文稿，`SourceFormat` 返回 `DocumentFormat.Ppt`。读取当前保存版本的页面顺序、备注和对象，支持文字段落、基础几何、组合、合并表格、部分母版图形、PNG/JPEG、隐藏页、基础切换和符合条件的包内 WAV 音频。 [PowerPoint 二进制格式](https://learn.microsoft.com/en-us/openspecs/office_file_formats/ms-ppt/6be79dde-33c1-4c1b-8ccc-4b2301c08662)

@@ -1,0 +1,237 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Xml.Linq;
+
+namespace Jalium.Works.Engine;
+
+internal static partial class OpenXmlFormat
+{
+    private static PresentationSourceShape InspectSourceShape(XElement native, uint id, SlideObject shape)
+    {
+        var transform = PresentationLocalTransform(native);
+        bool canPosition = Child(transform, "off") is not null && Child(transform, "ext") is not null;
+        var text = shape.Kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse
+            ? InspectPresentationText(Child(native, "txBody"), PresentationTextEdit.Paragraphs(shape)) : null;
+
+        var cells = ImmutableArray<PresentationTextSource?>.Empty;
+        if (shape.Table is { } table && SlideTableElement(native) is { } nativeTable)
+        {
+            var covered = table.MergeMap();
+            var rows = Items(nativeTable, "tr").ToArray();
+            var layouts = ImmutableArray.CreateBuilder<PresentationTextSource?>(table.RowCount * table.ColumnCount);
+            for (int row = 0; row < table.RowCount; row++)
+            {
+                var rowCells = Items(rows[row], "tc").ToArray();
+                for (int column = 0; column < table.ColumnCount; column++)
+                {
+                    var span = covered[row, column];
+                    layouts.Add(span is { } merged && (merged.Top != row || merged.Left != column) ? null :
+                        InspectPresentationText(Child(rowCells[column], "txBody"),
+                            PresentationTextEdit.Paragraphs(table.Rows[row].Cells[column].Text)));
+                }
+            }
+            cells = layouts.MoveToImmutable();
+        }
+
+        return new(id, canPosition, text, cells);
+    }
+
+    private static XElement? PresentationLocalTransform(XElement shape) => Child(shape, "xfrm") ??
+        Child(Child(shape, shape.Name.LocalName == "grpSp" ? "grpSpPr" : "spPr"), "xfrm");
+
+    private static IEnumerable<XElement> PresentationShapeElements(XElement? tree)
+    {
+        if (tree is null) yield break;
+        foreach (var shape in tree.Elements().Where(element => element.Name.Namespace == tree.Name.Namespace))
+        {
+            yield return shape;
+            if (shape.Name.LocalName == "grpSp")
+                foreach (var child in PresentationShapeElements(shape)) yield return child;
+        }
+    }
+
+    private static Dictionary<uint, XElement> UniquePresentationShapes(XElement? tree) => PresentationShapeElements(tree)
+        .Select(element => (Element: element, Id: NativePresentationShapeId(element)))
+        .Where(pair => pair.Id.HasValue).GroupBy(pair => pair.Id!.Value)
+        .Where(group => group.Count() == 1).ToDictionary(group => group.Key, group => group.Single().Element);
+
+    private static uint? NativePresentationShapeId(XElement shape) =>
+        uint.TryParse(Attr(SlideNonVisualProperties(shape), "id"), NumberStyles.None, CultureInfo.InvariantCulture, out uint id) && id != 0
+            ? id : null;
+
+    private static IEnumerable<XElement> PresentationNotesBodies(XElement notes) => ChildrenDeep(notes, "sp")
+        .Where(shape => Attr(SlideShapePlaceholder(shape), "type") == "body")
+        .Select(shape => Child(shape, "txBody")).OfType<XElement>();
+
+    private static PresentationTextSource? InspectPresentationText(XElement? body, ImmutableArray<string> expected)
+    {
+        var paragraphs = Items(body, "p").ToArray();
+        if (paragraphs.Length == 0 || paragraphs.Length != expected.Length) return null;
+        var blocked = ImmutableArray.CreateBuilder<int>();
+        XElement? template = null;
+        bool canResize = true;
+        for (int index = 0; index < paragraphs.Length; index++)
+        {
+            var paragraph = paragraphs[index];
+            if (DrawingLiteralRuns(paragraph) is not { } texts || DrawingLiteralText(texts) != expected[index])
+            {
+                blocked.Add(index);
+                canResize = false;
+                continue;
+            }
+            if (!canResize) continue;
+            if (!CanCloneDrawingParagraph(paragraph))
+            {
+                canResize = false;
+                continue;
+            }
+            if (paragraphs.Length == 1) continue;
+            var empty = new XElement(paragraph);
+            foreach (var text in DrawingLiteralRuns(empty)!) text.Value = "";
+            if (template is null) template = empty;
+            else canResize = XNode.DeepEquals(template, empty);
+        }
+        return blocked.Count == paragraphs.Length ? null : new(blocked.ToImmutable(), canResize);
+    }
+
+    private static bool CanCloneDrawingParagraph(XElement paragraph)
+    {
+        var ns = paragraph.Name.Namespace;
+        return paragraph.DescendantsAndSelf().All(element => element.Name.Namespace == ns &&
+            element.Name.LocalName is "p" or "pPr" or "r" or "t" or "rPr" or "endParaRPr" or "defRPr" or
+                "latin" or "ea" or "cs" or "noFill" or "solidFill" or "srgbClr" or "schemeClr" or "buNone" &&
+            element.Attributes().All(attribute => attribute.IsNamespaceDeclaration || attribute.Name == XNamespace.Xml + "space" ||
+                attribute.Name.Namespace == XNamespace.None && attribute.Name.LocalName is
+                    "algn" or "lvl" or "marL" or "marR" or "indent" or "rtl" or "fontAlgn" or "lang" or "altLang" or
+                    "sz" or "b" or "i" or "u" or "strike" or "kern" or "cap" or "spc" or "baseline" or "dirty" or "noProof" or
+                    "val" or "typeface" or "pitchFamily" or "charset" or "panose")) &&
+            paragraph.DescendantNodes().All(node => node is XElement or XText);
+    }
+
+    private static XElement[]? DrawingLiteralRuns(XElement paragraph)
+    {
+        var ns = paragraph.Name.Namespace;
+        if (ns != A && ns.NamespaceName != "http://purl.oclc.org/ooxml/drawingml/main") return null;
+        var texts = new List<XElement>();
+        foreach (var element in paragraph.Elements())
+        {
+            if (element.Name == ns + "pPr" || element.Name == ns + "endParaRPr") continue;
+            if (element.Name != ns + "r" || element.Elements(ns + "t").Take(2).ToArray() is not [var text] ||
+                text.Nodes().Any(node => node is not XText) ||
+                element.Elements().Any(child => child.Name != ns + "t" && child.Name != ns + "rPr"))
+                return null;
+            texts.Add(text);
+        }
+        return texts.ToArray();
+    }
+
+    private static string DrawingLiteralText(IEnumerable<XElement> texts) =>
+        string.Concat(texts.Select(text => text.Value)).ReplaceLineEndings("\n");
+
+    internal static byte[] PatchPresentation(byte[] bytes, PresentationPackageEdit edit, CancellationToken token)
+    {
+        using var package = new PackageReader(bytes, token);
+        if (package.HasPackageSignatures) throw InvalidPresentationPatch();
+        var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
+        foreach (var slide in edit.Slides)
+        {
+            token.ThrowIfCancellationRequested();
+            if (slide.Hidden.HasValue || !slide.Shapes.IsEmpty)
+            {
+                var root = PackageXml(package, parts, slide.Part);
+                if (slide.Hidden is { } hide) root.SetAttributeValue("show", hide ? "0" : "1");
+                var tree = Child(Child(root, "cSld"), "spTree");
+                var native = UniquePresentationShapes(tree);
+                foreach (var shape in slide.Shapes)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!native.TryGetValue(shape.NativeId, out var element)) throw InvalidPresentationPatch();
+                    if (shape.Text is { } text) PatchDrawingTextBody(Child(element, "txBody"), text, token);
+                    if (!shape.Cells.IsEmpty) PatchPresentationCells(element, shape.Cells, token);
+                    if (shape.Position is { } position) PatchPresentationTransform(element, position);
+                    if (shape.AlternativeText is { } description)
+                        (SlideNonVisualProperties(element) ?? throw InvalidPresentationPatch()).SetAttributeValue("descr", description);
+                }
+            }
+
+            if (slide.Notes is { } notes)
+            {
+                var root = PackageXml(package, parts, slide.NotesPart ?? throw InvalidPresentationPatch());
+                if (PresentationNotesBodies(root).Take(2).ToArray() is not [var body]) throw InvalidPresentationPatch();
+                PatchDrawingTextBody(body, notes, token);
+            }
+        }
+        PreservePackageIdentityScope(package, parts, "ppt/works-source-identities");
+        return WritePatchedPackage(bytes, parts, new HashSet<string>(StringComparer.OrdinalIgnoreCase), token);
+    }
+
+    private static void PatchPresentationCells(XElement element, ImmutableArray<PresentationCellEdit> changes, CancellationToken token)
+    {
+        var rows = Items(SlideTableElement(element), "tr").ToArray();
+        foreach (var row in changes.GroupBy(change => change.Row))
+        {
+            var cells = Items(rows[row.Key], "tc").ToArray();
+            foreach (var cell in row)
+                PatchDrawingTextBody(Child(cells[cell.Column], "txBody"), cell.Text, token);
+        }
+    }
+
+    private static void PatchPresentationTransform(XElement element, PresentationShapeTransform move)
+    {
+        var transform = PresentationLocalTransform(element) ?? throw InvalidPresentationPatch();
+        var before = move.Before;
+        var after = move.After;
+        var offset = Child(transform, "off") ?? throw InvalidPresentationPatch();
+        var extent = Child(transform, "ext") ?? throw InvalidPresentationPatch();
+        if (before.Bounds.X != after.Bounds.X) offset.SetAttributeValue("x", Emu(after.Bounds.X));
+        if (before.Bounds.Y != after.Bounds.Y) offset.SetAttributeValue("y", Emu(after.Bounds.Y));
+        if (before.Bounds.Width != after.Bounds.Width) extent.SetAttributeValue("cx", Emu(after.Bounds.Width));
+        if (before.Bounds.Height != after.Bounds.Height) extent.SetAttributeValue("cy", Emu(after.Bounds.Height));
+        if (before.Rotation != after.Rotation) transform.SetAttributeValue("rot", (long)Math.Round(after.Rotation * 60_000));
+        if (before.FlipHorizontal != after.FlipHorizontal) transform.SetAttributeValue("flipH", after.FlipHorizontal ? "1" : "0");
+        if (before.FlipVertical != after.FlipVertical) transform.SetAttributeValue("flipV", after.FlipVertical ? "1" : "0");
+    }
+
+    private static void PatchDrawingTextBody(XElement? body, PresentationTextEdit edit, CancellationToken token)
+    {
+        var paragraphs = Items(body, "p").ToArray();
+        if (paragraphs.Length != edit.Before.Length || paragraphs.Length == 0 || edit.After.IsEmpty) throw InvalidPresentationPatch();
+        XElement? template = edit.After.Length > paragraphs.Length ? new XElement(paragraphs[^1]) : null;
+        for (int index = 0; index < Math.Min(paragraphs.Length, edit.After.Length); index++)
+        {
+            token.ThrowIfCancellationRequested();
+            if (edit.Before[index] != edit.After[index])
+                SetDrawingParagraphText(paragraphs[index], edit.Before[index], edit.After[index]);
+        }
+        if (template is not null)
+        {
+            for (int index = paragraphs.Length; index < edit.After.Length; index++)
+            {
+                token.ThrowIfCancellationRequested();
+                var added = new XElement(template);
+                SetDrawingParagraphText(added, edit.Before[^1], edit.After[index]);
+                paragraphs[^1].AddAfterSelf(added);
+                paragraphs[^1] = added;
+            }
+        }
+        for (int index = edit.After.Length; index < paragraphs.Length; index++)
+            paragraphs[index].Remove();
+    }
+
+    private static void SetDrawingParagraphText(XElement paragraph, string before, string after)
+    {
+        var texts = DrawingLiteralRuns(paragraph) ?? throw InvalidPresentationPatch();
+        if (DrawingLiteralText(texts) != before) throw InvalidPresentationPatch();
+        if (texts.Length == 0)
+        {
+            if (after.Length == 0) return;
+            var ns = paragraph.Name.Namespace;
+            var run = new XElement(ns + "r", new XElement(ns + "t", after));
+            if (paragraph.Element(ns + "endParaRPr") is { } ending) ending.AddBeforeSelf(run);
+            else paragraph.Add(run);
+        }
+        else ReplacePackageTextRuns(texts, before, after);
+    }
+
+    private static InvalidDataException InvalidPresentationPatch() => new("原生演示部件与保存预览不一致。");
+}

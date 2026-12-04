@@ -1,0 +1,201 @@
+using System.Collections.Immutable;
+
+namespace Jalium.Works.Engine;
+
+internal sealed record PresentationPackageLayout(string MainPart, ImmutableDictionary<Guid, PresentationSourceSlide> Slides);
+
+internal sealed record PresentationSourceSlide(string Part, string? NotesPart, PresentationTextSource? Notes,
+    ImmutableDictionary<Guid, PresentationSourceShape> Shapes);
+
+internal sealed record PresentationSourceShape(uint NativeId, bool LocalTransform, PresentationTextSource? Text,
+    ImmutableArray<PresentationTextSource?> Cells);
+
+internal sealed record PresentationTextSource(ImmutableArray<int> BlockedParagraphs, bool CanResize)
+{
+    internal bool TryEdit(ImmutableArray<string> before, ImmutableArray<string> after, out PresentationTextEdit? edit)
+    {
+        edit = null;
+        if (before.SequenceEqual(after)) return true;
+        if (before.Length != after.Length && !CanResize) return false;
+        for (int index = 0; index < after.Length; index++)
+        {
+            if (index < before.Length && before[index] == after[index]) continue;
+            if (after[index].Contains('\n') || after[index].Contains('\r') || BlockedParagraphs.Contains(index))
+                return false;
+        }
+        edit = new(before, after);
+        return true;
+    }
+}
+
+internal sealed record PresentationTextEdit(ImmutableArray<string> Before, ImmutableArray<string> After)
+{
+    internal static ImmutableArray<string> Paragraphs(string text) => [.. text.ReplaceLineEndings("\n").Split('\n')];
+
+    internal static ImmutableArray<string> Paragraphs(SlideObject shape) => shape.RichText is { } rich
+        ? [.. rich.Paragraphs.Select(paragraph => paragraph.PlainText)] : Paragraphs(shape.Text);
+}
+
+internal sealed record PresentationCellEdit(int Row, int Column, PresentationTextEdit Text);
+
+internal sealed record PresentationShapeTransform(SlideObject Before, SlideObject After);
+
+internal sealed record PresentationShapeEdit(uint NativeId, PresentationTextEdit? Text,
+    ImmutableArray<PresentationCellEdit> Cells, PresentationShapeTransform? Position, string? AlternativeText);
+
+internal sealed record PresentationSlideEdit(string Part, string? NotesPart, PresentationTextEdit? Notes,
+    bool? Hidden, ImmutableArray<PresentationShapeEdit> Shapes);
+
+internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideEdit> Slides)
+{
+    internal static PresentationPackageEdit? ForChanges(PresentationDocument before, PresentationDocument after,
+        PresentationPackageLayout layout, out CompatibilityNotice? blocked)
+    {
+        blocked = null;
+        if (after with { Slides = before.Slides } != before || before.Slides.Length != after.Slides.Length)
+        {
+            blocked = Unsupported(layout.MainPart, "演示文稿结构或资源发生了变化。");
+            return null;
+        }
+
+        var edits = ImmutableArray.CreateBuilder<PresentationSlideEdit>();
+        for (int index = 0; index < before.Slides.Length; index++)
+        {
+            var previous = before.Slides[index];
+            var current = after.Slides[index];
+            if (ReferenceEquals(previous, current)) continue;
+            if (!layout.Slides.TryGetValue(previous.Id, out var source)) return null;
+            if (current with { Objects = previous.Objects, Notes = previous.Notes, Hidden = previous.Hidden } != previous)
+            {
+                blocked = Unsupported(source.Part, "幻灯片结构、母版引用或动画发生了变化。");
+                return null;
+            }
+
+            PresentationTextEdit? notes = null;
+            if (previous.Notes != current.Notes && (source.Notes is null ||
+                !source.Notes.TryEdit(PresentationTextEdit.Paragraphs(previous.Notes), PresentationTextEdit.Paragraphs(current.Notes), out notes)))
+            {
+                blocked = Unsupported(source.NotesPart ?? source.Part, "讲者备注包含无法在原部件中定位的段落或字段。");
+                return null;
+            }
+
+            var shapes = ImmutableArray.CreateBuilder<PresentationShapeEdit>();
+            if (!PlanShapes(previous.Objects, current.Objects, source, shapes, out blocked)) return null;
+            bool? hidden = previous.Hidden == current.Hidden ? null : current.Hidden;
+            if (notes is not null || hidden.HasValue || shapes.Count != 0)
+                edits.Add(new(source.Part, source.NotesPart, notes, hidden, shapes.ToImmutable()));
+        }
+        return edits.Count == 0 ? null : new(edits.ToImmutable());
+    }
+
+    private static bool PlanShapes(ImmutableArray<SlideObject> before, ImmutableArray<SlideObject> after, PresentationSourceSlide source,
+        ImmutableArray<PresentationShapeEdit>.Builder edits, out CompatibilityNotice? blocked)
+    {
+        blocked = null;
+        if (before.Length != after.Length)
+        {
+            blocked = Unsupported(source.Part, "对象的增删可能影响源文件的关系或扩展。");
+            return false;
+        }
+        for (int index = 0; index < before.Length; index++)
+        {
+            var previous = before[index];
+            var current = after[index];
+            if (ReferenceEquals(previous, current)) continue;
+            if (!source.Shapes.TryGetValue(previous.Id, out var shape) ||
+                !PlanShape(previous, current, shape, out var edit))
+            {
+                var location = shape is null ? source.Part : $"{source.Part}#shape-{shape.NativeId}";
+                blocked = Unsupported(location, "此对象的修改超出原部件可保留的编辑范围。");
+                return false;
+            }
+            if (edit is not null) edits.Add(edit);
+            if (previous.Group is { } oldGroup && current.Group is { } newGroup &&
+                !PlanShapes(oldGroup.Children, newGroup.Children, source, edits, out blocked))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool PlanShape(SlideObject before, SlideObject after, PresentationSourceShape source, out PresentationShapeEdit? edit)
+    {
+        edit = null;
+        var group = after.Group is { } updatedGroup && before.Group is { } originalGroup
+            ? updatedGroup with { Children = originalGroup.Children } : after.Group;
+        if (after with { Text = before.Text, RichText = before.RichText, Table = before.Table, Group = group,
+                Bounds = before.Bounds, Rotation = before.Rotation, FlipHorizontal = before.FlipHorizontal,
+                FlipVertical = before.FlipVertical, AlternateText = before.AlternateText } != before)
+            return false;
+
+        PresentationTextEdit? text = null;
+        if (before.Text != after.Text || before.RichText != after.RichText)
+        {
+            if (source.Text is null || !SameTextFormatting(before, after) ||
+                !source.Text.TryEdit(PresentationTextEdit.Paragraphs(before), PresentationTextEdit.Paragraphs(after), out text))
+                return false;
+        }
+
+        var cells = ImmutableArray<PresentationCellEdit>.Empty;
+        if (before.Table != after.Table && !PlanCells(before.Table, after.Table, source.Cells, out cells))
+            return false;
+        bool moved = before.Bounds != after.Bounds || before.Rotation != after.Rotation ||
+            before.FlipHorizontal != after.FlipHorizontal || before.FlipVertical != after.FlipVertical;
+        if (moved && (!source.LocalTransform || before.Table is not null &&
+            (before.Bounds.Width != after.Bounds.Width || before.Bounds.Height != after.Bounds.Height)))
+            return false;
+        string? description = before.AlternateText == after.AlternateText ? null : after.AlternateText;
+        if (text is not null || !cells.IsEmpty || moved || description is not null)
+            edit = new(source.NativeId, text, cells, moved ? new(before, after) : null, description);
+        return true;
+    }
+
+    private static bool SameTextFormatting(SlideObject before, SlideObject after)
+    {
+        if (before.RichText is null && after.RichText is null) return true;
+        var previous = before.RichText ?? SlideRichText.FromPlainText(before.Text);
+        var current = after.RichText ?? SlideRichText.FromPlainText(after.Text);
+        if (previous.Paragraphs.Length != current.Paragraphs.Length) return false;
+        for (int index = 0; index < previous.Paragraphs.Length; index++)
+        {
+            var old = previous.Paragraphs[index];
+            var updated = current.Paragraphs[index];
+            if (updated with { Runs = old.Runs } != old) return false;
+            if (!old.Runs.SequenceEqual(updated.Runs) && !old.EditText(updated.PlainText).Runs.SequenceEqual(updated.Runs))
+                return false;
+        }
+        return true;
+    }
+
+    private static bool PlanCells(SlideTable? before, SlideTable? after, ImmutableArray<PresentationTextSource?> sources,
+        out ImmutableArray<PresentationCellEdit> edits)
+    {
+        edits = [];
+        if (before is null || after is null || after with { Rows = before.Rows } != before ||
+            after.RowCount != before.RowCount || sources.Length != before.RowCount * before.ColumnCount)
+            return false;
+        var changes = ImmutableArray.CreateBuilder<PresentationCellEdit>();
+        for (int row = 0; row < before.RowCount; row++)
+        {
+            var original = before.Rows[row];
+            var current = after.Rows[row];
+            if (current.Cells.Length != original.Cells.Length || current.Height != original.Height) return false;
+            for (int column = 0; column < before.ColumnCount; column++)
+            {
+                var old = original.Cells[column];
+                var cell = current.Cells[column];
+                if (old == cell) continue;
+                var source = sources[row * before.ColumnCount + column];
+                if (cell with { Text = old.Text } != old || source is null ||
+                    !source.TryEdit(PresentationTextEdit.Paragraphs(old.Text), PresentationTextEdit.Paragraphs(cell.Text), out var edit))
+                    return false;
+                if (edit is not null) changes.Add(new(row, column, edit));
+            }
+        }
+        edits = changes.ToImmutable();
+        return true;
+    }
+
+    private static CompatibilityNotice Unsupported(string part, string reason) =>
+        new("PPT-PACKAGE-DEPENDENCY", part, CompatibilityImpact.PotentialLoss,
+            reason + "请保留原件并将编辑结果另存为副本。");
+}

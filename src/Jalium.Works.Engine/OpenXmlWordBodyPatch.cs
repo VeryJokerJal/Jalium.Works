@@ -251,7 +251,7 @@ internal static partial class OpenXmlFormat
             for (; index < texts.Length && formats[index] == group.Format; index++) content.Append(texts[index].Value);
             if (first == index || group.Text != content.ToString()) throw InvalidParagraph();
             string updated = change.After.IsEmpty ? "" : change.After[groupIndex].Text;
-            if (updated != group.Text) ReplaceWordText(texts.AsSpan(first, index - first), group.Text, updated);
+            if (updated != group.Text) ReplacePackageTextRuns(texts.AsSpan(first, index - first), group.Text, updated, preserveXmlSpace: true);
         }
         if (index != texts.Length) throw InvalidParagraph();
     }
@@ -274,7 +274,7 @@ internal static partial class OpenXmlFormat
         return root;
     }
 
-    private static void ReplaceWordText(ReadOnlySpan<XElement> texts, string before, string after)
+    private static void ReplacePackageTextRuns(ReadOnlySpan<XElement> texts, string before, string after, bool preserveXmlSpace = false)
     {
         // Leave the common prefix and suffix in their original runs with the original formatting XML.
         int begin = 0, tail = 0, shortest = Math.Min(before.Length, after.Length);
@@ -299,7 +299,7 @@ internal static partial class OpenXmlFormat
                 if (value != old)
                 {
                     text.Value = value;
-                    if (value.Length != 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])))
+                    if (preserveXmlSpace && value.Length != 0 && (char.IsWhiteSpace(value[0]) || char.IsWhiteSpace(value[^1])))
                         text.SetAttributeValue(XNamespace.Xml + "space", "preserve");
                 }
             }

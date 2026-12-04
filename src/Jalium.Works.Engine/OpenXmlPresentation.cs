@@ -10,8 +10,9 @@ internal static partial class OpenXmlFormat
     private const string ThemeMime = "application/vnd.openxmlformats-officedocument.theme+xml";
 
     private static PresentationDocument ReadPresentation(PackageReader package, string part, XElement main,
-        ImmutableArray<CompatibilityNotice>.Builder notices)
+        ImmutableArray<CompatibilityNotice>.Builder notices, out PresentationPackageLayout? sourceLayout)
     {
+        var sourceSlides = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceSlide>();
         ReadRehearsalShowSettings(package, part, notices);
         var view = ReadPresentationView(package, part, notices);
         var slideSize = Child(main, "sldSz");
@@ -46,6 +47,10 @@ internal static partial class OpenXmlFormat
             if (TryPresentationSlideId(item, out uint nativeId)) nativeSlideIds.TryAdd(nativeId, id);
             slideParts.Add((slidePart, id));
         }
+        var notesBySlide = slideParts.ToDictionary(entry => entry.Part, entry => package.Related(entry.Part, "notesSlide"),
+            StringComparer.OrdinalIgnoreCase);
+        var sharedNotes = notesBySlide.Values.OfType<string>().GroupBy(name => name, StringComparer.OrdinalIgnoreCase)
+            .Where(group => group.Count() > 1).Select(group => group.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
         Guid[] slideOrder = slideParts.Select(entry => entry.Id).ToArray();
         var comments = new PresentationCommentReader(package, part, notices);
         var mediaReader = new PresentationMediaReader(package, notices);
@@ -82,6 +87,8 @@ internal static partial class OpenXmlFormat
             bool limited = false;
             var nativeShapeIds = new Dictionary<uint, Guid>();
             var ambiguousShapeIds = new HashSet<uint>();
+            var uniqueNativeElements = UniquePresentationShapes(tree);
+            var sourceShapes = ImmutableDictionary.CreateBuilder<Guid, PresentationSourceShape>();
             int sourceIndex = 0;
             var shapes = ReadObjects(tree, 0);
             if (limited || Items(Child(slide, "extLst"), "ext").Any(extension =>
@@ -89,12 +96,18 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("PPT-OBJECTS", slidePart, "部分高级对象、组合属性或扩展仅随原件保留。"));
 
             string notes = "";
-            if (package.Related(slidePart, "notesSlide") is { } notesPart && package.TryXml(notesPart) is { } notesContent)
+            string? notesPart = notesBySlide[slidePart];
+            PresentationTextSource? notesSource = null;
+            if (notesPart is not null && package.TryXml(notesPart) is { } notesContent)
             {
-                notes = string.Join('\n', ChildrenDeep(notesContent, "sp").Where(shape => Attr(SlideShapePlaceholder(shape), "type") == "body")
-                    .SelectMany(shape => Items(Child(shape, "txBody"), "p"))
-                    .Select(p => string.Concat(ChildrenDeep(p, "t").Select(t => t.Value))));
+                var bodies = PresentationNotesBodies(notesContent).ToArray();
+                notes = string.Join('\n', bodies.SelectMany(body => Items(body, "p"))
+                    .Select(paragraph => string.Concat(ChildrenDeep(paragraph, "t").Select(text => text.Value))));
+                if (bodies is [var body] && !sharedNotes.Contains(notesPart) &&
+                    package.RelationshipTypes(slidePart).Count(type => type == "notesSlide") == 1)
+                    notesSource = InspectPresentationText(body, PresentationTextEdit.Paragraphs(notes));
             }
+            sourceSlides.TryAdd(slideId, new(slidePart, notesPart, notesSource, sourceShapes.ToImmutable()));
             var transition = ReadSlideTransition(slide, slidePart, notices);
             var mediaObjects = SlideObjectTree.All(shapes).Where(shape => shape.Media is not null).Select(shape => shape.Id).ToHashSet();
             var mediaIds = nativeShapeIds.Where(entry => mediaObjects.Contains(entry.Value))
@@ -301,11 +314,15 @@ internal static partial class OpenXmlFormat
             void AppendShape(ImmutableArray<SlideObject>.Builder owner, XElement native, SlideObject shape, XElement? transform)
             {
                 var properties = SlideNonVisualProperties(native);
-                owner.Add(ReadShapeAccessibility(properties, shape with
+                var model = ReadShapeAccessibility(properties, shape with
                 {
                     FlipHorizontal = Attr(transform, "flipH") is "1" or "true",
                     FlipVertical = Attr(transform, "flipV") is "1" or "true"
-                }));
+                });
+                owner.Add(model);
+                if (NativePresentationShapeId(native) is { } sourceId &&
+                    ReferenceEquals(uniqueNativeElements.GetValueOrDefault(sourceId), native))
+                    sourceShapes.TryAdd(model.Id, InspectSourceShape(native, sourceId, model));
                 if (uint.TryParse(Attr(properties, "id"), System.Globalization.NumberStyles.None,
                        System.Globalization.CultureInfo.InvariantCulture, out uint key) && !ambiguousShapeIds.Contains(key) &&
                     !nativeShapeIds.TryAdd(key, shape.Id))
@@ -335,6 +352,7 @@ internal static partial class OpenXmlFormat
             projection.ValidateSlides(pages);
             pages = projection.Resolve(pages, width);
         }
+        sourceLayout = package.IdentityPart is null || package.IdentityIsReadable ? new(part, sourceSlides.ToImmutable()) : null;
         return new PresentationDocument(package.Identity("document"), pages, width, height)
             { Assets = images.Assets, MediaAssets = mediaReader.Assets, VisualAssets = visualReader.Assets,
                 CommentThreads = comments.Result(), ViewSettings = view, Design = designs.Design,
