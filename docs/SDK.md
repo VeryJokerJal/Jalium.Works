@@ -333,6 +333,12 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 [编号、分节、表格、筛选与页面设置的独立及远程示例](../samples/Jalium.Works.Sdk.Headless/StructuredEditingExample.cs)
 
+### Word 页面选区
+
+`WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符及整形簇在点击定位时保持完整。`GetSelectionBounds` 可计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
+
+桌面页面视图支持拖选，换页后按住 `Shift` 点击可扩展选区。`Ctrl+C` 复制原文。返回编辑时可在正文或单个单元格恢复相应选区。跨正文和单元格的选区返回编辑时定位到活动端点。
+
 ### 书签和链接
 
 `WordSdk.GetBookmarks(session, revision)` 返回含起点和终点的 `TextBookmarkRange`。`SetBookmark(session, bookmark, expectedRevision)` 设置一个书签，`RemoveBookmark` 按标识移除。两个端点使用段落标识和 UTF-16 偏移，可以位于同一段落，也可以跨正文或表格段落。书签名称在文档中唯一，查找时忽略大小写。`TextNavigation.BookmarkText` 以换行符连接跨段选区。DOCX 和 JWORK 保留范围、名称和稳定标识。

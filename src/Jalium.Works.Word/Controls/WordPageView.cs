@@ -3,6 +3,7 @@ using System.Globalization;
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
+using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
@@ -13,7 +14,7 @@ namespace Jalium.Works.Word;
 internal readonly record struct WordPagePoint(int Page, double X, double Y);
 
 /// <summary>The read-only fixed-page part hosted by the Word editor template.</summary>
-public sealed class WordPageView : Control, IDisposable
+public sealed partial class WordPageView : Control, IDisposable
 {
     private readonly PageTools _tools;
     private readonly LatestUiRequest _layoutRequest = new();
@@ -41,7 +42,7 @@ public sealed class WordPageView : Control, IDisposable
     }
 
     internal event EventHandler? Dismissed;
-    internal event EventHandler<WordPagePoint>? PagePointPressed;
+    internal event Func<WordPagePoint, bool>? PagePointPressed;
 
     public override void OnApplyTemplate()
     {
@@ -110,8 +111,14 @@ public sealed class WordPageView : Control, IDisposable
         if (_pages is not { } pages) return;
         using var request = _pageRequest.Begin();
         if (request is null) return;
-        if (_page != page) ReplaceImage(null);
+        if (_page != page)
+        {
+            FinishTextDrag();
+            _textPageRequest.Cancel();
+            ReplaceImage(null);
+        }
         _page = page;
+        if (_textLayout?.PageNumber != page + 1 && _snapshot is { } snapshot) _ = LoadTextPageAsync(snapshot, page);
         UpdateNavigation();
         _tools.Message = "正在渲染页面…";
         try
@@ -185,7 +192,12 @@ public sealed class WordPageView : Control, IDisposable
     {
         if (_pageImage is not { ActualWidth: > 0, ActualHeight: > 0 } image || _tools.PageImage is null || _tools.Message.Length != 0) return;
         var point = args.GetPosition(image);
-        PagePointPressed?.Invoke(this, new(_page + 1, point.X / image.ActualWidth, point.Y / image.ActualHeight));
+        if (PagePointPressed?.Invoke(new(_page + 1, point.X / image.ActualWidth, point.Y / image.ActualHeight)) == true)
+        {
+            ClearTextSelection();
+            args.Handled = true;
+        }
+        else if (BeginTextSelection(args)) args.Handled = true;
     }
 
     private void PageNumberKey(object sender, KeyEventArgs e)
@@ -212,6 +224,11 @@ public sealed class WordPageView : Control, IDisposable
         switch (e.Key)
         {
             case Key.Escape: Dismissed?.Invoke(this, EventArgs.Empty); break;
+            case Key.F2 when e.KeyboardModifiers == ModifierKeys.None && _selectionFocus is not null:
+                Dismissed?.Invoke(this, EventArgs.Empty); break;
+            case Key.C when (e.KeyboardModifiers & ModifierKeys.Control) != 0 &&
+                _pageInput?.IsKeyboardFocusWithin != true && CanCopySelection:
+                CopySelection(); break;
             case Key.PageUp: Navigate(_page - 1); break;
             case Key.PageDown: Navigate(_page + 1); break;
             default: return;
@@ -223,6 +240,7 @@ public sealed class WordPageView : Control, IDisposable
     {
         var previous = _tools.PageImage;
         _tools.PageImage = image;
+        UpdateTextSelection();
         previous?.Dispose();
     }
 
@@ -238,6 +256,7 @@ public sealed class WordPageView : Control, IDisposable
     {
         _layoutRequest.Cancel();
         _pageRequest.Cancel();
+        ResetTextPage();
         _pages?.Dispose();
         _pages = null;
         _page = 0;
@@ -258,6 +277,7 @@ public sealed class WordPageView : Control, IDisposable
         ResetPages();
         _layoutRequest.Dispose();
         _pageRequest.Dispose();
+        _textPageRequest.Dispose();
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
         PreviewKeyDown -= NavigationKey;
@@ -268,6 +288,7 @@ public sealed class WordPageView : Control, IDisposable
     {
         private string _pageNumber = "", _pageCount = "", _pageLabel = "分页页面", _message = "";
         private BitmapImage? _image;
+        private Geometry? _selectionGeometry, _caretGeometry;
         private double _width, _height;
 
         internal PageTools(WordPageView owner)
@@ -275,11 +296,15 @@ public sealed class WordPageView : Control, IDisposable
             Previous = new(() => owner.Navigate(owner._page - 1), () => owner._page > 0);
             Next = new(() => owner.Navigate(owner._page + 1), () => owner._pages is { } pages && owner._page + 1 < pages.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
+            CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
         }
 
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand Dismiss { get; }
+        public WorksCommand CopySelection { get; }
+        public Geometry? SelectionGeometry { get => _selectionGeometry; set => Set(ref _selectionGeometry, value); }
+        public Geometry? CaretGeometry { get => _caretGeometry; set => Set(ref _caretGeometry, value); }
         public string PageNumber { get => _pageNumber; set => Set(ref _pageNumber, value); }
         public string PageCount { get => _pageCount; set => Set(ref _pageCount, value); }
         public string PageLabel { get => _pageLabel; set => Set(ref _pageLabel, value); }

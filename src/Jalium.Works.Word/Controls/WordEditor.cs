@@ -358,7 +358,17 @@ public partial class WordEditor : DocumentPane
         _tools.Refresh();
     }
 
-    private void DismissPageView(object? sender, EventArgs args) => ClosePageView();
+    private void DismissPageView(object? sender, EventArgs args)
+    {
+        if (!_showingMergePreview && Session?.Snapshot is { Document: TextDocument document } snapshot &&
+            _pageView?.TextSelection(snapshot) is { } selection)
+        {
+            ClosePageView(restoreFocus: false);
+            if (RestorePageTextSelection(document, selection.Start, selection.End, selection.Focus, selection.Paragraphs)) return;
+            Activate();
+        }
+        else ClosePageView();
+    }
 
     private void ClosePageView(bool restoreFocus = true)
     {

@@ -11,7 +11,7 @@ public partial class WordEditor
 {
     private WordChartDataPane? _chartData;
 
-    private void FigurePagePoint(object? sender, WordPagePoint point) => _tools.Figures.PickPage(point);
+    private bool FigurePagePoint(WordPagePoint point) => _tools.Figures.PickPage(point);
 
     private void BindChartData()
     {
@@ -202,9 +202,11 @@ public partial class WordEditor
             pane.CanModify = _chartOpen && CanEdit;
         }
 
-        internal void PickPage(WordPagePoint point)
+        internal bool PickPage(WordPagePoint point)
         {
-            if (IsOpen && _document is { Figures.IsEmpty: false }) _ = LocateAsync(null, point);
+            if (!IsOpen || _document is not { Figures.IsEmpty: false }) return false;
+            _ = LocateAsync(null, point);
+            return true;
         }
 
         private void TogglePane()

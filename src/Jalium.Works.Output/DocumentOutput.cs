@@ -333,7 +333,7 @@ public static partial class DocumentOutput
 
         private int LayoutText(IWordCompatibilityDrawing? drawing, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,
             WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null,
-            WordPdfNavigation? navigation = null)
+            WordPdfNavigation? navigation = null, WordTextPageLocator? textPage = null)
         {
             int sectionIndex = 0;
             int displayedNumber = layouts[0].PageNumberStart ?? 1;
@@ -427,7 +427,7 @@ public static partial class DocumentOutput
             {
                 if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
                 var cursor = new WordColumnCursor(fragment.Pieces.Where(piece => piece.Picture?.Model.Anchor is null));
-                Func<int, int>? sourceOffset = navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
+                Func<int, int>? sourceOffset = textPage is not null || navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
                     WordTags?.HasInlineTags(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
                 bool started = false, anchorsPending = true;
                 bool sameWidth = columns.All(column => column.Width == columns[0].Width);
@@ -616,6 +616,7 @@ public static partial class DocumentOutput
                 float clipRight = Math.Min((float)setup.Width, x + available - Math.Min(0, line.RightIndent));
                 var clip = new FixedPageRect(clipLeft, columnTop, clipRight, BodyBottom());
                 navigation?.AddLine(pageNumber, line, x, y, available, ascent, clip, sourceOffset: sourceOffset);
+                if (textPage?.PageNumber == pageNumber) textPage.AddLine(line, x, y, available, ascent, clip, sourceOffset);
                 if (nativeOutput is not null)
                     DrawNativeParagraphLine(line, x, y, available, ascent, clip);
                 if (drawing?.IsDrawing != true) return;
@@ -776,7 +777,7 @@ public static partial class DocumentOutput
 
             bool OpenPage(bool first, int? restart = null, bool showDecorations = true, bool continuationOnly = false)
             {
-                if (drawing?.LastPage == pageNumber || nativeOutput?.LastPage == pageNumber) return false;
+                if (drawing?.LastPage == pageNumber || nativeOutput?.LastPage == pageNumber || textPage?.PageNumber == pageNumber) return false;
                 if (++pageNumber > PageLimit) throw new InvalidDataException("当前一次输出最多支持 1,000 页。");
                 pageBands = layouts[sectionIndex].HeaderFooter;
                 displayedNumber = restart ?? nextDisplayedNumber ?? displayedNumber + 1;
@@ -808,6 +809,7 @@ public static partial class DocumentOutput
                     nextLineNumber = lineNumbers.Start;
                 uint background = showDecorations
                     ? FixedPageColor.Parse(document.PageBackgroundColor, FixedPageColor.White) : FixedPageColor.White;
+                if (textPage?.PageNumber == pageNumber) textPage.Begin(setup);
                 nativeOutput?.BeginPage(pageNumber, setup.Width, setup.Height, background);
                 drawing?.Begin(setup, background, floating is not null, showDecorations ? layouts[sectionIndex].Decorations : null,
                     pageBands, displayedNumber, firstInSection, document.Assets);
@@ -1123,7 +1125,8 @@ public static partial class DocumentOutput
                 bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated,
                     int? repeatedHeaderRows = null, FixedPageRect? containingClip = null)
                 {
-                    if (anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
+                    bool locateText = textPage?.PageNumber == pageNumber;
+                    if (!locateText && anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
                     foreach (var slice in slices)
                     {
                         var cell = slice.Cell;
@@ -1150,6 +1153,7 @@ public static partial class DocumentOutput
                                 {
                                     if (!repeated) LocateLine(line, textY);
                                     navigation?.AddLine(pageNumber, line, textX, textY, cell.TextWidth, line.Ascent, navigationClip, repeated);
+                                    if (locateText) textPage!.AddLine(line, textX, textY, cell.TextWidth, line.Ascent, navigationClip);
                                     if (nativeOutput is not null)
                                     {
                                         DrawNativeParagraphLine(line, textX, textY, cell.TextWidth, line.Ascent,

@@ -135,7 +135,8 @@ public partial class WordEditor
         return true;
     }
 
-    private void BeginInlineCellEdit(WordInlineCellPlacement placement, Point? pointer = null)
+    private void BeginInlineCellEdit(WordInlineCellPlacement placement, Point? pointer = null,
+        TextRangePoint? start = null, TextRangePoint? end = null)
     {
         if (IsPageViewOpen || _inlineCellEditor is not { } editor || _inlineCellLayer is null ||
             _editor is not WordTextCanvas canvas || Session is not { IsReadOnly: false } session ||
@@ -213,11 +214,51 @@ public partial class WordEditor
         {
             if (!ReferenceEquals(_inlineCellDraft, draft) || !ReferenceEquals(_inlineCellEditor, editor)) return;
             editor.Focus();
-            var caret = pointer is { } point ? editor.GetPositionFromPoint(canvas.TranslatePoint(point, editor), true) : null;
+            var caret = start is { } source ? CellPosition(source, afterPicture: true)
+                : pointer is { } point ? editor.GetPositionFromPoint(canvas.TranslatePoint(point, editor), true) : null;
             caret ??= flow.Blocks.OfType<Paragraph>().Last().ContentEnd;
+            var selectionEnd = end is { } last && start != end ? CellPosition(last, afterPicture: false) ?? caret : caret;
             editor.CaretPosition = caret;
-            editor.Selection.Select(caret, caret);
+            editor.Selection.Select(caret, selectionEnd);
         });
+
+        TextPointer? CellPosition(TextRangePoint position, bool afterPicture)
+        {
+            foreach (var projected in draft.Projected)
+                if (projected.Value.Model.Id == position.ParagraphId)
+                    return GetBodyPosition(projected.Key, RichTextOffset(projected.Value.Display, position.Offset, afterPicture));
+            return null;
+        }
+    }
+
+    private bool RestorePageTextSelection(TextDocument document, TextRangePoint start, TextRangePoint end, TextRangePoint focus,
+        int paragraphCount)
+    {
+        if (ContainsSelection(document.Paragraphs)) return NavigateTo(start, end);
+        if (_editor is WordTextCanvas canvas)
+        {
+            if (UnfoldForVisibleParagraphs([focus.ParagraphId])) RefreshFolds();
+            foreach (var table in document.Tables)
+            foreach (var cell in table.Rows.SelectMany(row => row.Cells))
+            {
+                if (!cell.Paragraphs.Any(paragraph => paragraph.Id == focus.ParagraphId) ||
+                    canvas.LocateInlineCell(table.Id, cell.Id) is not { } placement) continue;
+                bool sameCell = ContainsSelection(cell.Paragraphs);
+                BeginInlineCellEdit(placement, start: sameCell ? start : focus, end: sameCell ? end : focus);
+                if (_inlineCellDraft is not null) return true;
+                break;
+            }
+        }
+        return NavigateTo(focus, focus);
+
+        bool ContainsSelection(ImmutableArray<TextParagraph> story)
+        {
+            // A formatted page may include nested rows between two paragraphs of the same editor.
+            for (int index = 0; index <= story.Length - paragraphCount; index++)
+                if (story[index].Id == start.ParagraphId)
+                    return story[index + paragraphCount - 1].Id == end.ParagraphId;
+            return false;
+        }
     }
 
     private void PresentCellDraft(WordTextCanvas editor, InlineCellDraft draft)

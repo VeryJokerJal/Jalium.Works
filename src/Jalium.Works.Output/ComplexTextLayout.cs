@@ -467,24 +467,29 @@ public static partial class DocumentOutput
             }
             var last = clusters[^1];
             var visual = bidi?.LineRuns(clusters[0].Start, last.Start + last.Length);
-            var order = VisualClusterOrder(clusters, visual);
-            return new(spans, width, ascent, ascent + descent + 1, slots, endsParagraph, new(clusters, order));
+            var (order, rightToLeft) = VisualClusterOrder(clusters, visual);
+            return new(spans, width, ascent, ascent + descent + 1, slots, endsParagraph, new(clusters, order, rightToLeft));
         }
 
-        private static int[] VisualClusterOrder(ComplexCluster[] clusters, UnicodeBidi.VisualRun[]? runs)
+        private static (int[] Order, bool[]? RightToLeft) VisualClusterOrder(ComplexCluster[] clusters, UnicodeBidi.VisualRun[]? runs)
         {
-            if (runs is null) return [.. Enumerable.Range(0, clusters.Length)];
+            if (runs is null) return ([.. Enumerable.Range(0, clusters.Length)], null);
             var order = new int[clusters.Length];
+            bool[]? rightToLeft = null;
             int written = 0;
             foreach (var run in runs)
             {
                 int first = LowerBound(run.Start), end = LowerBound(run.Start + run.Length);
                 if (run.RightToLeft)
+                {
+                    rightToLeft ??= new bool[clusters.Length];
+                    Array.Fill(rightToLeft, true, first, end - first);
                     for (int index = end - 1; index >= first; index--) order[written++] = index;
+                }
                 else
                     for (int index = first; index < end; index++) order[written++] = index;
             }
-            return written == order.Length ? order : [.. Enumerable.Range(0, clusters.Length)];
+            return written == order.Length ? (order, rightToLeft) : ([.. Enumerable.Range(0, clusters.Length)], null);
 
             int LowerBound(int position)
             {
@@ -565,7 +570,7 @@ public static partial class DocumentOutput
         private readonly record struct PositionedGlyph(ushort Id, Vector2 Position, float Advance);
         private sealed record ComplexCluster(int Start, int Length, GlyphPiece Span, PositionedGlyph[]? Glyphs);
 
-        private sealed record ComplexLine(ComplexCluster[] Clusters, int[] VisualOrder)
+        private sealed record ComplexLine(ComplexCluster[] Clusters, int[] VisualOrder, bool[]? RightToLeft)
         {
             public float[] Offsets(float expansion)
             {

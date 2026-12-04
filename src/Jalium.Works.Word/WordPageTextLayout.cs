@@ -1,0 +1,193 @@
+using System.Collections.Immutable;
+using System.Globalization;
+using System.Text;
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+using Jalium.Works.Sdk;
+
+namespace Jalium.Works.Word;
+
+/// <summary>Distinguishes the two visual positions of a logical caret at a wrap or direction boundary.</summary>
+public enum WordCaretAffinity { Upstream, Downstream }
+
+public sealed record WordPageCaret(TextRangePoint Position, WordCaretAffinity Affinity, LayoutRect Bounds);
+
+/// <summary>Selects body and table text in a fixed page of one immutable document revision. Coordinates are in points from the top left.</summary>
+public sealed class WordPageTextLayout
+{
+    private readonly TextParagraph[] _paragraphs;
+    private readonly Dictionary<Guid, int> _paragraphIndices;
+    private readonly ImmutableArray<WordTextLineGeometry> _lines;
+
+    internal WordPageTextLayout(DocumentSnapshot snapshot, int pageNumber, WordTextPageGeometry geometry, CancellationToken token)
+    {
+        var document = (TextDocument)snapshot.Document;
+        DocumentId = document.Id;
+        Revision = snapshot.Revision;
+        PageNumber = pageNumber;
+        Bounds = new(0, 0, geometry.Width, geometry.Height);
+        _paragraphs = [.. new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs)];
+        _paragraphIndices = new(_paragraphs.Length);
+        for (int index = 0; index < _paragraphs.Length; index++)
+            _paragraphIndices.Add(_paragraphs[index].Id, index);
+
+        var boundaries = new Dictionary<Guid, (int[] Elements, int Length)>();
+        var lines = ImmutableArray.CreateBuilder<WordTextLineGeometry>(geometry.Lines.Length);
+        foreach (var line in geometry.Lines)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!_paragraphIndices.TryGetValue(line.ParagraphId, out int ordinal)) continue;
+            if (!boundaries.TryGetValue(line.ParagraphId, out var source))
+            {
+                string text = _paragraphs[ordinal].Text;
+                boundaries[line.ParagraphId] = source = (StringInfo.ParseCombiningCharacters(text), text.Length);
+            }
+            lines.Add(line with { Clusters = [.. line.Clusters.Select(cluster =>
+            {
+                int start = cluster.Start < 0 ? source.Length : Snap(cluster.Start, trailing: false);
+                int end = cluster.Start == cluster.End ? start : Snap(cluster.End, trailing: true);
+                return cluster with { Start = start, End = end };
+            })] });
+
+            int Snap(int offset, bool trailing)
+            {
+                int position = Math.Clamp(offset, 0, source.Length);
+                if (position == source.Length) return position;
+                int at = Array.BinarySearch(source.Elements, position);
+                if (at >= 0) return position;
+                int next = ~at;
+                return trailing ? next == source.Elements.Length ? source.Length : source.Elements[next]
+                    : source.Elements[next - 1];
+            }
+        }
+        _lines = lines.ToImmutable();
+    }
+
+    public Guid DocumentId { get; }
+    public long Revision { get; }
+    public int PageNumber { get; }
+    public LayoutRect Bounds { get; }
+
+    /// <summary>Returns the source caret nearest the point on the visible text, with optional snapping beyond the line.</summary>
+    public WordPageCaret? HitTest(LayoutPoint point, bool snapToText = false)
+    {
+        if (!double.IsFinite(point.X) || !double.IsFinite(point.Y)) return null;
+        WordTextLineGeometry closestLine = default;
+        WordTextCluster closestCluster = default;
+        double distance = double.PositiveInfinity;
+        foreach (var line in _lines)
+        {
+            double dy = Distance(point.Y, line.Top, line.Bottom);
+            if (!snapToText && dy > 2) continue;
+            foreach (var cluster in line.Clusters)
+            {
+                double dx = Distance(point.X, cluster.Left, cluster.Right);
+                if (!snapToText && dx > 6) continue;
+                double score = dy * dy + dx * dx;
+                if (score >= distance) continue;
+                distance = score;
+                closestLine = line;
+                closestCluster = cluster;
+            }
+            if (distance == 0) break;
+        }
+        if (double.IsPositiveInfinity(distance)) return null;
+        bool left = point.X <= (closestCluster.Left + closestCluster.Right) / 2;
+        bool leading = left != closestCluster.RightToLeft;
+        var bounds = new LayoutRect(left ? closestCluster.Left : closestCluster.Right,
+            closestLine.Top, 0, closestLine.Bottom - closestLine.Top);
+        return new(new(closestLine.ParagraphId, leading ? closestCluster.Start : closestCluster.End),
+            leading ? WordCaretAffinity.Downstream : WordCaretAffinity.Upstream, bounds);
+
+        static double Distance(double value, float lower, float upper) => Math.Max(0, Math.Max(lower - value, value - upper));
+    }
+
+    /// <summary>Returns the visible rectangles on this page for a logical range that may span pages.</summary>
+    public ImmutableArray<LayoutRect> GetSelectionBounds(TextRangePoint anchor, TextRangePoint focus)
+    {
+        var (first, start, last, end) = Order(anchor, focus);
+        if (first == last && start == end) return [];
+        var bounds = ImmutableArray.CreateBuilder<LayoutRect>();
+        foreach (var line in _lines)
+        {
+            int index = _paragraphIndices[line.ParagraphId];
+            if (index < first || index > last) continue;
+            int from = index == first ? start : 0;
+            int to = index == last ? end : int.MaxValue;
+            int lineStart = bounds.Count;
+            foreach (var cluster in line.Clusters)
+            {
+                if (cluster.Start >= to || cluster.End <= from || cluster.Right <= cluster.Left) continue;
+                if (bounds.Count > lineStart && cluster.Left <= bounds[^1].Right + .01)
+                {
+                    var previous = bounds[^1];
+                    bounds[^1] = previous with { Width = Math.Max(previous.Right, cluster.Right) - previous.X };
+                }
+                else bounds.Add(new(cluster.Left, line.Top, cluster.Right - cluster.Left, line.Bottom - line.Top));
+            }
+        }
+        return bounds.ToImmutable();
+    }
+
+    /// <summary>Reads the selected source text in document order, without visual line wrapping.</summary>
+    public string GetSelectionText(TextRangePoint anchor, TextRangePoint focus)
+    {
+        var (first, start, last, end) = Order(anchor, focus);
+        var selected = new StringBuilder();
+        for (int index = first; index <= last; index++)
+        {
+            if (index > first) selected.AppendLine();
+            string text = _paragraphs[index].Text;
+            int from = index == first ? start : 0;
+            int to = index == last ? end : text.Length;
+            selected.Append(text, from, to - from);
+        }
+        return selected.ToString().Replace(TextColumnLayout.Break, '\n').Replace(TextParagraphPagination.PageBreak, '\n')
+            .ReplaceLineEndings(Environment.NewLine);
+    }
+
+    internal (TextRangePoint Start, TextRangePoint End) InDocumentOrder(TextRangePoint anchor, TextRangePoint focus)
+        => BeforeOrEqual(anchor, focus) ? (anchor, focus) : (focus, anchor);
+
+    internal int ParagraphCount(TextRangePoint start, TextRangePoint end)
+        => _paragraphIndices[end.ParagraphId] - _paragraphIndices[start.ParagraphId] + 1;
+
+    private (int First, int Start, int Last, int End) Order(TextRangePoint anchor, TextRangePoint focus)
+    {
+        var (start, end) = InDocumentOrder(anchor, focus);
+        return (_paragraphIndices[start.ParagraphId], start.Offset, _paragraphIndices[end.ParagraphId], end.Offset);
+    }
+
+    private bool BeforeOrEqual(TextRangePoint anchor, TextRangePoint focus)
+    {
+        int first = Validate(anchor), last = Validate(focus);
+        return first < last || first == last && anchor.Offset <= focus.Offset;
+
+        int Validate(TextRangePoint point)
+        {
+            ArgumentNullException.ThrowIfNull(point);
+            if (!_paragraphIndices.TryGetValue(point.ParagraphId, out int index) ||
+                point.Offset < 0 || point.Offset > _paragraphs[index].Runs.Sum(run => run.Text.Length))
+                throw new ArgumentOutOfRangeException(nameof(point), "文字位置不属于当前文档版式。");
+            return index;
+        }
+    }
+}
+
+public static partial class WordSdk
+{
+    /// <summary>Obtains the editable source positions of the visible body and table text on the requested physical page.</summary>
+    public static Task<WordPageTextLayout> GetPageTextLayoutAsync(WorksSession session, int pageNumber, long? revision = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return BuildPageTextLayoutAsync(session.GetSnapshot(revision), pageNumber, cancellationToken);
+    }
+
+    internal static async Task<WordPageTextLayout> BuildPageTextLayoutAsync(DocumentSnapshot snapshot, int pageNumber,
+        CancellationToken token)
+    {
+        var geometry = await DocumentOutput.GetWordTextPageAsync(snapshot, pageNumber, token).ConfigureAwait(false);
+        return new(snapshot, pageNumber, geometry, token);
+    }
+}
