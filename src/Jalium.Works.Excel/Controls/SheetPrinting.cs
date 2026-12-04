@@ -9,6 +9,7 @@ public partial class ExcelEditor
     private sealed class PrintTools : Bindable
     {
         private static readonly WorksheetPrintSettings Defaults = new();
+        private const int CustomPaperIndex = (int)WorksheetPaperSize.Legal + 1;
         private readonly ExcelEditor _owner;
         private Guid _sheetId;
         private WorksheetPrintSettings? _applied;
@@ -17,6 +18,7 @@ public partial class ExcelEditor
         private string _scale = "100", _fitWidth = "1", _fitHeight = "1", _left = "", _right = "", _top = "", _bottom = "";
         private string _area = "", _repeatRows = "", _repeatColumns = "", _status = "", _summary = "";
         private string _headerMargin = "", _footerMargin = "", _firstPage = "";
+        private string _paperWidth = "", _paperHeight = "";
 
         internal PrintTools(ExcelEditor owner)
         {
@@ -42,7 +44,17 @@ public partial class ExcelEditor
         public Visibility Visibility => UiState.Visible(IsOpen);
         public string Status { get => _status; private set => Set(ref _status, value); }
         public string Summary { get => _summary; private set => Set(ref _summary, value); }
-        public int Paper { get => _paper; set => Set(ref _paper, value); }
+        public int Paper
+        {
+            get => _paper;
+            set
+            {
+                if (Set(ref _paper, value)) Notify(nameof(CustomPaperVisibility));
+            }
+        }
+        public Visibility CustomPaperVisibility => UiState.Visible(Paper == CustomPaperIndex);
+        public string PaperWidth { get => _paperWidth; set => Set(ref _paperWidth, value); }
+        public string PaperHeight { get => _paperHeight; set => Set(ref _paperHeight, value); }
         public int Orientation { get => _orientation; set => Set(ref _orientation, value); }
         public int Order { get => _order; set => Set(ref _order, value); }
         public int ScaleMode
@@ -109,7 +121,10 @@ public partial class ExcelEditor
                 1 => areas[0].ToString(),
                 _ => $"{areas.Length} 个打印区域"
             };
-            string summary = $"{current.Paper} · {(current.Orientation == WorksheetPageOrientation.Portrait ? "纵向" : "横向")} · {coverage}";
+            var (pageWidth, pageHeight) = current.PaperPoints();
+            string paper = current.CustomPaper is null ? current.Paper.ToString() :
+                $"{Millimeters(pageWidth / 72)} × {Millimeters(pageHeight / 72)} 毫米";
+            string summary = $"{paper} · {(current.Orientation == WorksheetPageOrientation.Portrait ? "纵向" : "横向")} · {coverage}";
             Summary = sheet.Name + "  /  " + summary;
             if (IsOpen && changed) Load();
             UpdateCommands();
@@ -138,7 +153,10 @@ public partial class ExcelEditor
         private void Load()
         {
             var current = _applied ?? CurrentDefaults;
-            Paper = (int)current.Paper;
+            Paper = current.CustomPaper is null ? (int)current.Paper : CustomPaperIndex;
+            var (width, height) = (current with { Orientation = WorksheetPageOrientation.Portrait }).PaperPoints();
+            PaperWidth = Millimeters(width / 72);
+            PaperHeight = Millimeters(height / 72);
             Orientation = (int)current.Orientation;
             Order = (int)current.PageOrder;
             ScaleMode = current.FitToPages ? 1 : 0;
@@ -170,6 +188,22 @@ public partial class ExcelEditor
             _owner.CommitPendingInput();
             if (_owner.ActiveTab is not { } sheet) return;
             var current = _applied ?? CurrentDefaults;
+            WorksheetPaperDimensions? customPaper = null;
+            if (Paper == CustomPaperIndex)
+            {
+                var (priorWidth, priorHeight) = (current with { Orientation = WorksheetPageOrientation.Portrait }).PaperPoints();
+                if (!Measure(PaperWidth, priorWidth / 72, out double widthInches) ||
+                    !Measure(PaperHeight, priorHeight / 72, out double heightInches) ||
+                    new WorksheetPaperDimensions(widthInches * 25.4, heightInches * 25.4) is { IsValid: false })
+                {
+                    Status = "请输入有效的纸张宽度和高度，单位为毫米。";
+                    return;
+                }
+                customPaper = new(widthInches * 25.4, heightInches * 25.4);
+                if (current.CustomPaper is { } original &&
+                    PaperWidth.Trim() == Millimeters(priorWidth / 72) && PaperHeight.Trim() == Millimeters(priorHeight / 72))
+                    customPaper = original;
+            }
             bool fit = ScaleMode == 1;
             int scale = current.ScalePercent, fitWidth = current.FitWidth, fitHeight = current.FitHeight;
             if (!fit && !TryCount(Scale, 10, 400, out scale))
@@ -211,7 +245,8 @@ public partial class ExcelEditor
             }
             var settings = new WorksheetPrintSettings
             {
-                Paper = (WorksheetPaperSize)Paper,
+                Paper = customPaper is null ? (WorksheetPaperSize)Paper : current.Paper,
+                CustomPaper = customPaper,
                 Orientation = (WorksheetPageOrientation)Orientation,
                 PageOrder = (WorksheetPageOrder)Order,
                 Margins = previous with { Left = left, Right = right, Top = top, Bottom = bottom, Header = header, Footer = footer },

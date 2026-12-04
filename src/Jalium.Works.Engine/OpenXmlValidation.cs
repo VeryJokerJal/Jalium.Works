@@ -236,6 +236,11 @@ internal static partial class OpenXmlFormat
             extensions ??= new XElement(S + "extLst");
             extensions.Add(conditions);
         }
+        if (WriteWorksheetPaperExtension(sheet.PrintSettings, S) is { } paper)
+        {
+            extensions ??= new XElement(S + "extLst");
+            extensions.Add(paper);
+        }
         return extensions;
     }
 

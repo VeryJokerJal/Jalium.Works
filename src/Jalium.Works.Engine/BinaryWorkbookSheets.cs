@@ -173,7 +173,7 @@ internal static partial class BinaryWorkbook
                     case 0x0013: _password = record.U16(0); break;
                     case 0x0026: case 0x0027: case 0x0028: case 0x0029:
                     case 0x002a: case 0x002b: case 0x0081: case 0x0083: case 0x0084: case 0x00a1:
-                    case 0x0014: case 0x0015: case 0x089c:
+                    case 0x0014: case 0x0015: case 0x004d: case 0x089c:
                         ReadPrinting(record);
                         break;
                     case 0x001a: case 0x001b:

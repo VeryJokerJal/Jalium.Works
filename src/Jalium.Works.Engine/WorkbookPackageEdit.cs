@@ -9,7 +9,7 @@ internal sealed record WorkbookPackageEdit(
     int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
-    ImmutableHashSet<Guid> PrintAreas)
+    ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -59,6 +59,7 @@ internal sealed record WorkbookPackageEdit(
         var grids = ImmutableDictionary.CreateBuilder<Guid, WorkbookGridPatch>();
         var shared = ImmutableDictionary.CreateBuilder<Guid, WorkbookSharedFormulaPatch>();
         var printAreas = ImmutableHashSet.CreateBuilder<Guid>();
+        var printMedia = ImmutableHashSet.CreateBuilder<Guid>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
@@ -73,25 +74,37 @@ internal sealed record WorkbookPackageEdit(
             if (ReferenceEquals(sheet, baseline)) continue;
             var projected = tables is null ? baseline : tables.ProjectDependencies(baseline, sheet);
             if (projected is null) return null;
-            bool printAreaChanged = !(sheet.PrintSettings?.PrintAreas ?? []).SequenceEqual(projected.PrintSettings?.PrintAreas ?? []);
-            if (printAreaChanged)
+            var priorPrint = projected.PrintSettings ?? new WorksheetPrintSettings();
+            var printing = sheet.PrintSettings;
+            bool printAreaChanged = !(printing?.PrintAreas ?? []).SequenceEqual(priorPrint.PrintAreas);
+            bool printMediaChanged = printing is not null && (printing.Paper != priorPrint.Paper || printing.CustomPaper != priorPrint.CustomPaper ||
+                printing.Orientation != priorPrint.Orientation || printing.Margins != priorPrint.Margins);
+            bool patchPrinting = printAreaChanged || printMediaChanged;
+            if (patchPrinting)
             {
-                if (sheet.PrintSettings is not { } print ||
-                    print with { PrintAreas = [] } != (projected.PrintSettings ?? new WorksheetPrintSettings()) with { PrintAreas = [] })
+                if (printing is null || printing with { PrintAreas = priorPrint.PrintAreas, Paper = priorPrint.Paper,
+                    CustomPaper = priorPrint.CustomPaper, Orientation = priorPrint.Orientation, Margins = priorPrint.Margins } != priorPrint)
                     return null;
-                if (!source.Worksheets.TryGetValue(sheet.Id, out var printLayout) || !printLayout.CanPatchPrintAreas)
+                source.Worksheets.TryGetValue(sheet.Id, out var printLayout);
+                if (printAreaChanged && printLayout?.CanPatchPrintAreas != true)
                 {
                     blocked = Loss("XLS-PACKAGE-PRINT-AREA", sheet.Name, "源打印区域无法确定。可将更改后的区域保存为独立副本。");
                     return null;
                 }
-                printAreas.Add(sheet.Id);
+                if (printMediaChanged && printLayout?.CanPatchPrintMedia != true)
+                {
+                    blocked = Loss("XLS-PACKAGE-PRINT-MEDIA", sheet.Name, "源文件的纸张、边距或自定义尺寸扩展无法安全更新。可将新设置保存为独立副本。");
+                    return null;
+                }
+                if (printAreaChanged) printAreas.Add(sheet.Id);
+                if (printMediaChanged) printMedia.Add(sheet.Id);
             }
             if (sheet with { Cells = baseline.Cells, FrozenPane = baseline.FrozenPane, SplitView = baseline.SplitView,
                 Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights, RowHeights = baseline.RowHeights,
                 ColumnWidths = baseline.ColumnWidths, ManuallyHiddenRows = baseline.ManuallyHiddenRows,
                 ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = projected.Charts,
                 Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough,
-                PrintSettings = printAreaChanged ? projected.PrintSettings : sheet.PrintSettings } != projected ||
+                PrintSettings = patchPrinting ? projected.PrintSettings : sheet.PrintSettings } != projected ||
                 WorkbookGridPatch.Create(projected, sheet) is not { } grid)
                 return null;
 
@@ -169,7 +182,7 @@ internal sealed record WorkbookPackageEdit(
                 shared.Add(sheet.Id, sharedPatch);
             changed.Add(sheet.Id, cellPatches);
         }
-        if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0) || rebuildFormulas) return null;
+        if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 && printMedia.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -196,8 +209,10 @@ internal sealed record WorkbookPackageEdit(
             WorksheetFilters.Active(sheet).Any() || !sheet.PivotTables.IsEmpty))
             notices.Add(new("XLS-PACKAGE-REFRESH", "筛选与数据源", CompatibilityImpact.Limited,
                 "筛选结果与数据透视缓存随原包保留。可在 Excel 中重新应用筛选或刷新数据。"));
+        if (current.Sheets.Any(sheet => printMedia.Contains(sheet.Id) && sheet.PrintSettings?.CustomPaper is not null))
+            notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
-            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable());
+            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable());
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

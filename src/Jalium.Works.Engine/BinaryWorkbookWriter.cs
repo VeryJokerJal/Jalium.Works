@@ -68,6 +68,8 @@ internal static partial class BinaryWorkbook
                 Add("XLS-BIFF-EXPORT-ANNOTATION", sheet.Name, "旧格式副本省略备注、批注、条件格式和数据验证。");
             if (sheet.PrintSettings is { } printing)
             {
+                if (printing.CustomPaper is not null)
+                    Add("XLS-BIFF-EXPORT-CUSTOM-PAPER", sheet.Name, "旧格式副本采用标准纸型。自定义尺寸可随 XLSX、ODS、JWORK 或固定版式输出保存。");
                 // The NAME record has a 16-byte header. A union adds 12 bytes per area and two bytes for the token prefix.
                 if ((long)printing.PrintAreas.Length * 12 + 18 > PayloadLimit || printing.PrintAreas.Any(area => !Fits(area)) ||
                     printing.RepeatRows is { Last: >= RowLimit } ||

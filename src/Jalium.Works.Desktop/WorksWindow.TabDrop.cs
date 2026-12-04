@@ -13,16 +13,16 @@ public partial class WorksWindow
         private nuint _root;
         private bool _checkedX11;
 
-        internal WorksWindow? FindOtherWindow(WorksWindow source, Point position, out Point local)
+        internal WorksWindow? FindWindow(WorksWindow source, Point position, out Point local)
         {
-            local = default;
-            if (windows.Count < 2) return null;
+            local = position;
             if (OperatingSystem.IsWindows())
             {
                 var screen = source.PointToScreen(position);
                 var hit = WindowFromPoint(new ScreenPoint { X = (int)screen.X, Y = (int)screen.Y });
                 nint handle = hit == 0 ? 0 : GetAncestor(hit, RootAncestor);
-                if (handle == 0 || handle == source.Handle) return null;
+                if (handle == 0) return null;
+                if (handle == source.Handle) return source;
                 foreach (var workspace in windows)
                 {
                     var window = workspace.Window;
@@ -30,28 +30,30 @@ public partial class WorksWindow
                     local = window.PointFromScreen(screen);
                     return window;
                 }
+                return null;
             }
-            else if (OperatingSystem.IsLinux())
-            {
+            if (OperatingSystem.IsLinux())
                 return FindX11Window(source, position, out local);
-            }
-            return null;
+
+            return source;
         }
 
         private WorksWindow? FindX11Window(WorksWindow source, Point position, out Point local)
         {
-            local = default;
+            local = position;
             if (!_checkedX11)
             {
                 _checkedX11 = true;
                 if (GetPlatform() == LinuxX11 && (_display = XOpenDisplay(0)) != 0)
                     _root = XDefaultRootWindow(_display);
             }
-            if (_root == 0 || !((IWindowHost)source).TryGetClientOriginOnScreen(out var origin)) return null;
+            // Wayland has no global window hit test. Keep using the source's local bounds there.
+            if (_root == 0 || !((IWindowHost)source).TryGetClientOriginOnScreen(out var origin)) return source;
 
             var screen = new Point(origin.X + position.X * source.DpiScale, origin.Y + position.Y * source.DpiScale);
             if (XTranslateCoordinates(_display, _root, _root, (int)Math.Round(screen.X), (int)Math.Round(screen.Y),
                 out _, out _, out nuint frame) == 0 || frame == 0) return null;
+            if (IsInX11Frame((nuint)source.Handle, frame)) return source;
 
             foreach (var workspace in windows)
             {

@@ -1344,6 +1344,23 @@ if (WorksheetPrintSettings.TryParseAreas("H20:J24, B2:D10", out var areas))
 
 各区域分别分页，重复行列标题和页码贯穿导出。预览、PDF 和按页 PNG 使用相同的页面布局。XLSX、XLS、ODS 和 JWORK 可保存区域列表。修改可定位的 XLSX 打印区域时可沿用原包，保留现有打印机部件及其它未改动内容。 [Microsoft Excel 打印区域](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
 
+### Excel 自定义纸张
+
+在「页面设置」选择「自定义」，可填写毫米宽高。宽高以纵向纸张为基准，选横向后会交换页面宽高。预览、PDF 和按页 PNG 共用纸型、页边距与分页。SDK 可以在同一次事务中设置纸型和方向。
+
+```csharp
+var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+var settings = (sheet.PrintSettings ?? new WorksheetPrintSettings()) with
+{
+    CustomPaper = new WorksheetPaperDimensions(180.5, 185.25),
+    Orientation = WorksheetPageOrientation.Portrait
+};
+session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "custom-paper",
+    [new SetWorksheetPrintSettings(sheet.Id, settings)]));
+```
+
+XLSX、ODS 和 JWORK 可在 Works 中重新打开自定义尺寸。Works 读取 XLSX 的标准宽高字段，也可读取 XLSX 或 XLS 已有的 Windows 自定义纸型记录。可定位的 XLSX 允许原包编辑尺寸、方向及页边距，保留打印机部件。新建过渡版 XLSX 会同时写入标准备用纸型和 Works 扩展，Microsoft Excel 使用打印机提供的纸型。新建 XLS 时若需要退回标准纸型，保存预览会列出差异。 [Excel 对纸型设置的处理](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/7d79dcce-d8fb-43da-a189-f0e46658da62) · [ODF 页面布局](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/schemas/OpenDocument-v1.3-schema-rng.html)
+
 ### Excel 行列尺寸与可见性
 
 `SetRowHeight` 和 `SetColumnWidth` 接收 `WorksheetSelection`。行高以磅计量，列宽使用 XLSX 的字符单位。`AutoFitRows` 恢复按内容计算行高，`AutoFitColumns` 按显示内容计算并保存所选列宽。`SetAxisVisibility` 接收行或列方向及 `hidden`，可以为多个区域一次提交手动隐藏或显示。各操作支持预期修订和撤销。取消手动隐藏后，原有筛选和折叠依然决定对应行列是否可见。 [SpreadsheetML 行属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.row)

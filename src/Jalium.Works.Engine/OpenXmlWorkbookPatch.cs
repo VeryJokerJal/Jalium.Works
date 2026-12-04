@@ -27,10 +27,13 @@ internal static partial class OpenXmlFormat
         if (edit is not null && layout is not null)
         {
             var native = structure?.Layout ?? layout;
-            PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, structure?.Baseline ?? original,
+            var baseline = structure?.Baseline ?? original;
+            PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, baseline,
                 edit, native, parts);
             if (!edit.PrintAreas.IsEmpty)
                 PatchWorkbookPrintAreas(package, workbookPart, workbook, document, edit.PrintAreas, native, parts);
+            if (!edit.PrintMedia.IsEmpty)
+                PatchWorkbookPrintMedia(package, document, baseline, edit.PrintMedia, native, parts);
             if (edit.TableSettings is { } tables)
                 PatchWorkbookTableSettings(package, workbookPart, workbook, document, tables, native, parts);
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&

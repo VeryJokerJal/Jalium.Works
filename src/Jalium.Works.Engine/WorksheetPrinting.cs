@@ -11,6 +11,18 @@ public enum WorksheetPageOrder { DownThenOver, OverThenDown }
 public sealed record WorksheetPageMargins(double Left = .7, double Top = .75, double Right = .7, double Bottom = .75,
     double Header = .3, double Footer = .3);
 
+/// <summary>Paper dimensions in millimeters before applying page orientation.</summary>
+public readonly record struct WorksheetPaperDimensions(double WidthMillimeters, double HeightMillimeters)
+{
+    internal const double PointsPerMillimeter = 72 / 25.4;
+
+    internal (double Width, double Height) Points =>
+        (WidthMillimeters * PointsPerMillimeter, HeightMillimeters * PointsPerMillimeter);
+
+    // A fixed output page uses the same bounds as the PDF page reader and writer.
+    internal bool IsValid => Points is (>= 1 and <= 14_400, >= 1 and <= 14_400);
+}
+
 /// <summary>An inclusive, zero-based worksheet row or column span.</summary>
 public readonly record struct WorksheetPrintSpan(int First, int Last)
 {
@@ -47,6 +59,9 @@ public sealed record WorksheetPrintSettings
     private ImmutableArray<CellRange> _multiplePrintAreas;
 
     public WorksheetPaperSize Paper { get; init; }
+    /// <summary>Explicit dimensions take precedence over the standard paper preset used as a compatibility fallback.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetPaperDimensions? CustomPaper { get; init; }
     public WorksheetPageOrientation Orientation { get; init; }
     /// <summary>Margins in inches.</summary>
     public WorksheetPageMargins Margins { get; init; } = new();
@@ -126,8 +141,8 @@ public sealed record WorksheetPrintSettings
 
     public (double Width, double Height) PaperPoints()
     {
-        const double mm = 72 / 25.4;
-        var (width, height) = Paper switch
+        const double mm = WorksheetPaperDimensions.PointsPerMillimeter;
+        var (width, height) = CustomPaper?.Points ?? Paper switch
         {
             WorksheetPaperSize.A3 => (297 * mm, 420 * mm),
             WorksheetPaperSize.A5 => (148 * mm, 210 * mm),
@@ -138,11 +153,21 @@ public sealed record WorksheetPrintSettings
         return Orientation == WorksheetPageOrientation.Landscape ? (height, width) : (width, height);
     }
 
+    internal WorksheetPageMargins DefaultMarginsForPaper()
+    {
+        var margins = new WorksheetPageMargins();
+        var (width, height) = PaperPoints();
+        if ((margins.Left + margins.Right) * 72 >= width) margins = margins with { Left = 0, Right = 0 };
+        if ((margins.Top + margins.Bottom) * 72 >= height) margins = margins with { Top = 0, Bottom = 0 };
+        return margins;
+    }
+
     internal static void Validate(WorksheetPrintSettings? settings)
     {
         if (settings is null) return;
         var (width, height) = settings.PaperPoints();
         if (!Enum.IsDefined(settings.Paper) || !Enum.IsDefined(settings.Orientation) || !Enum.IsDefined(settings.PageOrder) ||
+            settings.CustomPaper is { IsValid: false } ||
             settings.Margins is not { } margins || !Margin(margins.Left) || !Margin(margins.Top) ||
             !Margin(margins.Right) || !Margin(margins.Bottom) || !Margin(margins.Header) || !Margin(margins.Footer) ||
             (margins.Left + margins.Right) * 72 >= width || (margins.Top + margins.Bottom) * 72 >= height)

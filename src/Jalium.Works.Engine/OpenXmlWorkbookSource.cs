@@ -13,7 +13,7 @@ internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinat
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
     ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
     bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
-    WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas, bool CanPatchPrintAreas);
+    WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas, bool CanPatchPrintAreas, bool CanPatchPrintMedia);
 
 internal static partial class OpenXmlFormat
 {
@@ -139,7 +139,7 @@ internal static partial class OpenXmlFormat
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
                 manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",
-                structure, sharedFormulas, canPatchPrintAreas));
+                structure, sharedFormulas, canPatchPrintAreas, CanPatchWorksheetPaper(sheet)));
         }
     }
 

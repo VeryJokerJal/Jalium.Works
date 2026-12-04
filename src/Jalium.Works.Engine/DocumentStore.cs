@@ -561,7 +561,7 @@ public static partial class DocumentStore
                 .. plan.CellEdits?.Notices ?? []]);
         if (plan.CellEdits is { } edits)
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
-                "保存将更新原包内的相关单元格、行列设置或计算信息。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
+                "保存将更新原包内的相关内容、计算信息或页面设置。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
         if (plan.PresentationEdits is not null)
             return new SavePreview(format, [new("PPT-PACKAGE-PRESERVED", "演示文稿", CompatibilityImpact.Information,
                 "保存将在原包更新相关幻灯片、表格或讲者备注。未涉及的对象、关系、扩展与资源继续使用原内容。")]);
@@ -598,6 +598,9 @@ public static partial class DocumentStore
         }
         if (format.IsWorkbookPackage() && source is { FromExternal: true, Original: WorkbookDocument sourceWorkbook, WorkbookLayout: { } layout })
             notices.AddRange(WorkbookPackageEdit.RebuildNotices(layout, sourceWorkbook));
+        if (format.IsWorkbookPackage() && document is WorkbookDocument printed &&
+            printed.Sheets.Any(sheet => sheet.PrintSettings?.CustomPaper is not null))
+            notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         if (document is TextDocument { VbaProject: not null } && !format.AllowsWordVba() && format != DocumentFormat.Works)
             notices.Add(new("EXPORT-DOC-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
                 $"{Extension(format)[1..].ToUpperInvariant()} 将省略 VBA 项目和补充数据。"));

@@ -32,21 +32,26 @@ internal static partial class OpenXmlFormat
         var margins = Child(sheet, "pageMargins");
         var setup = Child(sheet, "pageSetup");
         var bands = ReadWorksheetPageBands(package, sheet, part, notices);
+        var customPaper = ReadWorksheetCustomPaper(package, sheet, setup, part, notices);
         var definitions = names.ToArray();
-        if (properties is null && options is null && margins is null && setup is null && bands is null && definitions.Length == 0) return null;
+        if (properties is null && options is null && margins is null && setup is null && bands is null &&
+            customPaper is null && definitions.Length == 0) return null;
 
         string? paper = Attr(setup, "paperSize"), orientation = Attr(setup, "orientation"), order = Attr(setup, "pageOrder");
-        bool unsupported = paper is not (null or "1" or "5" or "8" or "9" or "11") ||
+        bool unsupported = customPaper is null && !WorksheetPrinterSettings.IsCustomPaperCode(Integer(paper, -1)) &&
+            paper is not (null or "1" or "5" or "8" or "9" or "11") ||
             orientation is not (null or "default" or "portrait" or "landscape") || order is not (null or "downThenOver" or "overThenDown") ||
             properties is not null && (!HasOnlyAttributes(properties, "fitToPage", "autoPageBreaks") || Attr(properties, "autoPageBreaks") is "0" or "false") ||
             options is not null && !HasOnlyAttributes(options, "headings", "gridLines", "gridLinesSet", "horizontalCentered", "verticalCentered") ||
             margins is not null && !HasOnlyAttributes(margins, "left", "right", "top", "bottom", "header", "footer") ||
-            setup is not null && (!HasOnlyAttributes(setup, "paperSize", "orientation", "scale", "fitToWidth", "fitToHeight", "pageOrder", "blackAndWhite", "draft", "usePrinterDefaults", "firstPageNumber", "useFirstPageNumber") ||
+            setup is not null && (!HasOnlyAttributes(setup, "paperSize", "paperWidth", "paperHeight", "paperUnits",
+                "orientation", "scale", "fitToWidth", "fitToHeight", "pageOrder", "blackAndWhite", "draft", "usePrinterDefaults", "firstPageNumber", "useFirstPageNumber") ||
                 Attr(setup, "usePrinterDefaults") is "1" or "true");
         var settings = new WorksheetPrintSettings
         {
             Paper = paper switch { "1" => WorksheetPaperSize.Letter, "5" => WorksheetPaperSize.Legal, "8" => WorksheetPaperSize.A3,
                 "11" => WorksheetPaperSize.A5, _ => WorksheetPaperSize.A4 },
+            CustomPaper = customPaper,
             Orientation = orientation == "landscape" ? WorksheetPageOrientation.Landscape : WorksheetPageOrientation.Portrait,
             Margins = new(PrintMeasure("left", .7), PrintMeasure("top", .75), PrintMeasure("right", .7), PrintMeasure("bottom", .75),
                 PrintMeasure("header", .3), PrintMeasure("footer", .3)),
@@ -90,7 +95,7 @@ internal static partial class OpenXmlFormat
         var edges = settings.Margins;
         if ((edges.Left + edges.Right) * 72 >= width || (edges.Top + edges.Bottom) * 72 >= height)
         {
-            settings = settings with { Margins = new WorksheetPageMargins() };
+            settings = settings with { Margins = settings.DefaultMarginsForPaper() };
             unsupported = true;
         }
         if (settings.FitToPages && settings.FitWidth == 0 && settings.FitHeight == 0)
@@ -176,9 +181,7 @@ internal static partial class OpenXmlFormat
         yield return new XElement(S + "pageMargins", new XAttribute("left", margins.Left), new XAttribute("right", margins.Right),
             new XAttribute("top", margins.Top), new XAttribute("bottom", margins.Bottom),
             new XAttribute("header", margins.Header), new XAttribute("footer", margins.Footer));
-        int paper = settings.Paper switch { WorksheetPaperSize.Letter => 1, WorksheetPaperSize.Legal => 5, WorksheetPaperSize.A3 => 8,
-            WorksheetPaperSize.A5 => 11, _ => 9 };
-        yield return new XElement(S + "pageSetup", new XAttribute("paperSize", paper),
+        yield return new XElement(S + "pageSetup", new XAttribute("paperSize", WorksheetPaperCode(settings.Paper)),
             new XAttribute("orientation", settings.Orientation == WorksheetPageOrientation.Landscape ? "landscape" : "portrait"),
             chartSheet ? null : new object[] { new XAttribute("scale", settings.ScalePercent),
                 new XAttribute("fitToWidth", settings.FitWidth), new XAttribute("fitToHeight", settings.FitHeight),

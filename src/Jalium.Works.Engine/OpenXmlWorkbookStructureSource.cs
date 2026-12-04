@@ -45,10 +45,11 @@ internal static partial class OpenXmlFormat
     {
         var ns = sheet.Name.Namespace;
         CompatibilityNotice? gridBlock = null;
-        if (sheet.Elements().FirstOrDefault(element => element.Name.Namespace != ns || element.Name.LocalName is not
+        if (sheet.Elements().FirstOrDefault(element => !(element.Name == ns + "extLst" && ContainsOnlyWorksheetPaperExtension(element)) &&
+            (element.Name.Namespace != ns || element.Name.LocalName is not
             ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetCalcPr" or
              "sheetProtection" or "mergeCells" or "dataValidations" or "conditionalFormatting" or "phoneticPr" or
-             "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF" or "picture" or "tableParts")) is { } other)
+             "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF" or "picture" or "tableParts"))) is { } other)
         {
             gridBlock = WorkbookStructureSave.BlockGrid(part, $"源工作表中的 {other.Name.LocalName} 需要保留原始坐标。");
         }
@@ -56,8 +57,9 @@ internal static partial class OpenXmlFormat
         if (relationshipTypes.Any(type => type is not ("drawing" or "printerSettings" or "image" or "hyperlink" or "vmlDrawing" or "table")
             && !OutlineManualVisibilityRelationship.EndsWith("/" + type, StringComparison.Ordinal)))
             gridBlock ??= WorkbookStructureSave.BlockGrid(part, "源工作表关联含有需要保留坐标的其它部件。");
-        if (sheet.Elements().Any(element => element.Name.Namespace != ns || element.Name.LocalName is
-            "extLst" or "dataConsolidate" or "scenarios" or "customSheetViews" or "oleObjects" or "controls") ||
+        if (sheet.Elements().Any(element => !(element.Name == ns + "extLst" && ContainsOnlyWorksheetPaperExtension(element)) &&
+            (element.Name.Namespace != ns || element.Name.LocalName is
+            "extLst" or "dataConsolidate" or "scenarios" or "customSheetViews" or "oleObjects" or "controls")) ||
             relationshipTypes.Any(type => type is "pivotTable" or "queryTable" or "control" or "chartEx") ||
             Items(Child(sheet, "hyperlinks"), "hyperlink").Any(link => Attr(link, "location") is not null))
             referenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的扩展、表格或内部链接可能引用其它工作表。");

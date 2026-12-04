@@ -19,7 +19,8 @@ internal static partial class OpenXmlFormat
         string? state = Attr(definition, "state");
         var protection = Child(sheet, "sheetProtection");
         bool unsupported = sheet.Elements().Any(item => item.Name.LocalName is not
-                ("sheetPr" or "sheetViews" or "sheetProtection" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF")) ||
+                ("sheetPr" or "sheetViews" or "sheetProtection" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF") &&
+                !(item.Name == sheet.Name.Namespace + "extLst" && ContainsOnlyWorksheetPaperExtension(item))) ||
             properties is not null && (!HasOnlyAttributes(properties, bindsVba ? ["codeName"] : []) ||
                 properties.Elements().Any(item => item != tabColorElement)) ||
             tabColorElement is not null && tabColor is null && !WorkbookColors.IsAutomatic(tabColorElement) ||
@@ -79,7 +80,8 @@ internal static partial class OpenXmlFormat
             WriteWorksheetPrinting(sheet.PrintSettings, chartSheet: true),
             WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
             WriteWorksheetDrawing(package, sheet, index, calculation, relations, ref chartId),
-            WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, index, relations)),
+            WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, index, relations),
+            WriteWorksheetPaperExtension(sheet.PrintSettings, S) is { } paper ? new XElement(S + "extLst", paper) : null),
             SheetMime + "chartsheet+xml");
         if (relations.Count > 0) package.Relationships(path, relations, []);
     }

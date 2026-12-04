@@ -96,7 +96,8 @@ internal static partial class OpenXmlFormat
             var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
             if (sheet.Elements().Any(el => el.Name.LocalName is not
                 ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
-                || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) && !IsConditionalFormatExtension(element)) ||
+                || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) &&
+                    !IsConditionalFormatExtension(element) && !IsWorksheetPaperExtension(element)) ||
                 extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1 ||
                 extensions.Count(IsConditionalFormatExtension) > 1
                 || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr" or "tabColor")) ||

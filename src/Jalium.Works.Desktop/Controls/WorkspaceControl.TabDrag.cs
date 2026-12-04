@@ -189,8 +189,9 @@ public partial class WorkspaceControl
     private TabDropTarget? FindTabDropTarget(TabDrag drag, Point position)
     {
         var source = drag.Model.Window;
-        var window = drag.HitTest.FindOtherWindow(source, TranslatePoint(position, source), out var windowPosition);
-        if (window is null) return TabTargetAt(position, isSourceRail: true);
+        var window = drag.HitTest.FindWindow(source, TranslatePoint(position, source), out var windowPosition);
+        if (window is null) return null;
+        if (ReferenceEquals(window, source)) return TabTargetAt(position, isSourceRail: true);
 
         var workspace = window.WorkspaceView;
         return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));

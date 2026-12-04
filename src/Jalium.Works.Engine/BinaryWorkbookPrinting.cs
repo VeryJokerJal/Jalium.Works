@@ -52,6 +52,8 @@ internal static partial class BinaryWorkbook
             private WorksheetPrintSettings _printing = new();
             private WorksheetPageBands _bands = new();
             private bool _hasPrintSetup;
+            private int? _nativePaperCode;
+            private WorksheetPaperDimensions? _devicePaper;
 
             private void ReadPrinting(BiffRecord record)
             {
@@ -66,6 +68,9 @@ internal static partial class BinaryWorkbook
                     case 0x0029: _printing = _printing with { Margins = margins with { Bottom = Margin(record, 0, margins.Bottom) } }; break;
                     case 0x002a: _printing = _printing with { PrintHeadings = record.U16(0) != 0 }; break;
                     case 0x002b: _printing = _printing with { PrintGridLines = record.U16(0) != 0 }; break;
+                    case 0x004d:
+                        if (record.Data.Length >= 2) _devicePaper = WorksheetPrinterSettings.ReadCustomPaper(record.Data.Span[2..]);
+                        break;
                     case 0x0081: _printing = _printing with { FitToPages = (record.U16(0) & 0x0100) != 0 }; break;
                     case 0x0083: _printing = _printing with { CenterHorizontally = record.U16(0) != 0 }; break;
                     case 0x0084: _printing = _printing with { CenterVertically = record.U16(0) != 0 }; break;
@@ -79,8 +84,7 @@ internal static partial class BinaryWorkbook
                 _hasPrintSetup = true;
                 int flags = record.U16(10), size = record.U16(0);
                 bool defaultPrinter = (flags & 4) != 0;
-                if (!defaultPrinter && size is not (1 or 5 or 8 or 9 or 11))
-                    Loss("XLS-BIFF-PRINT-PAPER", "旧式或自定义纸型使用 A4，原纸型随源文件保留。");
+                _nativePaperCode = defaultPrinter ? null : size;
                 int first = unchecked((short)record.U16(4));
                 _printing = _printing with
                 {
@@ -156,6 +160,12 @@ internal static partial class BinaryWorkbook
 
             private WorksheetPrintSettings? BuildPrinting(Reader reader, SheetEntry entry, int scope)
             {
+                if (_nativePaperCode is { } paper && paper is not (1 or 5 or 8 or 9 or 11))
+                {
+                    if (WorksheetPrinterSettings.IsCustomPaperCode(paper) && _devicePaper is { } custom)
+                        _printing = _printing with { CustomPaper = custom };
+                    else Loss("XLS-BIFF-PRINT-PAPER", "旧式打印机的纸型尺寸无法读取。显示使用 A4，原始纸型随源文件保留。");
+                }
                 foreach (var item in reader._printNames.Where(name => name.Scope == scope))
                 {
                     if (reader.PrintRanges(item.Tokens.Span, entry) is not { } ranges || !item.Area && ranges.Count > 2)
@@ -180,7 +190,7 @@ internal static partial class BinaryWorkbook
                 if ((margins.Left + margins.Right) * 72 >= pageWidth || (margins.Top + margins.Bottom) * 72 >= pageHeight)
                 {
                     Loss("XLS-BIFF-PRINT-MARGINS", "旧页边距超出纸张尺寸，使用默认页边距。");
-                    _printing = _printing with { Margins = new() };
+                    _printing = _printing with { Margins = _printing.DefaultMarginsForPaper() };
                 }
                 return _printing;
             }
