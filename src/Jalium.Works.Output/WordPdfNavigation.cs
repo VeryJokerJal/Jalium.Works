@@ -157,16 +157,24 @@ public static partial class DocumentOutput
                 }
             }
 
-            internal void WriteTo(NativePdfWriter writer, PdfWordTagPlan? tags = null)
+            internal void WriteTo(NativePdfWriter writer, PdfWordTagPlan? tags = null,
+                Func<int, WordPrintProjection?>? printProjection = null)
             {
                 foreach (var book in _paragraphs.Values)
                     if (book.Last is { } last)
                         for (; book.Next < book.Starts.Length; book.Next++) _locations.Add(book.Starts[book.Next].Name, last);
+                var destinations = new HashSet<string>(StringComparer.Ordinal);
                 foreach (string name in _bookmarkOrder)
                 {
                     if (!_locations.TryGetValue(name, out var at)) continue;
+                    if (printProjection is not null)
+                    {
+                        if (printProjection(at.Page) is not { } placement) continue;
+                        at = new(placement.Side, placement.Left + at.Left * placement.Scale, placement.Top + at.Top * placement.Scale);
+                    }
                     var page = writer.PageAt(at.Page);
                     writer.AddDestination(name, at.Page, Math.Clamp(at.Left, 0, page.Width), Math.Clamp(at.Top, 0, page.Height));
+                    destinations.Add(name);
                     if (name[0] != '_') writer.AddOutlineItem(name, name);
                 }
                 var regions = VisibleRegions();
@@ -197,11 +205,19 @@ public static partial class DocumentOutput
                     {
                         if (tags is not null && region.Repeated) continue;
                         var target = _targets[region.Link];
-                        if (target.Destination is { } name && !_locations.ContainsKey(name)) continue;
-                        var page = writer.PageAt(region.Page);
-                        var bounds = Intersect(region.Bounds, FixedPageRect.Create((float)page.Width, (float)page.Height));
+                        if (target.Destination is { } name && !destinations.Contains(name)) continue;
+                        int number = region.Page;
+                        var bounds = region.Bounds;
+                        if (printProjection is not null)
+                        {
+                            if (printProjection(number) is not { } placement) continue;
+                            number = placement.Side;
+                            bounds = Intersect(placement.Place(bounds), placement.Cell);
+                        }
+                        var page = writer.PageAt(number);
+                        bounds = Intersect(bounds, FixedPageRect.Create((float)page.Width, (float)page.Height));
                         if (bounds.Width > 0 && bounds.Height > 0)
-                            yield return (region.Page, region.Link, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
+                            yield return (number, region.Link, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height));
                     }
                 }
 

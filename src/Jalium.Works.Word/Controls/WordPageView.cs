@@ -19,6 +19,7 @@ public sealed partial class WordPageView : Control, IDisposable
     private readonly LatestUiRequest _layoutRequest = new();
     private readonly LatestUiRequest _pageRequest = new();
     private WordPagePreview? _pages;
+    private WordPrintJob? _printJob;
     private DocumentSnapshot? _snapshot;
     private TextBox? _pageInput;
     private Image? _pageImage;
@@ -61,17 +62,19 @@ public sealed partial class WordPageView : Control, IDisposable
     }
 
     internal int CurrentPageNumber => _page + 1;
+    private int PageCount => _printJob?.SideCount ?? _pages?.PageCount ?? 0;
 
     internal WordPagePreview? GetPreparedPreview(DocumentSnapshot snapshot) =>
         ReferenceEquals(_snapshot, snapshot) ? _pages : null;
 
-    internal void ShowPreparedPreview(WordPagePreview preview, int pageNumber)
+    internal void ShowPreparedPreview(WordPrintJob job, int pageNumber)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         _snapshot = null;
         ResetPages();
-        _pages = preview;
-        _ = RenderAsync(Math.Clamp(pageNumber, 1, preview.PageCount) - 1);
+        _pages = job.Preview;
+        _printJob = job;
+        _ = RenderAsync(Math.Clamp(pageNumber, 1, PageCount) - 1);
     }
 
     internal void SetSnapshot(DocumentSnapshot? snapshot)
@@ -117,6 +120,7 @@ public sealed partial class WordPageView : Control, IDisposable
     private async Task RenderAsync(int page)
     {
         if (_pages is not { } pages) return;
+        var job = _printJob;
         using var request = _pageRequest.Begin();
         if (request is null) return;
         if (_page != page)
@@ -129,15 +133,13 @@ public sealed partial class WordPageView : Control, IDisposable
         _tools.Message = "正在渲染页面…";
         try
         {
-            var frame = await pages.RenderPageAsync(page + 1, _zoom, request.Token).ConfigureAwait(false);
+            var frame = await ReadFrameAsync(pages, job, page + 1, _zoom, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
-                var image = BitmapImage.FromDecodedImage(new DecodedImage(frame.RgbaPixels, frame.PixelWidth,
-                    frame.PixelHeight, frame.PixelWidth * 4, NativePixelFormat.Rgba8));
-                _tools.PageWidth = frame.DisplayWidth;
-                _tools.PageHeight = frame.DisplayHeight;
+                _tools.PageWidth = frame.Width;
+                _tools.PageHeight = frame.Height;
                 _textLayout = frame.TextLayout;
-                ReplaceImage(image);
+                ReplaceImage(BitmapImage.FromDecodedImage(frame.Image));
                 _tools.Message = "";
                 ApplyRestoredViewport();
             }).ConfigureAwait(false);
@@ -150,9 +152,27 @@ public sealed partial class WordPageView : Control, IDisposable
         }
     }
 
+    private static async Task<PageFrame> ReadFrameAsync(WordPagePreview pages, WordPrintJob? job, int number, double zoom, CancellationToken token)
+    {
+        if (job is not { IsOriginalLayout: false })
+        {
+            var page = await pages.RenderPageAsync(number, zoom, token).ConfigureAwait(false);
+            return new(new DecodedImage(page.RgbaPixels, page.PixelWidth, page.PixelHeight, page.PixelWidth * 4, NativePixelFormat.Rgba8),
+                page.DisplayWidth, page.DisplayHeight, page.TextLayout);
+        }
+        var paper = job.Sides[number - 1].Paper;
+        double scale = WordPagePreview.DisplayScale(paper.Width, zoom);
+        double width = paper.Width * scale;
+        var raster = await job.RenderPreviewAsync(number, width, token).ConfigureAwait(false);
+        return new(new DecodedImage(raster.Pixels, raster.Width, raster.Height, raster.Width * 4, NativePixelFormat.Rgba8),
+            width, paper.Height * scale, null);
+    }
+
+    private readonly record struct PageFrame(DecodedImage Image, double Width, double Height, WordPageTextLayout? TextLayout);
+
     private void Navigate(int page)
     {
-        if (_pages is null || page < 0 || page >= _pages.PageCount || page == _page) return;
+        if (page < 0 || page >= PageCount || page == _page) return;
         _restoredViewport = null;
         _scroll?.ScrollToVerticalOffset(0);
         _scroll?.ScrollToHorizontalOffset(0);
@@ -210,9 +230,9 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void PageNumberKey(object sender, KeyEventArgs e)
     {
-        if (e.Key != Key.Enter || _pages is not { } pages || _pageInput is null) return;
+        if (e.Key != Key.Enter || PageCount == 0 || _pageInput is null) return;
         if (int.TryParse(_pageInput.Text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int page) &&
-            page > 0 && page <= pages.PageCount)
+            page > 0 && page <= PageCount)
         {
             if (page - 1 == _page && _tools.PageImage is not null) _tools.Message = "";
             Navigate(page - 1);
@@ -221,7 +241,7 @@ public sealed partial class WordPageView : Control, IDisposable
         }
         else
         {
-            _tools.Message = $"请输入 1 至 {pages.PageCount:N0} 的页码。";
+            _tools.Message = $"请输入 1 至 {PageCount:N0} 的页码。";
             _pageInput.SelectAll();
         }
         e.Handled = true;
@@ -254,15 +274,27 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void UpdateNavigation()
     {
+        _tools.ShowCopy = _printJob is not { IsOriginalLayout: false };
+        _tools.SideDetails = "";
         if (_pages is { } layout)
         {
             int number = CurrentPageNumber;
-            var paper = layout.GetPageBounds(number);
+            var side = _printJob?.Sides[number - 1];
+            var paper = side?.Paper ?? SourcePaper(layout, number);
             const double millimetersPerPoint = 25.4 / 72;
             _tools.PageNumber = number.ToString(CultureInfo.InvariantCulture);
-            _tools.PageCount = $"/  {layout.PageCount:N0}";
-            _tools.PageLabel = $"分页页面，第 {number} 页，共 {layout.PageCount} 页";
+            _tools.PageCount = $"/  {PageCount:N0}";
+            _tools.PageLabel = $"分页页面，第 {number} 页，共 {PageCount} 页";
             _tools.PaperSize = $"{paper.Width * millimetersPerPoint:0.##} × {paper.Height * millimetersPerPoint:0.##} mm";
+            if (_printJob is { IsOriginalLayout: false } job && side is not null)
+            {
+                var pages = side.Slots.Select(slot => slot.SourcePage is { } source ? source.ToString(CultureInfo.CurrentCulture) : "空白");
+                string label = job.Options.Layout == WordPrintLayout.Booklet
+                    ? $"第 {side.SheetNumber} 张{(side.IsBack ? "反面" : "正面")} · "
+                    : "原文 · ";
+                _tools.SideDetails = label + string.Join(" / ", pages);
+                _tools.PageLabel = $"打印纸面，第 {number} 面，共 {PageCount} 面。{_tools.SideDetails}";
+            }
         }
         else
         {
@@ -274,12 +306,19 @@ public sealed partial class WordPageView : Control, IDisposable
         _tools.UpdateCommands();
     }
 
+    private static WordPrintPaper SourcePaper(WordPagePreview preview, int page)
+    {
+        var bounds = preview.GetPageBounds(page);
+        return new(bounds.Width, bounds.Height);
+    }
+
     private void ResetPages()
     {
         _layoutRequest.Cancel();
         _pageRequest.Cancel();
         ResetTextPage();
         _pages = null;
+        _printJob = null;
         _page = 0;
         _outlinePage = null;
         _restoredViewport = null;
@@ -310,11 +349,13 @@ public sealed partial class WordPageView : Control, IDisposable
         private BitmapImage? _image;
         private Geometry? _selectionGeometry, _caretGeometry;
         private double _width, _height;
+        private string _sideDetails = "";
+        private bool _showCopy = true;
 
         internal PageTools(WordPageView owner)
         {
             Previous = new(() => owner.Navigate(owner._page - 1), () => owner._page > 0);
-            Next = new(() => owner.Navigate(owner._page + 1), () => owner._pages is { } pages && owner._page + 1 < pages.PageCount);
+            Next = new(() => owner.Navigate(owner._page + 1), () => owner._page + 1 < owner.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
         }
@@ -329,6 +370,13 @@ public sealed partial class WordPageView : Control, IDisposable
         public string PageCount { get => _pageCount; set => Set(ref _pageCount, value); }
         public string PageLabel { get => _pageLabel; set => Set(ref _pageLabel, value); }
         public string PaperSize { get => _paperSize; set => Set(ref _paperSize, value); }
+        public string SideDetails { get => _sideDetails; set => Set(ref _sideDetails, value); }
+        internal bool ShowCopy
+        {
+            get => _showCopy;
+            set { if (Set(ref _showCopy, value)) Notify(nameof(CopyVisibility)); }
+        }
+        public Visibility CopyVisibility => UiState.Visible(ShowCopy);
         public double PageWidth { get => _width; set => Set(ref _width, value); }
         public double PageHeight { get => _height; set => Set(ref _height, value); }
         public BitmapImage? PageImage

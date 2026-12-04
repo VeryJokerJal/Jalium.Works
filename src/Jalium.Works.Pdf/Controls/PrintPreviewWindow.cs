@@ -11,6 +11,9 @@ namespace Jalium.Works.Pdf;
 
 internal sealed class PrintPreviewWindow : Window
 {
+    private readonly PreviewActions _actions;
+    internal void SetOutputDetails(string? details) => _actions.OutputDetails = details;
+
     internal static PrintPreviewWindow ForPdf(Window owner, string title, byte[] document, Action<string> notify,
         Func<Window, int, CancellationToken, Task>? savePng = null,
         Func<Window, CancellationToken, Task>? savePdf = null, string? outputDetails = null)
@@ -30,7 +33,7 @@ internal sealed class PrintPreviewWindow : Window
     internal PrintPreviewWindow(Window owner, string title, FrameworkElement pageView, Func<int> currentPage,
         Func<Window, int, CancellationToken, Task> print, Action<string> notify,
         Func<Window, int, CancellationToken, Task>? savePng = null,
-        Func<Window, CancellationToken, Task>? savePdf = null, string? outputDetails = null)
+        Func<Window, CancellationToken, Task>? savePdf = null, string? outputDetails = null, FrameworkElement? layoutSettings = null)
     {
         Owner = owner;
         Title = title + " · 打印预览";
@@ -40,14 +43,14 @@ internal sealed class PrintPreviewWindow : Window
         MinWidth = 640;
         MinHeight = 500;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        var actions = new PreviewActions(title, outputDetails, pageView.Dispatcher, currentPage, Close, notify,
+        _actions = new PreviewActions(title, outputDetails, layoutSettings is not null, pageView.Dispatcher, currentPage, Close, notify,
             (page, token) => print(this, page, token),
             savePng is null ? null : (page, token) => savePng(this, page, token),
             savePdf is null ? null : (_, token) => savePdf(this, token));
-        Content = new PrintPreviewControl { Content = pageView, DataContext = actions };
+        Content = new PrintPreviewControl { Content = pageView, LayoutSettings = layoutSettings, DataContext = _actions };
         Closed += (_, _) =>
         {
-            actions.Dispose();
+            _actions.Dispose();
             if (pageView is IDisposable disposable) disposable.Dispose();
         };
     }
@@ -59,10 +62,11 @@ internal sealed class PrintPreviewWindow : Window
         private readonly Action<string> _notify;
         private readonly LatestUiRequest _output = new();
         private bool _busy, _printing;
-        private bool _closed;
+        private bool _closed, _layoutOpen;
         private string _outputMessage = "";
+        private string? _outputDetails;
 
-        public PreviewActions(string title, string? outputDetails, Dispatcher dispatcher, Func<int> currentPage,
+        public PreviewActions(string title, string? outputDetails, bool hasLayoutSettings, Dispatcher dispatcher, Func<int> currentPage,
             Action close, Action<string> notify, Func<int, CancellationToken, Task> print,
             Func<int, CancellationToken, Task>? savePng, Func<int, CancellationToken, Task>? savePdf)
         {
@@ -70,7 +74,9 @@ internal sealed class PrintPreviewWindow : Window
             _currentPage = currentPage;
             _notify = notify;
             Title = title;
-            OutputDetails = outputDetails;
+            _outputDetails = outputDetails;
+            LayoutActionVisibility = UiState.Visible(hasLayoutSettings);
+            ToggleLayoutCommand = new(ToggleLayout, () => hasLayoutSettings && CanChangeLayout);
             PrintCommand = new(() => BeginOutput(print, printing: true), () => !_busy && !_closed);
             CloseCommand = new(close);
             SavePngVisibility = savePng is null ? Visibility.Collapsed : Visibility.Visible;
@@ -112,8 +118,17 @@ internal sealed class PrintPreviewWindow : Window
             }
         }
 
+        private void ToggleLayout()
+        {
+            _layoutOpen = !_layoutOpen;
+            Notify(nameof(LayoutSettingsVisibility));
+            Notify(nameof(LayoutSettingsOpen));
+        }
+
         private void RefreshCommands()
         {
+            Notify(nameof(CanChangeLayout));
+            ToggleLayoutCommand.Requery();
             PrintCommand.Requery();
             SavePngCommand.Requery();
             SavePdfCommand.Requery();
@@ -126,8 +141,17 @@ internal sealed class PrintPreviewWindow : Window
         }
 
         public string Title { get; }
-        public string? OutputDetails { get; }
-        public Visibility OutputDetailsVisibility => OutputDetails is null ? Visibility.Collapsed : Visibility.Visible;
+        public string? OutputDetails
+        {
+            get => _outputDetails;
+            set { if (Set(ref _outputDetails, value)) Notify(nameof(OutputDetailsVisibility)); }
+        }
+        public Visibility OutputDetailsVisibility => UiState.Visible(OutputDetails is not null);
+        public Visibility LayoutActionVisibility { get; }
+        public Visibility LayoutSettingsVisibility => UiState.Visible(_layoutOpen);
+        public bool LayoutSettingsOpen => _layoutOpen;
+        public bool CanChangeLayout => !_busy && !_closed;
+        public WorksCommand ToggleLayoutCommand { get; }
         public Visibility SavePngVisibility { get; }
         public Visibility SavePdfVisibility { get; }
         public string PrintLabel => _printing ? "正在打印…" : "打印";

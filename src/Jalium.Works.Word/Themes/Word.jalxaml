@@ -2514,6 +2514,111 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.WordPrintField" TargetType="TextBox" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="Height" Value="33" />
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+  <Style x:Key="Works.WordPrintChoice" TargetType="ComboBox">
+    <Setter Property="Height" Value="33" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+  </Style>
+  <Style x:Key="Works.WordPrintLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="0,0,0,4" />
+  </Style>
+
+  <Style TargetType="{x:Type works:WordPrintSetup}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:WordPrintSetup}">
+        <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                BorderThickness="0,0,0,1" Padding="17,12,17,11">
+          <StackPanel x:Name="PART_LayoutFields">
+            <Grid>
+              <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="1.12*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="1*" />
+                <ColumnDefinition Width="12" />
+                <ColumnDefinition Width="1.18*" />
+              </Grid.ColumnDefinitions>
+              <StackPanel>
+                <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="版式" />
+                <ComboBox Style="{StaticResource Works.WordPrintChoice}" SelectedIndex="{Binding Layout, Mode=TwoWay}"
+                          automation:AutomationProperties.Name="打印版式">
+                  <ComboBoxItem Content="每面 1 页" />
+                  <ComboBoxItem Content="每面 2 页" />
+                  <ComboBoxItem Content="每面 4 页" />
+                  <ComboBoxItem Content="每面 6 页" />
+                  <ComboBoxItem Content="每面 8 页" />
+                  <ComboBoxItem Content="每面 9 页" />
+                  <ComboBoxItem Content="每面 16 页" />
+                  <ComboBoxItem Content="小册子" />
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="2">
+                <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="纸张" />
+                <ComboBox Style="{StaticResource Works.WordPrintChoice}" SelectedIndex="{Binding Paper, Mode=TwoWay}"
+                          automation:AutomationProperties.Name="打印纸张">
+                  <ComboBoxItem Content="跟随原文" />
+                  <ComboBoxItem Content="A4" />
+                  <ComboBoxItem Content="Letter" />
+                  <ComboBoxItem Content="自定义尺寸" />
+                </ComboBox>
+              </StackPanel>
+              <StackPanel Grid.Column="4">
+                <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="原文页范围" />
+                <TextBox Style="{StaticResource Works.WordPrintField}" Text="{Binding Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                         PlaceholderText="{Binding PageRangeHint}" MaxLength="6000" ToolTip="例如 1-3, 5"
+                         automation:AutomationProperties.Name="原文页范围" />
+              </StackPanel>
+            </Grid>
+            <DockPanel LastChildFill="True" Margin="0,10,0,0">
+              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用版式"
+                              Command="{Binding Apply}" Height="33" VerticalAlignment="Bottom" Margin="10,0,0,0" />
+              <WrapPanel Orientation="Horizontal">
+                <StackPanel Width="116" Margin="0,0,10,0" Visibility="{Binding DirectionVisibility}">
+                  <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="方向" />
+                  <ComboBox Style="{StaticResource Works.WordPrintChoice}" SelectedIndex="{Binding Direction, Mode=TwoWay}"
+                            automation:AutomationProperties.Name="打印方向">
+                    <ComboBoxItem Content="纵向" />
+                    <ComboBoxItem Content="横向" />
+                  </ComboBox>
+                </StackPanel>
+                <StackPanel Orientation="Horizontal" Visibility="{Binding CustomPaperVisibility}">
+                  <StackPanel Width="98" Margin="0,0,10,0">
+                    <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="宽度（mm）" />
+                    <TextBox Style="{StaticResource Works.WordPrintField}" Text="{Binding Width, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="打印纸张宽度" />
+                  </StackPanel>
+                  <StackPanel Width="98" Margin="0,0,10,0">
+                    <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="高度（mm）" />
+                    <TextBox Style="{StaticResource Works.WordPrintField}" Text="{Binding Height, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="打印纸张高度" />
+                  </StackPanel>
+                </StackPanel>
+                <StackPanel Width="98" Margin="0,0,10,0">
+                  <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="纸边（mm）" />
+                  <TextBox Style="{StaticResource Works.WordPrintField}" Text="{Binding Margin, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           PlaceholderText="自动" automation:AutomationProperties.Name="打印纸边" />
+                </StackPanel>
+                <StackPanel Width="98" Visibility="{Binding GapVisibility}">
+                  <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="页间距（mm）" />
+                  <TextBox Style="{StaticResource Works.WordPrintField}" Text="{Binding Gap, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                           PlaceholderText="4" automation:AutomationProperties.Name="打印页间距" />
+                </StackPanel>
+              </WrapPanel>
+            </DockPanel>
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding BookletVisibility}" Margin="0,8,0,0"
+                       Text="沿中线对折装订。系统打印选择每面 1 页、双面短边翻转。" TextWrapping="Wrap" />
+            <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding MessageVisibility}" Margin="0,7,0,0"
+                       Text="{Binding Message}" TextWrapping="Wrap" />
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style x:Key="Works.WordPrintPage" TargetType="{x:Type works:WordPageView}">
     <Setter Property="Focusable" Value="True" />
     <Setter Property="Template">
@@ -2534,8 +2639,11 @@
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}"
                                 AccessibleName="下一页版式" ToolTip="下一页（Page Down）" />
               </StackPanel>
+              <TextBlock Grid.Column="2" Style="{StaticResource Works.SecondaryText}" Text="{Binding SideDetails}" Margin="8,0,0,0"
+                         HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               <sdk:WorkButton Grid.Column="2" HorizontalAlignment="Right" Style="{StaticResource Works.Outline}" Content="复制"
-                              Command="{Binding CopySelection}" AccessibleName="复制页面选区" ToolTip="复制页面选区（Ctrl+C）" Height="31" />
+                              Visibility="{Binding CopyVisibility}" Command="{Binding CopySelection}" AccessibleName="复制页面选区"
+                              ToolTip="复制页面选区（Ctrl+C）" Height="31" />
             </Grid>
           </Border>
           <Grid>

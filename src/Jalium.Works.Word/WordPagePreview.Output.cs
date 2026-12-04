@@ -40,8 +40,11 @@ public sealed partial class WordPagePreview
         return UsePageAsync(pageNumber, (page, token) =>
         {
             var scene = page.Scene;
-            double dpi = Math.Min(600, Math.Min(maximumWidth * 72d / scene.Width, maximumHeight * 72d / scene.Height));
+            double dpi = PrintDpi(scene.Width, scene.Height, maximumWidth, maximumHeight);
             return Task.FromResult(DocumentOutput.RasterizeWordPreviewPage(scene, Revision, pageNumber, dpi, token));
         }, cancellationToken);
     }
+
+    internal static double PrintDpi(double width, double height, int maximumWidth, int maximumHeight) =>
+        Math.Min(600, Math.Min(maximumWidth * 72d / width, maximumHeight * 72d / height));
 }

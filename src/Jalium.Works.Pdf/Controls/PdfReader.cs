@@ -662,5 +662,14 @@ public partial class PdfReader : DocumentPane
 
 public sealed class PrintPreviewControl : ContentControl
 {
+    public static readonly DependencyProperty LayoutSettingsProperty = DependencyProperty.Register(nameof(LayoutSettings),
+        typeof(FrameworkElement), typeof(PrintPreviewControl), new PropertyMetadata(null));
+
     static PrintPreviewControl() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PrintPreviewControl), new FrameworkPropertyMetadata(typeof(PrintPreviewControl)));
+
+    public FrameworkElement? LayoutSettings
+    {
+        get => (FrameworkElement?)GetValue(LayoutSettingsProperty);
+        set => SetValue(LayoutSettingsProperty, value);
+    }
 }

@@ -68,6 +68,9 @@ public sealed partial class WordPagePreview
         return new(0, 0, page.Width, page.Height);
     }
 
+    /// <summary>Plans the printable sides for this revision without repaginating the source.</summary>
+    public WordPrintJob CreatePrintJob(WordPrintOptions? options = null) => new(this, _snapshot, _culture, options ?? new());
+
     /// <summary>Renders a one-based physical page with matching editable source coordinates.</summary>
     /// <param name="pageNumber">The physical page number, starting at one.</param>
     /// <param name="zoom">A multiplier from 0.05 to 8. At 1 the page is displayed at up to 840 DIPs wide.</param>
@@ -106,13 +109,18 @@ public sealed partial class WordPagePreview
     private WordPagePreviewFrame RenderPage(CachedPage page, double zoom, CancellationToken token)
     {
         var scene = page.Scene;
-        double dipScale = Math.Min(96d / 72, 840 / scene.Width) * zoom;
+        double dipScale = DisplayScale(scene.Width, zoom);
         double width = scene.Width * dipScale, height = scene.Height * dipScale;
-        double pixelsPerPoint = Math.Min(Math.Clamp(width * 1.5, 380, 2800) / scene.Width, 4000 / scene.Height);
-        var pixels = DocumentOutput.RasterizeWordPreviewPage(scene, Revision, page.TextLayout.PageNumber, pixelsPerPoint * 72, token);
+        var pixels = DocumentOutput.RasterizeWordPreviewPage(scene, Revision, page.TextLayout.PageNumber,
+            PreviewDpi(scene.Width, scene.Height, width), token);
         token.ThrowIfCancellationRequested();
         return new(page.TextLayout, pixels, width, height);
     }
+
+    internal static double DisplayScale(double paperWidth, double zoom) => Math.Min(96d / 72, 840 / paperWidth) * zoom;
+
+    internal static double PreviewDpi(double paperWidth, double paperHeight, double displayWidth) =>
+        Math.Min(Math.Clamp(displayWidth * 1.5, 380, 2800) / paperWidth, 4000 / paperHeight) * 72;
 
     private CachedPage GetPage(int pageNumber, CancellationToken token)
     {

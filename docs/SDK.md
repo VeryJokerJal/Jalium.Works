@@ -335,7 +335,7 @@ WordSdk.SetParagraphPagination(session, paragraph.Id,
 
 ### Word 页面选区
 
-`WordSdk.OpenPagePreviewAsync(session, revision)` 冻结当前或指定修订并计算实体页数。调用 `RenderPageAsync(pageNumber, zoom)` 获取指定页的 RGBA8 位图、显示尺寸和 `TextLayout`。像素从上到下排列，每行长度为 `PixelWidth * 4`。显示尺寸以 DIP 表示，文字位置与真实纸张尺寸以磅表示。页面视图只绘制请求的页，最近页的绘图和文字坐标可以跨缩放重用。Windows 与 Linux 的 Word 页面视图和打印预览均从同一接口取图和定位文字。
+`WordSdk.OpenPagePreviewAsync(session, revision)` 冻结当前或指定修订并计算实体页数。调用 `RenderPageAsync(pageNumber, zoom)` 获取指定页的 RGBA8 位图、显示尺寸和 `TextLayout`。像素从上到下排列，每行长度为 `PixelWidth * 4`。显示尺寸以 DIP 表示，文字位置与真实纸张尺寸以磅表示。页面视图只绘制请求的页，最近页的绘图和文字坐标可以跨缩放重用。Windows 与 Linux 的 Word 页面视图和原纸张打印预览从同一接口取图和定位文字。
 
 `GetPageBounds(pageNumber)` 返回各物理页的纸幅，单位为磅，包含不同分节的纵横尺寸。`RenderPdfAsync(title)` 从预览修订生成可搜索 PDF。`RenderPagePngAsync` 和 `ExportPagePngAsync` 复用所选页的绘图记录，支持 36–600 DPI、纸张坐标裁剪和背景选项。PNG 输出沿用打开预览时的排版区域设置。继续编辑会生成新的文档修订，已打开的打印预览和 SDK 对象仍使用各自的冻结修订。
 
@@ -348,6 +348,30 @@ var caret = frame.TextLayout.HitTest(new LayoutPoint(72, 90));
 `WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符及整形簇在点击定位时保持完整。`GetSelectionBounds` 可计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
 
 桌面页面视图支持拖选，换页后按住 `Shift` 点击可扩展选区。`Ctrl+C` 复制原文。返回编辑时可在正文或单个单元格恢复相应选区。跨正文和单元格的选区返回编辑时定位到活动端点。
+
+### Word 打印版式
+
+`WordSdk.OpenPrintJobAsync(session, options, revision)` 准备一份冻结的打印任务。已有 `WordPagePreview` 可调用 `CreatePrintJob(options)` 复用原文页幅和页数。`WordPrintOptions.Ranges` 使用从 1 开始的原文物理页码，支持多个闭区间。重叠的范围会合并，所选页保持文档顺序。
+
+`WordPrintJob.Sides` 给出每个纸面的纸幅、纸张编号、正反面和槽位。纸幅、外边距和页间距以磅表示。原文单页模式保留各节纸幅。多页模式使用等比缩放和居中裁切区，可指定纸张尺寸。小册子使用横向纸张，按左侧装订配对，末尾补齐空白直到每张纸有四个页位。原文的页码域、总页数和分节编号在拼版时保留。
+
+```csharp
+var print = await WordSdk.OpenPrintJobAsync(session, new WordPrintOptions
+{
+    Layout = WordPrintLayout.Booklet,
+    Paper = new WordPrintPaper(792, 612), // Letter 横向
+    Ranges = [new(1, 3), new(5, 5)],
+    Margin = 18,
+    Gap = 12
+}, cancellationToken: cancellationToken);
+
+await print.ExportPdfAsync("季度报告", "quarterly-booklet.pdf",
+    cancellationToken: cancellationToken);
+await print.ExportPagePngAsync("first-side.png", new PngPageOptions(PageNumber: 1, Dpi: 144),
+    cancellationToken: cancellationToken);
+```
+
+PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有效书签和链接矩形投影到对应纸面。桌面打印预览使用 `WordPrintSetup` 的可替换模板，可在同一窗口选择纸张、原文范围和版式。系统对话框中的页码引用拼版后的纸面。 [回归用例](../tests/Jalium.Works.Tests/WordPrintJobTests.cs)
 
 ### 书签和链接
 
