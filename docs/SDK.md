@@ -351,7 +351,7 @@ var caret = frame.TextLayout.HitTest(new LayoutPoint(72, 90));
 
 ### Word 打印版式
 
-`WordSdk.OpenPrintJobAsync(session, options, revision)` 准备一份冻结的打印任务。已有 `WordPagePreview` 可调用 `CreatePrintJob(options)` 复用原文页幅和页数。`WordPrintOptions.Ranges` 使用从 1 开始的原文物理页码，支持多个闭区间。重叠的范围会合并，所选页保持文档顺序。
+`WordSdk.OpenPrintJobAsync(session, options, revision)` 准备一份冻结的打印任务。已有 `WordPagePreview` 可调用 `CreatePrintJob(options)` 复用原文页幅和页数。`WordPrintOptions.Ranges` 使用从 1 开始的版式物理页码，支持多个闭区间。重叠的范围会合并，所选页保持文档顺序。`SourcePageCount` 返回应用选区和拼版前的页数。
 
 `WordPrintJob.Sides` 给出每个纸面的纸幅、纸张编号、正反面和槽位。纸幅、外边距和页间距以磅表示。原文单页模式保留各节纸幅。多页模式使用等比缩放和居中裁切区，可指定纸张尺寸。小册子使用横向纸张，按左侧装订配对，末尾补齐空白直到每张纸有四个页位。原文的页码域、总页数和分节编号在拼版时保留。
 
@@ -370,6 +370,8 @@ await print.ExportPdfAsync("季度报告", "quarterly-booklet.pdf",
 await print.ExportPagePngAsync("first-side.png", new PngPageOptions(PageNumber: 1, Dpi: 144),
     cancellationToken: cancellationToken);
 ```
+
+`WordPrintOptions.IncludeRevisionMarks` 默认关闭。启用后，冻结修订中的插入、删除、移位和字符格式变更会在正文与表格中行内标记。修订标出作者，删除和移出的原文带删除线，成对的移位共享编号。`ShowsRevisionMarks` 表示该任务包含待审阅修订。`Ranges` 引用标记版的重新分页结果，页码域随该版式计算。已有页预览可用 `CreatePrintJobAsync` 在后台准备标记版。
 
 PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有效书签和链接矩形投影到对应纸面。桌面打印预览使用 `WordPrintSetup` 的可替换模板，可在同一窗口选择纸张、原文范围和版式。系统对话框中的页码引用拼版后的纸面。 [回归用例](../tests/Jalium.Works.Tests/WordPrintJobTests.cs)
 

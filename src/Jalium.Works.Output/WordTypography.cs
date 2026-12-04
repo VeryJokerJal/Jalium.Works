@@ -167,7 +167,8 @@ public static partial class DocumentOutput
                     bool compressible = Contains(CompressiblePunctuation, rune);
                     float width = compressible ? font.MeasureText(element, out ink) : font.MeasureText(element);
                     var glyph = ApplyCharacterGrid(new GlyphPiece(element, width, font, piece.Color, piece.Underline,
-                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link), characterGrid);
+                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0), characterGrid);
                     yield return new(glyph,
                         ClassifyWordCharacter(rune, isChinese, pairContinuation), isChinese, compressible, ink);
                 }

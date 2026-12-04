@@ -370,7 +370,8 @@ public static partial class DocumentOutput
             int nextLineNumber = layouts[0].LineNumbering?.Start ?? 1;
             bool firstInSection = true;
             var noteEntries = TextNotes.Resolve(document);
-            var paragraphLayout = new WordParagraphContext(document, noteEntries.ToLookup(entry => entry.Note.ParagraphId));
+            var paragraphLayout = new WordParagraphContext(document, noteEntries.ToLookup(entry => entry.Note.ParagraphId),
+                MarkWordRevisions ? new WordPrintMarkup(document.Revisions) : null);
             var paragraphNotes = paragraphLayout.Notes;
             var pageNotes = noteEntries.Any(entry => entry.Note.Kind == TextNoteKind.Footnote)
                 ? new FootnotePages(this, document, noteEntries.ToDictionary(entry => entry.Note.Id)) : null;
@@ -1222,7 +1223,7 @@ public static partial class DocumentOutput
             }
         }
 
-        private sealed class WordParagraphContext(TextDocument document, ILookup<Guid, TextNoteEntry> notes)
+        private sealed class WordParagraphContext(TextDocument document, ILookup<Guid, TextNoteEntry> notes, WordPrintMarkup? markup = null)
         {
             private readonly Dictionary<Guid, TextTableBorderGrid?> _borders = [];
             private readonly Dictionary<Guid, TextTableMargins> _margins = [];
@@ -1246,6 +1247,7 @@ public static partial class DocumentOutput
             }
             internal ImmutableDictionary<Guid, TextListMarker> Numbering { get; } = TextNumbering.Resolve(document);
             internal ILookup<Guid, TextNoteEntry> Notes { get; } = notes;
+            internal WordPrintMarkup? Markup { get; } = markup;
         }
 
         private IEnumerable<ParagraphLine> LayoutWordParagraph(WordParagraphContext context, TextParagraph paragraph,
@@ -1296,7 +1298,8 @@ public static partial class DocumentOutput
             var bars = layout.Tabs.Where(tab => tab.Alignment == TextTabAlignment.Bar).Select(tab => (float)tab.Position).ToImmutableArray();
             bool variableWidth = lineWidth is not null || firstFragment && firstIndent != subsequentIndent;
             foreach (var body in WordLines(pieces?.Where(piece => piece.Picture?.Model.Anchor is null) ??
-                ParagraphPieces(paragraph, context.Document.Assets, size, bold, style, context.Styles, notes: context.Notes[paragraph.Id]),
+                ParagraphPieces(paragraph, context.Document.Assets, size, bold, style, context.Styles,
+                    notes: context.Notes[paragraph.Id], marks: context.Markup?.For(paragraph.Id)),
                 Math.Max(1, available - indent - right), size, pictureHeight,
                 variableWidth ? MeasureWidth : null, alignment: alignment,
                 typography: paragraph.Typography, punctuationCompression: context.Document.PunctuationCompression,
@@ -1714,26 +1717,30 @@ public static partial class DocumentOutput
 
         private static IEnumerable<TextPiece> ParagraphPieces(TextParagraph paragraph, ImmutableDictionary<Guid, RasterAsset> assets,
             float defaultSize, bool bold, TextStyleProperties style, TextStyleResolver styles,
-            bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null)
+            bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null, WordParagraphMarks? marks = null)
         {
             var baseline = style.Bold is null && bold ? style with { Bold = true } : style;
             var noteOffsets = notes?.ToLookup(item => item.Note.Offset);
-            if (!paragraph.Links.IsEmpty || noteOffsets?.Count > 0)
+            WordRevisionMark? active = null;
+            if (!paragraph.Links.IsEmpty || noteOffsets?.Count > 0 || marks is not null)
             {
                 int last = -1, end = 0;
-                foreach (var segment in TextNavigation.Segments(paragraph, noteOffsets?.Select(group => group.Key) ?? []))
+                var cuts = noteOffsets?.Select(group => group.Key) ?? [];
+                if (marks is not null) cuts = cuts.Concat(marks.Cuts);
+                foreach (var segment in TextNavigation.Segments(paragraph, cuts))
                 {
                     if (segment.Offset != last)
                     {
-                        foreach (var part in NotePieces(segment.Offset)) yield return part;
+                        foreach (var part in BeforeText(segment.Offset)) yield return part;
                         last = segment.Offset;
                     }
                     if (Include(segment.Run))
-                        foreach (var piece in Pieces(segment.Run, segment.Link, segment.Offset)) yield return piece;
+                        foreach (var piece in Pieces(segment.Run, segment.Link, segment.Offset))
+                            yield return active is not null && piece.Text.Length > 0 ? piece with { RevisionMark = active } : piece;
                     end = segment.Offset + segment.Run.Text.Length;
                 }
                 if (end != last)
-                    foreach (var part in NotePieces(end)) yield return part;
+                    foreach (var part in BeforeText(end)) yield return part;
                 yield break;
             }
             int source = 0;
@@ -1746,11 +1753,27 @@ public static partial class DocumentOutput
 
             bool Include(TextRun run) => measureFloating || run.Picture?.Anchor is null;
 
-            IEnumerable<TextPiece> NotePieces(int at)
+            IEnumerable<TextPiece> BeforeText(int at)
             {
-                if (noteOffsets is null) yield break;
-                foreach (var entry in noteOffsets[at])
-                    yield return new TextPiece(entry.Label, null, Math.Max(6, defaultSize * .65f), NoteInk, SourceStart: at, NoteId: entry.Note.Id);
+                if (noteOffsets is not null)
+                    foreach (var entry in noteOffsets[at])
+                        yield return new TextPiece(entry.Label, null, Math.Max(6, defaultSize * .65f), NoteInk, SourceStart: at, NoteId: entry.Note.Id);
+
+                if (marks is null) yield break;
+                if (active is { Revision: var prior } && at >= prior.Start + prior.Length) active = null;
+                foreach (var change in marks.At(at))
+                {
+                    yield return new TextPiece(change.Label, null, Math.Clamp(defaultSize * .7f, 7, 10), change.Ink,
+                        Bold: true, AnnotationAt: at);
+                    if (change.Revision.Length != 0)
+                    {
+                        active = change;
+                        continue;
+                    }
+                    foreach (var run in change.Revision.PreviousRuns)
+                    foreach (var piece in Pieces(run with { Text = RemovedText(run.Text) }, null, 0))
+                        yield return piece with { SourceStart = -1, Color = change.Ink, RevisionMark = change, AnnotationAt = at };
+                }
             }
 
             IEnumerable<TextPiece> Pieces(TextRun run, ParagraphLink? link, int offset)
@@ -1808,6 +1831,7 @@ public static partial class DocumentOutput
                     if (span.Underline)
                         canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, _paint);
                 }
+                DrawRevisionMark(canvas, span, x, baseline);
                 x += span.Advance(expansion);
             }
         }
@@ -1888,7 +1912,8 @@ public static partial class DocumentOutput
                         element = "    ";
                     var font = Font(piece, element);
                     var next = ApplyCharacterGrid(new GlyphPiece(element, font.MeasureText(element), font, piece.Color, piece.Underline,
-                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link), characterGrid);
+                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0), characterGrid);
                     while (width + next.Advance(0) > limit && line.Count > 0)
                     {
                         int cutoff = breakIndex > 0 ? breakIndex : line.Count;
@@ -1951,7 +1976,8 @@ public static partial class DocumentOutput
                     continue;
                 }
                 if (previous is { } old && (old.Font != glyph.Font || old.Color != glyph.Color || old.Underline != glyph.Underline || old.NoteId != glyph.NoteId ||
-                    !ReferenceEquals(old.Link, glyph.Link) || old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
+                    !ReferenceEquals(old.Link, glyph.Link) || !ReferenceEquals(old.RevisionMark, glyph.RevisionMark) ||
+                    old.PrintAnnotation != glyph.PrintAnnotation || old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
                     Flush();
                 if (buffer.Length == 0) spanStart = glyph.SourceStart;
                 previous = glyph;
@@ -1983,10 +2009,11 @@ public static partial class DocumentOutput
 
         private record TextPiece(string Text, string? Family, float Points, uint Color, bool Bold = false, bool Italic = false, bool Underline = false,
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
-            TextContentControl? ContentControl = null, ParagraphLink? Link = null);
+            TextContentControl? ContentControl = null, ParagraphLink? Link = null, WordRevisionMark? RevisionMark = null, int AnnotationAt = -1);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
-            InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null)
+            InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null,
+            WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }

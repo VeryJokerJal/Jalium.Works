@@ -29,12 +29,14 @@ public sealed record WordPrintOptions
     public WordPrintLayout Layout { get; init; }
     /// <summary>Uses the source paper unless a size is supplied. Multi-page layouts use the first selected page's paper.</summary>
     public WordPrintPaper? Paper { get; init; }
-    /// <summary>All source pages when empty. Overlapping ranges are merged and pages are placed in document order.</summary>
+    /// <summary>One-based pages of the selected review view, before imposition. Empty prints all pages.</summary>
     public ImmutableArray<WordPrintRange> Ranges { get; init; } = [];
     /// <summary>Equal outer margins in points. Defaults to 0 on original paper and 5 mm on a composed sheet.</summary>
     public double? Margin { get; init; }
     /// <summary>The spacing between cells in points. Defaults to 4 mm.</summary>
     public double? Gap { get; init; }
+    /// <summary>Shows pending changes and authors inline, including removed and moved-away text.</summary>
+    public bool IncludeRevisionMarks { get; init; }
 }
 
 /// <summary>A cell on the printed side and the aspect-fitted page within it, measured from the top left in points.</summary>
@@ -54,12 +56,14 @@ public sealed class WordPrintJob
     private readonly SemaphoreSlim _renderGate = new(1);
     private CachedSide? _recent;
 
-    internal WordPrintJob(WordPagePreview preview, DocumentSnapshot snapshot, CultureInfo culture, WordPrintOptions options)
+    internal WordPrintJob(WordPagePreview preview, DocumentSnapshot snapshot, CultureInfo culture, WordPrintOptions options,
+        ImmutableArray<LogicalBounds> sourcePaper, bool showsRevisionMarks)
     {
         _preview = preview;
         _snapshot = snapshot;
         _culture = culture;
         Options = options;
+        ShowsRevisionMarks = showsRevisionMarks;
 
         (int columns, int rows) = options.Layout switch
         {
@@ -82,9 +86,9 @@ public sealed class WordPrintJob
         if (!double.IsFinite(margin) || margin < 0 || !double.IsFinite(gap) || gap < 0)
             throw new ArgumentOutOfRangeException(nameof(options), "纸边和页间距必须为非负数。");
 
-        SourcePages = SelectPages(preview.PageCount, options.Ranges);
-        _projections = new WordPrintProjection?[preview.PageCount + 1];
-        IsOriginalLayout = originalPaper && margin == 0 && SourcePages.Length == preview.PageCount;
+        SourcePages = SelectPages(sourcePaper.Length, options.Ranges, showsRevisionMarks);
+        _projections = new WordPrintProjection?[sourcePaper.Length + 1];
+        IsOriginalLayout = !showsRevisionMarks && originalPaper && margin == 0 && SourcePages.Length == sourcePaper.Length;
 
         var firstPaper = PaperOf(SourcePages[0]);
         var sheetPaper = options.Paper ?? firstPaper;
@@ -131,13 +135,17 @@ public sealed class WordPrintJob
 
         WordPrintPaper PaperOf(int page)
         {
-            var bounds = preview.GetPageBounds(page);
+            var bounds = sourcePaper[page - 1];
             return new(bounds.Width, bounds.Height);
         }
     }
 
     public long Revision => _preview.Revision;
     public WordPrintOptions Options { get; }
+    /// <summary>Whether the job displays pending changes from its frozen revision.</summary>
+    public bool ShowsRevisionMarks { get; }
+    /// <summary>Page count of the selected review view, before the range or print layout is applied.</summary>
+    public int SourcePageCount => _projections.Length - 1;
     public ImmutableArray<int> SourcePages { get; }
     public ImmutableArray<WordPrintSide> Sides { get; }
     public int SideCount => Sides.Length;
@@ -152,7 +160,7 @@ public sealed class WordPrintJob
         return IsOriginalLayout ? _preview.RenderPdfAsync(title, cancellationToken) : Task.Run(() =>
             DocumentOutput.RenderWordPrintPdf(_snapshot, _culture, title, _projections,
                 Sides.Select(side => new LogicalBounds(0, 0, side.Paper.Width, side.Paper.Height)).ToImmutableArray(),
-                cancellationToken), cancellationToken);
+                ShowsRevisionMarks, cancellationToken), cancellationToken);
     }
 
     public async Task<PdfArtifact> ExportPdfAsync(string title, string path, bool overwrite = false, CancellationToken cancellationToken = default)
@@ -207,7 +215,7 @@ public sealed class WordPrintJob
                 {
                     var physical = Sides[side - 1];
                     var scene = DocumentOutput.RecordWordPrintSide(_snapshot, _culture, _projections, side,
-                        physical.Paper.Width, physical.Paper.Height, background, token);
+                        physical.Paper.Width, physical.Paper.Height, background, ShowsRevisionMarks, token);
                     latest = new(side, background, scene);
                     _recent = scene.Drawing.EstimatedBytes + scene.Drawing.ImageBytes <= 64L * 1024 * 1024 ? latest : null;
                 }
@@ -230,14 +238,15 @@ public sealed class WordPrintJob
         };
     }
 
-    private static ImmutableArray<int> SelectPages(int count, ImmutableArray<WordPrintRange> ranges)
+    private static ImmutableArray<int> SelectPages(int count, ImmutableArray<WordPrintRange> ranges, bool marked)
     {
         if (ranges.IsDefaultOrEmpty) return [.. Enumerable.Range(1, count)];
         var selected = new bool[count + 1];
         foreach (var range in ranges)
         {
             if (range.FirstPage < 1 || range.LastPage < range.FirstPage || range.LastPage > count)
-                throw new ArgumentOutOfRangeException(nameof(ranges), $"原文页范围必须在 1 至 {count} 之间。");
+                throw new ArgumentOutOfRangeException(nameof(ranges), marked
+                    ? $"标记版页范围必须在 1 至 {count} 之间。" : $"原文页范围必须在 1 至 {count} 之间。");
             Array.Fill(selected, true, range.FirstPage, range.LastPage - range.FirstPage + 1);
         }
         return [.. Enumerable.Range(1, count).Where(page => selected[page])];
@@ -253,7 +262,6 @@ public static partial class WordSdk
         long? revision = null, CancellationToken cancellationToken = default)
     {
         var preview = await OpenPagePreviewAsync(session, revision, cancellationToken).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        return preview.CreatePrintJob(options);
+        return await preview.CreatePrintJobAsync(options, cancellationToken).ConfigureAwait(false);
     }
 }

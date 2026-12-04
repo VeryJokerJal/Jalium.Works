@@ -136,7 +136,8 @@ public static partial class DocumentOutput
                     if (element == "\t" && !preserveTabs) element = "    ";
                     var font = Font(piece, element == "\t" ? " " : element, shaping: true);
                     inputs.Add(new(text.Length, element.Length, new GlyphPiece(element, 0, font, piece.Color, piece.Underline,
-                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link), ScriptGroup(element)));
+                        SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0), ScriptGroup(element)));
                     text.Append(element);
                 }
             }
@@ -164,6 +165,7 @@ public static partial class DocumentOutput
                     var next = parts[finish];
                     if (next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color || next.Span.Underline != source.Span.Underline ||
                         next.Span.SnapToGrid != source.Span.SnapToGrid || !ReferenceEquals(next.Span.Link, source.Span.Link) ||
+                        !ReferenceEquals(next.Span.RevisionMark, source.Span.RevisionMark) || next.Span.PrintAnnotation != source.Span.PrintAnnotation ||
                         (levels?[next.Start] ?? 0) != level || script != 0 && next.Script != 0 && next.Script != script)
                         break;
                     if (script == 0) script = next.Script;
@@ -517,6 +519,7 @@ public static partial class DocumentOutput
                 if (span.Text == "\t")
                 {
                     foreach (var mark in WordTabMarks(span, x, baseline)) Fill(canvas, mark, span.Color);
+                    DrawRevisionMark(canvas, span, x, baseline);
                     continue;
                 }
                 if (span.Picture is { } picture)
@@ -541,6 +544,7 @@ public static partial class DocumentOutput
                 }
                 if (span.Underline)
                     canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, new(span.Color));
+                DrawRevisionMark(canvas, span, x, baseline);
             }
         }
 

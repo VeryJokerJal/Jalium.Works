@@ -17,9 +17,10 @@ internal readonly record struct WordPrintProjection(int Side, FixedPageRect Cell
 public static partial class DocumentOutput
 {
     internal static WordPreviewScene RecordWordPrintSide(DocumentSnapshot snapshot, CultureInfo culture,
-        WordPrintProjection?[] projections, int side, double width, double height, PngBackground background, CancellationToken token)
+        WordPrintProjection?[] projections, int side, double width, double height, PngBackground background, bool showRevisionMarks,
+        CancellationToken token)
     {
-        using var renderer = new PageRenderer(snapshot, token, culture: culture);
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { MarkWordRevisions = showRevisionMarks };
         var drawing = new FixedPageRecording(token);
         var paper = background == PngBackground.Transparent ? FixedPageColor.Transparent : FixedPageColor.White;
         renderer.DrawWordPrintSides(projections, number => number == side ? drawing : null, background);
@@ -28,14 +29,16 @@ public static partial class DocumentOutput
     }
 
     internal static PdfArtifact RenderWordPrintPdf(DocumentSnapshot snapshot, CultureInfo culture, string title,
-        WordPrintProjection?[] projections, ImmutableArray<LogicalBounds> paper, CancellationToken token)
+        WordPrintProjection?[] projections, ImmutableArray<LogicalBounds> paper, bool showRevisionMarks, CancellationToken token)
     {
-        using var renderer = new PageRenderer(snapshot, token, culture: culture);
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { MarkWordRevisions = showRevisionMarks };
         return renderer.CreateWordPrintPdf(title, projections, paper);
     }
 
     private sealed partial class PageRenderer
     {
+        internal bool MarkWordRevisions { private get; init; }
+
         internal PdfArtifact CreateWordPrintPdf(string title, WordPrintProjection?[] projections, ImmutableArray<LogicalBounds> paper)
         {
             using var stream = new MemoryStream();

@@ -9,9 +9,9 @@ public static partial class DocumentOutput
     internal sealed record WordPreviewScene(FixedPageRecording Drawing, double Width, double Height, uint Background);
 
     internal static ImmutableArray<LogicalBounds> GetWordPreviewPageBounds(DocumentSnapshot snapshot, CultureInfo culture,
-        CancellationToken token)
+        CancellationToken token, bool showRevisionMarks = false)
     {
-        using var renderer = new PageRenderer(snapshot, token, culture: culture);
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { MarkWordRevisions = showRevisionMarks };
         return renderer.GetWordPreviewPageBounds((TextDocument)snapshot.Document);
     }
 

@@ -67,7 +67,7 @@ public static partial class DocumentOutput
             float points = (float?)style.PointSize ?? appearance.Points;
             bool bold = style.Bold ?? appearance.Bold;
             var fragments = WordFlowFragments(ParagraphPieces(paragraph, context.Document.Assets, points,
-                bold, style, context.Styles, measureFloating: true, notes: context.Notes[paragraph.Id]));
+                bold, style, context.Styles, measureFloating: true, notes: context.Notes[paragraph.Id], marks: context.Markup?.For(paragraph.Id)));
             return new(paragraph, pagination, points, bold, (float?)layout.SpaceBefore ?? appearance.Above,
                 (float?)layout.SpaceAfter ?? appearance.Below, [.. fragments]);
         }

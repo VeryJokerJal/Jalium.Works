@@ -59,6 +59,7 @@ public sealed partial class WordPagePreview
     public Guid DocumentId => _snapshot.Document.Id;
     public long Revision => _snapshot.Revision;
     public int PageCount => _pageBounds.Length;
+    internal bool HasPendingRevisions => _snapshot.Document is TextDocument { Revisions.IsEmpty: false };
 
     /// <summary>Returns the paper bounds in points for a one-based physical page.</summary>
     public LayoutRect GetPageBounds(int pageNumber)
@@ -68,8 +69,20 @@ public sealed partial class WordPagePreview
         return new(0, 0, page.Width, page.Height);
     }
 
-    /// <summary>Plans the printable sides for this revision without repaginating the source.</summary>
-    public WordPrintJob CreatePrintJob(WordPrintOptions? options = null) => new(this, _snapshot, _culture, options ?? new());
+    /// <summary>Plans the printable sides. Including revision marks paginates the marked view of this revision.</summary>
+    public WordPrintJob CreatePrintJob(WordPrintOptions? options = null) => PreparePrintJob(options ?? new(), default);
+
+    /// <summary>Plans printable sides on a background thread, including any pagination needed for revision marks.</summary>
+    public Task<WordPrintJob> CreatePrintJobAsync(WordPrintOptions? options = null, CancellationToken cancellationToken = default) =>
+        Task.Run(() => PreparePrintJob(options ?? new(), cancellationToken), cancellationToken);
+
+    private WordPrintJob PreparePrintJob(WordPrintOptions options, CancellationToken token)
+    {
+        bool marked = options.IncludeRevisionMarks && HasPendingRevisions;
+        var paper = marked ? DocumentOutput.GetWordPreviewPageBounds(_snapshot, _culture, token, showRevisionMarks: true) : _pageBounds;
+        token.ThrowIfCancellationRequested();
+        return new(this, _snapshot, _culture, options, paper, marked);
+    }
 
     /// <summary>Renders a one-based physical page with matching editable source coordinates.</summary>
     /// <param name="pageNumber">The physical page number, starting at one.</param>

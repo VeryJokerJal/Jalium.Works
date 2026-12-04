@@ -82,7 +82,7 @@ public static partial class DocumentOutput
                 var trailing = new Location(page, Math.Clamp(left + text.Width + text.JustificationSlots * expansion, clip.Left, clip.Right), top);
                 bool firstLine = book.Last is null;
                 book.Last = trailing;
-                int end = text.SourceEnd;
+                int end = sourceOffset?.Invoke(text.SourceEnd) ?? text.SourceEnd;
                 bool lastText = book.Length == 0 || end >= book.Length;
                 if (!Due(book.Starts[book.Next])) return;
                 var offsets = text.Complex?.Offsets(expansion);
@@ -103,7 +103,7 @@ public static partial class DocumentOutput
                         var span = text.Spans[index];
                         float at = offsets is null ? next : left + offsets[index];
                         next += span.Advance(expansion);
-                        if (span.SourceStart < 0 || span.NoteId.HasValue) continue;
+                        if (span.SourceStart < 0 || span.NoteId.HasValue || span.PrintAnnotation) continue;
                         int startAt = sourceOffset?.Invoke(span.SourceStart) ?? span.SourceStart;
                         int endAt = sourceOffset?.Invoke(span.SourceEnd) ?? span.SourceEnd;
                         if (offset <= startAt) return at;

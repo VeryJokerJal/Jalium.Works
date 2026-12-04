@@ -291,7 +291,7 @@ public sealed partial class WordPageView : Control, IDisposable
                 var pages = side.Slots.Select(slot => slot.SourcePage is { } source ? source.ToString(CultureInfo.CurrentCulture) : "空白");
                 string label = job.Options.Layout == WordPrintLayout.Booklet
                     ? $"第 {side.SheetNumber} 张{(side.IsBack ? "反面" : "正面")} · "
-                    : "原文 · ";
+                    : job.ShowsRevisionMarks ? "标记版 · " : "原文 · ";
                 _tools.SideDetails = label + string.Join(" / ", pages);
                 _tools.PageLabel = $"打印纸面，第 {number} 面，共 {PageCount} 面。{_tools.SideDetails}";
             }

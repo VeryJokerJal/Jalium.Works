@@ -13,6 +13,7 @@ internal sealed class PrintPreviewWindow : Window
 {
     private readonly PreviewActions _actions;
     internal void SetOutputDetails(string? details) => _actions.OutputDetails = details;
+    internal void SetLayoutPlanning(bool pending) => _actions.SetLayoutPlanning(pending);
 
     internal static PrintPreviewWindow ForPdf(Window owner, string title, byte[] document, Action<string> notify,
         Func<Window, int, CancellationToken, Task>? savePng = null,
@@ -62,7 +63,7 @@ internal sealed class PrintPreviewWindow : Window
         private readonly Action<string> _notify;
         private readonly LatestUiRequest _output = new();
         private bool _busy, _printing;
-        private bool _closed, _layoutOpen;
+        private bool _closed, _layoutOpen, _layoutPlanning;
         private string _outputMessage = "";
         private string? _outputDetails;
 
@@ -77,17 +78,17 @@ internal sealed class PrintPreviewWindow : Window
             _outputDetails = outputDetails;
             LayoutActionVisibility = UiState.Visible(hasLayoutSettings);
             ToggleLayoutCommand = new(ToggleLayout, () => hasLayoutSettings && CanChangeLayout);
-            PrintCommand = new(() => BeginOutput(print, printing: true), () => !_busy && !_closed);
+            PrintCommand = new(() => BeginOutput(print, printing: true), () => CanChangeLayout);
             CloseCommand = new(close);
             SavePngVisibility = savePng is null ? Visibility.Collapsed : Visibility.Visible;
             SavePdfVisibility = savePdf is null ? Visibility.Collapsed : Visibility.Visible;
-            SavePngCommand = new(() => BeginOutput(savePng), () => !_busy && !_closed && savePng is not null);
-            SavePdfCommand = new(() => BeginOutput(savePdf), () => !_busy && !_closed && savePdf is not null);
+            SavePngCommand = new(() => BeginOutput(savePng), () => CanChangeLayout && savePng is not null);
+            SavePdfCommand = new(() => BeginOutput(savePdf), () => CanChangeLayout && savePdf is not null);
         }
 
         private void BeginOutput(Func<int, CancellationToken, Task>? output, bool printing = false)
         {
-            if (_busy || _closed || output is null) return;
+            if (!CanChangeLayout || output is null) return;
             int page = _currentPage();
             OutputMessage = "";
             _busy = true;
@@ -116,6 +117,13 @@ internal sealed class PrintPreviewWindow : Window
                 Set(ref _printing, false, nameof(PrintLabel));
                 if (!_closed) RefreshCommands();
             }
+        }
+
+        public void SetLayoutPlanning(bool pending)
+        {
+            if (_closed || pending == _layoutPlanning) return;
+            _layoutPlanning = pending;
+            RefreshCommands();
         }
 
         private void ToggleLayout()
@@ -150,7 +158,7 @@ internal sealed class PrintPreviewWindow : Window
         public Visibility LayoutActionVisibility { get; }
         public Visibility LayoutSettingsVisibility => UiState.Visible(_layoutOpen);
         public bool LayoutSettingsOpen => _layoutOpen;
-        public bool CanChangeLayout => !_busy && !_closed;
+        public bool CanChangeLayout => !_busy && !_closed && !_layoutPlanning;
         public WorksCommand ToggleLayoutCommand { get; }
         public Visibility SavePngVisibility { get; }
         public Visibility SavePdfVisibility { get; }

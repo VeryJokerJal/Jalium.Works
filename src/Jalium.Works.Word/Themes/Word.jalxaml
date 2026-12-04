@@ -2567,10 +2567,10 @@
                 </ComboBox>
               </StackPanel>
               <StackPanel Grid.Column="4">
-                <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="原文页范围" />
+                <TextBlock Style="{StaticResource Works.WordPrintLabel}" Text="{Binding RangeLabel}" />
                 <TextBox Style="{StaticResource Works.WordPrintField}" Text="{Binding Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          PlaceholderText="{Binding PageRangeHint}" MaxLength="6000" ToolTip="例如 1-3, 5"
-                         automation:AutomationProperties.Name="原文页范围" />
+                         automation:AutomationProperties.Name="{Binding RangeLabel}" />
               </StackPanel>
             </Grid>
             <DockPanel LastChildFill="True" Margin="0,10,0,0">
@@ -2609,6 +2609,11 @@
                 </StackPanel>
               </WrapPanel>
             </DockPanel>
+            <CheckBox Content="打印修订标记" IsChecked="{Binding IncludeRevisionMarks, Mode=TwoWay}"
+                      Visibility="{Binding RevisionMarkVisibility}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                      Foreground="{DynamicResource Works.Ink}" FontSize="13"
+                      ToolTip="在行内显示改动和作者。标记版重新分页。"
+                      automation:AutomationProperties.Name="打印修订标记" />
             <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding BookletVisibility}" Margin="0,8,0,0"
                        Text="沿中线对折装订。系统打印选择每面 1 页、双面短边翻转。" TextWrapping="Wrap" />
             <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding MessageVisibility}" Margin="0,7,0,0"

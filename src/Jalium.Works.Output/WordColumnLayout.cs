@@ -50,6 +50,8 @@ public static partial class DocumentOutput
                 int index = _segment;
                 while (index < _segments.Count - 1 && _segments[index].End < position) index++;
                 var segment = _segments[index];
+                // Printed author labels and removed text only occupy positions in the layout cursor.
+                if (segment.Piece.AnnotationAt >= 0) return segment.Piece.AnnotationAt;
                 return segment.Piece.SourceStart + (segment.Marker ? 0 : position - segment.Start);
             }
 

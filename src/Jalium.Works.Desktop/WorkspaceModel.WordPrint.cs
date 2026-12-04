@@ -35,9 +35,10 @@ internal sealed partial class WorkspaceModel
             int next = sourcePage is { } page ? updated.SideForSourcePage(page) ?? 1 : 1;
             job = updated;
             pageView.ShowPreparedPreview(job, next);
-            window.SetOutputDetails(job.IsOriginalLayout ? null : $"{job.SourcePages.Length:N0} 页原文 · {job.SideCount:N0} 个纸面");
+            string sourceLabel = job.ShowsRevisionMarks ? "标记版" : "原文";
+            window.SetOutputDetails(job.IsOriginalLayout ? null : $"{sourceLabel} · {job.SourcePages.Length:N0} 页 · {job.SideCount:N0} 个纸面");
             pageView.Focus();
-        });
+        }, window.SetLayoutPlanning);
         pageView.Dismissed += (_, _) => window.Close();
         window.Shown += (_, _) => pageView.Focus();
         window.Show();
