@@ -190,13 +190,13 @@ public partial class WorkspaceControl
     {
         var source = drag.Model.Window;
         var window = drag.HitTest.FindOtherWindow(source, TranslatePoint(position, source), out var windowPosition);
-        if (window is null) return TabTargetAt(position, allowVerticalDrift: true);
+        if (window is null) return TabTargetAt(position, isSourceRail: true);
 
         var workspace = window.WorkspaceView;
         return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));
     }
 
-    private TabDropTarget? TabTargetAt(Point position, bool allowVerticalDrift = false)
+    private TabDropTarget? TabTargetAt(Point position, bool isSourceRail = false)
     {
         if (DataContext is not WorkspaceModel model || _tabScroll is null || _tabItems is null) return null;
         if (model.Tabs.Count == 0)
@@ -207,12 +207,12 @@ public partial class WorkspaceControl
         }
         var viewport = TabViewport();
         var rail = TabRailBounds(viewport);
-        if (allowVerticalDrift)
+        if (isSourceRail)
         {
-            // Keep a horizontal drag on the source rail when the pointer slips past its edge.
+            // Include the workspace margins so a drag to either end of the strip stays in this window.
             double top = Math.Max(0, rail.Top - TabRailDragMargin);
             double bottom = Math.Min(ActualHeight, rail.Bottom + TabRailDragMargin);
-            rail = new Rect(rail.Left, top, rail.Width, Math.Max(0, bottom - top));
+            rail = new Rect(0, top, ActualWidth, Math.Max(0, bottom - top));
         }
         return rail.Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
     }
