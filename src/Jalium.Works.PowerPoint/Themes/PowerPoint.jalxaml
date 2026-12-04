@@ -6,6 +6,169 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <Style x:Key="Works.PrintSection" TargetType="Border">
+    <Setter Property="CornerRadius" Value="10" />
+    <Setter Property="Padding" Value="14,12" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
+  </Style>
+  <Style x:Key="Works.PrintFieldLabel" TargetType="TextBlock" BasedOn="{StaticResource Works.SecondaryText}">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Margin" Value="0,1,0,3" />
+  </Style>
+  <Style x:Key="Works.PrintField" TargetType="TextBox" BasedOn="{StaticResource Works.Field}">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="MinWidth" Value="0" />
+  </Style>
+  <Style x:Key="Works.PrintChoice" TargetType="ComboBox">
+    <Setter Property="Height" Value="34" />
+    <Setter Property="MinWidth" Value="0" />
+    <Setter Property="HorizontalAlignment" Value="Stretch" />
+    <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+    <Setter Property="Margin" Value="0,0,0,8" />
+  </Style>
+  <Style TargetType="{x:Type works:PresentationPrintSetup}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PresentationPrintSetup}">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="560">
+          <StackPanel x:Name="PART_PrintFields" Margin="0,2,2,0">
+            <Grid>
+              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="12" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <Border Style="{StaticResource Works.PrintSection}" VerticalAlignment="Top">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="纸张与边距" Margin="0,0,0,9" />
+                  <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="纸张" />
+                  <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Paper, Mode=TwoWay}"
+                    automation:AutomationProperties.Name="纸张">
+                    <ComboBoxItem Content="与幻灯片相同" />
+                    <ComboBoxItem Content="A4" />
+                    <ComboBoxItem Content="Letter" />
+                    <ComboBoxItem Content="自定义尺寸" />
+                  </ComboBox>
+                  <StackPanel Visibility="{Binding OrientationVisibility}">
+                    <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="方向" />
+                    <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Orientation, Mode=TwoWay}"
+                      automation:AutomationProperties.Name="纸张方向">
+                      <ComboBoxItem Content="横向" />
+                      <ComboBoxItem Content="纵向" />
+                    </ComboBox>
+                  </StackPanel>
+                  <UniformGrid Columns="2" Visibility="{Binding CustomPaperVisibility}" Margin="-3,0,-3,4">
+                    <StackPanel Margin="3,0,3,6">
+                      <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="宽度（mm）" />
+                      <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding PaperWidth, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        automation:AutomationProperties.Name="纸张宽度" />
+                    </StackPanel>
+                    <StackPanel Margin="3,0,3,6">
+                      <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="高度（mm）" />
+                      <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding PaperHeight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        automation:AutomationProperties.Name="纸张高度" />
+                    </StackPanel>
+                  </UniformGrid>
+                  <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="缩放" />
+                  <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Scale, Mode=TwoWay}"
+                    automation:AutomationProperties.Name="打印缩放">
+                    <ComboBoxItem Content="适合版心" />
+                    <ComboBoxItem Content="填满并裁切" />
+                    <ComboBoxItem Content="保持原尺寸" />
+                  </ComboBox>
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}" Margin="0,3,0,0" Padding="0,9,0,0">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="边距（mm）" FontWeight="SemiBold" Margin="0,0,0,5" />
+                      <UniformGrid Columns="2" Margin="-3,0,-3,0">
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="左" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding MarginLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="左边距" />
+                        </StackPanel>
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="上" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding MarginTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="上边距" />
+                        </StackPanel>
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="右" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding MarginRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="右边距" />
+                        </StackPanel>
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="下" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding MarginBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="下边距" />
+                        </StackPanel>
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+              <Border Grid.Column="2" Style="{StaticResource Works.PrintSection}" VerticalAlignment="Top">
+                <StackPanel>
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="幻灯片与输出" Margin="0,0,0,9" />
+                  <UniformGrid Columns="2" Margin="-3,0,-3,0">
+                    <StackPanel Margin="3,0,3,6">
+                      <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="起始页" />
+                      <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding First, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        automation:AutomationProperties.Name="起始幻灯片" />
+                    </StackPanel>
+                    <StackPanel Margin="3,0,3,6">
+                      <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="结束页" />
+                      <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding Last, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                        automation:AutomationProperties.Name="结束幻灯片" />
+                    </StackPanel>
+                  </UniformGrid>
+                  <CheckBox Content="包含隐藏幻灯片" IsChecked="{Binding IncludeHidden, Mode=TwoWay}" Margin="0,0,0,8" />
+                  <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="色彩" />
+                  <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Color, Mode=TwoWay}"
+                    automation:AutomationProperties.Name="打印色彩">
+                    <ComboBoxItem Content="彩色" />
+                    <ComboBoxItem Content="灰度" />
+                    <ComboBoxItem Content="纯黑白" />
+                  </ComboBox>
+                  <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="PNG 分辨率（DPI）" />
+                  <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding Dpi, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                    automation:AutomationProperties.Name="PNG 分辨率" />
+                  <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}" Margin="0,10,0,0" Padding="0,8,0,0">
+                    <StackPanel>
+                      <CheckBox Content="裁切幻灯片" IsChecked="{Binding UseCrop, Mode=TwoWay}" />
+                      <UniformGrid Columns="2" Visibility="{Binding CropVisibility}" Margin="-3,4,-3,0">
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="左（mm）" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding CropLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="左侧裁切" />
+                        </StackPanel>
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="上（mm）" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding CropTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="上侧裁切" />
+                        </StackPanel>
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="右（mm）" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding CropRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="右侧裁切" />
+                        </StackPanel>
+                        <StackPanel Margin="3,0,3,6">
+                          <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="下（mm）" />
+                          <TextBox Style="{StaticResource Works.PrintField}" Text="{Binding CropBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                            automation:AutomationProperties.Name="下侧裁切" />
+                        </StackPanel>
+                      </UniformGrid>
+                    </StackPanel>
+                  </Border>
+                </StackPanel>
+              </Border>
+            </Grid>
+            <Border Visibility="{Binding ErrorVisibility}" CornerRadius="7" Padding="9,6" Margin="0,8,0,0"
+              Background="{DynamicResource Works.WarnTint}">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Foreground="{DynamicResource Works.Warn}"
+                Text="{Binding Message}" TextWrapping="Wrap" />
+            </Border>
+          </StackPanel>
+        </ScrollViewer>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <DataTemplate x:Key="Works.PictureMaskOption">
     <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="43" Margin="2" Padding="2,3"
                     HorizontalContentAlignment="Center" IsCurrent="{Binding IsCurrent}" Command="{Binding Command}"

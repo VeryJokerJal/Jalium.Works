@@ -1022,6 +1022,40 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style x:Key="Works.PdfPrintPage" TargetType="{x:Type works:PdfReader}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PdfReader}">
+        <DockPanel x:Name="PART_EditorSurface" LastChildFill="True" Background="{DynamicResource Works.Stage}">
+          <Border DockPanel.Dock="Bottom" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="0,1,0,0" Padding="8,5">
+            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" VerticalAlignment="Center">
+              <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding PreviousCommand}"
+                              automation:AutomationProperties.Name="上一页" ToolTip="上一页" />
+              <TextBox x:Name="PART_PdfPage" Style="{StaticResource Works.Field}" Text="{Binding PageNumber, Mode=TwoWay}"
+                       Width="52" Height="30" Padding="10,1" automation:AutomationProperties.Name="输入页码" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageCount}" VerticalAlignment="Center" Margin="9,0,6,0" />
+              <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding NextCommand}"
+                              automation:AutomationProperties.Name="下一页" ToolTip="下一页" />
+            </StackPanel>
+          </Border>
+          <Grid>
+            <Viewbox Margin="24,18" Stretch="Uniform" StretchDirection="DownOnly"
+                     HorizontalAlignment="Center" VerticalAlignment="Center">
+              <Border Background="{DynamicResource Works.DocumentPaper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                <Image Source="{Binding PageImage}" Width="{Binding PageWidth}" Height="{Binding PageHeight}"
+                       Stretch="Uniform" automation:AutomationProperties.Name="PDF 页面预览" />
+              </Border>
+            </Viewbox>
+            <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    Padding="10,6" CornerRadius="6" Visibility="{Binding MessageVisibility}"
+                    HorizontalAlignment="Center" VerticalAlignment="Top" Margin="0,26,0,0">
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Message}" />
+            </Border>
+          </Grid>
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style TargetType="{x:Type works:PrintPreviewControl}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:PrintPreviewControl}">
@@ -1030,6 +1064,8 @@
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                 <sdk:WorkButton Content="关闭" Command="{Binding CloseCommand}" Height="32" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="另存 PDF" Command="{Binding SavePdfCommand}"
+                                Visibility="{Binding SavePdfVisibility}" Height="33" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="导出本页 PNG" Command="{Binding SavePngCommand}"
                                 Visibility="{Binding SavePngVisibility}" Height="33" Margin="0,0,6,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打印" Command="{Binding PrintCommand}" Height="33" />
@@ -1037,6 +1073,8 @@
               <StackPanel VerticalAlignment="Center" Margin="4,3,0,3">
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="打印预览" FontSize="16" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Title}" Margin="0,3,0,0" />
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding OutputDetails}" Margin="0,3,0,0"
+                           Visibility="{Binding OutputDetailsVisibility}" TextTrimming="CharacterEllipsis" />
               </StackPanel>
             </DockPanel>
           </Border>

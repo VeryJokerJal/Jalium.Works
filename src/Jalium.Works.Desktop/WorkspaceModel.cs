@@ -998,6 +998,11 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
         try
         {
             var snapshot = tab.Session.Snapshot;
+            if (snapshot.Document is PresentationDocument)
+            {
+                await PreviewPresentationAsync(tab, snapshot);
+                return;
+            }
             var sourcePath = tab.Session.Path;
             var calculationTime = DateTimeOffset.Now;
             var pages = tab.PresentationPages;
@@ -1007,14 +1012,16 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
                 return;
             var preview = new PdfPreviewWindow(_window, tab.Title, pdf.Bytes, Inform,
                 snapshot.Document.Kind == DocumentKind.Pdf ? null :
-                    (owner, page, token) => ExportPreviewPngAsync(sourcePath, snapshot, owner, page, calculationTime, pages, printSource, token));
+                    (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
+                        (output, cancellation) => DocumentOutput.ExportPagePngAsync(snapshot, output,
+                            new(page, CalculationTime: calculationTime) { WorksheetSource = printSource }, true, pages, cancellation), token));
             preview.Show();
         }
         finally { tab.Busy = false; }
     }
 
-    private async Task ExportPreviewPngAsync(string? sourcePath, DocumentSnapshot snapshot, Window owner, int page,
-        DateTimeOffset calculationTime, DocumentOutput.PresentationPageCache? pages, WorksheetPrintSource? printSource, CancellationToken previewToken)
+    private async Task ExportPreviewPngAsync(string? sourcePath, Window owner, int page,
+        Func<string, CancellationToken, Task<PngPageReceipt>> write, CancellationToken previewToken)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, previewToken);
         var token = operation.Token;
@@ -1031,10 +1038,9 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
             token.ThrowIfCancellationRequested();
             var output = Path.GetFullPath(picker.FileName);
             if (!string.Equals(Path.GetExtension(output), ".png", StringComparison.OrdinalIgnoreCase) ||
-                Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
+                _group.Tabs.Any(other => other.Session.Path is { } path && SamePath(path, output)))
                 throw new IOException("请选择单独的 .png 输出路径。");
-            var options = new PngPageOptions(page, CalculationTime: calculationTime) { WorksheetSource = printSource };
-            var result = await DocumentOutput.ExportPagePngAsync(snapshot, output, options, true, pages, token);
+            var result = await write(output, token);
             token.ThrowIfCancellationRequested();
             Inform($"已导出「{Path.GetFileName(output)}」，{result.PixelWidth} × {result.PixelHeight} 像素。");
         }

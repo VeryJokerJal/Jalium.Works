@@ -7,7 +7,7 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private sealed class RasterPageCanvas(ManagedPageRaster raster) : FixedPageCanvas
+        private sealed class RasterPageCanvas(ManagedPageRaster raster, PresentationPrintColorConversion? printColors = null) : FixedPageCanvas
         {
             internal override void Save() => raster.Save();
             internal override void Restore() => raster.Restore();
@@ -18,24 +18,33 @@ public static partial class DocumentOutput
 
             internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false)
             {
+                fill = printColors?.Ink(fill) ?? fill;
+                stroke = printColors?.Stroke(stroke) ?? stroke;
                 if (stroke is { Width: 0 } hairline)
                     stroke = hairline with { Width = 1 / Math.Max(raster.DeviceScale, 0.0001f) };
                 raster.Path(path, Matrix3x2.Identity, fill, stroke, evenOdd);
             }
 
-            internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity) =>
-                raster.Image(image, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
+            internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity)
+            {
+                opacity = printColors?.Opacity(opacity) ?? opacity;
+                if (opacity != 0)
+                    raster.Image(printColors?.Image(image) ?? image, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
+            }
 
-            internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity) =>
-                raster.PicturePaths(paths, opacity);
+            internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity)
+            {
+                opacity = printColors?.Opacity(opacity) ?? opacity;
+                if (opacity != 0) raster.PicturePaths(printColors?.Paths(paths) ?? paths, opacity);
+            }
 
             internal override void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline) =>
-                raster.DrawPositionedGlyphs(font, glyphs, color, nominal: actualText is null);
+                raster.DrawPositionedGlyphs(font, glyphs, color, nominal: actualText is null, printColors: printColors);
         }
 
         private sealed class PdfPageCanvas(NativePdfWriter writer, NativePdfPage page, int number,
             Dictionary<ManagedOpenTypeFace, NativePdfFont> fonts, Dictionary<DecodedRaster, NativePdfImage> images,
-            bool requireSubsets) : FixedPageCanvas
+            bool requireSubsets, PresentationPrintColorConversion? printColors = null) : FixedPageCanvas
         {
             private readonly Stack<(Matrix3x2 Transform, RasterClip Clip)> _states = [];
             private Matrix3x2 _transform = Matrix3x2.Identity;
@@ -86,6 +95,8 @@ public static partial class DocumentOutput
             internal override void DrawPath(FixedPathSegment[] path, uint? fill, SlideSvgStroke? stroke, bool evenOdd = false)
             {
                 if (_clip.IsEmpty || path.Length == 0) return;
+                fill = printColors?.Ink(fill) ?? fill;
+                stroke = printColors?.Stroke(stroke) ?? stroke;
                 var outline = NativePdfPath.FromSegments(path);
                 if (fill is { } color && color >> 24 != 0)
                     page.Fill(outline, FixedPageColor.Pdf(color), evenOdd);
@@ -95,20 +106,27 @@ public static partial class DocumentOutput
 
             internal override void DrawImage(DecodedRaster image, FixedPageRect bounds, byte opacity)
             {
+                opacity = printColors?.Opacity(opacity) ?? opacity;
                 if (_clip.IsEmpty || opacity == 0) return;
                 if (!images.TryGetValue(image, out var encoded))
-                    images.Add(image, encoded = new(image.Width, image.Height, image.Pixels));
+                {
+                    var printable = printColors?.Image(image) ?? image;
+                    images.Add(image, encoded = new(printable.Width, printable.Height, printable.Pixels));
+                }
                 page.DrawImage(encoded, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
             }
 
             internal override void DrawPicturePaths(GraphicsSlidePath[] paths, FixedPageRect bounds, byte opacity)
             {
-                if (!_clip.IsEmpty)
-                    GraphicsSlidePdf.DrawPaths(page, paths, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
+                opacity = printColors?.Opacity(opacity) ?? opacity;
+                if (!_clip.IsEmpty && opacity != 0)
+                    GraphicsSlidePdf.DrawPaths(page, printColors?.Paths(paths) ?? paths,
+                        new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), opacity);
             }
 
             internal override void DrawGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, string? actualText, float baseline)
             {
+                color = printColors?.Ink(color) ?? color;
                 if (_clip.IsEmpty || color >> 24 == 0 || glyphs.Length == 0) return;
                 var visible = glyphs;
                 if (!glyphs.All(IsVisible))
@@ -176,6 +194,7 @@ public static partial class DocumentOutput
 
                 void DrawOutline(ushort id, uint color)
                 {
+                    color = printColors?.Ink(color) ?? color;
                     if (!WordGlyphPath.TryCreate(font.Face, id, 16_384, out var path))
                         throw new InvalidDataException("无法读取固定版式字体的彩色字形轮廓。");
                     if (path.Length > 0 && color >> 24 != 0)

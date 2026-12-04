@@ -232,6 +232,7 @@ public static partial class DocumentOutput
                 return positioned;
             using var stream = new MemoryStream();
             var output = new NativePdfWriter(title, $"Document {snapshot.Document.Id:D}, revision {snapshot.Revision}");
+            var printColors = PrintColors();
             if (snapshot.Document is TextDocument word)
                 _wordPdfNavigation = WordPdfNavigation.Create(word);
             var fonts = new Dictionary<ManagedOpenTypeFace, NativePdfFont>();
@@ -242,7 +243,8 @@ public static partial class DocumentOutput
             {
                 var page = output.AddPage(width, height);
                 page.FillRectangle(new(0, 0, width, height), FixedPageColor.Pdf(background));
-                return new PdfPageCanvas(output, page, number, fonts, images, requireSubsets: !FontAssets.IsDefaultOrEmpty);
+                return new PdfPageCanvas(output, page, number, fonts, images, requireSubsets: !FontAssets.IsDefaultOrEmpty,
+                    printColors: printColors);
             }, static () => { }));
             _wordPdfNavigation?.WriteTo(output, WordTags);
             if (!output.TryWrite(stream, 64 * 1024 * 1024, token, archival))
@@ -252,7 +254,7 @@ public static partial class DocumentOutput
 
         private RecordedPngPage RecordPngPage(PngPageOptions options)
         {
-            if (presentationPages is not null && snapshot.Document is PresentationDocument deck)
+            if (PresentationPrint is null && presentationPages is not null && snapshot.Document is PresentationDocument deck)
             {
                 var visible = deck.Slides.Where(slide => !slide.Hidden).ToArray();
                 if (visible.Length == 0)
@@ -274,7 +276,7 @@ public static partial class DocumentOutput
                 page = new(new(token), PngPageWriter.Prepare(snapshot.Revision, options, width, height),
                     PageBackground(options, background), width, height);
                 return page.Drawing;
-            }, static () => { }, options.PageNumber));
+            }, static () => { }, options.PageNumber), options.Background);
             return page ?? throw new ArgumentOutOfRangeException(nameof(options), "指定的页面不存在。");
         }
 
@@ -282,9 +284,11 @@ public static partial class DocumentOutput
         {
             var page = RecordPngPage(options);
             using var raster = new ManagedPageRaster(page.Receipt, page.Width, page.Height, page.Background, token);
-            page.Drawing.Replay(new RasterPageCanvas(raster), token);
+            var printColors = PrintColors();
+            page.Drawing.Replay(new RasterPageCanvas(raster, printColors), token);
             raster.VerifyState();
-            await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token).ConfigureAwait(false);
+            await PngPageWriter.WriteManagedAsync(output, page.Receipt, raster.DrawTile, token,
+                binary: printColors?.IsBinary == true).ConfigureAwait(false);
             return page.Receipt;
         }
 
@@ -295,12 +299,13 @@ public static partial class DocumentOutput
             _ => document
         };
 
-        private void Render(PageTarget target)
+        private void Render(PageTarget target, PngBackground background = PngBackground.Document)
         {
             switch (snapshot.Document)
             {
                 case TextDocument text: RenderText(target, text); break;
                 case WorkbookDocument workbook: RenderWorkbook(target, workbook); break;
+                case PresentationDocument deck when PresentationPrint is { } print: RenderPrintDeck(target, deck, print, background); break;
                 case PresentationDocument deck: RenderDeck(target, deck); break;
                 default: throw new NotSupportedException("此固定页面输出仅支持文字文档、工作簿和演示文稿。");
             }

@@ -94,7 +94,7 @@ internal static partial class PngPageWriter
         => WriteManagedAsync(output, page.Receipt, page.DrawTile, token);
 
     internal static Task WriteManagedAsync(Stream output, PngPageReceipt receipt,
-        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token)
+        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false)
     {
         var surface = new FixedRasterSurface(TileWidth + Guard * 2, TileHeight + Guard * 2);
         var pageToDevice = PageToDevice(receipt);
@@ -106,8 +106,11 @@ internal static partial class PngPageWriter
             draw(surface, pageToDevice, token);
             const int stride = (TileWidth + Guard * 2) * 4;
             for (int y = 0; y < tile.Rows; y++)
-                surface.Pixels.Slice((tile.SourceY + y) * stride + tile.SourceX * 4, tile.RowBytes)
-                    .CopyTo(band.AsSpan(y * tile.BandStride + tile.BandOffset, tile.RowBytes));
+            {
+                var row = band.AsSpan(y * tile.BandStride + tile.BandOffset, tile.RowBytes);
+                surface.Pixels.Slice((tile.SourceY + y) * stride + tile.SourceX * 4, tile.RowBytes).CopyTo(row);
+                if (binary) PresentationPrintColorConversion.QuantizeRgba(row);
+            }
         }
     }
 

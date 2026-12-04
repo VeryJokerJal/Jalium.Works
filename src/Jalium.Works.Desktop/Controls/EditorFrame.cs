@@ -127,6 +127,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         ? null : WorkbookWindowId;
     public DocumentKind Kind { get; }
     internal DocumentOutput.PresentationPageCache? PresentationPages { get; }
+    internal (PresentationPrintOptions Options, double Dpi)? PresentationPrint { get; set; }
     public DocumentPane Editor { get; }
     public EditorFrame Frame { get; }
     public SharedReviewPane? ReviewPane { get; }

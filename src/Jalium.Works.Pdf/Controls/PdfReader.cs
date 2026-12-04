@@ -717,7 +717,8 @@ internal sealed class PdfPreviewWindow : Window
 {
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PreviewActions))]
     public PdfPreviewWindow(Window owner, string title, byte[] document, Action<string> notify,
-        Func<Window, int, CancellationToken, Task>? savePng = null)
+        Func<Window, int, CancellationToken, Task>? savePng = null,
+        Func<Window, CancellationToken, Task>? savePdf = null, string? outputDetails = null)
     {
         Owner = owner;
         Title = title + " · 打印预览";
@@ -729,8 +730,11 @@ internal sealed class PdfPreviewWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
         var reader = new PdfReader { IsPageOrganizationEnabled = false, Report = notify,
             Session = DocumentSession.FromDocument(new ModelPdf(Guid.NewGuid(), ImmutableArray.Create(document))) };
-        var actions = new PreviewActions(title, reader, Close, notify,
-            savePng is null ? null : (page, token) => savePng(this, page, token));
+        if (outputDetails is not null)
+            reader.SetResourceReference(StyleProperty, "Works.PdfPrintPage");
+        var actions = new PreviewActions(title, outputDetails, reader, Close, notify,
+            savePng is null ? null : (page, token) => savePng(this, page, token),
+            savePdf is null ? null : (_, token) => savePdf(this, token));
         Content = new PrintPreviewControl { Content = reader, DataContext = actions };
         Closed += (_, _) =>
         {
@@ -742,39 +746,40 @@ internal sealed class PdfPreviewWindow : Window
     private sealed class PreviewActions : IDisposable
     {
         private readonly PdfReader _reader;
-        private readonly Func<int, CancellationToken, Task>? _savePng;
         private readonly Action<string> _notify;
         private readonly LatestUiRequest _export = new();
         private bool _saving;
         private bool _closed;
 
-        public PreviewActions(string title, PdfReader reader, Action close, Action<string> notify,
-            Func<int, CancellationToken, Task>? savePng)
+        public PreviewActions(string title, string? outputDetails, PdfReader reader, Action close, Action<string> notify,
+            Func<int, CancellationToken, Task>? savePng, Func<int, CancellationToken, Task>? savePdf)
         {
             _reader = reader;
             _notify = notify;
-            _savePng = savePng;
             Title = title;
+            OutputDetails = outputDetails;
             PrintCommand = new(() => reader.Print(title));
             CloseCommand = new(close);
             SavePngVisibility = savePng is null ? Visibility.Collapsed : Visibility.Visible;
-            SavePngCommand = new(BeginSave, () => !_saving && !_closed && savePng is not null);
+            SavePdfVisibility = savePdf is null ? Visibility.Collapsed : Visibility.Visible;
+            SavePngCommand = new(() => BeginSave(savePng), () => !_saving && !_closed && savePng is not null);
+            SavePdfCommand = new(() => BeginSave(savePdf), () => !_saving && !_closed && savePdf is not null);
         }
 
-        private void BeginSave()
+        private void BeginSave(Func<int, CancellationToken, Task>? save)
         {
-            if (_saving || _closed || _savePng is null) return;
+            if (_saving || _closed || save is null) return;
             int page = _reader.CurrentPageNumber;
             _saving = true;
-            SavePngCommand.Requery();
-            _reader.Dispatcher.BeginInvoke(() => _ = SaveAsync(page));
+            RefreshCommands();
+            _reader.Dispatcher.BeginInvoke(() => _ = SaveAsync(save, page));
         }
 
-        private async Task SaveAsync(int page)
+        private async Task SaveAsync(Func<int, CancellationToken, Task> save, int page)
         {
             using var request = _export.Begin();
-            if (request is null || _savePng is null) return;
-            try { await _savePng(page, request.Token); }
+            if (request is null) return;
+            try { await save(page, request.Token); }
             catch (Exception error)
             {
                 if (request.IsCurrent) _notify(error.Message);
@@ -782,8 +787,14 @@ internal sealed class PdfPreviewWindow : Window
             finally
             {
                 _saving = false;
-                if (!_closed) SavePngCommand.Requery();
+                if (!_closed) RefreshCommands();
             }
+        }
+
+        private void RefreshCommands()
+        {
+            SavePngCommand.Requery();
+            SavePdfCommand.Requery();
         }
 
         public void Dispose()
@@ -793,10 +804,14 @@ internal sealed class PdfPreviewWindow : Window
         }
 
         public string Title { get; }
+        public string? OutputDetails { get; }
+        public Visibility OutputDetailsVisibility => OutputDetails is null ? Visibility.Collapsed : Visibility.Visible;
         public Visibility SavePngVisibility { get; }
+        public Visibility SavePdfVisibility { get; }
         public WorksCommand PrintCommand { get; }
         public WorksCommand CloseCommand { get; }
         public WorksCommand SavePngCommand { get; }
+        public WorksCommand SavePdfCommand { get; }
     }
 
 }

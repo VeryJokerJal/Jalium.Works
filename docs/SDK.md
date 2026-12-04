@@ -563,6 +563,32 @@ PowerPointSdk.SetPageSize(session, 720, 540, PresentationResizeMode.Fit,
     expectedRevision: snapshot.Revision);
 ```
 
+## 演示文稿打印版式
+
+`PowerPointSdk.PreparePrint` 返回绑定到指定修订的 `PresentationPrintJob`。纸张宽高、四侧边距和 `SlideCrop` 使用点单位。省略纸张时使用幻灯片尺寸，`SlideCrop` 以原幻灯片左上角为原点。缩放可等比适应版心、等比填满并裁切，或以原尺寸居中。起止编号指源幻灯片，`SlideNumbers` 将输出页码映射到源编号。隐藏页默认跳过。
+
+```csharp
+using Jalium.Works.Engine;
+using Jalium.Works.Output;
+using Jalium.Works.PowerPoint;
+
+await using var session = await PowerPointSdk.OpenAsync("report.pptx");
+const double ptPerMm = 72 / 25.4;
+var deck = PowerPointSdk.GetDocument(session);
+var job = PowerPointSdk.PreparePrint(session, new()
+{
+    Paper = new(194 * ptPerMm, 241 * ptPerMm),
+    Margins = new(12 * ptPerMm, 14 * ptPerMm, 16 * ptPerMm, 18 * ptPerMm),
+    SlideCrop = new LogicalBounds(4, 4, deck.Width - 8, deck.Height - 8),
+    Scale = PresentationPrintScale.Fit,
+    Color = PresentationPrintColor.Grayscale
+});
+await job.ExportPdfAsync("运营复盘", "report-print.pdf");
+await job.ExportPagePngAsync("report-page-1.png", new(PageNumber: 1, Dpi: 300));
+```
+
+出图页码从 1 开始，`PngPageOptions.Clip` 使用输出纸张坐标。二值黑白以亮度阈值转换绘制颜色，PNG 同时将抗锯齿边缘量化为黑色或白色。透明背景可用于位图合成。SDK 可以传入 `FixedPageSettings.FontAssets` 为任务固定字体资源，PDF 和 PNG 使用该任务的字体设置。桌面宿主可以使用带默认模板的 `PresentationPrintSetup`，不需要创建打印设备也能生成 PDF 或 PNG。
+
 ## 演示文稿母版与主题
 
 `PowerPointSdk.GetDesign()` 读取指定修订上的 `PresentationDesign`，其中的主题、母版和版式各有稳定标识。`Slide.Design.LayoutId` 指向当前版式。`SlideObject.Design` 记录占位符标识、继承字段和颜色或字体绑定，`Slide.Objects` 提供解析后的页面对象。母版和版式的基础图形位于 `Slide.InheritedArtwork`，在可编辑对象下方绘制。

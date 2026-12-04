@@ -1,4 +1,5 @@
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.PowerPoint;
@@ -33,6 +34,14 @@ public static partial class PowerPointSdk
             await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false))), "open");
     public static PresentationDocument GetDocument(WorksSession session, long? revision = null) =>
         ProductSession.Read<PresentationDocument>(session, revision);
+
+    /// <summary>Prepares a printable deck revision for PDF output and DPI-controlled PNG pages without a UI or printer.</summary>
+    public static PresentationPrintJob PreparePrint(WorksSession session, PresentationPrintOptions? options = null,
+        long? revision = null, FixedPageSettings? environment = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return DocumentOutput.PreparePresentationPrint(session.GetSnapshot(revision), options, environment);
+    }
 
     /// <summary>Inspects a fixed presentation revision without changing the document.</summary>
     public static Task<SlideInspectionPreview> InspectAsync(WorksSession session, double minimumImageDpi = 150,

@@ -144,8 +144,10 @@ public static partial class DocumentOutput
                 _operations.Add(new(null, image, placement, _clip, null, null));
             }
 
-            internal void DrawPositionedGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, bool nominal)
+            internal void DrawPositionedGlyphs(ManagedOpenTypeFont font, NativePdfGlyph[] glyphs, uint color, bool nominal,
+                PresentationPrintColorConversion? printColors = null)
             {
+                color = printColors?.Ink(color) ?? color;
                 if (_clip.IsEmpty || color >> 24 == 0) return;
                 float em = font.Points * DeviceScale;
                 bool upright = nominal && _transform.M12 == 0 && _transform.M21 == 0 && _transform.M11 > 0 &&
@@ -160,7 +162,8 @@ public static partial class DocumentOutput
                     if (font.Face.ReadColorLayers(glyph.Id, color) is { } layers)
                     {
                         var placement = font.PlaceOutline(glyph.Id, x, y) * _transform;
-                        foreach (var layer in layers) RecordPath(Outline(font.Face, layer.Id), placement, layer.Color, null);
+                        foreach (var layer in layers)
+                            RecordPath(Outline(font.Face, layer.Id), placement, printColors?.Ink(layer.Color) ?? layer.Color, null);
                     }
                     else if (windows && OperatingSystem.IsWindows() && _hinted!.TryGetMask(font.Face, glyph.Id, em, color, out var mask) ||
                         linux && (_linuxHinted ??= new()).TryGetMask(font, glyph.Id, em, color, out mask))
