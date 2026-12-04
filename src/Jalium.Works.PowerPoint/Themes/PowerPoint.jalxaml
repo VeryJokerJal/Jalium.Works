@@ -134,7 +134,7 @@
                   <TextBlock Style="{StaticResource Works.PrintFieldLabel}" Text="纸张" />
                   <ComboBox Style="{StaticResource Works.PrintChoice}" SelectedIndex="{Binding Paper, Mode=TwoWay}"
                     automation:AutomationProperties.Name="纸张">
-                    <ComboBoxItem Content="{Binding DefaultPaperLabel}" />
+                    <ComboBoxItem Content="使用文档默认尺寸" />
                     <ComboBoxItem Content="A4" />
                     <ComboBoxItem Content="Letter" />
                     <ComboBoxItem Content="自定义尺寸" />

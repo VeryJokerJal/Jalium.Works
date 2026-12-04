@@ -101,7 +101,6 @@ public sealed class PresentationPrintSetup : Control
             set
             {
                 if (!Set(ref _layout, value)) return;
-                Notify(nameof(DefaultPaperLabel));
                 Notify(nameof(CompositeVisibility));
                 Notify(nameof(HandoutVisibility));
                 Notify(nameof(OrderVisibility));
@@ -115,7 +114,6 @@ public sealed class PresentationPrintSetup : Control
             set { if (Set(ref _handoutSize, value)) Notify(nameof(OrderVisibility)); }
         }
 
-        public string DefaultPaperLabel => Layout == 0 ? "与幻灯片相同" : "使用文档纸张";
         public Visibility CompositeVisibility => Visible(Layout is 1 or 2);
         public Visibility HandoutVisibility => Visible(Layout == 2);
         public Visibility OrderVisibility => Visible(Layout == 2 && HandoutSize is >= 3 and <= 5);
