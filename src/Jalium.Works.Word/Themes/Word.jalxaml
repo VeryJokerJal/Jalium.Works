@@ -2536,8 +2536,8 @@
                                 AccessibleName="下一页版式" ToolTip="下一页（Page Down）" />
               </StackPanel>
               <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
-                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8C8;" Command="{Binding CopySelection}"
-                                AccessibleName="复制页面选区" ToolTip="复制页面选区（Ctrl+C）" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制" Command="{Binding CopySelection}"
+                                AccessibleName="复制页面选区" ToolTip="复制页面选区（Ctrl+C）" Height="31" Padding="9,0" Margin="0,0,5,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="返回编辑" Command="{Binding Dismiss}"
                                 Height="31" Padding="9,0" ToolTip="返回编辑（Esc）" />
               </StackPanel>
