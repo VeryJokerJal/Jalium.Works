@@ -21,6 +21,16 @@ var member = new WorksSharedDocumentClient(memberHttp);
 var foreign = new WorksSharedDocumentClient(foreignHttp);
 var anonymous = new WorksSharedDocumentClient(anonymousHttp);
 
+if (args.Contains("--version-history"))
+{
+    await VersionHistoryProof.VerifyAsync(ownerHttp, memberHttp, foreignHttp, folder);
+    return;
+}
+if (args.Contains("--version-history-restart"))
+{
+    await VersionHistoryProof.VerifyRestartAsync(ownerHttp, folder);
+    return;
+}
 if (args.Contains("--delegation"))
 {
     await LinkDelegationProof.VerifyAsync(origin, ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);

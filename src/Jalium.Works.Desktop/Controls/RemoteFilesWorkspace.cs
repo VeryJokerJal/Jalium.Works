@@ -31,10 +31,12 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline,
         Func<WorksOfflineFileCache, WorksOfflineFile, CancellationToken, Task> openOfflineEditing, Action<WorksOfflineCatalog> applyOfflineCatalog,
         Func<WorksOfflineFile, Task<bool>> confirmOfflineRemoval, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
-        Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> openSharedPreview)
+        Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> openSharedPreview,
+        Func<Stream, string, RemoteDocumentVersion, CancellationToken, Task> openHistorySnapshot)
     {
         _openSharedEditor = openSharedEditor;
         _openSharedPreview = openSharedPreview;
+        _openHistorySnapshot = openHistorySnapshot;
         _view = new(this, workspaceDirectory, openCopy, openOffline, openOfflineEditing, applyOfflineCatalog, confirmOfflineRemoval, _lifetime.Token);
         Unloaded += OnUnloaded;
     }
@@ -120,6 +122,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             Upload = Command(UploadAsync, () => _files is not null && InFolderView);
             OpenLocal = Command(token => FetchCopyAsync(openInEditor: true, token), () => ActiveFile);
             Download = Command(token => FetchCopyAsync(openInEditor: false, token), () => ActiveFile);
+            History = new(() => _ = RunAsync(ShowHistoryAsync, useTimeout: false), () => ActiveFile && _documents is not null && _operation is null);
             Favorite = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new SetRemoteFileFavorite(file.DocumentId, !file.Favorite), ct), token), () => ActiveFile);
             Rename = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new MoveRemoteFile(file.DocumentId, file.TeamId, file.FolderId, FileName), ct), token), () => OwnActiveFile);
             Trash = Command(token => WithSelectedAsync((file, ct) => ChangeAsync(new SetRemoteFileTrash(file.DocumentId, true), ct), token), () => OwnActiveFile);
@@ -160,6 +163,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         public WorksCommand Upload { get; }
         public WorksCommand OpenLocal { get; }
         public WorksCommand Download { get; }
+        public WorksCommand History { get; }
         public WorksCommand Favorite { get; }
         public WorksCommand Rename { get; }
         public WorksCommand Trash { get; }
@@ -532,11 +536,11 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private WorksCommand Command(Func<CancellationToken, Task> action, Func<bool> enabled) => new(() => _ = RunAsync(action), () => _operation is null && enabled());
 
-        private async Task RunAsync(Func<CancellationToken, Task> action)
+        private async Task RunAsync(Func<CancellationToken, Task> action, bool useTimeout = true)
         {
             if (_operation is not null || _lifetime.IsCancellationRequested) return;
             using var source = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
-            source.CancelAfter(OperationTimeout);
+            if (useTimeout) source.CancelAfter(OperationTimeout);
             _operation = source;
             Notify(nameof(BusyVisible));
             Requery();
@@ -566,7 +570,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private void Requery()
         {
-            foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, Favorite, Rename, Trash, Restore, ChooseMove, Move,
+            foreach (var action in new[] { Connect, Disconnect, Cancel, Refresh, Upload, OpenLocal, Download, History, Favorite, Rename, Trash, Restore, ChooseMove, Move,
                 Parent, Organize, CreateTeam, CreateFolder, RenameFolder, DeleteFolder, AddMember, RemoveMember, Export, ShareRead, ShareEdit, Revoke,
                 ManageLinks, ManageFolderLinks, DelegateDocumentLinks, DelegateFolderLinks, ReceivedDelegations, OpenLink,
                 ToggleOffline, SaveOffline, SyncOffline }) action.Requery();
@@ -612,18 +616,26 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         {
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 65_536, true))
             {
-                using var output = new DownloadLimit(file, version.Bytes);
-                await client.DownloadAsync(id, output, version.Revision, token);
-                if (file.Length != version.Bytes) throw new InvalidDataException("下载的文档大小与版本记录不同。");
-                file.Position = 0;
-                var checksum = Convert.ToHexString(await SHA256.HashDataAsync(file, token));
-                if (!string.Equals(checksum, version.Sha256, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("下载的文档摘要与版本记录不同。");
+                await DownloadVerifiedAsync(client, id, version, file, token);
                 await file.FlushAsync(token);
             }
             token.ThrowIfCancellationRequested();
             File.Move(temporary, path);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
+    }
+
+    private static async Task DownloadVerifiedAsync(WorksDocumentClient client, Guid id, RemoteDocumentVersion version, Stream stream,
+        CancellationToken token)
+    {
+        using var output = new DownloadLimit(stream, version.Bytes);
+        await client.DownloadAsync(id, output, version.Revision, token);
+        if (stream.Length != version.Bytes) throw new InvalidDataException("下载的文档大小与版本记录不同。");
+        stream.Position = 0;
+        var checksum = Convert.ToHexString(await SHA256.HashDataAsync(stream, token));
+        if (!string.Equals(checksum, version.Sha256, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("下载的文档摘要与版本记录不同。");
+        stream.Position = 0;
     }
 
     private sealed class DownloadLimit(Stream output, long limit) : Stream

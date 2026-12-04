@@ -190,7 +190,7 @@ internal sealed partial class DocumentArchive
             var version = old with
             {
                 Revision = record.Current.Revision + 1, CreatedBy = caller.SubjectId, CreatedAt = DateTimeOffset.UtcNow,
-                RestoredFrom = old.Revision, Targets = []
+                RestoredFrom = old.Revision, RestoredOverRevision = record.Current.Revision, Targets = [], Label = null
             };
             await Append(record, version, request.IdempotencyKey, signature, null, token);
             return version;

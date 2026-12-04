@@ -70,6 +70,9 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | POST | `/v1/documents/{id}/commands` | 提交 `baseRevision`、`idempotencyKey`、`edits` 和可选 `allowLoss` |
 | GET | `/v1/documents/{id}/versions` | 按 `after` 修订游标和 `limit` 页大小查询历史 |
 | GET | `/v1/documents/{id}/changes` | 按同一游标读取新版本及受影响的对象标识 |
+| GET | `/v1/documents/{id}/versions/recent` | 倒序读取版本，支持 `before` 独占上界和 `limit`。响应含当前修订、权限、冲突来源和下一页游标 |
+| POST | `/v1/documents/{id}/versions/{revision}/label` | 编辑者提交 `label` 和 `expectedLabel`，按现有名称设置或清除版本名称 |
+| POST | `/v1/documents/versions/compare` | 提交 `before` 和 `after`，各含 `documentId` 与 `revision`。对两个同类型版本分别验证读取权并返回差异 |
 | GET | `/v1/documents/{id}/artifact` | 下载当前版本，响应包含内容摘要 ETag |
 | GET | `/v1/documents/{id}/versions/{revision}/artifact` | 下载历史版本，支持范围读取 |
 | POST | `/v1/documents/{id}/versions/restore` | 提交当前基线、源版本和幂等键，将旧版本作为新版本恢复 |
@@ -77,7 +80,11 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 | DELETE | `/v1/documents/{id}/shares/{subject}` | 所有者撤回该主体的访问权 |
 | GET | `/v1/documents/{id}/audit` | 文档所有者分页查看审计事件，支持 `after` 游标和 `limit` |
 
-导入版保留上传字节。改变语义的命令会生成独立的 JWORK 版本。服务在提交前复核写入者权限和基线版本，更新了基线的并发写入返回 `REVISION_CONFLICT`。相同操作者以同一键重试提交时返回已有版本。恢复保留原有版本。变更游标可用于决定何时重新下载快照。
+导入版保留上传字节。改变语义的命令会生成独立的 JWORK 版本。服务在提交前复核写入者权限和基线版本，更新了基线的并发写入返回 `REVISION_CONFLICT`。相同操作者以同一键和参数重试时返回已有修订。恢复创建新的修订，`restoredFrom` 指向来源，`restoredOverRevision` 指向恢复前的当前修订。两者仍可独立下载、比较和再次恢复。
+
+倒序列表默认返回 25 项，可请求 1 至 100 项。继续翻页时用 `nextBeforeRevision` 作为下一次的 `before`，随后追加的版本不会改变较早页的边界。版本名称可用最多 80 个单行字符，`null` 和空白用于清除。名称与制品分开保存，同时改名时返回 `VERSION_LABEL_CONFLICT`。内容历史包含修订和摘要，访问审计记录操作者、操作和状态。版本比较和改名的审计事件不包含名称及比较摘录。
+
+比较按段落、工作表、单元格地址及演示对象定位变化。响应包含完整计数和最多 160 项明细。PDF 与仅影响封装的变更使用文件字节比较。冲突副本可对照原文件的任意有权读取的版本。 [比较模型与 SDK](SDK.md#版本化文档)
 
 文档上传上限为 96 MiB，类型化命令请求上限为 8 MiB。单租户最多创建 256 份文档，每份文档最多保留 128 个版本及 512 MiB 独立制品。按租户保存版本和内容摘要。同租户的访问者须具有显式角色，撤回后新请求需要重新授权。
 

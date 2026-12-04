@@ -73,6 +73,26 @@ internal static class DocumentRoutes
         documents.MapGet("/{id:guid}/changes", (HttpContext context, DocumentArchive archive, Guid id, long? after, int? limit, CancellationToken token) =>
             archive.VersionsAsync(principal(context), id, after ?? -1, limit ?? 50, token, revision => ServiceAuditScope.SetResource(context, id, revision)))
             .WithAudit(RemoteServiceOperation.ReadHistory);
+        documents.MapGet("/{id:guid}/versions/recent", async (HttpContext context, DocumentArchive archive, Guid id,
+            long? before, int? limit, CancellationToken token) =>
+        {
+            var result = await archive.RecentVersionsAsync(principal(context), id, before, limit ?? 25, token);
+            ServiceAuditScope.SetResource(context, id, result.HeadRevision);
+            return result;
+        }).WithAudit(RemoteServiceOperation.ReadHistory);
+        documents.MapPost("/{id:guid}/versions/{revision:long}/label", async (HttpContext context, DocumentArchive archive, Guid id,
+            long revision, CancellationToken token) =>
+        {
+            var request = await ReadJson(context, WorksProtocolJson.Default.RemoteVersionLabelRequest, token, 4096);
+            ServiceAuditScope.SetResource(context, id, revision);
+            return await archive.SetVersionLabelAsync(principal(context), id, revision, request, token);
+        }).WithAudit(RemoteServiceOperation.NameDocumentVersion);
+        documents.MapPost("/versions/compare", async (HttpContext context, DocumentArchive archive, CancellationToken token) =>
+        {
+            var request = await ReadJson(context, WorksProtocolJson.Default.RemoteDocumentComparisonRequest, token, 4096);
+            if (request.Before is { } before) ServiceAuditScope.SetResource(context, before.DocumentId, before.Revision);
+            return await archive.CompareVersionsAsync(principal(context), request, token);
+        }).WithAudit(RemoteServiceOperation.CompareDocumentVersions);
         documents.MapGet("/{id:guid}/artifact", async (HttpContext context, DocumentArchive archive, Guid id, CancellationToken token) =>
             Download(context, id, await archive.ArtifactAsync(principal(context), id, null, token))).WithAudit(RemoteServiceOperation.DownloadDocument);
         documents.MapGet("/{id:guid}/versions/{revision:long}/artifact", async (HttpContext context, DocumentArchive archive, Guid id, long revision, CancellationToken token) =>

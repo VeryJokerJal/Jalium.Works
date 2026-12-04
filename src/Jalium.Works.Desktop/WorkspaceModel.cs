@@ -182,7 +182,8 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     private ContactsWorkspace ContactsPane => _contacts ??= new ContactsWorkspace { StoragePath = CalendarStoragePath };
     private TasksWorkspace TasksPane => _tasks ??= new TasksWorkspace { StoragePath = CalendarStoragePath, OpenMailCommand = OpenTaskMailCommand };
     private RemoteFilesWorkspace RemoteFilesPane => _remoteFiles ??= new(Storage.Folder, path => Run(() => OpenPathAsync(path)),
-        OpenOfflineFileAsync, OpenOfflineEditingAsync, ApplyOfflineCatalog, ConfirmOfflineRemovalAsync, OpenSharedEditorAsync, OpenSharedPreviewAsync);
+        OpenOfflineFileAsync, OpenOfflineEditingAsync, ApplyOfflineCatalog, ConfirmOfflineRemovalAsync, OpenSharedEditorAsync,
+        OpenSharedPreviewAsync, OpenHistorySnapshotAsync);
 
     private void OpenPersonalWorkspace(WorkspacePage page)
     {

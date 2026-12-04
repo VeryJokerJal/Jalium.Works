@@ -7,14 +7,21 @@ namespace Jalium.Works.Desktop;
 
 internal sealed partial class WorkspaceModel
 {
-    private async Task OpenOfflineFileAsync(Stream input, WorksOfflineFile file, CancellationToken token)
+    private Task OpenOfflineFileAsync(Stream input, WorksOfflineFile file, CancellationToken token)
     {
         var version = file.Version ?? throw new InvalidOperationException("离线文件尚未下载完成。");
-        var session = await DocumentStore.OpenAsync(input, version.Name, readOnly: true, cancellationToken: token);
+        return OpenReadOnlySnapshotAsync(input, version.Name, Path.GetFileNameWithoutExtension(file.Name) + " · 离线", token);
+    }
+
+    private Task OpenHistorySnapshotAsync(Stream input, string name, RemoteDocumentVersion version, CancellationToken token) =>
+        OpenReadOnlySnapshotAsync(input, version.Name, $"{Path.GetFileNameWithoutExtension(name)} · 修订 {version.Revision}", token);
+
+    private async Task OpenReadOnlySnapshotAsync(Stream input, string fileName, string title, CancellationToken token)
+    {
+        var session = await DocumentStore.OpenAsync(input, fileName, readOnly: true, cancellationToken: token);
         token.ThrowIfCancellationRequested();
         if (_group.Quitting || _group.Restoring || _window.IsClosingWorkspace)
-            throw new InvalidOperationException("工作区暂时无法打开离线文件。");
-        string title = Path.GetFileNameWithoutExtension(file.Name) + " · 离线";
+            throw new InvalidOperationException("工作区暂时无法打开只读快照。");
         AddSession(new WorkspaceDocument(session, title, Storage.RecoveryPath(Guid.NewGuid())), activate: true);
     }
 

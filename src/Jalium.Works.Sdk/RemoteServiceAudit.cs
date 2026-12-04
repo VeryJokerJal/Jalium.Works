@@ -11,7 +11,8 @@ public enum RemoteServiceOperation
     SubmitJob, ReadJob, CancelJob, ReplayJob, DownloadJob, ExecuteConversion, ExportPortability,
     ReadFileSpace, ChangeFileSpace, CreateShareLink, RevokeShareLink, ListShareLinks, ReadSharedLink, PreviewSharedDocument,
     DownloadSharedDocument, EditSharedDocument, ReadSharedReview, PostSharedComment,
-    GrantLinkDelegation, ListLinkDelegations, RevokeLinkDelegation, BeginDocumentUpload, AppendDocumentUpload, CancelDocumentUpload
+    GrantLinkDelegation, ListLinkDelegations, RevokeLinkDelegation, BeginDocumentUpload, AppendDocumentUpload, CancelDocumentUpload,
+    NameDocumentVersion, CompareDocumentVersions
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter<RemoteAuditStage>))]

@@ -190,7 +190,8 @@ internal sealed class ServiceAuditJournal
         >= RemoteServiceOperation.ImportDocument and <= RemoteServiceOperation.ReadDocumentAudit or RemoteServiceOperation.ExportPortability or
         RemoteServiceOperation.ChangeFileSpace or RemoteServiceOperation.GrantLinkDelegation or
         RemoteServiceOperation.ListLinkDelegations or RemoteServiceOperation.RevokeLinkDelegation or
-        RemoteServiceOperation.BeginDocumentUpload or RemoteServiceOperation.AppendDocumentUpload or RemoteServiceOperation.CancelDocumentUpload;
+        RemoteServiceOperation.BeginDocumentUpload or RemoteServiceOperation.AppendDocumentUpload or RemoteServiceOperation.CancelDocumentUpload or
+        RemoteServiceOperation.NameDocumentVersion or RemoteServiceOperation.CompareDocumentVersions;
 
     private static JobFailure InvalidLedger() =>
         ConversionQueue.Failure(503, "AUDIT_INTEGRITY_FAILED", "审计记录未通过完整性校验。", "请管理员检查审计存储。");

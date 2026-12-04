@@ -1,0 +1,176 @@
+<ResourceDictionary xmlns="http://schemas.jalium.ui/2024"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:local="clr-namespace:Jalium.Works.Desktop"
+                    xmlns:sdk="clr-namespace:Jalium.Works.Sdk.UI;assembly=Jalium.Works.Sdk"
+                    xmlns:automation="clr-namespace:Jalium.UI.Automation;assembly=Jalium.UI.Managed">
+  <ResourceDictionary.MergedDictionaries>
+    <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
+  </ResourceDictionary.MergedDictionaries>
+
+  <DataTemplate x:Key="DocumentHistory.Version">
+    <sdk:WorkButton Command="{Binding Open}" AccessibleName="{Binding AccessibleName}" IsCurrent="{Binding IsCurrent}"
+                    Padding="8,6" Height="54" Margin="0,0,0,2" HorizontalContentAlignment="Stretch">
+      <DockPanel>
+        <Border DockPanel.Dock="Right" CornerRadius="5" Padding="5,3" VerticalAlignment="Center"
+                Background="{DynamicResource Works.Selection}" Visibility="{Binding BadgeVisible}" Margin="5,0,0,0">
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Badge}" FontSize="10" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold"
+                     TextTrimming="CharacterEllipsis" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" FontSize="11"
+                     TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </sdk:WorkButton>
+  </DataTemplate>
+
+  <DataTemplate x:Key="DocumentHistory.Change">
+    <Border CornerRadius="7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            Background="{DynamicResource Works.Surface}" Margin="0,0,0,7" Padding="10,8">
+      <StackPanel>
+        <DockPanel Margin="0,0,0,3">
+          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Action}"
+                     Margin="8,0,0,0" FontSize="11" VerticalAlignment="Center" />
+          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Location}" FontWeight="SemiBold" TextWrapping="Wrap" />
+        </DockPanel>
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Visibility="{Binding DetailVisible}"
+                   TextWrapping="Wrap" Margin="0,0,0,4" />
+        <Grid Visibility="{Binding ValuesVisible}">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="*" />
+            <ColumnDefinition Width="7" />
+            <ColumnDefinition Width="*" />
+          </Grid.ColumnDefinitions>
+          <Border Background="{DynamicResource Works.Paper}" CornerRadius="5" Padding="7,5">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Before}" TextWrapping="Wrap" />
+          </Border>
+          <Border Grid.Column="2" Background="{DynamicResource Works.GreenTint}" CornerRadius="5" Padding="7,5">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding After}" TextWrapping="Wrap" />
+          </Border>
+        </Grid>
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
+  <Style TargetType="{x:Type local:DocumentHistoryPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type local:DocumentHistoryPane}">
+        <Grid>
+          <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+          </Grid.RowDefinitions>
+          <DockPanel Margin="0,0,0,13" LastChildFill="True">
+            <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Icon="&#xE72C;" Content="刷新"
+                            Command="{Binding Refresh}" AccessibleName="刷新版本历史" Height="32" Margin="10,0,0,0" />
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Name}" FontSize="19" TextTrimming="CharacterEllipsis" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Headline}" Margin="0,4,0,0" />
+            </StackPanel>
+          </DockPanel>
+
+          <Grid Grid.Row="1" Height="430">
+            <Grid.ColumnDefinitions>
+              <ColumnDefinition Width="214" />
+              <ColumnDefinition Width="15" />
+              <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                    CornerRadius="9" Padding="7">
+              <DockPanel LastChildFill="True">
+                <TextBlock DockPanel.Dock="Top" Style="{StaticResource Works.GroupLabel}" Text="文档修订" Margin="7,3,7,8" />
+                <sdk:WorkButton DockPanel.Dock="Bottom" Content="加载较早版本" Height="31" Command="{Binding Earlier}"
+                                Visibility="{Binding EarlierVisible}" Margin="2,5,2,0" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <sdk:WorkItemsControl ItemsSource="{Binding Rows}" ItemTemplate="{StaticResource DocumentHistory.Version}"
+                                        automation:AutomationProperties.Name="文档修订列表" />
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+
+            <ScrollViewer Grid.Column="2" Visibility="{Binding SelectionVisible}"
+                          VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="0,0,5,3">
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="9" Padding="13,11" Margin="0,0,0,10">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding SelectedHeading}" FontSize="17" TextWrapping="Wrap" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding SelectedTime}" Margin="0,4,0,0" />
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding RestoreOrigin}" TextWrapping="Wrap"
+                               Margin="0,6,0,0" Visibility="{Binding RestoreOriginVisible}" />
+                    <StackPanel Visibility="{Binding EditorVisible}" Margin="0,11,0,0">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="版本名称" Margin="0,0,0,5" />
+                      <DockPanel LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="保存名称"
+                                        Command="{Binding SaveName}" Height="33" Margin="7,0,0,0" />
+                        <TextBox Style="{StaticResource Works.Field}" Text="{Binding VersionName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="可选，留空可清除名称" Height="33" MaxLength="80" IsEnabled="{Binding FieldsEnabled}"
+                                 automation:AutomationProperties.Name="版本名称" />
+                      </DockPanel>
+                    </StackPanel>
+                  </StackPanel>
+                </Border>
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding TargetHeading}" Margin="0,0,0,5" />
+                <WrapPanel Margin="0,0,0,4">
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="比较版本" Command="{Binding Compare}"
+                                  Height="32" Margin="0,0,5,5" />
+                  <sdk:WorkButton Content="设为对照版本" Command="{Binding SetTarget}" Height="32" Margin="0,0,5,5" />
+                  <sdk:WorkButton Content="恢复到此版本" Command="{Binding PrepareRestore}" Height="32"
+                                  Visibility="{Binding EditorVisible}" Margin="0,0,5,5" />
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="与原文档当前版本比较" Command="{Binding CompareSource}"
+                                  Visibility="{Binding ConflictVisible}" Height="32" Margin="0,0,5,5" />
+                </WrapPanel>
+
+                <Border Visibility="{Binding RestoreVisible}" Background="{DynamicResource Works.GreenTint}" CornerRadius="8" Padding="11"
+                        Margin="0,0,0,10" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding RestorePrompt}" TextWrapping="Wrap" />
+                    <WrapPanel Margin="0,8,0,0">
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="确认恢复" Command="{Binding ConfirmRestore}"
+                                      Height="31" Margin="0,0,6,0" />
+                      <sdk:WorkButton Content="取消恢复" Command="{Binding CancelRestore}" Height="31" />
+                    </WrapPanel>
+                  </StackPanel>
+                </Border>
+
+                <StackPanel Visibility="{Binding CompareVisible}">
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding ComparisonSummary}" FontSize="14" TextWrapping="Wrap"
+                             Margin="0,3,0,7" />
+                  <Grid Margin="0,0,0,7">
+                    <Grid.ColumnDefinitions>
+                      <ColumnDefinition Width="*" />
+                      <ColumnDefinition Width="7" />
+                      <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <Border Background="{DynamicResource Works.Paper}" Padding="8,6" CornerRadius="6">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="比较前" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ComparisonBefore}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                    <Border Grid.Column="2" Background="{DynamicResource Works.GreenTint}" Padding="8,6" CornerRadius="6">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="比较后" />
+                        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding ComparisonAfter}" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Border>
+                  </Grid>
+                  <sdk:WorkItemsControl ItemsSource="{Binding ChangeRows}" ItemTemplate="{StaticResource DocumentHistory.Change}"
+                                        automation:AutomationProperties.Name="版本差异" />
+                </StackPanel>
+              </StackPanel>
+            </ScrollViewer>
+          </Grid>
+
+          <Border Grid.Row="2" Visibility="{Binding StatusVisible}" Margin="0,9,0,0" Padding="9,6" CornerRadius="6"
+                  Background="{DynamicResource Works.Paper}">
+            <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Status}" TextWrapping="Wrap"
+                       automation:AutomationProperties.LiveSetting="Polite" />
+          </Border>
+        </Grid>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+</ResourceDictionary>

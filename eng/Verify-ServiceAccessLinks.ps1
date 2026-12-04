@@ -154,6 +154,10 @@ try {
     Verify 'offline-edit-change' '--offline-edit-change'
     $service = Start-Service 'offline-edit-restart'
     Verify 'offline-edit-sync' '--offline-edit-sync'
+    Verify 'version-history' '--version-history'
+    Stop-OwnedProcess $service
+    $service = Start-Service 'version-history-restart'
+    Verify 'version-history-persisted' '--version-history-restart'
 }
 finally { Stop-OwnedProcess $service }
 

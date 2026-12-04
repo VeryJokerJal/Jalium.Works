@@ -458,6 +458,8 @@
                   <WrapPanel Margin="0,0,0,14">
                     <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="打开本地副本" Height="33" Command="{Binding OpenLocal}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="下载副本" Height="33" Command="{Binding Download}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
+                    <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE81C;" Content="版本历史" Height="33"
+                                    Command="{Binding History}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE896;" Content="保存离线副本" Height="33"
                                     Command="{Binding SaveOffline}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />
                     <sdk:WorkButton Content="{Binding FavoriteLabel}" Height="33" Command="{Binding Favorite}" Visibility="{Binding OpenVisible}" Margin="0,0,5,5" />

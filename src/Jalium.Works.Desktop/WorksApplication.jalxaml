@@ -15,6 +15,7 @@
         <ResourceDictionary Source="/Jalium.Works.Mail;component/Themes/Tasks.jalxaml" />
         <ResourceDictionary Source="Themes/Workspace.jalxaml" />
         <ResourceDictionary Source="Themes/RemoteFiles.jalxaml" />
+        <ResourceDictionary Source="Themes/DocumentHistory.jalxaml" />
         <ResourceDictionary Source="Themes/Editors.jalxaml" />
       </ResourceDictionary.MergedDictionaries>
     </ResourceDictionary>

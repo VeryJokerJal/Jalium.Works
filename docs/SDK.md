@@ -706,7 +706,21 @@ await using var copy = new FileStream(committed.Name, FileMode.CreateNew);
 await documents.DownloadAsync(doc.Id, copy, committed.Revision, token);
 ```
 
-重试沿用同一幂等键与请求内容。收到版本冲突时读取最新版本并根据应用策略重新编辑。`ListVersionsAsync` 与 `ReadChangesAsync` 返回可续读游标。`RestoreAsync` 基于当前修订新建版本，同租户的所有者可以用 `ShareAsync` 与 `RevokeAsync` 管理读取和编辑权。[文档接口](Service.md#文档版本与共享)
+重试沿用同一幂等键与请求内容。收到版本冲突时读取最新版本并根据应用策略重新编辑。`ListVersionsAsync` 与 `ReadChangesAsync` 从较早的修订正向续读。`ListRecentVersionsAsync` 适用于先展示最新版的版本历史。把 `NextBeforeRevision` 传入下一次请求可继续向前翻页。
+
+```csharp
+var history = await documents.ListRecentVersionsAsync(doc.Id, token: token);
+var published = history.Versions.First(version => version.Revision < history.HeadRevision);
+await documents.SetVersionLabelAsync(doc.Id, published.Revision, new("已审核", published.Label), token);
+var compared = await documents.CompareVersionsAsync(
+    new(new(doc.Id, published.Revision), new(doc.Id, history.HeadRevision)), token);
+var restored = await documents.RestoreAsync(doc.Id,
+    new(history.HeadRevision, published.Revision, Guid.NewGuid()), token);
+```
+
+示例适用于至少已有两个修订的文档。设置名称需要编辑权，并可用预期名称处理并发操作。`RestoreAsync` 使用当前修订作为基线，返回的新版本带有 `RestoredFrom` 和 `RestoredOverRevision`。每个旧版本仍可通过 `DownloadAsync` 取回。所有者可用 `ShareAsync` 与 `RevokeAsync` 管理同租户的读取和编辑权。
+
+`WorksDocumentComparison.Compare` 可以在本机用两个 `OfficeDocument` 模型比较。报告按段落、工作表和单元格地址、幻灯片和对象列出内容、顺序或格式变化。PDF 比较使用字节，封装差异会在远程报告中标为版本文件变化。最多提供 160 项详细摘录，`DetailsTruncated` 指示还有更多变化。远程比较使用相同模型，对请求的两个版本分别核验当前访问权。冲突副本的 `ConflictSource` 带有原文件 ID 和基线，也可读取原文件的当前版本作对照。 [服务接口](Service.md#文档版本与共享)
 
 ## 文件共享链接
 
