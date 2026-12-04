@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using static Jalium.Works.Engine.Biff;
 
 namespace Jalium.Works.Engine;
@@ -114,6 +115,8 @@ internal static partial class BinaryWorkbook
 
         private static void PageSetup(BiffRecordWriter output, WorksheetPrintSettings? settings)
         {
+            WriteBreaks(0x001a, settings?.ManualColumnBreaks ?? [], RowLimit);
+            WriteBreaks(0x001b, settings?.ManualRowBreaks ?? [], ColumnLimit);
             WriteBand(output, 0x0014, settings?.PageBands?.Header);
             WriteBand(output, 0x0015, settings?.PageBands?.Footer);
             output.Word(0x0083, settings?.CenterHorizontally == true ? 1 : 0);
@@ -149,6 +152,21 @@ internal static partial class BinaryWorkbook
                 writer.Write((ushort)1);
             });
             WriteBandVariants(output, settings?.PageBands);
+
+            void WriteBreaks(ushort record, ImmutableArray<int> indices, int crossLimit)
+            {
+                if (indices.IsEmpty) return;
+                output.Record(record, writer =>
+                {
+                    writer.Write((ushort)indices.Length);
+                    foreach (int index in indices)
+                    {
+                        writer.Write((ushort)index);
+                        writer.Write((ushort)0);
+                        writer.Write((ushort)(crossLimit - 1));
+                    }
+                });
+            }
         }
 
         private static void Columns(BiffRecordWriter output, Worksheet sheet)

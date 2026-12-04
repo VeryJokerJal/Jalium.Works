@@ -49,10 +49,13 @@ internal static partial class OpenXmlFormat
             (element.Name.Namespace != ns || element.Name.LocalName is not
             ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetCalcPr" or
              "sheetProtection" or "mergeCells" or "dataValidations" or "conditionalFormatting" or "phoneticPr" or
-             "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "drawing" or "legacyDrawingHF" or "picture" or "tableParts"))) is { } other)
+             "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "rowBreaks" or "colBreaks" or
+             "drawing" or "legacyDrawingHF" or "picture" or "tableParts"))) is { } other)
         {
             gridBlock = WorkbookStructureSave.BlockGrid(part, $"源工作表中的 {other.Name.LocalName} 需要保留原始坐标。");
         }
+        if (!CanPatchWorksheetBreaks(sheet, rows: true) || !CanPatchWorksheetBreaks(sheet, rows: false))
+            gridBlock ??= WorkbookStructureSave.BlockGrid(part, "源分页符坐标无法安全更新。");
         var relationshipTypes = package.RelationshipTypes(part);
         if (relationshipTypes.Any(type => type is not ("drawing" or "printerSettings" or "image" or "hyperlink" or "vmlDrawing" or "table")
             && !OutlineManualVisibilityRelationship.EndsWith("/" + type, StringComparison.Ordinal)))

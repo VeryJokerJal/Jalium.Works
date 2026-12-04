@@ -78,6 +78,9 @@ internal static partial class OpenDocumentSpreadsheet
             var columnDefaults = new string?[CellAddress.ColumnCount];
             var hiddenColumns = ImmutableArray.CreateBuilder<int>();
             var hiddenRows = ImmutableArray.CreateBuilder<int>();
+            var rowBreaks = new SortedSet<int>();
+            var columnBreaks = new SortedSet<int>();
+            bool breakOverflow = false;
             var heights = ImmutableDictionary.CreateBuilder<int, double>();
             var automatic = ImmutableDictionary.CreateBuilder<int, double>();
             var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
@@ -96,14 +99,14 @@ internal static partial class OpenDocumentSpreadsheet
                     Loss("ODS-COLUMN-WIDTH", name, "超宽列的显示宽度达到编辑器上限。");
                 bool hidden = Attr(element, Table + "visibility") is "collapse" or "filter";
                 string? basis = Attr(element, Table + "default-cell-style-name");
+                AddBreaks(columnBreaks, column, count, CellAddress.ColumnCount,
+                    properties[Fo + "break-before"], properties[Fo + "break-after"]);
                 for (int offset = 0; offset < count; offset++, column++)
                 {
                     if (points > 0) columns.Add(column, width);
                     if (hidden) hiddenColumns.Add(column);
                     columnDefaults[column] = basis;
                 }
-                if (properties[Fo + "break-before"] == "page")
-                    Loss("ODS-PAGE-BREAK", name, "列的手工分页符需要源文件保留。");
             }
             var defaultFormat = CellFormat(_defaultCellStyle, name);
             var columnFormats = columnDefaults.Select(basis => CellFormat(basis ?? _defaultCellStyle, name)).ToArray();
@@ -140,8 +143,8 @@ internal static partial class OpenDocumentSpreadsheet
                         throw new InvalidDataException("ODS 的隐藏行数量超出编辑器容量。");
                     for (int offset = 0; offset < repeat; offset++) hiddenRows.Add(row + offset);
                 }
-                if (properties[Fo + "break-before"] == "page")
-                    Loss("ODS-PAGE-BREAK", name, "行的手工分页符需要源文件保留。");
+                AddBreaks(rowBreaks, row, repeat, CellAddress.RowCount,
+                    properties[Fo + "break-before"], properties[Fo + "break-after"]);
                 column = 0;
                 string? rowDefault = Attr(element, Table + "default-cell-style-name");
                 foreach (var item in element.Elements())
@@ -229,6 +232,15 @@ internal static partial class OpenDocumentSpreadsheet
                 Loss("ODS-SHEET-EXTENSION", name, "源工作表中的外部数据、追踪记录或扩展结构需要原件保留。");
             if (True(Attr(table, Table + "protected")))
                 Loss("ODS-PROTECTION", name, "工作表保护策略仅随原文件保留。");
+            if (breakOverflow)
+                Loss("ODS-PAGE-BREAK", name, "超出工作表容量的分页符随源文件保留。");
+            var printing = ReadPrint(table, name);
+            if (rowBreaks.Count != 0 || columnBreaks.Count != 0)
+                printing = (printing ?? new WorksheetPrintSettings()) with
+                {
+                    ManualRowBreaks = [.. rowBreaks],
+                    ManualColumnBreaks = [.. columnBreaks]
+                };
             var sheet = new Worksheet(sheetId, name, cells.ToImmutable())
             {
                 Visibility = style[Table + "display"] == "false" ? WorksheetVisibility.Hidden : WorksheetVisibility.Visible,
@@ -236,9 +248,21 @@ internal static partial class OpenDocumentSpreadsheet
                 DefaultRowHeight = defaultHeight is >= 1 and <= 409 ? defaultHeight : null,
                 RowHeights = heights.ToImmutable(), AutomaticRowHeights = automatic.Count == 0 ? null : automatic.ToImmutable(),
                 ColumnWidths = columns.ToImmutable(), ManuallyHiddenRows = hiddenRows.ToImmutable(), ManuallyHiddenColumns = hiddenColumns.ToImmutable(),
-                Merges = merges.ToImmutable(), Notes = notes.ToImmutable(), PrintSettings = ReadPrint(table, name)
+                Merges = merges.ToImmutable(), Notes = notes.ToImmutable(), PrintSettings = printing
             };
             return sheet with { Charts = ReadCharts(sheet, sheetKey, frames) };
+
+            void AddBreaks(SortedSet<int> breaks, int start, int count, int limit, string? before, string? after)
+            {
+                if (before != "page" && after != "page") return;
+                int first = Math.Max(1, start + (before == "page" ? 0 : 1));
+                int last = Math.Min(limit - 1, start + count - (after == "page" ? 0 : 1));
+                for (int index = first; index <= last; index++)
+                {
+                    if (breaks.Count < WorksheetPrintSettings.MaximumManualBreaks) breaks.Add(index);
+                    else if (!breaks.Contains(index)) { breakOverflow = true; break; }
+                }
+            }
 
             void OutlineLoss(string axis) => Loss("ODS-OUTLINE", name, "行列分组的折叠层级需要源文件保留。");
 

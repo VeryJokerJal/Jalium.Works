@@ -33,9 +33,11 @@ internal static partial class OpenXmlFormat
         var setup = Child(sheet, "pageSetup");
         var bands = ReadWorksheetPageBands(package, sheet, part, notices);
         var customPaper = ReadWorksheetCustomPaper(package, sheet, setup, part, notices);
+        var rowBreaks = ReadWorksheetBreaks(sheet, rows: true, part, notices);
+        var columnBreaks = ReadWorksheetBreaks(sheet, rows: false, part, notices);
         var definitions = names.ToArray();
         if (properties is null && options is null && margins is null && setup is null && bands is null &&
-            customPaper is null && definitions.Length == 0) return null;
+            customPaper is null && definitions.Length == 0 && rowBreaks.IsEmpty && columnBreaks.IsEmpty) return null;
 
         string? paper = Attr(setup, "paperSize"), orientation = Attr(setup, "orientation"), order = Attr(setup, "pageOrder");
         bool unsupported = customPaper is null && !WorksheetPrinterSettings.IsCustomPaperCode(Integer(paper, -1)) &&
@@ -64,6 +66,8 @@ internal static partial class OpenXmlFormat
             PrintHeadings = Flag(options, "headings"),
             Monochrome = Flag(setup, "blackAndWhite"),
             Draft = Flag(setup, "draft"),
+            ManualRowBreaks = rowBreaks,
+            ManualColumnBreaks = columnBreaks,
             CenterHorizontally = Flag(options, "horizontalCentered"),
             CenterVertically = Flag(options, "verticalCentered"),
             FirstPageNumber = Flag(setup, "useFirstPageNumber") ? PrintCount("firstPageNumber", 1, 1, 100_000) : null,

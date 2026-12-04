@@ -58,6 +58,10 @@ public partial class ExcelEditor
         grid.DrawingPicker = point => HitWorksheetDrawing(grid, point);
         grid.ViewportChanged += PaneViewportChanged;
         grid.PreviewMouseLeftButtonDown += PanePointerDown;
+        grid.PreviewMouseMove += _tools.PageBreaks.PointerMove;
+        grid.PreviewMouseLeftButtonUp += _tools.PageBreaks.PointerUp;
+        grid.LostMouseCapture += _tools.PageBreaks.CaptureLost;
+        grid.PreviewKeyDown += _tools.PageBreaks.PreviewKey;
         grid.PreviewGotKeyboardFocus += PaneReceivingFocus;
         grid.Selected += SelectionChanged;
         grid.SelectionRejected += ReportSelectionError;
@@ -84,6 +88,7 @@ public partial class ExcelEditor
         _dividerDrag = null;
         _paneLayout = null;
         _columnDivider = _rowDivider = null;
+        _tools.PageBreaks.Close();
         foreach (var pane in _panes)
         {
             var grid = pane.Grid;
@@ -93,6 +98,10 @@ public partial class ExcelEditor
             grid.DrawingPicker = null;
             grid.ViewportChanged -= PaneViewportChanged;
             grid.PreviewMouseLeftButtonDown -= PanePointerDown;
+            grid.PreviewMouseMove -= _tools.PageBreaks.PointerMove;
+            grid.PreviewMouseLeftButtonUp -= _tools.PageBreaks.PointerUp;
+            grid.LostMouseCapture -= _tools.PageBreaks.CaptureLost;
+            grid.PreviewKeyDown -= _tools.PageBreaks.PreviewKey;
             grid.PreviewGotKeyboardFocus -= PaneReceivingFocus;
             grid.Selected -= SelectionChanged;
             grid.SelectionRejected -= ReportSelectionError;
@@ -204,6 +213,7 @@ public partial class ExcelEditor
         if (source.Origin == origin)
         {
             RefreshPaneObjects(source);
+            _tools.PageBreaks.Draw(source);
             return;
         }
 
@@ -227,6 +237,7 @@ public partial class ExcelEditor
         }
         RecordWorkbookViewport();
         RefreshChartOverlay();
+        _tools.PageBreaks.DrawAll();
         if (!_scrollingWorkbookWindow && (rows != 0 || columns != 0))
             WorkbookViewportScrolled?.Invoke(this, new(rows, columns));
     }
@@ -247,7 +258,7 @@ public partial class ExcelEditor
 
     private void PanePointerDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is CellGrid grid && !ActivatePane(grid)) e.Handled = true;
+        if (sender is CellGrid grid && (!ActivatePane(grid) || _tools.PageBreaks.PointerDown(grid, e))) e.Handled = true;
     }
 
     private void PaneReceivingFocus(object sender, KeyboardFocusChangedEventArgs e)
@@ -519,6 +530,7 @@ public partial class ExcelEditor
 
     private sealed class Pane(WorksheetPane kind, CellGrid grid, Canvas? overlay, WorksheetNoteMarkers? notes, WorksheetViewport? viewport)
     {
+        internal List<PrintGuide> PrintGuides { get; } = [];
         internal WorksheetPane Kind { get; } = kind;
         internal CellGrid Grid { get; } = grid;
         internal Canvas? Overlay { get; } = overlay;

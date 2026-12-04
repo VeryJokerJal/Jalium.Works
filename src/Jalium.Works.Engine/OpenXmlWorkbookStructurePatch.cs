@@ -138,7 +138,7 @@ internal static partial class OpenXmlFormat
         XNamespace ns = data.Name.Namespace;
         var rows = data.Elements(ns + "row").ToArray();
         bool ofRows = change.Axis == WorksheetAxis.Row;
-        bool changed = false;
+        bool changed = MoveNativeWorksheetBreaks(sheet, change);
         foreach (var row in rows)
         {
             package.CheckCancellation();

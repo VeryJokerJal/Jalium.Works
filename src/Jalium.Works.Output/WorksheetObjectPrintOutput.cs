@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Numerics;
 using Jalium.Works.Engine;
 
@@ -62,11 +63,16 @@ public static partial class DocumentOutput
                     scale = Fits(columns, width, headingWidth, settings.FitWidth, scale);
                 }
                 if (scale < .1 - 1e-9) throw new InvalidDataException($"工作表「{sheet.Name}」需要低于 10% 的缩放。");
-                var rowPages = rows.Partition(height / scale - headingHeight, PageLimit);
-                var columnPages = columns.Partition(width / scale - headingWidth, PageLimit);
+                var rowBreaks = ProjectBreaks(settings, rows: true, layout.RowRank);
+                var columnBreaks = ProjectBreaks(settings, rows: false, layout.ColumnRank);
+                var rowPages = rows.Partition(height / scale - headingHeight, PageLimit, rowBreaks);
+                var columnPages = columns.Partition(width / scale - headingWidth, PageLimit, columnBreaks);
                 if (rowPages is null || columnPages is null || (long)_pageCount + (long)rowPages.Count * columnPages.Count > PageLimit)
                     throw new InvalidDataException("当前可打印区域容不下行或列，或分页超过 1,000 页。请调整边距或缩放。");
                 int total = rowPages.Count * columnPages.Count;
+                target.Region?.Invoke(new(area, _pageCount + 1, settings.PageOrder,
+                    rows.Axis.Boundaries(rowPages, rowBreaks, visibility.RowAt),
+                    columns.Axis.Boundaries(columnPages, columnBreaks, columnVisibility.ColumnAt)));
                 for (int page = 0; page < total; page++)
                 {
                     var drawing = BeginWorksheet(target, paperWidth, paperHeight);
@@ -74,8 +80,8 @@ public static partial class DocumentOutput
                     bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
                     var rowSlice = rowPages[down ? page % rowPages.Count : page / columnPages.Count];
                     var colSlice = columnPages[down ? page / rowPages.Count : page % columnPages.Count];
-                    int[] ranks = rows.Indices(rowSlice);
-                    int[] cols = columns.Indices(colSlice);
+                    int[] ranks = rows.Axis.Indices(rowSlice);
+                    int[] cols = columns.Axis.Indices(colSlice);
                     var rowStops = rows.Stops(ranks);
                     var colStops = columns.Stops(cols);
                     double left = margins.Left * 72 + (settings.CenterHorizontally ? (width - (headingWidth + colStops[^1]) * scale) / 2 : 0);
@@ -161,20 +167,19 @@ public static partial class DocumentOutput
 
         private readonly record struct AnchoredPrintAxis(int First, int Last, int RepeatFirst, int RepeatLast, Func<int, double> Position)
         {
-            private int RepeatCount => RepeatLast - RepeatFirst;
-            private int BeforeRepeat => RepeatCount == 0 ? Last - First : Math.Clamp(RepeatFirst - First, 0, Last - First);
-            private int AfterFirst => Math.Max(First, RepeatLast);
-            private int BodyCount => BeforeRepeat + (RepeatCount == 0 ? 0 : Math.Max(0, Last - AfterFirst));
+            internal PrintAxis Axis => new(First, Last, RepeatFirst, RepeatLast);
 
-            internal List<(int First, int Count)>? Partition(double width, int limit)
+            internal List<PrintAxisSlice>? Partition(double width, int limit, ImmutableArray<PrintAxisBreak> breaks = default)
             {
                 double available = width - (Position(RepeatLast) - Position(RepeatFirst));
                 if (available < 0) return null;
-                if (BodyCount == 0) return [(0, 0)];
-                var result = new List<(int, int)>();
-                for (int start = 0; start < BodyCount;)
+                var axis = Axis;
+                var position = Position;
+                return axis.Partition(limit, breaks, Fit);
+
+                int Fit(int start, int end)
                 {
-                    int low = start, high = BodyCount + 1;
+                    int low = start, high = end + 1;
                     double offset = BodyPosition(start);
                     while (high - low > 1)
                     {
@@ -182,27 +187,13 @@ public static partial class DocumentOutput
                         if (BodyPosition(top) - offset <= available + 1e-7) low = top;
                         else high = top;
                     }
-                    if (low == start || result.Count == limit) return null;
-                    result.Add((start, low - start));
-                    start = low;
+                    return low;
                 }
-                return result;
-            }
 
-            private double BodyPosition(int offset) => offset <= BeforeRepeat
-                ? Position(First + offset) - Position(First)
-                : Position(First + BeforeRepeat) - Position(First) + Position(AfterFirst + offset - BeforeRepeat) - Position(AfterFirst);
-
-            internal int[] Indices((int First, int Count) page)
-            {
-                var result = new int[RepeatCount + page.Count];
-                for (int i = 0; i < RepeatCount; i++) result[i] = RepeatFirst + i;
-                for (int index = 0; index < page.Count; index++)
-                {
-                    int i = page.First + index;
-                    result[RepeatCount + index] = i < BeforeRepeat ? First + i : AfterFirst + i - BeforeRepeat;
-                }
-                return result;
+                double BodyPosition(int offset) => offset <= axis.BeforeRepeat
+                    ? position(axis.First + offset) - position(axis.First)
+                    : position(axis.First + axis.BeforeRepeat) - position(axis.First) +
+                        position(axis.AfterFirst + offset - axis.BeforeRepeat) - position(axis.AfterFirst);
             }
 
             internal float[] Stops(int[] indices)

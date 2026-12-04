@@ -50,10 +50,17 @@ public static partial class DocumentOutput
                 int rowCapacity = rows.Capacity(usableHeight, scale, PrintRowHeight, headingHeight);
                 if (columnCapacity < 0 || rowCapacity < 0)
                     throw new InvalidDataException($"工作表「{sheet.Name}」的页边距、缩放或重复标题占满了打印区域。");
-                int horizontal = columns.Pages(columnCapacity), vertical = rows.Pages(rowCapacity);
-                long pageTotal = (long)horizontal * vertical;
-                if (_pageCount + pageTotal > PageLimit)
+                var rowBreaks = ProjectBreaks(settings, rows: true, visibility.CountBefore);
+                var columnBreaks = ProjectBreaks(settings, rows: false, static column => column);
+                var rowPages = rows.Partition(PageLimit, rowBreaks, (start, end) => Math.Min(start + rowCapacity, end));
+                var columnPages = columns.Partition(PageLimit, columnBreaks, (start, end) => Math.Min(start + columnCapacity, end));
+                if (rowPages is null || columnPages is null || _pageCount + (long)rowPages.Count * columnPages.Count > PageLimit)
                     throw new InvalidDataException("当前一次输出最多支持 1,000 页。请缩小打印区域或缩放工作表。");
+                int horizontal = columnPages.Count, vertical = rowPages.Count;
+                int pageTotal = horizontal * vertical;
+                target.Region?.Invoke(new(area, _pageCount + 1, settings.PageOrder,
+                    rows.Boundaries(rowPages, rowBreaks, visibility.RowAt),
+                    columns.Boundaries(columnPages, columnBreaks, static column => column)));
 
                 for (int page = 0; page < pageTotal; page++)
                 {
@@ -62,9 +69,9 @@ public static partial class DocumentOutput
                     bool down = settings.PageOrder == WorksheetPageOrder.DownThenOver;
                     int rowPage = down ? page % vertical : page / horizontal;
                     int columnPage = down ? page / vertical : page % horizontal;
-                    int[] pageRows = rows.Indices(rowPage, rowCapacity);
+                    int[] pageRows = rows.Indices(rowPages[rowPage]);
                     for (int index = 0; index < pageRows.Length; index++) pageRows[index] = visibility.RowAt(pageRows[index]);
-                    int[] pageColumns = columns.Indices(columnPage, columnCapacity);
+                    int[] pageColumns = columns.Indices(columnPages[columnPage]);
                     double gridWidth = (headingWidth + pageColumns.Length * PrintCellWidth) * scale;
                     double gridHeight = (headingHeight + pageRows.Length * PrintRowHeight) * scale;
                     double left = margins.Left * 72 + (settings.CenterHorizontally ? (usableWidth - gridWidth) / 2 : 0);
@@ -404,39 +411,5 @@ public static partial class DocumentOutput
             }
         }
 
-        /// <summary>Partitions visible indices, projecting repeating titles before each page's body.</summary>
-        private readonly record struct PrintAxis(int First, int End, int RepeatFirst, int RepeatEnd)
-        {
-            private int Repeated => RepeatEnd - RepeatFirst;
-            private int BodyBeforeTitles => Repeated == 0 ? End - First : Math.Clamp(RepeatFirst - First, 0, End - First);
-            private int Body => BodyBeforeTitles + (Repeated == 0 ? 0 : Math.Clamp(End - RepeatEnd, 0, End - First));
-
-            internal double FitSpan(int pages, float unit, float heading) =>
-                heading + Math.Max(1, Repeated + Divide(Body, pages)) * unit;
-
-            internal int Capacity(double measured, double scale, float unit, float heading)
-            {
-                int available = (int)Math.Floor((measured / scale - heading) / unit + 1e-7) - Repeated;
-                return available >= (Body > 0 ? 1 : 0) ? available : -1;
-            }
-
-            internal int Pages(int capacity) => Body == 0 ? 1 : Divide(Body, capacity);
-
-            internal int[] Indices(int page, int capacity)
-            {
-                int offset = page * capacity;
-                var indices = new int[Repeated + Math.Min(capacity, Body - offset)];
-                for (int index = 0; index < Repeated; index++) indices[index] = RepeatFirst + index;
-                for (int index = Repeated; index < indices.Length; index++)
-                {
-                    int bodyIndex = offset + index - Repeated;
-                    indices[index] = bodyIndex < BodyBeforeTitles ? First + bodyIndex :
-                        Math.Max(First, RepeatEnd) + bodyIndex - BodyBeforeTitles;
-                }
-                return indices;
-            }
-
-            private static int Divide(int value, int divisor) => (value + divisor - 1) / divisor;
-        }
     }
 }

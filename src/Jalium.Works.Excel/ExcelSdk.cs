@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
@@ -30,6 +31,14 @@ public static partial class ExcelSdk
             await DocumentStore.OpenAsync(path, cancellationToken).ConfigureAwait(false))), "open");
 
     public static WorkbookDocument GetDocument(WorksSession session, long? revision = null) => ProductSession.Read<WorkbookDocument>(session, revision);
+
+    /// <summary>Reads the page boundaries of a worksheet revision in the same order used for print output.</summary>
+    public static ImmutableArray<WorksheetPrintRegion> GetPagination(WorksSession session, Guid sheetId,
+        long? revision = null, DateTimeOffset? calculationTime = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        return DocumentOutput.GetWorksheetPagination(session.GetSnapshot(revision), sheetId, calculationTime, cancellationToken);
+    }
 
     /// <summary>Gets the active or blocked spill anchored at or projected onto the address in a workbook revision.</summary>
     public static WorksheetSpill? GetSpill(WorksSession session, Guid sheetId, CellAddress address, long? revision = null)

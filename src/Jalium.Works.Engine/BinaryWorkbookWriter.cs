@@ -74,8 +74,11 @@ internal static partial class BinaryWorkbook
                 if ((long)printing.PrintAreas.Length * 12 + 18 > PayloadLimit || printing.PrintAreas.Any(area => !Fits(area)) ||
                     printing.RepeatRows is { Last: >= RowLimit } ||
                     printing.RepeatColumns is { Last: >= ColumnLimit } || printing.FirstPageNumber > short.MaxValue ||
+                    printing.ManualRowBreaks.Any(index => index >= RowLimit) ||
+                    printing.ManualColumnBreaks.Any(index => index >= ColumnLimit) ||
                     printing.Margins.Header >= 49 || printing.Margins.Footer >= 49)
-                    Add("XLS-BIFF-EXPORT-PRINT-CAPACITY", sheet.Name, "打印区域、重复标题或页面设置超出旧格式容量。", true);
+                    Add("XLS-BIFF-EXPORT-PRINT-CAPACITY", sheet.Name, "打印区域、重复标题、分页符或页面设置超出旧格式容量。", true);
+                estimatedBytes += (printing.ManualRowBreaks.Length + printing.ManualColumnBreaks.Length) * 6L + 12;
                 if (printing.PageBands?.All().Any(band => band is not null &&
                     (band.LeftImage is not null || band.CenterImage is not null || band.RightImage is not null)) == true)
                     Add("XLS-BIFF-EXPORT-PRINT-IMAGE", sheet.Name, "旧格式副本保留页眉页脚文字及字段，页眉页脚图片随当前文件保留。");

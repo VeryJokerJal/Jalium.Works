@@ -55,6 +55,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterVisualChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AdvancedFilterTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PrintTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageBreakTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PageBandTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalDataBars))]
@@ -161,6 +162,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Conditions.Refresh();
         _tools.Filters.Refresh();
         _tools.Print.Refresh();
+        _tools.PageBreaks.Refresh();
         _tools.Cleanup.Refresh(snapshot);
         _tools.GoalSeek.Refresh(snapshot);
         _tools.ArrayFormulas.Refresh();
@@ -287,6 +289,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Conditions.Refresh();
         _tools.Filters.Refresh();
         _tools.Print.Refresh();
+        _tools.PageBreaks.Refresh();
         if (!fromSearch)
         {
             _tools.Search.OnSheetChange();
@@ -558,6 +561,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         if (_updatingPanes || sender is not CellGrid grid || !ActivatePane(grid)) return;
         UpdateSelection();
         RecordWorkbookViewport();
+        _tools.PageBreaks.UpdateCommands();
     }
     private void OpenGridFilter(CellAddress address) => _tools.Filters.OpenAt(address);
     private void InputCell(object? sender, GridCellEdit e)
@@ -901,6 +905,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Tables = new TableTools(owner);
             Pivots = new PivotTools(owner);
             Print = new PrintTools(owner);
+            PageBreaks = new PageBreakTools(owner);
             Protection = new ProtectionTools(owner);
             Cleanup = new CleanupTools(owner);
             Charts = new ChartTools(owner);
@@ -966,6 +971,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public RangeFillTools RangeFill { get; }
         public PivotTools Pivots { get; }
         public PrintTools Print { get; }
+        public PageBreakTools PageBreaks { get; }
         public ProtectionTools Protection { get; }
         public CleanupTools Cleanup { get; }
         public ChartTools Charts { get; }

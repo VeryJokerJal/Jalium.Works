@@ -1344,6 +1344,28 @@ if (WorksheetPrintSettings.TryParseAreas("H20:J24, B2:D10", out var areas))
 
 各区域分别分页，重复行列标题和页码贯穿导出。预览、PDF 和按页 PNG 使用相同的页面布局。XLSX、XLS、ODS 和 JWORK 可保存区域列表。修改可定位的 XLSX 打印区域时可沿用原包，保留现有打印机部件及其它未改动内容。 [Microsoft Excel 打印区域](https://support.microsoft.com/en-us/excel/set-or-clear-a-print-area-on-a-worksheet)
 
+### Excel 分页预览
+
+在「页面」打开「分页预览」。虚线表示自动分页，实线表示手动分页。可拖动分隔线，或从选中的单元格上方、左侧插入分页符。松手提交一次可撤销编辑，按 `Esc` 取消拖动。适合页数模式保留已设置的分页符，切回百分比缩放时重新应用。 [Microsoft Excel 缩放规则](https://support.microsoft.com/en-au/excel/scale-a-worksheet)
+
+`ManualRowBreaks` 和 `ManualColumnBreaks` 使用递增、互异的零基索引，指向下一页的第一行或第一列。下例在第 13 行与 D 列之前分页。
+
+```csharp
+var sheet = ExcelSdk.GetDocument(session).Sheets[0];
+var settings = (sheet.PrintSettings ?? new WorksheetPrintSettings()) with
+{
+    FitToPages = false,
+    ManualRowBreaks = [12],
+    ManualColumnBreaks = [3]
+};
+session.ApplyCommands(new(session.DocumentId, session.GetSnapshot().Revision, Guid.NewGuid(), "page-breaks",
+    [new SetWorksheetPrintSettings(sheet.Id, settings)]));
+var regions = ExcelSdk.GetPagination(session, sheet.Id);
+int pages = regions.Sum(region => region.PageCount);
+```
+
+`GetPagination` 返回该工作表的区域顺序、起始页号和有效分页位置。`Index` 指向网格中可见的分页边界，`ManualIndex` 记录原始手动位置，当隐藏行列影响有效边界时仍可定位原分页符。重复标题按页面设置加入各页。XLSX、XLS、ODS 和 JWORK 保留手动位置，普通 XLSX 可更新分页符与缩放并保留未改动的打印机部件。 [SpreadsheetML 分页符](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/77730f13-7af9-42e0-96c7-0b349853617e) · [ODF 分页属性](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=688)
+
 ### Excel 自定义纸张
 
 在「页面设置」选择「自定义」，可填写毫米宽高。宽高以纵向纸张为基准，选横向后会交换页面宽高。预览、PDF 和按页 PNG 共用纸型、页边距与分页。SDK 可以在同一次事务中设置纸型和方向。

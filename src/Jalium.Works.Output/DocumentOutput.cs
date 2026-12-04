@@ -1268,14 +1268,15 @@ public static partial class DocumentOutput
             RenderWorkbookPages(target, workbook, calculator);
         }
 
-        private void RenderWorkbookPages(WorksheetPageTarget target, WorkbookDocument workbook, WorkbookCalculation calculator)
+        private void RenderWorkbookPages(WorksheetPageTarget target, WorkbookDocument workbook, WorkbookCalculation calculator,
+            Guid? onlySheet = null)
         {
             const int rowsPerPage = 24, columnsPerPage = 8;
             const double pageWidth = 841.89, pageHeight = 595.28;
             const float width = (float)pageWidth, x = 35, y = 77, rowHeight = 19.25f, cellWidth = 91.5f;
             foreach (var sheet in workbook.Sheets)
             {
-                if (!sheet.IsVisible) continue;
+                if (!sheet.IsVisible || onlySheet is { } selected && sheet.Id != selected) continue;
                 if (sheet.IsChartSheet)
                 {
                     RenderChartSheet(target, sheet, calculator);
@@ -1309,12 +1310,6 @@ public static partial class DocumentOutput
                 int visibleCellCount = visibleCells.Length;
                 foreach (var (tileRow, tileColumn) in tiles)
                 {
-                    var drawing = BeginWorksheet(target, pageWidth, pageHeight);
-                    if (drawing is null)
-                        continue;
-                    var ink = FixedPageColor.Rgb(28, 46, 38);
-                    var muted = FixedPageColor.Rgb(83, 105, 94);
-                    var line = FixedPageColor.Rgb(210, 222, 214);
                     var baseRank = tileRow * rowsPerPage;
                     int rowCount = Math.Min(visibleRows - baseRank, rowsPerPage);
                     int firstRow = rowCount == 0 ? 0 : visibility.RowAt(baseRank);
@@ -1323,6 +1318,13 @@ public static partial class DocumentOutput
                     var tile = new CellRange(new(firstRow, baseColumn),
                         new(lastRow,
                             Math.Min(baseColumn + columnsPerPage, CellAddress.ColumnCount) - 1));
+                    target.Region?.Invoke(new(tile, _pageCount + 1, WorksheetPageOrder.OverThenDown, [], []));
+                    var drawing = BeginWorksheet(target, pageWidth, pageHeight);
+                    if (drawing is null)
+                        continue;
+                    var ink = FixedPageColor.Rgb(28, 46, 38);
+                    var muted = FixedPageColor.Rgb(83, 105, 94);
+                    var line = FixedPageColor.Rgb(210, 222, 214);
                     var acrossValues = new List<(CellAddress Address, CellStyle? Style, FixedPageRect Bounds)>();
                     var overflow = new WorksheetPrintOverflow(sheet, calculator, Enumerable.Range(tile.Left, tile.Right - tile.Left + 1).ToArray(),
                         column => x + 34 + (column + 1) * cellWidth);

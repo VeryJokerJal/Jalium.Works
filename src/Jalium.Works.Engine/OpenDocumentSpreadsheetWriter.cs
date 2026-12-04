@@ -17,8 +17,8 @@ internal static partial class OpenDocumentSpreadsheet
         private readonly XElement _masterPages = new(Office + "master-styles");
         private readonly Dictionary<CellStyle, string> _cellFormats = [];
         private readonly Dictionary<string, string> _dataFormats = new(StringComparer.Ordinal);
-        private readonly Dictionary<(double Value, bool Automatic), string> _rowFormats = [];
-        private readonly Dictionary<double, string> _columnFormats = [];
+        private readonly Dictionary<(double? Value, bool Automatic, bool PageBreak), string> _rowFormats = [];
+        private readonly Dictionary<(double? Value, bool PageBreak), string> _columnFormats = [];
         private readonly Dictionary<string, Guid> _ids = new(StringComparer.Ordinal);
         private readonly Dictionary<string, OpenDocumentPackage.EmbeddedDocument> _objects = new(StringComparer.Ordinal);
         private readonly WorkbookCalculation _calculation = new(workbook);
@@ -106,39 +106,42 @@ internal static partial class OpenDocumentSpreadsheet
         private IEnumerable<XElement> Columns(Worksheet sheet)
         {
             var hidden = sheet.ManuallyHiddenColumns.ToHashSet();
-            var positions = sheet.ColumnWidths.Keys.Concat(hidden).Distinct().Order().ToArray();
+            var breaks = sheet.PrintSettings?.ManualColumnBreaks ?? [];
+            var positions = sheet.ColumnWidths.Keys.Concat(hidden).Concat(breaks).Distinct().Order().ToArray();
             int index = 0, cursor = 0;
             while (index < positions.Length)
             {
                 int first = positions[index++];
-                if (first > cursor) yield return Column(first - cursor, null, false);
+                if (first > cursor) yield return Column(first - cursor, null, false, false);
                 double? width = sheet.ColumnWidths.TryGetValue(first, out var stored) ? stored : null;
                 bool conceal = hidden.Contains(first);
+                bool manualBreak = breaks.BinarySearch(first) >= 0;
                 cursor = first + 1;
-                while (index < positions.Length && positions[index] == cursor &&
+                while (!manualBreak && index < positions.Length && positions[index] == cursor && breaks.BinarySearch(cursor) < 0 &&
                     (sheet.ColumnWidths.TryGetValue(cursor, out var candidate) ? candidate : (double?)null) == width &&
                     hidden.Contains(cursor) == conceal)
                 {
                     index++;
                     cursor++;
                 }
-                yield return Column(cursor - first, width, conceal);
+                yield return Column(cursor - first, width, conceal, manualBreak);
             }
             if (cursor < CellAddress.ColumnCount)
-                yield return Column(CellAddress.ColumnCount - cursor, null, false);
+                yield return Column(CellAddress.ColumnCount - cursor, null, false, false);
 
-            XElement Column(int count, double? width, bool conceal) =>
+            XElement Column(int count, double? width, bool conceal, bool manualBreak) =>
                 new(Table + "table-column", Repeated(Table + "number-columns-repeated", count),
-                    Attribute(Table + "style-name", width is { } value ? ColumnFormat(value) : null),
+                    Attribute(Table + "style-name", width.HasValue || manualBreak ? ColumnFormat(width, manualBreak) : null),
                     Attribute(Table + "visibility", conceal ? "collapse" : null));
         }
 
         private IEnumerable<XElement> Rows(Worksheet sheet, SortedDictionary<int, SortedDictionary<int, SheetCell>> data)
         {
             var hidden = sheet.ManuallyHiddenRows.ToHashSet();
+            var breaks = sheet.PrintSettings?.ManualRowBreaks ?? [];
             var marks = new SortedSet<int> { 0, 1 };
             foreach (int row in data.Keys.Concat(sheet.RowHeights.Keys)
-                .Concat(sheet.AutomaticRowHeights?.Keys ?? []).Concat(hidden))
+                .Concat(sheet.AutomaticRowHeights?.Keys ?? []).Concat(hidden).Concat(breaks))
             {
                 marks.Add(row);
                 marks.Add(row + 1);
@@ -165,8 +168,9 @@ internal static partial class OpenDocumentSpreadsheet
                 double? height = manual ? fixedHeight : sheet.AutomaticRowHeights?.GetValueOrDefault(position) is > 0 and var automatic
                     ? automatic : sheet.DefaultRowHeight;
                 var cells = data.GetValueOrDefault(position);
+                bool manualBreak = breaks.BinarySearch(position) >= 0;
                 yield return new XElement(Table + "table-row", Repeated(Table + "number-rows-repeated", count),
-                    Attribute(Table + "style-name", height is { } points ? RowFormat(points, !manual) : null),
+                    Attribute(Table + "style-name", height.HasValue || manualBreak ? RowFormat(height, !manual, manualBreak) : null),
                     Attribute(Table + "visibility", hidden.Contains(position) ? "collapse" : null),
                     RowCells(sheet, position, cells, active));
             }
@@ -312,25 +316,29 @@ internal static partial class OpenDocumentSpreadsheet
             return name;
         }
 
-        private string RowFormat(double points, bool automatic)
+        private string RowFormat(double? points, bool automatic, bool pageBreak)
         {
-            if (_rowFormats.TryGetValue((points, automatic), out var name)) return name;
+            var key = (points, automatic, pageBreak);
+            if (_rowFormats.TryGetValue(key, out var name)) return name;
             name = $"Row{_rowFormats.Count + 1}";
-            _rowFormats[(points, automatic)] = name;
+            _rowFormats[key] = name;
             _styles.Add(new XElement(Style + "style", Attribute(Style + "name", name), Attribute(Style + "family", "table-row"),
-                new XElement(Style + "table-row-properties", Attribute(Style + "row-height", Point(points)),
-                    Attribute(Style + "use-optimal-row-height", automatic ? "true" : "false"))));
+                new XElement(Style + "table-row-properties", Attribute(Fo + "break-before", pageBreak ? "page" : null),
+                    points is { } height ? new object?[] { Attribute(Style + "row-height", Point(height)),
+                        Attribute(Style + "use-optimal-row-height", automatic ? "true" : "false") } : null)));
             return name;
         }
 
-        private string ColumnFormat(double width)
+        private string ColumnFormat(double? width, bool pageBreak)
         {
-            if (_columnFormats.TryGetValue(width, out var name)) return name;
+            var key = (width, pageBreak);
+            if (_columnFormats.TryGetValue(key, out var name)) return name;
             name = $"Column{_columnFormats.Count + 1}";
-            _columnFormats[width] = name;
+            _columnFormats[key] = name;
             _styles.Add(new XElement(Style + "style", Attribute(Style + "name", name), Attribute(Style + "family", "table-column"),
-                new XElement(Style + "table-column-properties", Attribute(Style + "column-width",
-                    Point(WorksheetGridLayout.WidthInPixels(width, ExcelReferenceDigitWidth) * WorksheetGridLayout.PointsPerPixel)))));
+                new XElement(Style + "table-column-properties", Attribute(Fo + "break-before", pageBreak ? "page" : null),
+                    width is { } value ? Attribute(Style + "column-width",
+                        Point(WorksheetGridLayout.WidthInPixels(value, ExcelReferenceDigitWidth) * WorksheetGridLayout.PointsPerPixel)) : null)));
             return name;
         }
 

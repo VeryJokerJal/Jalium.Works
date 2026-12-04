@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Text;
 using System.Xml;
 using static Jalium.Works.Engine.Biff;
@@ -62,6 +63,8 @@ internal static partial class BinaryWorkbook
                 {
                     case 0x0014: _bands = _bands with { Header = ReadBand(record.Data.Span, 0) }; break;
                     case 0x0015: _bands = _bands with { Footer = ReadBand(record.Data.Span, 0) }; break;
+                    case 0x001a: _printing = _printing with { ManualColumnBreaks = ReadBreaks(record, rows: false) }; break;
+                    case 0x001b: _printing = _printing with { ManualRowBreaks = ReadBreaks(record, rows: true) }; break;
                     case 0x0026: _printing = _printing with { Margins = margins with { Left = Margin(record, 0, margins.Left) } }; break;
                     case 0x0027: _printing = _printing with { Margins = margins with { Right = Margin(record, 0, margins.Right) } }; break;
                     case 0x0028: _printing = _printing with { Margins = margins with { Top = Margin(record, 0, margins.Top) } }; break;
@@ -77,6 +80,25 @@ internal static partial class BinaryWorkbook
                     case 0x00a1: ReadPageSetup(record); break;
                     case 0x089c: ReadBandVariants(record); break;
                 }
+            }
+
+            private ImmutableArray<int> ReadBreaks(BiffRecord record, bool rows)
+            {
+                int length = record.Data.Length;
+                int count = length >= 2 ? record.U16(0) : 0;
+                bool invalid = length != 2 + count * 6 || count > WorksheetPrintSettings.MaximumManualBreaks;
+                int limit = rows ? RowLimit : ColumnLimit;
+                int crossLimit = rows ? ColumnLimit : RowLimit;
+                var result = new SortedSet<int>(rows ? _printing.ManualRowBreaks : _printing.ManualColumnBreaks);
+                for (int i = 0; i < count && 8 + i * 6 <= length && result.Count < WorksheetPrintSettings.MaximumManualBreaks; i++)
+                {
+                    int offset = 2 + i * 6;
+                    int index = record.U16(offset), first = record.U16(offset + 2), last = record.U16(offset + 4);
+                    if (index > 0 && index < limit && first <= last && last < crossLimit) result.Add(index);
+                    else invalid = true;
+                }
+                if (invalid) Loss("XLS-BIFF-PAGE-BREAKS", "部分旧格式分页记录超出工作表范围，随源文件保留。");
+                return [.. result];
             }
 
             private void ReadPageSetup(BiffRecord record)

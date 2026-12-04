@@ -55,8 +55,10 @@ public readonly record struct WorksheetPrintSpan(int First, int Last)
 
 public sealed record WorksheetPrintSettings
 {
+    internal const int MaximumManualBreaks = 1026;
     private CellRange? _printArea;
     private ImmutableArray<CellRange> _multiplePrintAreas;
+    private ImmutableArray<int> _manualRowBreaks, _manualColumnBreaks;
 
     public WorksheetPaperSize Paper { get; init; }
     /// <summary>Explicit dimensions take precedence over the standard paper preset used as a compatibility fallback.</summary>
@@ -93,6 +95,18 @@ public sealed record WorksheetPrintSettings
     }
     public WorksheetPrintSpan? RepeatRows { get; init; }
     public WorksheetPrintSpan? RepeatColumns { get; init; }
+    /// <summary>Ascending, zero-based indices of rows that begin on a new printed page.</summary>
+    public ImmutableArray<int> ManualRowBreaks
+    {
+        get => _manualRowBreaks.IsDefault ? [] : _manualRowBreaks;
+        init => _manualRowBreaks = value.IsDefaultOrEmpty ? default : value;
+    }
+    /// <summary>Ascending, zero-based indices of columns that begin on a new printed page.</summary>
+    public ImmutableArray<int> ManualColumnBreaks
+    {
+        get => _manualColumnBreaks.IsDefault ? [] : _manualColumnBreaks;
+        init => _manualColumnBreaks = value.IsDefaultOrEmpty ? default : value;
+    }
     public WorksheetPageOrder PageOrder { get; init; }
     public bool PrintGridLines { get; init; }
     public bool PrintHeadings { get; init; }
@@ -137,7 +151,10 @@ public sealed record WorksheetPrintSettings
     internal static bool SameValues(WorksheetPrintSettings? first, WorksheetPrintSettings? second) =>
         first == second || first is not null && second is not null &&
         first.PrintAreas.AsSpan().SequenceEqual(second.PrintAreas.AsSpan()) &&
-        first with { PrintAreas = [] } == second with { PrintAreas = [] };
+        first.ManualRowBreaks.AsSpan().SequenceEqual(second.ManualRowBreaks.AsSpan()) &&
+        first.ManualColumnBreaks.AsSpan().SequenceEqual(second.ManualColumnBreaks.AsSpan()) &&
+        first with { PrintAreas = [], ManualRowBreaks = [], ManualColumnBreaks = [] } ==
+        second with { PrintAreas = [], ManualRowBreaks = [], ManualColumnBreaks = [] };
 
     public (double Width, double Height) PaperPoints()
     {
@@ -178,12 +195,27 @@ public sealed record WorksheetPrintSettings
         if (settings.PrintAreas.Any(area => !area.Start.IsValid || !area.End.IsValid) ||
             !ValidSpan(settings.RepeatRows, CellAddress.RowCount) || !ValidSpan(settings.RepeatColumns, CellAddress.ColumnCount))
             throw new InvalidOperationException("打印区域或重复标题超出工作表范围。");
+        ValidateBreaks(settings.ManualRowBreaks, CellAddress.RowCount);
+        ValidateBreaks(settings.ManualColumnBreaks, CellAddress.ColumnCount);
         if (settings.FirstPageNumber is < 1 or > 100_000)
             throw new ArgumentException("起始页码必须为 1–100,000。");
         settings.PageBands?.Validate();
     }
 
     private static bool Margin(double value) => double.IsFinite(value) && value >= 0;
+
+    private static void ValidateBreaks(ImmutableArray<int> indices, int limit)
+    {
+        if (indices.Length > MaximumManualBreaks)
+            throw new ArgumentException("每个方向最多可设置 1,026 个手动分页符。");
+        int previous = 0;
+        foreach (int index in indices)
+        {
+            if (index <= previous || index >= limit)
+                throw new ArgumentException("分页符必须按升序排列，每个行列边界只允许一个分页符。");
+            previous = index;
+        }
+    }
 
     private static bool ValidSpan(WorksheetPrintSpan? span, int limit) =>
         span is not { } value || value.First >= 0 && value.First <= value.Last && value.Last < limit;

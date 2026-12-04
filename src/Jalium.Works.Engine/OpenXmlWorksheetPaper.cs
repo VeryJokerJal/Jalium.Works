@@ -103,6 +103,8 @@ internal static partial class OpenXmlFormat
         var ns = sheet.Name.Namespace;
         var extensions = WorksheetPaperExtensions(sheet).Take(2).ToArray();
         return !sheet.Elements(ns + "pageSetup").Skip(1).Any() && !sheet.Elements(ns + "pageMargins").Skip(1).Any() &&
+            !sheet.Elements(ns + "sheetPr").Skip(1).Any() &&
+            !sheet.Elements(ns + "sheetPr").Elements(ns + "pageSetUpPr").Skip(1).Any() &&
             !sheet.Elements(ns + "extLst").Skip(1).Any() &&
             (extensions.Length == 0 || extensions is [var item] && ReadPaperExtension(item) is not null);
     }
@@ -121,7 +123,8 @@ internal static partial class OpenXmlFormat
             var ns = native.Name.Namespace;
 
             bool paperChanged = settings.Paper != prior.Paper || settings.CustomPaper != prior.CustomPaper;
-            if (paperChanged || settings.Orientation != prior.Orientation)
+            if (paperChanged || settings.Orientation != prior.Orientation || settings.ScalePercent != prior.ScalePercent ||
+                settings.FitWidth != prior.FitWidth || settings.FitHeight != prior.FitHeight)
             {
                 var setup = GetOrAdd("pageSetup");
                 if (paperChanged)
@@ -139,7 +142,22 @@ internal static partial class OpenXmlFormat
                     else if (native.Element(ns + "extLst") is { HasElements: false } empty && HasOnlyAttributes(empty))
                         empty.Remove();
                 }
-                setup.SetAttributeValue("orientation", settings.Orientation == WorksheetPageOrientation.Landscape ? "landscape" : "portrait");
+                if (paperChanged || settings.Orientation != prior.Orientation)
+                    setup.SetAttributeValue("orientation", settings.Orientation == WorksheetPageOrientation.Landscape ? "landscape" : "portrait");
+                if (settings.ScalePercent != prior.ScalePercent) setup.SetAttributeValue("scale", settings.ScalePercent);
+                if (settings.FitWidth != prior.FitWidth) setup.SetAttributeValue("fitToWidth", settings.FitWidth);
+                if (settings.FitHeight != prior.FitHeight) setup.SetAttributeValue("fitToHeight", settings.FitHeight);
+            }
+            if (settings.FitToPages != prior.FitToPages)
+            {
+                var properties = GetOrAdd("sheetPr");
+                var setupProperties = properties.Element(ns + "pageSetUpPr");
+                if (setupProperties is null)
+                {
+                    setupProperties = new XElement(ns + "pageSetUpPr");
+                    properties.Add(setupProperties);
+                }
+                setupProperties.SetAttributeValue("fitToPage", settings.FitToPages ? 1 : null);
             }
             if (settings.Margins != prior.Margins)
             {

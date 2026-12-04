@@ -95,7 +95,7 @@ internal static partial class OpenXmlFormat
             }
             var extensions = Items(Child(sheet, "extLst"), "ext").ToArray();
             if (sheet.Elements().Any(el => el.Name.LocalName is not
-                ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
+                ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "rowBreaks" or "colBreaks" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
                 || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) &&
                     !IsConditionalFormatExtension(element) && !IsWorksheetPaperExtension(element)) ||
                 extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1 ||
@@ -566,6 +566,8 @@ internal static partial class OpenXmlFormat
                 WriteConditionalFormats(package, sheet.ConditionalFormats, i, differential), WriteValidations(package, sheet.Validations, i),
                 WriteWorksheetPrinting(sheet.PrintSettings),
                 WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
+                CreateWorksheetBreakGroup(S, rows: true, sheet.PrintSettings?.ManualRowBreaks ?? []),
+                CreateWorksheetBreakGroup(S, rows: false, sheet.PrintSettings?.ManualColumnBreaks ?? []),
                 WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId),
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),

@@ -208,8 +208,16 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         {
             PrintAreas = moved.SequenceEqual(areas) ? areas : moved,
             RepeatRows = Axis == WorksheetAxis.Row ? MoveTitles(print.RepeatRows) : print.RepeatRows,
-            RepeatColumns = Axis == WorksheetAxis.Column ? MoveTitles(print.RepeatColumns) : print.RepeatColumns
+            RepeatColumns = Axis == WorksheetAxis.Column ? MoveTitles(print.RepeatColumns) : print.RepeatColumns,
+            ManualRowBreaks = Axis == WorksheetAxis.Row ? MoveBreaks(print.ManualRowBreaks) : print.ManualRowBreaks,
+            ManualColumnBreaks = Axis == WorksheetAxis.Column ? MoveBreaks(print.ManualColumnBreaks) : print.ManualColumnBreaks
         };
+
+        ImmutableArray<int> MoveBreaks(ImmutableArray<int> indices)
+        {
+            var adjusted = change.MoveHidden(indices).Where(index => index > 0).ToImmutableArray();
+            return adjusted.AsSpan().SequenceEqual(indices.AsSpan()) ? indices : adjusted;
+        }
 
         WorksheetPrintSpan? MoveTitles(WorksheetPrintSpan? span) =>
             span is { } titles && change.MoveRange(titles.First, titles.Last) is { } moved ? new(moved.First, moved.Last) : null;

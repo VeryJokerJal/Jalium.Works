@@ -9,7 +9,7 @@ internal sealed record WorkbookPackageEdit(
     int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
-    ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia)
+    ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -60,6 +60,7 @@ internal sealed record WorkbookPackageEdit(
         var shared = ImmutableDictionary.CreateBuilder<Guid, WorkbookSharedFormulaPatch>();
         var printAreas = ImmutableHashSet.CreateBuilder<Guid>();
         var printMedia = ImmutableHashSet.CreateBuilder<Guid>();
+        var printBreaks = ImmutableHashSet.CreateBuilder<Guid>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
@@ -78,12 +79,19 @@ internal sealed record WorkbookPackageEdit(
             var printing = sheet.PrintSettings;
             bool printAreaChanged = !(printing?.PrintAreas ?? []).SequenceEqual(priorPrint.PrintAreas);
             bool printMediaChanged = printing is not null && (printing.Paper != priorPrint.Paper || printing.CustomPaper != priorPrint.CustomPaper ||
-                printing.Orientation != priorPrint.Orientation || printing.Margins != priorPrint.Margins);
-            bool patchPrinting = printAreaChanged || printMediaChanged;
+                printing.Orientation != priorPrint.Orientation || printing.Margins != priorPrint.Margins ||
+                printing.FitToPages != priorPrint.FitToPages || printing.ScalePercent != priorPrint.ScalePercent ||
+                printing.FitWidth != priorPrint.FitWidth || printing.FitHeight != priorPrint.FitHeight);
+            bool rowBreaksChanged = !(printing?.ManualRowBreaks ?? []).AsSpan().SequenceEqual(priorPrint.ManualRowBreaks.AsSpan());
+            bool columnBreaksChanged = !(printing?.ManualColumnBreaks ?? []).AsSpan().SequenceEqual(priorPrint.ManualColumnBreaks.AsSpan());
+            bool patchPrinting = printAreaChanged || printMediaChanged || rowBreaksChanged || columnBreaksChanged;
             if (patchPrinting)
             {
                 if (printing is null || printing with { PrintAreas = priorPrint.PrintAreas, Paper = priorPrint.Paper,
-                    CustomPaper = priorPrint.CustomPaper, Orientation = priorPrint.Orientation, Margins = priorPrint.Margins } != priorPrint)
+                    CustomPaper = priorPrint.CustomPaper, Orientation = priorPrint.Orientation, Margins = priorPrint.Margins,
+                    FitToPages = priorPrint.FitToPages, ScalePercent = priorPrint.ScalePercent,
+                    FitWidth = priorPrint.FitWidth, FitHeight = priorPrint.FitHeight,
+                    ManualRowBreaks = priorPrint.ManualRowBreaks, ManualColumnBreaks = priorPrint.ManualColumnBreaks } != priorPrint)
                     return null;
                 source.Worksheets.TryGetValue(sheet.Id, out var printLayout);
                 if (printAreaChanged && printLayout?.CanPatchPrintAreas != true)
@@ -93,11 +101,18 @@ internal sealed record WorkbookPackageEdit(
                 }
                 if (printMediaChanged && printLayout?.CanPatchPrintMedia != true)
                 {
-                    blocked = Loss("XLS-PACKAGE-PRINT-MEDIA", sheet.Name, "源文件的纸张、边距或自定义尺寸扩展无法安全更新。可将新设置保存为独立副本。");
+                    blocked = Loss("XLS-PACKAGE-PRINT-MEDIA", sheet.Name, "源文件的纸张、边距、缩放或尺寸扩展无法安全更新。可将新设置保存为独立副本。");
+                    return null;
+                }
+                if (rowBreaksChanged && printLayout?.CanPatchRowBreaks != true ||
+                    columnBreaksChanged && printLayout?.CanPatchColumnBreaks != true)
+                {
+                    blocked = Loss("XLS-PACKAGE-PRINT-BREAKS", sheet.Name, "源分页符无法安全更新。可将新分页另存为独立副本。");
                     return null;
                 }
                 if (printAreaChanged) printAreas.Add(sheet.Id);
                 if (printMediaChanged) printMedia.Add(sheet.Id);
+                if (rowBreaksChanged || columnBreaksChanged) printBreaks.Add(sheet.Id);
             }
             if (sheet with { Cells = baseline.Cells, FrozenPane = baseline.FrozenPane, SplitView = baseline.SplitView,
                 Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights, RowHeights = baseline.RowHeights,
@@ -182,7 +197,8 @@ internal sealed record WorkbookPackageEdit(
                 shared.Add(sheet.Id, sharedPatch);
             changed.Add(sheet.Id, cellPatches);
         }
-        if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 && printMedia.Count == 0) || rebuildFormulas) return null;
+        if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
+            printMedia.Count == 0 && printBreaks.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -212,7 +228,8 @@ internal sealed record WorkbookPackageEdit(
         if (current.Sheets.Any(sheet => printMedia.Contains(sheet.Id) && sheet.PrintSettings?.CustomPaper is not null))
             notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
-            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable());
+            updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable(),
+            printBreaks.ToImmutable());
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

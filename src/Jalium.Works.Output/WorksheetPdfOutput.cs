@@ -54,7 +54,8 @@ public static partial class DocumentOutput
             catch (Exception error) when (error is ManagedWordFontUnavailableException or ArgumentOutOfRangeException) { return null; }
         }
 
-        private sealed record WorksheetPageTarget(Func<int, double, double, WorksheetPageDrawing?> Begin, Action End, int? LastPage = null);
+        private sealed record WorksheetPageTarget(Func<int, double, double, WorksheetPageDrawing?> Begin, Action End,
+            int? LastPage = null, Action<WorksheetPrintRegion>? Region = null);
 
         private WorksheetPageDrawing? BeginWorksheet(WorksheetPageTarget target, double width, double height) =>
             target.Begin(NextPageNumber(), width, height);

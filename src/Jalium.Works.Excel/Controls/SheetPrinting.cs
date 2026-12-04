@@ -133,6 +133,7 @@ public partial class ExcelEditor
         private void TogglePanel()
         {
             if (IsOpen) { Close(); return; }
+            _owner._tools.PageBreaks.Close();
             _owner._tools.SortOpen = false;
             _owner._tools.Names.Close();
             _owner._tools.Validation.Close();
@@ -243,7 +244,7 @@ public partial class ExcelEditor
                 Status = "请输入 1–100,000 的起始页码，或留空自动编号。";
                 return;
             }
-            var settings = new WorksheetPrintSettings
+            var settings = current with
             {
                 Paper = customPaper is null ? (WorksheetPaperSize)Paper : current.Paper,
                 CustomPaper = customPaper,

@@ -34,6 +34,8 @@ internal static partial class OpenXmlFormat
                 PatchWorkbookPrintAreas(package, workbookPart, workbook, document, edit.PrintAreas, native, parts);
             if (!edit.PrintMedia.IsEmpty)
                 PatchWorkbookPrintMedia(package, document, baseline, edit.PrintMedia, native, parts);
+            if (!edit.PrintBreaks.IsEmpty)
+                PatchWorkbookPageBreaks(package, document, baseline, edit.PrintBreaks, native, parts);
             if (edit.TableSettings is { } tables)
                 PatchWorkbookTableSettings(package, workbookPart, workbook, document, tables, native, parts);
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&

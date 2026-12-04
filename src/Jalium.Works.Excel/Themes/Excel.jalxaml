@@ -11,6 +11,19 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <Style x:Key="Works.PrintGuideAutomatic" TargetType="{x:Type Line}">
+    <Setter Property="Stroke" Value="{DynamicResource Works.Muted}" />
+    <Setter Property="StrokeThickness" Value="1.25" />
+    <Setter Property="StrokeDashArray" Value="5,3" />
+  </Style>
+  <Style x:Key="Works.PrintGuideManual" TargetType="{x:Type Line}">
+    <Setter Property="Stroke" Value="{DynamicResource Works.Accent}" />
+    <Setter Property="StrokeThickness" Value="2" />
+  </Style>
+  <Style x:Key="Works.PrintGuideDraft" TargetType="{x:Type Line}" BasedOn="{StaticResource Works.PrintGuideManual}">
+    <Setter Property="StrokeThickness" Value="3" />
+    <Setter Property="StrokeDashArray" Value="9,2" />
+  </Style>
   <Style TargetType="{x:Type works:CellDecorationPreview}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:CellDecorationPreview}">
@@ -68,6 +81,7 @@
           <Canvas x:Name="PART_Objects" IsHitTestVisible="False" />
           <works:WorksheetNoteMarkers x:Name="PART_Notes" Fill="{DynamicResource Works.NoteAccent}"
                                       ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" />
+          <Canvas x:Name="PART_PageGuides" IsHitTestVisible="False" ClipToBounds="True" />
           <Border x:Name="PaneFocus" IsHitTestVisible="False" BorderBrush="{DynamicResource Works.Accent}"
                   BorderThickness="1" Opacity="0.52" Visibility="Collapsed" />
         </Grid>
@@ -608,6 +622,8 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Height="30" Padding="8,0" Icon="&#xE8A5;" Content="页面设置" IsCurrent="{Binding Print.IsOpen}"
                                     Command="{Binding Print.Toggle}" AccessibleName="工作表页面设置" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Icon="&#xE8EF;" Content="分页预览" IsCurrent="{Binding PageBreaks.IsOpen}"
+                                    Command="{Binding PageBreaks.Toggle}" AccessibleName="工作表分页预览" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="冻结" IsCurrent="{Binding FreezeOpen}" Command="{Binding ToggleFreezeCommand}" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="行列" IsCurrent="{Binding StructureOpen}" Command="{Binding ToggleStructureCommand}"
                                     AccessibleName="编辑工作表行列" />
@@ -3995,6 +4011,25 @@
                   </DockPanel>
                 </StackPanel>
               </Grid>
+            </Border>
+            <Border DockPanel.Dock="Top" Visibility="{Binding PageBreaks.Visibility}" Padding="12,5,8,5"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+              <DockPanel LastChildFill="True">
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="32" Height="30" Margin="8,0,0,0"
+                                Icon="&#xE711;" Command="{Binding PageBreaks.Toggle}" AccessibleName="关闭分页预览" />
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                  <sdk:WorkButton Height="30" Padding="8,0" Margin="4,0,0,0" Content="上方分页"
+                                  Command="{Binding PageBreaks.AddRow}" AccessibleName="在当前行上方插入分页符" />
+                  <sdk:WorkButton Height="30" Padding="8,0" Margin="4,0,0,0" Content="左侧分页"
+                                  Command="{Binding PageBreaks.AddColumn}" AccessibleName="在当前列左侧插入分页符" />
+                  <sdk:WorkButton Height="30" Padding="8,0" Margin="4,0,0,0" Content="移除"
+                                  Command="{Binding PageBreaks.RemoveSelected}" AccessibleName="移除当前行列的分页符" />
+                  <sdk:WorkButton Height="30" Padding="8,0" Margin="4,0,0,0" Content="重置"
+                                  Command="{Binding PageBreaks.Reset}" AccessibleName="清除手动分页符" />
+                </StackPanel>
+                <TextBlock Text="{Binding PageBreaks.Status}" Style="{StaticResource Works.BodyText}" VerticalAlignment="Center"
+                           TextTrimming="CharacterEllipsis" Margin="2,0,12,0" />
+              </DockPanel>
             </Border>
             <Grid ClipToBounds="True">
               <Grid x:Name="PART_PaneLayout" Visibility="{Binding GridVisibility}" ClipToBounds="True">
