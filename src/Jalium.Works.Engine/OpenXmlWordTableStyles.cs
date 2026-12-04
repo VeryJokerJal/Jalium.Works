@@ -43,14 +43,14 @@ internal static partial class OpenXmlFormat
                     unsupported = true;
                     continue;
                 }
-                if (region.Elements().Any(child => child.Name.LocalName is not ("pPr" or "rPr" or "tblPr" or "tcPr")) ||
+                if (region.Elements().Any(child => child.Name.LocalName is not ("pPr" or "rPr" or "tblPr" or "trPr" or "tcPr")) ||
                     Child(region, "tblPr")?.Elements().Any(child => child.Name.LocalName is "tblStyleRowBandSize" or "tblStyleColBandSize") == true)
                     unsupported = true;
                 if (ReadWordTableStyleFormat(region, conditional: index != 0, ref unsupported) is { } formatting)
                     regions.Add(new((TextTableStyleRegion)index, formatting));
             }
             unsupported |= item.Elements().Any(child => child.Name.LocalName is not
-                ("name" or "basedOn" or "uiPriority" or "qFormat" or "semiHidden" or "unhideWhenUsed" or "pPr" or "rPr" or "tblPr" or "tcPr" or "tblStylePr"));
+                ("name" or "basedOn" or "uiPriority" or "qFormat" or "semiHidden" or "unhideWhenUsed" or "pPr" or "rPr" or "tblPr" or "trPr" or "tcPr" or "tblStylePr"));
             definitions.Add(id!, definition with { Overrides = regions.ToImmutable() });
             if (Attr(item, "default") is "1" or "true" or "on") defaultStyle = id;
         }
@@ -84,8 +84,10 @@ internal static partial class OpenXmlFormat
     private static TextTableStyleFormat? ReadWordTableStyleFormat(XElement node, bool conditional, ref bool unsupported)
     {
         var table = Child(node, "tblPr");
+        var row = Child(node, "trPr");
         var cell = Child(node, "tcPr");
         unsupported |= table?.Elements().Any(child => child.Name.LocalName is not ("tblBorders" or "shd" or "tblStyleRowBandSize" or "tblStyleColBandSize")) == true ||
+            row?.Elements().Any(child => child.Name.LocalName != "cantSplit") == true ||
             cell?.Elements().Any(child => child.Name.LocalName != "shd" && (!conditional || child.Name.LocalName != "tcBorders")) == true;
         var text = ReadWordStyleProperties(Child(node, "rPr"), Child(node, "pPr"), ref unsupported);
         if (text is not null)
@@ -101,7 +103,10 @@ internal static partial class OpenXmlFormat
             ReadWordTableFill(Child(table, "shd"), ref unsupported),
             ReadWordTableFill(Child(cell, "shd"), ref unsupported), text,
             ReadWordTableBorders(Child(table, "tblBorders"), cell: false, ref unsupported),
-            conditional ? ReadWordTableBorders(Child(cell, "tcBorders"), cell: true, ref unsupported) : null);
+            conditional ? ReadWordTableBorders(Child(cell, "tcBorders"), cell: true, ref unsupported) : null)
+        {
+            KeepRowTogether = Child(row, "cantSplit") is { } keep ? PageFlag(keep) : null
+        };
         return format.IsEmpty ? null : format;
     }
 
@@ -200,9 +205,14 @@ internal static partial class OpenXmlFormat
         var table = new XElement(W + "tblPr", WriteWordBandSizes(row, column), WriteWordTableBorders("tblBorders", format?.TableBorders),
             WriteWordTableFill(format?.TableFill));
         if (table.HasElements) yield return table;
+        if (WriteWordTableRowKeep(format?.KeepRowTogether) is { } keep)
+            yield return new XElement(W + "trPr", keep);
         var cell = new XElement(W + "tcPr", WriteWordTableBorders("tcBorders", format?.CellBorders), WriteWordTableFill(format?.CellFill));
         if (cell.HasElements) yield return cell;
     }
+
+    private static XElement? WriteWordTableRowKeep(bool? value) => value is { } keep
+        ? new XElement(W + "cantSplit", keep ? null : new XAttribute(W + "val", "off")) : null;
 
     private static IEnumerable<XElement> WriteWordBandSizes(int? row, int? column)
     {

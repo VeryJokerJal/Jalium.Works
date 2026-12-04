@@ -305,15 +305,59 @@ public sealed partial class WordTables : Control
         Apply(table => WordTablePagination.SetHeaderRows(table, count));
     }
 
-    private bool RowsKeptTogether => Current is { } table && _grid is { } grid &&
-        grid.Selection.Bottom < table.Rows.Length && Enumerable.Range(grid.Selection.Top, grid.Selection.Bottom - grid.Selection.Top + 1)
-            .All(row => table.Rows[row].KeepTogether == true);
+    private bool RowsKeptTogether
+    {
+        get
+        {
+            if (Current is not { } table || _grid is not { } grid || grid.Selection.Bottom >= table.Rows.Length) return false;
+            var appearance = new TextTableStyleResolver(_document?.TableStyles).ForTable(table);
+            var cells = new TextTableGrid(table);
+            return Enumerable.Range(grid.Selection.Top, grid.Selection.Bottom - grid.Selection.Top + 1)
+                .All(row => appearance.KeepsRowTogether(cells.Row(row).First()));
+        }
+    }
 
     private void ToggleRowPagination()
     {
         Commit();
         if (_grid is { } grid)
             Apply(table => WordTablePagination.SetRowKeepTogether(table, grid.Selection.Top, grid.Selection.Bottom, !RowsKeptTogether));
+    }
+
+    private IEnumerable<TextTableSlot> SelectedRowStarts(TextTable table)
+    {
+        if (_grid is not { } grid || grid.Selection.Bottom >= table.Rows.Length) yield break;
+        var cells = new TextTableGrid(table);
+        for (int row = grid.Selection.Top; row <= grid.Selection.Bottom; row++)
+        {
+            var first = cells.Row(row).First();
+            if (first.IsOwner && !first.Cell.Paragraphs.IsEmpty) yield return first;
+        }
+    }
+
+    private bool CanSetRowParagraphRules => CanEdit && Current is { ParentCellId: null } table && SelectedRowStarts(table).Any();
+
+    private bool RowParagraphRulesAreSet(Func<TextParagraphPagination, bool> rule)
+    {
+        if (Current is not { ParentCellId: null } table || _document is not { } document) return false;
+        var appearance = new TextTableStyleResolver(document.TableStyles).ForTable(table);
+        var styles = new TextStyleResolver(document.Styles);
+        bool found = false;
+        foreach (var first in SelectedRowStarts(table))
+        {
+            found = true;
+            if (!rule(TextParagraphPagination.ForTableRow(styles, appearance, first))) return false;
+        }
+        return found;
+    }
+
+    private void ToggleRowParagraphRule(bool keepWithNext)
+    {
+        Commit();
+        if (!CanSetRowParagraphRules || _grid is not { } grid) return;
+        bool enabled = !RowParagraphRulesAreSet(rules => keepWithNext ? rules.KeepWithNext == true : rules.PageBreakBefore == true);
+        Apply(table => WordTablePagination.SetRowParagraphPagination(table, grid.Selection.Top, grid.Selection.Bottom,
+            rules => keepWithNext ? rules with { KeepWithNext = enabled } : rules with { PageBreakBefore = enabled }));
     }
 
     private void SetVerticalAlignment(TextTableVerticalAlignment alignment)
@@ -444,6 +488,8 @@ public sealed partial class WordTables : Control
             LayoutCommand = new(() => LayoutOpen = !LayoutOpen, () => owner.Current is not null);
             ApplyHeaderRowsCommand = new(owner.SetHeaderRows, () => CanApply && TryHeaderRows(out _));
             KeepRowsCommand = new(owner.ToggleRowPagination, () => CanApply);
+            KeepRowsWithNextCommand = new(() => owner.ToggleRowParagraphRule(keepWithNext: true), () => owner.CanSetRowParagraphRules);
+            BreakBeforeRowsCommand = new(() => owner.ToggleRowParagraphRule(keepWithNext: false), () => owner.CanSetRowParagraphRules);
             AlignTopCommand = new(() => owner.SetVerticalAlignment(TextTableVerticalAlignment.Top), () => CanApply);
             AlignCenterCommand = new(() => owner.SetVerticalAlignment(TextTableVerticalAlignment.Center), () => CanApply);
             AlignBottomCommand = new(() => owner.SetVerticalAlignment(TextTableVerticalAlignment.Bottom), () => CanApply);
@@ -479,6 +525,8 @@ public sealed partial class WordTables : Control
         public WorksCommand LayoutCommand { get; }
         public WorksCommand ApplyHeaderRowsCommand { get; }
         public WorksCommand KeepRowsCommand { get; }
+        public WorksCommand KeepRowsWithNextCommand { get; }
+        public WorksCommand BreakBeforeRowsCommand { get; }
         public WorksCommand AlignTopCommand { get; }
         public WorksCommand AlignCenterCommand { get; }
         public WorksCommand AlignBottomCommand { get; }
@@ -503,6 +551,9 @@ public sealed partial class WordTables : Control
         public Visibility LayoutVisibility => UiState.Visible(LayoutOpen);
         private bool CanApply => _owner.CanEdit && _owner.Current is not null && _owner._grid is not null;
         public bool KeepTogether => _owner.RowsKeptTogether;
+        public bool KeepRowsWithNext => _owner.RowParagraphRulesAreSet(rules => rules.KeepWithNext == true);
+        public bool BreakBeforeRows => _owner.RowParagraphRulesAreSet(rules => rules.PageBreakBefore == true);
+        public Visibility RowParagraphRulesVisibility => UiState.Visible(_owner.Current is { ParentCellId: null });
         public bool TopAligned => _alignment == TextTableVerticalAlignment.Top;
         public bool CenterAligned => _alignment == TextTableVerticalAlignment.Center;
         public bool BottomAligned => _alignment == TextTableVerticalAlignment.Bottom;
@@ -643,7 +694,9 @@ public sealed partial class WordTables : Control
             BottomMargin = Format(cell?.Margins?.Bottom);
             _alignment = cell?.VerticalAlignment;
             Notify(nameof(KeepTogether)); Notify(nameof(TopAligned)); Notify(nameof(CenterAligned)); Notify(nameof(BottomAligned));
+            Notify(nameof(KeepRowsWithNext)); Notify(nameof(BreakBeforeRows)); Notify(nameof(RowParagraphRulesVisibility));
             ApplyHeaderRowsCommand.Requery(); KeepRowsCommand.Requery(); AlignTopCommand.Requery();
+            KeepRowsWithNextCommand.Requery(); BreakBeforeRowsCommand.Requery();
             AlignCenterCommand.Requery(); AlignBottomCommand.Requery(); ApplyMarginsCommand.Requery();
 
             static string Format(double? value) => value?.ToString("0.##", CultureInfo.CurrentCulture) ?? "";

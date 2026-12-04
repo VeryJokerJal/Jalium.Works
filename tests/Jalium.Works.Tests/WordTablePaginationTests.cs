@@ -144,6 +144,170 @@ public sealed class WordTablePaginationTests
     }
 
     [Fact]
+    public async Task EditableKeepWithNextMovesTheWholeRowAndSurvivesSaveAndUndo()
+    {
+        var (document, table) = MakeRowFlowDocument(10);
+        await using var word = WordSdk.FromDocument(document);
+        Assert.Equal(1, (await Hit(await Render(document), "AlphaStart")).PageNumber);
+
+        Assert.True(WordSdk.SetTableRowKeepWithNext(word, table.Id, 0, 0, true).Changed);
+        Assert.True(WordSdk.GetTableRowPagination(word, table.Id, 0).KeepWithNext);
+        var linked = await Render(WordSdk.GetDocument(word));
+        Assert.Equal(2, (await Hit(linked, "AlphaStart")).PageNumber);
+        Assert.Equal(2, (await Hit(linked, "BetaStart")).PageNumber);
+        Assert.Equal(1, (await Hit(linked, "AlphaEnd")).Count);
+        Assert.True(word.Undo());
+        Assert.Equal(1, (await Hit(await Render(WordSdk.GetDocument(word)), "AlphaStart")).PageNumber);
+        Assert.True(word.Redo());
+
+        foreach (var format in new[] { Format.Docx, Format.Works })
+        {
+            using var saved = new MemoryStream();
+            await word.SaveCopyAsync(saved, format);
+            saved.Position = 0;
+            await using var reopened = await WordSdk.OpenAsync(saved, new("row-keep" + DocumentStore.Extension(format)));
+            Assert.True(WordSdk.GetTableRowPagination(reopened, table.Id, 0).KeepWithNext);
+            var render = await Render(WordSdk.GetDocument(reopened));
+            Assert.Equal(2, (await Hit(render, "AlphaStart")).PageNumber);
+            Assert.Equal(2, (await Hit(render, "BetaStart")).PageNumber);
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(1, 0)]
+    public async Task NonControllingParagraphsRetainFlagsWithoutMovingARow(int column, int paragraph)
+    {
+        var (document, table) = MakeRowFlowDocument(4);
+        var row = table.Rows[1];
+        var cell = row.Cells[column];
+        var marked = cell.Paragraphs[paragraph] with { Pagination = new(KeepWithNext: true, PageBreakBefore: true) };
+        cell = cell with { Paragraphs = cell.Paragraphs.SetItem(paragraph, marked) };
+        var rendered = await Render(document with
+        {
+            Tables = [table with { Rows = table.Rows.SetItem(1, row with { Cells = row.Cells.SetItem(column, cell) }) }]
+        });
+        Assert.Equal(1, rendered.PageCount);
+        Assert.Equal(1, (await Hit(rendered, "BetaStart")).PageNumber);
+    }
+
+    [Fact]
+    public async Task InheritedBreakWinsOverAnAdjacentKeepAndSupportsExplicitOverride()
+    {
+        var (document, table) = MakeRowFlowDocument(4);
+        var row = table.Rows[1];
+        var first = row.Cells[0];
+        first = first with { Paragraphs = first.Paragraphs.SetItem(0, first.Paragraphs[0] with { StyleId = "StartNextPage" }) };
+        table = table with { Rows = table.Rows.SetItem(1, row with { Cells = row.Cells.SetItem(0, first) }) };
+        document = document with
+        {
+            Tables = [table],
+            Styles = new([new("Normal", "Normal"),
+                new("StartNextPage", "Start on a new page", "Normal", new() { Pagination = new(PageBreakBefore: true) })], "Normal")
+        };
+        await using var word = WordSdk.FromDocument(document);
+        WordSdk.SetTableRowKeepWithNext(word, table.Id, 0, 0, true);
+        Assert.True(WordSdk.GetTableRowPagination(word, table.Id, 1).PageBreakBefore);
+        var forced = await Render(WordSdk.GetDocument(word));
+        Assert.Equal(1, (await Hit(forced, "AlphaStart")).PageNumber);
+        Assert.Equal(2, (await Hit(forced, "BetaStart")).PageNumber);
+
+        WordSdk.SetTableRowPageBreakBefore(word, table.Id, 1, 1, false);
+        Assert.False(WordSdk.GetTableRowPagination(word, table.Id, 1).PageBreakBefore);
+        Assert.Equal(1, (await Render(WordSdk.GetDocument(word))).PageCount);
+        WordSdk.SetTableRowPageBreakBefore(word, table.Id, 1, 1, null);
+        Assert.True(WordSdk.GetTableRowPagination(word, table.Id, 1).PageBreakBefore);
+    }
+
+    [Fact]
+    public async Task OversizedKeepRunStartsOnceAndProgressesAcrossPages()
+    {
+        var (document, table) = MakeRowFlowDocument(10);
+        var original = table.Rows[0];
+        var rows = Enumerable.Range(1, 19).Select(index =>
+            Row(Cell($"Part{index:00}"), Cell($"Value{index:00}")) with { KeepTogether = false }).ToImmutableArray();
+        table = table with { Rows = [original, .. rows] };
+        await using var word = WordSdk.FromDocument(document with { Tables = [table] });
+        WordSdk.SetTableRowKeepWithNext(word, table.Id, 0, table.Rows.Length - 2, true);
+        var pdf = await Render(WordSdk.GetDocument(word));
+        Assert.Equal(2, (await Hit(pdf, "AlphaStart")).PageNumber);
+        Assert.InRange(pdf.PageCount, 3, 5);
+        for (int index = 1; index <= rows.Length; index++)
+            Assert.Equal(1, (await Hit(pdf, $"Part{index:00}")).Count);
+    }
+
+    [Fact]
+    public async Task CaptionKeepWithNextAccountsForTheTableFirstRowRun()
+    {
+        var (document, table) = MakeRowFlowDocument(10);
+        var caption = document.Paragraphs[^1] with { Pagination = new(KeepWithNext: true) };
+        await using var word = WordSdk.FromDocument(document with { Paragraphs = document.Paragraphs.SetItem(9, caption) });
+        WordSdk.SetTableRowKeepWithNext(word, table.Id, 0, 0, true);
+        var pdf = await Render(WordSdk.GetDocument(word));
+        Assert.Equal(2, (await Hit(pdf, "Context10")).PageNumber);
+        Assert.Equal(2, (await Hit(pdf, "AlphaStart")).PageNumber);
+        Assert.Equal(2, (await Hit(pdf, "BetaStart")).PageNumber);
+    }
+
+    [Fact]
+    public async Task AnExplicitBreakInsideAMergedGroupTakesPriorityOverTheWholeBand()
+    {
+        var (document, table) = MakeRowFlowDocument(4);
+        var second = table.Rows[1] with { Cells = table.Rows[1].Cells.SetItem(1, TextTableCell.Create()) };
+        table = table with
+        {
+            Rows = table.Rows.SetItem(0, table.Rows[0] with { Header = true }).SetItem(1, second),
+            VerticalMerges = [new(new(0, 1), new(1, 1))]
+        };
+        await using var word = WordSdk.FromDocument(document with { Tables = [table] });
+        WordSdk.SetTableRowPageBreakBefore(word, table.Id, 1, 1, true);
+        var pdf = await Render(WordSdk.GetDocument(word));
+        Assert.Equal(1, (await Hit(pdf, "AlphaStart")).PageNumber);
+        Assert.Equal(2, (await Hit(pdf, "BetaStart")).PageNumber);
+        Assert.Equal(1, (await Hit(pdf, "AlphaValue")).Count);
+        Assert.Equal(1, (await Hit(pdf, "GammaStart")).Count);
+    }
+
+    [Fact]
+    public async Task RowSplitDefaultsCascadeFromTableStylesAndRoundTripInNativeFormats()
+    {
+        var (document, table) = MakeRowFlowDocument(10);
+        var defaultStyle = new TextTableStyle("CarryRows", "Carry rows", Properties: new() { KeepRowTogether = true });
+        var derived = new TextTableStyle("Ledger", "Ledger", "CarryRows")
+        {
+            Overrides = [new(TextTableStyleRegion.LastRow, new() { KeepRowTogether = false })]
+        };
+        table = table with { Design = new(derived.Id, TextTableLook.LastRow) };
+        await using var word = WordSdk.FromDocument(document with { Tables = [table], TableStyles = new([defaultStyle, derived]) });
+        Assert.Equal(2, (await Hit(await Render(WordSdk.GetDocument(word)), "AlphaStart")).PageNumber);
+        WordSdk.SetTableRowKeepTogether(word, table.Id, 0, 0, false);
+        Assert.Equal(1, (await Hit(await Render(WordSdk.GetDocument(word)), "AlphaStart")).PageNumber);
+        Assert.True(word.Undo());
+
+        foreach (var format in new[] { Format.Docx, Format.Works })
+        {
+            using var saved = new MemoryStream();
+            await word.SaveCopyAsync(saved, format);
+            saved.Position = 0;
+            if (format == Format.Docx)
+            {
+                using var package = WordprocessingDocument.Open(new MemoryStream(saved.ToArray()), false);
+                var errors = new OpenXmlValidator().Validate(package).Select(error => error.Description).ToArray();
+                Assert.True(errors.Length == 0, string.Join('\n', errors));
+            }
+            await using var reopened = await WordSdk.OpenAsync(saved, new("styled-row" + DocumentStore.Extension(format)));
+            var loaded = WordSdk.GetDocument(reopened);
+            var reopenedTable = Assert.Single(loaded.Tables);
+            Assert.Null(reopenedTable.Rows[0].KeepTogether);
+            var grid = new TextTableGrid(reopenedTable);
+            var appearance = new TextTableStyleResolver(loaded.TableStyles).ForTable(reopenedTable);
+            Assert.True(appearance.KeepsRowTogether(grid.Row(0).First()));
+            Assert.False(appearance.KeepsRowTogether(grid.Row(2).First()));
+            Assert.Equal(2, (await Hit(await Render(loaded), "AlphaStart")).PageNumber);
+        }
+    }
+
+    [Fact]
     public async Task PaddingAndAlignmentUseTheWholeMergedCellAcrossConnectedRowBands()
     {
         var left = Cell("north");
@@ -352,6 +516,21 @@ public sealed class WordTablePaginationTests
         var body = before.Select(Paragraph).ToImmutableArray();
         var table = new TextTable(Guid.NewGuid(), body[^1].Id, widths, rows);
         return (new TextDocument(Guid.NewGuid(), body, new(310, 200, 24, 24, 24, 24)) { Tables = [table] }, table);
+    }
+
+    private static (TextDocument Document, TextTable Table) MakeRowFlowDocument(int contextLines)
+    {
+        var format = new TextParagraphLayout(SpaceBefore: 0, SpaceAfter: 0, LineSpacing: new(TextLineSpacingRule.Exact, 14));
+        TextParagraph Line(string text) => Paragraph(text) with { Layout = format };
+        TextTableRow FlowRow(string name) => Row(
+            new(Guid.NewGuid(), [Line(name + "Start"), Line(name + "End")]),
+            new(Guid.NewGuid(), [Line(name + "Value")]));
+        var context = Enumerable.Range(1, contextLines).Select(index => Line($"Context{index:00}")).ToImmutableArray();
+        var table = new TextTable(Guid.NewGuid(), context[^1].Id, [97, 95], [FlowRow("Alpha"), FlowRow("Beta"), FlowRow("Gamma")])
+        {
+            CellMargins = new(Top: 0, Bottom: 0)
+        };
+        return (new(Guid.NewGuid(), context, new(240, 220, 24, 24, 24, 24)) { Tables = [table] }, table);
     }
 
     private static TextParagraph Paragraph(string text) => new(Guid.NewGuid(),

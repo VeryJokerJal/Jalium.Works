@@ -287,7 +287,7 @@ public sealed class WordNestedTableTests
         { Tables = [.. tables] };
         await using var word = WordSdk.FromDocument(document);
 
-        await Verify(null, oversized ? 1 : 2, oversized);
+        await Verify(null, 1, multiplePages: true);
         await Verify(false, 1, multiplePages: true);
         await Verify(true, 2, oversized);
 

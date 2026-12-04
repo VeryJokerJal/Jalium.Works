@@ -14,6 +14,28 @@ public static partial class WordSdk
         bool? keepTogether, long? revision = null) =>
         EditTable(session, tableId, revision, (_, table) => WordTablePagination.SetRowKeepTogether(table, firstRow, lastRow, keepTogether));
 
+    /// <summary>Reads the pagination of the first paragraph in the row's first cell.</summary>
+    public static TextParagraphPagination GetTableRowPagination(WorksSession session, Guid tableId, int row, long? revision = null)
+    {
+        var document = GetDocument(session, revision);
+        var table = FindTable(document, tableId);
+        WordTablePagination.ValidateRows(table, row, row);
+        var appearance = new TextTableStyleResolver(document.TableStyles).ForTable(table);
+        return TextParagraphPagination.ForTableRow(new TextStyleResolver(document.Styles), appearance, new TextTableGrid(table).Row(row).First());
+    }
+
+    /// <summary>Sets the keep-with-next property for the first paragraph of each selected row. Null restores its inherited setting.</summary>
+    public static EditResult SetTableRowKeepWithNext(WorksSession session, Guid tableId, int firstRow, int lastRow,
+        bool? keepWithNext, long? revision = null) =>
+        EditTable(session, tableId, revision, (_, table) => WordTablePagination.SetRowParagraphPagination(table, firstRow, lastRow,
+            rules => rules with { KeepWithNext = keepWithNext }));
+
+    /// <summary>Sets the page-break-before property for the first paragraph of each selected row. Null restores its inherited setting.</summary>
+    public static EditResult SetTableRowPageBreakBefore(WorksSession session, Guid tableId, int firstRow, int lastRow,
+        bool? pageBreakBefore, long? revision = null) =>
+        EditTable(session, tableId, revision, (_, table) => WordTablePagination.SetRowParagraphPagination(table, firstRow, lastRow,
+            rules => rules with { PageBreakBefore = pageBreakBefore }));
+
     public static EditResult SetTableDefaultCellMargins(WorksSession session, Guid tableId, TextTableMargins? margins, long? revision = null) =>
         EditTable(session, tableId, revision, (_, table) => WordTablePagination.SetDefaultMargins(table, margins));
 
@@ -36,9 +58,32 @@ internal static class WordTablePagination
 
     internal static TextTable SetRowKeepTogether(TextTable table, int firstRow, int lastRow, bool? keepTogether)
     {
+        ValidateRows(table, firstRow, lastRow);
+        return UpdateRows(table, firstRow, lastRow, (_, row) => row with { KeepTogether = keepTogether });
+    }
+
+    internal static void ValidateRows(TextTable table, int firstRow, int lastRow)
+    {
         if (firstRow < 0 || lastRow < firstRow || lastRow >= table.Rows.Length)
             throw new ArgumentOutOfRangeException(nameof(firstRow), "请选择表格内的行。");
-        return UpdateRows(table, firstRow, lastRow, (_, row) => row with { KeepTogether = keepTogether });
+    }
+
+    internal static TextTable SetRowParagraphPagination(TextTable table, int firstRow, int lastRow,
+        Func<TextParagraphPagination, TextParagraphPagination> change)
+    {
+        ValidateRows(table, firstRow, lastRow);
+        var grid = new TextTableGrid(table);
+        return UpdateRows(table, firstRow, lastRow, (index, row) =>
+        {
+            var first = grid.Row(index).First();
+            if (!first.IsOwner || first.Cell.Paragraphs.IsEmpty) return row;
+            var paragraph = first.Cell.Paragraphs[0];
+            var rules = change(paragraph.Pagination ?? TextParagraphPagination.Empty);
+            var next = rules == TextParagraphPagination.Empty ? null : rules;
+            if (paragraph.Pagination == next) return row;
+            var cell = first.Cell with { Paragraphs = first.Cell.Paragraphs.SetItem(0, paragraph with { Pagination = next }) };
+            return row with { Cells = row.Cells.SetItem(first.Index, cell) };
+        });
     }
 
     internal static TextTable SetDefaultMargins(TextTable table, TextTableMargins? margins)

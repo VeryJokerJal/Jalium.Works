@@ -20,6 +20,15 @@ public sealed record TextParagraphPagination(
         KeepWithNext ?? inherited.KeepWithNext,
         KeepTogether ?? inherited.KeepTogether,
         PageBreakBefore ?? inherited.PageBreakBefore);
+
+    internal static TextParagraphPagination ForTableRow(TextStyleResolver styles,
+        TextTableStyleResolver.TableAppearance tableStyle, TextTableSlot firstCell)
+    {
+        if (!firstCell.IsOwner || firstCell.Cell.Paragraphs.IsEmpty) return Empty;
+        var paragraph = firstCell.Cell.Paragraphs[0];
+        var style = styles.ForParagraph(paragraph, tableStyle.Resolve(firstCell).Text);
+        return TextStyleResolver.Pagination(paragraph, style);
+    }
 }
 
 /// <summary>Sets or clears direct pagination overrides for a body paragraph.</summary>

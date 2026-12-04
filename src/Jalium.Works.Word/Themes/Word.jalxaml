@@ -2681,6 +2681,13 @@
                                         AccessibleName="应用重复表头行数" />
                       </StackPanel>
                     </DockPanel>
+                    <WrapPanel Margin="0,6,0,0" Visibility="{Binding RowParagraphRulesVisibility}">
+                      <sdk:WorkButton Height="28" Content="与下一行同页" Margin="0,0,6,0"
+                                      Command="{Binding KeepRowsWithNextCommand}" IsCurrent="{Binding KeepRowsWithNext}"
+                                      ToolTip="尽可能将所选行和下一行排在同一页" />
+                      <sdk:WorkButton Height="28" Content="行前分页" Command="{Binding BreakBeforeRowsCommand}"
+                                      IsCurrent="{Binding BreakBeforeRows}" ToolTip="从新页开始排印所选行" />
+                    </WrapPanel>
                     <StackPanel Orientation="Horizontal" Margin="0,6,0,0">
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="垂直对齐" VerticalAlignment="Center" Margin="0,0,8,0" />
                       <sdk:WorkButton Height="28" Content="靠上" Command="{Binding AlignTopCommand}" IsCurrent="{Binding TopAligned}"

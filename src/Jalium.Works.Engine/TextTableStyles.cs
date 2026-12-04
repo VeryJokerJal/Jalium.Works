@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
@@ -21,7 +22,11 @@ public enum TextTableStyleRegion
 public sealed record TextTableStyleFormat(string? TableFill = null, string? CellFill = null, TextStyleProperties? Text = null,
     TextTableBorders? TableBorders = null, TextTableBorders? CellBorders = null)
 {
-    internal bool IsEmpty => TableFill is null && CellFill is null && Text is null && TableBorders is null && CellBorders is null;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? KeepRowTogether { get; init; }
+
+    internal bool IsEmpty => TableFill is null && CellFill is null && Text is null && TableBorders is null && CellBorders is null &&
+        KeepRowTogether is null;
     internal bool IsValid => TextTableStyleResolver.ValidFill(TableFill) && TextTableStyleResolver.ValidFill(CellFill) &&
         TextStyleResolver.ValidProperties(Text) && Text?.OutlineLevel is null && Text?.SpaceBefore is null && Text?.SpaceAfter is null &&
         TableBorders?.IsValid(cell: false) != false && CellBorders?.IsValid(cell: true) != false;
@@ -29,7 +34,10 @@ public sealed record TextTableStyleFormat(string? TableFill = null, string? Cell
     internal static TextTableStyleFormat Cascade(TextTableStyleFormat previous, TextTableStyleFormat? next) =>
         next is null ? previous : new(next.TableFill ?? previous.TableFill, next.CellFill ?? previous.CellFill,
             next.Text is null ? previous.Text : TextStyleResolver.Cascade(previous.Text ?? new(), next.Text),
-            TextTableBorders.Cascade(previous.TableBorders, next.TableBorders), TextTableBorders.Cascade(previous.CellBorders, next.CellBorders));
+            TextTableBorders.Cascade(previous.TableBorders, next.TableBorders), TextTableBorders.Cascade(previous.CellBorders, next.CellBorders))
+        {
+            KeepRowTogether = next.KeepRowTogether ?? previous.KeepRowTogether
+        };
 }
 
 public sealed record TextTableStyleOverride(TextTableStyleRegion Region, TextTableStyleFormat Format);
@@ -132,6 +140,22 @@ internal sealed class TextTableStyleResolver(TextTableStyleSheet? sheet)
                 if ((regions & Bit(region)) != 0)
                     format = TextTableStyleFormat.Cascade(format, style.Regions.GetValueOrDefault(region));
             return new(slot.Cell.Fill ?? format.CellFill ?? table.Design?.Fill ?? format.TableFill, format.Text);
+        }
+
+        internal bool KeepsRowTogether(TextTableSlot firstCell)
+        {
+            if (table.Rows[firstCell.Row].KeepTogether is { } direct) return direct;
+            if (style is null) return false;
+            bool keep = style.Properties.KeepRowTogether == true;
+            int regions = Regions(firstCell, physicalRow: true);
+            foreach (var region in RegionOrder)
+            {
+                if (region is not (TextTableStyleRegion.OddRows or TextTableStyleRegion.EvenRows or
+                    TextTableStyleRegion.FirstRow or TextTableStyleRegion.LastRow)) continue;
+                if ((regions & Bit(region)) != 0 && style.Regions.GetValueOrDefault(region)?.KeepRowTogether is { } conditional)
+                    keep = conditional;
+            }
+            return keep;
         }
 
         internal int Regions(TextTableSlot slot, bool physicalRow = false)

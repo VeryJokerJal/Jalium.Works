@@ -8,6 +8,50 @@ public static partial class DocumentOutput
     {
         private const float TableFitTolerance = .01f;
 
+        private WordTableRowPagination[] ResolveWordTablePagination(WordParagraphContext context, TextTable table, TextTableGrid grid)
+        {
+            var appearance = context.TableStyles.ForTable(table);
+            var result = new WordTableRowPagination[table.Rows.Length];
+            for (int row = result.Length - 1; row >= 0; row--)
+            {
+                token.ThrowIfCancellationRequested();
+                var rules = TextParagraphPagination.ForTableRow(context.Styles, appearance, grid.Row(row).First());
+                // An explicit break takes priority over a keep request on the preceding row.
+                int through = rules.KeepWithNext == true && row + 1 < result.Length && !result[row + 1].BreakBefore
+                    ? result[row + 1].KeepThrough : row;
+                result[row] = new(rules.PageBreakBefore == true, through);
+            }
+            return result;
+        }
+
+        private readonly record struct WordTableRowPagination(bool BreakBefore, int KeepThrough);
+
+        private float? MeasureWordRowRun(Guid table, WordTableGroup current, int first, int last, float available,
+            Func<int, WordTableGroup> measureGroup, HashSet<Guid>? notes)
+        {
+            float height = 0;
+            while (first <= last)
+            {
+                token.ThrowIfCancellationRequested();
+                int offset = first - current.First;
+                int end = Math.Min(current.Rows.Length, last - current.First + 1);
+                for (int index = offset; index < end; index++)
+                {
+                    height += current.Rows[index].Height;
+                    if (height > available + TableFitTolerance) return null;
+                }
+                if (notes is not null)
+                {
+                    var band = CompleteTableBand(table, current);
+                    for (int index = offset; index < end; index++)
+                        notes.UnionWith(WordTableNotes(band.Rows[index].Cells));
+                }
+                first = current.First + end;
+                if (first <= last) current = measureGroup(first);
+            }
+            return height;
+        }
+
         private float[] WordTableEdges(WordParagraphContext context, TextTable table, TextTableGrid grid, double available, float bodyHeight)
         {
             var widths = ResolveWordTableColumns(context, table, grid, available, bodyHeight);
@@ -28,7 +72,8 @@ public static partial class DocumentOutput
             {
                 token.ThrowIfCancellationRequested();
                 var model = table.Rows[index];
-                var row = new WordTableRowFlow(index, model.KeepTogether, grid.Row(index).Select(slot =>
+                var slots = grid.Row(index);
+                var row = new WordTableRowFlow(index, tableStyle.KeepsRowTogether(slots.First()), slots.Select(slot =>
                 {
                     var key = (slot.Range.Top, slot.Range.Left);
                     if (!slot.IsOwner) return owners[key];
@@ -157,7 +202,7 @@ public static partial class DocumentOutput
             needsHeaderSpace = false;
             if (room.Available < 1) return null;
             float whole = WholeWordTableRow(row, cursors, remaining, room);
-            if (!continued && whole > room.Available + TableFitTolerance && KeepWordTableRow(row, whole, room.FullHeight))
+            if (!continued && whole > room.Available + TableFitTolerance && row.KeepTogether)
             {
                 needsHeaderSpace = room.AtStart && whole <= room.Available + room.HeaderSpace + TableFitTolerance;
                 if (!room.AtStart || needsHeaderSpace) return null;
@@ -324,9 +369,6 @@ public static partial class DocumentOutput
             return whole;
         }
 
-        private static bool KeepWordTableRow(WordTableRowFlow row, float height, float fullHeight) =>
-            row.KeepTogether == true || row.KeepTogether is null && height <= fullHeight + TableFitTolerance;
-
         private static WordTableCellCursor[]? ContinueWordTableCells(WordTableRowFlow row, WordTableCellSlice[] previous)
         {
             if (row.Cells.All(cell => cell.Range.Top == row.Index)) return null;
@@ -360,10 +402,10 @@ public static partial class DocumentOutput
             return tails;
         }
 
-        private sealed class WordTableRowFlow(int index, bool? keepTogether, WordTableCellFlow[] cells)
+        private sealed class WordTableRowFlow(int index, bool keepTogether, WordTableCellFlow[] cells)
         {
             internal int Index { get; } = index;
-            internal bool? KeepTogether { get; } = keepTogether;
+            internal bool KeepTogether { get; } = keepTogether;
             internal WordTableCellFlow[] Cells { get; } = cells;
             internal float Height { get; set; }
         }

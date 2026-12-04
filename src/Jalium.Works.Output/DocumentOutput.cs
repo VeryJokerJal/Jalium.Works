@@ -575,12 +575,23 @@ public static partial class DocumentOutput
             bool FitsTableStart(TextTable table, float y, HashSet<Guid> notes)
             {
                 var grid = new TextTableGrid(table);
+                var appearance = paragraphLayout.TableStyles.ForTable(table);
+                var firstRowRules = TextParagraphPagination.ForTableRow(paragraphLayout.Styles, appearance, grid.Row(0).First());
+                if (firstRowRules.PageBreakBefore == true) return true;
                 var edges = WordTableEdges(paragraphLayout, table, grid, columns.Min(column => column.Width), bottom - top);
                 int headers = RepeatableWordTableRows(table, grid);
-                var group = new WordTableGroup(0, MeasureWordTableGroup(paragraphLayout, table, grid, edges, 0, bottom - top, headers));
+                var group = MeasureGroup(0);
                 y += 6;
                 float available = BodyBottom() - y;
-                if (WholeWordTableHeaderFits(group, headers, bottom - top))
+                bool keepHeaders = WholeWordTableHeaderFits(group, headers, bottom - top);
+                int keepThrough = firstRowRules.KeepWithNext == true ? ResolveWordTablePagination(paragraphLayout, table, grid)[0].KeepThrough : 0;
+                if (keepThrough > 0)
+                {
+                    int end = keepHeaders ? Math.Max(keepThrough, group.Rows.Length - 1) : keepThrough;
+                    return MeasureWordRowRun(table.Id, group, 0, end, available, MeasureGroup, notes) is { } height &&
+                        ReserveBodyNotes(notes, y + height, first: false, commit: false);
+                }
+                if (keepHeaders)
                 {
                     if (group.Height > available + TableFitTolerance) return false;
                     notes.UnionWith(CompleteTableBand(table.Id, group).Rows.SelectMany(row => WordTableNotes(row.Cells)));
@@ -593,6 +604,9 @@ public static partial class DocumentOutput
                 if (plan is null) return false;
                 notes.UnionWith(WordTableNotes(plan.Cells));
                 return ReserveBodyNotes(notes, y + plan.Height, first: false, commit: false);
+
+                WordTableGroup MeasureGroup(int first) =>
+                    new(first, MeasureWordTableGroup(paragraphLayout, table, grid, edges, first, bottom - top, headers));
             }
 
             void DrawBodyLine(ParagraphLine line, float x, float available, float y, float ascent, Func<int, int>? sourceOffset)
@@ -869,18 +883,26 @@ public static partial class DocumentOutput
                 var edges = WordTableEdges(paragraphLayout, table, grid, columns.Min(column => column.Width), bottom - top);
                 int headerRows = RepeatableWordTableRows(table, grid);
                 bool captureHeader = headerRows > 0;
+                var pagination = ResolveWordTablePagination(paragraphLayout, table, grid);
+                var measured = new Dictionary<int, WordTableGroup>();
+                int keepThrough = -1;
                 var header = new List<(float Height, WordTableCellSlice[] Cells)>();
                 int headerPage = 0, headerColumn = 0;
                 float headerHeight = 0, pendingHeader = 0;
                 WordTableGroup? group = null;
                 WordTableCellCursor[]? cursors = null;
+                bool groupHasInternalBreak = false;
                 bool leadingGap = position <= columnTop;
                 position += 6;
                 for (int rowIndex = 0; rowIndex < table.Rows.Length; rowIndex++)
                 {
                     token.ThrowIfCancellationRequested();
                     if (group is null || rowIndex >= group.First + group.Rows.Length)
-                        group = new(rowIndex, MeasureWordTableGroup(paragraphLayout, table, grid, edges, rowIndex, bottom - top, headerRows));
+                    {
+                        if (group is not null) measured.Remove(group.First);
+                        group = MeasuredGroup(rowIndex);
+                        groupHasInternalBreak = Array.FindIndex(pagination, group.First + 1, group.Rows.Length - 1, rule => rule.BreakBefore) >= 0;
+                    }
                     var row = group.Rows[rowIndex - group.First];
                     int nextRow = rowIndex - group.First + 1;
                     float remaining = row.Height;
@@ -889,11 +911,35 @@ public static partial class DocumentOutput
                     while (true)
                     {
                         token.ThrowIfCancellationRequested();
-                        float available = BodyBottom() - position;
-                        if (!continued && rowIndex == group.First)
+                        if (!continued && pagination[rowIndex].BreakBefore &&
+                            (columnIndex != 0 || columnTop > top + fitTolerance || !AtColumnStart()))
                         {
-                            bool keepHeader = WholeWordTableHeaderFits(group, headerRows, bottom - top);
-                            if ((group.Rows.Length > 1 || keepHeader) && group.Height <= available + fitTolerance)
+                            if (!MoveColumn(newPage: true)) return false;
+                        }
+                        float available = BodyBottom() - position;
+                        bool firstInGroup = !continued && rowIndex == group.First && !groupHasInternalBreak;
+                        bool keepHeader = firstInGroup && WholeWordTableHeaderFits(group, headerRows, bottom - top);
+                        bool drawGroup = firstInGroup && (group.Rows.Length > 1 || keepHeader) &&
+                            group.Height <= available + fitTolerance;
+                        if (!continued)
+                        {
+                            int lastDrawn = drawGroup ? group.First + group.Rows.Length - 1 : rowIndex;
+                            int tail = pagination[lastDrawn].KeepThrough;
+                            int requested = tail > lastDrawn ? tail : pagination[rowIndex].KeepThrough;
+                            if (requested > Math.Max(rowIndex, keepThrough))
+                            {
+                                if (!AtColumnStart() && !RowRunFits(group, rowIndex, requested, available))
+                                {
+                                    if (!MoveColumn()) return false;
+                                    continue;
+                                }
+                                // An oversized run starts on a fresh column once, then may split normally.
+                                keepThrough = requested;
+                            }
+                        }
+                        if (firstInGroup)
+                        {
+                            if (drawGroup)
                             {
                                 var band = CompleteTableBand(table.Id, group);
                                 if (ReserveBodyNotes(band.Rows.SelectMany(bandRow => WordTableNotes(bandRow.Cells)),
@@ -923,7 +969,7 @@ public static partial class DocumentOutput
                         {
                             noteConflict = true;
                             var room = Room(available);
-                            if (!continued && !room.AtStart && KeepWordTableRow(row, WholeWordTableRow(row, cursors, remaining, room), room.FullHeight))
+                            if (!continued && !room.AtStart && row.KeepTogether)
                             {
                                 if (!MoveColumn()) return false;
                                 continue;
@@ -962,10 +1008,10 @@ public static partial class DocumentOutput
                         if (!MoveColumn()) return false;
                     }
 
-                    bool MoveColumn()
+                    bool MoveColumn(bool newPage = false)
                     {
                         int previous = pageNumber;
-                        if (!NextBodyColumn()) return false;
+                        if (!(newPage ? NextPage() : NextBodyColumn())) return false;
                         leadingGap = false;
                         pendingHeader = pageNumber != previous && rowIndex >= headerRows && header.Count == headerRows &&
                             headerHeight < BodyBottom() - position ? headerHeight : 0;
@@ -988,6 +1034,23 @@ public static partial class DocumentOutput
                 }
                 position += 9;
                 return true;
+
+                WordTableGroup MeasuredGroup(int first)
+                {
+                    if (!measured.TryGetValue(first, out var result))
+                    {
+                        result = new(first, MeasureWordTableGroup(paragraphLayout, table, grid, edges, first, bottom - top, headerRows));
+                        measured.Add(first, result);
+                    }
+                    return result;
+                }
+
+                bool RowRunFits(WordTableGroup current, int first, int last, float available)
+                {
+                    var notes = pageNotes is not null ? new HashSet<Guid>() : null;
+                    return MeasureWordRowRun(table.Id, current, first, last, available, MeasuredGroup, notes) is { } height &&
+                        (notes is null || ReserveBodyNotes(notes, position + height, first: false, commit: false));
+                }
 
                 void CaptureHeaderRow(int row, float height, WordTableCellSlice[] slices, bool spills)
                 {

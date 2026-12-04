@@ -841,7 +841,7 @@ internal static partial class OpenXmlFormat
             var borders = WriteWordTableBorders("tblBorders", row.Borders);
             return new XElement(W + "tr", margins is null && borders is null ? null : new XElement(W + "tblPrEx", borders, margins),
                 row.KeepTogether.HasValue || row.Header ? new XElement(W + "trPr",
-                    row.KeepTogether is { } keep ? new XElement(W + "cantSplit", keep ? null : new XAttribute(W + "val", "off")) : null,
+                    WriteWordTableRowKeep(row.KeepTogether),
                     row.Header ? new XElement(W + "tblHeader") : null) : null,
                 slots.Row(rowIndex).Select(slot =>
                 {
