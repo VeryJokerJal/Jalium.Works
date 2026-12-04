@@ -88,18 +88,21 @@ internal sealed partial class RemoteFilesWorkspace
         private IProgress<WorksDownloadProgress> TransferProgress()
         {
             var operation = _operation;
-            return new Progress<WorksDownloadProgress>(progress =>
-            {
-                if (operation is not null && ReferenceEquals(operation, _operation))
-                {
-                    _transferProgress = progress;
-                    NotifyTransferState();
-                }
-            });
+            return new Progress<WorksDownloadProgress>(progress => ReportTransfer(operation, progress));
+        }
+
+        private void ReportTransfer(CancellationTokenSource? operation, WorksDownloadProgress progress)
+        {
+            if (operation is null || !ReferenceEquals(operation, _operation)) return;
+            if (_uploading && progress.CompletedBytes > _transferProgress.GetValueOrDefault().CompletedBytes)
+                operation.CancelAfter(OperationTimeout);
+            _transferProgress = progress;
+            NotifyTransferState();
         }
 
         private void FinishTransfer()
         {
+            _uploading = false;
             if (_transferProgress is null) return;
             _transferProgress = null;
             NotifyTransferState();
@@ -112,7 +115,8 @@ internal sealed partial class RemoteFilesWorkspace
             Notify(nameof(TransferVisible));
         }
 
-        public string TransferText => _transferProgress is { } step ? $"{LocalBytes(step.CompletedBytes)} / {LocalBytes(step.TotalBytes)}" : "";
+        public string TransferText => _transferProgress is { } step
+            ? $"{(_uploading ? "上传" : "下载")} {LocalBytes(step.CompletedBytes)} / {LocalBytes(step.TotalBytes)}" : "";
         public Visibility TransferVisible => UiState.Visible(_transferProgress is not null);
         public double TransferPercent => _transferProgress is { TotalBytes: > 0 } step ? step.CompletedBytes * 100d / step.TotalBytes : 0;
 

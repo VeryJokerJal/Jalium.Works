@@ -865,6 +865,23 @@ var document = await DocumentStore.OpenAsync(content, offline.File.Version!.Name
     readOnly: true, cancellationToken: token);
 ```
 
+### 断点上传
+
+`WorksDocumentClient.UploadFileAsync(path, idempotencyKey)` 分块上传本地文档。用同一个幂等键重试，SDK 根据服务回执从已确认的字节继续。进度报告已确认字节和总字节，结果的 `ReusedBytes` 为本次调用沿用的字节数。
+
+跨进程续传时，宿主可以和服务地址一起保存上传计划。计划包含文件名称、长度、SHA-256、修改时间、只读属性和可选的账户限制。续传使用当前认证凭据。部分上传需要可以读到内容与属性一致的源文件。全部字节已在服务端时，可以使用保存的计划提交，或取回已提交的文档。
+
+```csharp
+var scope = await fileSpaceClient.GetAsync(token);
+var source = await WorksDocumentClient.InspectUploadFileAsync(path, token);
+var plan = new RemoteBeginDocumentUpload(Guid.NewGuid(), source,
+    new RemoteUploadAccount(scope.TenantId, scope.SubjectId));
+// 先保存 plan，再开始上传。后续调用复用同一份计划。
+var result = await documentClient.UploadFileAsync(path, plan, cancellationToken: token);
+```
+
+流式宿主可使用 `BeginUploadAsync`、`UploadChunkAsync` 和 `CompleteUploadAsync` 控制分块。服务接受按字节顺序的分块及相同内容的重试。放弃上传时使用上传 ID，或将原始幂等键交给 `CancelUploadAsync`。常规整文件导入仍可使用 `ImportAsync` 和 `ImportFileAsync`。 [服务接口与配额](Service.md#断点上传)
+
 ### 文件夹链接
 
 `WorksFileSpaceClient` 提供 `CreateFolderLinkAsync`、`ListFolderLinksAsync` 和 `RevokeFolderLinkAsync`。所有者使用与文件链接相同的 `RemoteLinkOptions` 设置范围、角色、有效期、密码和下载权。

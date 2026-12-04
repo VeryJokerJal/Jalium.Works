@@ -289,6 +289,29 @@
     </Border>
   </DataTemplate>
 
+  <DataTemplate x:Key="RemoteFiles.UploadRow">
+    <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+            BorderThickness="1" CornerRadius="8" Padding="8,6" Margin="0,0,0,5">
+      <DockPanel LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="5,0,0,0">
+          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="继续" Height="29" Command="{Binding Continue}"
+                          AccessibleName="{Binding ContinueName}" Margin="0,0,3,0" />
+          <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74D;" Height="29" Width="30"
+                          Command="{Binding Discard}" AccessibleName="{Binding DiscardName}" ToolTip="放弃待上传文件" />
+        </StackPanel>
+        <Border DockPanel.Dock="Left" Width="27" Height="30" CornerRadius="6" Margin="0,0,7,0"
+                VerticalAlignment="Center" Background="{DynamicResource Works.Selection}">
+          <sdk:WorkGlyph Text="&#xE898;" FontSize="13" Foreground="{DynamicResource Works.Accent}"
+                         HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <StackPanel VerticalAlignment="Center">
+          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" Margin="0,2,0,0" />
+        </StackPanel>
+      </DockPanel>
+    </Border>
+  </DataTemplate>
+
   <Style TargetType="{x:Type local:RemoteFilesWorkspace}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type local:RemoteFilesWorkspace}">
@@ -357,6 +380,16 @@
             <Border Grid.Column="1" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,1,0">
               <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Top" Margin="13,14,13,9">
+                  <Border Visibility="{Binding UploadQueueVisible}" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                          BorderThickness="1" CornerRadius="10" Padding="9,8,9,4" Margin="0,0,0,11">
+                    <StackPanel>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="待上传" Margin="2,0,0,7" />
+                      <ScrollViewer MaxHeight="142" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <sdk:WorkItemsControl ItemsSource="{Binding UploadRows}" ItemTemplate="{StaticResource RemoteFiles.UploadRow}"
+                                              automation:AutomationProperties.Name="待上传文件" />
+                      </ScrollViewer>
+                    </StackPanel>
+                  </Border>
                   <TextBox Style="{StaticResource RemoteFiles.Field}" Margin="0,0,0,12" MaxLength="160" PlaceholderText="筛选当前列表"
                            Text="{Binding Query, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="搜索空间文件" />
                   <DockPanel>

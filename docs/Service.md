@@ -30,6 +30,8 @@ dotnet run --project src/Jalium.Works.Server --no-build -- --urls http://127.0.0
 
 备份保存文档、历史版本、权限、转换状态和制品、引用资源及审计链。备份与恢复均校验可达资源和摘要。恢复在相邻临时目录完成校验，再将目录发布到目标路径。管理员可以先用恢复目录运行隔离验证，再切换 `JALIUM_WORKS_SERVICE_DATA`。
 
+恢复后的待上传文件可使用原始上传计划从第一个分块重新发送。恢复前已提交的文档随版本档案一起恢复，可按原幂等键取回。
+
 备份采用未加密 ZIP，内含审计完整性密钥。`--keys` 可选，给定后会保存服务身份摘要清单，恢复位置为新目录下的 `configuration/principals.json`。使用恢复清单时将 `JALIUM_WORKS_SERVICE_KEYS` 指向该文件。真实令牌、TLS 证书、工作进程文件和外部环境配置由部署方管理。备份目录应保留管理员访问控制。
 
 ```powershell
@@ -193,6 +195,20 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `WorksDocumentClient.ExportPortabilityAsync` 将文档所有者可获取的原件、当前版本及可生成的标准格式写入宿主流。`ReadPortabilityManifestAsync` 读取各版本的路径、格式、摘要、现行授权、回收状态和省略原因。资源随各版本文件嵌入，历史中间版本可通过版本接口获取。现有文档格式存在保真差异时，归档清单记录省略原因，宿主可通过 `AllowLoss` 明确允许相应转换。
 
+### 断点上传
+
+| 方式 | 路径 | 请求与结果 |
+| --- | --- | --- |
+| POST | `/v1/documents/uploads` | 提交 `RemoteBeginDocumentUpload`，返回已确认字节、分块上限及有效期。重复提交已归档的文件时返回文档 |
+| PUT | `/v1/documents/uploads/{id}/chunks/{offset}` | 按字节偏移写入内容，提供 `Content-Length` 和 `X-Works-Chunk-Sha256`，响应为更新后的回执 |
+| POST | `/v1/documents/uploads/{id}/complete` | 校验全部内容和文件格式，再发布原始修订。相同上传再次完成时返回同一文档 |
+| DELETE | `/v1/documents/uploads/{id}` | 释放暂存文件和配额 |
+| POST | `/v1/documents/uploads/cancel` | 提交 `RemoteCancelDocumentUpload`，按原始幂等键释放暂存 |
+
+服务每次根据现行凭据验证租户与主体。暂存回执绑定发起账户、文件摘要、原始属性和幂等键。重试相同分块可再次取得回执，分块冲突或跳过未确认区间返回 `409`。服务先持久化分块字节，再记录确认位置。服务重启后恢复确认位置，重试时重新写入未确认的部分。
+
+每个文件上限 96 MiB，每个分块上限 4 MiB。待上传记录在最后一次接收新字节 24 小时后过期。服务最多同时保留 128 条待上传记录，每个账户最多 8 条。暂存按文件的声明大小计费，默认全局 768 MiB、每个租户 256 MiB。可分别用 `JALIUM_WORKS_UPLOAD_STORE_MIB` 和 `JALIUM_WORKS_UPLOAD_TENANT_MIB` 配置。达到配额时返回 `507 UPLOAD_QUOTA`，完成、放弃或清理过期会释放暂存预算。 [SDK 调用方式](SDK.md#断点上传)
+
 ## 审计与诊断
 
 审计覆盖经过身份验证的文档导入、读取、搜索、编辑、版本恢复、下载、授权和撤权，以及转换作业的提交、取消、重放、执行和下载。事件包含主体标识、操作、时间、阶段、结果及追踪标识。服务取得文档或作业标识后会关联资源，文档操作在取得对应修订时记录修订号。文档权限变更还可记录授权对象和角色。
@@ -222,4 +238,4 @@ PDF 到 DOCX 的任务使用 `format=Docx&allowLoss=true`，从文字层生成�
 
 `eng/Verify-ServiceFileSpace.ps1` 接收 `-ServerPath`、`-WorkerPath`、`-SdkSamplePath` 和 `-OutputDirectory`。它为环回服务和 SDK 样例提供临时测试身份，验证稳定文档 ID、授权隔离、修订冲突、回收和重名恢复，并在服务重启后复查记录。
 
-`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、批注锚点与回复、修订冲突、幂等重试、撤销、重启，以及审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。草稿用例覆盖断网、丢失回执、磁盘写入失败、授权匹配及撤权。为 Native AOT 探针添加 `-RequireNative`。
+`eng/Verify-ServiceAccessLinks.ps1` 使用 `eng/acceptance/SharedLinks` 构建的 SDK 探针，接收 `-ServerPath`、`-WorkerPath`、`-ProbePath` 和 `-OutputDirectory`。它验证文件与目录权限、密码、到期、预览、批注锚点与回复、修订冲突、幂等重试、撤销、重启，以及审计记录中的凭据排除。目录用例还覆盖团队文件的所有权隔离、目录内外移动、回收与删除。草稿用例覆盖断网、丢失回执、磁盘写入失败、授权匹配及撤权。上传用例模拟丢失回执和重启，验证只补传缺失字节、文件属性、完整校验和暂存配额。为 Native AOT 探针添加 `-RequireNative`。

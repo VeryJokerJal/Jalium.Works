@@ -21,8 +21,10 @@ if (string.IsNullOrWhiteSpace(builder.Configuration["urls"]))
 builder.Services.AddSingleton(configuration);
 builder.Services.AddSingleton<ConversionQueue>();
 builder.Services.AddSingleton<DocumentArchive>();
+builder.Services.AddSingleton<DocumentUploadStore>();
 builder.Services.AddSingleton<ServiceAuditJournal>();
 builder.Services.AddHostedService(services => services.GetRequiredService<ConversionQueue>());
+builder.Services.AddHostedService(services => services.GetRequiredService<DocumentUploadStore>());
 builder.Services.AddRateLimiter(options =>
 {
     options.RejectionStatusCode = 429;
@@ -144,6 +146,7 @@ app.UseRateLimiter();
 ServicePrincipal Principal(HttpContext context) => (ServicePrincipal)context.Items[subjectKey]!;
 
 DocumentRoutes.Map(app, Principal);
+DocumentUploadRoutes.Map(app, Principal);
 SharedRoutes.Map(app, Principal, context => context.Items[subjectKey] as ServicePrincipal);
 PresenceRoutes.Map(app, Principal);
 FileSpaceRoutes.Map(app, Principal);

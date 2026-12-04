@@ -32,10 +32,7 @@ internal static class DocumentRoutes
             var encoded = context.Request.Headers["X-Works-Filename"].ToString();
             if (encoded.Length is 0 or > 768)
                 throw DocumentArchive.Invalid("文件名提示无效。");
-            string name = Uri.UnescapeDataString(encoded).Trim();
-            if (name.Length is 0 or > 160 || name is "." or ".." || name.IndexOfAny(['/', '\\', ':', '<', '>', '"', '|', '?', '*']) >= 0 ||
-                name.Any(char.IsControl))
-                throw DocumentArchive.Invalid("文件名提示无效。");
+            string name = DocumentArchive.ImportName(Uri.UnescapeDataString(encoded));
             var result = await archive.CreateAsync(principal(context), name, key, context.Request.Body, ReadSourceFile(context), token);
             ServiceAuditScope.SetResource(context, result.Id, result.CurrentVersion.Revision);
             return TypedResults.Created($"/v1/documents/{result.Id:D}", result);

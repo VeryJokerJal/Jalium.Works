@@ -14,13 +14,18 @@ internal sealed class ServiceConfiguration
     public string Root { get; }
     public string Worker { get; }
     public int Parallelism { get; }
+    internal long UploadStoreBytes { get; }
+    internal long UploadTenantBytes { get; }
 
-    private ServiceConfiguration(string root, string worker, int parallelism, Dictionary<string, ServicePrincipal> principals)
+    private ServiceConfiguration(string root, string worker, int parallelism, Dictionary<string, ServicePrincipal> principals,
+        long uploadStoreBytes, long uploadTenantBytes)
     {
         Root = root;
         Worker = worker;
         Parallelism = parallelism;
         _principals = principals;
+        UploadStoreBytes = uploadStoreBytes;
+        UploadTenantBytes = Math.Min(uploadTenantBytes, uploadStoreBytes);
     }
 
     internal static ServiceConfiguration Load(IConfiguration values)
@@ -35,7 +40,10 @@ internal sealed class ServiceConfiguration
         var principals = ReadKeyEntries(authPath).ToDictionary(entry => entry.TokenSha256.ToUpperInvariant(),
             entry => new ServicePrincipal(entry.TenantId, entry.SubjectId), StringComparer.Ordinal);
         int concurrency = int.TryParse(values["JALIUM_WORKS_WORKERS"], out var budget) ? Math.Clamp(budget, 1, 4) : 2;
-        return new ServiceConfiguration(root, worker, concurrency, principals);
+        long Mebibytes(string name, int fallback) =>
+            (int.TryParse(values[name], out int amount) ? Math.Clamp(amount, 1, 4096) : fallback) * 1024L * 1024;
+        return new ServiceConfiguration(root, worker, concurrency, principals,
+            Mebibytes("JALIUM_WORKS_UPLOAD_STORE_MIB", 768), Mebibytes("JALIUM_WORKS_UPLOAD_TENANT_MIB", 256));
     }
 
     internal static KeyEntry[] ReadKeyEntries(string authPath)

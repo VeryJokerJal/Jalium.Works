@@ -62,6 +62,7 @@ function Start-Service([string] $Name) {
     $child = Launch $server "--urls $origin" @{
         JALIUM_WORKS_SERVICE_KEYS = $keyFile; JALIUM_WORKS_SERVICE_DATA = $data
         JALIUM_WORKS_WORKER = $worker; Logging__LogLevel__Default = 'Warning'
+        JALIUM_WORKS_UPLOAD_STORE_MIB = '768'; JALIUM_WORKS_UPLOAD_TENANT_MIB = '256'
     } $Name
     for ($attempt = 0; $attempt -lt 100 -and !$child.HasExited; $attempt++) {
         try {
@@ -143,6 +144,11 @@ try {
     Stop-OwnedProcess $service
     $service = Start-Service 'offline-files-service'
     Verify 'offline-files' '--offline-files'
+    Verify 'upload-pause' '--upload-pause'
+    Stop-OwnedProcess $service
+    Verify 'upload-crash-tail' '--upload-crash-tail'
+    $service = Start-Service 'uploads-restart'
+    Verify 'upload-resume' '--upload-resume'
 }
 finally { Stop-OwnedProcess $service }
 

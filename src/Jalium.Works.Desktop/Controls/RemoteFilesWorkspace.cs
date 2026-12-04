@@ -26,13 +26,14 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(Choice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FileRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(OfflineRow))]
-    public RemoteFilesWorkspace(string copyDirectory, string offlineDirectory, Func<string, Task> openCopy,
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(UploadRow))]
+    public RemoteFilesWorkspace(string workspaceDirectory, Func<string, Task> openCopy,
         Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline, Func<SharedDocumentConnection, CancellationToken, Task> openSharedEditor,
         Func<Stream, string, SharedDocumentPreview, CancellationToken, Task> openSharedPreview)
     {
         _openSharedEditor = openSharedEditor;
         _openSharedPreview = openSharedPreview;
-        _view = new(this, copyDirectory, offlineDirectory, openCopy, openOffline, _lifetime.Token);
+        _view = new(this, workspaceDirectory, openCopy, openOffline, _lifetime.Token);
         Unloaded += OnUnloaded;
     }
 
@@ -75,6 +76,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
     private sealed partial class View : Bindable, IDisposable
     {
+        private static readonly TimeSpan OperationTimeout = TimeSpan.FromMinutes(2);
         private readonly RemoteFilesWorkspace _owner;
         private readonly string _copyDirectory;
         private readonly Func<string, Task> _openCopy;
@@ -90,14 +92,15 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         private FileList _list = FileList.Personal;
         private string _endpoint = "http://127.0.0.1:5184/", _profile = "default", _status = "", _query = "", _newName = "", _fileName = "", _subject = "";
 
-        internal View(RemoteFilesWorkspace owner, string copyDirectory, string offlineDirectory, Func<string, Task> openCopy,
+        internal View(RemoteFilesWorkspace owner, string workspaceDirectory, Func<string, Task> openCopy,
             Func<Stream, WorksOfflineFile, CancellationToken, Task> openOffline, CancellationToken lifetime)
         {
             _owner = owner;
-            _copyDirectory = copyDirectory;
+            _copyDirectory = Path.Combine(workspaceDirectory, "ServiceCopies");
             _openCopy = openCopy;
             _lifetime = lifetime;
-            _offlineCache = new(offlineDirectory);
+            _offlineCache = new(Path.Combine(workspaceDirectory, "OfflineFiles"));
+            _uploadDirectory = Path.Combine(workspaceDirectory, "PendingUploads");
             _openOffline = openOffline;
             ToggleOffline = Command(ToggleOfflineAsync, () => true);
             SaveOffline = Command(PinOfflineAsync, () => ActiveFile && _files is not null);
@@ -241,6 +244,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 _files = new(candidate, credentials);
                 _documents = new(candidate, credentials);
                 ApplySnapshot(snapshot);
+                await LoadUploadQueueAsync(token);
                 Status = "已连接文件空间。";
             }
             finally { if (!ReferenceEquals(candidate, _http)) candidate.Dispose(); }
@@ -254,6 +258,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             _files = null;
             _documents = null;
             _snapshot = null;
+            SetUploadQueue([]);
             _selected = null;
             _team = _folder = null;
             _list = FileList.Personal;
@@ -265,7 +270,11 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
 
         private async Task RefreshAsync(CancellationToken token)
         {
-            if (_files is { } files) ApplySnapshot(await files.GetAsync(token));
+            if (_files is { } files)
+            {
+                ApplySnapshot(await files.GetAsync(token));
+                await LoadUploadQueueAsync(token);
+            }
         }
 
         private void ApplySnapshot(RemoteFileSpaceSnapshot next)
@@ -467,19 +476,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
                 Filter = $"办公文档|*.docx;{WorkbookPackageFormat.OpenWorkbookPatterns};{WorkspaceModel.PresentationPatterns};*.pdf;*.jwork|所有文件|*.*"
             };
             if (dialog.ShowDialog(window) != true) return;
-            var document = await (_documents ?? throw NotConnected()).ImportFileAsync(dialog.FileName, Guid.NewGuid(), token);
-            await RefreshAsync(token);
-            if (_team is not null || _folder is not null)
-            {
-                try { await ChangeAsync(new MoveRemoteFile(document.Id, _team, _folder), token); }
-                catch (WorksSdkException error) when (error.Diagnostic.Code is "FILE_NAME_CONFLICT" or "FILE_SPACE_REVISION_CONFLICT")
-                {
-                    Status = "文档已上传到个人文件。刷新后可重新选择目标位置。";
-                    return;
-                }
-            }
-            if (_snapshot?.Files.FirstOrDefault(value => value.DocumentId == document.Id) is { } file) Select(file);
-            Status = "文档已上传。";
+            await StartUploadAsync(dialog.FileName, token);
         }
 
         private async Task FetchCopyAsync(bool openInEditor, CancellationToken token)
@@ -531,7 +528,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
         {
             if (_operation is not null || _lifetime.IsCancellationRequested) return;
             using var source = CancellationTokenSource.CreateLinkedTokenSource(_lifetime);
-            source.CancelAfter(TimeSpan.FromMinutes(2));
+            source.CancelAfter(OperationTimeout);
             _operation = source;
             Notify(nameof(BusyVisible));
             Requery();
@@ -540,10 +537,14 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             catch (OperationCanceledException)
             {
                 if (!_lifetime.IsCancellationRequested)
-                    Status = _transferProgress is { CompletedBytes: > 0 } ? "下载已暂停。重新下载到相同位置或同步离线文件可继续。" : "操作已取消或超时。";
+                    Status = _uploading ? "上传已暂停，可在待上传列表继续。" :
+                        _transferProgress is { CompletedBytes: > 0 } ? "下载已暂停。重新下载到相同位置或同步离线文件可继续。" : "操作已取消或超时。";
             }
-            catch (Exception error) when (_transferProgress is { CompletedBytes: > 0 } && error is IOException or HttpRequestException)
-            { Status = "下载中断。检查网络和磁盘空间后可继续下载。"; }
+            catch (Exception error) when ((_uploading || _transferProgress is { CompletedBytes: > 0 }) && error is IOException or HttpRequestException)
+            {
+                Status = _uploading ? "上传中断。检查网络和原文件后，可在待上传列表继续。" :
+                    "下载中断。检查网络和磁盘空间后可继续下载。";
+            }
             catch (Exception error) when (error is ArgumentException or IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or HttpRequestException)
             { Status = error is InvalidDataException or InvalidOperationException ? error.Message : "文件空间操作未完成，请检查连接、地址和本地权限。"; }
             finally
@@ -565,6 +566,7 @@ internal sealed partial class RemoteFilesWorkspace : Control, IDisposable
             foreach (var item in Rows) item.Open.Requery();
             foreach (var item in Destinations) item.Open.Requery();
             foreach (var item in OfflineRows) { item.Open.Requery(); item.Remove.Requery(); }
+            foreach (var item in UploadRows) { item.Continue.Requery(); item.Discard.Requery(); }
         }
 
         public void Dispose() => _http?.Dispose();

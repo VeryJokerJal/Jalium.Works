@@ -46,6 +46,21 @@ if (args.Contains("--offline-files"))
     await OfflineFileSpaceProof.VerifyAsync(origin, ownerHttp, memberHttp, anonymousHttp, folder);
     return;
 }
+if (args.Contains("--upload-pause"))
+{
+    await ResumableUploadProof.PauseAsync(ownerHttp, folder);
+    return;
+}
+if (args.Contains("--upload-crash-tail"))
+{
+    await ResumableUploadProof.AddCrashTailAsync(folder);
+    return;
+}
+if (args.Contains("--upload-resume"))
+{
+    await ResumableUploadProof.ResumeAsync(ownerHttp, memberHttp, foreignHttp, anonymousHttp, folder);
+    return;
+}
 if (args.Contains("--presentation-merge"))
 {
     await SharedPresentationMergeProof.VerifyAsync(origin, ownerHttp, memberHttp, folder);

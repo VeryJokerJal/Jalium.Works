@@ -29,7 +29,7 @@ internal sealed partial class DocumentArchive
     }
 
     internal async Task<RemoteDocument> CreateAsync(ServicePrincipal caller, string name, Guid key, Stream input,
-        RemoteSourceFileProperties? sourceFile, CancellationToken token)
+        RemoteSourceFileProperties? sourceFile, CancellationToken token, string? expectedDigest = null)
     {
         if (key == Guid.Empty) throw Invalid("创建文档需要幂等键。");
         Guid id = NewDocumentId(caller, key);
@@ -37,8 +37,9 @@ internal sealed partial class DocumentArchive
         try
         {
             string sha256 = await ConversionQueue.WriteInput(input, temporary, token);
-            string signature = sourceFile is null ? $"import:{name}:{sha256}" :
-                FormattableString.Invariant($"import:{name}:{sha256}:{sourceFile.LastModifiedAt.UtcTicks}:{sourceFile.IsReadOnly}");
+            if (expectedDigest is not null && !string.Equals(sha256, expectedDigest, StringComparison.Ordinal))
+                throw Error(422, "UPLOAD_INTEGRITY", "上传文件的完整摘要与原始记录不符。", "放弃这项待上传文件，核对原文件后重新上传。");
+            string signature = ImportSignature(name, sha256, sourceFile);
             var priorImport = await Locked(() => FindImportAsync(caller.TenantId, id, token), token);
             if (priorImport is not null) return ImportReplay(priorImport, caller, signature);
             await using var session = await OpenAsync(temporary, name, true, token);
@@ -302,6 +303,31 @@ internal sealed partial class DocumentArchive
         return Describe(record, RemoteDocumentRole.Owner);
     }
 
+    internal Task<RemoteDocument?> ReadCompletedUploadAsync(ServicePrincipal caller, Guid id, RemoteDocumentUploadSource? expected,
+        CancellationToken token) => Locked(async () =>
+    {
+        var record = await FindImportAsync(caller.TenantId, id, token);
+        if (record is null || record.Owner != caller.SubjectId || NewDocumentId(caller, record.Versions[0].Key) != id)
+            return null;
+        if (expected is not null && (record.Versions[0].Public.Bytes != expected.Bytes ||
+            record.Versions[0].Signature != ImportSignature(expected.Name, expected.Sha256, expected.SourceFile)))
+            throw Conflict();
+        return Describe(record, RemoteDocumentRole.Owner);
+    }, token);
+
+    private static string ImportSignature(string name, string sha256, RemoteSourceFileProperties? sourceFile) =>
+        sourceFile is null ? $"import:{name}:{sha256}" :
+            FormattableString.Invariant($"import:{name}:{sha256}:{sourceFile.LastModifiedAt.UtcTicks}:{sourceFile.IsReadOnly}");
+
+    internal static string ImportName(string? name)
+    {
+        name = name?.Trim();
+        if (name is not { Length: > 0 and <= 160 } || name is "." or ".." ||
+            name.IndexOfAny(['/', '\\', ':', '<', '>', '"', '|', '?', '*']) >= 0 || name.Any(char.IsControl))
+            throw Invalid("文件名提示无效。");
+        return name;
+    }
+
     private static RemoteDocumentVersion? Replay(ArchiveDocument record, ServicePrincipal caller, Guid key, string signature)
     {
         var previous = record.Versions.FirstOrDefault(version => version.Key == key && version.Public.CreatedBy == caller.SubjectId);
@@ -355,7 +381,7 @@ internal sealed partial class DocumentArchive
     private string Index(Guid tenant, Guid id) => Path.Combine(Folder(tenant, id), "versions.json");
     private string Blob(ArchiveDocument doc, string digest) => Path.Combine(Folder(doc.Tenant, doc.Id), $"{digest}.snapshot");
     private static bool IsDigest(string digest) => digest is { Length: 64 } && digest.All(Uri.IsHexDigit);
-    private static Guid NewDocumentId(ServicePrincipal caller, Guid key)
+    internal static Guid NewDocumentId(ServicePrincipal caller, Guid key)
         => new(SHA256.HashData(Encoding.UTF8.GetBytes($"{caller.TenantId:N}/{caller.SubjectId:N}/{key:N}")).AsSpan(0, 16));
 
     internal static JobFailure Invalid(string message) => Error(400, "INVALID_ARGUMENT", message, "检查请求参数。");
