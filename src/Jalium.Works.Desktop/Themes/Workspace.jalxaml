@@ -292,8 +292,9 @@
                 </StackPanel>
               </Border>
             </StackPanel>
-            <Border x:Name="PART_TabDropMarker" Width="4" Height="28" CornerRadius="2"
-                    Background="{DynamicResource Works.TabActive}" Visibility="Collapsed" />
+            <Border x:Name="PART_TabDropMarker" Width="6" Height="30" CornerRadius="3" BorderThickness="1"
+                    Background="{DynamicResource Works.TabActive}" BorderBrush="{DynamicResource Works.TabActiveInk}"
+                    Visibility="Collapsed" />
           </Canvas>
         </Grid>
       </ControlTemplate>
