@@ -56,9 +56,7 @@ public partial class WorkspaceControl
             TabHeaderFromSource(e.OriginalSource) is not { DataContext: DocumentTab tab } header || !model.CanMoveTab(tab))
             return;
 
-        var tabOrigin = _tabItems.ItemContainerGenerator.ContainerFromItem(tab) is FrameworkElement container
-            ? container.TranslatePoint(new Point(), this) : position;
-        _tabDrag = new TabDrag(model, tab, header, position, position.X - tabOrigin.X);
+        _tabDrag = new TabDrag(model, tab, header, position, e.GetPosition(header).X);
     }
 
     protected override void OnPreviewMouseMove(MouseEventArgs e)
@@ -110,6 +108,8 @@ public partial class WorkspaceControl
         }
         else if (drop.CanDrop(drag.Tab))
         {
+            // An edge-scroll tick can leave the tab containers waiting for their next arrange pass.
+            drop.Workspace._tabItems!.UpdateLayout();
             int index = drop.Workspace.FindTabSlot(drop, drag.Tab).Index;
             _ = drag.Model.Run(() => ReferenceEquals(drop.Workspace, this)
                 ? drag.Model.ReorderTabAsync(drag.Tab, index)
@@ -253,11 +253,11 @@ public partial class WorkspaceControl
             empty.Opacity = canInsert && drag.Target?.Model.Tabs.Count == 0 ? 1 : 0;
         if (_tabDragPreview is { } preview)
         {
-            preview.DataContext = drag.Tab;
+            if (!ReferenceEquals(preview.DataContext, drag.Tab)) preview.DataContext = drag.Tab;
             preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
             // The detach hint changes the size before the canvas's next layout pass.
             preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 16, 103), 4,
+            double left = Math.Clamp(position.X - Math.Clamp(drag.GrabX, 0, preview.DesiredSize.Width), 4,
                 Math.Max(4, ActualWidth - preview.DesiredSize.Width - 4));
             double previewHeight = preview.DesiredSize.Height;
             double bottom = Math.Max(4, ActualHeight - previewHeight - 4);

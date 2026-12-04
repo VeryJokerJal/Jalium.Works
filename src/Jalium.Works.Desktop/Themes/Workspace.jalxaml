@@ -41,9 +41,6 @@
           <DataTrigger Binding="{Binding IsModifiedFile}" Value="True">
             <Setter TargetName="PendingOutline" Property="StrokeDashArray" Value="8,3.5" />
           </DataTrigger>
-          <DataTrigger Binding="{Binding IsDragging}" Value="True">
-            <Setter TargetName="TabFace" Property="Opacity" Value="0.46" />
-          </DataTrigger>
           <Trigger Property="IsKeyboardFocused" Value="True">
             <Setter TargetName="TabPlate" Property="StrokeThickness" Value="2" />
             <Setter TargetName="PendingOutline" Property="StrokeThickness" Value="2" />
@@ -84,7 +81,6 @@
             <Setter TargetName="CloseIcon" Property="Opacity" Value="1" />
           </Trigger>
           <Trigger Property="IsEnabled" Value="False"><Setter TargetName="CloseTarget" Property="Opacity" Value="0.4" /></Trigger>
-          <DataTrigger Binding="{Binding IsDragging}" Value="True"><Setter TargetName="CloseTarget" Property="Opacity" Value="0.46" /></DataTrigger>
         </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
@@ -96,6 +92,15 @@
 
   <DataTemplate x:Key="Works.EditorTab">
     <Grid Height="43" Margin="0,0,2,0">
+      <Grid.Style>
+        <Style TargetType="{x:Type Grid}">
+          <Style.Triggers>
+            <DataTrigger Binding="{Binding IsDragging}" Value="True">
+              <Setter Property="Opacity" Value="0.46" />
+            </DataTrigger>
+          </Style.Triggers>
+        </Style>
+      </Grid.Style>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*" />
         <ColumnDefinition Width="30" />
@@ -275,26 +280,18 @@
                   Margin="12,6" Opacity="0" IsHitTestVisible="False" CornerRadius="12" BorderThickness="1"
                   BorderBrush="{DynamicResource Works.TabActiveEdge}" Background="{DynamicResource Works.TabRail}" />
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
-            <Border x:Name="PART_TabDragPreview" MaxWidth="336" Padding="12,7" Visibility="Collapsed"
-                    CornerRadius="9" BorderThickness="1" BorderBrush="{DynamicResource Works.TabActiveEdge}"
-                    Background="{DynamicResource Works.TabActive}">
-              <DockPanel LastChildFill="True">
-                <widgets:WorkGlyph DockPanel.Dock="Left" FontSize="17" Margin="0,0,8,0" Text="{Binding Icon}"
-                                   Foreground="{DynamicResource Works.TabActiveInk}" />
-                <Border x:Name="PART_TabDetachHint" DockPanel.Dock="Right" Padding="5,2" Margin="12,0,0,0"
-                        VerticalAlignment="Center" Visibility="Collapsed" CornerRadius="5" BorderThickness="1"
-                        BorderBrush="{DynamicResource Works.TabActiveInk}">
-                  <StackPanel Orientation="Horizontal">
-                    <widgets:WorkGlyph Text="&#xE8A7;" FontSize="11" Margin="0,0,4,0"
-                                       Foreground="{DynamicResource Works.TabActiveInk}" />
-                    <TextBlock Text="松手打开新窗口" FontSize="11" VerticalAlignment="Center"
-                               Foreground="{DynamicResource Works.TabActiveInk}" />
-                  </StackPanel>
-                </Border>
-                <TextBlock Text="{Binding ViewTitle}" TextTrimming="CharacterEllipsis" MaxWidth="202" FontSize="13"
-                           FontWeight="SemiBold" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabActiveInk}" />
-              </DockPanel>
-            </Border>
+            <StackPanel x:Name="PART_TabDragPreview" Visibility="Collapsed">
+              <widgets:WorkButton Style="{StaticResource Works.DocumentTabButton}" Height="43" HorizontalAlignment="Left"
+                                  Icon="{Binding Icon}" Content="{Binding ViewTitle}" IsCurrent="True" Focusable="False" IsTabStop="False" />
+              <Border x:Name="PART_TabDetachHint" HorizontalAlignment="Left" Margin="7,4,0,0" Padding="9,4"
+                      Visibility="Collapsed" CornerRadius="7" BorderThickness="1"
+                      BorderBrush="{DynamicResource Works.TabEdge}" Background="{DynamicResource Works.TabRail}">
+                <StackPanel Orientation="Horizontal">
+                  <widgets:WorkGlyph Text="&#xE8A7;" FontSize="13" Margin="0,0,6,0" Foreground="{DynamicResource Works.TabInk}" />
+                  <TextBlock Text="松手打开新窗口" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabInk}" />
+                </StackPanel>
+              </Border>
+            </StackPanel>
             <Border x:Name="PART_TabDropMarker" Width="4" Height="28" CornerRadius="2"
                     Background="{DynamicResource Works.TabActive}" Visibility="Collapsed" />
           </Canvas>
