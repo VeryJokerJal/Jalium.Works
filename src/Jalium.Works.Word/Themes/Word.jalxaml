@@ -1080,137 +1080,168 @@
           <DockPanel Grid.Row="3" Grid.Column="1" LastChildFill="True" Visibility="{Binding EditingVisibility}">
             <Border DockPanel.Dock="Right" Width="310" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Pictures.Visibility}">
-              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="15,14,15,16">
-                  <DockPanel Margin="0,0,0,9">
-                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
-                                      Command="{Binding Pictures.CloseCommand}" AccessibleName="关闭图片属性" />
-                    <TextBlock Style="{StaticResource Works.SectionTitle}" Text="图片属性" FontSize="18" VerticalAlignment="Center" />
+              <DockPanel>
+                <Border DockPanel.Dock="Bottom" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0"
+                        Background="{DynamicResource Works.Paper}" Padding="14,10">
+                  <DockPanel LastChildFill="False">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用图片" Height="34" Command="{Binding Pictures.Apply}" />
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="复制图片" Height="34" Command="{Binding Pictures.Copy}" />
+                    <sdk:WorkButton DockPanel.Dock="Left" Content="删除图片" Height="34" Margin="6,0,0,0" Command="{Binding Pictures.Delete}" />
                   </DockPanel>
-                  <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                          CornerRadius="7" Padding="10,5" Margin="0,0,0,13">
-                    <DockPanel LastChildFill="True">
-                      <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                        <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Pictures.Previous}" AccessibleName="上一张正文图片" />
-                        <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Pictures.Next}" AccessibleName="下一张正文图片" />
-                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="定位" Height="28" Command="{Binding Pictures.Locate}"
-                                          automation:AutomationProperties.Name="定位正文图片" />
-                      </StackPanel>
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pictures.Position}" VerticalAlignment="Center" />
+                </Border>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel Margin="15,14,15,16">
+                    <DockPanel Margin="0,0,0,9">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                        Command="{Binding Pictures.CloseCommand}" AccessibleName="关闭图片属性" />
+                      <TextBlock Style="{StaticResource Works.SectionTitle}" Text="图片属性" FontSize="18" VerticalAlignment="Center" />
                     </DockPanel>
-                  </Border>
-                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替代文字" Margin="0,0,0,5" />
-                  <TextBox Style="{StaticResource Works.Field}" Height="51" Padding="7" VerticalContentAlignment="Top" TextWrapping="Wrap"
-                           Text="{Binding Pictures.AltText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                           MaxLength="4096" automation:AutomationProperties.Name="图片替代文字" />
-                  <Grid Margin="0,12,0,11">
-                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                    <StackPanel Margin="0,0,5,0">
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="宽度（磅）" Margin="0,0,0,4" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                               Text="{Binding Pictures.Width, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片宽度" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="1" Margin="3,0,3,0">
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="高度（磅）" Margin="0,0,0,4" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                               Text="{Binding Pictures.Height, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片高度" />
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Margin="5,0,0,0">
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="旋转（°）" Margin="0,0,0,4" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                               Text="{Binding Pictures.Rotation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片旋转" />
-                    </StackPanel>
-                  </Grid>
-                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,12">
-                    <StackPanel>
-                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文字环绕" Margin="0,0,0,6" />
-                      <ComboBox Style="{StaticResource Works.PictureSelect}" Height="35" IsEnabled="{Binding Pictures.IsEditable}"
-                                SelectedIndex="{Binding Pictures.WrapIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片文字环绕">
-                        <ComboBoxItem Content="嵌入正文" /><ComboBoxItem Content="四周环绕" /><ComboBoxItem Content="上下环绕" />
-                        <ComboBoxItem Content="浮于文字上方" /><ComboBoxItem Content="衬于文字下方" />
-                      </ComboBox>
-                      <StackPanel Visibility="{Binding Pictures.FloatingVisibility}" Margin="0,10,0,0">
-                        <Grid>
-                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                          <StackPanel Margin="0,0,5,0">
-                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向位置" Margin="0,0,0,4" />
-                            <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
-                                      SelectedIndex="{Binding Pictures.HorizontalIndex, Mode=TwoWay}" automation:AutomationProperties.Name="横向位置基准">
-                              <ComboBoxItem Content="栏" /><ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" /><ComboBoxItem Content="字符" />
-                            </ComboBox>
-                            <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
-                                      SelectedIndex="{Binding Pictures.HorizontalAlignmentIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片横向对齐">
-                              <ComboBoxItem Content="按偏移定位" /><ComboBoxItem Content="居左" /><ComboBoxItem Content="居中" /><ComboBoxItem Content="居右" />
-                            </ComboBox>
-                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向偏移（磅）" Margin="0,0,0,4" />
-                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsEnabled="{Binding Pictures.EditHorizontalOffset}"
-                                     Text="{Binding Pictures.AnchorX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片横向偏移" />
-                          </StackPanel>
-                          <StackPanel Grid.Column="1" Margin="5,0,0,0">
-                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向位置" Margin="0,0,0,4" />
-                            <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
-                                      SelectedIndex="{Binding Pictures.VerticalIndex, Mode=TwoWay}" automation:AutomationProperties.Name="纵向位置基准">
-                              <ComboBoxItem Content="段落" /><ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" /><ComboBoxItem Content="文字行" />
-                            </ComboBox>
-                            <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
-                                      SelectedIndex="{Binding Pictures.VerticalAlignmentIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片纵向对齐">
-                              <ComboBoxItem Content="按偏移定位" /><ComboBoxItem Content="居上" /><ComboBoxItem Content="居中" /><ComboBoxItem Content="居下" />
-                            </ComboBox>
-                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向偏移（磅）" Margin="0,0,0,4" />
-                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsEnabled="{Binding Pictures.EditVerticalOffset}"
-                                     Text="{Binding Pictures.AnchorY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片纵向偏移" />
-                          </StackPanel>
-                        </Grid>
-                        <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,7,0,0"
-                                  Visibility="{Binding Pictures.WrapSideVisibility}" SelectedIndex="{Binding Pictures.WrapSideIndex, Mode=TwoWay}"
-                                  IsEnabled="{Binding Pictures.IsEditable}" automation:AutomationProperties.Name="环绕文字侧">
-                          <ComboBoxItem Content="两侧" /><ComboBoxItem Content="仅左侧" /><ComboBoxItem Content="仅右侧" /><ComboBoxItem Content="较宽的一侧" />
-                        </ComboBox>
-                        <StackPanel Orientation="Horizontal" Margin="0,7,0,0">
-                          <CheckBox Content="锁定锚点" IsEnabled="{Binding Pictures.IsEditable}" IsChecked="{Binding Pictures.AnchorLocked, Mode=TwoWay}" Margin="0,0,12,0" />
-                          <CheckBox Content="允许重叠" IsEnabled="{Binding Pictures.IsEditable}" IsChecked="{Binding Pictures.AllowOverlap, Mode=TwoWay}" />
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="7" Padding="10,5" Margin="0,0,0,13">
+                      <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                          <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Pictures.Previous}" AccessibleName="上一张正文图片" />
+                          <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Pictures.Next}" AccessibleName="下一张正文图片" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="定位" Height="28" Command="{Binding Pictures.Locate}"
+                                            automation:AutomationProperties.Name="定位正文图片" />
                         </StackPanel>
-                      </StackPanel>
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="正文显示行内图片和浮动图片的锚点预览。打印预览显示页面排版。" TextWrapping="Wrap" Margin="0,7,0,0" />
-                    </StackPanel>
-                  </Border>
-                  <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,0">
-                    <StackPanel>
-                      <DockPanel Margin="0,0,0,6">
-                        <sdk:WorkButton DockPanel.Dock="Right" Content="还原裁剪" Height="27" Command="{Binding Pictures.ResetCrop}" />
-                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="裁剪（%）" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pictures.Position}" VerticalAlignment="Center" />
                       </DockPanel>
-                      <UniformGrid Columns="4">
-                        <StackPanel Margin="0,0,4,0">
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                                   Text="{Binding Pictures.CropLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪左" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替代文字" Margin="0,0,0,5" />
+                    <TextBox Style="{StaticResource Works.Field}" Height="51" Padding="7" VerticalContentAlignment="Top" TextWrapping="Wrap"
+                             Text="{Binding Pictures.AltText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                             MaxLength="4096" automation:AutomationProperties.Name="图片替代文字" />
+                    <Grid Margin="0,12,0,11">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,5,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="宽度（磅）" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                 Text="{Binding Pictures.Width, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片宽度" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Margin="3,0,3,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="高度（磅）" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                 Text="{Binding Pictures.Height, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片高度" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2" Margin="5,0,0,0">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="旋转（°）" Margin="0,0,0,4" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                 Text="{Binding Pictures.Rotation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片旋转" />
+                      </StackPanel>
+                    </Grid>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,12">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文字环绕" Margin="0,0,0,6" />
+                        <ComboBox Style="{StaticResource Works.PictureSelect}" Height="35" IsEnabled="{Binding Pictures.IsEditable}"
+                                  SelectedIndex="{Binding Pictures.WrapIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片文字环绕">
+                          <ComboBoxItem Content="嵌入正文" /><ComboBoxItem Content="四周环绕" /><ComboBoxItem Content="上下环绕" />
+                          <ComboBoxItem Content="浮于文字上方" /><ComboBoxItem Content="衬于文字下方" />
+                        </ComboBox>
+                        <StackPanel Visibility="{Binding Pictures.FloatingVisibility}" Margin="0,10,0,0">
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,5,0">
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向位置" Margin="0,0,0,4" />
+                              <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
+                                        SelectedIndex="{Binding Pictures.HorizontalIndex, Mode=TwoWay}" automation:AutomationProperties.Name="横向位置基准">
+                                <ComboBoxItem Content="栏" /><ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" /><ComboBoxItem Content="字符" />
+                                <ComboBoxItem Content="段落内容区" />
+                              </ComboBox>
+                              <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
+                                        SelectedIndex="{Binding Pictures.HorizontalAlignmentIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片横向对齐">
+                                <ComboBoxItem Content="按偏移定位" /><ComboBoxItem Content="居左" /><ComboBoxItem Content="居中" /><ComboBoxItem Content="居右" />
+                              </ComboBox>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向偏移（磅）" Margin="0,0,0,4" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="31" IsEnabled="{Binding Pictures.EditHorizontalOffset}"
+                                       Text="{Binding Pictures.AnchorX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片横向偏移" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="1" Margin="5,0,0,0">
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向位置" Margin="0,0,0,4" />
+                              <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
+                                        SelectedIndex="{Binding Pictures.VerticalIndex, Mode=TwoWay}" automation:AutomationProperties.Name="纵向位置基准">
+                                <ComboBoxItem Content="段落" /><ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" /><ComboBoxItem Content="文字行" />
+                              </ComboBox>
+                              <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
+                                        SelectedIndex="{Binding Pictures.VerticalAlignmentIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片纵向对齐">
+                                <ComboBoxItem Content="按偏移定位" /><ComboBoxItem Content="居上" /><ComboBoxItem Content="居中" /><ComboBoxItem Content="居下" />
+                              </ComboBox>
+                              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向偏移（磅）" Margin="0,0,0,4" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="31" IsEnabled="{Binding Pictures.EditVerticalOffset}"
+                                       Text="{Binding Pictures.AnchorY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片纵向偏移" />
+                            </StackPanel>
+                          </Grid>
+                          <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,7,0,0"
+                                    Visibility="{Binding Pictures.WrapSideVisibility}" SelectedIndex="{Binding Pictures.WrapSideIndex, Mode=TwoWay}"
+                                    IsEnabled="{Binding Pictures.IsEditable}" automation:AutomationProperties.Name="环绕文字侧">
+                            <ComboBoxItem Content="两侧" /><ComboBoxItem Content="仅左侧" /><ComboBoxItem Content="仅右侧" /><ComboBoxItem Content="较宽的一侧" />
+                          </ComboBox>
+                          <StackPanel Margin="0,11,0,0" Visibility="{Binding Pictures.WrapDistanceVisibility}">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="环绕间距（磅）" Margin="0,0,0,5" />
+                            <UniformGrid Columns="4">
+                                <StackPanel Margin="0,0,4,0">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左" Margin="0,0,0,4" />
+                                  <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                           Text="{Binding Pictures.DistanceLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片环绕间距左" />
+                                </StackPanel>
+                                <StackPanel Margin="4,0">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="上" Margin="0,0,0,4" />
+                                  <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                           Text="{Binding Pictures.DistanceTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片环绕间距上" />
+                                </StackPanel>
+                                <StackPanel Margin="4,0">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="右" Margin="0,0,0,4" />
+                                  <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                           Text="{Binding Pictures.DistanceRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片环绕间距右" />
+                                </StackPanel>
+                                <StackPanel Margin="4,0,0,0">
+                                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="下" Margin="0,0,0,4" />
+                                  <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                           Text="{Binding Pictures.DistanceBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片环绕间距下" />
+                                </StackPanel>
+                            </UniformGrid>
+                          </StackPanel>
+                          <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                            <CheckBox Content="锁定锚点" IsEnabled="{Binding Pictures.IsEditable}" IsChecked="{Binding Pictures.AnchorLocked, Mode=TwoWay}" Margin="0,0,12,0" />
+                            <CheckBox Content="允许重叠" IsEnabled="{Binding Pictures.IsEditable}" IsChecked="{Binding Pictures.AllowOverlap, Mode=TwoWay}" />
+                          </StackPanel>
                         </StackPanel>
-                        <StackPanel Margin="4,0">
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="上" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                                   Text="{Binding Pictures.CropTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪上" />
-                        </StackPanel>
-                        <StackPanel Margin="4,0">
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="右" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                                   Text="{Binding Pictures.CropRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪右" />
-                        </StackPanel>
-                        <StackPanel Margin="4,0,0,0">
-                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="下" Margin="0,0,0,4" />
-                          <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
-                                   Text="{Binding Pictures.CropBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪下" />
-                        </StackPanel>
-                      </UniformGrid>
-                    </StackPanel>
-                  </Border>
-                  <DockPanel Margin="0,14,0,0" LastChildFill="False">
-                    <sdk:WorkButton DockPanel.Dock="Right" Content="删除图片" Height="32" Command="{Binding Pictures.Delete}" />
-                    <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Primary}" Content="应用图片" Height="32" Command="{Binding Pictures.Apply}" />
-                    <sdk:WorkButton DockPanel.Dock="Left" Content="复制图片" Height="32" Margin="6,0,0,0" Command="{Binding Pictures.Copy}" />
-                  </DockPanel>
-                </StackPanel>
-              </ScrollViewer>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="正文显示行内图片和浮动图片的锚点预览。打印预览显示页面排版。" TextWrapping="Wrap" Margin="0,7,0,0" />
+                      </StackPanel>
+                    </Border>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,0">
+                      <StackPanel>
+                        <DockPanel Margin="0,0,0,6">
+                          <sdk:WorkButton DockPanel.Dock="Right" Content="还原裁剪" Height="27" Command="{Binding Pictures.ResetCrop}" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="裁剪（%）" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <UniformGrid Columns="4">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                     Text="{Binding Pictures.CropLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪左" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="上" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                     Text="{Binding Pictures.CropTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪上" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="右" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                     Text="{Binding Pictures.CropRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪右" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="下" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                     Text="{Binding Pictures.CropBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片裁剪下" />
+                          </StackPanel>
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
             </Border>
             <Border DockPanel.Dock="Right" Width="322" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Navigation.Visibility}">

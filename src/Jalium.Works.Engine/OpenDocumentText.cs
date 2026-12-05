@@ -64,6 +64,7 @@ internal static partial class OpenDocumentText
                 Loss("ODT-METADATA", "文档属性", "文档属性中的标题、主题、关键词或自定义属性可在 ODT 中保留。");
             package.MarkRead("settings.xml");
             package.MarkRead("Thumbnails/thumbnail.png");
+            ReadSemanticMetadata();
             foreach (string path in package.Unread.Take(16))
                 Loss(path.StartsWith("META-INF/", StringComparison.Ordinal) && path.Contains("signatures", StringComparison.OrdinalIgnoreCase)
                         ? "ODT-SIGNATURE" : "ODT-PART", path, "此源包部件未经建模，重建文件时会省略。");
@@ -86,7 +87,7 @@ internal static partial class OpenDocumentText
             {
                 token.ThrowIfCancellationRequested();
                 if (block.Name == Text + "p" || block.Name == Text + "h")
-                    paragraphs.Add(ReadParagraph(block));
+                    paragraphs.Add(ReadParagraph(block, allowFloatingPictures: cell is null));
                 else if (block.Name == Table + "table")
                     ReadTable(block, paragraphs.Count == 0 ? null : paragraphs[^1].Id, cell, depth + 1);
                 else if (block.Name == Text + "list")
@@ -101,7 +102,7 @@ internal static partial class OpenDocumentText
             }
         }
 
-        private TextParagraph ReadParagraph(XElement paragraph, TextListAssignment? numbering = null)
+        private TextParagraph ReadParagraph(XElement paragraph, TextListAssignment? numbering = null, bool allowFloatingPictures = true)
         {
             CountParagraph();
             string? nativeStyle = Attr(paragraph, Text + "style-name");
@@ -121,7 +122,7 @@ internal static partial class OpenDocumentText
                 OutlineLevel = level, Layout = ReadLayout(direct, nativeStyle, inheritedName), Pagination = ReadPagination(direct),
                 Numbering = numbering
             };
-            return ReadInlines(paragraph, format, effective);
+            return ReadInlines(paragraph, format, effective, allowFloatingPictures);
         }
 
         private TextParagraph EmptyParagraph(string key, XElement? persisted = null)

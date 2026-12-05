@@ -93,10 +93,10 @@ internal static partial class OpenDocumentPresentation
                     Value(shape, Draw + "start-shape") is not null || Value(shape, Draw + "end-shape") is not null ||
                     shape.Elements().Any(child => child.Name == Text + "p"))
                     Loss("ODP-CONNECTOR", location, "连接符的路径、附着或文字将转换为直线。");
-                var matrix = Transform.Read(transform);
+                var matrix = OpenDocumentTransform.Read(transform, Length);
                 if (matrix is null) ShapeLoss(location);
-                var start = (matrix ?? Transform.Identity).At(Measure("x1", 0), Measure("y1", 0));
-                var end = (matrix ?? Transform.Identity).At(Measure("x2", 0), Measure("y2", 0));
+                var start = (matrix ?? OpenDocumentTransform.Identity).At(Measure("x1", 0), Measure("y1", 0));
+                var end = (matrix ?? OpenDocumentTransform.Identity).At(Measure("x2", 0), Measure("y2", 0));
                 return new SlideObject(id, SlideObjectKind.Line, LineFrame(start, end), Stroke: ReadStroke(graphic, location, line: true),
                     AlternateText: alternate)
                 {
@@ -329,7 +329,7 @@ internal static partial class OpenDocumentPresentation
         private SlideObject ApplyTransform(SlideObject item, string? raw, string location)
         {
             if (string.IsNullOrWhiteSpace(raw)) return item;
-            var transform = Transform.Read(raw);
+            var transform = OpenDocumentTransform.Read(raw, Length);
             if (transform is not { } matrix)
             {
                 ShapeLoss(location);
@@ -384,51 +384,4 @@ internal static partial class OpenDocumentPresentation
 
     private static LogicalBounds LineFrame((double X, double Y) start, (double X, double Y) end) => new(
         Math.Min(start.X, end.X), Math.Min(start.Y, end.Y), Math.Max(.001, Math.Abs(end.X - start.X)), Math.Max(.001, Math.Abs(end.Y - start.Y)));
-
-    private readonly record struct Transform(double A, double B, double C, double D, double X, double Y)
-    {
-        internal static readonly Transform Identity = new(1, 0, 0, 1, 0, 0);
-        internal (double X, double Y) At(double x, double y) => (A * x + C * y + X, B * x + D * y + Y);
-
-        private Transform Then(Transform other) => new(other.A * A + other.C * B, other.B * A + other.D * B,
-            other.A * C + other.C * D, other.B * C + other.D * D, other.A * X + other.C * Y + other.X, other.B * X + other.D * Y + other.Y);
-
-        internal static Transform? Read(string? raw)
-        {
-            if (raw is null) return Identity;
-            if (raw.Length > 4096) return null;
-            var result = Identity;
-            var rest = raw.AsSpan().Trim();
-            while (!rest.IsEmpty)
-            {
-                int open = rest.IndexOf('('), close = rest.IndexOf(')');
-                if (open <= 0 || close <= open) return null;
-                var name = rest[..open].Trim().ToString();
-                var args = Words(rest[(open + 1)..close].ToString());
-                var next = name switch
-                {
-                    "translate" when args.Length is 1 or 2 => new Transform(1, 0, 0, 1,
-                        Length(args[0], double.NaN), args.Length == 1 ? 0 : Length(args[1], double.NaN)),
-                    "scale" when args.Length is 1 or 2 => new Transform(Number(args[0], double.NaN), 0, 0,
-                        Number(args[^1], double.NaN), 0, 0),
-                    "rotate" when args.Length == 1 => Rotation(args[0]),
-                    "matrix" when args.Length == 6 => new Transform(Number(args[0], double.NaN), Number(args[1], double.NaN),
-                        Number(args[2], double.NaN), Number(args[3], double.NaN), Length(args[4], double.NaN), Length(args[5], double.NaN)),
-                    _ => new Transform(double.NaN, 0, 0, 1, 0, 0)
-                };
-                result = result.Then(next);
-                rest = rest[(close + 1)..].Trim().TrimStart(',').Trim();
-            }
-            return double.IsFinite(result.A) && double.IsFinite(result.B) && double.IsFinite(result.C) &&
-                double.IsFinite(result.D) && double.IsFinite(result.X) && double.IsFinite(result.Y) ? result : null;
-        }
-
-        private static Transform Rotation(string value)
-        {
-            // Impress and PowerPoint serialize bare rotation angles as counterclockwise radians.
-            var (sin, cos) = Math.SinCos(value.EndsWith("deg", StringComparison.Ordinal)
-                ? -Number(value[..^3], double.NaN) * Math.PI / 180 : -Number(value.TrimEnd('r', 'a', 'd'), double.NaN));
-            return new(cos, sin, -sin, cos, 0, 0);
-        }
-    }
 }

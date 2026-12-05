@@ -62,7 +62,7 @@ internal static partial class OpenDocumentText
                     {
                         if (continuationParagraph)
                             Loss("ODT-LIST-PARAGRAPH", "列表", "同一列表项内的续段以独立段落保留。");
-                        paragraphs.Add(ReadParagraph(block, numbered ? new(instance, level) : null));
+                        paragraphs.Add(ReadParagraph(block, numbered ? new(instance, level) : null, allowFloatingPictures: cell is null));
                         numbered = false;
                         continuationParagraph = item.Name == Text + "list-item";
                     }

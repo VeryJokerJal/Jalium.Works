@@ -37,8 +37,6 @@ internal static partial class OpenDocumentText
                 paragraph.Typography is not null || paragraph.SuppressLineNumbering ||
                 paragraph.Layout?.Tabs.Any(tab => tab.Alignment is TextTabAlignment.Clear or TextTabAlignment.Number or TextTabAlignment.Bar) == true)
                 Loss("EXPORT-ODT-PARAGRAPH", "段落", "行内分页分栏符和部分制表或排版规则会简化。");
-            if (paragraph.Runs.Any(run => run.Picture is { } image && (image.Anchor is not null || image.Crop is not null || image.Rotation != 0)))
-                Loss("EXPORT-ODT-PICTURE", "图片", "浮动锚点、裁剪和旋转会在 ODT 副本中映射为原图的行内显示。");
         }
 
         void Loss(string code, string location, string message)

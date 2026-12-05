@@ -637,6 +637,11 @@ public static partial class DocumentStore
             OpenDocumentPresentation.Preview(odp, notices);
         if (document is TextDocument odt && format == DocumentFormat.Odt)
             OpenDocumentText.Preview(odt, notices);
+        if (document is TextDocument anchored && format.IsWordPackage() &&
+            (anchored.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Picture?.Anchor?.Horizontal == TextPictureHorizontalReference.ParagraphContent)) ||
+             anchored.Figures.Any(figure => figure.Anchor.Horizontal == TextPictureHorizontalReference.ParagraphContent)))
+            notices.Add(new("EXPORT-DOCX-PICTURE-ANCHOR", "浮动对象", CompatibilityImpact.PotentialLoss,
+                "相对段落内容区的横向锚点在 Word 包格式中改用栏作为基准。"));
         if (document is TextDocument rtf && format == DocumentFormat.Rtf)
             RichTextFormat.Preview(rtf, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)

@@ -91,6 +91,7 @@ public partial class WordEditor
         private string _name = "", _width = "", _height = "", _rotation = "";
         private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
         private string _anchorX = "0", _anchorY = "0";
+        private string _distanceLeft = "0", _distanceTop = "0", _distanceRight = "0", _distanceBottom = "0";
         private int _wrapIndex, _horizontalIndex, _verticalIndex, _horizontalAlignmentIndex, _verticalAlignmentIndex, _wrapSideIndex;
         private bool _anchorLocked, _allowOverlap = true;
 
@@ -151,10 +152,11 @@ public partial class WordEditor
                 {
                     Notify(nameof(FloatingVisibility));
                     Notify(nameof(WrapSideVisibility));
+                    Notify(nameof(WrapDistanceVisibility));
                 }
             }
         }
-        public int HorizontalIndex { get => _horizontalIndex; set { if (value is >= 0 and <= 3) Change(ref _horizontalIndex, value); } }
+        public int HorizontalIndex { get => _horizontalIndex; set { if (value is >= 0 and <= 4) Change(ref _horizontalIndex, value); } }
         public int VerticalIndex { get => _verticalIndex; set { if (value is >= 0 and <= 3) Change(ref _verticalIndex, value); } }
         public int HorizontalAlignmentIndex
         {
@@ -169,12 +171,17 @@ public partial class WordEditor
         public int WrapSideIndex { get => _wrapSideIndex; set { if (value is >= 0 and <= 3) Change(ref _wrapSideIndex, value); } }
         public string AnchorX { get => _anchorX; set => Change(ref _anchorX, value); }
         public string AnchorY { get => _anchorY; set => Change(ref _anchorY, value); }
+        public string DistanceLeft { get => _distanceLeft; set => Change(ref _distanceLeft, value); }
+        public string DistanceTop { get => _distanceTop; set => Change(ref _distanceTop, value); }
+        public string DistanceRight { get => _distanceRight; set => Change(ref _distanceRight, value); }
+        public string DistanceBottom { get => _distanceBottom; set => Change(ref _distanceBottom, value); }
         public bool AnchorLocked { get => _anchorLocked; set => Change(ref _anchorLocked, value); }
         public bool AllowOverlap { get => _allowOverlap; set => Change(ref _allowOverlap, value); }
         public bool EditHorizontalOffset => IsEditable && HorizontalAlignmentIndex == 0;
         public bool EditVerticalOffset => IsEditable && VerticalAlignmentIndex == 0;
         public Visibility FloatingVisibility => UiState.Visible(WrapIndex > 0);
         public Visibility WrapSideVisibility => UiState.Visible(WrapIndex == 1);
+        public Visibility WrapDistanceVisibility => UiState.Visible(WrapIndex is 1 or 2);
         private Entry? Current => !_entries.IsEmpty && _index < _entries.Length ? _entries[_index] : null;
 
         internal void Refresh(TextDocument document)
@@ -249,7 +256,22 @@ public partial class WordEditor
                     _owner.Report?.Invoke("请输入有效的浮动图片偏移。");
                     return false;
                 }
-                var anchor = entry.Picture.Anchor ?? new TextPictureAnchor(DistanceLeft: 6, DistanceRight: 6);
+                var anchor = entry.Picture.Anchor ?? new TextPictureAnchor();
+                if (WrapIndex is 1 or 2)
+                {
+                    if (!Number(DistanceLeft, out double spacingLeft) || !Number(DistanceTop, out double spacingTop) ||
+                        !Number(DistanceRight, out double spacingRight) || !Number(DistanceBottom, out double spacingBottom) ||
+                        spacingLeft < 0 || spacingTop < 0 || spacingRight < 0 || spacingBottom < 0)
+                    {
+                        _owner.Report?.Invoke("请输入有效的非负环绕间距。");
+                        return false;
+                    }
+                    anchor = anchor with
+                    {
+                        DistanceLeft = spacingLeft, DistanceTop = spacingTop,
+                        DistanceRight = spacingRight, DistanceBottom = spacingBottom
+                    };
+                }
                 next = next with
                 {
                     Anchor = anchor with
@@ -303,12 +325,14 @@ public partial class WordEditor
             Width = Format(picture?.Width); Height = Format(picture?.Height); Rotation = Format(picture?.Rotation);
             CropLeft = Format((picture?.Crop?.Left ?? 0) * 100); CropTop = Format((picture?.Crop?.Top ?? 0) * 100);
             CropRight = Format((picture?.Crop?.Right ?? 0) * 100); CropBottom = Format((picture?.Crop?.Bottom ?? 0) * 100);
-            var anchor = picture?.Anchor ?? new TextPictureAnchor();
+            var anchor = picture?.Anchor ?? new TextPictureAnchor(DistanceLeft: 6, DistanceRight: 6);
             WrapIndex = picture?.Anchor is null ? 0 : (int)anchor.Wrap + 1;
             HorizontalIndex = (int)anchor.Horizontal; VerticalIndex = (int)anchor.Vertical;
             HorizontalAlignmentIndex = (int)anchor.HorizontalAlignment; VerticalAlignmentIndex = (int)anchor.VerticalAlignment;
             WrapSideIndex = (int)anchor.WrapSide;
             AnchorX = Format(anchor.X); AnchorY = Format(anchor.Y);
+            DistanceLeft = Format(anchor.DistanceLeft); DistanceTop = Format(anchor.DistanceTop);
+            DistanceRight = Format(anchor.DistanceRight); DistanceBottom = Format(anchor.DistanceBottom);
             AnchorLocked = anchor.Locked; AllowOverlap = anchor.AllowOverlap;
             _loading = false;
             _changed = false;

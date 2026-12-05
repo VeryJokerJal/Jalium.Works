@@ -117,7 +117,7 @@ public static partial class DocumentOutput
         }
 
         private void PlaceWordPictures(FloatingWordPage page, TextDocument document, TextParagraph paragraph,
-            PageSetup setup, float columnLeft, float columnWidth, float paragraphTop, float points, IEnumerable<TextPiece> pieces,
+            TextParagraphLayout layout, PageSetup setup, float columnLeft, float columnWidth, float paragraphTop, float points, IEnumerable<TextPiece> pieces,
             TextDocumentGrid? grid, float columnTop)
         {
             var pictures = pieces.Select(piece => piece.Picture?.Model).OfType<TextPicture>().Where(picture => picture.Anchor is not null).ToArray();
@@ -163,6 +163,7 @@ public static partial class DocumentOutput
                     TextPictureHorizontalReference.Page => (0d, setup.Width),
                     TextPictureHorizontalReference.Character => ((double)site.X, 0d),
                     TextPictureHorizontalReference.Margin => (setup.Left, (double)bodyWidth),
+                    TextPictureHorizontalReference.ParagraphContent => ParagraphPictureArea(layout, columnLeft, columnWidth),
                     _ => ((double)columnLeft, (double)columnWidth)
                 };
                 var vertical = anchor.Vertical switch
@@ -178,6 +179,12 @@ public static partial class DocumentOutput
                 page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height),
                     new InlinePicture(picture, document.Assets[picture.AssetId], frame)));
             }
+        }
+
+        private static (double Start, double Length) ParagraphPictureArea(TextParagraphLayout layout, float left, float width)
+        {
+            double indent = layout.LeftIndent ?? 0;
+            return (left + indent, Math.Max(1, width - indent - (layout.RightIndent ?? 0)));
         }
 
         private static float Coordinate((double Start, double Length) basis, double objectSize, double offset, TextPictureAlignment alignment) =>

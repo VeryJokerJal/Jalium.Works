@@ -127,7 +127,7 @@ internal sealed class OpenDocumentPackage
 
     internal static byte[] Write(string mediaType, XElement content, XElement styles, XElement? metadata,
         IReadOnlyDictionary<string, (string Media, ImmutableArray<byte> Bytes)> resources, CancellationToken token,
-        IReadOnlyDictionary<string, EmbeddedDocument>? embedded = null)
+        IReadOnlyDictionary<string, EmbeddedDocument>? embedded = null, XElement? metadataGraph = null)
     {
         using var stream = new MemoryStream();
         using (var zip = new ZipArchive(stream, ZipArchiveMode.Create, leaveOpen: true))
@@ -137,12 +137,14 @@ internal sealed class OpenDocumentPackage
             XmlPart("content.xml", content);
             XmlPart("styles.xml", styles);
             if (metadata is not null) XmlPart("meta.xml", metadata);
+            if (metadataGraph is not null) XmlPart("manifest.rdf", metadataGraph);
             XmlPart(ManifestPath, new XElement(Manifest + "manifest",
                 new XAttribute(XNamespace.Xmlns + "manifest", Manifest.NamespaceName), new XAttribute(Manifest + "version", Version),
                 new XElement(Manifest + "file-entry", new XAttribute(Manifest + "full-path", "/"),
                     new XAttribute(Manifest + "media-type", mediaType), new XAttribute(Manifest + "version", Version)),
                 Entry("content.xml", "text/xml"), Entry("styles.xml", "text/xml"),
                 metadata is null ? null : Entry("meta.xml", "text/xml"),
+                metadataGraph is null ? null : Entry("manifest.rdf", "application/rdf+xml"),
                 resources.Select(resource => Entry(resource.Key, resource.Value.Media)),
                 embedded?.Select(document => new[]
                 {

@@ -438,9 +438,9 @@ public static partial class DocumentOutput
                 if (page is null || !placeFigures && !fragment.Pieces.Any(piece => piece.Picture?.Model.Anchor is not null))
                     return page;
                 var planned = page.Copy();
-                PlaceWordPictures(planned, document, flow.Paragraph, setup, left, width, start, flow.Points, fragment.Pieces,
+                PlaceWordPictures(planned, document, flow.Paragraph, flow.Layout, setup, left, width, start, flow.Points, fragment.Pieces,
                     layouts[sectionIndex].DocumentGrid, columnTop);
-                if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, left, width, start);
+                if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, left, width, start, flow.Layout);
                 return planned;
             }
 

@@ -22,7 +22,7 @@ public sealed record TextPicture(Guid Id, Guid AssetId, double Width, double Hei
 
 public readonly record struct TextPictureLayout(double Width, double Height, double ImageWidth, double ImageHeight);
 
-public enum TextPictureHorizontalReference { Column, Page, Margin, Character }
+public enum TextPictureHorizontalReference { Column, Page, Margin, Character, ParagraphContent }
 public enum TextPictureVerticalReference { Paragraph, Page, Margin, Line }
 public enum TextPictureAlignment { Offset, Start, Center, End }
 public enum TextPictureWrap { Square, TopAndBottom, InFrontOfText, BehindText }
@@ -40,6 +40,10 @@ public sealed record TextPictureAnchor(
     double DistanceLeft = 0, double DistanceTop = 0, double DistanceRight = 0, double DistanceBottom = 0,
     bool Locked = false, bool AllowOverlap = true, bool LayoutInCell = true, uint ZOrder = 0)
 {
+    /// <summary>Preserves a character attachment even when both axes use larger reference areas.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AnchorToCharacter { get; init; }
+
     internal bool IsValid => Enum.IsDefined(Horizontal) && Enum.IsDefined(Vertical) && Enum.IsDefined(Wrap) &&
         Enum.IsDefined(WrapSide) && Enum.IsDefined(HorizontalAlignment) && Enum.IsDefined(VerticalAlignment) &&
         ValidOffset(X, HorizontalAlignment) && ValidOffset(Y, VerticalAlignment) && ValidDistance(DistanceLeft) &&

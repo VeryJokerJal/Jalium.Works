@@ -7,7 +7,7 @@ public static partial class DocumentOutput
 {
     private sealed partial class PageRenderer
     {
-        private readonly record struct WordParagraphFlow(TextParagraph Paragraph, TextParagraphPagination Pagination,
+        private readonly record struct WordParagraphFlow(TextParagraph Paragraph, TextParagraphLayout Layout, TextParagraphPagination Pagination,
             float Points, bool Bold, float Above, float Below, ImmutableArray<WordFlowFragment> Fragments);
 
         private readonly record struct WordBodyArea(float Left, float Width, float Top, float Bottom, float PictureHeight,
@@ -68,7 +68,7 @@ public static partial class DocumentOutput
             bool bold = style.Bold ?? appearance.Bold;
             var fragments = WordFlowFragments(ParagraphPieces(paragraph, context.Document.Assets, points,
                 bold, style, context.Styles, measureFloating: true, notes: context.Notes[paragraph.Id], marks: context.Markup?.For(paragraph.Id)));
-            return new(paragraph, pagination, points, bold, (float?)layout.SpaceBefore ?? appearance.Above,
+            return new(paragraph, layout, pagination, points, bold, (float?)layout.SpaceBefore ?? appearance.Above,
                 (float?)layout.SpaceAfter ?? appearance.Below, [.. fragments]);
         }
 

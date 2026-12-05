@@ -94,12 +94,13 @@ internal static partial class OpenDocumentText
             var asset = document.Assets[picture.AssetId];
             string path = $"Pictures/{asset.Id:N}.{(asset.Format == RasterFormat.Png ? "png" : "jpg")}";
             _resources.TryAdd(path, (asset.Format == RasterFormat.Png ? "image/png" : "image/jpeg", asset.Bytes));
-            return new XElement(Draw + "frame", XmlId(picture.Id), Attribute(Draw + "name", IdentityPrefix + picture.Id.ToString("N")),
+            var frame = new XElement(Draw + "frame", XmlId(picture.Id), Attribute(Draw + "name", IdentityPrefix + picture.Id.ToString("N")),
                 Attribute(Text + "anchor-type", "as-char"), LengthAttribute(Svg + "width", picture.Width),
                 LengthAttribute(Svg + "height", picture.Height),
                 new XElement(Draw + "image", Attribute(Link + "href", path), Attribute(Link + "type", "simple"),
                     Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad")),
                 picture.AlternateText.Length == 0 ? null : new XElement(Svg + "desc", picture.AlternateText));
+            return PictureLayout(picture, frame, asset);
         }
     }
 

@@ -14,7 +14,7 @@ internal static partial class OpenDocumentText
         private readonly HashSet<string> _bookmarkNames = new(StringComparer.Ordinal);
         private long _assetBytes;
 
-        private TextParagraph ReadInlines(XElement source, TextParagraph paragraph, Properties basis)
+        private TextParagraph ReadInlines(XElement source, TextParagraph paragraph, Properties basis, bool allowFloatingPictures)
         {
             var runs = ImmutableArray.CreateBuilder<TextRun>();
             var links = ImmutableArray.CreateBuilder<ParagraphLink>();
@@ -89,7 +89,7 @@ internal static partial class OpenDocumentText
                     }
                     else if (child.Name == Draw + "frame")
                     {
-                        if (ReadPicture(child) is not { } picture) continue;
+                        if (ReadPicture(child, allowFloatingPictures) is not { } picture) continue;
                         Space();
                         Flush();
                         runs.Add(TextRun.FromPicture(picture));
@@ -194,7 +194,7 @@ internal static partial class OpenDocumentText
             }
         }
 
-        private TextPicture? ReadPicture(XElement frame)
+        private TextPicture? ReadPicture(XElement frame, bool allowFloating)
         {
             string? href = Attr(frame.Element(Draw + "image"), Link + "href");
             if (OpenDocumentPackage.ResourcePath(href) is not { } path)
@@ -208,7 +208,7 @@ internal static partial class OpenDocumentText
                 if (data is not null)
                 {
                     try { asset = RasterAsset.Read(data); }
-                    catch (InvalidDataException) { asset = null; }
+                    catch (Exception error) when (error is InvalidDataException or NotSupportedException) { asset = null; }
                 }
                 _rasterParts[path] = asset;
             }
@@ -220,14 +220,12 @@ internal static partial class OpenDocumentText
             if (++_pictureId > TextPictures.MaximumPictures) throw new InvalidDataException("ODT 图片数量超出预算。");
             if (_assets.TryAdd(asset.Id, asset) && (_assetBytes += asset.Bytes.Length) > RasterAsset.MaximumTotalBytes)
                 throw new InvalidDataException("ODT 图片资产超出读取预算。");
-            if (Attr(frame, Text + "anchor-type") is not (null or "as-char") || Attr(frame, Draw + "transform") is not null ||
-                _styles.Get("graphic", Attr(frame, Draw + "style-name"))[Fo + "clip"] is not (null or "auto"))
-                Loss("ODT-PICTURE-POSITION", "图片", "浮动锚点、裁剪或变换将映射为行内图片。");
             double width = Math.Clamp(Length(Attr(frame, Svg + "width"), asset.PixelWidth * .75), .01, 14_400);
             double height = Math.Clamp(Length(Attr(frame, Svg + "height"), asset.PixelHeight * .75), .01, 14_400);
             string alternative = frame.Element(Svg + "desc")?.Value ?? frame.Element(Svg + "title")?.Value ?? "";
-            return new TextPicture(Id(frame, $"picture:{_pictureId}"), asset.Id, width, height,
+            var picture = new TextPicture(Id(frame, $"picture:{_pictureId}"), asset.Id, width, height,
                 AlternateText: alternative.Length > 4096 ? alternative[..4096] : alternative);
+            return ReadPictureLayout(frame, picture, asset, allowFloating);
         }
     }
 

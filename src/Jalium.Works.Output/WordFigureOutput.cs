@@ -44,7 +44,7 @@ public static partial class DocumentOutput
         }
 
         private void PlaceWordFigures(FloatingWordPage page, IEnumerable<TextFigure> figures, PageSetup setup, int number,
-            float columnLeft, float columnWidth, float paragraphTop)
+            float columnLeft, float columnWidth, float paragraphTop, TextParagraphLayout layout)
         {
             var clip = new LogicalBounds(0, 0, setup.Width, setup.Height);
             foreach (var figure in figures)
@@ -55,6 +55,7 @@ public static partial class DocumentOutput
                 {
                     TextPictureHorizontalReference.Page => (0d, setup.Width),
                     TextPictureHorizontalReference.Margin => (setup.Left, setup.Width - setup.Left - setup.Right),
+                    TextPictureHorizontalReference.ParagraphContent => ParagraphPictureArea(layout, columnLeft, columnWidth),
                     _ => ((double)columnLeft, (double)columnWidth)
                 };
                 var vertical = anchor.Vertical switch

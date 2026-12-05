@@ -136,7 +136,7 @@ if (!preview.RequiresConfirmation && !preview.RequiresNewDestination)
 
 ## OpenDocument 文字文档
 
-用 `WordSdk.OpenAsync` 打开 ODT，也可通过 `WordSdk.OpenAsync(Stream, WorksOpenOptions)` 按包媒体类型识别。使用同一套段落、查找替换、编号和表格命令编辑。可通过 `.odt` 保存路径写回，或向 `SaveCopyAsync` 传入 `DocumentFormat.Odt`。本格式保留段落与字符样式、合并和嵌套表格、包内 PNG 与 JPEG、文字链接以及页眉页脚。使用 `PreviewSave` 查看旧有复合版式、浮动图片、修订及扩展内容涉及的限制。未编辑的原包可逐字节复制。写出的文档采用 ODF 1.3。 [OpenDocument 包规范](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part2-packages/OpenDocument-v1.3-os-part2-packages.html) · [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
+用 `WordSdk.OpenAsync` 打开 ODT，也可通过 `WordSdk.OpenAsync(Stream, WorksOpenOptions)` 按包媒体类型识别。使用同一套段落、查找替换、编号和表格命令编辑。可通过 `.odt` 保存路径写回，或向 `SaveCopyAsync` 传入 `DocumentFormat.Odt`。本格式保留段落与字符样式、合并和嵌套表格、包内 PNG 与 JPEG、文字链接以及页眉页脚。正文浮动图片可保留段落或字符锚点、绝对偏移和对齐、四边间距、包围及层次、裁剪和旋转。锁定位置与 LibreOffice 的重叠设置随图像保存。使用 `PreviewSave` 查看固定物理页锚点、复杂轮廓、修订及扩展内容涉及的限制。未编辑的原包可逐字节复制。写出的文档采用 ODF 1.3。 [OpenDocument 包规范](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part2-packages/OpenDocument-v1.3-os-part2-packages.html) · [OpenDocument 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
 
 ## RTF 文字文档
 
@@ -387,9 +387,9 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 `session.ExportAsync`、`PdfSdk.ExportArchiveAsync` 和 `PdfSdk.ExportTaggedAsync` 把 Word 的书签起点写为 PDF 命名目的地，并把可见书签按正文顺序加入 PDF 大纲。内部链接和 HTTP、HTTPS、mailto 地址保留可点击区域，范围与固定页面实际绘制的文字一致。选中的 PDF 文档可以经 `PdfSdk.ReadNavigationAsync` 读取大纲、目标页码和位置。缺失书签或本地文件地址的链接以原文字样式呈现，其目标随可编辑文档保存。
 
-`SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、JWORK 和 PDF 支持这一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
+`SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、ODT、JWORK 和固定页面输出使用同一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
-`TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。[浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
+`TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。ODT 的相对段落内容区定位使用 `TextPictureHorizontalReference.ParagraphContent`，另存 DOCX 时由兼容性预览提示将改用栏为基准。对于相对页面定位的 ODT 字符锚点，`AnchorToCharacter` 保留其原生附着方式。桌面「插入 → 图片属性」中的环绕间距以磅为单位。 [浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
 `SetSlides` 可插入带 `SlideTable` 的表格对象，`SetSlideTable` 按幻灯片和对象标识提交已有表格的编辑。`SlideTable.WithCell` 更新合并区域的左上角。行列索引从零开始，`SlideTableRange` 包含两端。插入或删除行列会更新合并范围，合并区域剩余部分会保留原有文字。默认按实际行列尺寸等比例调整对象边界，设置 `ResizeWithTable: false` 可保持外框尺寸。`WorksLayout` 将可见单元格作为表格的辅助功能子节点，并提供单元格命中。[独立示例](../samples/Jalium.Works.Sdk.Headless/SlideTableExample.cs)
 

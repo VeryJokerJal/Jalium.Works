@@ -13,6 +13,7 @@ internal static partial class OpenDocumentText
     {
         private const string PageLayoutName = "WorksPageLayout";
         private const string MasterName = "WorksMasterPage";
+        private const string PictureStyleName = "WorksBodyPicture";
         private readonly TextStyleSheet _sheet = document.Styles ?? TextStyleResolver.BuiltIn;
         private readonly TextStyleResolver _resolver = new(document.Styles ?? TextStyleResolver.BuiltIn);
         private readonly TextTableHierarchy _tables = new(document.Tables);
@@ -32,9 +33,12 @@ internal static partial class OpenDocumentText
                 Band("header-first", bands?.DifferentFirstPage == true ? bands.FirstHeader : null),
                 Band("footer", bands?.Footer), Band("footer-left", bands?.DifferentEvenPages == true ? bands.EvenFooter : null),
                 Band("footer-first", bands?.DifferentFirstPage == true ? bands.FirstFooter : null));
-            var styles = Root("document-styles", new XElement(Office + "styles", NamedStyles()),
+            var pictureStyle = new XElement(Style + "style", Attribute(Style + "name", PictureStyleName),
+                Attribute(Style + "family", "graphic"), new XElement(Style + "graphic-properties", Attribute(Draw + "fill", "none")));
+            var styles = Root("document-styles", new XElement(Office + "styles", NamedStyles(), pictureStyle),
                 _bandStyles.Content([PageLayout()]), new XElement(Office + "master-styles", master));
-            return OpenDocumentPackage.Write(MediaType, content, styles, Metadata(metadata), _resources, token);
+            return OpenDocumentPackage.Write(MediaType, content, styles, Metadata(metadata), _resources, token,
+                metadataGraph: TextPackageDescription());
         }
 
         private IEnumerable<XElement> Flow(ImmutableArray<TextParagraph> paragraphs, Guid? owner)
