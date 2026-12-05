@@ -78,7 +78,7 @@ internal static partial class OpenXmlFormat
             var colorMap = Child(Child(slide, "clrMapOvr"), "overrideClrMapping")
                 ?? Child(Child(layout, "clrMapOvr"), "overrideClrMapping") ?? Child(master, "clrMap");
             var fontScheme = ChildrenDeep(theme, "fontScheme").FirstOrDefault();
-            var tableReader = new PresentationTableReader(tableStyles, scheme, fontScheme, tableDefaults, colorMap);
+            var tableReader = new PresentationTableReader(tableStyles, scheme, fontScheme, tableDefaults, colorMap, notices);
             var layoutTree = Child(Child(layout, "cSld"), "spTree");
             var masterTree = Child(Child(master, "cSld"), "spTree");
 
@@ -206,7 +206,7 @@ internal static partial class OpenXmlFormat
                             var (table, limitedStyle) = tableReader.Read(tableElement, SlideTable.MaximumDocumentCells - tableCells);
                             tableCells += (long)table.RowCount * table.ColumnCount;
                             if (limitedStyle || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true")
-                                notices.Add(Loss("PPT-TABLE-STYLE", slidePart, "部分表格主题效果、混合文字格式或其他绘图属性仅随原件保留。"));
+                                notices.Add(Loss("PPT-TABLE-STYLE", slidePart, "部分表格主题效果、动态域或高级绘图属性仅随原件保留。"));
                             AppendShape(items, shape, new SlideObject(package.Identity(shapeIdentity), SlideObjectKind.Table,
                                 bounds with { Width = table.Width, Height = table.Height },
                                 Rotation: Number(Attr(transform, "rot")) / 60_000)

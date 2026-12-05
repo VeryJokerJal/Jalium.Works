@@ -50,12 +50,14 @@ public sealed class SlideRichTextPane : Control
 public partial class PowerPointEditor
 {
     private SlideRichTextPane? _richTextPane;
+    private bool SelectedRichTextTarget => PowerPointSdk.CanEditRichText(SelectedObject) ||
+        SelectedObject?.Table is not null && _tableFocus is not null;
 
     private void ToggleRichTextPane()
     {
         if (!TryCommitInput() || _richTextPane is null) return;
         if (_tools.RichText.IsOpen) { _tools.RichText.Close(); return; }
-        if (!PowerPointSdk.CanEditRichText(SelectedObject)) return;
+        if (!SelectedRichTextTarget) return;
         if (_tools.Transitions.IsOpen) _tools.Transitions.Toggle();
         _tools.Review.Close();
         _tools.Comments.Close();
@@ -71,6 +73,8 @@ public partial class PowerPointEditor
     {
         private readonly PowerPointEditor _owner;
         private SlideObject? _source;
+        private SlideTableRange? _cell;
+        private SlideTableCell? _cellSource;
         private SlideRichText? _model;
         private int _index, _alignment, _bullet, _fit;
         private bool _loading, _wrap;
@@ -92,10 +96,10 @@ public partial class PowerPointEditor
             Underline = new(() => Transform(style => style with { Underline = !style.Underline }), () => CanEdit);
             Format = new(ApplyCharacterStyle, () => CanEdit);
             ToggleWrap = new(() => Wrap = !Wrap, () => CanEdit);
-            InsertEquation = new(OpenInlineEquation, () => CanEdit && _owner._equationPane is not null);
+            InsertEquation = new(OpenInlineEquation, () => CanEdit && _cell is null && _owner._equationPane is not null);
         }
 
-        public string[] Alignments { get; } = ["跟随文本框", "左对齐", "居中", "右对齐", "两端对齐"];
+        public string[] Alignments { get; } = ["默认对齐", "左对齐", "居中", "右对齐", "两端对齐"];
         public string[] Bullets { get; } = ["无项目符号", "圆点", "编号"];
         public string[] Fits { get; } = ["默认扩框", "固定尺寸", "缩小文字", "自动扩框"];
         public WorksCommand Dismiss { get; }
@@ -115,6 +119,8 @@ public partial class PowerPointEditor
         public Visibility Visibility => UiState.Visible(IsOpen);
         public bool CanEdit => IsOpen && _source is not null && _owner.CanEdit;
         public bool IsReadOnly => !CanEdit;
+        public string Title => _cell is { } cell ? $"{new CellAddress(cell.Top, cell.Left)} 单元格富文本" : "富文本";
+        public Visibility TextBoxOptions => UiState.Visible(_cell is null);
         public string ParagraphLabel => $"第 {_index + 1} 段 / {_model?.Paragraphs.Length ?? 1}";
         public string Content { get => _content; set => Edit(ref _content, value); }
         public string LeftIndent { get => _left; set => Edit(ref _left, value); }
@@ -151,6 +157,8 @@ public partial class PowerPointEditor
             if (!IsOpen) return;
             IsOpen = Dirty = false;
             _source = null;
+            _cell = null;
+            _cellSource = null;
             _model = null;
             Notify(nameof(Visibility));
             _owner._tools.NotifyInspectorMode();
@@ -159,12 +167,27 @@ public partial class PowerPointEditor
         internal void Refresh()
         {
             if (!IsOpen) return;
-            if (_owner.SelectedObject is not { } selected || !PowerPointSdk.CanEditRichText(selected)) { Close(); return; }
-            if (_source?.Id != selected.Id) _index = 0;
-            if (_source?.Id == selected.Id && _source.RichText == selected.RichText && _source.Text == selected.Text && _source.TextBox == selected.TextBox)
+            if (_owner.SelectedObject is not { } selected || !_owner.SelectedRichTextTarget) { Close(); return; }
+            var range = selected.Table is null ? null : _owner._tableFocus;
+            if (_source?.Id != selected.Id || _cell != range) _index = 0;
+            if (range is { } position)
             {
-                _source = selected;
-                return;
+                var cell = selected.Table!.Rows[position.Top].Cells[position.Left];
+                if (_source?.Id == selected.Id && _cell == range && _cellSource == cell) return;
+                _cell = range;
+                _cellSource = cell;
+                var box = cell.TextBox(cell.Margins ?? new());
+                selected = cell.TextObject(selected.Id, selected.Bounds, box);
+            }
+            else
+            {
+                _cell = null;
+                _cellSource = null;
+                if (_source?.Id == selected.Id && _source.RichText == selected.RichText && _source.Text == selected.Text && _source.TextBox == selected.TextBox)
+                {
+                    _source = selected;
+                    return;
+                }
             }
             _source = selected;
             _model = selected.RichText ?? SlideRichText.FromPlainText(selected.Text);
@@ -188,6 +211,7 @@ public partial class PowerPointEditor
             Size = Color = Font = Status = "";
             Dirty = _loading = false;
             Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
+            Notify(nameof(Title)); Notify(nameof(TextBoxOptions));
             foreach (var command in new[] { Apply, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation }) command.Requery();
         }
 
@@ -232,7 +256,8 @@ public partial class PowerPointEditor
             var text = paragraph.PlainText;
             var (start, length) = _owner._richTextPane?.Selection(text) ?? (0, text.Length);
             if (length == 0) { Status = "输入文字后即可设置字符样式。"; return; }
-            Save(new(_model.Paragraphs.SetItem(_index, paragraph.Format(start, length, change))), box);
+            var inherited = _cellSource?.Italic == true ? new SlideRunStyle(Italic: true) : null;
+            Save(new(_model.Paragraphs.SetItem(_index, paragraph.Format(start, length, change, inherited))), box);
         }
 
         internal bool ApplyDraft()
@@ -286,11 +311,25 @@ public partial class PowerPointEditor
         private bool Save(SlideRichText rich, SlideTextBox? box)
         {
             if (!CanEdit || _source is not { } source || _owner.CurrentSlide is not { } slide) return false;
-            SlideObject shape;
-            try { shape = source.WithRichText(rich) with { TextBox = box }; }
+            bool saved;
+            try
+            {
+                if (_cell is { } cell)
+                {
+                    if (_owner._tableFocus != cell || _owner.SelectedObject is not { Table: { } table } selected ||
+                        selected.Id != source.Id || _cellSource is not { } previous || table.Rows[cell.Top].Cells[cell.Left] != previous)
+                    { Status = "当前版本发生变化，请重新选择单元格。"; return false; }
+                    var updated = table.WithCell(cell.Top, cell.Left, previous.WithRichText(rich));
+                    saved = updated == table || _owner.Execute(new SetSlideTable(slide.Id, source.Id, updated, ResizeWithTable: false));
+                }
+                else
+                {
+                    var shape = source.WithRichText(rich) with { TextBox = box };
+                    saved = shape == source || _owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(source, shape) });
+                }
+            }
             catch (InvalidDataException error) { Status = error.Message; return false; }
-            if (shape != source && !_owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(source, shape) }))
-            { Status = "当前版本发生变化，请重新选择文本。"; return false; }
+            if (!saved) { Status = "当前版本发生变化，请重新选择文本。"; return false; }
             Dirty = false;
             Status = "富文本已应用。";
             return true;

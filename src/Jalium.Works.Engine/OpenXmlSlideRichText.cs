@@ -33,9 +33,10 @@ internal static partial class OpenXmlFormat
 
     private static SlideRichText ReadSlideRichText(XElement body, Func<XElement?, string?> readColor,
         string part, ImmutableArray<CompatibilityNotice>.Builder notices, ref int equations, out bool limited,
-        Func<XElement?, SlidePaint?>? readSourcePaint = null)
+        Func<XElement?, SlidePaint?>? readSourcePaint = null, Func<string?, string?>? resolveFont = null,
+        SlideTableCell? tableCell = null)
     {
-        bool unsupported = false;
+        bool unsupported = false, defaultItalic = tableCell?.Italic == true;
         var paragraphs = ImmutableArray.CreateBuilder<SlideRichParagraph>();
         int runCount = 0;
         foreach (var paragraph in Items(body, "p"))
@@ -43,13 +44,24 @@ internal static partial class OpenXmlFormat
             if (paragraphs.Count >= SlideRichText.MaximumParagraphs) throw new InvalidDataException("文本框超出可编辑段落数量。");
             var properties = Child(paragraph, "pPr");
             int level = (int)Math.Clamp(Number(Attr(properties, "lvl")), 0, 8);
-            var inherited = Child(Child(body, "lstStyle"), $"lvl{level + 1}pPr");
+            var list = Child(body, "lstStyle");
+            var inherited = Child(list, $"lvl{level + 1}pPr");
+            var defaults = tableCell is not null ? Child(list, "defPPr") : null;
+            var directRun = Child(properties, "defRPr");
+            var levelRun = tableCell is not null || directRun is null ? Child(inherited, "defRPr") : null;
+            var defaultRun = Child(defaults, "defRPr");
             var runs = ImmutableArray.CreateBuilder<SlideTextRun>();
             foreach (var run in paragraph.Elements())
             {
                 if (IsSlideMath(run))
                 {
                     if (++runCount > SlideRichText.MaximumRuns) throw new InvalidDataException("文本框超出可编辑字符样式数量。");
+                    if (tableCell is not null)
+                    {
+                        runs.Add(new("□"));
+                        unsupported = true;
+                        continue;
+                    }
                     if (++equations > TextEquations.Maximum)
                     {
                         if (equations == TextEquations.Maximum + 1)
@@ -58,7 +70,7 @@ internal static partial class OpenXmlFormat
                         continue;
                     }
                     var (equation, drawing) = ReadSlideEquation(run, part, notices);
-                    var equationStyle = ReadStyle(drawing, Child(properties, "defRPr") ?? Child(inherited, "defRPr"));
+                    var equationStyle = ReadStyle(drawing, directRun, levelRun, defaultRun);
                     runs.Add(equation is null ? new("□", equationStyle) :
                         SlideTextRun.FromEquation(equation.Expression, equationStyle, equation.Display));
                     continue;
@@ -66,7 +78,7 @@ internal static partial class OpenXmlFormat
                 string? text = run.Name.LocalName == "br" ? "\n" : Child(run, "t")?.Value.ReplaceLineEndings("\n");
                 if (text is null) continue;
                 var native = Child(run, "rPr");
-                var style = ReadStyle(native, Child(properties, "defRPr") ?? Child(inherited, "defRPr"));
+                var style = ReadStyle(native, directRun, levelRun, defaultRun);
                 if (runs.Count > 0 && runs[^1].Equation is null && runs[^1].Style == style && (run.Name.LocalName == "br" || runs[^1].Text.EndsWith('\n')))
                     runs[^1] = runs[^1] with { Text = runs[^1].Text + text };
                 else
@@ -76,15 +88,16 @@ internal static partial class OpenXmlFormat
                 }
                 unsupported |= run.Name.LocalName == "fld";
             }
-            XElement? marker = (properties?.Elements() ?? []).FirstOrDefault(item => item.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip") ??
-                (inherited?.Elements() ?? []).FirstOrDefault(item => item.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip");
+            XElement? marker = Marker(properties) ?? Marker(inherited) ?? Marker(defaults);
+            if (runs.Count == 0 && tableCell is not null)
+                runs.Add(new("", ReadStyle(Child(paragraph, "endParaRPr"), directRun, levelRun, defaultRun)));
             var bullet = marker?.Name.LocalName switch
             {
                 "buChar" => SlideBulletKind.Character,
                 "buAutoNum" => SlideBulletKind.ArabicPeriod,
                 _ => SlideBulletKind.None
             };
-            var (points, ratio) = ReadSlideParagraphLineSpacing(Child(properties, "lnSpc") ?? Child(inherited, "lnSpc"));
+            var (points, ratio) = ReadSlideParagraphLineSpacing(ParagraphProperty("lnSpc"));
             string? character = Attr(marker, "char");
             string? alignment = Setting("algn");
             unsupported |= marker?.Name.LocalName == "buBlip" || bullet == SlideBulletKind.ArabicPeriod && Attr(marker, "type") != "arabicPeriod" ||
@@ -95,11 +108,14 @@ internal static partial class OpenXmlFormat
                 character is { Length: > 0 and <= 16 } && !character.Any(char.IsControl) ? character : "•",
                 Attr(marker, "startAt") is { } start && bullet == SlideBulletKind.ArabicPeriod ? (int)Math.Clamp(Number(start, 1), 1, 32_767) : null));
 
-            string? Setting(string name) => Attr(properties, name) ?? Attr(inherited, name);
+            string? Setting(string name) => Attr(properties, name) ?? Attr(inherited, name) ?? Attr(defaults, name);
+            XElement? ParagraphProperty(string name) => Child(properties, name) ?? Child(inherited, name) ?? Child(defaults, name);
+            static XElement? Marker(XElement? style) => style?.Elements()
+                .FirstOrDefault(item => item.Name.LocalName is "buNone" or "buChar" or "buAutoNum" or "buBlip");
             double Measure(string name, double minimum) => Math.Clamp(Number(Setting(name)) / EmuPerPoint, minimum, 4_032);
             double Space(string name)
             {
-                var spacing = Child(properties, name) ?? Child(inherited, name);
+                var spacing = ParagraphProperty(name);
                 unsupported |= Child(spacing, "spcPct") is not null;
                 return Math.Clamp(Number(Attr(Child(spacing, "spcPts"), "val")) / 100, 0, 1_584);
             }
@@ -107,13 +123,11 @@ internal static partial class OpenXmlFormat
         limited = unsupported;
         return new(paragraphs.Count == 0 ? [SlideRichParagraph.FromPlainText("")] : paragraphs.ToImmutable());
 
-        SlideRunStyle? ReadStyle(XElement? native, XElement? inherited)
+        SlideRunStyle? ReadStyle(XElement? native, XElement? direct, XElement? level, XElement? defaults)
         {
-            string? Setting(string name) => Attr(native, name) ?? Attr(inherited, name);
-            string? Family(string name)
-            {
-                return Attr(Child(native, name), "typeface") ?? Attr(Child(inherited, name), "typeface");
-            }
+            string? Setting(string name) => Attr(native, name) ?? Attr(direct, name) ?? Attr(level, name) ?? Attr(defaults, name);
+            string? Family(string name) => Attr(Child(native, name), "typeface") ?? Attr(Child(direct, name), "typeface") ??
+                Attr(Child(level, name), "typeface") ?? Attr(Child(defaults, name), "typeface");
             static string? Direct(string? value)
                 => value is { Length: > 0 and <= 127 } && !value.StartsWith('+') && !value.Any(char.IsControl) ? value : null;
             unsupported |= Setting("u") is not (null or "none" or "sng") || Setting("baseline") is not (null or "0") ||
@@ -121,16 +135,17 @@ internal static partial class OpenXmlFormat
                 ("solidFill" or "latin" or "ea" or "cs" or "sym")) == true;
             string? latin = Family("latin"), eastAsian = Family("ea");
             var value = new SlideRunStyle(Setting("sz") is { } points ? Math.Clamp(Number(points, 2400) / 100, 1, 400) : null,
-                readColor(native) ?? readColor(inherited), Setting("b") is { } bold ? bold is "1" or "true" : null,
-                Setting("i") is "1" or "true", Setting("u") is not (null or "none"), Direct(latin), Direct(eastAsian));
+                readColor(native) ?? readColor(direct) ?? readColor(level) ?? readColor(defaults), Setting("b") is { } bold ? bold is "1" or "true" : null,
+                Setting("i") is { } italic ? italic is "1" or "true" : defaultItalic, Setting("u") is not (null or "none"),
+                Direct(resolveFont?.Invoke(latin) ?? latin), Direct(resolveFont?.Invoke(eastAsian) ?? eastAsian));
             if (readSourcePaint is not null)
             {
-                var color = readSourcePaint(native) ?? readSourcePaint(inherited);
+                var color = readSourcePaint(native) ?? readSourcePaint(direct) ?? readSourcePaint(level) ?? readSourcePaint(defaults);
                 var source = new SlideRunTheme(color is { FromTheme: true } || color is not null && !color.Adjustments.IsDefaultOrEmpty ? color : null,
                     latin is "+mj-lt" or "+mn-lt" ? latin : null, eastAsian is "+mj-ea" or "+mn-ea" ? eastAsian : null);
                 if (source != new SlideRunTheme()) value = value with { Theme = source };
             }
-            return value == SlideRunStyle.Default ? null : value;
+            return value == SlideRunStyle.Default && !defaultItalic ? null : value;
         }
     }
 
@@ -140,7 +155,7 @@ internal static partial class OpenXmlFormat
             WriteObjectRunProperties("defRPr", item, box))),
         text.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations)));
 
-    private static XElement WriteRichParagraph(SlideRichParagraph paragraph, bool nativeEquations) => new(A + "p",
+    private static XElement WriteRichParagraph(SlideRichParagraph paragraph, bool nativeEquations, bool explicitItalic = false) => new(A + "p",
         new XElement(A + "pPr", paragraph.Alignment is { } alignment ? new XAttribute("algn", SlideAlignment(alignment)) : null,
             paragraph.LeftIndent != 0 ? new XAttribute("marL", Emu(paragraph.LeftIndent)) : null,
             paragraph.RightIndent != 0 ? new XAttribute("marR", Emu(paragraph.RightIndent)) : null,
@@ -156,9 +171,9 @@ internal static partial class OpenXmlFormat
                     paragraph.StartAt is { } start ? new XAttribute("startAt", start) : null),
                 _ => null
             }),
-        paragraph.Runs.SelectMany(run => WriteRichRun(run, nativeEquations)));
+        paragraph.Runs.SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)));
 
-    private static IEnumerable<XElement> WriteRichRun(SlideTextRun run, bool nativeEquations)
+    private static IEnumerable<XElement> WriteRichRun(SlideTextRun run, bool nativeEquations, bool explicitItalic)
     {
         if (nativeEquations && run.Equation is not null)
         {
@@ -169,16 +184,16 @@ internal static partial class OpenXmlFormat
         string[] segments = text.Split('\n');
         for (int index = 0; index < segments.Length; index++)
         {
-            if (index > 0) yield return new XElement(A + "br", WriteSlideRunProperties("rPr", run.Style));
+            if (index > 0) yield return new XElement(A + "br", WriteSlideRunProperties("rPr", run.Style, explicitItalic));
             if (segments[index].Length > 0 || segments.Length == 1)
-                yield return new XElement(A + "r", WriteSlideRunProperties("rPr", run.Style), Literal(A + "t", segments[index]));
+                yield return new XElement(A + "r", WriteSlideRunProperties("rPr", run.Style, explicitItalic), Literal(A + "t", segments[index]));
         }
     }
 
-    private static XElement? WriteSlideRunProperties(string name, SlideRunStyle? style) => style is null ? null : new(A + name,
+    private static XElement? WriteSlideRunProperties(string name, SlideRunStyle? style, bool explicitItalic = false) => style is null ? null : new(A + name,
         style.PointSize is { } size ? new XAttribute("sz", (int)Math.Round(size * 100)) : null,
         style.Bold is { } bold ? new XAttribute("b", bold ? 1 : 0) : null,
-        style.Italic ? new XAttribute("i", 1) : null, style.Underline ? new XAttribute("u", "sng") : null,
+        explicitItalic || style.Italic ? new XAttribute("i", style.Italic ? 1 : 0) : null, style.Underline ? new XAttribute("u", "sng") : null,
         style.Theme?.Color is { } source ? DesignFill(source) : style.Color is { } color ? SolidFill(color) : null,
         WriteSlideFont("latin", style.Theme?.LatinFont ?? style.LatinFont), WriteSlideFont("ea", style.Theme?.EastAsianFont ?? style.EastAsianFont));
 

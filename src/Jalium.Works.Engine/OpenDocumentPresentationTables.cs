@@ -106,12 +106,9 @@ internal static partial class OpenDocumentPresentation
         private SlideTableCell ReadTableCell(XElement cell, Properties properties, StyleCatalog catalog, string location)
         {
             var text = ReadText(cell, properties, catalog, location);
-            var first = text?.Paragraphs[0];
-            var font = first?.Runs.FirstOrDefault()?.Style ?? ReadRunStyle(properties, catalog, location);
-            if (cell.Attribute(Table + "formula") is not null ||
-                text?.Paragraphs.Any(paragraph => paragraph.Bullet != SlideBulletKind.None ||
-                    paragraph.Runs.Any(run => (run.Style ?? SlideRunStyle.Default) != font) || paragraph.Alignment != first?.Alignment) == true)
-                Loss("ODP-TABLE-TEXT", location, "表格单元格使用可编辑的文字和统一字符格式。公式、列表或混合格式仅随源文件保留。");
+            var font = ReadRunStyle(properties, catalog, location);
+            if (cell.Attribute(Table + "formula") is not null)
+                Loss("ODP-TABLE-TEXT", location, "表格单元格的公式以可编辑的结果文字显示，公式本身随源文件保留。");
             var padding = new SlideTableMargins(Padding("left"), Padding("top"), Padding("right"), Padding("bottom"));
             var borders = new SlideTableBorders(Border("left"), Border("right"), Border("top"), Border("bottom"));
             var value = text?.PlainText ?? Value(cell, Office + "string-value") ?? Value(cell, Office + "value") ?? "";
@@ -124,8 +121,9 @@ internal static partial class OpenDocumentPresentation
             {
                 "90" => SlideCellDirection.VerticalReversed, "270" or "-90" => SlideCellDirection.Vertical, _ => SlideCellDirection.Horizontal
             };
-            return new(value, background, font.Color ?? "#172A24", font.PointSize ?? 16, font.Bold == true, font.Italic, font.LatinFont,
-                first?.Alignment ?? Alignment(properties[Fo + "text-align"]) ?? ParagraphAlignment.Left, anchor, direction, borders, padding);
+            var result = new SlideTableCell(value, background, font.Color ?? "#172A24", font.PointSize ?? 16, font.Bold == true, font.Italic, font.LatinFont,
+                Alignment(properties[Fo + "text-align"]) ?? ParagraphAlignment.Left, anchor, direction, borders, padding);
+            return text is null ? result : result.WithImportedText(text);
 
             double Padding(string side) => Bounded(Length(properties[Fo + ("padding-" + side)] ?? properties[Fo + "padding"]), 0, 1_584, location);
 

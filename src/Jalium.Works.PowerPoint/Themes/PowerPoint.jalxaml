@@ -1768,7 +1768,7 @@
             <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;" Command="{Binding Dismiss}"
                             automation:AutomationProperties.Name="关闭富文本设置" />
             <StackPanel>
-              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="富文本" />
+              <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="17" Text="{Binding Title}" />
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ParagraphLabel}" Margin="0,3,0,0" />
             </StackPanel>
           </DockPanel>
@@ -1788,7 +1788,7 @@
                        TextWrapping="Wrap" AcceptsReturn="True" VerticalScrollBarVisibility="Auto" Margin="0,0,0,10"
                        Text="{Binding Content, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="当前段落文字" />
               <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="插入行内公式" Command="{Binding InsertEquation}"
-                              HorizontalAlignment="Left" Height="29" Margin="0,0,0,10" automation:AutomationProperties.Name="在段落中插入公式" />
+                              Visibility="{Binding TextBoxOptions}" HorizontalAlignment="Left" Height="29" Margin="0,0,0,10" automation:AutomationProperties.Name="在段落中插入公式" />
               <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9" Margin="0,0,0,9">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="字符样式" />
@@ -1831,7 +1831,8 @@
                   </Grid>
                 </StackPanel>
               </Border>
-              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9">
+              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="9"
+                      Visibility="{Binding TextBoxOptions}">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文本框" Margin="0,0,0,7" />
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="内边距（上、右、下、左）" />

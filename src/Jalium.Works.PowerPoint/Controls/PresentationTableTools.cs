@@ -55,7 +55,7 @@ public partial class PowerPointEditor
     }
 
     private void ClearTableCell(object? sender, EventArgs e) => ModifyTable(static (table, range) =>
-        table.WithCell(range.Top, range.Left, table.Rows[range.Top].Cells[range.Left] with { Text = "" }));
+        table.WithCell(range.Top, range.Left, table.Rows[range.Top].Cells[range.Left].WithText("")));
 
     private void ModifyTable(Func<SlideTable, SlideTableRange, SlideTable> change)
     {
@@ -102,6 +102,17 @@ public partial class PowerPointEditor
             "Ivory" => cell with { Fill = "#FBF1E0", Color = "#172A24" },
             _ => cell
         };
+        if (cell.RichText is { } rich)
+        {
+            if (format is "Left" or "Center" or "Right" or "Justify")
+                changed = changed.WithRichText(new([.. rich.Paragraphs.Select(paragraph => paragraph with { Alignment = null })]));
+            if (format == "Bold")
+                changed = changed.WithRichText(new([.. rich.Paragraphs.Select(paragraph => paragraph with
+                {
+                    Runs = [.. paragraph.Runs.Select(run => run.Style is { Bold: not null } style
+                        ? run with { Style = style with { Bold = null } } : run)]
+                })]));
+        }
         return table.WithCell(position.Top, position.Left, changed);
     });
 
@@ -188,7 +199,7 @@ public partial class PowerPointEditor
         internal SlideObject Apply(SlideObject shape, LogicalBounds previousBounds)
         {
             var before = shape.Table!;
-            var table = before.WithCell(_cell.Top, _cell.Left, before.Rows[_cell.Top].Cells[_cell.Left] with { Text = Text });
+            var table = before.WithCell(_cell.Top, _cell.Left, before.Rows[_cell.Top].Cells[_cell.Left].WithText(Text));
             if (Width != _originalWidth)
                 table = table.WithColumnWidth(_cell.Left, Size(Width) * before.Width / previousBounds.Width);
             if (Height != _originalHeight)

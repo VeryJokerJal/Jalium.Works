@@ -11,7 +11,8 @@ internal static partial class OpenXmlFormat
     private static XElement? SlideTableElement(XElement shape) => shape.Name.LocalName == "graphicFrame"
         ? Child(Child(Child(shape, "graphic"), "graphicData"), "tbl") : null;
 
-    private sealed class PresentationTableReader(XElement? styles, XElement? scheme, XElement? fonts, XElement? defaults, XElement? colorMap)
+    private sealed class PresentationTableReader(XElement? styles, XElement? scheme, XElement? fonts, XElement? defaults, XElement? colorMap,
+        ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         private bool _limited;
 
@@ -197,17 +198,7 @@ internal static partial class OpenXmlFormat
         {
             var body = Child(source, "txBody");
             var properties = Child(source, "tcPr");
-            var paragraphs = Items(body, "p").ToArray();
-            string text = hidden ? "" : string.Join('\n', paragraphs.Select(paragraph => string.Concat(paragraph.Elements().Select(run =>
-                run.Name.LocalName == "br" ? "\n" : Child(run, "t")?.Value ?? ""))));
-            var paragraphProperties = Child(paragraphs.FirstOrDefault(), "pPr");
-            var paragraphDefault = ReadFont(Child(paragraphProperties, "defRPr"), baseline);
-            var formats = paragraphs.SelectMany(para => Items(para, "r").Select(run => ReadFont(Child(run, "rPr"),
-                ReadFont(Child(Child(para, "pPr"), "defRPr"), baseline)))).Distinct().Take(2).ToArray();
-            if (formats.Length > 1 || paragraphs.Any(para => Attr(Child(para, "pPr"), "algn") != Attr(paragraphProperties, "algn")) ||
-                ChildrenDeep(body, "fld").Any() || ChildrenDeep(body, "hlinkClick").Any() ||
-                paragraphs.Any(para => Child(para, "pPr")?.Elements().Any(el => el.Name.LocalName is not ("defRPr" or "buNone")) == true) ||
-                properties?.Elements().Any(el => el.Name.LocalName is "lnTlToBr" or "lnBlToTr" or "cell3D") == true)
+            if (properties?.Elements().Any(el => el.Name.LocalName is "lnTlToBr" or "lnBlToTr" or "cell3D") == true)
                 _limited = true;
 
             var margin = new SlideTableMargins(Number(Attr(properties, "marL"), Emu(7.2)) / EmuPerPoint,
@@ -221,38 +212,34 @@ internal static partial class OpenXmlFormat
             }
             string? direction = Attr(properties, "vert") ?? Attr(Child(body, "bodyPr"), "vert");
             string? anchor = Attr(properties, "anchor");
-            string? align = Attr(paragraphProperties, "algn");
             if (direction is not (null or "horz" or "vert" or "vert270") || anchor is not (null or "t" or "ctr" or "b") ||
-                align is not (null or "l" or "ctr" or "r" or "just") || Enabled(properties, "anchorCtr"))
+                Enabled(properties, "anchorCtr"))
                 _limited = true;
             var edges = new SlideTableBorders(
                 ReadLine(Child(properties, "lnL"), baseline.Borders?.Left), ReadLine(Child(properties, "lnR"), baseline.Borders?.Right),
                 ReadLine(Child(properties, "lnT"), baseline.Borders?.Top), ReadLine(Child(properties, "lnB"), baseline.Borders?.Bottom));
-            return (formats.FirstOrDefault() ?? paragraphDefault) with
+            var defaultParagraph = Child(Child(body, "lstStyle"), "defPPr");
+            var defaultRun = Child(defaultParagraph, "defRPr");
+            var cell = baseline with
             {
-                Text = text,
+                PointSize = Math.Clamp(Number(Attr(defaultRun, "sz"), baseline.PointSize * 100) / 100, 1, 400),
+                Color = ReadFill(defaultRun, baseline.Color) ?? baseline.Color,
+                Bold = State(Attr(defaultRun, "b"), baseline.Bold),
+                Italic = State(Attr(defaultRun, "i"), baseline.Italic),
+                Font = ResolveFont(Attr(Child(defaultRun, "latin"), "typeface")) ?? baseline.Font,
+                Alignment = ReadSlideTextAlignment(Attr(defaultParagraph, "algn")) ?? baseline.Alignment,
                 Fill = ReadFill(properties, baseline.Fill),
-                Alignment = align switch { "ctr" => ParagraphAlignment.Center, "r" => ParagraphAlignment.Right, "just" => ParagraphAlignment.Justify, _ => ParagraphAlignment.Left },
                 Anchor = anchor switch { "ctr" => SlideCellAnchor.Center, "b" => SlideCellAnchor.Bottom, _ => SlideCellAnchor.Top },
                 Direction = direction switch { "vert" => SlideCellDirection.Vertical, "vert270" => SlideCellDirection.VerticalReversed, _ => SlideCellDirection.Horizontal },
                 Borders = edges == new SlideTableBorders() ? null : edges,
                 Margins = margin == new SlideTableMargins() ? null : margin
             };
-        }
-
-        private SlideTableCell ReadFont(XElement? properties, SlideTableCell fallback)
-        {
-            if (Attr(properties, "u") is not (null or "none") || Attr(properties, "strike") is not (null or "noStrike") ||
-                Attr(properties, "baseline") is not (null or "0"))
-                _limited = true;
-            return fallback with
-            {
-                PointSize = Math.Clamp(Number(Attr(properties, "sz"), fallback.PointSize * 100) / 100, 1, 400),
-                Bold = State(Attr(properties, "b"), fallback.Bold),
-                Italic = State(Attr(properties, "i"), fallback.Italic),
-                Font = ResolveFont(Attr(Child(properties, "latin"), "typeface")) ?? fallback.Font,
-                Color = ReadFill(properties, fallback.Color) ?? fallback.Color
-            };
+            if (body is null || hidden) return cell;
+            int equations = 0;
+            var text = ReadSlideRichText(body, properties => ReadFill(properties, null), "", notices, ref equations, out bool limited,
+                resolveFont: ResolveFont, tableCell: cell);
+            _limited |= limited;
+            return cell.WithImportedText(text);
         }
 
         private string? ResolveFont(string? name)
@@ -261,6 +248,8 @@ internal static partial class OpenXmlFormat
             {
                 "+mj-lt" => Attr(Child(Child(fonts, "majorFont"), "latin"), "typeface"),
                 "+mn-lt" => Attr(Child(Child(fonts, "minorFont"), "latin"), "typeface"),
+                "+mj-ea" => Attr(Child(Child(fonts, "majorFont"), "ea"), "typeface"),
+                "+mn-ea" => Attr(Child(Child(fonts, "minorFont"), "ea"), "typeface"),
                 _ => name
             };
             return name is { Length: > 0 and <= 180 } ? name : null;
@@ -384,7 +373,11 @@ internal static partial class OpenXmlFormat
 
         static XElement WriteCellText(SlideTableCell cell)
         {
-            string alignment = cell.Alignment switch { ParagraphAlignment.Center => "ctr", ParagraphAlignment.Right => "r", ParagraphAlignment.Justify => "just", _ => "l" };
+            if (cell.RichText is { } rich)
+                return new XElement(A + "txBody", new XElement(A + "bodyPr"),
+                    new XElement(A + "lstStyle", new XElement(A + "defPPr", new XAttribute("algn", SlideAlignment(cell.Alignment)), Font("defRPr"))),
+                    rich.Paragraphs.Select(paragraph => WriteRichParagraph(paragraph, nativeEquations: false, explicitItalic: cell.Italic)));
+            string alignment = SlideAlignment(cell.Alignment);
             return new XElement(A + "txBody", new XElement(A + "bodyPr"), new XElement(A + "lstStyle"),
                 cell.Text.ReplaceLineEndings("\n").Split('\n').Select(text => new XElement(A + "p",
                     new XElement(A + "pPr", new XAttribute("algn", alignment), Font("defRPr")),

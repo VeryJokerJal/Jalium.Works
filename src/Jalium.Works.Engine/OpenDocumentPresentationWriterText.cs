@@ -14,11 +14,18 @@ internal static partial class OpenDocumentPresentation
             var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
             var paragraphs = item.RichText?.Paragraphs ?? [SlideRichParagraph.FromPlainText(item.Text.ReplaceLineEndings("\n"))];
             var fallback = new SlideRunStyle(item.PointSize, item.Color, item.Bold, LatinFont: box.LatinFont, EastAsianFont: box.EastAsianFont);
+            foreach (var paragraph in Paragraphs(paragraphs, box, fallback, item.Alignment, styles))
+                yield return paragraph;
+        }
+
+        private static IEnumerable<XElement> Paragraphs(ImmutableArray<SlideRichParagraph> paragraphs, SlideTextBox box,
+            SlideRunStyle fallback, ParagraphAlignment alignment, StyleWriter styles)
+        {
             int number = 0;
             foreach (var paragraph in paragraphs)
             {
                 var style = new XElement(Style + "paragraph-properties",
-                    new XAttribute(Fo + "text-align", AlignmentValue(paragraph.Alignment ?? item.Alignment)),
+                    new XAttribute(Fo + "text-align", AlignmentValue(paragraph.Alignment ?? alignment)),
                     Space("margin-left", paragraph.LeftIndent), Space("margin-right", paragraph.RightIndent),
                     Space("text-indent", paragraph.FirstLineIndent), Space("margin-top", paragraph.SpaceBefore),
                     Space("margin-bottom", paragraph.SpaceAfter),
@@ -84,12 +91,14 @@ internal static partial class OpenDocumentPresentation
                         cell.Direction == SlideCellDirection.Vertical ? 270 : 90));
                 string style = styles.Register("table-cell", properties,
                     new XElement(Style + "paragraph-properties", new XAttribute(Fo + "text-align", AlignmentValue(cell.Alignment))),
-                    FontProperties(new(cell.PointSize, cell.Color, cell.Bold, cell.Italic, LatinFont: cell.Font)));
+                    FontProperties(cell.DefaultRunStyle));
                 return new XElement(Table + "table-cell", new XAttribute(Table + "style-name", style),
                     merged && range.Bottom > range.Top ? new XAttribute(Table + "number-rows-spanned", range.Bottom - range.Top + 1) : null,
                     merged && range.Right > range.Left ? new XAttribute(Table + "number-columns-spanned", range.Right - range.Left + 1) : null,
                     new XAttribute(Office + "value-type", "string"),
-                    cell.Text.ReplaceLineEndings("\n").Split('\n').Select(line => new XElement(Text + "p", Inline(line))));
+                    cell.RichText is { } rich
+                        ? Paragraphs(rich.Paragraphs, SlideTextBox.DefaultFor(SlideObjectKind.Text), cell.DefaultRunStyle, cell.Alignment, styles)
+                        : cell.Text.ReplaceLineEndings("\n").Split('\n').Select(line => new XElement(Text + "p", Inline(line))));
             }
         }
     }

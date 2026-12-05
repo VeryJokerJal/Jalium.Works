@@ -678,7 +678,7 @@ public partial class PowerPointEditor : DocumentPane
             Media = new(owner);
             ToggleMediaCommand = new(owner.ToggleMediaPane, () => owner._mediaPane is not null && owner.SelectedObject?.Media is not null);
             RichText = new(owner);
-            ToggleRichTextCommand = new(owner.ToggleRichTextPane, () => owner._richTextPane is not null && PowerPointSdk.CanEditRichText(owner.SelectedObject));
+            ToggleRichTextCommand = new(owner.ToggleRichTextPane, () => owner._richTextPane is not null && owner.SelectedRichTextTarget);
             Equations = new(owner);
             InsertEquationCommand = new(() => owner.ShowEquationPane(edit: false), () => owner._equationPane is not null && owner.CanEdit && owner.CurrentSlide is not null);
             EditEquationCommand = new(() => owner.ShowEquationPane(edit: true), () => owner._equationPane is not null && owner.SelectedObject?.RichText?.EquationCount > 0);
@@ -823,7 +823,7 @@ public partial class PowerPointEditor : DocumentPane
         public double InspectorWidth => RichText.IsOpen || Layout.IsOpen || Equations.IsOpen ? 336 : ReadingOrder.IsOpen || Media.IsOpen ? 320 : Charts.IsOpen ? 298 : 236;
         public Visibility SelectedChartVisibility => UiState.Visible(_owner.SelectedObject?.Chart is not null);
         public Visibility SelectedMediaVisibility => UiState.Visible(_owner.SelectedObject?.Media is not null);
-        public Visibility SelectedRichTextVisibility => UiState.Visible(PowerPointSdk.CanEditRichText(_owner.SelectedObject));
+        public Visibility SelectedRichTextVisibility => UiState.Visible(_owner.SelectedRichTextTarget);
         public Visibility SelectedEquationVisibility => UiState.Visible(_owner.SelectedObject?.RichText?.EquationCount > 0);
         public Visibility SelectedVisualVisibility => UiState.Visible(_owner.SelectedObject?.Visual is not null);
         public Visibility SelectedPictureVisibility => UiState.Visible(_owner.RasterPicture is not null);

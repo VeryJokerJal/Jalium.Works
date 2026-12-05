@@ -65,7 +65,10 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
     }
 
     /// <summary>Changes character formatting within one paragraph and splits only the affected runs.</summary>
-    public SlideRichParagraph Format(int start, int length, Func<SlideRunStyle, SlideRunStyle> change)
+    public SlideRichParagraph Format(int start, int length, Func<SlideRunStyle, SlideRunStyle> change) =>
+        Format(start, length, change, inherited: null);
+
+    internal SlideRichParagraph Format(int start, int length, Func<SlideRunStyle, SlideRunStyle> change, SlideRunStyle? inherited)
     {
         ArgumentNullException.ThrowIfNull(change);
         var text = PlainText;
@@ -76,7 +79,7 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
         int end = Boundary(start + length, roundUp: true);
         start = Boundary(start, roundUp: false);
         return this with { Runs = Join(Slice(0, start).Concat(Slice(start, end - start).Select(run =>
-            run with { Style = change(run.Style ?? SlideRunStyle.Default) })).Concat(Slice(end, text.Length - end))) };
+            run with { Style = change(run.Style ?? inherited ?? SlideRunStyle.Default) })).Concat(Slice(end, text.Length - end))) };
 
         int Boundary(int value, bool roundUp)
         {
@@ -156,10 +159,9 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
         foreach (var run in runs)
         {
             if (run.Text.Length == 0) continue;
-            var canonical = run.Style == SlideRunStyle.Default ? run with { Style = null } : run;
-            if (joined.Count > 0 && joined[^1].Style == canonical.Style && joined[^1].Equation is null && canonical.Equation is null)
-                joined[^1] = joined[^1] with { Text = joined[^1].Text + canonical.Text };
-            else joined.Add(canonical);
+            if (joined.Count > 0 && joined[^1].Style == run.Style && joined[^1].Equation is null && run.Equation is null)
+                joined[^1] = joined[^1] with { Text = joined[^1].Text + run.Text };
+            else joined.Add(run);
         }
         return joined.Count == 0 ? [new SlideTextRun("")] : joined.ToImmutable();
     }

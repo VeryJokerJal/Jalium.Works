@@ -843,7 +843,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             }
             if (selection is { } selected && cell.Range.Intersects(selected))
                 context.DrawRectangle(null, new Pen(SelectionBrush, 2), rect);
-            if (cell.Cell.Text.Length == 0 || cell.Cell.PointSize * scale < 2)
+            if (cell.Cell.Text.Length == 0 || cell.Cell.RichText is null && cell.Cell.PointSize * scale < 2)
                 continue;
             var textBounds = ToScreen(cell.TextBounds);
             if (textBounds.Width < 1 || textBounds.Height < 1)
@@ -851,9 +851,15 @@ public sealed partial class SlideArtwork : FrameworkElement
             context.PushClip(new RectangleGeometry(rect));
             if (cell.TextRotation != 0)
                 context.PushTransform(new RotateTransform(cell.TextRotation, rect.Left + rect.Width / 2, rect.Top + rect.Height / 2));
-            DrawTextBlock(context, cell.Cell.Text, textBounds, Math.Max(1, cell.Cell.PointSize * scale),
-                ColorOf(cell.Cell.Color, DefaultInk)!, cell.Cell.Font ?? "Segoe UI", cell.Cell.Bold, cell.Cell.Italic,
-                cell.Cell.Alignment, cell.Cell.Anchor);
+            if (cell.Cell.RichText is { } rich)
+            {
+                var item = cell.RichTextObject();
+                DrawRichText(context, item, item.TextBox!, rich, textBounds, scale, cell.Cell.Italic, showOverflow: false);
+            }
+            else
+                DrawTextBlock(context, cell.Cell.Text, textBounds, Math.Max(1, cell.Cell.PointSize * scale),
+                    ColorOf(cell.Cell.Color, DefaultInk)!, cell.Cell.Font ?? "Segoe UI", cell.Cell.Bold, cell.Cell.Italic,
+                    cell.Cell.Alignment, cell.Cell.Anchor);
             if (cell.TextRotation != 0)
                 context.Pop();
             context.Pop();

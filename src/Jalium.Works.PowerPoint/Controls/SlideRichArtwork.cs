@@ -23,7 +23,8 @@ public sealed partial class SlideArtwork
         };
     }
 
-    private void DrawRichText(DrawingContext context, SlideObject item, SlideTextBox box, SlideRichText text, Rect visual, double zoom)
+    private void DrawRichText(DrawingContext context, SlideObject item, SlideTextBox box, SlideRichText text, Rect visual, double zoom,
+        bool defaultItalic = false, bool showOverflow = true)
     {
         var fonts = new Dictionary<(string Family, bool Bold, bool Italic), Typeface>();
         var layout = SlideRichTextLayout.Layout(item, box, text, Measure);
@@ -78,7 +79,7 @@ public sealed partial class SlideArtwork
             }
             context.Pop();
         }
-        if (layout.Overflow)
+        if (showOverflow && layout.Overflow)
         {
             var ink = ColorOf("#A6551D", DefaultInk)!;
             for (int dot = 0; dot < 3; dot++) context.DrawEllipse(ink, null,
@@ -94,7 +95,7 @@ public sealed partial class SlideArtwork
             double width = 0, ascent = 0, descent = 0;
             if (runs.Count == 0)
             {
-                var sample = FormatTextRun("Ag", Face(box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, false),
+                var sample = FormatTextRun("Ag", Face(box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, defaultItalic),
                     item.PointSize * scale * zoom, DefaultInk);
                 return new(spans, 0, sample.Baseline / zoom, sample.Height / zoom);
             }
@@ -137,7 +138,7 @@ public sealed partial class SlideArtwork
                 void Append(string segment, string family)
                 {
                     var brush = ColorOf(style?.Color ?? item.Color, DefaultInk)!;
-                    var face = Face(family, style?.Bold ?? item.Bold, style?.Italic ?? false);
+                    var face = Face(family, style?.Bold ?? item.Bold, style?.Italic ?? defaultItalic);
                     double size = Math.Max(.01, (style?.PointSize ?? item.PointSize) * scale * zoom);
                     var formatted = FormatTextRun(segment, face, size, brush);
                     spans.Add(new FormattedSlideSpan(segment, formatted, brush, face, size, style?.Underline == true, segment.Count(ch => ch == ' ')));

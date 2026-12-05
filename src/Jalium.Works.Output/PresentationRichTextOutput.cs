@@ -8,9 +8,9 @@ public static partial class DocumentOutput
     {
         private const uint SlideOverflowInk = 0xffa6551d;
 
-        private void DrawSlideText(FixedPageCanvas canvas, SlideObject item)
+        private void DrawSlideText(FixedPageCanvas canvas, SlideObject item, bool defaultItalic = false, bool showOverflow = true)
         {
-            var layout = LayoutSlideText(item);
+            var layout = LayoutSlideText(item, defaultItalic);
             if (layout.Bounds is { Width: > 0, Height: > 0 } bounds)
             {
                 canvas.Save();
@@ -20,7 +20,7 @@ public static partial class DocumentOutput
                         (float)line.Top, (float)line.AvailableWidth, line.Alignment);
                 canvas.Restore();
             }
-            if (layout.Overflow)
+            if (showOverflow && layout.Overflow)
             {
                 foreach (var path in SlideOverflowPaths(item)) canvas.DrawPath(path, SlideOverflowInk, null);
             }
@@ -82,10 +82,10 @@ public static partial class DocumentOutput
             return true;
         }
 
-        private SlideTextLayoutResult<TextLine> LayoutSlideText(SlideObject item)
+        private SlideTextLayoutResult<TextLine> LayoutSlideText(SlideObject item, bool defaultItalic = false)
         {
             var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
-            if (item.RichText is { } rich) return LayoutRichSlideText(item, box, rich);
+            if (item.RichText is { } rich) return LayoutRichSlideText(item, box, rich, defaultItalic);
             if (box.Columns > 1 || box.Fit == SlideTextFit.ShrinkText)
                 return LayoutRichSlideText(item, box, SlideRichText.FromPlainText(item.Text));
 
@@ -128,7 +128,7 @@ public static partial class DocumentOutput
             return new(clip, placed, false);
         }
 
-        private SlideTextLayoutResult<TextLine> LayoutRichSlideText(SlideObject item, SlideTextBox box, SlideRichText text)
+        private SlideTextLayoutResult<TextLine> LayoutRichSlideText(SlideObject item, SlideTextBox box, SlideRichText text, bool defaultItalic = false)
         {
             return SlideRichTextLayout.Layout(item, box, text, Measure);
             SlideTextMeasurement<TextLine> Measure(IReadOnlyList<SlideTextRun> runs, double scale)
@@ -141,7 +141,7 @@ public static partial class DocumentOutput
                     var style = run.Style;
                     var piece = new TextPiece("", style?.LatinFont ?? latin, (float)((style?.PointSize ?? item.PointSize) * scale),
                         FixedPageColor.Parse(style?.Color ?? item.Color, FixedPageColor.Black), style?.Bold ?? item.Bold,
-                        style?.Italic ?? false, style?.Underline ?? false);
+                        style?.Italic ?? defaultItalic, style?.Underline ?? false);
                     return run.Equation is { } expression
                         ? [piece with { Equation = new TextEquation(Guid.Empty, expression, run.DisplayEquation) }]
                         : SlideTextPieces(run.Text, piece, style?.EastAsianFont ?? eastAsian);

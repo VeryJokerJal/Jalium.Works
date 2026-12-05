@@ -26,7 +26,92 @@ public sealed record SlideTableCell(
     bool Bold = false, bool Italic = false, string? Font = null,
     ParagraphAlignment Alignment = ParagraphAlignment.Left, SlideCellAnchor Anchor = SlideCellAnchor.Top,
     SlideCellDirection Direction = SlideCellDirection.Horizontal, SlideTableBorders? Borders = null,
-    SlideTableMargins? Margins = null);
+    SlideTableMargins? Margins = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideRichText? RichText { get; init; }
+
+    /// <summary>Updates a cell's paragraphs and keeps its text projection in sync.</summary>
+    public SlideTableCell WithRichText(SlideRichText content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        content.Validate();
+        if (content.EquationCount > 0)
+            throw new InvalidDataException("幻灯片表格单元格不支持行内公式。");
+        return this with { Text = content.PlainText, RichText = content };
+    }
+
+    /// <summary>Edits the text projection while retaining formatting in the edited paragraphs.</summary>
+    public SlideTableCell WithText(string text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        text = text.ReplaceLineEndings("\n");
+        if (text == Text) return this;
+        if (RichText is not { } content || text.Length == 0) return this with { Text = text, RichText = null };
+
+        var paragraphs = content.Paragraphs;
+        int first = 0, last = paragraphs.Length - 1, start = 0, end = text.Length;
+        while (first < last)
+        {
+            string prefix = paragraphs[first].PlainText;
+            if (end - start <= prefix.Length || text[start + prefix.Length] != '\n' ||
+                !text.AsSpan(start, prefix.Length).SequenceEqual(prefix)) break;
+            first++;
+            start += prefix.Length + 1;
+        }
+        while (last > first)
+        {
+            string suffix = paragraphs[last].PlainText;
+            if (end - start <= suffix.Length || text[end - suffix.Length - 1] != '\n' ||
+                !text.AsSpan(end - suffix.Length, suffix.Length).SequenceEqual(suffix)) break;
+            last--;
+            end -= suffix.Length + 1;
+        }
+
+        string replacement = text[start..end];
+        if (first == last)
+            return WithRichText(new(paragraphs.SetItem(first, paragraphs[first].EditText(replacement))));
+
+        // A plain-text replacement can span paragraphs. Keep their paragraph styles in order.
+        var lines = replacement.Split('\n');
+        var changed = lines.Select((line, index) => paragraphs[Math.Min(first + index, last)].EditText(line));
+        return WithRichText(new(paragraphs.Take(first).Concat(changed).Concat(paragraphs.Skip(last + 1)).ToImmutableArray()));
+    }
+
+    internal SlideRunStyle DefaultRunStyle => new(PointSize, Color, Bold, Italic, LatinFont: Font is { Length: > 0 and <= 127 } ? Font : null);
+
+    internal SlideTableCell WithImportedText(SlideRichText text)
+    {
+        var first = text.Paragraphs[0];
+        var defaults = DefaultRunStyle;
+        var style = EffectiveStyle(first.Runs.FirstOrDefault()?.Style);
+        var alignment = first.Alignment ?? Alignment;
+        var plainParagraph = SlideRichParagraph.FromPlainText("") with { Runs = [] };
+        if (text.Paragraphs.All(paragraph => (paragraph with { Runs = [], Alignment = null }) == plainParagraph &&
+            (paragraph.Alignment ?? Alignment) == alignment && paragraph.Runs.All(run => run.Equation is null &&
+                !run.Text.Contains('\n') && EffectiveStyle(run.Style) == style)) &&
+            !style.Underline && style.EastAsianFont is null && style.Theme is null)
+            return this with
+            {
+                Text = text.PlainText, PointSize = style.PointSize ?? PointSize, Color = style.Color ?? Color,
+                Bold = style.Bold ?? Bold, Italic = style.Italic, Font = style.LatinFont ?? Font, Alignment = alignment
+            };
+        return WithRichText(text);
+
+        SlideRunStyle EffectiveStyle(SlideRunStyle? run) => run is null ? defaults : run with
+        {
+            PointSize = run.PointSize ?? PointSize, Color = run.Color ?? Color, Bold = run.Bold ?? Bold, LatinFont = run.LatinFont ?? defaults.LatinFont
+        };
+    }
+
+    internal SlideTextBox TextBox(SlideTableMargins margins) => new(margins.Left, margins.Top, margins.Right, margins.Bottom,
+        Anchor: Anchor switch { SlideCellAnchor.Center => SlideTextAnchor.Center, SlideCellAnchor.Bottom => SlideTextAnchor.Bottom, _ => SlideTextAnchor.Top },
+        Fit: SlideTextFit.None, LatinFont: DefaultRunStyle.LatinFont ?? "Segoe UI", EastAsianFont: DefaultRunStyle.LatinFont);
+
+    internal SlideObject TextObject(Guid id, LogicalBounds bounds, SlideTextBox box) =>
+        new(id, SlideObjectKind.Text, bounds, Text, Color: Color, PointSize: PointSize, Bold: Bold, Alignment: Alignment)
+        { TextBox = box, RichText = RichText };
+}
 
 public sealed record SlideTableRow(double Height, ImmutableArray<SlideTableCell> Cells);
 
@@ -55,6 +140,8 @@ public sealed record PositionedSlideTableCell(SlideTableRange Range, SlideTableC
             return new(x, y, Math.Max(0, width), Math.Max(0, height));
         }
     }
+
+    internal SlideObject RichTextObject() => Cell.TextObject(Guid.Empty, TextBounds, Cell.TextBox(new(0, 0, 0, 0)));
 
     public double TextRotation => Cell.Direction switch
     {
@@ -106,6 +193,13 @@ public sealed record SlideTable(ImmutableArray<double> ColumnWidths, ImmutableAr
     public SlideTable WithCell(int row, int column, SlideTableCell value)
     {
         var target = ResolveCell(row, column);
+        var original = Rows[target.Top].Cells[target.Left];
+        if (value is { RichText: { } rich } && ReferenceEquals(rich, original.RichText) && value.Text != original.Text)
+        {
+            // The positional Text property remains usable by callers that update a cell with a record copy.
+            var edited = original.WithText(value.Text);
+            value = value with { Text = edited.Text, RichText = edited.RichText };
+        }
         ValidateCell(value);
         return ReplaceCell(target.Top, target.Left, value);
     }
@@ -224,12 +318,12 @@ public sealed record SlideTable(ImmutableArray<double> ColumnWidths, ImmutableAr
                 ColumnWidths = size is { } width ? ColumnWidths.Insert(index, width) : ColumnWidths.RemoveAt(index),
                 Rows = Rows.Select(row => row with
                 {
-                    Cells = insert ? row.Cells.Insert(index, row.Cells[neighbor] with { Text = "" }) : row.Cells.RemoveAt(index)
+                    Cells = insert ? row.Cells.Insert(index, row.Cells[neighbor] with { Text = "", RichText = null }) : row.Cells.RemoveAt(index)
                 }).ToImmutableArray()
             }
             : this with
             {
-                Rows = size is { } height ? Rows.Insert(index, new(height, Rows[neighbor].Cells.Select(cell => cell with { Text = "" }).ToImmutableArray()))
+                Rows = size is { } height ? Rows.Insert(index, new(height, Rows[neighbor].Cells.Select(cell => cell with { Text = "", RichText = null }).ToImmutableArray()))
                     : Rows.RemoveAt(index)
             };
         var merges = ImmutableArray.CreateBuilder<SlideTableRange>(Merges.Length);
@@ -287,6 +381,12 @@ public sealed record SlideTable(ImmutableArray<double> ColumnWidths, ImmutableAr
             || cell.Borders is { } edges && !(Border(edges.Left) && Border(edges.Right) && Border(edges.Top) && Border(edges.Bottom))
             || cell.Margins is { } padding && !(Margin(padding.Left) && Margin(padding.Top) && Margin(padding.Right) && Margin(padding.Bottom)))
             throw new InvalidDataException("表格单元格内容或样式无效。");
+        if (cell.RichText is { } rich)
+        {
+            rich.Validate();
+            if (rich.PlainText != cell.Text || rich.EquationCount > 0)
+                throw new InvalidDataException("表格单元格的富文本与文字不一致，或含有行内公式。");
+        }
     }
 }
 

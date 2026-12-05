@@ -32,8 +32,10 @@ internal sealed record PresentationTextEdit(ImmutableArray<string> Before, Immut
 {
     internal static ImmutableArray<string> Paragraphs(string text) => [.. text.ReplaceLineEndings("\n").Split('\n')];
 
-    internal static ImmutableArray<string> Paragraphs(SlideObject shape) => shape.RichText is { } rich
-        ? [.. rich.Paragraphs.Select(paragraph => paragraph.PlainText)] : Paragraphs(shape.Text);
+    internal static ImmutableArray<string> Paragraphs(SlideObject shape) => Paragraphs(shape.Text, shape.RichText);
+
+    internal static ImmutableArray<string> Paragraphs(string text, SlideRichText? rich) => rich is not null
+        ? [.. rich.Paragraphs.Select(paragraph => paragraph.PlainText)] : Paragraphs(text);
 }
 
 internal sealed record PresentationCellEdit(int Row, int Column, PresentationTextEdit Text);
@@ -168,11 +170,14 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
         return true;
     }
 
-    private static bool SameTextFormatting(SlideObject before, SlideObject after)
+    private static bool SameTextFormatting(SlideObject before, SlideObject after) =>
+        SameTextFormatting(before.Text, before.RichText, after.Text, after.RichText);
+
+    private static bool SameTextFormatting(string before, SlideRichText? previous, string after, SlideRichText? current)
     {
-        if (before.RichText is null && after.RichText is null) return true;
-        var previous = before.RichText ?? SlideRichText.FromPlainText(before.Text);
-        var current = after.RichText ?? SlideRichText.FromPlainText(after.Text);
+        if (previous is null && current is null) return true;
+        previous ??= SlideRichText.FromPlainText(before);
+        current ??= SlideRichText.FromPlainText(after);
         if (previous.Paragraphs.Length != current.Paragraphs.Length) return false;
         for (int index = 0; index < previous.Paragraphs.Length; index++)
         {
@@ -204,8 +209,10 @@ internal sealed record PresentationPackageEdit(ImmutableArray<PresentationSlideE
                 var cell = current.Cells[column];
                 if (old == cell) continue;
                 var source = sources[row * before.ColumnCount + column];
-                if (cell with { Text = old.Text } != old || source is null ||
-                    !source.TryEdit(PresentationTextEdit.Paragraphs(old.Text), PresentationTextEdit.Paragraphs(cell.Text), out var edit))
+                if (cell with { Text = old.Text, RichText = old.RichText } != old || source is null ||
+                    !SameTextFormatting(old.Text, old.RichText, cell.Text, cell.RichText) ||
+                    !source.TryEdit(PresentationTextEdit.Paragraphs(old.Text, old.RichText),
+                        PresentationTextEdit.Paragraphs(cell.Text, cell.RichText), out var edit))
                     return false;
                 if (edit is not null) changes.Add(new(row, column, edit));
             }

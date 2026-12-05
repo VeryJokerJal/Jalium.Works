@@ -178,7 +178,8 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         var margins = cell.Margins ?? new SlideTableMargins();
         return cell with
         {
-            PointSize = Font(cell.PointSize), Margins = new(margins.Left * Scale, margins.Top * Scale, margins.Right * Scale, margins.Bottom * Scale),
+            PointSize = Font(cell.PointSize), RichText = cell.RichText is { } rich ? Resize(rich) : null,
+            Margins = new(margins.Left * Scale, margins.Top * Scale, margins.Right * Scale, margins.Bottom * Scale),
             Borders = cell.Borders is { } borders ? new(Resize(borders.Left), Resize(borders.Right), Resize(borders.Top), Resize(borders.Bottom)) : null
         };
     }

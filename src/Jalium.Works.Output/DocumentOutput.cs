@@ -1670,24 +1670,31 @@ public static partial class DocumentOutput
                 var content = Rectangle(cell.TextBounds);
                 if (cell.Cell.Text.Length == 0 || content.Width < 1 || content.Height < 1)
                     continue;
-                float points = (float)cell.Cell.PointSize;
-                var lines = Lines([new TextPiece(cell.Cell.Text, cell.Cell.Font, points, FixedPageColor.Parse(cell.Cell.Color, FixedPageColor.Black),
-                    cell.Cell.Bold, cell.Cell.Italic)], content.Width, points).ToArray();
-                float free = Math.Max(0, content.Height - lines.Sum(line => line.Height));
-                float top = content.Top + (cell.Cell.Anchor == SlideCellAnchor.Center ? free / 2 : cell.Cell.Anchor == SlideCellAnchor.Bottom ? free : 0);
                 canvas.Save();
                 canvas.ClipRect(rect);
                 if (cell.TextRotation != 0)
                     canvas.Rotate((float)cell.TextRotation, rect.MidX, rect.MidY);
+                if (cell.Cell.RichText is not null)
+                    DrawSlideText(canvas, cell.RichTextObject(), cell.Cell.Italic, showOverflow: false);
+                else
+                    DrawPlainCellText(cell.Cell, content);
+                canvas.Restore();
+            }
+
+            void DrawPlainCellText(SlideTableCell cell, FixedPageRect content)
+            {
                 canvas.ClipRect(content);
+                float points = (float)cell.PointSize;
+                var lines = Lines([new TextPiece(cell.Text, cell.Font, points, FixedPageColor.Parse(cell.Color, FixedPageColor.Black),
+                    cell.Bold, cell.Italic)], content.Width, points).ToArray();
+                float free = Math.Max(0, content.Height - lines.Sum(line => line.Height));
+                float top = content.Top + (cell.Anchor == SlideCellAnchor.Center ? free / 2 : cell.Anchor == SlideCellAnchor.Bottom ? free : 0);
                 foreach (var line in lines)
                 {
-                    if (top >= content.Bottom)
-                        break;
-                    DrawLine(canvas, line, content.Left, top, content.Width, cell.Cell.Alignment);
+                    if (top >= content.Bottom) break;
+                    DrawLine(canvas, line, content.Left, top, content.Width, cell.Alignment);
                     top += line.Height;
                 }
-                canvas.Restore();
             }
 
             static FixedPageRect Rectangle(LogicalBounds value) => FixedPageRect.Create((float)value.X, (float)value.Y, (float)value.Width, (float)value.Height);

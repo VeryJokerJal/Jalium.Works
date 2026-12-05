@@ -397,6 +397,8 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
+在桌面选中表格单元格后可打开「编辑富文本」，修改所选字符或当前段落。SDK 的 `PowerPointSdk.GetTableCellRichText` 和 `SetTableCellRichText` 使用从零开始的行列坐标，合并区域指向左上角。设置操作接受可选的预期修订，并作为一次编辑提交。PPTX、ODP 和 JWORK 保留受支持的混合样式、软换行及段落对齐。`SlideTableCell.WithText` 可编辑文字并沿用现有格式。 [表格富文本往返用例](../tests/Jalium.Works.Tests/SlideTableRichTextTests.cs)
+
 ### PowerPoint 文件格式与模板
 
 `PowerPointSdk.OpenAsync` 从主部件的内容类型识别 PPTX、POTX、PPSX、PPTM、POTM 和 PPSM。`WorksSession.SourceFormat` 返回识别结果。通过 `SaveAsync(path)` 或 `SaveCopyAsync(stream, format)` 写入对应的原生包。Linux 桌面在选择保存位置前选择文件类型。将单个 PPSX 或 PPSM 交给桌面程序启动会进入放映，退出放映后可编辑文件。
