@@ -125,9 +125,10 @@ public partial class WordEditor
 
     private bool HandlePictureClipboard(KeyEventArgs e)
     {
-        if (e.Key == Key.V && Keyboard.Modifiers == ModifierKeys.Control && TryPasteClipboardContent())
+        if (e.KeyboardModifiers != ModifierKeys.Control) return false;
+        if (e.Key == Key.V && TryPasteClipboardContent())
             return e.Handled = true;
-        return _editor is { } editor && e.Key is Key.C or Key.X && Keyboard.Modifiers == ModifierKeys.Control &&
+        return _editor is { } editor && e.Key is Key.C or Key.X &&
             (e.Key != Key.X || CanEdit) && CopyWithoutPictures(editor, e.Key == Key.X) && (e.Handled = true);
     }
 

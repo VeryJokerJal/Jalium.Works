@@ -40,11 +40,15 @@ internal static partial class WorksClipboardHost
     internal static void CopyImage(WorksClipboardImage image)
     {
         byte[] original = image.Asset.Bytes.ToArray();
-        using var bitmap = BitmapImage.FromBytes(original);
+        bool windows = OperatingSystem.IsWindows();
+        bool png = image.Asset.Format == RasterFormat.Png;
+        string format = windows ? (png ? Png : Jpeg) : (png ? "image/png" : "image/jpeg");
         var data = new DataObject();
         data.SetData(WorksClipboard.ImageFormat, WorksClipboard.EncodeImage(image), autoConvert: false);
-        data.SetData(image.Asset.Format == RasterFormat.Png ? Png : Jpeg, original, autoConvert: false);
-        data.SetData(DataFormats.Bitmap, bitmap);
+        data.SetData(format, original, autoConvert: false);
+        using var bitmap = windows ? BitmapImage.FromBytes(original) : null;
+        if (bitmap is not null)
+            data.SetData(DataFormats.Bitmap, bitmap, autoConvert: false);
         Clipboard.SetDataObject(data, copy: true);
     }
 

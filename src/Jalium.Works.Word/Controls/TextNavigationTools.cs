@@ -86,9 +86,14 @@ public partial class WordEditor
         var end = selection.End;
         if (start.Paragraph is null && selection.IsEmpty && editor.CaretPosition is { } caret)
             start = end = caret;
-        if (start.Paragraph is null && selection.IsEmpty && start.DocumentOffset == 0 &&
-            editor.Document.Blocks.OfType<Paragraph>().FirstOrDefault() is { } firstParagraph)
-            start = end = firstParagraph.ContentStart;
+        if (start.Paragraph is null && selection.IsEmpty)
+        {
+            var paragraphs = editor.Document.Blocks.OfType<Paragraph>();
+            if (start.DocumentOffset == 0 && paragraphs.FirstOrDefault() is { } firstParagraph)
+                start = end = firstParagraph.ContentStart;
+            else if (start.DocumentOffset == editor.Document.ContentEnd.DocumentOffset && paragraphs.LastOrDefault() is { } lastParagraph)
+                start = end = lastParagraph.ContentEnd;
+        }
         return Point(start) is { } first && Point(end) is { } last ? (first.Model, first.Offset, last.Model, last.Offset) : null;
 
         (TextParagraph Model, int Offset)? Point(TextPointer pointer)
