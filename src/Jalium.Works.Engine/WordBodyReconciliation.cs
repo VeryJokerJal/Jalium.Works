@@ -1,6 +1,5 @@
 using System.Collections.Immutable;
 using System.Security.Cryptography;
-using System.Text;
 using System.Text.Json;
 
 namespace Jalium.Works.Engine;
@@ -124,30 +123,8 @@ internal static class WordBodyReconciliation
     private static TextDocument NormalizeRuns(TextDocument document, HashSet<Guid> changed) =>
         document with { Paragraphs = [.. document.Paragraphs.Select(item => changed.Contains(item.Id) ? JoinRuns(item) : item)] };
 
-    private static TextParagraph JoinRuns(TextParagraph paragraph)
-    {
-        var runs = ImmutableArray.CreateBuilder<TextRun>();
-        for (int index = 0; index < paragraph.Runs.Length; index++)
-        {
-            var run = paragraph.Runs[index];
-            int end = index + 1;
-            while (end < paragraph.Runs.Length && Plain(run) && Plain(paragraph.Runs[end]) &&
-                   run.Format == paragraph.Runs[end].Format)
-                end++;
-            if (end == index + 1)
-            {
-                runs.Add(run);
-                continue;
-            }
-            var text = new StringBuilder(run.Text);
-            while (++index < end) text.Append(paragraph.Runs[index].Text);
-            index--;
-            runs.Add(run with { Text = text.ToString() });
-        }
-        return paragraph with { Runs = runs.ToImmutable() };
-
-        static bool Plain(TextRun run) => run is { Picture: null, Equation: null, ContentControl: null };
-    }
+    private static TextParagraph JoinRuns(TextParagraph paragraph) =>
+        paragraph with { Runs = TextNavigation.JoinPlainRuns(paragraph.Runs) };
 
     internal static bool EqualModel(TextDocument first, TextDocument second) =>
         ReferenceEquals(first, second) || Hash(first).AsSpan().SequenceEqual(Hash(second));

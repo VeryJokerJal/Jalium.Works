@@ -9,10 +9,17 @@ public static partial class DocumentOutput
     internal sealed record WordPreviewScene(FixedPageRecording Drawing, double Width, double Height, uint Background);
 
     internal static ImmutableArray<LogicalBounds> GetWordPreviewPageBounds(DocumentSnapshot snapshot, CultureInfo culture,
-        CancellationToken token, bool showRevisionMarks = false)
+        CancellationToken token, bool showRevisionMarks = false) =>
+        MeasureWordPreviewPages(snapshot, culture, token, null, showRevisionMarks).Bounds;
+
+    internal static (ImmutableArray<LogicalBounds> Bounds, int? FocusPage) MeasureWordPreviewPages(DocumentSnapshot snapshot,
+        CultureInfo culture, CancellationToken token, WordLayoutAnchor? focus, bool showRevisionMarks = false)
     {
         using var renderer = new PageRenderer(snapshot, token, culture: culture) { MarkWordRevisions = showRevisionMarks };
-        return renderer.GetWordPreviewPageBounds((TextDocument)snapshot.Document);
+        var locator = focus is { } target ? new WordAnchorLocator([target]) : null;
+        var bounds = renderer.GetWordPreviewPageBounds((TextDocument)snapshot.Document, locator);
+        int? page = focus is { } key && locator!.Complete().TryGetValue(key, out var found) ? found.Page : null;
+        return (bounds, page);
     }
 
     internal static PdfArtifact RenderWordPreviewPdf(DocumentSnapshot snapshot, CultureInfo culture,
@@ -59,7 +66,7 @@ public static partial class DocumentOutput
             new(scene.Drawing, PngPageWriter.Prepare(revision, options, scene.Width, scene.Height),
                 PageBackground(options, scene.Background), scene.Width, scene.Height);
 
-        internal ImmutableArray<LogicalBounds> GetWordPreviewPageBounds(TextDocument document)
+        internal ImmutableArray<LogicalBounds> GetWordPreviewPageBounds(TextDocument document, WordAnchorLocator? locator)
         {
             var sizes = ImmutableArray.CreateBuilder<LogicalBounds>();
             var target = new PageTarget((_, width, height, _) =>
@@ -67,7 +74,7 @@ public static partial class DocumentOutput
                 sizes.Add(new(0, 0, width, height));
                 return null;
             }, static () => { });
-            LayoutText(new FixedWordDrawing(this, target), document, document.GetSectionLayouts(), 0);
+            LayoutText(new FixedWordDrawing(this, target), document, document.GetSectionLayouts(), 0, anchors: locator);
             return sizes.ToImmutable();
         }
 

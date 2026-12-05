@@ -377,7 +377,21 @@ var caret = frame.TextLayout.HitTest(new LayoutPoint(72, 90));
 
 `WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符及整形簇在点击定位时保持完整。`GetSelectionBounds` 可计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
 
-桌面页面视图支持拖选，换页后按住 `Shift` 点击可扩展选区。`Ctrl+C` 复制原文。返回编辑时可在正文或单个单元格恢复相应选区。跨正文和单元格的选区返回编辑时定位到活动端点。
+桌面页面视图支持拖选，换页后按住 `Shift` 点击可扩展选区。`Ctrl+C` 复制原文。切换到「连续编辑」时可在正文或单个单元格恢复相应选区。跨正文和单元格的选区切换时定位到活动端点。
+
+### Word 分页编辑
+
+在桌面「页面视图」启用「编辑页面」后，可点击正文或单元格定位输入。回车拆段，`Shift+Enter` 插入行内换行，退格和删除按字素处理。方向键与 `Shift` 可移动光标和扩展选择，连续输入可整体撤销。内容写入当前修订，重算版式后在新位置继续编辑。
+
+```csharp
+var snapshot = word.GetSnapshot();
+var paragraph = WordSdk.GetDocument(word, snapshot.Revision).Paragraphs[0];
+var at = new TextRangePoint(paragraph.Id, 0);
+var result = WordSdk.ReplaceText(word, at, at, "修订说明\n", revision: snapshot.Revision);
+var preview = await WordSdk.OpenPagePreviewAsync(word, result.Change.Revision);
+```
+
+`ReplaceText` 使用段落 ID 和 UTF-16 位置，端点必须落在字素边界，返回编辑结果与新的逻辑光标。先于或晚于同一段内的字素都可以作为选区端点，反向选区会按文档顺序解释。可在正文或一个单元格内跨段替换。分页编辑中的粘贴使用纯文本。结构变更涉及分节、受保护的注释锚点或追踪修订时，保留原有结构并报告编辑限制。阅读和打印可继续使用冻结修订，`WordPageTextLayout.GetCaret` 可在对应页解析已知位置与亲和性。
 
 ### Word 打印版式
 
@@ -1118,7 +1132,7 @@ Resources.MergedDictionaries.Add(WordSdk.CreateTheme());
 | 编辑控件 | 交互部件 |
 | --- | --- |
 | `WordEditor` | `PART_Text` 富文本、`PART_Paper` 纸张布局、`PART_SearchText` 查找、`PART_Tables` 表格窗格 |
-| `WordPageView` | `PART_PageSurface` 页面视图、`PART_PageInput` 页码、`PART_PageScroll` 滚动区 |
+| `WordPageView` | `PART_PageSurface` 页面视图、`PART_PageInput` 页码、`PART_PageScroll` 滚动区、`PART_PageTextInput` 分页文字输入 |
 | `ExcelEditor` | `PART_SheetGrid` 视口、`PART_Formula` 公式栏、`PART_Address` 地址框 |
 | `CellGrid` | `PART_GridSurface` 绘制、`PART_InlineEditor` 活动单元格、`PART_Vertical` / `PART_Horizontal` 滚动条 |
 | `PowerPointEditor` | `PART_Stage` 舞台、`PART_DeckSearch` 查找 |

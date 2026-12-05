@@ -23,9 +23,13 @@ public sealed record ReviseText(Guid ParagraphId, int Start, int Length, Immutab
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool RespectTracking { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public bool MergeAdjacentRuns { get; init; }
+
     public override ImmutableArray<Guid> Targets => [ParagraphId];
     internal override OfficeDocument Apply(OfficeDocument document) => document is TextDocument text
-        ? TextRevisions.Edit(text, ParagraphId, Start, Length, Replacement, Author, At, ChangeId, !RespectTracking || text.TrackTextRevisions)
+        ? TextRevisions.Edit(text, ParagraphId, Start, Length, Replacement, Author, At, ChangeId, !RespectTracking || text.TrackTextRevisions,
+            MergeAdjacentRuns)
         : throw new InvalidOperationException("当前文档不支持文字修订。");
 }
 
@@ -93,14 +97,14 @@ internal static class TextRevisions
     }
 
     internal static TextDocument Edit(TextDocument document, Guid paragraphId, int start, int length,
-        ImmutableArray<TextRun> runs, string author, DateTimeOffset time, Guid changeId, bool recordChange = true)
+        ImmutableArray<TextRun> runs, string author, DateTimeOffset time, Guid changeId, bool recordChange = true, bool mergeAdjacentRuns = false)
     {
         var paragraph = Find(document, paragraphId);
         if (runs.IsDefault || runs.Any(run => !IsTextRun(run)) || !TextComments.ValidRange(paragraph.Text, start, length) ||
             !IsAuthor(author) || changeId == Guid.Empty) Fail();
         if (runs.Any(run => run.Format.CharacterStyleId is not null))
             TextStyleResolver.ValidateCharacterAssignments(runs, document.Styles?.CharacterStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal));
-        var updated = Change(document, paragraph, start, length, runs);
+        var updated = Change(document, paragraph, start, length, runs, mergeAdjacentRuns: mergeAdjacentRuns);
         return ProjectEdit(document, updated, paragraph, Find(updated, paragraphId), start, start + length, start + RunText(runs).Length,
             recordChange ? author : null, time, changeId);
     }
@@ -309,14 +313,14 @@ internal static class TextRevisions
         throw new InvalidDataException("修订的段落已不存在。");
 
     private static TextDocument Change(TextDocument document, TextParagraph paragraph, int start, int length, ImmutableArray<TextRun> replacement,
-        bool checkControlLocks = true)
+        bool checkControlLocks = true, bool mergeAdjacentRuns = false)
     {
         if (length == 0 && replacement.IsEmpty) return document;
         int end = start + length;
         var pieces = Partition(paragraph.Runs, start, end);
         var runs = pieces.Before.AddRange(replacement).AddRange(pieces.After);
         int newLength = RunText(replacement).Length;
-        var normal = runs.IsEmpty ? [new TextRun("")] : runs;
+        var normal = runs.IsEmpty ? [new TextRun("")] : mergeAdjacentRuns ? TextNavigation.JoinPlainRuns(runs) : runs;
         bool sameText = length == newLength && paragraph.Text.AsSpan(start, length).SequenceEqual(RunText(replacement));
         var changed = sameText
             ? paragraph with { Runs = normal }

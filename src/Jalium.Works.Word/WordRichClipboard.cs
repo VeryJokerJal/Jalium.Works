@@ -145,7 +145,7 @@ public sealed class WordRichPastePreview
         }
     }
 
-    private static TextParagraph Trim(TextParagraph source, int start, int end, bool prefix)
+    internal static TextParagraph Trim(TextParagraph source, int start, int end, bool prefix)
     {
         int cut = prefix ? end : start;
         var pieces = TextRevisions.Partition(source.Runs, cut, cut);
@@ -163,7 +163,7 @@ public sealed class WordRichPastePreview
         return source with { Runs = runs, Links = links, Bookmarks = bookmarks, Fields = fields };
     }
 
-    private static TextParagraph Join(TextParagraph first, TextParagraph second)
+    internal static TextParagraph Join(TextParagraph first, TextParagraph second)
     {
         int at = first.Text.Length;
         return first with

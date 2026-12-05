@@ -16,23 +16,28 @@ public sealed partial class WordPageView
 
     internal (TextRangePoint Start, TextRangePoint End, TextRangePoint Focus, int Paragraphs)? TextSelection(DocumentSnapshot snapshot)
     {
-        if (!ReferenceEquals(snapshot, _snapshot) || _textLayout is not { } layout ||
-            _selectionAnchor is not { } anchor || _selectionFocus is not { } focus) return null;
+        if (!ReferenceEquals(snapshot, _snapshot)) return null;
+        if (_editing && _editPoint is { } point && (_selectionFocus is null || _textLayout is null))
+            return (point, point, point, 1);
+        if (_textLayout is not { } layout || _selectionAnchor is not { } anchor || _selectionFocus is not { } focus) return null;
         var (start, end) = layout.InDocumentOrder(anchor, focus.Position);
         return (start, end, focus.Position, layout.ParagraphCount(start, end));
     }
 
     private bool BeginTextSelection(MouseButtonEventArgs args)
     {
-        if (HitText(args, snapToText: false) is not { } hit)
+        if (HitText(args, snapToText: _editing) is not { } hit)
         {
             if ((args.KeyboardModifiers & ModifierKeys.Shift) == 0) ClearTextSelection();
             return false;
         }
         if (_selectionAnchor is null || (args.KeyboardModifiers & ModifierKeys.Shift) == 0)
             _selectionAnchor = hit.Position;
+        EndTyping();
+        if (_editing) _tools.Message = "";
         SetSelectionFocus(hit);
-        Focus();
+        UpdateTextSelection();
+        FocusPageInput();
         _trackingText = CaptureMouse();
         return true;
     }
@@ -80,6 +85,7 @@ public sealed partial class WordPageView
     {
         if (_focusPage == _page && _selectionFocus == focus) return;
         _selectionFocus = focus;
+        if (_editing) _editPoint = focus.Position;
         _focusPage = _page;
         UpdateTextSelection();
     }
@@ -89,6 +95,8 @@ public sealed partial class WordPageView
         FinishTextDrag();
         _selectionAnchor = null;
         _selectionFocus = null;
+        _editPoint = null;
+        EndTyping();
         UpdateTextSelection();
     }
 
@@ -100,16 +108,20 @@ public sealed partial class WordPageView
 
     private bool CanCopySelection => _selectionAnchor is { } anchor && _selectionFocus is { } focus && anchor != focus.Position;
 
-    private void CopySelection()
+    private void CopySelection() => CopySelectionToClipboard();
+
+    private bool CopySelectionToClipboard()
     {
-        if (!CanCopySelection || _textLayout is not { } layout) return;
+        if (!CanCopySelection || _textLayout is not { } layout) return false;
         try
         {
             Clipboard.SetText(layout.GetSelectionText(_selectionAnchor!, _selectionFocus!.Position));
+            return true;
         }
         catch (Exception error)
         {
             _tools.Message = $"无法复制页面选区。{error.Message}";
+            return false;
         }
     }
 
@@ -133,5 +145,6 @@ public sealed partial class WordPageView
         }
         _tools.SelectionGeometry = highlight;
         _tools.CaretGeometry = caret;
+        UpdateEditInput();
     }
 }

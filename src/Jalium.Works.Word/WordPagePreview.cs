@@ -48,13 +48,22 @@ public sealed partial class WordPagePreview
     private readonly LinkedList<CachedPage> _recent = new();
     private long _cachedBytes;
 
-    internal WordPagePreview(DocumentSnapshot snapshot, CultureInfo culture, CancellationToken token)
+    internal WordPagePreview(DocumentSnapshot snapshot, CultureInfo culture, CancellationToken token, TextRangePoint? focus = null)
     {
         _snapshot = snapshot;
         _culture = culture;
-        _pageBounds = DocumentOutput.GetWordPreviewPageBounds(snapshot, culture, token);
         _textSource = new((TextDocument)snapshot.Document, token);
+        WordLayoutAnchor? anchor = null;
+        if (focus is { } point && _textSource.Indices.TryGetValue(point.ParagraphId, out int index))
+        {
+            int length = _textSource.Paragraphs[index].Text.Length;
+            // Probe just after an insertion boundary so a wrapped caret follows the next line.
+            anchor = new(point.ParagraphId, point.Offset < length ? point.Offset + 1 : point.Offset);
+        }
+        (_pageBounds, FocusPage) = DocumentOutput.MeasureWordPreviewPages(snapshot, culture, token, anchor);
     }
+
+    internal int? FocusPage { get; }
 
     public Guid DocumentId => _snapshot.Document.Id;
     public long Revision => _snapshot.Revision;
@@ -174,11 +183,11 @@ public static partial class WordSdk
         return BuildPagePreviewAsync(session.GetSnapshot(revision), cancellationToken);
     }
 
-    internal static Task<WordPagePreview> BuildPagePreviewAsync(DocumentSnapshot snapshot, CancellationToken token)
+    internal static Task<WordPagePreview> BuildPagePreviewAsync(DocumentSnapshot snapshot, CancellationToken token, TextRangePoint? focus = null)
     {
         if (snapshot.Document is not TextDocument)
             throw new ArgumentException("仅文字文档支持 Word 页面视图。", nameof(snapshot));
         var culture = CultureInfo.CurrentCulture;
-        return Task.Run(() => new WordPagePreview(snapshot, culture, token), token);
+        return Task.Run(() => new WordPagePreview(snapshot, culture, token, focus), token);
     }
 }

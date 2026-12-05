@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text;
 using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
@@ -42,6 +43,35 @@ public static partial class TextNavigation
 {
     internal const int MaximumPerParagraph = 1024;
     internal const int MaximumBookmarkCount = 8192;
+
+    internal static ImmutableArray<TextRun> JoinPlainRuns(ImmutableArray<TextRun> runs)
+    {
+        ImmutableArray<TextRun>.Builder? joined = null;
+        for (int index = 0; index < runs.Length; index++)
+        {
+            var run = runs[index];
+            int end = index + 1;
+            if (Plain(run))
+                while (end < runs.Length && Plain(runs[end]) && run.Format == runs[end].Format) end++;
+            if (end == index + 1)
+            {
+                joined?.Add(run);
+                continue;
+            }
+            if (joined is null)
+            {
+                joined = ImmutableArray.CreateBuilder<TextRun>();
+                for (int previous = 0; previous < index; previous++) joined.Add(runs[previous]);
+            }
+            var text = new StringBuilder(run.Text);
+            while (++index < end) text.Append(runs[index].Text);
+            index--;
+            joined.Add(run with { Text = text.ToString() });
+        }
+        return joined?.ToImmutable() ?? runs;
+
+        static bool Plain(TextRun run) => run is { Picture: null, Equation: null, ContentControl: null };
+    }
 
     public static bool IsBookmarkName(string name)
         => name is { Length: >= 1 and <= 40 } && (char.IsLetter(name[0]) || name[0] == '_') &&

@@ -2811,8 +2811,11 @@
               <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制" Command="{Binding CopySelection}"
                                 AccessibleName="复制页面选区" ToolTip="复制页面选区（Ctrl+C）" Height="31" Padding="9,0" Margin="0,0,5,0" />
-                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="返回编辑" Command="{Binding Dismiss}"
-                                Height="31" Padding="9,0" ToolTip="返回编辑（Esc）" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE70F;" Content="{Binding EditLabel}"
+                                AccessibleName="{Binding EditLabel}" Command="{Binding ToggleEdit}" IsCurrent="{Binding Editing}"
+                                Visibility="{Binding EditVisibility}" Height="31" Padding="9,0" Margin="0,0,5,0" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="连续编辑" Command="{Binding Dismiss}"
+                                AccessibleName="返回连续编辑" Height="31" Padding="9,0" ToolTip="返回连续编辑（Esc）" />
               </StackPanel>
             </Grid>
           </Border>
@@ -2827,6 +2830,19 @@
                         IsHitTestVisible="False" />
                   <Path Data="{Binding CaretGeometry}" Fill="{DynamicResource Works.DocumentFocus}" Stretch="None"
                         IsHitTestVisible="False" />
+                  <Canvas IsHitTestVisible="False">
+                    <TextBox x:Name="PART_PageTextInput" Visibility="{Binding InputVisibility}" IsTabStop="False" Focusable="True"
+                             Canvas.Left="{Binding InputX}" Canvas.Top="{Binding InputY}" Width="{Binding InputWidth}" Height="{Binding InputHeight}"
+                             FontSize="{Binding InputFontSize}" FontFamily="Segoe UI" Foreground="{DynamicResource Works.Ink}"
+                             Background="Transparent" BorderThickness="0" Padding="0" CaretBrush="Transparent"
+                             automation:AutomationProperties.Name="分页文字输入">
+                      <TextBox.Template>
+                        <ControlTemplate TargetType="TextBox">
+                          <Grid x:Name="PART_ContentHost" />
+                        </ControlTemplate>
+                      </TextBox.Template>
+                    </TextBox>
+                  </Canvas>
                 </Grid>
               </Border>
             </Grid>

@@ -85,6 +85,7 @@ public partial class WordEditor : DocumentPane
         {
             previousPageView.Dismissed -= DismissPageView;
             previousPageView.PagePointPressed -= FigurePagePoint;
+            previousPageView.EditingHost = null;
         }
         if (_editor is not null)
         {
@@ -129,6 +130,7 @@ public partial class WordEditor : DocumentPane
         }
         if (_pageView is not null)
         {
+            _pageView.EditingHost = this;
             _pageView.Dismissed += DismissPageView;
             _pageView.PagePointPressed += FigurePagePoint;
         }
@@ -232,7 +234,7 @@ public partial class WordEditor : DocumentPane
         int characters = document.Paragraphs.Concat(tableParagraphs).Sum(paragraph => paragraph.Runs.Sum(run => run.Text.Length));
         SetStatus($"{document.Paragraphs.Length:N0} 段  ·  {characters:N0} 字符" + (!document.Tables.IsEmpty ? $"  ·  {document.Tables.Length} 个表格" : "") +
             (!document.SectionBreaks.IsEmpty ? $"  ·  {document.SectionBreaks.Length + 1} 节" : ""));
-        if (_editor is null)
+        if (_editor is null || IsPageViewOpen)
             return;
         _editor.IsReadOnly = Session?.IsReadOnly != false || document.EditingProtection is { IsActive: true } protection &&
             (protection.Mode is TextEditingMode.FillForms or TextEditingMode.Comments or TextEditingMode.Unsupported ||
@@ -325,7 +327,7 @@ public partial class WordEditor : DocumentPane
 
     public override void Activate()
     {
-        if (IsPageViewOpen) _pageView?.Focus();
+        if (IsPageViewOpen) _pageView?.ActivatePage();
         else if (_inlineCellDraft is not null) _inlineCellEditor?.Focus();
         else if (!_tools.Search.IsOpen)
             _editor?.Focus();
@@ -382,6 +384,8 @@ public partial class WordEditor : DocumentPane
         SetPageViewOpen(false);
         _showingMergePreview = false;
         _pageView?.SetSnapshot(null);
+        if (Session?.Snapshot is { Document: TextDocument current } snapshot && !ReferenceEquals(_displayed, current))
+            Refresh(snapshot);
         _tools.Refresh();
         if (restoreFocus)
         {

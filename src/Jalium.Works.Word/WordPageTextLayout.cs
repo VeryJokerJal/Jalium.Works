@@ -13,7 +13,7 @@ public enum WordCaretAffinity { Upstream, Downstream }
 public sealed record WordPageCaret(TextRangePoint Position, WordCaretAffinity Affinity, LayoutRect Bounds);
 
 /// <summary>Selects body and table text in a fixed page of one immutable document revision. Coordinates are in points from the top left.</summary>
-public sealed class WordPageTextLayout
+public sealed partial class WordPageTextLayout
 {
     private readonly TextParagraph[] _paragraphs;
     private readonly Dictionary<Guid, int> _paragraphIndices;

@@ -49,6 +49,7 @@ public sealed partial class WordPageView : Control, IDisposable
         if (_scroll is not null) _scroll.ScrollChanged -= PageScrollChanged;
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
+        UnbindEditInput();
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_PageSurface") is FrameworkElement surface)
             surface.DataContext = _tools;
@@ -58,6 +59,7 @@ public sealed partial class WordPageView : Control, IDisposable
         _pageImage = GetTemplateChild("PART_PageImage") as Image;
         if (_pageInput is not null) _pageInput.KeyDown += PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown += PressedPagePoint;
+        BindEditInput();
         QueueRestoredViewport();
     }
 
@@ -80,6 +82,7 @@ public sealed partial class WordPageView : Control, IDisposable
     internal void SetSnapshot(DocumentSnapshot? snapshot)
     {
         if (_disposed || ReferenceEquals(_snapshot, snapshot)) return;
+        if (RefreshEditingSnapshot(snapshot)) return;
         int page = _snapshot?.Document.Id == snapshot?.Document.Id ? _page : 0;
         _snapshot = snapshot;
         ResetPages();
@@ -93,18 +96,20 @@ public sealed partial class WordPageView : Control, IDisposable
         if (_pages is not null) _ = RenderAsync(_page);
     }
 
-    private async Task LoadAsync(DocumentSnapshot snapshot, int page)
+    private async Task LoadAsync(DocumentSnapshot snapshot, int page, TextRangePoint? focus = null, bool refreshEdit = false)
     {
         using var request = _layoutRequest.Begin();
         if (request is null) return;
-        _tools.Message = "正在计算页面…";
+        if (!refreshEdit) _tools.Message = "正在计算页面…";
         try
         {
-            var loaded = await WordSdk.BuildPagePreviewAsync(snapshot, request.Token).ConfigureAwait(false);
+            if (refreshEdit) await Task.Delay(68, request.Token).ConfigureAwait(false);
+            var loaded = await WordSdk.BuildPagePreviewAsync(snapshot, request.Token, focus).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 _pages = loaded;
-                int requested = _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view) : page);
+                int requested = loaded.FocusPage is { } anchorPage ? anchorPage - 1 :
+                    _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view) : page);
                 _outlinePage = null;
                 _ = RenderAsync(Math.Min(requested, loaded.PageCount - 1));
             }).ConfigureAwait(false);
@@ -126,11 +131,12 @@ public sealed partial class WordPageView : Control, IDisposable
         if (_page != page)
         {
             FinishTextDrag();
-            ReplaceImage(null);
+            if (_editing) _textLayout = null;
+            else ReplaceImage(null);
         }
         _page = page;
         UpdateNavigation();
-        _tools.Message = "正在渲染页面…";
+        if (!_editing || _tools.PageImage is null) _tools.Message = "正在渲染页面…";
         try
         {
             var frame = await ReadFrameAsync(pages, job, page + 1, _zoom, request.Token).ConfigureAwait(false);
@@ -140,6 +146,8 @@ public sealed partial class WordPageView : Control, IDisposable
                 _tools.PageHeight = frame.Height;
                 _textLayout = frame.TextLayout;
                 ReplaceImage(BitmapImage.FromDecodedImage(frame.Image));
+                RestoreEditCaret();
+                _tools.RefreshEditing();
                 _tools.Message = "";
                 ApplyRestoredViewport();
             }).ConfigureAwait(false);
@@ -218,9 +226,10 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void PressedPagePoint(object sender, MouseButtonEventArgs args)
     {
-        if (_pageImage is not { ActualWidth: > 0, ActualHeight: > 0 } image || _tools.PageImage is null || _tools.Message.Length != 0) return;
+        if (_pageImage is not { ActualWidth: > 0, ActualHeight: > 0 } image || _tools.PageImage is null ||
+            !_editing && _tools.Message.Length != 0) return;
         var point = args.GetPosition(image);
-        if (PagePointPressed?.Invoke(new(_page + 1, point.X / image.ActualWidth, point.Y / image.ActualHeight)) == true)
+        if (!_editing && PagePointPressed?.Invoke(new(_page + 1, point.X / image.ActualWidth, point.Y / image.ActualHeight)) == true)
         {
             ClearTextSelection();
             args.Handled = true;
@@ -235,9 +244,9 @@ public sealed partial class WordPageView : Control, IDisposable
             page > 0 && page <= PageCount)
         {
             if (page - 1 == _page && _tools.PageImage is not null) _tools.Message = "";
-            Navigate(page - 1);
+            BrowsePage(page - 1);
             UpdateNavigation();
-            Focus();
+            FocusPageInput();
         }
         else
         {
@@ -249,6 +258,11 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void NavigationKey(object sender, KeyEventArgs e)
     {
+        if (PageEditingKey(e))
+        {
+            e.Handled = true;
+            return;
+        }
         switch (e.Key)
         {
             case Key.Escape: Dismissed?.Invoke(this, EventArgs.Empty); break;
@@ -257,8 +271,8 @@ public sealed partial class WordPageView : Control, IDisposable
             case Key.C when (e.KeyboardModifiers & ModifierKeys.Control) != 0 &&
                 _pageInput?.IsKeyboardFocusWithin != true && CanCopySelection:
                 CopySelection(); break;
-            case Key.PageUp: Navigate(_page - 1); break;
-            case Key.PageDown: Navigate(_page + 1); break;
+            case Key.PageUp: BrowsePage(_page - 1); break;
+            case Key.PageDown: BrowsePage(_page + 1); break;
             default: return;
         }
         e.Handled = true;
@@ -316,6 +330,7 @@ public sealed partial class WordPageView : Control, IDisposable
     {
         _layoutRequest.Cancel();
         _pageRequest.Cancel();
+        StopPageEditing();
         ResetTextPage();
         _pages = null;
         _printJob = null;
@@ -337,6 +352,8 @@ public sealed partial class WordPageView : Control, IDisposable
         ResetPages();
         _layoutRequest.Dispose();
         _pageRequest.Dispose();
+        EditingHost = null;
+        UnbindEditInput();
         if (_pageInput is not null) _pageInput.KeyDown -= PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown -= PressedPagePoint;
         PreviewKeyDown -= NavigationKey;
@@ -351,14 +368,30 @@ public sealed partial class WordPageView : Control, IDisposable
         private double _width, _height;
         private string _sideDetails = "";
         private bool _showCopy = true;
+        private readonly WordPageView _owner;
+        private double _inputX, _inputY, _inputWidth = 80, _inputHeight = 24, _inputFontSize = 15;
 
         internal PageTools(WordPageView owner)
         {
-            Previous = new(() => owner.Navigate(owner._page - 1), () => owner._page > 0);
-            Next = new(() => owner.Navigate(owner._page + 1), () => owner._page + 1 < owner.PageCount);
+            _owner = owner;
+            ToggleEdit = new(owner.TogglePageEditing, () => owner._editing || owner.CanBeginEditing);
+            Previous = new(() => owner.BrowsePage(owner._page - 1), () => owner._page > 0);
+            Next = new(() => owner.BrowsePage(owner._page + 1), () => owner._page + 1 < owner.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
         }
+
+        public WorksCommand ToggleEdit { get; }
+        public bool Editing => _owner._editing;
+        public string EditLabel => Editing ? "结束分页编辑" : "编辑页面";
+        public Visibility EditVisibility => UiState.Visible(_owner.EditingHost is not null &&
+            _owner._snapshot is { } snapshot && _owner.EditingHost.CanEditFixedPage(snapshot));
+        public Visibility InputVisibility => UiState.Visible(Editing);
+        public double InputX { get => _inputX; set => Set(ref _inputX, value); }
+        public double InputY { get => _inputY; set => Set(ref _inputY, value); }
+        public double InputWidth { get => _inputWidth; set => Set(ref _inputWidth, value); }
+        public double InputHeight { get => _inputHeight; set => Set(ref _inputHeight, value); }
+        public double InputFontSize { get => _inputFontSize; set => Set(ref _inputFontSize, value); }
 
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
@@ -396,6 +429,13 @@ public sealed partial class WordPageView : Control, IDisposable
         {
             Previous.Requery();
             Next.Requery();
+            RefreshEditing();
+        }
+
+        internal void RefreshEditing()
+        {
+            Notify(nameof(Editing)); Notify(nameof(EditLabel)); Notify(nameof(EditVisibility)); Notify(nameof(InputVisibility));
+            ToggleEdit.Requery();
         }
     }
 }
