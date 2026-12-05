@@ -196,7 +196,7 @@ internal static partial class OpenDocumentText
 
         private readonly Dictionary<string, SvgImageAsset?> _svgParts = new(StringComparer.Ordinal);
 
-        private TextPicture? ReadPicture(XElement frame, bool allowFloating)
+        private TextPicture? ReadPicture(XElement frame, bool allowFloating, bool fixedPage = false)
         {
             RasterAsset? asset = null;
             SvgImageAsset? svg = null;
@@ -241,7 +241,7 @@ internal static partial class OpenDocumentText
             var picture = new TextPicture(Id(frame, $"picture:{_pictureId}"), asset?.Id ?? Guid.Empty, width, height,
                 AlternateText: alternative.Length > 4096 ? alternative[..4096] : alternative)
             { LinkTarget = target, Svg = svg, IsSvgLink = svgLink };
-            return ReadPictureLayout(frame, picture, asset, allowFloating);
+            return ReadPictureLayout(frame, picture, asset, allowFloating, fixedPage);
         }
 
         private SvgImageAsset? ReadPictureSvg(string path)

@@ -89,7 +89,7 @@ internal static partial class OpenDocumentText
             bool? Flag(bool enabled, TextFormatOverride flag) => enabled ? true : format.ExplicitOverrides.HasFlag(flag) ? false : null;
         }
 
-        private XElement Picture(TextPicture picture)
+        private XElement Picture(TextPicture picture, int? pageNumber = null)
         {
             document.Assets.TryGetValue(picture.AssetId, out var asset);
             string? path = null;
@@ -112,7 +112,7 @@ internal static partial class OpenDocumentText
                 link is null ? null : Image(link, picture.IsSvgLink ? SvgImageAsset.MediaType : null),
                 vector is null ? null : Image(vector, SvgImageAsset.MediaType), path is null ? null : Image(path),
                 picture.AlternateText.Length == 0 ? null : new XElement(Svg + "desc", picture.AlternateText));
-            return PictureLayout(picture, frame, asset);
+            return PictureLayout(picture, frame, asset, pageNumber);
 
             static XElement Image(string target, string? media = null) => new(Draw + "image", Attribute(Link + "href", target),
                 Attribute(Draw + "mime-type", media), Attribute(Link + "type", "simple"),

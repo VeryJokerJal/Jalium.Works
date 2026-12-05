@@ -217,7 +217,7 @@ public static partial class DocumentOutput
         DateTimeOffset? calculationTime = null, PresentationPageCache? presentationPages = null,
         CultureInfo? culture = null) : IDisposable
     {
-        private const int PageLimit = 1_000;
+        private const int PageLimit = DocumentValidation.MaximumFixedPages;
         private FixedPagePaint _paint;
         private Dictionary<(Guid Id, bool Monochrome, PictureColorAdjustments Colors), DecodedRaster>? _decodedImages;
         private int _pageCount;
@@ -361,7 +361,9 @@ public static partial class DocumentOutput
             int columnIndex = 0;
             float width = (float)columns[0].Width, left = pageLeft;
             float columnTop = top, bandEnd = top, occupiedEnd = top;
-            var floating = !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
+            var pagePictures = document.PagePictures.ToLookup(placement => placement.PageNumber);
+            int lastPicturePage = pagePictures.Select(page => page.Key).DefaultIfEmpty(1).Max();
+            var floating = pagePictures.Count != 0 || !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
                 (run.Picture ?? run.ContentControl?.Picture)?.Anchor is not null)) ? new FloatingWordPage() : null;
             var pageBands = layouts[0].HeaderFooter;
             bool alternatingPages = pageBands?.DifferentEvenPages == true || document.PageBinding == TextPageBinding.Mirrored;
@@ -424,8 +426,13 @@ public static partial class DocumentOutput
                     if (!RenderTable(table))
                         return pageNumber;
             }
-            if (!FinishAndDrain()) return pageNumber;
-            RenderEndnotes();
+            if (!FinishAndDrain() || !RenderEndnotes()) return pageNumber;
+            while (pageNumber < lastPicturePage)
+            {
+                token.ThrowIfCancellationRequested();
+                if (!OpenPage(false)) break;
+                FinishPage();
+            }
             return pageNumber;
 
             WordBodyArea CurrentBodyArea() => new(left, width, columnTop, BodyBottom(), Math.Max(1, bottom - top - 32),
@@ -870,6 +877,17 @@ public static partial class DocumentOutput
                 left = pageLeft;
                 width = (float)columns[0].Width;
                 columnTop = bandEnd = occupiedEnd = top;
+                if (floating is not null && pagePictures.Contains(pageNumber))
+                {
+                    var area = CurrentBodyArea();
+                    foreach (var placement in pagePictures[pageNumber])
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var picture = placement.Picture;
+                        var source = new InlinePicture(picture, document.Assets.GetValueOrDefault(picture.AssetId), default);
+                        PlaceWordPicture(floating, source, TextParagraphLayout.Empty, setup, area, top, bottom - top, new(left, top, 0));
+                    }
+                }
                 if (layouts[sectionIndex].LineNumbering is { Restart: TextLineNumberRestart.Page } lineNumbers)
                     nextLineNumber = lineNumbers.Start;
                 uint background = showDecorations
@@ -914,7 +932,7 @@ public static partial class DocumentOutput
                 return true;
             }
 
-            void RenderEndnotes()
+            bool RenderEndnotes()
             {
                 bool started = false;
                 foreach (var entry in noteEntries.Where(entry => entry.Note.Kind == TextNoteKind.Endnote))
@@ -922,7 +940,7 @@ public static partial class DocumentOutput
                     token.ThrowIfCancellationRequested();
                     if (!started)
                     {
-                        if (!OpenPage(false)) return;
+                        if (!OpenPage(false)) return false;
                         var heading = Lines([new TextPiece("尾注", null, 14, NoteInk, Bold: true)], pageWidth, 14).First();
                         drawing?.DrawTextLine(heading, pageLeft, position, pageWidth, ParagraphAlignment.Left);
                         position += heading.Height + 8;
@@ -931,7 +949,7 @@ public static partial class DocumentOutput
                     bool first = true;
                     foreach (var line in NoteContent(entry, pageWidth, document.PunctuationCompression))
                     {
-                        if (position + line.Height > bottom && position > top && !NextPage()) return;
+                        if (position + line.Height > bottom && position > top && !NextPage()) return false;
                         var note = new NoteLine(entry.Note.Id, line, first);
                         if (drawing is not null) drawing.DrawEndnote(anchors, note, pageLeft, position, pageWidth, pageNumber, displayedNumber);
                         else LocateEndnote(anchors, note, pageLeft, position, pageWidth, pageNumber, displayedNumber);
@@ -941,6 +959,7 @@ public static partial class DocumentOutput
                     position += 6;
                 }
                 if (started) FinishPage();
+                return true;
             }
 
             bool RenderTable(TextTable table)

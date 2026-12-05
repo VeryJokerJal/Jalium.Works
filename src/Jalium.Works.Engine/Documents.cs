@@ -139,6 +139,14 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     public ImmutableArray<TextCommentThread> CommentThreads { get; init; } = [];
     private readonly ImmutableArray<TextFigure> _figures = [];
     public ImmutableArray<TextFigure> Figures { get => _figures; init => _figures = value.IsDefault ? [] : value; }
+
+    /// <summary>Pictures attached to physical pages independently of the document's paragraphs.</summary>
+    public ImmutableArray<TextPagePicture> PagePictures
+    {
+        get => _pagePictures;
+        init => _pagePictures = value.IsDefault ? [] : value;
+    }
+    private readonly ImmutableArray<TextPagePicture> _pagePictures = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextProofingSettings? Proofing { get; init; }
     public ImmutableArray<TextNote> Notes { get; init; } = [];

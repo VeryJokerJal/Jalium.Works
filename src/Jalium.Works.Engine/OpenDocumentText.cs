@@ -34,6 +34,7 @@ internal static partial class OpenDocumentText
         private readonly StyleCatalog _styles = new(styles, content);
         private readonly HashSet<Guid> _identities = [];
         private readonly ImmutableArray<TextTable>.Builder _tables = ImmutableArray.CreateBuilder<TextTable>();
+        private readonly ImmutableArray<TextPagePicture>.Builder _pagePictures = ImmutableArray.CreateBuilder<TextPagePicture>();
         private readonly ImmutableArray<CompatibilityNotice>.Builder _notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         private readonly HashSet<(string Code, string Location)> _noticeKeys = [];
         private int _paragraphCount;
@@ -75,6 +76,7 @@ internal static partial class OpenDocumentText
             return new TextDocument(documentId, paragraphs.Count == 0 ? [EmptyParagraph("empty-body")] : paragraphs.ToImmutable(), page)
             {
                 HeaderFooter = bands, Styles = sheet, Tables = _tables.ToImmutable(), Assets = _assets.ToImmutable(),
+                PagePictures = _pagePictures.ToImmutable(),
                 ListStyles = [.. _listStyles.Values], Lists = [.. _listInstances.Values],
                 DefaultTabWidth = ValidLength(_styles.Get("paragraph", null)[Style + "tab-stop-distance"], TextParagraphLayout.ValidDefaultTab)
             };
@@ -88,6 +90,8 @@ internal static partial class OpenDocumentText
                 token.ThrowIfCancellationRequested();
                 if (block.Name == Text + "p" || block.Name == Text + "h")
                     paragraphs.Add(ReadParagraph(block, allowFloatingPictures: cell is null));
+                else if (depth == 0 && block.Name == Draw + "frame" && ReadPagePicture(block))
+                    continue;
                 else if (block.Name == Table + "table")
                     ReadTable(block, paragraphs.Count == 0 ? null : paragraphs[^1].Id, cell, depth + 1);
                 else if (block.Name == Text + "list")

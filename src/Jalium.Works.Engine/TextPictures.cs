@@ -133,15 +133,7 @@ public sealed record SetParagraphPicture(Guid ParagraphId, TextPicture Picture, 
         var runs = Offset is { } location
             ? TextPictures.Insert(existing < 0 ? paragraph.Runs : paragraph.Runs.RemoveAt(existing), location, run)
             : paragraph.Runs.SetItem(existing, run);
-        var assets = text.Assets;
-        if (Asset is { } asset)
-        {
-            asset.Validate();
-            if (asset.Id != Picture.AssetId)
-                throw new InvalidDataException("图片对象与提供的原始资源不一致。");
-            assets = assets.SetItem(asset.Id, asset);
-        }
-        return TextPictures.Change(text, index, runs, assets);
+        return TextPictures.Change(text, index, runs, TextPictures.WithAsset(text.Assets, Picture, Asset));
     }
 }
 
@@ -162,9 +154,70 @@ public sealed record DeleteParagraphPicture(Guid ParagraphId, Guid PictureId) : 
     }
 }
 
+/// <summary>A floating picture attached to a one-based physical page, independent of displayed page numbers.</summary>
+public sealed record TextPagePicture(int PageNumber, TextPicture Picture)
+{
+    internal static bool ValidPage(int number) => number is >= 1 and <= DocumentValidation.MaximumFixedPages;
+
+    internal static bool ValidAnchor(TextPictureAnchor? anchor) => anchor is
+    {
+        IsValid: true, AnchorToCharacter: false,
+        Horizontal: TextPictureHorizontalReference.Page or TextPictureHorizontalReference.Margin,
+        Vertical: TextPictureVerticalReference.Page or TextPictureVerticalReference.Margin
+    };
+}
+
+/// <summary>Adds a picture to a physical page or updates an existing page picture by its ID.</summary>
+public sealed record SetPagePicture(int PageNumber, TextPicture Picture, RasterAsset? Asset = null) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [Picture.Id];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not TextDocument text || Picture is null || !TextPagePicture.ValidPage(PageNumber) ||
+            !TextPagePicture.ValidAnchor(Picture.Anchor))
+            throw new InvalidDataException("固定页图片需要有效的物理页码和页面或页边距定位。");
+
+        var placement = new TextPagePicture(PageNumber, Picture);
+        int index = DocumentValidation.FindIndex(text.PagePictures, item => item.Picture.Id == Picture.Id);
+        if (index >= 0 && text.PagePictures[index] == placement && Asset is null) return text;
+
+        var pictures = index >= 0 ? text.PagePictures.SetItem(index, placement) : text.PagePictures.Add(placement);
+        var assets = TextPictures.WithAsset(text.Assets, Picture, Asset);
+        DocumentValidation.TextBody(text.Paragraphs, text.Tables, assets, pictures);
+        var updated = TextPictures.Prune(text with { PagePictures = pictures, Assets = assets });
+        DocumentValidation.AssetBudget(updated.Assets);
+        return updated;
+    }
+}
+
+/// <summary>Removes a picture attached to a physical page.</summary>
+public sealed record DeletePagePicture(Guid PictureId) : DocumentEdit
+{
+    public override ImmutableArray<Guid> Targets => [PictureId];
+
+    internal override OfficeDocument Apply(OfficeDocument document)
+    {
+        if (document is not TextDocument text)
+            throw new InvalidOperationException("当前文档不支持固定页图片。");
+        int index = DocumentValidation.FindIndex(text.PagePictures, item => item.Picture.Id == PictureId);
+        return index < 0 ? text : TextPictures.Prune(text with { PagePictures = text.PagePictures.RemoveAt(index) });
+    }
+}
+
 internal static class TextPictures
 {
     internal const int MaximumPictures = 4_000;
+
+    internal static ImmutableDictionary<Guid, RasterAsset> WithAsset(ImmutableDictionary<Guid, RasterAsset> assets,
+        TextPicture picture, RasterAsset? asset)
+    {
+        if (asset is null) return assets;
+        asset.Validate();
+        if (asset.Id != picture.AssetId)
+            throw new InvalidDataException("图片对象与提供的原始资源不一致。");
+        return assets.SetItem(asset.Id, asset);
+    }
 
     internal static ImmutableArray<TextRun> Insert(ImmutableArray<TextRun> runs, int offset, TextRun item)
     {
@@ -205,7 +258,7 @@ internal static class TextPictures
         ImmutableDictionary<Guid, RasterAsset> assets)
     {
         var paragraphs = text.Paragraphs.SetItem(index, text.Paragraphs[index] with { Runs = runs.IsEmpty ? [new TextRun("")] : runs });
-        DocumentValidation.TextBody(paragraphs, text.Tables, assets);
+        DocumentValidation.TextBody(paragraphs, text.Tables, assets, text.PagePictures);
         var updated = Prune(text with { Paragraphs = paragraphs, Assets = assets });
         DocumentValidation.AssetBudget(updated.Assets);
         return updated;
@@ -218,6 +271,7 @@ internal static class TextPictures
         var used = text.Paragraphs.Concat(text.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells)
                 .SelectMany(cell => cell.Paragraphs))
             .SelectMany(paragraph => paragraph.Runs).Select(run => (run.Picture ?? run.ContentControl?.Picture)?.AssetId).OfType<Guid>().ToHashSet();
+        used.UnionWith(text.PagePictures.Select(placement => placement.Picture.AssetId));
         if (text.PageDecorations is { } first) used.UnionWith(first.AssetIds());
         foreach (var section in text.SectionBreaks)
             if (section.Decorations is { } decorations) used.UnionWith(decorations.AssetIds());

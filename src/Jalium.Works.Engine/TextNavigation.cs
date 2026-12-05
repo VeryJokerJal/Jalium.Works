@@ -33,7 +33,7 @@ public sealed record SetParagraphNavigation(Guid ParagraphId, ImmutableArray<Par
             return text;
         var updated = TextNavigation.RewriteParagraphs(text, paragraph => paragraph.Id == ParagraphId
             ? paragraph with { Links = Links, Bookmarks = Bookmarks } : paragraph);
-        DocumentValidation.TextBody(updated.Paragraphs, updated.Tables, updated.Assets);
+        DocumentValidation.TextBody(updated.Paragraphs, updated.Tables, updated.Assets, updated.PagePictures);
         return updated;
     }
 }

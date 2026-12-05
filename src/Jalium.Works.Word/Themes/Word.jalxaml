@@ -1203,14 +1203,20 @@
                           <ComboBoxItem Content="浮于文字上方" /><ComboBoxItem Content="衬于文字下方" />
                         </ComboBox>
                         <StackPanel Visibility="{Binding Pictures.FloatingVisibility}" Margin="0,10,0,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="固定页码 · 留空随正文移动" Margin="0,0,0,4" />
+                          <TextBox Style="{StaticResource Works.Field}" Height="31" Margin="0,0,0,10"
+                                   IsEnabled="{Binding Pictures.IsEditable}" Text="{Binding Pictures.FixedPage, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                   automation:AutomationProperties.Name="图片固定物理页码" ToolTip="物理页从 1 起计。使用 ODT 或 JWORK 保留固定页锚点。" />
                           <Grid>
                             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                             <StackPanel Margin="0,0,5,0">
                               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="横向位置" Margin="0,0,0,4" />
                               <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
                                         SelectedIndex="{Binding Pictures.HorizontalIndex, Mode=TwoWay}" automation:AutomationProperties.Name="横向位置基准">
-                                <ComboBoxItem Content="栏" /><ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" /><ComboBoxItem Content="字符" />
-                                <ComboBoxItem Content="段落内容区" />
+                                <ComboBoxItem Content="栏" IsEnabled="{Binding Pictures.FollowsText}" />
+                                <ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" />
+                                <ComboBoxItem Content="字符" IsEnabled="{Binding Pictures.FollowsText}" />
+                                <ComboBoxItem Content="段落内容区" IsEnabled="{Binding Pictures.FollowsText}" />
                               </ComboBox>
                               <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
                                         SelectedIndex="{Binding Pictures.HorizontalAlignmentIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片横向对齐">
@@ -1224,7 +1230,9 @@
                               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="纵向位置" Margin="0,0,0,4" />
                               <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
                                         SelectedIndex="{Binding Pictures.VerticalIndex, Mode=TwoWay}" automation:AutomationProperties.Name="纵向位置基准">
-                                <ComboBoxItem Content="段落" /><ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" /><ComboBoxItem Content="文字行" />
+                                <ComboBoxItem Content="段落" IsEnabled="{Binding Pictures.FollowsText}" />
+                                <ComboBoxItem Content="页面" /><ComboBoxItem Content="页边距" />
+                                <ComboBoxItem Content="文字行" IsEnabled="{Binding Pictures.FollowsText}" />
                               </ComboBox>
                               <ComboBox Style="{StaticResource Works.PictureSelect}" Height="33" Margin="0,0,0,5" IsEnabled="{Binding Pictures.IsEditable}"
                                         SelectedIndex="{Binding Pictures.VerticalAlignmentIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片纵向对齐">

@@ -24,7 +24,13 @@ internal static partial class OpenDocumentText
 
         internal byte[] Write(XElement? metadata)
         {
-            var body = new XElement(Office + "text", Flow(document.Paragraphs, null));
+            var body = new XElement(Office + "text");
+            foreach (var placement in document.PagePictures)
+            {
+                token.ThrowIfCancellationRequested();
+                body.Add(Picture(placement.Picture, placement.PageNumber));
+            }
+            body.Add(Flow(document.Paragraphs, null));
             var content = Root("document-content", _bodyStyles.Content(ListStyles()), new XElement(Office + "body", body));
             var bands = document.HeaderFooter;
             var master = new XElement(Style + "master-page", Attribute(Style + "name", MasterName),

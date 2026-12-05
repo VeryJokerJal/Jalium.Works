@@ -21,7 +21,7 @@ public sealed record SetTextBookmark(Guid BookmarkId, TextBookmarkRange? Bookmar
         var current = TextNavigation.Bookmarks(text).FirstOrDefault(bookmark => bookmark.Id == BookmarkId);
         if (current == Bookmark) return text;
         var updated = TextNavigation.UpdateBookmarks(text, new Dictionary<Guid, TextBookmarkRange?> { [BookmarkId] = Bookmark });
-        DocumentValidation.TextBody(updated.Paragraphs, updated.Tables, updated.Assets);
+        DocumentValidation.TextBody(updated.Paragraphs, updated.Tables, updated.Assets, updated.PagePictures);
         return updated;
     }
 }

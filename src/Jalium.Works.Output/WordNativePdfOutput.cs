@@ -48,7 +48,7 @@ public static partial class DocumentOutput
             if (!TryGetNativeWordLayout(document, out var sections, out int remainingCharacters, managed))
                 return null;
             int total = CountPagesForRunningText(document, sections);
-            bool hasPictures = !document.Assets.IsEmpty || TextNavigation.Story(document)
+            bool hasPictures = !document.PagePictures.IsEmpty || !document.Assets.IsEmpty || TextNavigation.Story(document)
                 .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture) is
                     { LinkTarget: not null } or { Svg: not null }));
             var pictures = managed && hasPictures ? new NativeWordPdfPictures(token) : null;
@@ -72,7 +72,7 @@ public static partial class DocumentOutput
             sections = default;
             remainingCharacters = 0;
             if (!document.Notes.IsEmpty || !document.Figures.IsEmpty ||
-                !managed && (!document.Tables.IsEmpty || !document.Assets.IsEmpty))
+                !managed && (!document.PagePictures.IsEmpty || !document.Tables.IsEmpty || !document.Assets.IsEmpty))
                 return false;
             int characterCount = 0;
             if (!EligibleParagraphs(document.Paragraphs, permitAnchors: true) ||

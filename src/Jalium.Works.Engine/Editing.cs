@@ -54,6 +54,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(ReviewTextRevisions), "reviewTextRevisions")]
 [JsonDerivedType(typeof(SetParagraphPicture), "setParagraphPicture")]
 [JsonDerivedType(typeof(DeleteParagraphPicture), "deleteParagraphPicture")]
+[JsonDerivedType(typeof(SetPagePicture), "setPagePicture")]
+[JsonDerivedType(typeof(DeletePagePicture), "deletePagePicture")]
 [JsonDerivedType(typeof(SetPageSetup), "setPageSetup")]
 [JsonDerivedType(typeof(SetTextPageSetup), "setTextPageSetup")]
 [JsonDerivedType(typeof(SetPageHeaderFooter), "setPageHeaderFooter")]
@@ -228,7 +230,7 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
             foreach (var asset in AddAssets) asset.Validate();
             assets = assets.SetItems(AddAssets.Select(asset => KeyValuePair.Create(asset.Id, asset)));
         }
-        DocumentValidation.TextBody(paragraphs, tables, assets);
+        DocumentValidation.TextBody(paragraphs, tables, assets, text.PagePictures);
         TextStyleResolver.ValidateAssignments(text.Styles, paragraphs, tables);
         TextTableStyleResolver.ValidateAssignments(text.TableStyles, tables);
         TextContentControls.CheckLocks(text, paragraphs, tables);
@@ -754,6 +756,7 @@ internal static class DocumentValidation
 {
     internal const int MaximumCells = 750_000;
     internal const int MaximumParagraphCharacters = 4_000_000;
+    internal const int MaximumFixedPages = 1_000;
 
     internal static void Validate(OfficeDocument document)
     {
@@ -768,7 +771,7 @@ internal static class DocumentValidation
                 if (text.DefaultTabWidth is { } tabWidth && !TextParagraphLayout.ValidDefaultTab(tabWidth))
                     throw new InvalidDataException("默认制表位间距无效。");
                 Assets(text.Assets);
-                TextBody(text.Paragraphs, text.Tables, text.Assets);
+                TextBody(text.Paragraphs, text.Tables, text.Assets, text.PagePictures);
                 TextNavigation.ValidateBookmarkEnds(text);
                 TextStyleResolver.Validate(text);
                 TextTableStyleResolver.Validate(text);
@@ -834,7 +837,7 @@ internal static class DocumentValidation
     }
 
     internal static void TextBody(ImmutableArray<TextParagraph> paragraphs, ImmutableArray<TextTable> tables,
-        ImmutableDictionary<Guid, RasterAsset> assets)
+        ImmutableDictionary<Guid, RasterAsset> assets, ImmutableArray<TextPagePicture> pagePictures)
     {
         if (paragraphs.IsDefaultOrEmpty || paragraphs.Length > 100_000 || tables.IsDefault || tables.Length > TextTableHierarchy.MaximumTables)
             throw new InvalidDataException("文档的段落数量超出支持范围。");
@@ -847,6 +850,10 @@ internal static class DocumentValidation
         long svgBytes = 0;
         int equationCount = 0;
         int controlCount = 0;
+        foreach (var placement in pagePictures)
+            if (placement is null || !TextPagePicture.ValidPage(placement.PageNumber) ||
+                placement.Picture is not { } picture || !TextPagePicture.ValidAnchor(picture.Anchor) || !ValidPicture(picture))
+                throw new InvalidDataException("固定页图片的页码、锚点、尺寸或资源无效。");
         ValidateParagraphs(paragraphs, allowFloatingPictures: true);
         foreach (var table in tables)
         {
@@ -879,6 +886,11 @@ internal static class DocumentValidation
 
         bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);
 
+        bool ValidPicture(TextPicture picture) => Unique(picture.Id) && PictureSource(picture) &&
+            Dimension(picture.Width) && Dimension(picture.Height) && double.IsFinite(picture.Rotation) &&
+            picture.AlternateText is { Length: <= 4096 } && picture.Crop is not { IsValid: false } &&
+            ++pictureCount <= TextPictures.MaximumPictures;
+
         bool PictureSource(TextPicture picture)
         {
             if (!picture.HasValidSource(assets)) return false;
@@ -907,11 +919,8 @@ internal static class DocumentValidation
                         run.Format.Fonts?.IsValid == false || run.Format.ThemeColor?.IsValid == false ||
                         run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
                         throw new InvalidDataException("字符格式无效。");
-                    if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !PictureSource(picture)
-                        || !Dimension(picture.Width) || !Dimension(picture.Height) || !double.IsFinite(picture.Rotation)
-                        || picture.AlternateText is null || picture.AlternateText.Length > 4096 || picture.Crop is { IsValid: false }
-                        || picture.Anchor is { } anchor && (!allowFloatingPictures || !anchor.IsValid)
-                        || ++pictureCount > TextPictures.MaximumPictures))
+                    if (run.Picture is { } picture && (run.Text.Length != 0 || !ValidPicture(picture)
+                        || picture.Anchor is { } anchor && (!allowFloatingPictures || !anchor.IsValid)))
                         throw new InvalidDataException("正文图片的标识、尺寸、裁剪、锚点或资源无效。");
                     if (run.Equation is { } equation)
                     {
@@ -927,10 +936,7 @@ internal static class DocumentValidation
                         if (control.Block && (!allowFloatingPictures || paragraph.Runs.Length != 1))
                             throw new InvalidDataException("块级内容控件需要独立段落。");
                         TextContentControls.Validate(control);
-                        if (control.Picture is { } image && (!Unique(image.Id) || !PictureSource(image) || !Dimension(image.Width) ||
-                            !Dimension(image.Height) || !double.IsFinite(image.Rotation) || image.Anchor is not null ||
-                            image.AlternateText is null || image.AlternateText.Length > 4096 || image.Crop is { IsValid: false } ||
-                            ++pictureCount > TextPictures.MaximumPictures))
+                        if (control.Picture is { } image && (image.Anchor is not null || !ValidPicture(image)))
                             throw new InvalidDataException("图片控件的资源、标识或尺寸无效。");
                     }
                     length += run.Text.Length;

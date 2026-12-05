@@ -101,7 +101,20 @@ public partial class WordEditor
 
     private sealed class PictureTools : Bindable
     {
-        private sealed record Entry(Guid ParagraphId, TextPicture Picture);
+        private sealed record Entry(TextPicture Picture, Guid? ParagraphId = null, int? PageNumber = null)
+        {
+            internal DocumentEdit Update(TextPicture picture, RasterAsset? asset = null) => PageNumber is { } page
+                ? new SetPagePicture(page, picture, asset)
+                : new SetParagraphPicture(ParagraphId!.Value, picture, Asset: asset);
+
+            internal DocumentEdit Remove() => ParagraphId is { } paragraph
+                ? new DeleteParagraphPicture(paragraph, Picture.Id)
+                : new DeletePagePicture(Picture.Id);
+
+            internal bool StillExistsIn(TextDocument document) => ParagraphId is { } paragraph
+                ? document.Paragraphs.FirstOrDefault(item => item.Id == paragraph)?.Runs.Any(run => run.Picture == Picture) == true
+                : document.PagePictures.Contains(new TextPagePicture(PageNumber!.Value, Picture));
+        }
 
         private readonly WordEditor _owner;
         private ImmutableArray<Entry> _entries = [];
@@ -111,7 +124,7 @@ public partial class WordEditor
         private string _brightness = "0", _contrast = "0";
         private int _colorMode;
         private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
-        private string _anchorX = "0", _anchorY = "0";
+        private string _anchorX = "0", _anchorY = "0", _fixedPage = "";
         private string _distanceLeft = "0", _distanceTop = "0", _distanceRight = "0", _distanceBottom = "0";
         private int _wrapIndex, _horizontalIndex, _verticalIndex, _horizontalAlignmentIndex, _verticalAlignmentIndex, _wrapSideIndex;
         private bool _anchorLocked, _allowOverlap = true;
@@ -126,13 +139,22 @@ public partial class WordEditor
             EmbedLink = new(() =>
             {
                 if (Commit() && Current is { } entry)
-                    owner.Execute(new SetParagraphPicture(entry.ParagraphId, entry.Picture with { LinkTarget = null, IsSvgLink = false }));
+                    owner.Execute(entry.Update(entry.Picture with { LinkTarget = null, IsSvgLink = false }));
             }, () => CanEditLink() && (HasPreview || Current?.Picture.Svg is not null));
             Toggle = new(() => { if (IsOpen) Close(); else Show(); }, () => !_entries.IsEmpty);
             CloseCommand = new(() => Close());
             Previous = new(() => Step(-1), () => _index > 0);
             Next = new(() => Step(1), () => _index + 1 < _entries.Length);
-            Locate = new(() => { if (Current is { } entry) owner.LocatePicture(entry.ParagraphId, entry.Picture.Id); }, () => Current is not null);
+            Locate = new(() =>
+            {
+                if (!Commit() || Current is not { } entry) return;
+                if (entry.PageNumber is { } page)
+                {
+                    owner.OpenPageView();
+                    if (owner.IsPageViewOpen) owner._pageView?.NavigateOutlinePage(page);
+                }
+                else owner.LocatePicture(entry.ParagraphId!.Value, entry.Picture.Id);
+            }, () => Current is not null);
             Copy = new(() => { if (Current is { } entry && Commit()) owner.CopyPicture(Current?.Picture ?? entry.Picture); },
                 () => HasPreview);
             Apply = new(() => Commit(), () => owner.CanEdit && Current is not null && _changed);
@@ -150,7 +172,7 @@ public partial class WordEditor
             Delete = new(() =>
             {
                 if (Current is { } entry)
-                    owner.Execute(new DeleteParagraphPicture(entry.ParagraphId, entry.Picture.Id));
+                    owner.Execute(entry.Remove());
             }, () => owner.CanEdit && Current is not null);
         }
 
@@ -218,6 +240,15 @@ public partial class WordEditor
             set { if (value is >= 0 and <= 3 && Change(ref _verticalAlignmentIndex, value)) Notify(nameof(EditVerticalOffset)); }
         }
         public int WrapSideIndex { get => _wrapSideIndex; set { if (value is >= 0 and <= 3) Change(ref _wrapSideIndex, value); } }
+        public string FixedPage
+        {
+            get => _fixedPage;
+            set
+            {
+                if (Change(ref _fixedPage, value)) Notify(nameof(FollowsText));
+            }
+        }
+        public bool FollowsText => string.IsNullOrWhiteSpace(FixedPage);
         public string AnchorX { get => _anchorX; set => Change(ref _anchorX, value); }
         public string AnchorY { get => _anchorY; set => Change(ref _anchorY, value); }
         public string DistanceLeft { get => _distanceLeft; set => Change(ref _distanceLeft, value); }
@@ -261,9 +292,7 @@ public partial class WordEditor
                 bool vector = changeSource ? SvgImageAsset.IsSvgPath(source) : entry.Picture.IsSvgLink;
                 var (asset, svg) = await ReadPictureSourceAsync(source, documentPath, vector);
                 if (!ReferenceEquals(_owner.Session, session) || !_owner.CanEdit || !Commit() ||
-                    session.Snapshot.Document is not TextDocument current ||
-                    current.Paragraphs.FirstOrDefault(paragraph => paragraph.Id == entry.ParagraphId)?.Runs
-                        .FirstOrDefault(run => run.Picture?.Id == entry.Picture.Id)?.Picture != entry.Picture)
+                    session.Snapshot.Document is not TextDocument current || !entry.StillExistsIn(current))
                 {
                     _owner.Report?.Invoke("图片发生了变化，请重新更新来源。");
                     return;
@@ -272,7 +301,7 @@ public partial class WordEditor
                 var target = changeSource ? source : null;
                 var next = svg is not null ? WordSdk.UpdateSvgPreview(entry.Picture, svg, asset, target)
                     : WordSdk.UpdatePicturePreview(entry.Picture, asset!, target);
-                if (next == entry.Picture || _owner.Execute(new SetParagraphPicture(entry.ParagraphId, next, Asset: asset)))
+                if (next == entry.Picture || _owner.Execute(entry.Update(next, asset)))
                     _owner.SetStatus("图片预览已更新");
             }
             catch (Exception error) when (error is not OutOfMemoryException)
@@ -290,7 +319,9 @@ public partial class WordEditor
         {
             var previous = Current;
             _entries = document.Paragraphs.SelectMany(paragraph => paragraph.Runs
-                .Where(run => run.Picture is not null).Select(run => new Entry(paragraph.Id, run.Picture!))).ToImmutableArray();
+                .Where(run => run.Picture is not null).Select(run => new Entry(run.Picture!, ParagraphId: paragraph.Id)))
+                .Concat(document.PagePictures.Select(placement => new Entry(placement.Picture, PageNumber: placement.PageNumber)))
+                .ToImmutableArray();
             int index = previous is null ? -1 : Find(previous.Picture.Id);
             _index = index >= 0 ? index : Math.Clamp(_index, 0, Math.Max(0, _entries.Length - 1));
             if (previous != Current)
@@ -364,8 +395,19 @@ public partial class WordEditor
                 Crop = crop == new ImageCrop(0, 0, 0, 0) ? null : crop, AlternateText = AltText,
                 Opacity = opacity == 100 ? null : opacity / 100, ColorAdjustments = color.IsIdentity ? null : color };
             if (next.Crop is not null || resetSourceCrop) next = next with { SourceCrop = null };
+            int? fixedPage = null;
             if (WrapIndex > 0)
             {
+                if (!FollowsText)
+                {
+                    if (!int.TryParse(FixedPage.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int number) ||
+                        !TextPagePicture.ValidPage(number))
+                    {
+                        _owner.Report?.Invoke($"请输入 1 到 {DocumentValidation.MaximumFixedPages:N0} 之间的物理页码。");
+                        return false;
+                    }
+                    fixedPage = number;
+                }
                 double x = 0, y = 0;
                 if (HorizontalAlignmentIndex == 0 && !Number(AnchorX, out x) || VerticalAlignmentIndex == 0 && !Number(AnchorY, out y))
                 {
@@ -388,12 +430,21 @@ public partial class WordEditor
                         DistanceRight = spacingRight, DistanceBottom = spacingBottom
                     };
                 }
+                var horizontal = (TextPictureHorizontalReference)HorizontalIndex;
+                var vertical = (TextPictureVerticalReference)VerticalIndex;
+                if (fixedPage is not null)
+                {
+                    if (horizontal is not (TextPictureHorizontalReference.Page or TextPictureHorizontalReference.Margin))
+                        horizontal = TextPictureHorizontalReference.Page;
+                    if (vertical is not (TextPictureVerticalReference.Page or TextPictureVerticalReference.Margin))
+                        vertical = TextPictureVerticalReference.Page;
+                }
                 next = next with
                 {
                     Anchor = anchor with
                     {
-                        Horizontal = (TextPictureHorizontalReference)HorizontalIndex,
-                        Vertical = (TextPictureVerticalReference)VerticalIndex,
+                        Horizontal = horizontal, Vertical = vertical,
+                        AnchorToCharacter = fixedPage is null && anchor.AnchorToCharacter,
                         HorizontalAlignment = (TextPictureAlignment)HorizontalAlignmentIndex,
                         VerticalAlignment = (TextPictureAlignment)VerticalAlignmentIndex,
                         X = x, Y = y, Wrap = (TextPictureWrap)(WrapIndex - 1),
@@ -402,11 +453,29 @@ public partial class WordEditor
                 };
             }
             else next = next with { Anchor = null };
-            if (next != entry.Picture && !_owner.Execute(new SetParagraphPicture(entry.ParagraphId, next)))
+            if ((next != entry.Picture || fixedPage != entry.PageNumber) && !ApplyPlacement(entry, next, fixedPage))
                 return false;
             _changed = false;
             Requery();
             return true;
+        }
+
+        private bool ApplyPlacement(Entry entry, TextPicture picture, int? fixedPage)
+        {
+            if (fixedPage == entry.PageNumber) return _owner.Execute(entry.Update(picture));
+            if (_owner.Session?.Snapshot.Document is not TextDocument document) return false;
+
+            var asset = document.Assets.GetValueOrDefault(picture.AssetId);
+            if (fixedPage is { } page)
+            {
+                var edit = new SetPagePicture(page, picture, asset);
+                return _owner.Execute(entry.PageNumber.HasValue ? edit : new EditBatch([entry.Remove(), edit]));
+            }
+
+            var position = _owner.ReadNavigationRange(document);
+            var paragraph = position is { } range ? document.Paragraphs.First(p => p.Id == range.ParagraphId) : document.Paragraphs[^1];
+            return _owner.Execute(new EditBatch([entry.Remove(),
+                new SetParagraphPicture(paragraph.Id, picture, position?.Start ?? paragraph.Text.Length, asset)]));
         }
 
         internal void Requery()
@@ -450,6 +519,7 @@ public partial class WordEditor
             CropRight = Format((picture?.Crop?.Right ?? 0) * 100); CropBottom = Format((picture?.Crop?.Bottom ?? 0) * 100);
             var anchor = picture?.Anchor ?? new TextPictureAnchor(DistanceLeft: 6, DistanceRight: 6);
             WrapIndex = picture?.Anchor is null ? 0 : (int)anchor.Wrap + 1;
+            FixedPage = Current?.PageNumber?.ToString(CultureInfo.InvariantCulture) ?? "";
             HorizontalIndex = (int)anchor.Horizontal; VerticalIndex = (int)anchor.Vertical;
             HorizontalAlignmentIndex = (int)anchor.HorizontalAlignment; VerticalAlignmentIndex = (int)anchor.VerticalAlignment;
             WrapSideIndex = (int)anchor.WrapSide;

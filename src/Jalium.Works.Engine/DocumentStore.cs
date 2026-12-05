@@ -637,6 +637,9 @@ public static partial class DocumentStore
             OpenDocumentPresentation.Preview(odp, notices);
         if (document is TextDocument odt && format == DocumentFormat.Odt)
             OpenDocumentText.Preview(odt, notices);
+        if (document is TextDocument { PagePictures.IsEmpty: false } && format is not (DocumentFormat.Odt or DocumentFormat.Works))
+            notices.Add(new("EXPORT-FIXED-PAGE-PICTURE", "浮动对象", CompatibilityImpact.PotentialLoss,
+                "此格式会省略固定到物理页的图片。使用 ODT 或 JWORK 可以保留这些图片及其位置。"));
         if (document is TextDocument anchored && format.IsWordPackage() &&
             (anchored.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Picture?.Anchor?.Horizontal == TextPictureHorizontalReference.ParagraphContent)) ||
              anchored.Figures.Any(figure => figure.Anchor.Horizontal == TextPictureHorizontalReference.ParagraphContent)))

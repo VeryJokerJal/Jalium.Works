@@ -333,7 +333,7 @@ internal static class TextRevisions
         result = TextComments.Remap(document, result, (paragraph.Id, start, end, start + newLength));
         result = TextNotes.Remap(document, result, (paragraph.Id, start, end, start + newLength));
         if (!sameText) result = TextNavigation.RemapBookmarkEdit(document, result, paragraph.Id, start, length, newLength);
-        DocumentValidation.TextBody(result.Paragraphs, result.Tables, result.Assets);
+        DocumentValidation.TextBody(result.Paragraphs, result.Tables, result.Assets, result.PagePictures);
         if (checkControlLocks) TextContentControls.CheckLocks(document, result.Paragraphs, result.Tables);
         TextComments.Validate(result);
         return result;

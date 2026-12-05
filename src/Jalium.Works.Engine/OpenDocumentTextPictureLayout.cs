@@ -10,7 +10,24 @@ internal static partial class OpenDocumentText
 
     private sealed partial class Reader
     {
-        private TextPicture ReadPictureLayout(XElement frame, TextPicture picture, RasterAsset? asset, bool allowFloating)
+        private bool ReadPagePicture(XElement frame)
+        {
+            var graphic = _styles.Get("graphic", Attr(frame, Draw + "style-name"));
+            if ((Attr(frame, Text + "anchor-type") ?? graphic[Text + "anchor-type"]) != "page")
+                return false;
+            if (!int.TryParse(Attr(frame, Text + "anchor-page-number"), NumberStyles.Integer,
+                    CultureInfo.InvariantCulture, out int number) || !TextPagePicture.ValidPage(number))
+            {
+                Loss("ODT-PICTURE-PAGE", "图片", "固定页锚点的页码无效或超出分页预算，可随原件保留。");
+                return true;
+            }
+
+            if (ReadPicture(frame, allowFloating: true, fixedPage: true) is { Anchor: not null } picture)
+                _pagePictures.Add(new(number, picture));
+            return true;
+        }
+
+        private TextPicture ReadPictureLayout(XElement frame, TextPicture picture, RasterAsset? asset, bool allowFloating, bool fixedPage)
         {
             var graphic = _styles.Get("graphic", Attr(frame, Draw + "style-name"));
             string kind = Attr(frame, Text + "anchor-type") ?? graphic[Text + "anchor-type"] ?? "paragraph";
@@ -68,11 +85,11 @@ internal static partial class OpenDocumentText
             if (kind != "as-char")
             {
                 if (!allowFloating || kind is not ("paragraph" or "char" or "page") ||
-                    kind == "page" && Attr(frame, Text + "anchor-page-number") is not null)
-                    Loss("ODT-PICTURE-ANCHOR", "图片", "固定物理页、文本框或表格内的浮动图暂按行内图片显示。");
+                    kind == "page" && !fixedPage && Attr(frame, Text + "anchor-page-number") is not null)
+                    Loss("ODT-PICTURE-ANCHOR", "图片", "段落内的固定物理页锚点及文本框或表格内的浮动图按行内图片显示。");
                 else
                 {
-                    var anchor = ReadAnchor(frame, graphic, kind, x, y, ref approximation);
+                    var anchor = ReadAnchor(frame, graphic, kind, x, y, fixedPage, ref approximation);
                     if (anchor.IsValid) picture = picture with { Anchor = anchor };
                     else approximation = true;
                 }
@@ -87,7 +104,7 @@ internal static partial class OpenDocumentText
         }
 
         private static TextPictureAnchor ReadAnchor(XElement frame, Properties graphic, string kind,
-            double x, double y, ref bool approximation)
+            double x, double y, bool fixedPage, ref bool approximation)
         {
             string? horizontalReference = graphic[Style + "horizontal-rel"], verticalReference = graphic[Style + "vertical-rel"];
             string? wrap = graphic[Style + "wrap"], protection = graphic[Style + "protect"];
@@ -120,6 +137,19 @@ internal static partial class OpenDocumentText
                 null when kind == "page" => TextPictureVerticalReference.Page,
                 _ => TextPictureVerticalReference.Paragraph
             };
+            if (fixedPage)
+            {
+                if (horizontal is not (TextPictureHorizontalReference.Page or TextPictureHorizontalReference.Margin))
+                {
+                    horizontal = TextPictureHorizontalReference.Page;
+                    approximation = true;
+                }
+                if (vertical is not (TextPictureVerticalReference.Page or TextPictureVerticalReference.Margin))
+                {
+                    vertical = TextPictureVerticalReference.Page;
+                    approximation = true;
+                }
+            }
             var mode = wrap switch
             {
                 "none" => TextPictureWrap.TopAndBottom,
@@ -143,7 +173,7 @@ internal static partial class OpenDocumentText
                 AllowOverlap: graphic[Lo + "allow-overlap"] is not ("false" or "0"),
                 LayoutInCell: graphic[Style + "flow-with-text"] is not ("false" or "0"), ZOrder: layer)
             {
-                AnchorToCharacter = kind is "char" or "page" &&
+                AnchorToCharacter = !fixedPage && (kind is "char" or "page") &&
                     horizontal != TextPictureHorizontalReference.Character && vertical != TextPictureVerticalReference.Line
             };
 
@@ -167,14 +197,16 @@ internal static partial class OpenDocumentText
 
     private sealed partial class Writer
     {
-        private XElement PictureLayout(TextPicture picture, XElement frame, RasterAsset? asset)
+        private XElement PictureLayout(TextPicture picture, XElement frame, RasterAsset? asset, int? pageNumber)
         {
             var properties = new XElement(Style + "graphic-properties");
             if (picture.Anchor is { } anchor)
             {
-                string kind = anchor.AnchorToCharacter || anchor.Horizontal == TextPictureHorizontalReference.Character ||
+                string kind = pageNumber.HasValue ? "page" :
+                    anchor.AnchorToCharacter || anchor.Horizontal == TextPictureHorizontalReference.Character ||
                     anchor.Vertical == TextPictureVerticalReference.Line ? "char" : "paragraph";
                 frame.SetAttributeValue(Text + "anchor-type", kind);
+                if (pageNumber is { } number) frame.SetAttributeValue(Text + "anchor-page-number", number);
                 frame.SetAttributeValue(Draw + "z-index", anchor.ZOrder);
                 properties.Add(WriteAnchor(anchor));
             }

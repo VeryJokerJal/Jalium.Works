@@ -416,6 +416,129 @@ public sealed class WordFloatingPictureTests
         Assert.InRange(word.BoundingBox.Left, 170, 179);
     }
 
+    [Fact]
+    public async Task OdtReadsAndWritesTheNativePageFrameOutsideParagraphs()
+    {
+        var asset = Asset();
+        var paragraph = TextParagraph.Create("Page picture body");
+        var anchor = new TextPictureAnchor(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Margin,
+            X: 62, Y: 18, Wrap: TextPictureWrap.BehindText, DistanceLeft: 3, Locked: true, ZOrder: 7);
+        var picture = MakePicture(asset, anchor);
+        var original = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        original.Execute(new SetParagraphPicture(paragraph.Id, picture, 0, asset));
+        using var native = new MemoryStream();
+        await DocumentStore.WriteCopyAsync(original, native, EngineFormat.Odt);
+
+        XNamespace office = "urn:oasis:names:tc:opendocument:xmlns:office:1.0";
+        XNamespace draw = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+        XNamespace text = "urn:oasis:names:tc:opendocument:xmlns:text:1.0";
+        native.Position = 0;
+        using (var archive = new ZipArchive(native, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = archive.GetEntry("content.xml");
+            Assert.NotNull(entry);
+            XDocument content;
+            using (var xml = entry.Open()) content = XDocument.Load(xml);
+            var body = Assert.Single(content.Descendants(office + "text"));
+            var frame = Assert.Single(body.Descendants(draw + "frame"));
+            frame.Remove();
+            frame.SetAttributeValue(text + "anchor-type", "page");
+            frame.SetAttributeValue(text + "anchor-page-number", 3);
+            body.AddFirst(frame);
+            entry.Delete();
+            using var updated = archive.CreateEntry("content.xml").Open();
+            content.Save(updated);
+        }
+
+        native.Position = 0;
+        var imported = await DocumentStore.OpenAsync(native, "native-page-frame.odt");
+        Check(imported);
+        Assert.Contains(DocumentStore.PreviewSave(imported, EngineFormat.Docx).Notices,
+            notice => notice.Code == "EXPORT-FIXED-PAGE-PICTURE" && notice.Impact == CompatibilityImpact.PotentialLoss);
+
+        foreach (var format in new[] { EngineFormat.Odt, EngineFormat.Works })
+        {
+            using var written = new MemoryStream();
+            await DocumentStore.WriteCopyAsync(imported, written, format);
+            written.Position = 0;
+            if (format == EngineFormat.Odt)
+            {
+                using var archive = new ZipArchive(written, ZipArchiveMode.Read, leaveOpen: true);
+                var entry = archive.GetEntry("content.xml");
+                Assert.NotNull(entry);
+                using var xml = entry.Open();
+                var body = Assert.Single(XDocument.Load(xml).Descendants(office + "text"));
+                var frame = Assert.Single(body.Elements(draw + "frame"));
+                Assert.Same(frame, body.Elements().First());
+                Assert.Equal("page", (string?)frame.Attribute(text + "anchor-type"));
+                Assert.Equal(3, (int?)frame.Attribute(text + "anchor-page-number"));
+            }
+            written.Position = 0;
+            Check(await DocumentStore.OpenAsync(written, "fixed-page" + DocumentStore.Extension(format)));
+        }
+
+        void Check(DocumentSession reopened)
+        {
+            var document = Assert.IsType<TextDocument>(reopened.Snapshot.Document);
+            var body = Assert.Single(document.Paragraphs);
+            Assert.Equal("Page picture body", body.Text);
+            Assert.DoesNotContain(body.Runs, run => run.Picture is not null);
+            Assert.Equal(new TextPagePicture(3, picture), Assert.Single(document.PagePictures));
+            Assert.Equal(asset.Bytes.ToArray(), document.Assets[picture.AssetId].Bytes.ToArray());
+        }
+    }
+
+    [Fact]
+    public async Task PagePictureWrapsTheTargetPageAndSurvivesReplacingEveryParagraph()
+    {
+        var asset = Asset();
+        var first = TextParagraph.Create("FIRST");
+        var second = TextParagraph.Create("WRAP elsewhere") with { Pagination = new(PageBreakBefore: true) };
+        var anchor = new TextPictureAnchor(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Page,
+            X: 36, Y: 36, WrapSide: TextPictureWrapSide.Right, DistanceRight: 8, Locked: true);
+        var picture = MakePicture(asset, anchor) with { Width = 70, Height = 42 };
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [first, second], SmallPage)
+        {
+            FirstPageNumber = 80
+        });
+        session.Execute(new SetPagePicture(2, picture, asset));
+
+        var before = await DocumentOutput.RenderPdfAsync(session.Snapshot, "Wrap on physical page two");
+        using (var pdf = UglyToad.PdfPig.PdfDocument.Open(before.Bytes))
+        {
+            Assert.Equal(2, pdf.NumberOfPages);
+            Assert.Empty(pdf.GetPage(1).GetImages());
+            var onPage = pdf.GetPage(2);
+            var image = Assert.Single(onPage.GetImages()).BoundingBox;
+            var word = Assert.Single(onPage.GetWords(), item => item.Text == "WRAP");
+            Assert.InRange(image.Left, 35.5, 36.5);
+            Assert.InRange(image.Top, 263.5, 264.5);
+            Assert.InRange(word.BoundingBox.Left, image.Right + 7.5, image.Right + 9);
+        }
+
+        session.Execute(new ReplaceParagraphs([TextParagraph.Create("Replacement body")]));
+        var edited = Assert.IsType<TextDocument>(session.Snapshot.Document);
+        Assert.Equal(new TextPagePicture(2, picture), Assert.Single(edited.PagePictures));
+        Assert.Equal(asset.Bytes.ToArray(), edited.Assets[asset.Id].Bytes.ToArray());
+        var after = await DocumentOutput.RenderPdfAsync(session.Snapshot, "Independent physical page");
+        using (var pdf = UglyToad.PdfPig.PdfDocument.Open(after.Bytes))
+        {
+            Assert.Equal(2, pdf.NumberOfPages);
+            Assert.Empty(pdf.GetPage(1).GetImages());
+            Assert.Single(pdf.GetPage(2).GetImages());
+        }
+
+        using var png = new MemoryStream();
+        await DocumentOutput.RenderPagePngAsync(session.Snapshot, png, new(PageNumber: 2, Dpi: 72));
+        using var bitmap = SKBitmap.Decode(png.ToArray());
+        Assert.Equal(PictureColor, bitmap.GetPixel(42, 42));
+
+        session.Execute(new DeletePagePicture(picture.Id));
+        Assert.Empty(Assert.IsType<TextDocument>(session.Snapshot.Document).Assets);
+        Assert.True(session.Undo());
+        Assert.Equal(new TextPagePicture(2, picture), Assert.Single(Assert.IsType<TextDocument>(session.Snapshot.Document).PagePictures));
+    }
+
     private static TextPicture MakePicture(RasterAsset asset, TextPictureAnchor anchor) =>
         new(Guid.NewGuid(), asset.Id, 82, 58, AlternateText: "Floating review image") { Anchor = anchor };
 
