@@ -37,9 +37,20 @@ internal static partial class OpenXmlFormat
         var filterContext = new FilterImportContext(palette, differentialFormats, dateSystem);
         var sharedPart = package.Related(part, "sharedStrings");
         var stringItems = sharedPart is not null && package.TryXml(sharedPart) is { } table ? Items(table, "si").ToArray() : [];
-        string[] strings = stringItems.Select(SpreadsheetText).ToArray();
-        var richStrings = inspector is null ? null : stringItems.Select((item, index) => (item, index))
-            .Where(entry => HasRichString(entry.item)).Select(entry => entry.index).ToHashSet();
+        var strings = new string[stringItems.Length];
+        var sharedRichText = new Dictionary<int, WorksheetRichText>();
+        var richStrings = new HashSet<int>();
+        var unsupportedStrings = new HashSet<int>();
+        for (int index = 0; index < stringItems.Length; index++)
+        {
+            package.CheckCancellation();
+            var item = stringItems[index];
+            if (HasRichString(item)) richStrings.Add(index);
+            var rich = ReadWorksheetRichText(item, out bool limited);
+            if (rich is not null) sharedRichText.Add(index, rich);
+            if (limited) unsupportedStrings.Add(index);
+            strings[index] = rich?.PlainText ?? SpreadsheetText(item);
+        }
         var dynamicMetadata = ReadDynamicArrayMetadata(package, part);
         var callableNames = WorkbookCalculation.PotentialCallableNames(
             Items(Child(main, "definedNames"), "definedName").Select(item => (Attr(item, "name") ?? "", item.Value)));
@@ -112,6 +123,7 @@ internal static partial class OpenXmlFormat
             var sharedReaders = sharedFormulas.Groups.ToDictionary(item => item.Key, item =>
                 WorkbookReferences.PrepareSharedFormula("=" + WorkbookReferences.FutureFunctions(item.Value.NativeFormula, toOpenXml: false)));
             var cells = ImmutableDictionary.CreateBuilder<CellAddress, Cell>();
+            var unsupportedRichText = ImmutableHashSet.CreateBuilder<CellAddress>();
             var legacyRanges = new List<CellRange>();
             var hiddenRows = new SortedSet<int>();
             var rowHeights = ImmutableDictionary.CreateBuilder<int, double>();
@@ -170,9 +182,9 @@ internal static partial class OpenXmlFormat
                             notices.Add(Loss("XLS-SHARED-FORMULA", sheetPart, "部分共享公式仅显示源文件缓存值。"));
                         data = type switch
                         {
-                            "s" when int.TryParse(value, out var index) && index >= 0 && index < strings.Length => new Cell(strings[index], CellValueKind.Text, style),
+                            "s" when int.TryParse(value, out var index) && index >= 0 && index < strings.Length => SharedText(index),
                             "s" => throw new InvalidDataException("共享字符串索引无效。"),
-                            "inlineStr" => new Cell(SpreadsheetText(Child(cell, "is")), CellValueKind.Text, style),
+                            "inlineStr" => InlineText(Child(cell, "is")),
                             "str" => new Cell(DecodeSpreadsheetString(value ?? ""), CellValueKind.Text, style),
                             "d" => new Cell(value ?? "", CellValueKind.Text, style),
                             "b" => new Cell(value == "1" ? "TRUE" : "FALSE", CellValueKind.Boolean, style),
@@ -184,9 +196,24 @@ internal static partial class OpenXmlFormat
                     }
                     if (data is not null && !cells.TryAdd(address, data))
                         throw new InvalidDataException("工作表包含重复的单元格地址。");
+
+                    Cell SharedText(int index)
+                    {
+                        if (unsupportedStrings.Contains(index)) unsupportedRichText.Add(address);
+                        return new(strings[index], CellValueKind.Text, style) { RichText = sharedRichText.GetValueOrDefault(index) };
+                    }
+
+                    Cell InlineText(XElement? contents)
+                    {
+                        var rich = ReadWorksheetRichText(contents, out bool limited);
+                        if (limited) unsupportedRichText.Add(address);
+                        return new(rich?.PlainText ?? SpreadsheetText(contents), CellValueKind.Text, style) { RichText = rich };
+                    }
                 }
             }
             var sheetId = package.Identity($"sheet:{sheets.Count}");
+            if (unsupportedRichText.Count > 0)
+                notices.Add(Loss("XLS-RICH-TEXT-STYLE", sheetPart, "部分注音、罕用字符效果或扩展片段随源工作簿保留。"));
             var outline = ReadWorksheetOutline(package, sheet, sheetPart, hiddenRows, notices);
             if (!outline.VerifiedManualRows.IsEmpty) explicitManualRows[sheetId] = outline.VerifiedManualRows;
             var merges = ReadMerges(package, Child(sheet, "mergeCells"), sheets.Count, sheetPart, notices);
@@ -243,7 +270,7 @@ internal static partial class OpenXmlFormat
                     Tables = [.. nativeTables.Select(table => table with { FilterColumns = [] })] };
             }
             sheets.Add(modeledSheet);
-            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings!, dynamicCaches.Anchors,
+            inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors,
                 notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas,
                 CanPatchWorksheetPrintAreas(main, printNames[scopes.Count], sheetName));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
@@ -535,7 +562,7 @@ internal static partial class OpenXmlFormat
                     else if (value.Kind == FormulaValueKind.Text)
                     {
                         el.SetAttributeValue("t", "inlineStr");
-                        el.Add(new XElement(S + "is", Literal(S + "t", EncodeSpreadsheetString(value.Text ?? ""))));
+                        el.Add(WriteWorksheetInlineString(S, value.Text ?? "", cell.RichText));
                     }
                     else if (value.Kind != FormulaValueKind.Blank)
                     {

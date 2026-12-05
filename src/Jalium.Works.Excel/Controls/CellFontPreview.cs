@@ -8,7 +8,12 @@ using Jalium.Works.Output;
 
 namespace Jalium.Works.Excel;
 
-public sealed record CellFontSample(string Text, CellStyle Style);
+public sealed record CellFontSample(string Text, CellStyle Style)
+{
+    public WorksheetRichText? RichText { get; init; }
+    public WorkbookFontTheme? Theme { get; init; }
+    public WorkbookCellPalette? Palette { get; init; }
+}
 
 public sealed class CellFontPreview : Control
 {
@@ -42,13 +47,17 @@ public sealed class CellFontPreviewSurface : FrameworkElement
             Indent = 0, WrapText = false, ShrinkToFit = true, TextRotation = 0,
             PointSize = Math.Min(36, sample.Style.PointSize ?? 16)
         };
-        var plan = DocumentOutput.ArrangeWorksheetCell(new(sample.Text), FormulaValueKind.Text, style, width, height);
+        WorksheetRichTextInput? rich = sample.RichText is { } runs ? new(runs, sample.Theme, sample.Palette) : null;
+        var plan = DocumentOutput.ArrangeWorksheetCell(new(sample.Text), FormulaValueKind.Text, style, width, height, rich);
         var brush = style.Color is { } color ? UiState.Brush(color) : Ink;
-        var face = CellSurface.CellTypeface(style.Bold, style.Italic, style.FontFamily);
         context.PushClip(new RectangleGeometry(new Rect(0, 0, ActualWidth, ActualHeight)));
         foreach (var run in plan.Runs)
         {
-            var text = new FormattedText(run.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face, plan.Points * scale, brush, 1);
+            var format = run.Format ?? style;
+            var face = CellSurface.CellTypeface(format.Bold, format.Italic, format.FontFamily);
+            var ink = format.Color is { } rgb ? UiState.Brush(rgb) : brush;
+            var text = new FormattedText(run.Text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight, face,
+                (run.Points ?? plan.Points) * scale, ink, 1);
             TextMeasurement.MeasureText(text);
             var point = Position(run.Baseline.X, run.Baseline.Y);
             point = new Point(point.X, point.Y - text.Baseline);
@@ -58,7 +67,7 @@ public sealed class CellFontPreviewSurface : FrameworkElement
             if (actual > 0 && run.Width > 0) context.Pop();
         }
         foreach (var rule in WorksheetCellTextLayout.DecorationRules(plan, style, width))
-            context.DrawLine(new Pen(brush, Math.Max(.7, rule.Width * scale)),
+            context.DrawLine(new Pen(rule.Color is { } rgb ? UiState.Brush(rgb) : brush, Math.Max(.7, rule.Width * scale)),
                 Position(rule.Start.X, rule.Start.Y), Position(rule.End.X, rule.End.Y));
         context.Pop();
 

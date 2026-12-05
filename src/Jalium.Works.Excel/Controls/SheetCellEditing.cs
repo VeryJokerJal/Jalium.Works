@@ -17,7 +17,8 @@ public partial class ExcelEditor
     private string _formulaSource = "";
     private bool _presentingFormula, _formulaReadOnly;
 
-    private bool HasComposition => _grid?.IsComposing == true || _formulaComposition?.IsComposing == true;
+    private bool HasComposition => _grid?.IsComposing == true || _formulaComposition?.IsComposing == true ||
+        _cellRichTextPane?.IsComposing == true;
 
     private void BindFormulaBox()
     {
@@ -157,10 +158,10 @@ public partial class ExcelEditor
         _cellDraft = null;
     }
 
-    public override bool HasPendingInput => _cellDraft is not null || HasComposition ||
+    public override bool HasPendingInput => _cellDraft is not null || HasComposition || _tools.RichCells.Dirty ||
         _panes.Any(pane => pane.Grid.HasPendingEditorInput);
 
-    public override void CommitPendingInput() => CommitCellDraft();
+    public override void CommitPendingInput() => TryCommitPendingInput();
 
     public override bool TryCommitPendingInput()
     {
@@ -169,7 +170,7 @@ public partial class ExcelEditor
             Report?.Invoke("请先确认或取消当前的输入法选词。");
             return false;
         }
-        return CommitCellDraft();
+        return CommitCellDraft() && _tools.RichCells.ApplyDraft();
     }
 
     private bool CommitCellDraft()

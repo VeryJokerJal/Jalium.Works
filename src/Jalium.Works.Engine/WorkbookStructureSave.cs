@@ -77,7 +77,12 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
                 change.MoveCoordinate(lastDrawing) ?? change.Index;
             native = rows ? native with { LastRow = next, LastDrawingRow = nextDrawing }
                 : native with { LastColumn = next, LastDrawingColumn = nextDrawing };
-            sheets[sheetId] = sheet with { RichTextCells = Remap(sheet.RichTextCells), Structure = native };
+            sheets[sheetId] = sheet with
+            {
+                RichTextCells = Remap(sheet.RichTextCells),
+                UnsupportedRichTextCells = Remap(sheet.UnsupportedRichTextCells),
+                Structure = native
+            };
 
             int LastCoordinate(int maximum)
             {
@@ -136,13 +141,12 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
         if ((source.Structure.GridBlock ?? target.Structure.GridBlock) is { } blocked) return blocked;
         if (source.ProtectedCells.Any(map.Source.Contains) || target.ProtectedCells.Any(map.Destination.Contains))
             return BlockGrid(map.SourceName, "移动区域涉及含扩展数据的原生单元格。");
-        var sourceRich = source.RichTextCells.Where(address => !map.Source.Contains(address)).ToImmutableHashSet();
-        var targetRich = (map.SameSheet ? sourceRich : target.RichTextCells).Where(address => !map.Destination.Contains(address))
-            .Concat(source.RichTextCells.Where(map.Source.Contains).Select(map.AtDestination)).ToImmutableHashSet();
-        sheets[map.SourceId] = source with { RichTextCells = sourceRich };
+        var (sourceRich, targetRich) = MoveAddresses(source.RichTextCells, target.RichTextCells);
+        var (sourceUnsupported, targetUnsupported) = MoveAddresses(source.UnsupportedRichTextCells, target.UnsupportedRichTextCells);
+        sheets[map.SourceId] = source with { RichTextCells = sourceRich, UnsupportedRichTextCells = sourceUnsupported };
         sheets[map.DestinationId] = target with
         {
-            RichTextCells = targetRich,
+            RichTextCells = targetRich, UnsupportedRichTextCells = targetUnsupported,
             Structure = target.Structure with
             {
                 LastRow = Math.Max(target.Structure.LastRow, map.Destination.Bottom),
@@ -150,6 +154,15 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
             }
         };
         return null;
+
+        (ImmutableHashSet<CellAddress> Source, ImmutableHashSet<CellAddress> Target) MoveAddresses(
+            ImmutableHashSet<CellAddress> from, ImmutableHashSet<CellAddress> to)
+        {
+            var retained = from.Where(address => !map.Source.Contains(address)).ToImmutableHashSet();
+            var destination = (map.SameSheet ? retained : to).Where(address => !map.Destination.Contains(address))
+                .Concat(from.Where(map.Source.Contains).Select(map.AtDestination)).ToImmutableHashSet();
+            return (retained, destination);
+        }
     }
 
     internal static CompatibilityNotice BlockReference(string location, string reason)

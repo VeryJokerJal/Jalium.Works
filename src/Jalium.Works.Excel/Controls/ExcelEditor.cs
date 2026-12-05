@@ -91,6 +91,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DecorationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DecorationColorInput))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellRichTextTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FontStyleOption))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
@@ -114,6 +115,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         base.OnApplyTemplate();
         BindPaneParts();
         BindChartSheetParts();
+        _cellRichTextPane = GetTemplateChild("PART_CellRichText") as CellRichTextPane;
+        _cellRichTextPane?.SetTemplateState(_tools.RichCells, _tools.RichCells.AcceptContent);
         _commentDraft = GetTemplateChild("PART_CommentDraft") as TextBox;
         _commentMessages = GetTemplateChild("PART_CommentMessages") as ListBox;
         BindFormulaBox();
@@ -508,6 +511,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Alignment.RefreshSelection();
         _tools.Decoration.RefreshSelection();
         _tools.FontStyles.RefreshSelection();
+        _tools.RichCells.Refresh();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
         var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false
@@ -923,6 +927,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Alignment = new AlignmentTools(owner);
             Decoration = new DecorationTools(owner);
             FontStyles = new FontStyleTools(owner);
+            RichCells = new CellRichTextTools(owner);
             Names = new DefinedNameTools(owner, () => { SortOpen = false; Validation.Close(); Conditions.Close(); Filters.Close(); Tables.Close(); Pivots.Close(); Print.Close(); Cleanup.Close(); Charts.Close(); CloseAnnotations(); Audit.Close(); Outline.Close(); GoalSeek.Close(); ArrayFormulas.Close(); Sparklines.Close(); });
             AddSheetCommand = new(owner.AddSheet, () => owner.CanEditStructure && owner._workbook?.Sheets.Length < WorksheetManagement.MaximumSheets);
             FillCommand = new(value => { if (value is string direction) owner.Fill(direction); }, _ => owner.CanEdit);
@@ -989,6 +994,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public AlignmentTools Alignment { get; }
         public DecorationTools Decoration { get; }
         public FontStyleTools FontStyles { get; }
+        public CellRichTextTools RichCells { get; }
         public SortTools Sort { get; }
         public WorksCommand AddSheetCommand { get; }
         public ManagementTools Management { get; }

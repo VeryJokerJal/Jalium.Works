@@ -78,6 +78,11 @@ internal static partial class OpenDocumentSpreadsheet
                         DateValue(value, workbook.DateSystem) is null)
                         Loss("EXPORT-ODS-DATE", $"{location}!{address}", "超出 ODF 日期范围或 Excel 特有日期会保留为原始序列值。");
                 }
+                if (cell.RichText?.Runs.Any(run => run.Style is { } character &&
+                    (character.Theme is WorksheetThemeFontRole.Major or WorksheetThemeFontRole.Minor ||
+                        character.Color is { Source: not WorksheetColorSource.Rgb } or { Tint: not 0 } ||
+                        character.Underline is WorksheetUnderline.SingleAccounting or WorksheetUnderline.DoubleAccounting)) == true)
+                    Loss("EXPORT-ODS-RICH-TEXT", location, "字符的主题绑定和会计下划线将按当前显示转换为普通格式。");
                 try { XmlConvert.VerifyXmlChars(cell.Input); }
                 catch (XmlException)
                 {

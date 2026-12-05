@@ -158,7 +158,12 @@ public static partial class ExcelSdk
             else if (pasteValue)
                 result = cell.Materialize(style);
             else
+            {
                 result = CopyInput(cell.Source, style, map, origin, address, names);
+                if (result?.RichText is { } rich)
+                    result = result with { RichText = !copyFormats ? null :
+                        source.SourceWorkbookId == workbook.Id ? rich : CopyForeignCharacters(rich, source) };
+            }
             if (result != previous) changes.Add(address, result);
         }
         if (changes.Count != 0) edits.Add(new SetCells(sheetId, changes.ToImmutable()));
@@ -215,6 +220,23 @@ public static partial class ExcelSdk
         var direct = font with { Theme = WorksheetThemeFontRole.None, ThemeScript = null,
             Color = font.Color is { Source: WorksheetColorSource.Automatic, Tint: 0 } ? font.Color : null };
         return source with { NamedStyle = null, FontFamily = family, Color = color, FontDetails = direct.IsDefault ? null : direct };
+    }
+
+    private static WorksheetRichText CopyForeignCharacters(WorksheetRichText text, WorksheetCellClipboard clipboard)
+    {
+        var theme = clipboard.SourceFontTheme ?? WorkbookFontTheme.Default;
+        var colors = clipboard.SourceCellPalette ?? WorkbookCellPalette.Default;
+        return WorksheetRichText.Join(text.Runs.Select(run =>
+        {
+            if (run.Style is not { } style) return run;
+            return run with { Style = style with
+            {
+                FontFamily = style.Theme is { } role ? theme.Resolve(role) ?? style.FontFamily : style.FontFamily,
+                Theme = style.Theme is null ? null : WorksheetThemeFontRole.None,
+                Color = style.Color is { Source: not WorksheetColorSource.Automatic } color
+                    ? new(WorksheetColorSource.Rgb, colors.Resolve(color)) : style.Color
+            } };
+        }));
     }
 
     private static HashSet<CellAddress> FlattenedSpills(WorksheetCellClipboard source, WorksheetClipboardMap map,

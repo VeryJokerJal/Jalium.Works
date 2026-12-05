@@ -177,7 +177,10 @@ public static class WorksheetProtectionPolicy
         }
         if (style == new CellStyle()) style = null;
         var priorStyle = previous?.Style == new CellStyle() ? null : previous?.Style;
-        if (style != priorStyle && !protection.AllowFormatting)
+        bool richFormatting = !content && previous?.RichText != replacement?.RichText;
+        if (content && replacement?.RichText is { } rich)
+            richFormatting = previous?.RichText?.EditText(replacement.Input).Runs.SequenceEqual(rich.Runs) != true;
+        if ((style != priorStyle || richFormatting) && !protection.AllowFormatting)
             throw new SpreadsheetProtectionException($"工作表保护禁止更改 {address} 的格式。", sheet.Id, address);
         return replacement is null ? style is null ? null : new Cell("", Style: style) : replacement with { Style = style };
     }

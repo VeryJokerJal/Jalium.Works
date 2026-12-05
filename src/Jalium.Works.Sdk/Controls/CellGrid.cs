@@ -1203,10 +1203,11 @@ public sealed partial class CellSurface : FrameworkElement
                 context.DrawRectangle(StaleCacheIndicator, null, new Rect(rect.Left + 3, rect.Top + 3, 3, 3));
             style = DocumentOutput.ResolveWorksheetFont(style, calc.GridFont);
             double point = WorksheetGridLayout.PointsPerPixel / zoom;
-            var key = new CellTextPlanKey(presented, value.Kind, style, (float)(rect.Width * point), (float)(rect.Height * point));
+            var rich = DocumentOutput.WorksheetRichInput(sheet, calc, address);
+            var key = new CellTextPlanKey(presented, value.Kind, style, (float)(rect.Width * point), (float)(rect.Height * point), rich);
             if (!_cellTextPlans.TryGetValue(key, out var plan))
             {
-                plan = DocumentOutput.ArrangeWorksheetCell(presented, value.Kind, style, key.Width, key.Height);
+                plan = DocumentOutput.ArrangeWorksheetCell(presented, value.Kind, style, key.Width, key.Height, rich);
                 if (presented.Text.Length <= 2048)
                 {
                     if (_cellTextPlans.Count >= TextCacheCapacity) _cellTextPlans.Clear();
@@ -1254,12 +1255,14 @@ public sealed partial class CellSurface : FrameworkElement
         if (plan.Rotation != 0) context.PushTransform(new RotateTransform(plan.Rotation, origin.X, origin.Y));
         foreach (var run in plan.Runs)
         {
-            var key = new CellGlyphKey(run.Text, style?.FontFamily, plan.Points * scale, brush, CultureInfo.CurrentCulture,
-                style?.Bold ?? false, style?.Italic ?? false);
+            var face = run.Format ?? style;
+            var ink = run.Format?.Color is { } color ? ColorBrush(color) : brush;
+            var key = new CellGlyphKey(run.Text, face?.FontFamily, (run.Points ?? plan.Points) * scale, ink, CultureInfo.CurrentCulture,
+                face?.Bold ?? false, face?.Italic ?? false);
             if (!_cellGlyphs.TryGetValue(key, out var glyphs))
             {
                 glyphs = new FormattedText(key.Text, key.Culture, FlowDirection.LeftToRight,
-                    CellTypeface(key.Bold, key.Italic, key.FontFamily), key.Size, brush, 1);
+                    CellTypeface(key.Bold, key.Italic, key.FontFamily), key.Size, ink, 1);
                 TextMeasurement.MeasureText(glyphs);
                 if (key.Text.Length <= 2048)
                 {
@@ -1276,7 +1279,7 @@ public sealed partial class CellSurface : FrameworkElement
             if (adjust) context.Pop();
         }
         foreach (var rule in WorksheetCellTextLayout.DecorationRules(plan, style, (float)(bounds.Width / scale)))
-            context.DrawLine(new Pen(brush, Math.Max(.65, rule.Width * scale)),
+            context.DrawLine(new Pen(rule.Color is { } color ? ColorBrush(color) : brush, Math.Max(.65, rule.Width * scale)),
                 new Point(origin.X + rule.Start.X * scale, origin.Y + rule.Start.Y * scale),
                 new Point(origin.X + rule.End.X * scale, origin.Y + rule.End.Y * scale));
         if (plan.Rotation != 0) context.Pop();
@@ -1338,7 +1341,8 @@ public sealed partial class CellSurface : FrameworkElement
     internal static Typeface CellTypeface(bool bold, bool italic, string? family = null) => new(new FontFamily(family ?? "Segoe UI"),
         italic ? FontStyles.Italic : FontStyles.Normal, bold ? FontWeights.SemiBold : FontWeights.Normal, FontStretches.Normal);
 
-    private readonly record struct CellTextPlanKey(WorksheetNumberPresentation Text, FormulaValueKind Kind, CellStyle? Style, float Width, float Height);
+    private readonly record struct CellTextPlanKey(WorksheetNumberPresentation Text, FormulaValueKind Kind, CellStyle? Style, float Width, float Height,
+        WorksheetRichTextInput? Rich);
     private readonly record struct CellGlyphKey(string Text, string? FontFamily, double Size, Brush Brush, CultureInfo Culture, bool Bold, bool Italic);
 
     private static FormattedText FitCellPreview(TextKey key, Typeface typeface)

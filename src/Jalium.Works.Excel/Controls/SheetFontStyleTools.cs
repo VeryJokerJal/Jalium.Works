@@ -186,8 +186,8 @@ public partial class ExcelEditor
 
         private void TogglePane()
         {
-            if (_open) { Close(); _owner.FocusCurrentSheet(); return; }
             if (!_owner.TryCommitPendingInput()) return;
+            if (_open) { Close(); _owner.FocusCurrentSheet(); return; }
             var tools = _owner._tools;
             tools.Alignment.Close(); tools.Decoration.Close(); tools.NumberFormats.Close();
             tools.Search.Close(restoreFocus: false); tools.Protection.Close(); tools.Validation.Close();
@@ -201,6 +201,7 @@ public partial class ExcelEditor
         {
             if (!_open) return;
             _open = false;
+            _owner._tools.RichCells.Reset();
             _selection = null; _sheet = null; _book = null;
             Notify(nameof(IsOpen)); Notify(nameof(PanelVisibility));
         }

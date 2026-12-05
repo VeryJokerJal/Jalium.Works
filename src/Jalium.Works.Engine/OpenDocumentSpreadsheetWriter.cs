@@ -227,7 +227,7 @@ internal static partial class OpenDocumentSpreadsheet
                 string? formula = original.IsFormula ? WorkbookReferences.ToOpenFormula(original.Input) : null;
                 var value = original.IsFormula ? _calculation.Inspect(sheet.Id, address).DisplayValue : FormulaValue.FromCell(original);
                 if (formula is not null) element.SetAttributeValue(Table + "formula", "of:" + SafeText(formula));
-                AddValue(element, value, style);
+                AddValue(element, value, style, original.RichText);
             }
             if (entry.Note is { } note)
             {
@@ -239,7 +239,7 @@ internal static partial class OpenDocumentSpreadsheet
             return element;
         }
 
-        private void AddValue(XElement element, FormulaValue value, CellStyle? style)
+        private void AddValue(XElement element, FormulaValue value, CellStyle? style, WorksheetRichText? rich)
         {
             if (value.Kind == FormulaValueKind.Blank) return;
             string display = value.Display(style, Invariant, workbook.DateSystem);
@@ -270,7 +270,7 @@ internal static partial class OpenDocumentSpreadsheet
                     element.Add(Attribute(Office + "value-type", "float"), Attribute(Office + "value", 0));
                     break;
             }
-            element.Add(Paragraph(SafeText(display)));
+            element.Add(rich is null ? Paragraph(SafeText(display)) : RichParagraph(rich));
         }
 
         private XElement? Names(Guid? scope, string sheet)

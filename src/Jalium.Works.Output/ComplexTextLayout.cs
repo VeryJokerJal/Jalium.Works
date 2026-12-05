@@ -137,7 +137,7 @@ public static partial class DocumentOutput
                     var font = Font(piece, element == "\t" ? " " : element, shaping: true);
                     inputs.Add(new(text.Length, element.Length, new GlyphPiece(element, 0, font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
-                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0), ScriptGroup(element)));
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat), ScriptGroup(element)));
                     text.Append(element);
                 }
             }
@@ -163,7 +163,8 @@ public static partial class DocumentOutput
                 while (finish < parts.Count)
                 {
                     var next = parts[finish];
-                    if (next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color || next.Span.Underline != source.Span.Underline ||
+                    if (next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color ||
+                        next.Span.Underline != source.Span.Underline || next.Span.WorksheetFormat != source.Span.WorksheetFormat ||
                         next.Span.SnapToGrid != source.Span.SnapToGrid || !ReferenceEquals(next.Span.Link, source.Span.Link) ||
                         !ReferenceEquals(next.Span.RevisionMark, source.Span.RevisionMark) || next.Span.PrintAnnotation != source.Span.PrintAnnotation ||
                         (levels?[next.Start] ?? 0) != level || script != 0 && next.Script != 0 && next.Script != script)

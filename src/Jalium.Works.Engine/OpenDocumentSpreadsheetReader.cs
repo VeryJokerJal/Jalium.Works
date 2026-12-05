@@ -278,7 +278,8 @@ internal static partial class OpenDocumentSpreadsheet
         private Cell? ReadCell(XElement item, string location, CellAddress address)
         {
             string where = $"{location}!{address}";
-            var value = ReadValue(item, () => Loss("ODS-RICH-TEXT", location, "单元格中的富文本或链接以可编辑文字显示。"));
+            var value = ReadValue(item);
+            value.Cell = ReadCellCharacterStyles(item, value.Cell, location, token);
             if (!value.Valid)
                 Loss("ODS-VALUE", where, "此单元格的原始值类型无法映射，已使用源文件的显示内容。");
             if (Attr(item, Table + "formula") is not { } raw) return value.Cell;
@@ -293,11 +294,11 @@ internal static partial class OpenDocumentSpreadsheet
             return value.Cell ?? new Cell("#N/A", CellValueKind.Error);
         }
 
-        private (Cell? Cell, bool Valid) ReadValue(XElement element, Action? unsupported = null)
+        private (Cell? Cell, bool Valid) ReadValue(XElement element)
         {
             string? type = Attr(element, Office + "value-type");
             string? formula = Attr(element, Table + "formula");
-            string TextValue() => ReadText(element, unsupported);
+            string TextValue() => ReadText(element);
             if (formula is not null && type is "float" or "string" && element.Element(Text + "p") is not null &&
                 TextValue() is var error && StandardErrors.Contains(error) && (type != "string" ||
                     Attr(element, Office + "string-value") is null))

@@ -1501,7 +1501,7 @@ public static partial class DocumentOutput
                         return;
 
                     void DrawCell(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1) =>
-                        DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, FixedPageColor.Parse(style?.Color, ink), overflow, column);
+                        DrawWorksheetPrintValue(drawing, calculator, sheet, address, style, bounds, FixedPageColor.Parse(style?.Color, ink), overflow, column);
                 }
             }
         }
@@ -1920,7 +1920,7 @@ public static partial class DocumentOutput
                     var font = Font(piece, element);
                     var next = ApplyCharacterGrid(new GlyphPiece(element, font.MeasureText(element), font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
-                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0), characterGrid);
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat), characterGrid);
                     while (width + next.Advance(0) > limit && line.Count > 0)
                     {
                         int cutoff = breakIndex > 0 ? breakIndex : line.Count;
@@ -1984,7 +1984,8 @@ public static partial class DocumentOutput
                 }
                 if (previous is { } old && (old.Font != glyph.Font || old.Color != glyph.Color || old.Underline != glyph.Underline || old.NoteId != glyph.NoteId ||
                     !ReferenceEquals(old.Link, glyph.Link) || !ReferenceEquals(old.RevisionMark, glyph.RevisionMark) ||
-                    old.PrintAnnotation != glyph.PrintAnnotation || old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
+                    old.PrintAnnotation != glyph.PrintAnnotation || old.WorksheetFormat != glyph.WorksheetFormat ||
+                    old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
                     Flush();
                 if (buffer.Length == 0) spanStart = glyph.SourceStart;
                 previous = glyph;
@@ -2016,11 +2017,12 @@ public static partial class DocumentOutput
 
         private record TextPiece(string Text, string? Family, float Points, uint Color, bool Bold = false, bool Italic = false, bool Underline = false,
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
-            TextContentControl? ContentControl = null, ParagraphLink? Link = null, WordRevisionMark? RevisionMark = null, int AnnotationAt = -1);
+            TextContentControl? ContentControl = null, ParagraphLink? Link = null, WordRevisionMark? RevisionMark = null, int AnnotationAt = -1,
+            CellStyle? WorksheetFormat = null);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
             InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null,
-            WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false)
+            WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false, CellStyle? WorksheetFormat = null)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }

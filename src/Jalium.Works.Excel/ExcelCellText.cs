@@ -14,6 +14,8 @@ public static partial class ExcelSdk
         if (text != previous?.Input && (kind == CellValueKind.Text || kind == CellValueKind.Auto && !text.StartsWith('=')) &&
             text.AsSpan().IndexOfAny('\r', '\n') >= 0)
             style = (style ?? new CellStyle()) with { WrapText = true, ShrinkToFit = false };
+        if (previous?.RichText is { } rich && (kind == CellValueKind.Text || kind == CellValueKind.Auto && !text.StartsWith('=')))
+            return (previous with { Style = style }).WithRichText(rich.EditText(text));
         if (kind != CellValueKind.Auto)
             return new Cell(text, kind, style);
 

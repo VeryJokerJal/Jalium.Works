@@ -252,6 +252,11 @@ internal static partial class OpenXmlFormat
             target.Add(new XElement(ns + "f", WorkbookReferences.FutureFunctions(source[1..], toOpenXml: true)));
             WriteCellValue(target, calculated is { } value && IsPortableCache(value) ? value : FormulaValue.Blank, formula: true);
         }
+        else if (cell.RichText is { } rich)
+        {
+            target.SetAttributeValue("t", "inlineStr");
+            target.Add(WriteWorksheetInlineString(ns, cell.Input, rich));
+        }
         else WriteCellValue(target, FormulaValue.FromCell(cell), formula: false);
     }
 

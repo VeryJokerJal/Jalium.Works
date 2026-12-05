@@ -1480,7 +1480,7 @@ XLSX、ODS 和 JWORK 可在 Works 中重新打开自定义尺寸。Works 读取 
 
 同格式原包保存只修改受影响的稀疏行和列区间，保留整列原生样式、图表数据及关系。对于随单元格移动但保持尺寸的图表和固定位置的图形，会用源网格和可读取的绘图尺寸更新锚点。行可见性改变时可更新受影响的普通公式缓存，例如 `SUBTOTAL`。当源文件另有无法区分的隐藏条件时，`XLS-PACKAGE-ROW-VISIBILITY` 会提示另存副本。
 
-自动计算模式下，`XLS-PACKAGE-RECALC` 说明公式缓存的处理结果。对于可在本地计算的普通公式，保存会更新发生变化的结果，并清除有效性无法确认的普通公式缓存。手动计算和复杂计算设置沿用源配置，相关公式可在 Excel 中重新计算。`XLS-PACKAGE-REFRESH` 提示筛选、数据连接及数据透视相关缓存可在宿主应用刷新。改写富文本单元格会出现 `XLS-PACKAGE-RICH-TEXT`，可在确认后写入同格式副本。签名、难以安全更新的原生单元格和会影响结构的编辑沿用兼容性报告与副本流程。
+自动计算模式下，`XLS-PACKAGE-RECALC` 说明公式缓存的处理结果。对于可在本地计算的普通公式，保存会更新发生变化的结果，并清除有效性无法确认的普通公式缓存。手动计算和复杂计算设置沿用源配置，相关公式可在 Excel 中重新计算。`XLS-PACKAGE-REFRESH` 提示筛选、数据连接及数据透视相关缓存可在宿主应用刷新。改写带有未建模字符效果的单元格，或显式用普通内容替换源富文本时，`XLS-PACKAGE-RICH-TEXT` 会说明副本差异。受支持的字符样式可随单元格在原包中更新。签名、难以安全更新的原生单元格和会影响结构的编辑沿用兼容性报告与副本流程。
 
 ## Excel 工作表管理
 
@@ -1617,6 +1617,10 @@ ExcelSdk.SetCellDecoration(session, sheetId, selection,
 XLSX 的边框、图案、主题色索引和色调随保存保留。JWORK 同时保存可继续编辑的引用。渐变填充及部分高级绘图主题有独立兼容限制。 [Open XML 图案填充](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.patternfill?view=openxml-3.0.1)
 
 ## Excel 字体与样式
+
+`ExcelSdk.GetCellRichText` 读取单元格的文字和字符片段。`SetCellRichText` 用一次可撤销编辑写入文字及格式，按需校验预期修订。合并区域使用左上角单元格。字符片段继续采用文字值，前导零及类似公式的文本随源内容保存。桌面可打开「字体与样式」里的「编辑格内富文本」，选中文字后设置字符样式。 [回归用例](../tests/Jalium.Works.Tests/WorksheetRichTextTests.cs)
+
+XLSX 支持共享字符串和内联字符串中的字符片段。ODS 使用原生字符样式，主题绑定按当前显示转换。JWORK 保存完整的字符模型。三种格式均可重开编辑，画布、自动行高、PDF 和 PNG 共用字符排版。 [SpreadsheetML 共享字符串](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/working-with-the-shared-string-table) · [OpenDocument 字符样式](https://docs.oasis-open.org/office/OpenDocument/v1.3/cs01/part3-schema/OpenDocument-v1.3-cs01-part3-schema.html)
 
 `SetCellFont` 只修改传入的字体属性。字体支持 1 至 409 磅、粗体、斜体、四种下划线（含两种会计下划线）、删除线、上下标及 RGB、主题、索引和自动颜色。`SetNamedCellStyle` 定义样式及其包含的格式项。应用命名样式后仍可以直接修改字体、填充或其他格式项。`ClearCellFormatOverrides` 可按格式项恢复样式继承。
 

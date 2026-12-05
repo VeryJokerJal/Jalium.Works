@@ -539,7 +539,10 @@ public sealed class WorkbookSourcePreservationTests
                 cell.SetAttributeValue(Extension + "controlState", "unchanged source-only attribute");
                 cell.SetAttributeValue("t", "inlineStr");
                 cell.ReplaceNodes(new XElement(Sheet + "is",
-                    new XElement(Sheet + "r", new XElement(Sheet + "t", "Original rich text"))));
+                    new XElement(Sheet + "r", new XElement(Sheet + "rPr", new XElement(Sheet + "b")),
+                        new XElement(Sheet + "t", "Original rich text")),
+                    new XElement(Sheet + "rPh", new XAttribute("sb", 0), new XAttribute("eb", 8),
+                        new XElement(Sheet + "t", "Original"))));
             });
             Mutate(archive, "xl/styles.xml", styles =>
                 styles.Element(Sheet + "cellXfs")!.Elements().First().SetAttributeValue(Extension + "externalStyle", "source-only"));
@@ -556,7 +559,10 @@ public sealed class WorkbookSourcePreservationTests
         await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(output, WorksFormat.Xlsx));
         Assert.Equal(0, output.Length);
         await work.SaveCopyAsync(output, WorksFormat.Xlsx, allowLoss: true);
-        Assert.NotEmpty(output.ToArray());
+        await using var reopened = await Open(output.ToArray());
+        var saved = ExcelSdk.GetDocument(reopened).Sheets[0].Cells[new(1, 0)];
+        Assert.Equal("Original rich text", saved.Input);
+        Assert.True(Assert.Single(saved.RichText!.Runs).Style!.Bold);
     }
 
     [Fact]

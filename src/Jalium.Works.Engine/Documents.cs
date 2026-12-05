@@ -486,8 +486,22 @@ public sealed record Cell(string Input, CellValueKind ValueKind = CellValueKind.
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public CellValueKind? ImportedCacheKind { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetRichText? RichText { get; init; }
     [JsonIgnore]
     public bool IsFormula => ValueKind == CellValueKind.Auto && Input.StartsWith('=');
+
+    /// <summary>Stores editable runs as a literal value, including text that resembles a formula or number.</summary>
+    public Cell WithRichText(WorksheetRichText text)
+    {
+        ArgumentNullException.ThrowIfNull(text);
+        text.Validate();
+        return this with
+        {
+            Input = text.PlainText, ValueKind = CellValueKind.Text, ImportedCache = null, ImportedCacheKind = null,
+            RichText = text.Runs.IsEmpty ? null : text
+        };
+    }
 
     internal static bool ContentChanged(Cell? previous, Cell? current)
         => !(string.IsNullOrEmpty(current?.Input) && string.IsNullOrEmpty(previous?.Input)) &&

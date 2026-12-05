@@ -184,6 +184,7 @@ public static partial class ExcelSdk
                 return new Cell(formula, Style: style);
             }
 
+            if (cell?.RichText is { } rich) return cell.WithRichText(rich.EditText(after));
             if (cell is { ValueKind: CellValueKind.Text } || cell is not null && FormulaValue.FromCell(cell).Kind == FormulaValueKind.Text)
                 return new Cell(after, CellValueKind.Text, style);
             if (bool.TryParse(after, out bool logical))

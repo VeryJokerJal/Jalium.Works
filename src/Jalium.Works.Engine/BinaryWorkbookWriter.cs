@@ -64,6 +64,8 @@ internal static partial class BinaryWorkbook
             if (!sheet.Tables.IsEmpty || !sheet.PivotTables.IsEmpty || sheet.AutoFilter is not null || sheet.AdvancedFilter is not null ||
                 sheet.SortState is not null || sheet.Outline is not null)
                 Add("XLS-BIFF-EXPORT-STRUCTURE", sheet.Name, "旧格式副本保留网格数据。表格、透视表、筛选、排序和分组结构保留在工作簿中。");
+            if (sheet.Cells.Values.Any(cell => cell.RichText is not null))
+                Add("XLS-BIFF-EXPORT-RICH-TEXT", sheet.Name, "旧格式副本保留文字。字符样式可在 XLSX、ODS 或 JWORK 中保留。");
             if (!sheet.Notes.IsEmpty || !sheet.CommentThreads.IsEmpty || !sheet.ConditionalFormats.IsEmpty || !sheet.Validations.IsEmpty)
                 Add("XLS-BIFF-EXPORT-ANNOTATION", sheet.Name, "旧格式副本省略备注、批注、条件格式和数据验证。");
             if (sheet.PrintSettings is { } printing)

@@ -2,7 +2,7 @@ using System.Collections.Immutable;
 
 namespace Jalium.Works.Engine;
 
-internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style);
+internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style, bool RichText = false);
 
 internal sealed record WorkbookPackageEdit(
     ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
@@ -19,9 +19,11 @@ internal sealed record WorkbookPackageEdit(
         foreach (var (id, cells) in Cells)
         {
             var sheet = sheets[id];
+            var rewritten = cells.Where(cell => cell.Content).Select(cell => cell.Address).ToArray();
             sheets[id] = sheet with
             {
-                RichTextCells = sheet.RichTextCells.Except(cells.Where(cell => cell.Content).Select(cell => cell.Address)),
+                RichTextCells = sheet.RichTextCells.Except(rewritten).Union(cells.Where(cell => cell.RichText).Select(cell => cell.Address)),
+                UnsupportedRichTextCells = sheet.UnsupportedRichTextCells.Except(rewritten),
                 SharedFormulas = SharedFormulas.TryGetValue(id, out var patch) ? patch.Layout : sheet.SharedFormulas,
                 Structure = sheet.Structure with
                 {
@@ -164,12 +166,13 @@ internal sealed record WorkbookPackageEdit(
             {
                 var oldCell = baseline.Cells.GetValueOrDefault(address);
                 var newCell = sheet.Cells.GetValueOrDefault(address);
-                bool content = Cell.ContentChanged(oldCell, newCell) || oldCell?.ImportedCache != newCell?.ImportedCache ||
+                bool valueChanged = Cell.ContentChanged(oldCell, newCell) || oldCell?.ImportedCache != newCell?.ImportedCache ||
                     oldCell?.ImportedCacheKind != newCell?.ImportedCacheKind;
+                bool content = valueChanged || oldCell?.RichText != newCell?.RichText;
                 bool style = oldCell?.Style != newCell?.Style && (newCell is not null || !content);
                 stylesChanged |= style;
-                needsRecalculation |= content;
-                patches.Add(new(address, content, style));
+                needsRecalculation |= valueChanged;
+                patches.Add(new(address, content, style, content && newCell?.RichText is not null));
                 if (!content) continue;
                 string location = $"{sheet.Name}!{address}";
                 if (native.ModeledDynamicFormulas.Contains(address)) rebuildFormulas = true;
@@ -183,7 +186,7 @@ internal sealed record WorkbookPackageEdit(
                 bool hadFormula = oldCell?.IsFormula == true, hasFormula = newCell?.IsFormula == true;
                 formulasChanged |= (hadFormula || hasFormula) && Cell.ContentChanged(oldCell, newCell);
                 formulaCount += (hasFormula ? 1 : 0) - (hadFormula ? 1 : 0);
-                if (native.RichTextCells.Contains(address))
+                if (native.UnsupportedRichTextCells.Contains(address) || native.RichTextCells.Contains(address) && newCell?.RichText is null)
                 {
                     if (richChanges == 0) firstRich = address;
                     richChanges++;
@@ -237,9 +240,9 @@ internal sealed record WorkbookPackageEdit(
         foreach (var sheet in workbook.Sheets)
         {
             if (!source.Worksheets.TryGetValue(sheet.Id, out var layout)) continue;
-            if (layout.RichTextCells.Count != 0)
+            if (layout.UnsupportedRichTextCells.Count != 0)
                 yield return Loss("XLS-PACKAGE-REBUILD-RICH-TEXT", sheet.Name,
-                    $"重建工作表会省略 {layout.RichTextCells.Count} 个单元格的原生字符格式。单元格文字可随编辑副本保存。");
+                    $"重建工作表会省略 {layout.UnsupportedRichTextCells.Count} 个单元格的注音、罕用字符效果或扩展格式。");
             if (layout.UnmodeledCells)
                 yield return Loss("XLS-PACKAGE-REBUILD-CELL-EXTENSIONS", sheet.Name,
                     "重建工作表可能省略无法写回的单元格数据、公式结构或扩展属性。");

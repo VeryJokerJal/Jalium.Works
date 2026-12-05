@@ -201,7 +201,7 @@ public static partial class DocumentOutput
             void DrawValue(CellAddress address, CellStyle? style, FixedPageRect bounds, int column = -1, FixedPageRect? clip = null)
             {
                 var color = settings.Monochrome || settings.Draft ? ink : FixedPageColor.Parse(style?.Color, ink);
-                DrawWorksheetPrintValue(drawing, calculator, sheet.Id, address, style, bounds, color, overflow, column,
+                DrawWorksheetPrintValue(drawing, calculator, sheet, address, style, bounds, color, overflow, column,
                     suppressFormatColor: settings.Monochrome || settings.Draft, clip: clip);
             }
 
@@ -238,19 +238,19 @@ public static partial class DocumentOutput
             }
         }
 
-        private void DrawWorksheetPrintValue(WorksheetPageDrawing drawing, WorkbookCalculation calculator, Guid sheetId,
+        private void DrawWorksheetPrintValue(WorksheetPageDrawing drawing, WorkbookCalculation calculator, Worksheet sheet,
             CellAddress address, CellStyle? style, FixedPageRect bounds, uint color, WorksheetPrintOverflow overflow, int column,
             bool suppressFormatColor = false, FixedPageRect? clip = null)
         {
             if (bounds.Width <= 0 || bounds.Height <= 0) return;
-            var value = calculator.Inspect(sheetId, address).DisplayValue;
+            var value = calculator.Inspect(sheet.Id, address).DisplayValue;
             var presented = value.Present(style, culture, calculator.DateSystem);
             if (presented.Text.Length == 0) return;
             if (!suppressFormatColor && presented.Color is { } sectionColor)
-                color = FixedPageColor.Parse(calculator.GetCellAppearance(sheetId, address).ConditionalColor ?? sectionColor, color);
+                color = FixedPageColor.Parse(calculator.GetCellAppearance(sheet.Id, address).ConditionalColor ?? sectionColor, color);
             style = ResolveWorksheetFont(style, calculator.GridFont);
-            var plan = ArrangeWorksheetCell(presented, value.Kind, style, bounds.Width, bounds.Height);
-            var label = new WorksheetPrintLabel(plan, style, color, bounds, clip ?? bounds);
+            var plan = ArrangeWorksheetCell(presented, value.Kind, style, bounds.Width, bounds.Height, WorksheetRichInput(sheet, calculator, address));
+            var label = new WorksheetPrintLabel(plan, style, color, bounds, clip ?? bounds, suppressFormatColor);
             if (clip is null && (plan.TextLeft < 0 || plan.TextRight > bounds.Width) && WorksheetCellTextLayout.PermitsOverflow(style, value.Kind) &&
                 overflow.TryQueue(address, column, label)) return;
             DrawWorksheetPlan(drawing, label);
@@ -271,13 +271,15 @@ public static partial class DocumentOutput
             drawing.ClipRect(label.Clip);
             drawing.Translate(originX, originY);
             if (plan.Rotation != 0) drawing.Rotate(plan.Rotation, 0, 0);
-            var type = WorksheetFont(label.Style, plan.Points, label.Color);
             var cellClip = new FixedPageRect(label.Clip.Left - originX, label.Clip.Top - originY,
                 label.Clip.Right - originX, label.Clip.Bottom - originY);
             foreach (var run in plan.Runs)
             {
                 drawing.ReserveText(run.Text);
-                var line = Lines([type with { Text = run.Text }], float.PositiveInfinity, plan.Points).First();
+                float points = run.Points ?? plan.Points;
+                uint color = label.SuppressFormatColor ? label.Color : FixedPageColor.Parse(run.Format?.Color, label.Color);
+                var type = WorksheetFont(run.Format ?? label.Style, points, color);
+                var line = Lines([type with { Text = run.Text }], float.PositiveInfinity, points).First();
                 float left = run.Baseline.X, top = run.Baseline.Y - line.Ascent;
                 var clip = plan.Rotation == 0 ? cellClip : FixedPageRect.Create(left - 4, top - 4, line.Width + 8, line.Height + 8);
                 if (plan.Rotation == 0 && (top >= clip.Bottom || top + line.Height <= clip.Top)) continue;
@@ -285,12 +287,12 @@ public static partial class DocumentOutput
                     clip);
             }
             foreach (var rule in WorksheetCellTextLayout.DecorationRules(plan, label.Style, label.Bounds.Width))
-                drawing.Line(rule.Start, rule.End, label.Color, rule.Width);
+                drawing.Line(rule.Start, rule.End, label.SuppressFormatColor ? label.Color : FixedPageColor.Parse(rule.Color, label.Color), rule.Width);
             drawing.Restore();
         }
 
         private readonly record struct WorksheetPrintLabel(WorksheetTextPlan Plan, CellStyle? Style, uint Color,
-            FixedPageRect Bounds, FixedPageRect Clip);
+            FixedPageRect Bounds, FixedPageRect Clip, bool SuppressFormatColor);
 
         private readonly record struct WorksheetPrintSpill(CellAddress Address, int Left, int Right);
 
@@ -319,7 +321,8 @@ public static partial class DocumentOutput
                 double start = columnPosition(address.Column);
                 float width = (float)(columnPosition(address.Column + 1) - start);
                 float inset = settings.Draft || appearance.Icon is null ? 0 : WorksheetIconTextInset(width);
-                var plan = ArrangeWorksheetCell(presentation, value.Kind, style, width - inset, PrintRowHeight);
+                var plan = ArrangeWorksheetCell(presentation, value.Kind, style, width - inset, PrintRowHeight,
+                    WorksheetRichInput(sheet, calculation, address));
                 double textLeft = start + inset + plan.TextLeft, textRight = start + inset + plan.TextRight;
                 int begin = address.Column, end = address.Column;
                 while (begin > first && textLeft < columnPosition(begin) && Vacant(begin - 1)) begin--;

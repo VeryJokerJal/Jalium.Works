@@ -5,9 +5,11 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
-internal readonly record struct WorksheetMeasuredLine(string Text, float Width, float Ascent, float Height);
-internal readonly record struct WorksheetTextRun(string Text, Vector2 Baseline, float Width);
-internal readonly record struct WorksheetTextRule(Vector2 Start, Vector2 End, float Width);
+internal readonly record struct WorksheetMeasuredLine(string Text, float Width, float Ascent, float Height,
+    ImmutableArray<WorksheetMeasuredFragment> Fragments = default);
+internal readonly record struct WorksheetTextRun(string Text, Vector2 Baseline, float Width, CellStyle? Format = null, float? Points = null);
+internal readonly record struct WorksheetTextRule(Vector2 Start, Vector2 End, float Width, string? Color = null);
+internal readonly record struct WorksheetRichTextInput(WorksheetRichText Value, WorkbookFontTheme? Theme, WorkbookCellPalette? Palette);
 
 internal sealed record WorksheetTextPlan(ImmutableArray<WorksheetTextRun> Runs, float Points, float Rotation,
     Vector2 Origin, float RequiredHeight, float TextLeft, float TextRight, float RequiredWidth);
@@ -20,6 +22,8 @@ internal static class WorksheetCellTextLayout
     private const float DefaultPoints = 11;
 
     internal delegate IEnumerable<WorksheetMeasuredLine> Measure(string text, float width, float points, CellStyle style);
+    internal delegate IEnumerable<WorksheetMeasuredLine> MeasureRich(ImmutableArray<WorksheetMeasurableRun> runs, float width,
+        float scale, float fallbackPoints);
 
     internal static bool Wraps(CellStyle style) => style.WrapText ||
         style.HorizontalAlignment is CellHorizontalAlignment.Justify or CellHorizontalAlignment.Distributed ||
@@ -49,13 +53,16 @@ internal static class WorksheetCellTextLayout
     }
 
     internal static WorksheetTextPlan Arrange(WorksheetNumberPresentation presentation, CellStyle? cellStyle,
-        FormulaValueKind kind, float width, float height, Measure measure, bool preview = false, bool naturalWidth = false)
+        FormulaValueKind kind, float width, float height, Measure measure, bool preview = false, bool naturalWidth = false,
+        WorksheetRichTextInput? rich = null, MeasureRich? measureRich = null)
     {
         var style = cellStyle ?? new CellStyle();
         var font = style.FontDetails;
         var script = font?.Baseline ?? WorksheetFontBaseline.Baseline;
         float factor = script == WorksheetFontBaseline.Baseline ? 1 : .70f;
-        float points = Math.Max(1, (float)(style.PointSize ?? DefaultPoints) * factor);
+        float nominalPoints = (float)(style.PointSize ?? DefaultPoints);
+        float originalPoints = Math.Max(1, nominalPoints * factor);
+        float points = originalPoints;
         bool stacked = style.TextRotation == CellStyle.StackedTextRotation;
         var horizontal = stacked && style.HorizontalAlignment == CellHorizontalAlignment.General
             ? CellHorizontalAlignment.Center : ResolveHorizontal(style.HorizontalAlignment, kind);
@@ -75,9 +82,11 @@ internal static class WorksheetCellTextLayout
         string text = presentation.HasFill && !wrap && !naturalWidth
             ? presentation.Fit(available, part => Single(part, points).Width)
             : presentation.Text;
+        var richRuns = rich is { } input && measureRich is not null && ProjectText(input.Value, text) is { } projected
+            ? WorksheetRichTextFormatting.Resolve(projected, style, wrap, stacked, input.Theme, input.Palette) : [];
         text = text.ReplaceLineEndings(wrap ? "\n" : "").Replace("\t", "    ", StringComparison.Ordinal);
         if (stacked) text = string.Join('\n', TextElements(text.Replace("\n", "", StringComparison.Ordinal)));
-        var lines = Measured(text, wrap && !naturalWidth ? wrapWidth : float.PositiveInfinity, points).Take(512).ToArray();
+        var lines = MeasureBody(wrap && !naturalWidth ? wrapWidth : float.PositiveInfinity, points).Take(512).ToArray();
         if (lines.Length == 0)
             return new([], points, rotation, default, 0, 0, 0, 0);
 
@@ -87,7 +96,7 @@ internal static class WorksheetCellTextLayout
         if (!wrap && style.ShrinkToFit && !naturalWidth && visibleWidth > available)
         {
             points = Math.Max(1, points * available / visibleWidth);
-            lines[0] = Single(text, points);
+            lines[0] = MeasureBody(float.PositiveInfinity, points).First();
             maxWidth = lines[0].Width;
             totalHeight = lines[0].Height;
             visibleWidth = Math.Abs(cos) * maxWidth + Math.Abs(sin) * totalHeight;
@@ -190,11 +199,35 @@ internal static class WorksheetCellTextLayout
             }
         }
 
-        void Add(WorksheetMeasuredLine line, float left, float baseline) =>
-            runs.Add(new(line.Text, new(left, baseline), line.Width));
+        IEnumerable<WorksheetMeasuredLine> MeasureBody(float availableWidth, float size) => richRuns.IsEmpty
+            ? Measured(text, availableWidth, size) : measureRich!(richRuns, availableWidth, size / originalPoints, nominalPoints);
+
+        void Add(WorksheetMeasuredLine line, float left, float baseline, float wordGap = 0)
+        {
+            if (line.Fragments.IsDefaultOrEmpty)
+            {
+                runs.Add(new(line.Text, new(left, baseline), line.Width));
+                return;
+            }
+            float adjustment = 0;
+            foreach (var part in line.Fragments)
+            {
+                if (part.Text.Length != 0)
+                    runs.Add(new(part.Text, new(left + part.Offset + adjustment, baseline + part.BaselineShift),
+                        part.Width, part.Style, part.Points));
+                if (part.JustifyAfter) adjustment += wordGap;
+            }
+        }
 
         void Distribute(WorksheetMeasuredLine line, float field, float baseline, bool edges)
         {
+            if (!line.Fragments.IsDefaultOrEmpty)
+            {
+                int spaces = line.Fragments.Take(line.Fragments.Length - 1).Count(part => part.JustifyAfter);
+                float extra = Math.Max(0, field - line.Width);
+                Add(line, edges && spaces == 0 ? extra / 2 : 0, baseline, spaces == 0 ? 0 : extra / spaces);
+                return;
+            }
             string[] groups = line.Text.Split(' ', StringSplitOptions.RemoveEmptyEntries);
             if (groups.Length <= 1 && line.Text.EnumerateRunes().Any(rune => rune.Value is >= 0x2e80 and <= 0xd7ff))
                 groups = TextElements(line.Text).ToArray();
@@ -211,8 +244,38 @@ internal static class WorksheetCellTextLayout
         }
     }
 
+    private static WorksheetRichText? ProjectText(WorksheetRichText rich, string display)
+    {
+        string text = rich.PlainText;
+        if (text == display) return rich;
+        int start = text.Length == 0 ? -1 : display.IndexOf(text, StringComparison.Ordinal);
+        if (start < 0) return null;
+        return WorksheetRichText.Join(rich.Runs.Prepend(new(display[..start])).Append(new(display[(start + text.Length)..])));
+    }
+
+    internal static float DecorationDescent(WorksheetUnderline? underline, float points)
+    {
+        if (underline is null or WorksheetUnderline.None) return 0;
+        var (offset, gap) = UnderlineOffsets(underline.Value, points);
+        return offset + gap + RuleThickness(points) / 2;
+    }
+
     internal static IEnumerable<WorksheetTextRule> DecorationRules(WorksheetTextPlan plan, CellStyle? style, float width)
     {
+        if (!plan.Runs.IsEmpty && plan.Runs[0].Format is not null)
+        {
+            foreach (var run in plan.Runs)
+            {
+                if (run.Format?.FontDetails is not { } fragment || run.Points is not { } size) continue;
+                float left = run.Baseline.X, right = left + run.Width, y = run.Baseline.Y, thickness = RuleThickness(size);
+                if (fragment.StrikeThrough) yield return new(new(left, y - size * .28f), new(right, y - size * .28f), thickness, run.Format.Color);
+                if (fragment.Underline == WorksheetUnderline.None) continue;
+                var (offset, spacing) = UnderlineOffsets(fragment.Underline, size);
+                yield return new(new(left, y + offset), new(right, y + offset), thickness, run.Format.Color);
+                if (spacing > 0) yield return new(new(left, y + offset + spacing), new(right, y + offset + spacing), thickness, run.Format.Color);
+            }
+            yield break;
+        }
         if (style?.FontDetails is not { } font || plan.Runs.IsEmpty ||
             (!font.StrikeThrough && font.Underline == WorksheetUnderline.None)) yield break;
         float weight = RuleThickness(plan.Points);

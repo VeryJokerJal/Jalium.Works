@@ -39,6 +39,72 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style TargetType="{x:Type works:CellRichTextPane}">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:CellRichTextPane}">
+        <DockPanel x:Name="PART_CellRichTextSurface" Margin="16,14,16,14">
+          <DockPanel DockPanel.Dock="Top" Margin="0,0,0,13">
+            <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Height="31" Width="31"
+                            Icon="&#xE72B;" Command="{Binding Back}" AccessibleName="返回字体与样式" />
+            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.GroupLabel}" Text="{Binding Address}"
+                       VerticalAlignment="Center" Foreground="{DynamicResource Works.Accent}" />
+            <TextBlock Style="{StaticResource Works.SectionTitle}" FontSize="18" Text="格内富文本"
+                       Margin="6,0,0,0" VerticalAlignment="Center" />
+          </DockPanel>
+          <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource Works.Line}" Padding="0,10,0,0">
+            <StackPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,0,0,6" />
+              <DockPanel LastChildFill="False">
+                <sdk:WorkButton DockPanel.Dock="Left" Height="34" Content="放弃更改" Command="{Binding Discard}"
+                                Visibility="{Binding DiscardVisibility}" />
+                <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Height="34"
+                                Content="应用更改" Command="{Binding Apply}" AccessibleName="应用单元格富文本" />
+              </DockPanel>
+            </StackPanel>
+          </Border>
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+              <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="1" CornerRadius="8" Padding="9" Margin="0,0,0,11">
+                <works:CellFontPreview Height="55" Sample="{Binding Sample}" automation:AutomationProperties.Name="格内富文本预览" />
+              </Border>
+              <TextBox x:Name="PART_CellRichTextInput" Style="{StaticResource Works.Field}" MinHeight="90" MaxHeight="160"
+                       Padding="9" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="32767"
+                       IsReadOnly="{Binding IsInputReadOnly}" Text="{Binding Content, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                       VerticalContentAlignment="Top" automation:AutomationProperties.Name="格内富文本内容" />
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Text="有选区时仅修改所选文字。" Margin="0,8,0,7" />
+              <UniformGrid Columns="6" Margin="0,0,0,10">
+                <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="B" FontWeight="Bold"
+                                Command="{Binding Mark}" CommandParameter="Bold" AccessibleName="所选文字粗体" />
+                <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="I" FontStyle="Italic"
+                                Command="{Binding Mark}" CommandParameter="Italic" AccessibleName="所选文字斜体" />
+                <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="U"
+                                Command="{Binding Mark}" CommandParameter="Underline" AccessibleName="所选文字下划线" />
+                <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="S"
+                                Command="{Binding Mark}" CommandParameter="Strike" AccessibleName="所选文字删除线" />
+                <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="x²"
+                                Command="{Binding Mark}" CommandParameter="Superscript" AccessibleName="所选文字上标" />
+                <sdk:WorkButton Height="31" Content="x₂"
+                                Command="{Binding Mark}" CommandParameter="Subscript" AccessibleName="所选文字下标" />
+              </UniformGrid>
+              <Grid Margin="0,0,0,8">
+                <Grid.ColumnDefinitions>
+                  <ColumnDefinition Width="1.45*" /><ColumnDefinition Width=".75*" /><ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+                <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,0,5,0" MaxLength="255" PlaceholderText="字体"
+                         Text="{Binding Family, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="格内字符字体" />
+                <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" Margin="0,0,5,0" MaxLength="8" PlaceholderText="字号"
+                         Text="{Binding Points, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="格内字符字号" />
+                <TextBox Grid.Column="2" Style="{StaticResource Works.Field}" Height="32" MaxLength="7" PlaceholderText="#RRGGBB"
+                         Text="{Binding Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="格内字符颜色" />
+              </Grid>
+              <sdk:WorkButton Height="31" Content="设置字符样式" Command="{Binding Format}" HorizontalAlignment="Left" />
+            </StackPanel>
+          </ScrollViewer>
+        </DockPanel>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.CellDecorationColor">
     <DockPanel LastChildFill="True">
       <Border DockPanel.Dock="Left" Width="22" Height="22" Margin="0,0,8,0" VerticalAlignment="Center" CornerRadius="5"
@@ -1213,7 +1279,9 @@
             </Border>
             <Border DockPanel.Dock="Right" Width="371" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding FontStyles.PanelVisibility}">
-              <DockPanel Margin="16,14,16,14">
+              <Grid>
+                <works:CellRichTextPane x:Name="PART_CellRichText" Visibility="{Binding RichCells.Visibility}" />
+                <DockPanel Margin="16,14,16,14" Visibility="{Binding RichCells.WholeCellVisibility}">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Height="31" Icon="&#xE711;"
                                   Command="{Binding FontStyles.Toggle}" AccessibleName="关闭字体与样式" />
@@ -1241,6 +1309,8 @@
                                      HorizontalAlignment="Right" TextTrimming="CharacterEllipsis" />
                         </DockPanel>
                         <works:CellFontPreview Height="44" Sample="{Binding FontStyles.Sample}" automation:AutomationProperties.Name="字体预览" />
+                        <sdk:WorkButton Height="30" Content="编辑格内富文本" Command="{Binding RichCells.Open}"
+                                        HorizontalAlignment="Left" Margin="0,6,0,0" AccessibleName="编辑单元格富文本" />
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding FontStyles.Inheritance}"
                                    Visibility="{Binding FontStyles.InheritanceVisibility}" TextTrimming="CharacterEllipsis" />
                       </StackPanel>
@@ -1337,7 +1407,8 @@
                     </Border>
                   </StackPanel>
                 </ScrollViewer>
-              </DockPanel>
+                </DockPanel>
+              </Grid>
             </Border>
             <Border DockPanel.Dock="Right" Width="363" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1,0,0,0" Visibility="{Binding Decoration.PanelVisibility}">

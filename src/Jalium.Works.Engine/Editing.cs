@@ -1019,6 +1019,12 @@ internal static class DocumentValidation
                 style.NamedStyle is { } link && (!WorksheetNamedStyles.ValidName(link.Name) || !WorksheetNamedStyles.ValidParts(link.Inherited)))
             || cell.ImportedCache is { Length: > 32_767 } || cell.ImportedCacheKind is { } cacheKind && !Enum.IsDefined(cacheKind))))
             throw new InvalidDataException("单元格地址、内容长度或类型无效。");
+        if (cell?.RichText is { } rich)
+        {
+            if (cell.ValueKind != CellValueKind.Text || cell.ImportedCache is not null || cell.ImportedCacheKind is not null)
+                throw new InvalidDataException("字符片段只适用于文字单元格。");
+            rich.Validate(cell.Input);
+        }
     }
 
     internal static void Slides(ImmutableArray<Slide> slides, ImmutableDictionary<Guid, RasterAsset> assets,

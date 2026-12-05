@@ -21,7 +21,12 @@ public static partial class DocumentOutput
     }
 
     internal static WorksheetTextPlan ArrangeWorksheetCell(WorksheetNumberPresentation text, FormulaValueKind kind, CellStyle? style,
-        float width, float height) => WorksheetCellTextLayout.Arrange(text, style, kind, width, height, MeasureWorksheetText);
+        float width, float height, WorksheetRichTextInput? rich = null) =>
+        WorksheetCellTextLayout.Arrange(text, style, kind, width, height, MeasureWorksheetText, rich: rich, measureRich: MeasureRichWorksheetText);
+
+    internal static WorksheetRichTextInput? WorksheetRichInput(Worksheet sheet, WorkbookCalculation calculation, CellAddress address)
+        => sheet.Cells.GetValueOrDefault(address)?.RichText is { } text
+            ? new(text, calculation.SourceWorkbook.FontTheme, calculation.SourceWorkbook.CellPalette) : null;
 
     internal static (WorksheetTextPlan Plan, System.Collections.Immutable.ImmutableArray<FixedPageFontUse> Fonts, bool Complete)
         InspectWorksheetTypeface(WorksheetNumberPresentation text, FormulaValueKind kind, CellStyle? style, float width, float height)
@@ -88,7 +93,8 @@ public static partial class DocumentOutput
             float width = (float)((layout.ColumnPosition(address.Column + 1) - layout.ColumnPosition(address.Column)) * WorksheetGridLayout.PointsPerPixel);
             var style = ResolveWorksheetFont(appearance.Style, font);
             var text = WorksheetCellTextLayout.Arrange(display, style, value.Kind, width, 0,
-                MeasureWorksheetText, preview: true, naturalWidth: true);
+                MeasureWorksheetText, preview: true, naturalWidth: true, rich: WorksheetRichInput(sheet, calculation, address),
+                measureRich: MeasureRichWorksheetText);
             double pixels = text.RequiredWidth / WorksheetGridLayout.PointsPerPixel;
             contentWidths[address.Column] = Math.Max(contentWidths.GetValueOrDefault(address.Column), pixels);
         }
@@ -113,8 +119,9 @@ public static partial class DocumentOutput
         foreach (var (address, cell) in sheet.Cells)
         {
             token.ThrowIfCancellationRequested();
-            if (cell.Style is null || sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row) ||
-                calculation.BaseCellStyle(sheet.Id, address) is not { } style || !WorksheetCellTextLayout.NeedsAutoHeight(style)) continue;
+            if (sheet.RowHeights.ContainsKey(address.Row) || !rows.IsVisible(address.Row)) continue;
+            var style = calculation.BaseCellStyle(sheet.Id, address);
+            if (cell.RichText is null && (cell.Style is null || !WorksheetCellTextLayout.NeedsAutoHeight(style))) continue;
             var merge = sheet.MergeAt(address);
             if (merge is { } joined && (joined.Range.Start != address || joined.Range.Top != joined.Range.Bottom)) continue;
             int lastColumn = merge?.Range.Right ?? address.Column;
@@ -125,7 +132,8 @@ public static partial class DocumentOutput
             var display = value.Present(style, CultureInfo.CurrentCulture, calculation.DateSystem);
             if (display.Text.Length == 0) continue;
             var text = WorksheetCellTextLayout.Arrange(display, ResolveWorksheetFont(style, calculation.GridFont), value.Kind,
-                width, 0, MeasureWorksheetText, preview: true);
+                width, 0, MeasureWorksheetText, preview: true, rich: WorksheetRichInput(sheet, calculation, address),
+                measureRich: MeasureRichWorksheetText);
             double required = Math.Clamp(Math.Ceiling(text.RequiredHeight / WorksheetGridLayout.PointsPerPixel) *
                 WorksheetGridLayout.PointsPerPixel, Math.Min(409, baseHeight), 409);
             double imported = cell.IsFormula ? 0 : sheet.AutomaticRowHeights?.GetValueOrDefault(address.Row) ?? 0;

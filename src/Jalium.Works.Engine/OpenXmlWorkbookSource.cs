@@ -10,7 +10,7 @@ internal sealed record WorkbookPackageLayout(
     string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles, CompatibilityNotice? StructureReferenceBlock);
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
-    ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells,
+    ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells, ImmutableHashSet<CellAddress> UnsupportedRichTextCells,
     ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
     bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
     WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas, bool CanPatchPrintAreas, bool CanPatchPrintMedia,
@@ -65,7 +65,8 @@ internal static partial class OpenXmlFormat
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
-            IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters, WorksheetSharedFormulas sharedFormulas,
+            ImmutableHashSet<CellAddress> unsupportedRichText, IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters,
+            WorksheetSharedFormulas sharedFormulas,
             bool canPatchPrintAreas)
         {
             var data = sheet.Elements(sheet.Name.Namespace + "sheetData").Take(2).ToArray();
@@ -135,7 +136,7 @@ internal static partial class OpenXmlFormat
             var manualParts = package.RelatedParts(part, OutlineManualVisibilityRelationship).Take(2).ToArray();
             var structure = ReadWorksheetStructure(package, part, sheet, tables, lastRow, lastNativeColumn, manualParts,
                 ref _structureReferenceBlock);
-            _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), ranges.ToImmutable(),
+            _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), unsupportedRichText, ranges.ToImmutable(),
                 modeledDynamic.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
