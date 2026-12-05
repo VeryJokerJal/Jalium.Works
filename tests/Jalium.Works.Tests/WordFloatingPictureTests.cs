@@ -539,6 +539,158 @@ public sealed class WordFloatingPictureTests
         Assert.Equal(new TextPagePicture(2, picture), Assert.Single(Assert.IsType<TextDocument>(session.Snapshot.Document).PagePictures));
     }
 
+    [Theory]
+    [InlineData(TextPictureWrap.Tight)]
+    [InlineData(TextPictureWrap.Through)]
+    public async Task NativeWordContourAffectsTheFirstRowAndSurvivesBothPackageFormats(TextPictureWrap wrap)
+    {
+        var asset = Asset();
+        const string sentence = "ONE TWO THREE FOUR FIVE SIX SEVEN EIGHT NINE TEN ELEVEN TWELVE";
+        var paragraph = TextParagraph.Create(sentence);
+        var anchor = new TextPictureAnchor(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Page,
+            X: 111, Y: 35, DistanceLeft: 3, DistanceRight: 3, Locked: true);
+        var picture = MakePicture(asset, anchor) with { Width = 112, Height = 95 };
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new SetParagraphPicture(paragraph.Id, picture, 0, asset));
+        using var native = new MemoryStream();
+        await DocumentStore.WriteCopyAsync(session, native, EngineFormat.Docx);
+        EditPart(native, "word/document.xml", xml =>
+        {
+            var shape = Assert.Single(xml.Descendants(Drawing + "wrapSquare"));
+            shape.Name = Drawing + (wrap == TextPictureWrap.Tight ? "wrapTight" : "wrapThrough");
+            var coordinates = new (int X, int Y)[]
+            {
+                (0, 0), (3000, 0), (3000, 15840), (18600, 15840),
+                (18600, 0), (21600, 0), (21600, 21600), (0, 21600), (0, 0)
+            };
+            shape.Add(new XElement(Drawing + "wrapPolygon", new XAttribute("edited", "1"),
+                coordinates.Select((point, index) => new XElement(Drawing + (index == 0 ? "start" : "lineTo"),
+                    new XAttribute("x", point.X), new XAttribute("y", point.Y)))));
+        });
+
+        var imported = await DocumentStore.OpenAsync(native, "native-contour.docx");
+        var word = Assert.IsType<TextDocument>(imported.Snapshot.Document);
+        var source = Assert.Single(word.Paragraphs[0].Runs.Select(run => run.Picture).OfType<TextPicture>());
+        Assert.Equal(wrap, source.Anchor?.Wrap);
+        var path = source.Anchor!.Contour;
+        Assert.NotNull(path);
+        Assert.True(path.Edited);
+        Assert.Contains("L 3000 15840", path.PathData);
+
+        foreach (var format in new[] { EngineFormat.Docx, EngineFormat.Odt, EngineFormat.Works })
+        {
+            using var output = new MemoryStream();
+            await DocumentStore.WriteCopyAsync(DocumentSession.FromDocument(word), output, format);
+            output.Position = 0;
+            var reopened = await DocumentStore.OpenAsync(output, "contour" + DocumentStore.Extension(format));
+            var document = Assert.IsType<TextDocument>(reopened.Snapshot.Document);
+            var image = Assert.Single(document.Paragraphs[0].Runs.Select(run => run.Picture).OfType<TextPicture>());
+            Assert.Equal(source.Anchor, image.Anchor);
+            Assert.Equal(asset.Bytes.AsSpan().ToArray(), document.Assets[image.AssetId].Bytes.AsSpan().ToArray());
+
+            var pdf = await DocumentOutput.RenderPdfAsync(reopened.Snapshot, "Contour wrap test");
+            using var rendered = UglyToad.PdfPig.PdfDocument.Open(pdf.Bytes);
+            var words = rendered.GetPage(1).GetWords().ToArray();
+            double firstLine = words.Max(word => word.BoundingBox.Top);
+            bool usesOpening = words.Any(word => word.BoundingBox.Top >= firstLine - 2 &&
+                word.BoundingBox.Left > 129 && word.BoundingBox.Right < 205);
+            Assert.Equal(wrap == TextPictureWrap.Through, usesOpening);
+            Assert.Contains(words, word => word.BoundingBox.Left > 222 && word.BoundingBox.Top >= firstLine - 2);
+        }
+    }
+
+    [Fact]
+    public async Task OdtCurveAndHoleRemainNativeAfterEditingPictureProperties()
+    {
+        XNamespace drawing = "urn:oasis:names:tc:opendocument:xmlns:drawing:1.0";
+        XNamespace style = "urn:oasis:names:tc:opendocument:xmlns:style:1.0";
+        XNamespace svg = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
+        var asset = Asset();
+        var paragraph = TextParagraph.Create("This page contains a curved picture contour.");
+        var picture = MakePicture(asset, new(TextPictureHorizontalReference.Page, TextPictureVerticalReference.Page, X: 80, Y: 40));
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new SetParagraphPicture(paragraph.Id, picture, 0, asset));
+        using var native = new MemoryStream();
+        await DocumentStore.WriteCopyAsync(session, native, EngineFormat.Odt);
+        EditPart(native, "content.xml", xml =>
+        {
+            var properties = Assert.Single(xml.Descendants(style + "graphic-properties"));
+            properties.SetAttributeValue(style + "wrap-contour", "true");
+            properties.SetAttributeValue(style + "wrap-contour-mode", "full");
+            var frame = Assert.Single(xml.Descendants(drawing + "frame"));
+            frame.Add(new XElement(drawing + "contour-path", new XAttribute(svg + "viewBox", "10 20 100 100"),
+                new XAttribute(svg + "width", "82pt"), new XAttribute(svg + "height", "58pt"),
+                new XAttribute(svg + "d", "M 10 20 C 60 20 110 50 110 70 L 110 120 L 10 120 Z M 35 65 L 85 65 L 85 100 L 35 100 Z")));
+        });
+
+        var imported = await DocumentStore.OpenAsync(native, "curved-contour.odt");
+        var document = Assert.IsType<TextDocument>(imported.Snapshot.Document);
+        var existing = Assert.Single(document.Paragraphs[0].Runs.Select(run => run.Picture).OfType<TextPicture>());
+        var contour = existing.Anchor?.Contour;
+        Assert.NotNull(contour);
+        Assert.Equal(TextPictureWrap.Through, existing.Anchor?.Wrap);
+        Assert.Contains("C 10800 0 21600 6480 21600 10800", contour.PathData);
+        Assert.Contains("M 5400 9720", contour.PathData);
+        imported.Execute(new SetParagraphPicture(document.Paragraphs[0].Id, existing with { Rotation = 24, AlternateText = "Edited" }));
+
+        using var output = new MemoryStream();
+        await DocumentStore.WriteCopyAsync(imported, output, EngineFormat.Odt);
+        output.Position = 0;
+        using (var archive = new ZipArchive(output, ZipArchiveMode.Read, leaveOpen: true))
+        using (var xml = archive.GetEntry("content.xml")!.Open())
+        {
+            var path = Assert.Single(XDocument.Load(xml).Descendants(drawing + "contour-path"));
+            Assert.Equal(contour.PathData, (string?)path.Attribute(svg + "d"));
+        }
+        output.Position = 0;
+        var restored = await DocumentStore.OpenAsync(output, "edited-contour.odt");
+        var changed = Assert.IsType<TextDocument>(restored.Snapshot.Document).Paragraphs[0].Runs
+            .Select(run => run.Picture).OfType<TextPicture>().Single();
+        Assert.Equal("Edited", changed.AlternateText);
+        Assert.InRange(changed.Rotation, 23.999, 24.001);
+        Assert.Equal(contour, changed.Anchor?.Contour);
+    }
+
+    [Fact]
+    public void TransparentPictureCanGenerateACroppedOuterContourAndHole()
+    {
+        using var surface = SKSurface.Create(new SKImageInfo(64, 64));
+        surface.Canvas.Clear(SKColors.Transparent);
+        using var paint = new SKPaint { Color = PictureColor };
+        surface.Canvas.DrawRect(new SKRect(12, 4, 60, 59), paint);
+        paint.BlendMode = SKBlendMode.Clear;
+        surface.Canvas.DrawRect(new SKRect(24, 20, 42, 46), paint);
+        using var image = surface.Snapshot();
+        using var png = image.Encode(SKEncodedImageFormat.Png, 100);
+        var asset = RasterAsset.Read(png.ToArray());
+        var picture = MakePicture(asset, new(Wrap: TextPictureWrap.Through)) with { Crop = new(1d / 8, 0, 0, 0) };
+        var contour = DocumentOutput.CreateWordPictureContour(picture, asset);
+        Assert.NotNull(contour);
+        Assert.False(contour.Edited);
+        var loops = contour.Flatten(System.Numerics.Matrix3x2.Identity);
+        Assert.Equal(2, loops.Count);
+        Assert.All(loops, loop => Assert.True(loop.Closed));
+        Assert.InRange(loops[0].Points.Min(point => point.X), 1330, 1710);
+        Assert.InRange(loops[1].Points.Min(point => point.X), 6000, 6375);
+    }
+
+    private static void EditPart(MemoryStream stream, string name, Action<XDocument> edit)
+    {
+        stream.Position = 0;
+        using (var archive = new ZipArchive(stream, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            var entry = archive.GetEntry(name);
+            Assert.NotNull(entry);
+            XDocument xml;
+            using (var part = entry.Open()) xml = XDocument.Load(part);
+            edit(xml);
+            entry.Delete();
+            using var result = archive.CreateEntry(name).Open();
+            xml.Save(result);
+        }
+        stream.Position = 0;
+    }
+
     private static TextPicture MakePicture(RasterAsset asset, TextPictureAnchor anchor) =>
         new(Guid.NewGuid(), asset.Id, 82, 58, AlternateText: "Floating review image") { Anchor = anchor };
 

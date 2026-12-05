@@ -1201,6 +1201,8 @@
                                   SelectedIndex="{Binding Pictures.WrapIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片文字环绕">
                           <ComboBoxItem Content="嵌入正文" /><ComboBoxItem Content="四周环绕" /><ComboBoxItem Content="上下环绕" />
                           <ComboBoxItem Content="浮于文字上方" /><ComboBoxItem Content="衬于文字下方" />
+                          <ComboBoxItem Content="紧密环绕" ToolTip="沿图片外轮廓排版" />
+                          <ComboBoxItem Content="穿越环绕" ToolTip="允许文字进入轮廓中的空隙" />
                         </ComboBox>
                         <StackPanel Visibility="{Binding Pictures.FloatingVisibility}" Margin="0,10,0,0">
                           <TextBlock Style="{StaticResource Works.SecondaryText}" Text="固定页码 · 留空随正文移动" Margin="0,0,0,4" />

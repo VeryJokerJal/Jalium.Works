@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Xml.Linq;
 
 namespace Jalium.Works.Engine;
@@ -47,8 +48,11 @@ internal static partial class OpenXmlFormat
             "largest" => TextPictureWrapSide.Largest,
             _ => TextPictureWrapSide.Both
         };
+        var contour = ReadWordWrapContour(Child(wrap, "wrapPolygon"));
         var mode = wrap.Name.LocalName switch
         {
+            "wrapTight" when contour is not null => TextPictureWrap.Tight,
+            "wrapThrough" when contour is not null => TextPictureWrap.Through,
             "wrapTopAndBottom" => TextPictureWrap.TopAndBottom,
             "wrapNone" => Enabled(element, "behindDoc") ? TextPictureWrap.BehindText : TextPictureWrap.InFrontOfText,
             _ => TextPictureWrap.Square
@@ -56,10 +60,10 @@ internal static partial class OpenXmlFormat
         uint.TryParse(Attr(element, "relativeHeight"), NumberStyles.None, CultureInfo.InvariantCulture, out uint layer);
         var anchor = new TextPictureAnchor(horizontalBase, verticalBase, x.Offset, y.Offset, x.Alignment, y.Alignment, mode, side,
             Distance("distL"), Distance("distT"), Distance("distR"), Distance("distB"), Enabled(element, "locked"),
-            Enabled(element, "allowOverlap"), Enabled(element, "layoutInCell"), layer);
+            Enabled(element, "allowOverlap"), Enabled(element, "layoutInCell"), layer) { Contour = contour };
         if (!anchor.IsValid) return null;
 
-        approximate = wrap.Name.LocalName is "wrapTight" or "wrapThrough" ||
+        approximate = ((wrap.Name.LocalName is "wrapTight" or "wrapThrough") && contour is null) ||
             Attr(wrap, "wrapText") is not (null or "bothSides" or "left" or "right" or "largest") ||
             Child(element, "effectExtent")?.Attributes().Any(attribute => attribute.Name.LocalName is "l" or "t" or "r" or "b"
                 && Number(attribute.Value) != 0) == true ||
@@ -85,6 +89,49 @@ internal static partial class OpenXmlFormat
             };
     }
 
+    private static TextPictureContour? ReadWordWrapContour(XElement? polygon)
+    {
+        if (polygon is null) return null;
+        var points = new List<Vector2>();
+        foreach (var node in polygon.Elements())
+        {
+            if (node.Name.LocalName != (points.Count == 0 ? "start" : "lineTo") ||
+                points.Count >= TextPictureContour.MaximumSegments ||
+                !int.TryParse(Attr(node, "x"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int x) ||
+                !int.TryParse(Attr(node, "y"), NumberStyles.Integer, CultureInfo.InvariantCulture, out int y))
+                return null;
+            points.Add(new(x, y));
+        }
+        if (points.Count < 3) return null;
+        if (points[^1] == points[0]) points.RemoveAt(points.Count - 1);
+        return TextPictureContour.FromDrawingPath(TextPictureContour.Polygon(points), Matrix3x2.Identity,
+            edited: Attr(polygon, "edited") is "1" or "true");
+    }
+
+    private static XElement WriteWordWrapContour(TextPictureContour contour)
+    {
+        // Word's 21600-unit polygon can represent multiple loops by retracing the connecting edges.
+        var loops = contour.Flatten(Matrix3x2.CreateScale(288f / TextPictureContour.CoordinateSize), forWordPolygon: true);
+        if (loops.Count == 0)
+            loops = TextPictureContour.Rectangle.Flatten(Matrix3x2.Identity);
+        var start = loops[0].Points[0];
+        var polygon = new XElement(WordDrawing + "wrapPolygon", new XAttribute("edited", contour.Edited ? 1 : 0), Point("start", start));
+        foreach (var loop in loops)
+        {
+            var points = loop.Points;
+            bool disconnected = points[0] != start;
+            if (disconnected) polygon.Add(Point("lineTo", points[0]));
+            for (int i = 1; i < points.Count; i++) polygon.Add(Point("lineTo", points[i]));
+            if (points[^1] != points[0]) polygon.Add(Point("lineTo", points[0]));
+            if (disconnected) polygon.Add(Point("lineTo", start));
+        }
+        while (polygon.Elements().Count() < 3) polygon.Add(Point("lineTo", start));
+        return polygon;
+
+        static XElement Point(string verb, Vector2 p) => new(WordDrawing + verb,
+            new XAttribute("x", (int)MathF.Round(p.X)), new XAttribute("y", (int)MathF.Round(p.Y)));
+    }
+
     private static XElement WriteWordPictureAnchor(TextPictureAnchor anchor, XElement extent, object[] properties)
     {
         string horizontal = anchor.Horizontal switch
@@ -101,15 +148,19 @@ internal static partial class OpenXmlFormat
             TextPictureVerticalReference.Line => "line",
             _ => "paragraph"
         };
+        string side = anchor.WrapSide switch
+        {
+            TextPictureWrapSide.Left => "left",
+            TextPictureWrapSide.Right => "right",
+            TextPictureWrapSide.Largest => "largest",
+            _ => "bothSides"
+        };
         var wrap = anchor.Wrap switch
         {
-            TextPictureWrap.Square => new XElement(WordDrawing + "wrapSquare", new XAttribute("wrapText", anchor.WrapSide switch
-            {
-                TextPictureWrapSide.Left => "left",
-                TextPictureWrapSide.Right => "right",
-                TextPictureWrapSide.Largest => "largest",
-                _ => "bothSides"
-            })),
+            TextPictureWrap.Square => new XElement(WordDrawing + "wrapSquare", new XAttribute("wrapText", side)),
+            TextPictureWrap.Tight or TextPictureWrap.Through => new XElement(
+                WordDrawing + (anchor.Wrap == TextPictureWrap.Tight ? "wrapTight" : "wrapThrough"),
+                new XAttribute("wrapText", side), WriteWordWrapContour(anchor.Contour ?? TextPictureContour.Rectangle)),
             TextPictureWrap.TopAndBottom => new XElement(WordDrawing + "wrapTopAndBottom"),
             _ => new XElement(WordDrawing + "wrapNone")
         };

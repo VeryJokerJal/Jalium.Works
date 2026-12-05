@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Numerics;
 using System.Xml.Linq;
 using static Jalium.Works.Engine.OpenDocumentStyles;
 
@@ -115,11 +116,14 @@ internal static partial class OpenDocumentText
                 horizontalPosition is not (null or "from-left" or "left" or "center" or "right") ||
                 verticalPosition is not (null or "from-top" or "top" or "middle" or "bottom") ||
                 wrap is not (null or "none" or "parallel" or "left" or "right" or "biggest" or "run-through") ||
-                graphic[Style + "wrap-contour"] is "true" or "1" ||
+                graphic[Style + "wrap-contour-mode"] is not (null or "outside" or "full") ||
                 graphic[Style + "number-wrapped-paragraphs"] is not (null or "no-limit") ||
                 graphic[Style + "rel-width"] is not (null or "scale") || graphic[Style + "rel-height"] is not (null or "scale") ||
-                protection is not (null or "none" or "position") ||
-                frame.Elements().Any(item => item.Name == Draw + "contour-polygon" || item.Name == Draw + "contour-path");
+                protection is not (null or "none" or "position");
+            var element = frame.Element(Draw + "contour-polygon") ?? frame.Element(Draw + "contour-path");
+            var contour = element is null ? null : ReadPictureContour(element);
+            bool usesContour = graphic[Style + "wrap-contour"] is "true" or "1";
+            approximation |= (usesContour || element is not null) && contour is null;
             var horizontal = horizontalReference switch
             {
                 "page" => TextPictureHorizontalReference.Page,
@@ -155,6 +159,8 @@ internal static partial class OpenDocumentText
                 "none" => TextPictureWrap.TopAndBottom,
                 "run-through" when graphic[Style + "run-through"] == "background" => TextPictureWrap.BehindText,
                 "run-through" => TextPictureWrap.InFrontOfText,
+                _ when usesContour && contour is not null => graphic[Style + "wrap-contour-mode"] == "full"
+                    ? TextPictureWrap.Through : TextPictureWrap.Tight,
                 _ => TextPictureWrap.Square
             };
             var side = wrap switch
@@ -173,11 +179,47 @@ internal static partial class OpenDocumentText
                 AllowOverlap: graphic[Lo + "allow-overlap"] is not ("false" or "0"),
                 LayoutInCell: graphic[Style + "flow-with-text"] is not ("false" or "0"), ZOrder: layer)
             {
+                Contour = contour,
                 AnchorToCharacter = !fixedPage && (kind is "char" or "page") &&
                     horizontal != TextPictureHorizontalReference.Character && vertical != TextPictureVerticalReference.Line
             };
 
             double Distance(string side) => Length(graphic[Fo + ("margin-" + side)], margin);
+        }
+
+        private static TextPictureContour? ReadPictureContour(XElement element)
+        {
+            const int extent = TextPictureContour.CoordinateSize;
+            string? viewBox = Attr(element, Svg + "viewBox");
+            var view = viewBox is null ? null : ContourNumbers(viewBox, 4);
+            if (view is not [_, _, > 0, > 0]) return null;
+            var transform = Matrix3x2.CreateTranslation(-view[0], -view[1]) *
+                Matrix3x2.CreateScale(extent / view[2], extent / view[3]);
+
+            FixedPathSegment[]? path;
+            if (element.Name == Draw + "contour-polygon")
+            {
+                var data = Attr(element, Draw + "points");
+                var coordinates = data is null ? null : ContourNumbers(data, TextPictureContour.MaximumSegments * 2);
+                if (coordinates is not { Length: >= 6 } || coordinates.Length % 2 != 0) return null;
+                var points = new Vector2[coordinates.Length / 2];
+                for (int i = 0; i < points.Length; i++) points[i] = new(coordinates[i * 2], coordinates[i * 2 + 1]);
+                path = TextPictureContour.Polygon(points).ToArray();
+            }
+            else path = Attr(element, Svg + "d") is { Length: > 0 and <= TextPictureContour.MaximumDataLength } data ? FixedSvgPath.Parse(data) : null;
+            return path is null ? null : TextPictureContour.FromDrawingPath(path, transform,
+                edited: Attr(element, Draw + "recreate-on-edit") is not ("true" or "1"));
+        }
+
+        private static float[]? ContourNumbers(string data, int maximum)
+        {
+            var tokens = data.Split([',', ' ', '\t', '\r', '\n'], maximum + 1, StringSplitOptions.RemoveEmptyEntries);
+            if (tokens.Length > maximum) return null;
+            var values = new float[tokens.Length];
+            for (int i = 0; i < tokens.Length; i++)
+                if (!float.TryParse(tokens[i], NumberStyles.Float, CultureInfo.InvariantCulture, out values[i]) ||
+                    !float.IsFinite(values[i])) return null;
+            return values;
         }
 
         private static bool RigidRotation(OpenDocumentTransform matrix) =>
@@ -209,6 +251,8 @@ internal static partial class OpenDocumentText
                 if (pageNumber is { } number) frame.SetAttributeValue(Text + "anchor-page-number", number);
                 frame.SetAttributeValue(Draw + "z-index", anchor.ZOrder);
                 properties.Add(WriteAnchor(anchor));
+                if ((anchor.Contour ?? (anchor.UsesContour ? TextPictureContour.Rectangle : null)) is { } contour)
+                    frame.Add(WritePictureContour(contour, picture.Width, picture.Height));
             }
             if (picture.Crop is { } crop)
             {
@@ -251,6 +295,21 @@ internal static partial class OpenDocumentText
             return frame;
         }
 
+        private static XElement WritePictureContour(TextPictureContour contour, double width, double height)
+        {
+            var extent = TextPictureContour.CoordinateSize;
+            var path = contour.DrawingPath()!;
+            bool polygon = path.Count(item => item.Verb == FixedPathVerb.Move) == 1 &&
+                path.Count(item => item.Verb == FixedPathVerb.Line) >= 2 && path.All(item => item.Verb != FixedPathVerb.Cubic);
+            return new XElement(Draw + (polygon ? "contour-polygon" : "contour-path"),
+                LengthAttribute(Svg + "width", width), LengthAttribute(Svg + "height", height),
+                Attribute(Svg + "viewBox", FormattableString.Invariant($"0 0 {extent} {extent}")),
+                Attribute(Draw + "recreate-on-edit", !contour.Edited),
+                polygon ? Attribute(Draw + "points", string.Join(" ", path.Where(item => item.Verb != FixedPathVerb.Close)
+                    .Select(item => FormattableString.Invariant($"{item.End.X:0.######},{item.End.Y:0.######}")))) :
+                    Attribute(Svg + "d", contour.PathData));
+        }
+
         private static IEnumerable<XAttribute?> WriteAnchor(TextPictureAnchor anchor)
         {
             string horizontal = anchor.Horizontal switch
@@ -271,7 +330,7 @@ internal static partial class OpenDocumentText
             string wrap = anchor.Wrap switch
             {
                 TextPictureWrap.TopAndBottom => "none",
-                TextPictureWrap.Square => anchor.WrapSide switch
+                TextPictureWrap.Square or TextPictureWrap.Tight or TextPictureWrap.Through => anchor.WrapSide switch
                 {
                     TextPictureWrapSide.Left => "left",
                     TextPictureWrapSide.Right => "right",
@@ -285,6 +344,11 @@ internal static partial class OpenDocumentText
             yield return Attribute(Style + "vertical-rel", vertical);
             yield return Attribute(Style + "vertical-pos", AlignmentValue(anchor.VerticalAlignment, "from-top", "top", "middle", "bottom"));
             yield return Attribute(Style + "wrap", wrap);
+            if (anchor.UsesContour)
+            {
+                yield return Attribute(Style + "wrap-contour", true);
+                yield return Attribute(Style + "wrap-contour-mode", anchor.Wrap == TextPictureWrap.Through ? "full" : "outside");
+            }
             if (wrap == "run-through")
                 yield return Attribute(Style + "run-through", anchor.Wrap == TextPictureWrap.BehindText ? "background" : "foreground");
             yield return LengthAttribute(Fo + "margin-left", anchor.DistanceLeft);

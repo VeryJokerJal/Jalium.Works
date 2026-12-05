@@ -219,7 +219,7 @@ public partial class WordEditor
             get => _wrapIndex;
             set
             {
-                if (value is >= 0 and <= 4 && Change(ref _wrapIndex, value))
+                if (value is >= 0 and <= 6 && Change(ref _wrapIndex, value))
                 {
                     Notify(nameof(FloatingVisibility));
                     Notify(nameof(WrapSideVisibility));
@@ -260,8 +260,8 @@ public partial class WordEditor
         public bool EditHorizontalOffset => IsEditable && HorizontalAlignmentIndex == 0;
         public bool EditVerticalOffset => IsEditable && VerticalAlignmentIndex == 0;
         public Visibility FloatingVisibility => UiState.Visible(WrapIndex > 0);
-        public Visibility WrapSideVisibility => UiState.Visible(WrapIndex == 1);
-        public Visibility WrapDistanceVisibility => UiState.Visible(WrapIndex is 1 or 2);
+        public Visibility WrapSideVisibility => UiState.Visible(WrapIndex is 1 or 5 or 6);
+        public Visibility WrapDistanceVisibility => UiState.Visible(WrapIndex is 1 or 2 or 5 or 6);
         private Entry? Current => !_entries.IsEmpty && _index < _entries.Length ? _entries[_index] : null;
 
         private bool CanEditLink() => _owner.CanEdit && !_readingLink && Current?.Picture.LinkTarget is not null;
@@ -301,6 +301,8 @@ public partial class WordEditor
                 var target = changeSource ? source : null;
                 var next = svg is not null ? WordSdk.UpdateSvgPreview(entry.Picture, svg, asset, target)
                     : WordSdk.UpdatePicturePreview(entry.Picture, asset!, target);
+                if (next.Anchor is { UsesContour: true, Contour.Edited: false } anchor)
+                    next = next with { Anchor = anchor with { Contour = DocumentOutput.CreateWordPictureContour(next, asset) } };
                 if (next == entry.Picture || _owner.Execute(entry.Update(next, asset)))
                     _owner.SetStatus("图片预览已更新");
             }
@@ -415,7 +417,7 @@ public partial class WordEditor
                     return false;
                 }
                 var anchor = entry.Picture.Anchor ?? new TextPictureAnchor();
-                if (WrapIndex is 1 or 2)
+                if (WrapIndex is 1 or 2 or 5 or 6)
                 {
                     if (!Number(DistanceLeft, out double spacingLeft) || !Number(DistanceTop, out double spacingTop) ||
                         !Number(DistanceRight, out double spacingRight) || !Number(DistanceBottom, out double spacingBottom) ||
@@ -453,6 +455,13 @@ public partial class WordEditor
                 };
             }
             else next = next with { Anchor = null };
+            if (next.Anchor is { UsesContour: true } wrapping &&
+                (wrapping.Contour is null || wrapping.Contour is { Edited: false } && next.Crop != entry.Picture.Crop) &&
+                _owner.Session?.Snapshot.Document is TextDocument document)
+            {
+                var asset = document.Assets.GetValueOrDefault(next.AssetId);
+                next = next with { Anchor = wrapping with { Contour = DocumentOutput.CreateWordPictureContour(next, asset) } };
+            }
             if ((next != entry.Picture || fixedPage != entry.PageNumber) && !ApplyPlacement(entry, next, fixedPage))
                 return false;
             _changed = false;

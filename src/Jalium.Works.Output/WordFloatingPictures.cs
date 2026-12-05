@@ -9,7 +9,7 @@ public static partial class DocumentOutput
         private readonly record struct WordLineRegion(float Left, float Width);
         private readonly record struct WordAnchorSite(float X, float Top, float Height);
         private sealed record WordFloatingObject(TextPictureAnchor Anchor, WordObjectBounds Bounds,
-            InlinePicture? Picture = null, WordFigurePlacement? Figure = null);
+            InlinePicture? Picture = null, WordFigurePlacement? Figure = null, WordWrapGeometry? WrapGeometry = null);
 
         private readonly record struct WordObjectBounds(float Left, float Top, float Right, float Bottom)
         {
@@ -23,7 +23,9 @@ public static partial class DocumentOutput
         {
             internal List<WordFloatingObject> Objects { get; } = [];
             internal bool HasWrap { get; private set; }
-            private readonly List<(float Start, float End)> _obstacles = [];
+            private readonly List<WordWrapInterval> _obstacles = [];
+            private readonly List<WordWrapInterval> _projected = [];
+            private readonly List<WordWrapGeometry.Crossing> _crossings = [];
 
             internal FloatingWordPage Copy()
             {
@@ -57,7 +59,9 @@ public static partial class DocumentOutput
                     bounds = bounds.MoveDown(clear - bounds.Top);
                 }
                 var figure = item.Figure is { } placed ? placed with { Y = placed.Y + bounds.Top - item.Bounds.Top } : null;
-                Objects.Add(item with { Bounds = bounds, Figure = figure });
+                var positioned = item with { Bounds = bounds, Figure = figure };
+                if (anchor.UsesContour) positioned = positioned with { WrapGeometry = WordWrapGeometry.Create(positioned) };
+                Objects.Add(positioned);
                 HasWrap |= WrapsWordText(anchor);
             }
 
@@ -73,17 +77,30 @@ public static partial class DocumentOutput
                     foreach (var item in Objects)
                     {
                         var anchor = item.Anchor;
-                        var bounds = item.Bounds;
-                        if (anchor.Wrap is TextPictureWrap.BehindText or TextPictureWrap.InFrontOfText) continue;
-                        float start = Math.Max(left, bounds.Left - (float)anchor.DistanceLeft);
-                        float end = Math.Min(right, bounds.Right + (float)anchor.DistanceRight);
+                        if (!WrapsWordText(anchor)) continue;
+                        var bounds = item.WrapGeometry?.Bounds ?? item.Bounds;
                         float obstacleTop = bounds.Top - (float)anchor.DistanceTop;
                         float obstacleBottom = bounds.Bottom + (float)anchor.DistanceBottom;
-                        if (end <= start || obstacleTop >= y + lineHeight || obstacleBottom <= y) continue;
+                        if (bounds.Right + anchor.DistanceRight <= left || bounds.Left - anchor.DistanceLeft >= right ||
+                            obstacleTop >= y + lineHeight || obstacleBottom <= y) continue;
 
-                        if (anchor.Wrap == TextPictureWrap.TopAndBottom || anchor.WrapSide == TextPictureWrapSide.Right) start = left;
-                        if (anchor.Wrap == TextPictureWrap.TopAndBottom || anchor.WrapSide == TextPictureWrapSide.Left) end = right;
-                        _obstacles.Add((start, end));
+                        int previous = _obstacles.Count;
+                        if (item.WrapGeometry is { } geometry)
+                        {
+                            geometry.Project(y - (float)anchor.DistanceBottom, y + lineHeight + (float)anchor.DistanceTop,
+                                _projected, _crossings);
+                            if (_projected.Count == 0) continue;
+                            if (anchor.Wrap == TextPictureWrap.Through && anchor.WrapSide == TextPictureWrapSide.Both)
+                            {
+                                foreach (var interval in _projected)
+                                    AddObstacle(anchor, interval.Start, interval.End, left, right);
+                            }
+                            else AddObstacle(anchor, _projected.Min(interval => interval.Start), _projected.Max(interval => interval.End), left, right);
+                            // A sloped edge may make room for text before the bottom of the object.
+                            obstacleBottom = Math.Min(obstacleBottom, y + Math.Clamp(lineHeight / 6, 1, 3));
+                        }
+                        else AddObstacle(anchor, bounds.Left, bounds.Right, left, right);
+                        if (_obstacles.Count == previous) continue;
                         largestOnly |= anchor.WrapSide == TextPictureWrapSide.Largest;
                         clear = Math.Min(clear, obstacleBottom);
                     }
@@ -112,6 +129,16 @@ public static partial class DocumentOutput
                 return y;
             }
 
+            private void AddObstacle(TextPictureAnchor anchor, float from, float through, float left, float right)
+            {
+                float start = Math.Max(left, from - (float)anchor.DistanceLeft);
+                float end = Math.Min(right, through + (float)anchor.DistanceRight);
+                if (end <= start) return;
+                if (anchor.Wrap == TextPictureWrap.TopAndBottom || anchor.WrapSide == TextPictureWrapSide.Right) start = left;
+                if (anchor.Wrap == TextPictureWrap.TopAndBottom || anchor.WrapSide == TextPictureWrapSide.Left) end = right;
+                _obstacles.Add(new(start, end));
+            }
+
             private static bool Overlaps(WordObjectBounds a, WordObjectBounds b) => a.Left < b.Right && b.Left < a.Right &&
                 a.Top < b.Bottom && b.Top < a.Bottom;
         }
@@ -119,7 +146,8 @@ public static partial class DocumentOutput
         private static bool FollowsWordCharacter(TextPictureAnchor anchor) => anchor.AnchorToCharacter ||
             anchor.Horizontal == TextPictureHorizontalReference.Character || anchor.Vertical == TextPictureVerticalReference.Line;
 
-        private static bool WrapsWordText(TextPictureAnchor anchor) => anchor.Wrap is TextPictureWrap.Square or TextPictureWrap.TopAndBottom;
+        private static bool WrapsWordText(TextPictureAnchor anchor) =>
+            anchor.Wrap is TextPictureWrap.Square or TextPictureWrap.TopAndBottom || anchor.UsesContour;
 
         private readonly record struct WordCharacterPicture(InlinePicture Picture, int Position)
         {

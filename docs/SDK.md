@@ -417,6 +417,8 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 `TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。字符锚点使用实际所在行和栏的位置，支持段落自然跨页、跨栏。布局先定位同一字符上的图片，再计算它们的环绕，供后续字符锚点使用。ODT 的相对段落内容区定位使用 `TextPictureHorizontalReference.ParagraphContent`，另存 DOCX 时由兼容性预览提示将改用栏为基准。对于相对页面定位的 ODT 字符锚点，`AnchorToCharacter` 保留其原生附着方式。桌面「插入 → 图片属性」中的环绕间距以磅为单位。 [浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
+`TextPictureAnchor.Wrap` 可选 `TextPictureWrap.Tight` 或 `TextPictureWrap.Through`。`Contour` 接收 `TextPictureContour`。它使用归一化到 21600 × 21600 的 SVG 路径，原点位于裁剪后的图片左上角。多个子路径按奇偶规则确定填充区域。紧密环绕沿外缘留出文本空间，穿越环绕也使用可容纳文字的内部空隙。固定页面布局将轮廓与缩放、旋转及四边环绕间距一起计算。ODT 和 JWORK 保留曲线，DOCX 使用多边形写入曲线的近似轮廓。 [Word 紧密环绕](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.wraptight?view=openxml-3.0.1) [Word 穿越环绕](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.wordprocessing.wrapthrough?view=openxml-3.0.1)
+
 `TextDocument.PagePictures` 存放独立于正文段落的 `TextPagePicture`。使用 `SetPagePicture` 指定从 1 起算的物理页，并在 `TextPicture.Anchor` 上选用页面或页边距坐标。`DeletePagePicture` 按图片 ID 删除。渲染从目标页开始排版时应用图片环绕；正文不足以排到该页时，固定版式会补齐所需页面。ODT 将图片写在正文开头的页级 `draw:frame`，JWORK 保存同一可编辑模型。另存 DOCX、RTF 或纯文本时，兼容性预览提示将省略固定页图片。 [ODF 页锚点规范](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-text_anchor-type)
 
 `SetSlides` 可插入带 `SlideTable` 的表格对象，`SetSlideTable` 按幻灯片和对象标识提交已有表格的编辑。`SlideTable.WithCell` 更新合并区域的左上角。行列索引从零开始，`SlideTableRange` 包含两端。插入或删除行列会更新合并范围，合并区域剩余部分会保留原有文字。默认按实际行列尺寸等比例调整对象边界，设置 `ResizeWithTable: false` 可保持外框尺寸。`WorksLayout` 将可见单元格作为表格的辅助功能子节点，并提供单元格命中。[独立示例](../samples/Jalium.Works.Sdk.Headless/SlideTableExample.cs)

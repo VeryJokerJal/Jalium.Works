@@ -637,6 +637,9 @@ public static partial class DocumentStore
             OpenDocumentPresentation.Preview(odp, notices);
         if (document is TextDocument odt && format == DocumentFormat.Odt)
             OpenDocumentText.Preview(odt, notices);
+
+        static bool HasCurvedWrap(TextPictureAnchor? anchor) => anchor is { UsesContour: true, Contour: { } contour } &&
+            contour.DrawingPath()?.Any(segment => segment.Verb == FixedPathVerb.Cubic) == true;
         if (document is TextDocument { PagePictures.IsEmpty: false } && format is not (DocumentFormat.Odt or DocumentFormat.Works))
             notices.Add(new("EXPORT-FIXED-PAGE-PICTURE", "浮动对象", CompatibilityImpact.PotentialLoss,
                 "此格式会省略固定到物理页的图片。使用 ODT 或 JWORK 可以保留这些图片及其位置。"));
@@ -645,6 +648,11 @@ public static partial class DocumentStore
              anchored.Figures.Any(figure => figure.Anchor.Horizontal == TextPictureHorizontalReference.ParagraphContent)))
             notices.Add(new("EXPORT-DOCX-PICTURE-ANCHOR", "浮动对象", CompatibilityImpact.PotentialLoss,
                 "相对段落内容区的横向锚点在 Word 包格式中改用栏作为基准。"));
+        if (document is TextDocument curved && format.IsWordPackage() &&
+            (curved.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => HasCurvedWrap(run.Picture?.Anchor))) ||
+             curved.Figures.Any(figure => HasCurvedWrap(figure.Anchor))))
+            notices.Add(new("EXPORT-DOCX-WRAP-CURVE", "浮动对象", CompatibilityImpact.Limited,
+                "Word 包使用多边形环绕，曲线轮廓会写成贴合曲线的折线。"));
         if (document is TextDocument linkedText && format.IsWordPackage() && TextNavigation.Story(linkedText)
             .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture)?.SourceCrop is not null)))
             notices.Add(new("EXPORT-DOCX-PICTURE-CROP", "图片", CompatibilityImpact.PotentialLoss,

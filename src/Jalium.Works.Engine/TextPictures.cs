@@ -76,7 +76,7 @@ public readonly record struct TextPictureLayout(double Width, double Height, dou
 public enum TextPictureHorizontalReference { Column, Page, Margin, Character, ParagraphContent }
 public enum TextPictureVerticalReference { Paragraph, Page, Margin, Line }
 public enum TextPictureAlignment { Offset, Start, Center, End }
-public enum TextPictureWrap { Square, TopAndBottom, InFrontOfText, BehindText }
+public enum TextPictureWrap { Square, TopAndBottom, InFrontOfText, BehindText, Tight, Through }
 public enum TextPictureWrapSide { Both, Left, Right, Largest }
 
 /// <summary>Floating placement for an inline-positioned anchor in the owning paragraph. All distances use points.</summary>
@@ -95,10 +95,17 @@ public sealed record TextPictureAnchor(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool AnchorToCharacter { get; init; }
 
+    /// <summary>Wrap geometry relative to the cropped picture frame.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextPictureContour? Contour { get; init; }
+
+    internal bool UsesContour => Wrap is TextPictureWrap.Tight or TextPictureWrap.Through;
+
     internal bool IsValid => Enum.IsDefined(Horizontal) && Enum.IsDefined(Vertical) && Enum.IsDefined(Wrap) &&
         Enum.IsDefined(WrapSide) && Enum.IsDefined(HorizontalAlignment) && Enum.IsDefined(VerticalAlignment) &&
         ValidOffset(X, HorizontalAlignment) && ValidOffset(Y, VerticalAlignment) && ValidDistance(DistanceLeft) &&
-        ValidDistance(DistanceTop) && ValidDistance(DistanceRight) && ValidDistance(DistanceBottom);
+        ValidDistance(DistanceTop) && ValidDistance(DistanceRight) && ValidDistance(DistanceBottom) &&
+        (Contour is null || Contour.DrawingPath() is not null);
 
     private static bool ValidOffset(double value, TextPictureAlignment alignment) =>
         value is >= (int.MinValue / 12_700d) and <= (int.MaxValue / 12_700d) &&

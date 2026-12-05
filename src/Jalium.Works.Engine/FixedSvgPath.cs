@@ -1,8 +1,7 @@
 using System.Globalization;
 using System.Numerics;
-using Jalium.Works.Engine;
 
-namespace Jalium.Works.Output;
+namespace Jalium.Works.Engine;
 
 internal static class FixedSvgPath
 {
