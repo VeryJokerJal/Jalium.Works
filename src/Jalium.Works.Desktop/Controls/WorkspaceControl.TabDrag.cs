@@ -17,7 +17,7 @@ namespace Jalium.Works.Desktop;
 public partial class WorkspaceControl
 {
     private const double DragThreshold = 7;
-    private const double TabRailDragMargin = 8;
+    private const double TabRailVerticalTolerance = 18;
     private const double TabRailSideMargin = 24;
     private const double ScrollEdge = 32;
     private const double MaximumTabScrollSpeed = 1200;
@@ -219,10 +219,9 @@ public partial class WorkspaceControl
         var rail = TabRailBounds(viewport);
         if (isSourceRail)
         {
-            // Keep small horizontal overshoots in the strip when no other workspace is under the pointer.
-            double top = Math.Max(0, rail.Top - TabRailDragMargin);
-            double bottom = Math.Min(ActualHeight, rail.Bottom + TabRailDragMargin);
-            rail = new Rect(-TabRailSideMargin, top, ActualWidth + 2 * TabRailSideMargin, Math.Max(0, bottom - top));
+            // Let horizontal drags stray above or below the source rail before switching to tear-off.
+            rail = new Rect(-TabRailSideMargin, rail.Top - TabRailVerticalTolerance,
+                ActualWidth + 2 * TabRailSideMargin, rail.Height + 2 * TabRailVerticalTolerance);
         }
         return rail.Contains(position) ? new TabDropTarget(this, model, position, viewport) : null;
     }
