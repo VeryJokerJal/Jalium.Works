@@ -3,6 +3,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Documents;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
@@ -137,13 +138,16 @@ public partial class WordEditor
 
     private void CopyPicture(TextPicture picture)
     {
-        if (Session?.Snapshot.Document is not TextDocument document || !document.Assets.TryGetValue(picture.AssetId, out var asset))
-        {
-            if (picture.LinkTarget is not null) SetStatus("更新图片来源后即可复制预览。");
-            return;
-        }
+        if (Session?.Snapshot.Document is not TextDocument document) return;
         try
         {
+            var asset = document.Assets.GetValueOrDefault(picture.AssetId);
+            if (asset is null && picture.Svg is { } svg) asset = DocumentOutput.CreateSvgPreview(svg.Drawing);
+            if (asset is null)
+            {
+                SetStatus("图片当前没有可复制的预览。");
+                return;
+            }
             WorksClipboardHost.CopyImage(new(asset, picture.AlternateText, picture.Crop, picture.Rotation % 360));
             SetStatus("已复制正文图片");
         }

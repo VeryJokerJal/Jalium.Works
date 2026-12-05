@@ -216,6 +216,8 @@ public static partial class DocumentOutput
 
         private void DrawTextPicture(FixedPageCanvas canvas, float x, float y, InlinePicture picture)
         {
+            byte opacity = picture.Model.Alpha;
+            if (opacity == 0) return;
             var frame = picture.Frame;
             float centerX = x + (float)frame.Width / 2, centerY = y + (float)frame.Height / 2;
             float width = (float)frame.ImageWidth, height = (float)frame.ImageHeight;
@@ -223,12 +225,16 @@ public static partial class DocumentOutput
             if (picture.Model.Rotation % 360 != 0)
                 canvas.Rotate((float)(picture.Model.Rotation % 360), centerX, centerY);
             var bounds = FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height);
-            if (picture.Asset is { } asset)
-                DrawRaster(canvas, bounds, asset, picture.Model.Crop);
-            else
+            if (picture.Model.Svg is not { } svg ||
+                !DrawSvg(canvas, svg.Drawing, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), picture.Model.Crop, opacity))
             {
-                Fill(canvas, bounds, WordPicturePlaceholderEdge);
-                Fill(canvas, WordPicturePlaceholderInterior(bounds), WordPicturePlaceholderFill);
+                if (picture.Asset is { } asset)
+                    DrawRaster(canvas, bounds, asset, picture.Model.Crop, opacity: opacity);
+                else
+                {
+                    Fill(canvas, bounds, WordPicturePlaceholderEdge);
+                    Fill(canvas, WordPicturePlaceholderInterior(bounds), WordPicturePlaceholderFill);
+                }
             }
             canvas.Restore();
         }

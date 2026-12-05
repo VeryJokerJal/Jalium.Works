@@ -37,6 +37,8 @@ internal static partial class RichTextFormat
                 Loss("EXPORT-RTF-PARAGRAPH", "段落", "部分文字系统字体、制表位、校对和排版设置需要随源文件保留。");
             if (paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture)?.LinkTarget is not null))
                 Loss("EXPORT-RTF-PICTURE-LINK", "图片", "RTF 保留已有的图片预览。外部来源随原文件保留。");
+            if (paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture) is { Svg: not null } or { Opacity: < 1 }))
+                Loss("EXPORT-RTF-PICTURE-APPEARANCE", "图片", "RTF 保留可用的位图预览。SVG 原件和不透明度设置随源文件保留。");
             if (paragraph.Runs.Any(run => run.Picture is { } picture &&
                 (picture.Anchor is not null || picture.Crop is not null || picture.Rotation != 0)))
                 Loss("EXPORT-RTF-PICTURE", "图片", "带定位、裁剪或旋转的图片按原始图像行内显示。");

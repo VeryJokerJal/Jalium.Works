@@ -844,6 +844,7 @@ internal static class DocumentValidation
         long length = 0;
         int paragraphCount = 0;
         int pictureCount = 0;
+        long svgBytes = 0;
         int equationCount = 0;
         int controlCount = 0;
         ValidateParagraphs(paragraphs, allowFloatingPictures: true);
@@ -878,6 +879,18 @@ internal static class DocumentValidation
 
         bool Unique(Guid id) => id != Guid.Empty && ids.Add(id);
 
+        bool PictureSource(TextPicture picture)
+        {
+            if (!picture.HasValidSource(assets)) return false;
+            if (picture.Svg is { } svg)
+            {
+                if ((svgBytes += svg.Bytes.Length) > SlideVisualAsset.MaximumTotalBytes)
+                    throw new InvalidDataException("文档超出 SVG 资源预算。");
+                svg.Validate();
+            }
+            return true;
+        }
+
         void ValidateParagraphs(ImmutableArray<TextParagraph> content, bool allowFloatingPictures)
         {
             if (content.IsDefaultOrEmpty || (paragraphCount += content.Length) > 100_000)
@@ -894,7 +907,7 @@ internal static class DocumentValidation
                         run.Format.Fonts?.IsValid == false || run.Format.ThemeColor?.IsValid == false ||
                         run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
                         throw new InvalidDataException("字符格式无效。");
-                    if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !picture.HasValidSource(assets)
+                    if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !PictureSource(picture)
                         || !Dimension(picture.Width) || !Dimension(picture.Height) || !double.IsFinite(picture.Rotation)
                         || picture.AlternateText is null || picture.AlternateText.Length > 4096 || picture.Crop is { IsValid: false }
                         || picture.Anchor is { } anchor && (!allowFloatingPictures || !anchor.IsValid)
@@ -914,7 +927,7 @@ internal static class DocumentValidation
                         if (control.Block && (!allowFloatingPictures || paragraph.Runs.Length != 1))
                             throw new InvalidDataException("块级内容控件需要独立段落。");
                         TextContentControls.Validate(control);
-                        if (control.Picture is { } image && (!Unique(image.Id) || !image.HasValidSource(assets) || !Dimension(image.Width) ||
+                        if (control.Picture is { } image && (!Unique(image.Id) || !PictureSource(image) || !Dimension(image.Width) ||
                             !Dimension(image.Height) || !double.IsFinite(image.Rotation) || image.Anchor is not null ||
                             image.AlternateText is null || image.AlternateText.Length > 4096 || image.Crop is { IsValid: false } ||
                             ++pictureCount > TextPictures.MaximumPictures))

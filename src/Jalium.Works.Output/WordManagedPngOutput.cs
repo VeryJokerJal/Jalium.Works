@@ -210,6 +210,8 @@ public static partial class DocumentOutput
 
             private bool RecordPicture(InlinePicture picture, float x, float y, RasterClip clip, List<RasterMark> marks)
             {
+                byte opacity = picture.Model.Alpha;
+                if (opacity == 0) return true;
                 var frame = picture.Frame;
                 float width = (float)frame.ImageWidth, height = (float)frame.ImageHeight;
                 if (!(width > 0 && height > 0)) return false;
@@ -219,6 +221,13 @@ public static partial class DocumentOutput
                 var rotatedPageToDevice = rotation * _device;
                 var imageClip = clip.Intersect(RasterClip.Rectangle(left, top, width, height, rotatedPageToDevice));
                 if (imageClip.IsEmpty) return true;
+                if (picture.Model.Svg is { } svg &&
+                    PicturePaths(svg.Drawing, new(left, top, width, height), picture.Model.Crop) is { } paths)
+                {
+                    if (!ReserveWork(PngPageWriter.EstimatePathsTileWork(paths, rotatedPageToDevice, imageClip, opacity, token))) return false;
+                    marks.Add(new(null, rotatedPageToDevice, 0, null, imageClip, VectorPaths: paths, Opacity: opacity));
+                    return true;
+                }
                 if (picture.Asset is not { } asset)
                 {
                     var bounds = FixedPageRect.Create(left, top, width, height);
@@ -252,7 +261,7 @@ public static partial class DocumentOutput
                 var transform = Matrix3x2.CreateTranslation(-sourceLeft, -sourceTop) *
                     Matrix3x2.CreateScale(width / (sourceRight - sourceLeft), height / (sourceBottom - sourceTop)) *
                     Matrix3x2.CreateTranslation(left, top) * rotatedPageToDevice;
-                marks.Add(new(null, transform, 0, image, imageClip));
+                marks.Add(new(null, transform, 0, image, imageClip, Opacity: opacity));
                 return true;
             }
 
@@ -375,7 +384,10 @@ public static partial class DocumentOutput
                     var clip = paper.Intersect(RasterClip.Rectangle(bounds.X, bounds.Y, bounds.Width, bounds.Height, pageToDevice));
                     foreach (var mark in marks)
                     {
-                        if (mark.Image is { } image) surface.DrawImage(image, mark.Transform, mark.ImageClip ?? clip);
+                        if (mark.Image is { } image)
+                            surface.DrawImage(image, mark.Transform, mark.ImageClip ?? clip, mark.Opacity);
+                        else if (mark.VectorPaths is { } paths)
+                            surface.DrawPaths(paths, mark.Transform, mark.ImageClip ?? clip, mark.Opacity);
                         else surface.DrawPath(mark.Path!, mark.Transform * pageToDevice, mark.Color, mark.Stroke, false,
                             mark.PathClip is { } region ? ClipPath(region, clip, pageToDevice) : clip);
                     }
@@ -393,7 +405,8 @@ public static partial class DocumentOutput
 
             private readonly record struct RasterLine(LogicalBounds Bounds, List<RasterMark> Marks);
             private readonly record struct RasterMark(FixedPathSegment[]? Path, Matrix3x2 Transform, uint Color, DecodedRaster? Image,
-                RasterClip? ImageClip = null, SlideSvgStroke? Stroke = null, FixedPageRect? PathClip = null);
+                RasterClip? ImageClip = null, SlideSvgStroke? Stroke = null, FixedPageRect? PathClip = null,
+                GraphicsSlidePath[]? VectorPaths = null, byte Opacity = 255);
         }
     }
 }

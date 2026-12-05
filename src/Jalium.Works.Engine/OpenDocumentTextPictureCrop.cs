@@ -19,11 +19,8 @@ internal static partial class OpenDocumentText
         double Edge(int index) => edges[index] == "auto" ? 0 : Length(edges[index], double.NaN);
     }
 
-    private static string WriteClip(ImageCrop crop, RasterAsset asset)
-    {
-        var (width, height) = OriginalPictureSize(asset);
-        return WriteClip(new TextPictureSourceCrop(crop.Left * width, crop.Top * height, crop.Right * width, crop.Bottom * height));
-    }
+    private static string WriteClip(ImageCrop crop, double width, double height) =>
+        WriteClip(new TextPictureSourceCrop(crop.Left * width, crop.Top * height, crop.Right * width, crop.Bottom * height));
 
     private static string WriteClip(TextPictureSourceCrop crop) =>
         $"rect({Point(crop.Top)}, {Point(crop.Right)}, {Point(crop.Bottom)}, {Point(crop.Left)})";
@@ -31,6 +28,13 @@ internal static partial class OpenDocumentText
     internal static ImageCrop ResolvePictureCrop(TextPictureSourceCrop crop, RasterAsset asset)
     {
         var (width, height) = OriginalPictureSize(asset);
+        return ResolvePictureCrop(crop, width, height);
+    }
+
+    internal static ImageCrop ResolvePictureCrop(TextPictureSourceCrop crop, SvgImageAsset image) => ResolvePictureCrop(crop, image.Width * .75, image.Height * .75);
+
+    private static ImageCrop ResolvePictureCrop(TextPictureSourceCrop crop, double width, double height)
+    {
         var normalized = new ImageCrop(crop.Left / width, crop.Top / height, crop.Right / width, crop.Bottom / height);
         return normalized.IsValid ? normalized : throw new InvalidDataException("源图片尺寸无法容纳现有裁剪区域。");
     }

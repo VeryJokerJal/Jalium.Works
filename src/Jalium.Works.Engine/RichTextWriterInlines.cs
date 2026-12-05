@@ -115,7 +115,7 @@ internal static partial class RichTextFormat
         {
             if (!_document.Assets.TryGetValue(picture.AssetId, out var asset))
             {
-                Text(_output, picture.AlternateText.Length == 0 ? "[链接图片]" : picture.AlternateText);
+                Text(_output, picture.AlternateText.Length == 0 ? "[图片]" : picture.AlternateText);
                 return;
             }
             CheckSize(asset.Bytes.Length * 2L + picture.AlternateText.Length * 9L + 200);

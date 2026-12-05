@@ -34,13 +34,27 @@ internal static partial class OpenDocumentText
                     Loss("ODT-PICTURE-CROP", "图片", "无法将部分图片裁剪区域映射到原图边缘。");
                 else if (crop is not null)
                 {
-                    if (asset is null) picture = picture with { SourceCrop = crop };
+                    if (asset is null && picture.Svg is null) picture = picture with { SourceCrop = crop };
                     else
                     {
-                        try { picture = picture with { Crop = ResolvePictureCrop(crop, asset) }; }
+                        try
+                        {
+                            picture = picture with
+                            {
+                                Crop = picture.Svg is { } svg ? ResolvePictureCrop(crop, svg) : ResolvePictureCrop(crop, asset!)
+                            };
+                        }
                         catch (InvalidDataException error) { Loss("ODT-PICTURE-CROP", "图片", error.Message); }
                     }
                 }
+            }
+
+            if (graphic[Draw + "image-opacity"] is { } alpha)
+            {
+                if (alpha.EndsWith('%') && double.TryParse(alpha.AsSpan(0, alpha.Length - 1), NumberStyles.Float,
+                    CultureInfo.InvariantCulture, out double percent) && percent is >= 0 and <= 100)
+                    picture = picture with { Opacity = percent < 100 ? percent / 100 : null };
+                else Loss("ODT-PICTURE-OPACITY", "图片", "无法识别图片的不透明度。");
             }
 
             if (kind != "as-char")
@@ -153,10 +167,20 @@ internal static partial class OpenDocumentText
                 frame.SetAttributeValue(Draw + "z-index", anchor.ZOrder);
                 properties.Add(WriteAnchor(anchor));
             }
-            if (picture.Crop is { } crop && asset is not null)
-                properties.Add(Attribute(Fo + "clip", WriteClip(crop, asset)));
+            if (picture.Crop is { } crop)
+            {
+                if (picture.Svg is { } svg)
+                    properties.Add(Attribute(Fo + "clip", WriteClip(crop, svg.Width * .75, svg.Height * .75)));
+                else if (asset is not null)
+                {
+                    var (width, height) = OriginalPictureSize(asset);
+                    properties.Add(Attribute(Fo + "clip", WriteClip(crop, width, height)));
+                }
+            }
             else if (picture.SourceCrop is { } margins)
                 properties.Add(Attribute(Fo + "clip", WriteClip(margins)));
+            if (picture.Opacity is { } opacity)
+                properties.Add(Attribute(Draw + "image-opacity", Percent(opacity * 100)));
 
             double x = picture.Anchor?.X ?? 0, y = picture.Anchor?.Y ?? 0;
             if (picture.Anchor is not null)

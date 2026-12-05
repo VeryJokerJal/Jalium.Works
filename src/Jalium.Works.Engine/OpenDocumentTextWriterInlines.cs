@@ -98,17 +98,25 @@ internal static partial class OpenDocumentText
                 path = $"Pictures/{asset.Id:N}.{(asset.Format == RasterFormat.Png ? "png" : "jpg")}";
                 _resources.TryAdd(path, (asset.Format == RasterFormat.Png ? "image/png" : "image/jpeg", asset.Bytes));
             }
+            string? vector = null;
+            if (picture.Svg is { } svg)
+            {
+                vector = $"Pictures/{svg.ContentId:N}.svg";
+                _resources.TryAdd(vector, (SvgImageAsset.MediaType, svg.Bytes));
+            }
             string? link = TextPictureLinks.Normalize(picture.LinkTarget);
             if (link is not null && !Uri.TryCreate(link, UriKind.Absolute, out _)) link = "../" + link;
             var frame = new XElement(Draw + "frame", XmlId(picture.Id), Attribute(Draw + "name", IdentityPrefix + picture.Id.ToString("N")),
                 Attribute(Text + "anchor-type", "as-char"), LengthAttribute(Svg + "width", picture.Width),
                 LengthAttribute(Svg + "height", picture.Height),
-                link is null ? null : Image(link), path is null ? null : Image(path),
+                link is null ? null : Image(link, picture.IsSvgLink ? SvgImageAsset.MediaType : null),
+                vector is null ? null : Image(vector, SvgImageAsset.MediaType), path is null ? null : Image(path),
                 picture.AlternateText.Length == 0 ? null : new XElement(Svg + "desc", picture.AlternateText));
             return PictureLayout(picture, frame, asset);
 
-            static XElement Image(string target) => new(Draw + "image", Attribute(Link + "href", target),
-                Attribute(Link + "type", "simple"), Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad"));
+            static XElement Image(string target, string? media = null) => new(Draw + "image", Attribute(Link + "href", target),
+                Attribute(Draw + "mime-type", media), Attribute(Link + "type", "simple"),
+                Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad"));
         }
     }
 

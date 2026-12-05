@@ -1160,6 +1160,12 @@
                                  Text="{Binding Pictures.Rotation, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" automation:AutomationProperties.Name="图片旋转" />
                       </StackPanel>
                     </Grid>
+                    <DockPanel LastChildFill="True" Margin="0,0,0,12">
+                      <TextBox DockPanel.Dock="Right" Style="{StaticResource Works.Field}" Width="83" Height="31"
+                               Text="{Binding Pictures.Opacity, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding Pictures.IsReadOnly}" automation:AutomationProperties.Name="图片不透明度" />
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="不透明度（%）" VerticalAlignment="Center" />
+                    </DockPanel>
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,12">
                       <StackPanel>
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文字环绕" Margin="0,0,0,6" />

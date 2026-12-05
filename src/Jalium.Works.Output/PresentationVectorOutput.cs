@@ -4,36 +4,53 @@ namespace Jalium.Works.Output;
 
 public static partial class DocumentOutput
 {
-    internal static RasterAsset? CreateSlideSvgPoster(SlideSvgDrawing svg)
+    internal static RasterAsset? CreateSvgPreview(SlideSvgDrawing svg)
     {
-        if (svg.Limited) return null;
         double ratio = Math.Min(4, 1_200 / Math.Max(svg.Width, svg.Height));
         int width = Math.Max(1, (int)Math.Round(svg.Width * ratio)), height = Math.Max(1, (int)Math.Round(svg.Height * ratio));
+        return RasterizeSvg(svg, width, height, null) is { } surface
+            ? RasterAsset.Read(PngPageWriter.EncodeRgba(width, height, surface.Pixels)) : null;
+    }
+
+    internal static byte[]? RenderSvgPixels(SlideSvgDrawing svg, int width, int height, ImageCrop? crop)
+    {
+        if (RasterizeSvg(svg, width, height, crop) is not { } surface) return null;
+        var pixels = surface.Pixels.ToArray();
+        for (int offset = 0; offset < pixels.Length; offset += 4)
+            (pixels[offset], pixels[offset + 2]) = (pixels[offset + 2], pixels[offset]);
+        return pixels;
+    }
+
+    private static FixedRasterSurface? RasterizeSvg(SlideSvgDrawing svg, int width, int height, ImageCrop? crop)
+    {
+        if (PicturePaths(svg, new(0, 0, width, height), crop) is not { } paths) return null;
         var surface = new FixedRasterSurface(width, height);
-        var projection = svg.Project(new(0, 0, width, height), null);
         try
         {
-            foreach (var item in svg.Paths)
-            {
-                if (FixedSvgPath.Parse(item.Data) is not { } path) return null;
-                surface.DrawPath(path, item.Transform * projection, item.Fill, item.Stroke, item.EvenOdd);
-            }
-            return RasterAsset.Read(PngPageWriter.EncodeRgba(width, height, surface.Pixels));
+            surface.DrawPaths(paths, System.Numerics.Matrix3x2.Identity,
+                RasterClip.Rectangle(0, 0, width, height, System.Numerics.Matrix3x2.Identity), 255);
+            return surface;
         }
         catch (InvalidDataException) { return null; }
     }
 
-    private static bool DrawSlideSvg(FixedPageCanvas canvas, SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop, byte opacity)
+    private static GraphicsSlidePath[]? PicturePaths(SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop)
     {
-        if (svg.Limited) return false;
+        if (svg.Limited) return null;
         var projection = svg.Project(bounds, crop);
         var paths = new GraphicsSlidePath[svg.Paths.Length];
         for (int index = 0; index < paths.Length; index++)
         {
             var item = svg.Paths[index];
-            if (FixedSvgPath.Parse(item.Data) is not { } path) return false;
+            if (FixedSvgPath.Parse(item.Data) is not { } path) return null;
             paths[index] = new(path, item.Transform * projection, item.Fill, item.Stroke, item.EvenOdd);
         }
+        return paths;
+    }
+
+    private static bool DrawSvg(FixedPageCanvas canvas, SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop, byte opacity)
+    {
+        if (PicturePaths(svg, bounds, crop) is not { } paths) return false;
         var frame = FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
         canvas.Save();
         canvas.ClipRect(frame);
@@ -57,7 +74,7 @@ public static partial class DocumentOutput
                     if (_slideVectors.Count >= 24) _slideVectors.Clear();
                     _slideVectors[visual.AssetId] = drawing = SlideSvgDrawing.Read(deck.VisualAssets[visual.AssetId].Bytes.AsSpan());
                 }
-                if (DrawSlideSvg(canvas, drawing, item.Bounds, item.Crop, opacity)) return;
+                if (DrawSvg(canvas, drawing, item.Bounds, item.Crop, opacity)) return;
             }
             if (item.AssetId is { } poster)
             {

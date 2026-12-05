@@ -18,6 +18,7 @@ internal static partial class OpenXmlFormat
     private sealed class WordPictureReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         private readonly Dictionary<string, RasterAsset> _parts = new(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, SvgImageAsset?> _svgParts = new(StringComparer.OrdinalIgnoreCase);
         private readonly ImmutableDictionary<Guid, RasterAsset>.Builder _assets = ImmutableDictionary.CreateBuilder<Guid, RasterAsset>();
         private long _bytes;
         private int _count;
@@ -42,8 +43,13 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("DOC-PICTURE-BUDGET", part, "图片对象超出文档预算，其余图片仍随原件保留。"));
                 return null;
             }
-            var linkedId = blip.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "link" &&
-                (attribute.Name.Namespace == R || attribute.Name.NamespaceName == StrictRelationship.TrimEnd('/')))?.Value;
+            var vectorRef = SvgReference(blip);
+            string? imagePart = EmbedId(blip) is { } embeddedId ? package.Related(part, "image", embeddedId) : null;
+            bool directSvg = vectorRef is null && imagePart is not null && SvgImageAsset.IsSvgPath(imagePart);
+            string? svgPart = directSvg ? imagePart :
+                EmbedId(vectorRef) is { } svgId ? package.Related(part, "image", svgId) : null;
+            var svg = svgPart is null ? null : LoadSvg(svgPart);
+            string? linkedId = LinkId(vectorRef) ?? (svg is null ? LinkId(blip) : null);
             string? link = null;
             if (linkedId is not null)
             {
@@ -51,9 +57,13 @@ internal static partial class OpenXmlFormat
                 if (link is not null) package.PreserveExternal(part, linkedId);
                 else notices.Add(Loss("DOC-PICTURE-LINK", part, "图片的外部引用缺失或使用了不支持的位置。"));
             }
-            string? imagePart = EmbedId(blip) is { } embeddedId ? package.Related(part, "image", embeddedId) : null;
-            var asset = imagePart is null ? null : LoadAsset(imagePart);
-            if (link is null && asset is null)
+            bool svgLink = link is not null && (LinkId(vectorRef) is not null || SvgImageAsset.IsSvgPath(link));
+            var asset = imagePart is null || directSvg ? null : LoadAsset(imagePart);
+            if ((svg is not null || svgLink) && asset?.Id == VisualPlaceholder.Id) asset = null;
+            if (svg?.Drawing.Limited == true)
+                notices.Add(new("DOC-SVG-PREVIEW", part, CompatibilityImpact.Limited,
+                    "SVG 含当前渲染器未支持的特性。保留矢量原件和可用预览。"));
+            if (link is null && asset is null && svg is null)
             {
                 if (linkedId is null && imagePart is null) notices.Add(Loss("DOC-PICTURE", part, "找不到图片资源。"));
                 return null;
@@ -79,19 +89,35 @@ internal static partial class OpenXmlFormat
             var clip = Child(imageProperties, "srcRect");
             var crop = clip is null ? null : new ImageCrop(Number(Attr(clip, "l")) / 100_000, Number(Attr(clip, "t")) / 100_000,
                 Number(Attr(clip, "r")) / 100_000, Number(Attr(clip, "b")) / 100_000);
-            double width = Number(Attr(extent, "cx"), Emu(asset is null ? 72 : asset.PixelWidth * .75)) / EmuPerPoint;
-            double height = Number(Attr(extent, "cy"), Emu(asset is null ? 48 : asset.PixelHeight * .75)) / EmuPerPoint;
+            double width = Number(Attr(extent, "cx"), Emu((svg?.Width ?? asset?.PixelWidth ?? 96) * .75)) / EmuPerPoint;
+            double height = Number(Attr(extent, "cy"), Emu((svg?.Height ?? asset?.PixelHeight ?? 64) * .75)) / EmuPerPoint;
+            double? opacity = ReadPictureOpacity(blip, out bool unsupportedEffect);
             string alternative = Attr(options, "descr") ?? Attr(Child(Child(picture, "nvPicPr"), "cNvPr"), "descr") ?? Attr(options, "title") ?? "";
             if (crop is { IsValid: false } || width is <= 0 or > 14_400 || height is <= 0 or > 14_400
                 || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true"
-                || geometry is not (null or "rect") || blip?.HasElements == true
+                || geometry is not (null or "rect") || unsupportedEffect ||
+                Items(Child(blip, "extLst"), "ext").Any(item => Attr(item, "uri") == OriginalPictureExtension)
                 || Child(imageProperties, "tile") is not null || Child(options, "hlinkClick") is not null)
                 notices.Add(Loss("DOC-PICTURE-STYLE", imagePart ?? part, "图片的特殊裁剪、翻转或其他效果仍随原件保留。"));
             _count++;
             return new TextPicture(package.Identity(WordPictureKey(paragraphId, index)), asset?.Id ?? Guid.Empty, Math.Clamp(width, .01, 14_400),
                 Math.Clamp(height, .01, 14_400), crop is { IsValid: true } && crop != new ImageCrop(0, 0, 0, 0) ? crop : null,
                 Number(Attr(transform, "rot")) / 60_000, alternative[..Math.Min(alternative.Length, 4096)])
-            { Anchor = anchor, LinkTarget = link };
+            { Anchor = anchor, LinkTarget = link, Svg = svg, IsSvgLink = svgLink, Opacity = opacity };
+
+            static string? LinkId(XElement? source) => source?.Attributes().FirstOrDefault(attribute =>
+                attribute.Name.LocalName == "link" && (attribute.Name.Namespace == R ||
+                    attribute.Name.NamespaceName == StrictRelationship.TrimEnd('/')))?.Value;
+        }
+
+        private SvgImageAsset? LoadSvg(string path)
+        {
+            if (_svgParts.TryGetValue(path, out var cached)) return cached;
+            SvgImageAsset? svg = null;
+            try { svg = SvgImageAsset.Read(package.ReadEmbeddedPart(path, SvgImageAsset.MaximumBytes)); }
+            catch (InvalidDataException error) { notices.Add(Loss("DOC-SVG-UNSUPPORTED", path, error.Message)); }
+            _svgParts.Add(path, svg);
+            return svg;
         }
 
         internal RasterAsset? LoadAsset(string imagePart)
@@ -144,19 +170,22 @@ internal static partial class OpenXmlFormat
     private sealed class WordPictureWriter(PackageWriter package, ImmutableDictionary<Guid, RasterAsset> assets)
     {
         private readonly Dictionary<Guid, (string Id, string Type, string Target)> _relations = [];
+        private readonly Dictionary<Guid, (string Id, string Type, string Target)> _vectors = [];
         private readonly Dictionary<string, (string Id, string Type, string Target)> _links = new(StringComparer.Ordinal);
         private int _index;
 
-        internal IEnumerable<(string Id, string Type, string Target)> Relationships => _relations.Values;
+        internal IEnumerable<(string Id, string Type, string Target)> Relationships => _relations.Values.Concat(_vectors.Values);
         internal IEnumerable<(string Id, string Type, string Target)> ExternalRelationships => _links.Values;
-        internal XAttribute[] Namespaces => _relations.Count == 0 && _links.Count == 0 ? [] :
+        internal XAttribute[] Namespaces => _relations.Count == 0 && _vectors.Count == 0 && _links.Count == 0 ? [] :
             [new(XNamespace.Xmlns + "wp", WordDrawing), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "pic", DrawingPicture)];
 
         internal XElement Write(TextPicture picture, Guid paragraphId, int index, double? watermarkOpacity = null, int? globalId = null)
         {
             package.Identity(WordPictureKey(paragraphId, index), picture.Id);
             var blip = new XElement(A + "blip");
-            if (assets.TryGetValue(picture.AssetId, out var asset))
+            var asset = assets.GetValueOrDefault(picture.AssetId);
+            if (asset is null && (picture.Svg is not null || picture.IsSvgLink)) asset = VisualPlaceholder;
+            if (asset is not null)
             {
                 if (!_relations.TryGetValue(asset.Id, out var relationship))
                 {
@@ -166,6 +195,7 @@ internal static partial class OpenXmlFormat
                 }
                 blip.Add(new XAttribute(R + "embed", relationship.Id));
             }
+            string? linkId = null;
             if (TextPictureLinks.Normalize(picture.LinkTarget) is { } target)
             {
                 if (!_links.TryGetValue(target, out var relationship))
@@ -173,10 +203,14 @@ internal static partial class OpenXmlFormat
                     relationship = ($"rIdPictureLink{_links.Count + 1}", "image", target);
                     _links.Add(target, relationship);
                 }
-                blip.Add(new XAttribute(R + "link", relationship.Id));
+                linkId = relationship.Id;
+                if (!picture.IsSvgLink) blip.Add(new XAttribute(R + "link", linkId));
             }
-            if (watermarkOpacity is { } opacity)
-                blip.Add(new XElement(A + "alphaModFix", new XAttribute("amt", (int)Math.Round(opacity * 100_000))));
+            if ((watermarkOpacity ?? picture.Opacity) is { } opacity)
+                blip.Add(new XElement(A + "alphaModFix", Percent("amt", opacity)));
+            string? svgId = picture.Svg is { } svg ? WriteSvg(svg) : null;
+            if (svgId is not null || picture.IsSvgLink)
+                blip.Add(SvgBlipExtension(svgId, picture.IsSvgLink ? linkId : null));
             int docId = globalId ?? ++_index;
             long width = Math.Max(1, Emu(picture.Width)), height = Math.Max(1, Emu(picture.Height));
             string label = watermarkOpacity is null ? $"Picture {docId}" : "Jalium Watermark";
@@ -203,6 +237,17 @@ internal static partial class OpenXmlFormat
             return new XElement(W + "r", new XElement(W + "drawing", frame));
 
             static XAttribute Percent(string name, double value) => new(name, (int)Math.Round(value * 100_000));
+        }
+
+        private string WriteSvg(SvgImageAsset svg)
+        {
+            if (_vectors.TryGetValue(svg.ContentId, out var relationship)) return relationship.Id;
+
+            string name = $"media/{svg.ContentId:N}.svg";
+            package.AddEmbeddedPart("word/" + name, svg.Bytes.AsSpan(), SvgImageAsset.MediaType);
+            relationship = ($"rIdPictureSvg{_vectors.Count + 1}", "image", name);
+            _vectors.Add(svg.ContentId, relationship);
+            return relationship.Id;
         }
     }
 }

@@ -30,7 +30,7 @@ internal static partial class OpenDocumentText
 
         foreach (var paragraph in TextNavigation.Story(document))
         {
-            if (paragraph.Runs.Any(run => run.Picture is { AssetId: var asset, Crop: not null } && asset == Guid.Empty))
+            if (paragraph.Runs.Any(run => run.Picture is { Svg: null, AssetId: var asset, Crop: not null } && asset == Guid.Empty))
                 Loss("EXPORT-ODT-PICTURE-CROP", "图片", "缺少原图尺寸，百分比裁剪无法写入 ODT。更新图片预览后可保留裁剪。");
             if (!paragraph.Fields.IsEmpty || paragraph.Runs.Any(run => run.Equation is not null || run.ContentControl is not null) ||
                 paragraph.Bookmarks.Any(bookmark => bookmark.End is not null))

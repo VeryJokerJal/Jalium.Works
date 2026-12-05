@@ -81,7 +81,8 @@ internal sealed class PdfWordTagPlan
             {
                 if (pictures is not [var picture] || heading is not null || picture.Anchor is not null ||
                     paragraph.Runs.Any(run => run.Picture is null && !string.IsNullOrWhiteSpace(run.Text)) ||
-                    string.IsNullOrWhiteSpace(picture.AlternateText) || !document.Assets.ContainsKey(picture.AssetId))
+                    string.IsNullOrWhiteSpace(picture.AlternateText) ||
+                    picture.Svg?.Drawing.Limited != false && !document.Assets.ContainsKey(picture.AssetId))
                     throw new NotSupportedException("带标签图片须放在独立正文段落内，并提供替代文字。");
                 body = parent.Add("/Figure", alternateText: picture.AlternateText);
             }

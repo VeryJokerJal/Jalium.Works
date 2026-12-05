@@ -18,6 +18,15 @@ internal static partial class OpenXmlFormat
     private static readonly RasterAsset VisualPlaceholder = RasterAsset.Read(Convert.FromBase64String(
         "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLttAAAAABJRU5ErkJggg=="));
 
+    private static XElement? SvgReference(XElement? blip) => Items(Child(blip, "extLst"), "ext")
+        .FirstOrDefault(item => Attr(item, "uri") == SvgExtension)?.Element(SvgDrawing + "svgBlip");
+
+    private static XElement SvgBlipExtension(string? source, string? link = null) =>
+        new(A + "extLst", new XElement(A + "ext", new XAttribute("uri", SvgExtension),
+            new XElement(SvgDrawing + "svgBlip", new XAttribute(XNamespace.Xmlns + "asvg", SvgDrawing),
+                source is null ? null : new XAttribute(R + "embed", source),
+                link is null ? null : new XAttribute(R + "link", link))));
+
     private static XElement? ModelElement(XElement shape) => shape.Name == P + "graphicFrame" &&
         shape.Element(A + "graphic")?.Element(A + "graphicData") is { } data && Attr(data, "uri") == Model3D.NamespaceName
         ? data.Element(Model3D + "model3d") : null;
@@ -35,8 +44,7 @@ internal static partial class OpenXmlFormat
 
         internal SlideVisual? Svg(XElement? blip, string slidePart)
         {
-            var reference = blip?.Element(A + "extLst")?.Elements(A + "ext")
-                .FirstOrDefault(item => Attr(item, "uri") == SvgExtension)?.Element(SvgDrawing + "svgBlip");
+            var reference = SvgReference(blip);
             if (reference is null && EmbedId(blip) is { } id &&
                 package.Related(slidePart, "image", id)?.EndsWith(".svg", StringComparison.OrdinalIgnoreCase) == true)
                 reference = blip;
@@ -129,9 +137,7 @@ internal static partial class OpenXmlFormat
             var picture = WriteShapeAccessibility(WritePicture(item, previewRelation, id, action), item);
             if (svg)
             {
-                picture.Element(P + "blipFill")!.Element(A + "blip")!.Add(new XElement(A + "extLst",
-                    new XElement(A + "ext", new XAttribute("uri", SvgExtension),
-                        new XElement(SvgDrawing + "svgBlip", new XAttribute(XNamespace.Xmlns + "asvg", SvgDrawing), new XAttribute(R + "embed", sourceRelation)))));
+                picture.Element(P + "blipFill")!.Element(A + "blip")!.Add(SvgBlipExtension(sourceRelation));
                 return picture;
             }
 

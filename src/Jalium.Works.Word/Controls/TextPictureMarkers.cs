@@ -26,7 +26,7 @@ public partial class WordEditor
         if (run.Picture is not { } picture)
             return PresentRun(run);
 
-        Inline marker = canvas is not null && (picture.LinkTarget is not null || canvas.HasPictureAsset(picture.AssetId))
+        Inline marker = canvas is not null && (picture.Svg is not null || picture.LinkTarget is not null || canvas.HasPictureAsset(picture.AssetId))
             ? WordTextCanvas.CreatePictureSlot(picture, width)
             : new Run(PictureReplacement.ToString())
             {
@@ -41,7 +41,8 @@ public partial class WordEditor
 
     private static bool HasUncachedPictures(ImmutableArray<TextParagraph> paragraphs) =>
         paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
-            (run.Picture ?? run.ContentControl?.Picture) is { LinkTarget: not null, AssetId: var asset } && asset == Guid.Empty));
+            (run.Picture ?? run.ContentControl?.Picture) is { AssetId: var asset } picture && asset == Guid.Empty &&
+            (picture.LinkTarget is not null || picture.Svg is not null)));
 
     internal static TextPicture? ProjectedPicture(Inline inline) => inline.GetValue(ProjectedPictureProperty) as TextPicture;
     private static bool IsLiteralPictureCharacter(Run run) => run.GetValue(LiteralPictureCharacterProperty) is true;

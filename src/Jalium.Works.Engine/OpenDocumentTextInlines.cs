@@ -194,26 +194,40 @@ internal static partial class OpenDocumentText
             }
         }
 
+        private readonly Dictionary<string, SvgImageAsset?> _svgParts = new(StringComparer.Ordinal);
+
         private TextPicture? ReadPicture(XElement frame, bool allowFloating)
         {
             RasterAsset? asset = null;
+            SvgImageAsset? svg = null;
             string? target = null;
+            bool svgLink = false;
             foreach (var image in frame.Elements(Draw + "image"))
             {
                 if (Attr(image, Link + "href") is not { Length: > 0 } href) continue;
+                bool vector = Attr(image, Draw + "mime-type") == SvgImageAsset.MediaType || SvgImageAsset.IsSvgPath(href);
                 if (OpenDocumentPackage.ResourcePath(href) is { } path)
-                    asset ??= ReadPictureAsset(path);
-                else
+                {
+                    if (vector) svg ??= ReadPictureSvg(path);
+                    else asset ??= ReadPictureAsset(path);
+                }
+                else if (target is null)
                 {
                     while (href.StartsWith("./", StringComparison.Ordinal)) href = href[2..];
                     // The first parent segment escapes the root of the package.
                     if (href.StartsWith("../", StringComparison.Ordinal))
-                        target ??= TextPictureLinks.Normalize(href[3..]);
+                        target = TextPictureLinks.Normalize(href[3..]);
                     else if (Uri.TryCreate(href, UriKind.Absolute, out _))
-                        target ??= TextPictureLinks.Normalize(href);
+                        target = TextPictureLinks.Normalize(href);
+                    svgLink = target is not null && vector;
                 }
             }
-            if (asset is null && target is null)
+            if (svg is not null && target is not null && !svgLink)
+            {
+                Loss("ODT-PICTURE-ALTERNATIVE", "图片", "不同格式的外部和嵌入图片同时出现。保留首选图片来源。");
+                svg = null;
+            }
+            if (asset is null && target is null && svg is null)
             {
                 Loss("ODT-PICTURE", "图片", "找不到受支持的图片资源或外部链接。");
                 return null;
@@ -221,12 +235,25 @@ internal static partial class OpenDocumentText
             if (++_pictureId > TextPictures.MaximumPictures) throw new InvalidDataException("ODT 图片数量超出预算。");
             if (asset is not null && _assets.TryAdd(asset.Id, asset) && (_assetBytes += asset.Bytes.Length) > RasterAsset.MaximumTotalBytes)
                 throw new InvalidDataException("ODT 图片资产超出读取预算。");
-            double width = Math.Clamp(Length(Attr(frame, Svg + "width"), asset is null ? 72 : asset.PixelWidth * .75), .01, 14_400);
-            double height = Math.Clamp(Length(Attr(frame, Svg + "height"), asset is null ? 48 : asset.PixelHeight * .75), .01, 14_400);
+            double width = Math.Clamp(Length(Attr(frame, Svg + "width"), (svg?.Width ?? asset?.PixelWidth ?? 96) * .75), .01, 14_400);
+            double height = Math.Clamp(Length(Attr(frame, Svg + "height"), (svg?.Height ?? asset?.PixelHeight ?? 64) * .75), .01, 14_400);
             string alternative = frame.Element(Svg + "desc")?.Value ?? frame.Element(Svg + "title")?.Value ?? "";
             var picture = new TextPicture(Id(frame, $"picture:{_pictureId}"), asset?.Id ?? Guid.Empty, width, height,
-                AlternateText: alternative.Length > 4096 ? alternative[..4096] : alternative) { LinkTarget = target };
+                AlternateText: alternative.Length > 4096 ? alternative[..4096] : alternative)
+            { LinkTarget = target, Svg = svg, IsSvgLink = svgLink };
             return ReadPictureLayout(frame, picture, asset, allowFloating);
+        }
+
+        private SvgImageAsset? ReadPictureSvg(string path)
+        {
+            if (_svgParts.TryGetValue(path, out var asset)) return asset;
+            if (package.Resource(path, SvgImageAsset.MaximumBytes) is { } bytes)
+            {
+                try { asset = SvgImageAsset.Read(bytes); }
+                catch (InvalidDataException error) { Loss("ODT-SVG-UNSUPPORTED", path, error.Message); }
+            }
+            _svgParts[path] = asset;
+            return asset;
         }
 
         private RasterAsset? ReadPictureAsset(string path)

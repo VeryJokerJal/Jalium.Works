@@ -18,15 +18,36 @@ public sealed record TextPicture(Guid Id, Guid AssetId, double Width, double Hei
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextPictureSourceCrop? SourceCrop { get; init; }
 
+    /// <summary>Original vector source. AssetId may reference a compatibility preview.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SvgImageAsset? Svg { get; init; }
+
+    /// <summary>Identifies an external SVG reference, including links with no cached source.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsSvgLink { get; init; }
+
+    /// <summary>Picture opacity from zero to one. Null uses full opacity.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? Opacity { get; init; }
+
     internal bool HasValidSource(ImmutableDictionary<Guid, RasterAsset> assets) =>
-        (LinkTarget is null || TextPictureLinks.Normalize(LinkTarget) is not null) &&
-        (AssetId == Guid.Empty ? LinkTarget is not null : assets.ContainsKey(AssetId)) &&
-        (SourceCrop is null || LinkTarget is not null && AssetId == Guid.Empty && Crop is null && SourceCrop.IsValid);
+        (LinkTarget is null ? !IsSvgLink : TextPictureLinks.Normalize(LinkTarget) is not null && (Svg is null || IsSvgLink)) &&
+        (AssetId == Guid.Empty ? LinkTarget is not null || Svg is not null : assets.ContainsKey(AssetId)) &&
+        (SourceCrop is null || LinkTarget is not null && AssetId == Guid.Empty && Svg is null && Crop is null && SourceCrop.IsValid) &&
+        (Opacity is null or (>= 0 and <= 1));
+
+    internal byte Alpha => (byte)Math.Round((Opacity ?? 1) * 255);
 
     internal TextPicture WithPreview(RasterAsset source)
     {
         var crop = SourceCrop is { } margins ? OpenDocumentText.ResolvePictureCrop(margins, source) : Crop;
-        return this with { AssetId = source.Id, Crop = crop, SourceCrop = null };
+        return this with { AssetId = source.Id, Crop = crop, SourceCrop = null, Svg = null, IsSvgLink = false };
+    }
+
+    internal TextPicture WithPreview(SvgImageAsset source, RasterAsset? fallback)
+    {
+        var crop = SourceCrop is { } margins ? OpenDocumentText.ResolvePictureCrop(margins, source) : Crop;
+        return this with { AssetId = fallback?.Id ?? Guid.Empty, Svg = source, Crop = crop, SourceCrop = null, IsSvgLink = LinkTarget is not null };
     }
 
     public TextPictureLayout Layout(double maximumWidth, double maximumHeight)

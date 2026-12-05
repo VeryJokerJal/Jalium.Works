@@ -44,7 +44,7 @@ public static partial class PowerPointSdk
     {
         ArgumentNullException.ThrowIfNull(asset);
         var svg = asset.Kind == SlideVisualKind.Svg ? SlideSvgDrawing.Read(asset.Bytes.AsSpan()) : null;
-        poster ??= svg is null ? null : DocumentOutput.CreateSlideSvgPoster(svg);
+        poster ??= svg is null ? null : DocumentOutput.CreateSvgPreview(svg);
         if (asset.Kind == SlideVisualKind.Model3D && poster is null)
             throw new ArgumentException("三维模型需要 PNG 或 JPEG 静态预览图。", nameof(poster));
         double w = svg?.Width ?? poster!.PixelWidth, h = svg?.Height ?? poster!.PixelHeight;

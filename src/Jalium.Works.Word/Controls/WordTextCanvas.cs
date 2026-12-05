@@ -5,6 +5,7 @@ using Jalium.UI.Interop;
 using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Word;
 
@@ -16,6 +17,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     private static readonly string[] ObjectFonts =
         [DefaultObjectFont, "monospace", "DejaVu Sans Mono", "Liberation Mono", "Menlo", "Courier New"];
     private readonly RasterImageStore _images = new();
+    private readonly Dictionary<Guid, SvgArtwork?> _vectorArtwork = [];
     private readonly List<PicturePosition> _positions = [];
     private readonly List<PictureFrame> _frames = [];
     private readonly Dictionary<Guid, PictureCrop> _crops = [];
@@ -102,6 +104,7 @@ public sealed partial class WordTextCanvas : RichTextBox
             SetScrollViewer(null);
             ReleaseInlineTables();
             _images.Dispose();
+            _vectorArtwork.Clear();
             ClearEquationPreviews();
             _crops.Clear();
             if (_assets is not null) _images.Update(_assets);
@@ -119,6 +122,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         if (assets is null)
         {
             _images.Dispose();
+            _vectorArtwork.Clear();
             _crops.Clear();
         }
         else _images.Update(assets);
@@ -271,11 +275,13 @@ public sealed partial class WordTextCanvas : RichTextBox
     {
         var picture = frame.Picture;
         var slot = frame.Slot;
-        if (_images.Get(picture.AssetId) is not { } bitmap)
+        var vector = picture.Svg is { } svg ? PictureArtwork(svg) : null;
+        var bitmap = _images.Get(picture.AssetId);
+        if (vector is null && bitmap is null)
         {
-            if (picture.LinkTarget is not null)
+            if (picture.LinkTarget is not null || picture.Svg is not null)
             {
-                DrawLinkedPicturePlaceholder(context, frame, selected);
+                DrawPicturePlaceholder(context, frame, selected);
                 return;
             }
             var icon = new FormattedText(WordEditor.PictureReplacement.ToString(), ObjectFontFamily, Math.Min(15, slot.Height - 2))
@@ -297,7 +303,14 @@ public sealed partial class WordTextCanvas : RichTextBox
             if (rotation != 0) context.PushTransform(new RotateTransform(rotation, midX, midY));
             try
             {
-                context.DrawImage(CropPicture(picture, bitmap), imageBounds, BitmapScalingMode.HighQuality);
+                double opacity = picture.Opacity ?? 1;
+                bool painted = vector?.Draw(context, imageBounds, picture.Crop, opacity) == true;
+                if (!painted && bitmap is not null && opacity > 0)
+                {
+                    if (opacity < 1) context.PushOpacity(opacity);
+                    try { context.DrawImage(CropPicture(picture, bitmap), imageBounds, BitmapScalingMode.HighQuality); }
+                    finally { if (opacity < 1) context.Pop(); }
+                }
             }
             finally { if (rotation != 0) context.Pop(); }
             if (selected || picture.Anchor is not null)
@@ -313,7 +326,14 @@ public sealed partial class WordTextCanvas : RichTextBox
         finally { context.Pop(); }
     }
 
-    private void DrawLinkedPicturePlaceholder(DrawingContext context, PictureFrame frame, bool selected)
+    private SvgArtwork? PictureArtwork(SvgImageAsset svg)
+    {
+        if (_vectorArtwork.TryGetValue(svg.ContentId, out var artwork)) return artwork;
+        if (_vectorArtwork.Count >= 16) _vectorArtwork.Clear();
+        return _vectorArtwork[svg.ContentId] = SvgArtwork.Prepare(svg.Drawing);
+    }
+
+    private void DrawPicturePlaceholder(DrawingContext context, PictureFrame frame, bool selected)
     {
         var boundary = frame.Bounds;
         var ink = PictureAccent();
@@ -333,7 +353,8 @@ public sealed partial class WordTextCanvas : RichTextBox
             context.PushClip(new RectangleGeometry(boundary));
             try
             {
-                var title = new FormattedText("链接图片 · 无预览", "Segoe UI", 11)
+                string description = frame.Picture.LinkTarget is not null ? "链接图片 · 无预览" : "SVG · 无预览";
+                var title = new FormattedText(description, "Segoe UI", 11)
                 {
                     Foreground = ink, MaxTextWidth = boundary.Width - 2 * inset, Trimming = TextTrimming.CharacterEllipsis
                 };

@@ -4,11 +4,14 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Documents;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
+    private const string PictureFileFilter = "图片文件|*.png;*.jpeg;*.jpg;*.svg|SVG 矢量图片|*.svg|PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg";
+
     private async Task InsertPictureAsync(bool linked = false)
     {
         if (!CanEdit || Session is not { } session || session.Snapshot.Document is not TextDocument document
@@ -25,35 +28,46 @@ public partial class WordEditor
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
             Title = linked ? "插入链接图片" : "插入正文图片",
-            Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg"
+            Filter = PictureFileFilter
         };
         if (dialog.ShowDialog(window) != true)
             return;
         try
         {
-            var asset = await RasterAsset.OpenAsync(dialog.FileName);
+            var source = PictureFileUri(dialog.FileName);
+            var (asset, svg) = await ReadPictureSourceAsync(source, null, SvgImageAsset.IsSvgPath(source));
             if (!ReferenceEquals(Session, session) || !CanEdit || !ReferenceEquals(session.Snapshot.Document, document))
             {
                 Report?.Invoke("正文在选择图片时发生变化，请在新位置插入。");
                 return;
             }
             var page = document.GetSectionLayouts()[CaretSectionIndex(document)].ResolvePage();
-            double width = Math.Min(asset.PixelWidth * .75, Math.Min(360, page.Width - page.Left - page.Right));
-            double height = width * asset.PixelHeight / asset.PixelWidth;
+            double sourceWidth = svg?.Width ?? asset!.PixelWidth;
+            double sourceHeight = svg?.Height ?? asset!.PixelHeight;
+            double width = Math.Min(sourceWidth * .75, Math.Min(360, page.Width - page.Left - page.Right));
+            double height = width * sourceHeight / sourceWidth;
             if (height > 360)
             {
                 width *= 360 / height;
                 height = 360;
             }
-            var picture = new TextPicture(Guid.NewGuid(), asset.Id, width, height,
+            var picture = new TextPicture(Guid.NewGuid(), asset?.Id ?? Guid.Empty, Math.Max(.01, width), Math.Max(.01, height),
                 AlternateText: System.IO.Path.GetFileNameWithoutExtension(dialog.FileName))
             {
-                LinkTarget = linked ? PictureFileUri(dialog.FileName) : null
+                LinkTarget = linked ? source : null, Svg = svg, IsSvgLink = linked && svg is not null
             };
             if (Execute(new SetParagraphPicture(paragraph.Id, picture, offset, asset)))
                 _tools.Pictures.Show(picture.Id);
         }
         catch (Exception error) { Report?.Invoke(error.Message); }
+    }
+
+    private static async Task<(RasterAsset? Raster, SvgImageAsset? Svg)> ReadPictureSourceAsync(string source, string? documentPath, bool vector)
+    {
+        if (!vector) return (await WordSdk.ReadLinkedPictureAsync(source, documentPath), null);
+
+        var svg = await WordSdk.ReadLinkedSvgPictureAsync(source, documentPath).ConfigureAwait(false);
+        return (DocumentOutput.CreateSvgPreview(svg.Drawing), svg);
     }
 
     private static string PictureFileUri(string path) => new Uri(System.IO.Path.GetFullPath(path)).AbsoluteUri;
@@ -93,7 +107,7 @@ public partial class WordEditor
         private ImmutableArray<Entry> _entries = [];
         private int _index;
         private bool _isOpen, _loading, _changed, _readingLink;
-        private string _name = "", _width = "", _height = "", _rotation = "";
+        private string _name = "", _width = "", _height = "", _rotation = "", _opacity = "";
         private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
         private string _anchorX = "0", _anchorY = "0";
         private string _distanceLeft = "0", _distanceTop = "0", _distanceRight = "0", _distanceBottom = "0";
@@ -110,8 +124,8 @@ public partial class WordEditor
             EmbedLink = new(() =>
             {
                 if (Commit() && Current is { } entry)
-                    owner.Execute(new SetParagraphPicture(entry.ParagraphId, entry.Picture with { LinkTarget = null }));
-            }, () => CanEditLink() && HasPreview);
+                    owner.Execute(new SetParagraphPicture(entry.ParagraphId, entry.Picture with { LinkTarget = null, IsSvgLink = false }));
+            }, () => CanEditLink() && (HasPreview || Current?.Picture.Svg is not null));
             Toggle = new(() => { if (IsOpen) Close(); else Show(); }, () => !_entries.IsEmpty);
             CloseCommand = new(() => Close());
             Previous = new(() => Step(-1), () => _index > 0);
@@ -154,12 +168,14 @@ public partial class WordEditor
         public string Position => Current is null ? "" : $"第 {_index + 1} 张 · 共 {_entries.Length} 张";
         public Visibility LinkVisibility => UiState.Visible(Current?.Picture.LinkTarget is not null);
         public string LinkTarget => Current?.Picture.LinkTarget ?? "";
-        public string LinkStatus => _readingLink ? "正在读取…" : HasPreview ? "已有预览" : "等待预览";
-        private bool HasPreview => Current?.Picture.AssetId is { } asset && asset != Guid.Empty;
+        public string LinkStatus => _readingLink ? "正在读取…" : HasPreview ? "已有预览" :
+            Current?.Picture.Svg is not null ? "已保留 SVG" : "等待预览";
+        private bool HasPreview => Current?.Picture is { } picture && (picture.AssetId != Guid.Empty || picture.Svg?.Drawing.Limited == false);
         public string AltText { get => _name; set => Change(ref _name, value); }
         public string Width { get => _width; set => Change(ref _width, value); }
         public string Height { get => _height; set => Change(ref _height, value); }
         public string Rotation { get => _rotation; set => Change(ref _rotation, value); }
+        public string Opacity { get => _opacity; set => Change(ref _opacity, value); }
         public string CropLeft { get => _cropLeft; set => Change(ref _cropLeft, value); }
         public string CropTop { get => _cropTop; set => Change(ref _cropTop, value); }
         public string CropRight { get => _cropRight; set => Change(ref _cropRight, value); }
@@ -220,7 +236,7 @@ public partial class WordEditor
                 var dialog = new Microsoft.Win32.OpenFileDialog
                 {
                     Title = "选择新的图片来源",
-                    Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg"
+                    Filter = PictureFileFilter
                 };
                 if (dialog.ShowDialog(window) != true) return;
                 source = PictureFileUri(dialog.FileName);
@@ -230,7 +246,8 @@ public partial class WordEditor
             Requery();
             try
             {
-                var asset = await WordSdk.ReadLinkedPictureAsync(source, documentPath);
+                bool vector = changeSource ? SvgImageAsset.IsSvgPath(source) : entry.Picture.IsSvgLink;
+                var (asset, svg) = await ReadPictureSourceAsync(source, documentPath, vector);
                 if (!ReferenceEquals(_owner.Session, session) || !_owner.CanEdit || !Commit() ||
                     session.Snapshot.Document is not TextDocument current ||
                     current.Paragraphs.FirstOrDefault(paragraph => paragraph.Id == entry.ParagraphId)?.Runs
@@ -240,7 +257,9 @@ public partial class WordEditor
                     return;
                 }
 
-                var next = WordSdk.UpdatePicturePreview(entry.Picture, asset, changeSource ? source : null);
+                var target = changeSource ? source : null;
+                var next = svg is not null ? WordSdk.UpdateSvgPreview(entry.Picture, svg, asset, target)
+                    : WordSdk.UpdatePicturePreview(entry.Picture, asset!, target);
                 if (next == entry.Picture || _owner.Execute(new SetParagraphPicture(entry.ParagraphId, next, Asset: asset)))
                     _owner.SetStatus("图片预览已更新");
             }
@@ -305,6 +324,11 @@ public partial class WordEditor
                 _owner.Report?.Invoke("请输入有效的图片宽度、高度和旋转角度。");
                 return false;
             }
+            if (!Number(Opacity, out double opacity) || opacity is < 0 or > 100)
+            {
+                _owner.Report?.Invoke("图片不透明度须介于 0% 和 100% 之间。");
+                return false;
+            }
             if (!Number(CropLeft, out double left) || !Number(CropTop, out double top) ||
                 !Number(CropRight, out double right) || !Number(CropBottom, out double bottom))
             {
@@ -318,7 +342,8 @@ public partial class WordEditor
                 return false;
             }
             var next = entry.Picture with { Width = width, Height = height, Rotation = rotation % 360,
-                Crop = crop == new ImageCrop(0, 0, 0, 0) ? null : crop, AlternateText = AltText };
+                Crop = crop == new ImageCrop(0, 0, 0, 0) ? null : crop, AlternateText = AltText,
+                Opacity = opacity == 100 ? null : opacity / 100 };
             if (next.Crop is not null || resetSourceCrop) next = next with { SourceCrop = null };
             if (WrapIndex > 0)
             {
@@ -397,6 +422,7 @@ public partial class WordEditor
             var picture = Current?.Picture;
             AltText = picture?.AlternateText ?? "";
             Width = Format(picture?.Width); Height = Format(picture?.Height); Rotation = Format(picture?.Rotation);
+            Opacity = Format((picture?.Opacity ?? 1) * 100);
             CropLeft = Format((picture?.Crop?.Left ?? 0) * 100); CropTop = Format((picture?.Crop?.Top ?? 0) * 100);
             CropRight = Format((picture?.Crop?.Right ?? 0) * 100); CropBottom = Format((picture?.Crop?.Bottom ?? 0) * 100);
             var anchor = picture?.Anchor ?? new TextPictureAnchor(DistanceLeft: 6, DistanceRight: 6);

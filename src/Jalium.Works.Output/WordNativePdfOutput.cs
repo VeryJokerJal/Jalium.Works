@@ -49,7 +49,8 @@ public static partial class DocumentOutput
                 return null;
             int total = CountPagesForRunningText(document, sections);
             bool hasPictures = !document.Assets.IsEmpty || TextNavigation.Story(document)
-                .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture)?.LinkTarget is not null));
+                .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture) is
+                    { LinkTarget: not null } or { Svg: not null }));
             var pictures = managed && hasPictures ? new NativeWordPdfPictures(token) : null;
             var sink = new NativeTextPdfSink(title, $"Document {document.Id:D}, revision {snapshot.Revision}", managed, remainingCharacters,
                 _managedWordFonts?.UsesRegisteredAssets ?? false, pictures, allowShapedText: managed);
@@ -448,11 +449,26 @@ public static partial class DocumentOutput
             internal void Draw(NativePdfPage page, InlinePicture picture, float x, float y)
             {
                 token.ThrowIfCancellationRequested();
+                byte opacity = picture.Model.Alpha;
+                if (opacity == 0) return;
                 var frame = picture.Frame;
                 float width = (float)frame.ImageWidth, height = (float)frame.ImageHeight;
                 float centerX = x + (float)frame.Width / 2, centerY = y + (float)frame.Height / 2;
                 double left = centerX - width / 2, top = centerY - height / 2;
                 double rotation = picture.Model.Rotation % 360;
+                if (picture.Model.Svg is { } svg &&
+                    PicturePaths(svg.Drawing, new(left, top, width, height), picture.Model.Crop) is { } paths)
+                {
+                    page.Save();
+                    try
+                    {
+                        Rotate();
+                        ClipFrame();
+                        GraphicsSlidePdf.DrawPaths(page, paths, new(left, top, width, height), opacity);
+                    }
+                    finally { page.Restore(); }
+                    return;
+                }
                 if (picture.Asset is not { } asset)
                 {
                     var interior = WordPicturePlaceholderInterior(FixedPageRect.Create((float)left, (float)top, width, height));
@@ -488,12 +504,13 @@ public static partial class DocumentOutput
                 try
                 {
                     Rotate();
-                    if (crop is not null)
-                        page.Clip(new NativePdfPath().MoveTo(left, top).LineTo(left + width, top)
-                            .LineTo(left + width, top + height).LineTo(left, top + height).Close());
-                    page.DrawImage(image, bounds);
+                    if (crop is not null) ClipFrame();
+                    page.DrawImage(image, bounds, opacity);
                 }
                 finally { page.Restore(); }
+
+                void ClipFrame() => page.Clip(new NativePdfPath().MoveTo(left, top).LineTo(left + width, top)
+                    .LineTo(left + width, top + height).LineTo(left, top + height).Close());
 
                 void Rotate()
                 {
