@@ -296,6 +296,126 @@ public sealed class WordFloatingPictureTests
         Assert.Single(restored.Assets);
     }
 
+    [Theory]
+    [InlineData(EngineFormat.Docx)]
+    [InlineData(EngineFormat.Odt)]
+    public async Task CharacterPictureFollowsAnEditedLongParagraphAcrossPages(EngineFormat format)
+    {
+        var asset = Asset();
+        var paragraph = TextParagraph.Create("ANCHORLINE and its caption") with
+        {
+            Alignment = ParagraphAlignment.Right,
+            ExplicitAlignment = true,
+            Layout = new(LeftIndent: 28, RightIndent: 17)
+        };
+        var picture = MakePicture(asset, new(TextPictureHorizontalReference.Character, TextPictureVerticalReference.Line,
+            X: -13, Y: 2, Wrap: TextPictureWrap.InFrontOfText, Locked: true)) with { Width = 30, Height = 24 };
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage));
+        session.Execute(new SetParagraphPicture(paragraph.Id, picture, 0, asset));
+
+        var original = await DocumentOutput.RenderPdfAsync(session.Snapshot, "First page anchor");
+        using (var pdf = UglyToad.PdfPig.PdfDocument.Open(original.Bytes))
+            Assert.Single(pdf.GetPage(1).GetImages());
+
+        var current = Assert.IsType<TextDocument>(session.Snapshot.Document).Paragraphs.Single();
+        string prefix = string.Concat(Enumerable.Repeat(Words + " ", 11));
+        session.Execute(new ReplaceParagraphs([current with { Runs = [new TextRun(prefix), .. current.Runs] }]));
+        using var written = new MemoryStream();
+        await DocumentStore.WriteCopyAsync(session, written, format);
+        written.Position = 0;
+        var reopened = await DocumentStore.OpenAsync(written, "page-anchor" + DocumentStore.Extension(format));
+        var document = Assert.IsType<TextDocument>(reopened.Snapshot.Document);
+        var actual = Assert.Single(document.Paragraphs[0].Runs.Select(run => run.Picture).OfType<TextPicture>());
+        Assert.Equal(paragraph.Id, document.Paragraphs[0].Id);
+        Assert.Equal(picture.Anchor, actual.Anchor);
+        Assert.Equal(asset.Bytes.ToArray(), document.Assets[actual.AssetId].Bytes.ToArray());
+
+        var output = await DocumentOutput.RenderPdfAsync(reopened.Snapshot, "Anchor after preceding text");
+        using var result = UglyToad.PdfPig.PdfDocument.Open(output.Bytes);
+        var page = Assert.Single(result.GetPages(), page => page.GetWords().Any(word => word.Text == "ANCHORLINE"));
+        Assert.True(page.Number > 1);
+        Assert.All(result.GetPages().Where(item => item.Number != page.Number), item => Assert.Empty(item.GetImages()));
+        var marker = Assert.Single(page.GetWords(), word => word.Text == "ANCHORLINE");
+        var bounds = Assert.Single(page.GetImages()).BoundingBox;
+        Assert.InRange(bounds.Left, marker.BoundingBox.Left - 16, marker.BoundingBox.Left - 11);
+        Assert.InRange(bounds.Top, marker.BoundingBox.Top - 8, marker.BoundingBox.Top + 8);
+
+        using var png = new MemoryStream();
+        await DocumentOutput.RenderPagePngAsync(reopened.Snapshot, png, new(PageNumber: page.Number, Dpi: 72));
+        using var bitmap = SKBitmap.Decode(png.ToArray());
+        Assert.Equal(PictureColor, bitmap.GetPixel((int)bounds.Left + 4, bitmap.Height - (int)bounds.Top + 4));
+    }
+
+    [Fact]
+    public async Task LaterCharacterPictureUsesTheNextColumnsLineAndWrapRegion()
+    {
+        string prefix = string.Concat(Enumerable.Repeat("Before\n", 12));
+        var paragraph = TextParagraph.Create(prefix + "MARK after") with
+        {
+            Layout = new(LineSpacing: new(TextLineSpacingRule.Exact, 20))
+        };
+        var asset = Asset();
+        var picture = MakePicture(asset, new(TextPictureHorizontalReference.Character, TextPictureVerticalReference.Line,
+            X: 14, WrapSide: TextPictureWrapSide.Right, DistanceRight: 7)) with { Width = 36, Height = 40 };
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage)
+        {
+            Columns = new(2, 24)
+        });
+        session.Execute(new SetParagraphPicture(paragraph.Id, picture, prefix.Length, asset));
+
+        var output = await DocumentOutput.RenderPdfAsync(session.Snapshot, "Automatic column change");
+        using var rendered = UglyToad.PdfPig.PdfDocument.Open(output.Bytes);
+        Assert.Equal(1, rendered.NumberOfPages);
+        var page = rendered.GetPage(1);
+        var image = Assert.Single(page.GetImages()).BoundingBox;
+        var marker = Assert.Single(page.GetWords(), word => word.Text == "MARK");
+        Assert.InRange(image.Left, 185, 187);
+        Assert.InRange(image.Top, 243, 245);
+        Assert.True(marker.BoundingBox.Left >= image.Right + 6.5);
+        Assert.InRange(marker.BoundingBox.Top, image.Bottom, image.Top);
+
+        using var png = await Render(session.Snapshot);
+        Assert.Equal(PictureColor, png.GetPixel(190, 62));
+        Assert.Equal(SKColors.White, png.GetPixel(45, 62));
+    }
+
+    [Fact]
+    public async Task EarlierPictureWrapCanMoveALaterCharacterAnchorToTheNextColumn()
+    {
+        string prefix = string.Concat(Enumerable.Repeat("Before\n", 9));
+        const string firstLine = "BLOCK\n";
+        var paragraph = TextParagraph.Create(prefix + firstLine + "LATER") with
+        {
+            Layout = new(LineSpacing: new(TextLineSpacingRule.Exact, 20))
+        };
+        var asset = Asset();
+        var block = MakePicture(asset, new(Vertical: TextPictureVerticalReference.Line,
+            Wrap: TextPictureWrap.TopAndBottom, DistanceBottom: 8)) with { Width = 58, Height = 32 };
+        var later = MakePicture(asset, new(TextPictureHorizontalReference.Character, TextPictureVerticalReference.Line,
+            X: 4, Wrap: TextPictureWrap.InFrontOfText)) with { Width = 24, Height = 20 };
+        var session = DocumentSession.FromDocument(new TextDocument(Guid.NewGuid(), [paragraph], SmallPage)
+        {
+            Columns = new(2, 24)
+        });
+        session.Execute(new EditBatch([
+            new SetParagraphPicture(paragraph.Id, block, prefix.Length, asset),
+            new SetParagraphPicture(paragraph.Id, later, prefix.Length + firstLine.Length)
+        ]));
+
+        var output = await DocumentOutput.RenderPdfAsync(session.Snapshot, "Wrapped character order");
+        using var rendered = UglyToad.PdfPig.PdfDocument.Open(output.Bytes);
+        Assert.Equal(1, rendered.NumberOfPages);
+        var page = rendered.GetPage(1);
+        var pictures = page.GetImages().Select(image => image.BoundingBox).OrderBy(bounds => bounds.Left).ToArray();
+        Assert.Equal(2, pictures.Length);
+        Assert.InRange(pictures[0].Left, 35.5, 36.5);
+        Assert.InRange(pictures[0].Top, 83.5, 84.5);
+        var word = Assert.Single(page.GetWords(), candidate => candidate.Text == "LATER");
+        Assert.InRange(pictures[1].Left, 175, 177);
+        Assert.InRange(pictures[1].Top, 243, 245);
+        Assert.InRange(word.BoundingBox.Left, 170, 179);
+    }
+
     private static TextPicture MakePicture(RasterAsset asset, TextPictureAnchor anchor) =>
         new(Guid.NewGuid(), asset.Id, 82, 58, AlternateText: "Floating review image") { Anchor = anchor };
 

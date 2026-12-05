@@ -361,8 +361,8 @@ public static partial class DocumentOutput
             int columnIndex = 0;
             float width = (float)columns[0].Width, left = pageLeft;
             float columnTop = top, bandEnd = top, occupiedEnd = top;
-            var floating = !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Picture?.Anchor is not null))
-                ? new FloatingWordPage() : null;
+            var floating = !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
+                (run.Picture ?? run.ContentControl?.Picture)?.Anchor is not null)) ? new FloatingWordPage() : null;
             var pageBands = layouts[0].HeaderFooter;
             bool alternatingPages = pageBands?.DifferentEvenPages == true || document.PageBinding == TextPageBinding.Mirrored;
             int pageNumber = 1;
@@ -431,41 +431,82 @@ public static partial class DocumentOutput
             WordBodyArea CurrentBodyArea() => new(left, width, columnTop, BodyBottom(), Math.Max(1, bottom - top - 32),
                 layouts[sectionIndex].DocumentGrid);
 
-            FloatingWordPage? PlanFloats(FloatingWordPage? page, WordParagraphFlow flow, WordFlowFragment fragment,
-                bool firstFragment, float start)
+            FloatingWordPage? PlanParagraphFloats(FloatingWordPage? page, WordParagraphFlow flow, WordFlowFragment fragment,
+                WordBodyArea area, bool firstFragment, float start)
             {
                 bool placeFigures = firstFragment && figures.Contains(flow.Paragraph.Id);
-                if (page is null || !placeFigures && !fragment.Pieces.Any(piece => piece.Picture?.Model.Anchor is not null))
+                if (page is null || !placeFigures && !fragment.Pieces.Any(piece =>
+                        piece.Picture?.Model.Anchor is { } anchor && !FollowsWordCharacter(anchor)))
                     return page;
                 var planned = page.Copy();
-                PlaceWordPictures(planned, document, flow.Paragraph, flow.Layout, setup, left, width, start, flow.Points, fragment.Pieces,
-                    layouts[sectionIndex].DocumentGrid, columnTop);
-                if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, left, width, start, flow.Layout);
+                PlaceParagraphPictures(planned, document, flow, fragment, setup, area, start);
+                if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, area.Left, area.Width, start, flow.Layout);
                 return planned;
+            }
+
+            (List<WordBodyRow> Rows, bool Complete, FloatingWordPage? Page, int NextPicture) PlanFragmentRows(
+                WordColumnCursor cursor, WordParagraphFlow flow, WordBodyArea area, FloatingWordPage? page, float start,
+                bool firstFragment, bool freshColumn, bool startsFragment, int nextPicture,
+                WordBodyLineBuffer? measured = null, HashSet<Guid>? inheritedNotes = null)
+            {
+                IEnumerable<TextPiece> pieces = cursor.Remaining();
+                var pictures = cursor.CharacterPictures;
+                if (nextPicture < pictures.Count && measured is null) pieces = pieces.ToArray();
+                var cached = page is not { HasWrap: true }
+                    ? measured?.Read(() => WordBodyLines(paragraphLayout, flow, area, pieces.ToArray(), firstFragment)) : null;
+                var (rows, complete) = Measure(page, cached);
+                if (page is null) return (rows, complete, page, nextPicture);
+
+                FloatingWordPage? adjusted = null;
+                while (nextPicture < pictures.Count)
+                {
+                    token.ThrowIfCancellationRequested();
+                    int position = pictures[nextPicture].Position;
+                    if (LocateWordCharacter(rows, position, complete && position == cursor.Length) is not { } site) break;
+                    adjusted ??= page.Copy();
+                    float paragraphHeight = Math.Max(site.Height, rows[^1].End - start);
+                    bool wraps = false;
+                    // Pictures at the same character share its position before any of them can reflow the text.
+                    do
+                    {
+                        var attachment = pictures[nextPicture++];
+                        PlaceWordPicture(adjusted, attachment.Picture, flow.Layout, setup, area, start, paragraphHeight, site);
+                        wraps |= attachment.Wraps;
+                    }
+                    while (nextPicture < pictures.Count && pictures[nextPicture].Position == position);
+
+                    // Later anchors resolve against the wrapping already introduced on this page.
+                    if (wraps) (rows, complete) = Measure(adjusted);
+                }
+                return (rows, complete, adjusted ?? page, nextPicture);
+
+                (List<WordBodyRow> Rows, bool Complete) Measure(FloatingWordPage? obstacles, IEnumerable<ParagraphLine>? source = null)
+                {
+                    var layout = MeasureWordBodyRows(paragraphLayout, flow, area, pieces, start, firstFragment, obstacles,
+                        freshColumn, source);
+                    return PlanBodyRows(layout, flow.Pagination, start, freshColumn, startsFragment, inheritedNotes);
+                }
             }
 
             bool RenderFragment(WordParagraphFlow flow, WordFlowFragment fragment, bool firstFragment, float above)
             {
                 if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
-                var cursor = new WordColumnCursor(fragment.Pieces.Where(piece => piece.Picture?.Model.Anchor is null));
+                var cursor = new WordColumnCursor(fragment.Pieces);
+                int nextPicture = 0;
                 Func<int, int>? sourceOffset = textPage is not null || navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
                     WordTags?.HasInlineTags(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
                 bool started = false, anchorsPending = true;
                 bool sameWidth = columns.All(column => column.Width == columns[0].Width);
-                using var measured = sameWidth ? new WordBodyLineBuffer() : null;
+                using var measured = sameWidth && !cursor.CharacterPictures.Any(attachment => attachment.Wraps) ? new WordBodyLineBuffer() : null;
                 while (true)
                 {
                     token.ThrowIfCancellationRequested();
                     var area = CurrentBodyArea();
                     float start = position + (started ? 0 : above);
                     bool freshColumn = position <= columnTop && columnTop == top;
-                    var planned = anchorsPending ? PlanFloats(floating, flow, fragment, firstFragment, start) : floating;
-                    var pieces = cursor.Remaining();
-                    var cached = planned is not { HasWrap: true }
-                        ? measured?.Read(() => WordBodyLines(paragraphLayout, flow, area, pieces.ToArray(), firstFragment)) : null;
-                    var layout = MeasureWordBodyRows(paragraphLayout, flow, area, pieces, start, firstFragment, planned,
-                        freshColumn, cached);
-                    var (rows, complete) = PlanBodyRows(layout, flow.Pagination, start, freshColumn, !started);
+                    var paragraphFloats = anchorsPending ? PlanParagraphFloats(floating, flow, fragment, area, firstFragment, start) : floating;
+                    var (rows, complete, planned, placedPictures) = PlanFragmentRows(cursor, flow, area, paragraphFloats, start,
+                        firstFragment, freshColumn, !started, nextPicture, measured);
                     if (rows.Count == 0)
                     {
                         if (freshColumn && columnIndex == 0 && pageNotes?.OnPage != true)
@@ -475,6 +516,7 @@ public static partial class DocumentOutput
                             // A wrapping object can occupy a whole column. Keep its anchor on that page and advance.
                             floating = planned;
                             anchorsPending = false;
+                            nextPicture = placedPictures;
                         }
                         if (!NextBodyColumn()) return false;
                         continue;
@@ -484,6 +526,7 @@ public static partial class DocumentOutput
                         throw new InvalidDataException("无法保留正文的脚注位置。");
                     floating = planned;
                     anchorsPending = false;
+                    nextPicture = placedPictures;
                     foreach (var row in rows)
                     {
                         DrawBodyLineNumber(flow.Paragraph, row.Top + row.Ascent);
@@ -498,7 +541,7 @@ public static partial class DocumentOutput
                         RecordBodyEnd();
                     }
                     if (complete) return true;
-                    if (cached is not null) measured!.Advance(rows.Count);
+                    if (planned is not { HasWrap: true }) measured?.Advance(rows.Count);
                     firstFragment = false;
                     started = true;
                     if (!NextBodyColumn()) return false;
@@ -578,9 +621,10 @@ public static partial class DocumentOutput
                         var part = slot == index ? fragment : flow.Fragments[0];
                         bool firstPart = slot != index || firstFragment;
                         y += slot == index ? above : Math.Max(previousSpace, flow.Above);
-                        preview = PlanFloats(preview, flow, part, firstPart, y);
-                        var layout = MeasureWordBodyRows(paragraphLayout, flow, area, part.Pieces, y, firstPart, preview, false);
-                        var (rows, complete) = PlanBodyRows(layout, flow.Pagination, y, freshColumn: false, startsFragment: true, notes);
+                        preview = PlanParagraphFloats(preview, flow, part, area, firstPart, y);
+                        var (rows, complete, page, _) = PlanFragmentRows(new WordColumnCursor(part.Pieces), flow, area, preview,
+                            y, firstPart, freshColumn: false, startsFragment: true, nextPicture: 0, inheritedNotes: notes);
+                        preview = page;
                         var table = slot == end && !sectionEnds.Contains(flow.Paragraph.Id) && part.BreakAfter == WordFlowBreak.None &&
                             flow.Pagination.KeepWithNext == true ? tables.At(null, flow.Paragraph.Id).FirstOrDefault() : null;
                         if (rows.Count == 0 || !complete && (slot < end || table is not null)) return false;

@@ -15,19 +15,30 @@ public static partial class DocumentOutput
         private sealed class WordColumnCursor
         {
             private readonly List<Segment> _segments = [];
+            private readonly List<WordCharacterPicture> _characterPictures = [];
             private int _segment, _position;
+
+            internal IReadOnlyList<WordCharacterPicture> CharacterPictures => _characterPictures;
+            internal int Length { get; }
 
             internal WordColumnCursor(IEnumerable<TextPiece> pieces)
             {
                 int offset = 0;
                 foreach (var piece in pieces)
                 {
+                    if (piece.Picture is { Model.Anchor: { } anchor } picture)
+                    {
+                        if (FollowsWordCharacter(anchor)) _characterPictures.Add(new(picture, offset));
+                        continue;
+                    }
+
                     bool marker = piece.NoteId.HasValue || piece.Picture is not null && piece.ContentControl is null;
                     int length = marker ? 1 : piece.Text.Length;
                     if (length == 0) continue;
                     _segments.Add(new(piece, offset, offset + length, marker));
                     offset += length;
                 }
+                Length = offset;
             }
 
             internal IEnumerable<TextPiece> Remaining()

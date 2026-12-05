@@ -415,7 +415,7 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 `SetParagraphPicture` 将 `TextPicture` 插入正文的 UTF-16 位置，同时可提交 `RasterAsset`。更新已有图片时省略偏移即可保持位置。尺寸以点为单位，裁剪使用原图边缘的比例，缩放、旋转和裁剪都会保留原始字节。`DeleteParagraphPicture` 删除放置位置，最后一个引用移除后回收资源。`ReplaceParagraphs` 默认保留相同段落中的已有图片，并根据修改后的文字调整位置。使用 `UseSuppliedPictures` 可直接提交由编辑器提供的图片顺序。DOCX、ODT、JWORK 和固定页面输出使用同一模型。[独立示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
-`TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。ODT 的相对段落内容区定位使用 `TextPictureHorizontalReference.ParagraphContent`，另存 DOCX 时由兼容性预览提示将改用栏为基准。对于相对页面定位的 ODT 字符锚点，`AnchorToCharacter` 保留其原生附着方式。桌面「插入 → 图片属性」中的环绕间距以磅为单位。 [浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
+`TextPicture.Anchor` 提供浮动图片的相对坐标、对齐、环绕距离、层次和锁定状态。设置为空时使用内嵌图片版式。Word 的连续编辑视图显示内嵌图片和浮动锚点缩略图。打印预览和固定页面输出按锚点计算浮动图片位置、分页与文字环绕。字符锚点使用实际所在行和栏的位置，支持段落自然跨页、跨栏。布局先定位同一字符上的图片，再计算它们的环绕，供后续字符锚点使用。ODT 的相对段落内容区定位使用 `TextPictureHorizontalReference.ParagraphContent`，另存 DOCX 时由兼容性预览提示将改用栏为基准。对于相对页面定位的 ODT 字符锚点，`AnchorToCharacter` 保留其原生附着方式。桌面「插入 → 图片属性」中的环绕间距以磅为单位。 [浮动图片示例](../samples/Jalium.Works.Sdk.Headless/TextPictureExample.cs)
 
 `SetSlides` 可插入带 `SlideTable` 的表格对象，`SetSlideTable` 按幻灯片和对象标识提交已有表格的编辑。`SlideTable.WithCell` 更新合并区域的左上角。行列索引从零开始，`SlideTableRange` 包含两端。插入或删除行列会更新合并范围，合并区域剩余部分会保留原有文字。默认按实际行列尺寸等比例调整对象边界，设置 `ResizeWithTable: false` 可保持外框尺寸。`WorksLayout` 将可见单元格作为表格的辅助功能子节点，并提供单元格命中。[独立示例](../samples/Jalium.Works.Sdk.Headless/SlideTableExample.cs)
 

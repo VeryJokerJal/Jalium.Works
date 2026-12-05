@@ -58,7 +58,7 @@ public static partial class DocumentOutput
                 }
                 var figure = item.Figure is { } placed ? placed with { Y = placed.Y + bounds.Top - item.Bounds.Top } : null;
                 Objects.Add(item with { Bounds = bounds, Figure = figure });
-                HasWrap |= anchor.Wrap is TextPictureWrap.Square or TextPictureWrap.TopAndBottom;
+                HasWrap |= WrapsWordText(anchor);
             }
 
             internal float FindRegions(float left, float width, float y, float bottom, float lineHeight, List<WordLineRegion> regions)
@@ -116,69 +116,114 @@ public static partial class DocumentOutput
                 a.Top < b.Bottom && b.Top < a.Bottom;
         }
 
-        private void PlaceWordPictures(FloatingWordPage page, TextDocument document, TextParagraph paragraph,
-            TextParagraphLayout layout, PageSetup setup, float columnLeft, float columnWidth, float paragraphTop, float points, IEnumerable<TextPiece> pieces,
-            TextDocumentGrid? grid, float columnTop)
+        private static bool FollowsWordCharacter(TextPictureAnchor anchor) => anchor.AnchorToCharacter ||
+            anchor.Horizontal == TextPictureHorizontalReference.Character || anchor.Vertical == TextPictureVerticalReference.Line;
+
+        private static bool WrapsWordText(TextPictureAnchor anchor) => anchor.Wrap is TextPictureWrap.Square or TextPictureWrap.TopAndBottom;
+
+        private readonly record struct WordCharacterPicture(InlinePicture Picture, int Position)
         {
-            var pictures = pieces.Select(piece => piece.Picture?.Model).OfType<TextPicture>().Where(picture => picture.Anchor is not null).ToArray();
-            float bodyWidth = (float)(setup.Width - setup.Left - setup.Right), bodyHeight = (float)(setup.Height - setup.Top - setup.Bottom);
-            float lineHeight = points * 1.5f, paragraphHeight = lineHeight;
-            Dictionary<Guid, WordAnchorSite>? sites = null;
-            if (pictures.Any(picture => picture.Anchor is { } anchor && (anchor.Horizontal == TextPictureHorizontalReference.Character ||
-                anchor.Vertical == TextPictureVerticalReference.Line || anchor.Vertical == TextPictureVerticalReference.Paragraph &&
-                anchor.VerticalAlignment != TextPictureAlignment.Offset)))
+            internal bool Wraps => WrapsWordText(Picture.Model.Anchor!);
+        }
+
+        private static WordAnchorSite? LocateWordCharacter(IReadOnlyList<WordBodyRow> rows, int position, bool atEnd)
+        {
+            foreach (var row in rows)
+                foreach (var part in row.Lines)
+                    if (position < part.Line.Body.SourceEnd)
+                        return PictureSite(row, part, position);
+
+            if (atEnd && rows.Count != 0)
             {
-                sites = [];
-                float y = paragraphTop;
-                foreach (var line in WordLines(pieces, columnWidth, points, bodyHeight, measureFloating: true,
-                    alignment: paragraph.Alignment, typography: paragraph.Typography, punctuationCompression: document.PunctuationCompression,
-                    characterGrid: grid))
+                var last = rows[^1];
+                return PictureSite(last, last.Lines[^1], position);
+            }
+            return null;
+        }
+
+        private static WordAnchorSite PictureSite(WordBodyRow row, WordBodyLine part, int position)
+        {
+            var line = part.Line;
+            var body = line.PlaceBody(part.Region.Left, row.Top, part.Region.Width, row.Ascent);
+            var (left, _, expansion) = LineOrigin(line.Body, body.Left, body.Top, body.Width, line.Alignment);
+            var complex = line.Body.Complex;
+            var offsets = complex?.Offsets(expansion);
+            float at = left;
+            float trailing = left;
+            for (int index = 0; index < line.Body.Spans.Count; index++)
+            {
+                var span = line.Body.Spans[index];
+                float from = offsets is null ? at : left + offsets[index];
+                bool rightToLeft = complex?.RightToLeft?[index] == true;
+                if (span.SourceEnd > position)
                 {
-                    var placement = GetWordLinePlacement(grid, paragraph.Typography, columnTop, y, line.Height, line.Ascent);
-                    float free = Math.Max(0, columnWidth - line.Width);
-                    float x = columnLeft + (paragraph.Alignment == ParagraphAlignment.Center ? free / 2
-                        : paragraph.Alignment == ParagraphAlignment.Right ? free : 0);
-                    float expansion = line.Expansion(paragraph.Alignment, free);
-                    var complexOffsets = line.Complex?.Offsets(expansion);
-                    for (int index = 0; index < line.Spans.Count; index++)
-                    {
-                        var span = line.Spans[index];
-                        if (span.Picture is { Model.Anchor: not null } marker)
-                            sites.Add(marker.Model.Id, new(x + (complexOffsets?[index] ?? 0), placement.Top, line.Height));
-                        if (complexOffsets is null) x += span.Advance(expansion);
-                    }
+                    float caret = rightToLeft ? from + span.Width : from;
+                    if (complex is null && span.Font is { } font && span.SourceStart >= 0 &&
+                        position > span.SourceStart && position - span.SourceStart < span.Text.Length)
+                        caret += font.MeasureText(span.Text[..(position - span.SourceStart)]);
+                    return new(caret, row.Top, line.Height);
+                }
+                if (span.SourceEnd >= 0) trailing = rightToLeft ? from : from + span.Width;
+                at += span.Advance(expansion);
+            }
+            return new(trailing, row.Top, line.Height);
+        }
+
+        private void PlaceParagraphPictures(FloatingWordPage page, TextDocument document, WordParagraphFlow flow,
+            WordFlowFragment fragment, PageSetup setup, WordBodyArea area, float paragraphTop)
+        {
+            var pictures = fragment.Pieces.Select(piece => piece.Picture)
+                .OfType<InlinePicture>().Where(picture => picture.Model.Anchor is { } anchor && !FollowsWordCharacter(anchor)).ToArray();
+            if (pictures.Length == 0) return;
+
+            float lineHeight = flow.Points * 1.5f;
+            float paragraphHeight = lineHeight;
+            if (pictures.Any(picture => picture.Model.Anchor is
+                    { Vertical: TextPictureVerticalReference.Paragraph, VerticalAlignment: not TextPictureAlignment.Offset }))
+            {
+                float y = paragraphTop;
+                float bodyHeight = (float)(setup.Height - setup.Top - setup.Bottom);
+                foreach (var line in WordLines(fragment.Pieces, area.Width, flow.Points, bodyHeight, measureFloating: true,
+                    alignment: flow.Paragraph.Alignment, typography: flow.Paragraph.Typography,
+                    punctuationCompression: document.PunctuationCompression, characterGrid: area.Grid))
+                {
+                    var placement = GetWordLinePlacement(area.Grid, flow.Paragraph.Typography, area.Top, y, line.Height, line.Ascent);
                     y += placement.Advance;
                 }
                 paragraphHeight = y - paragraphTop;
             }
 
+            var site = new WordAnchorSite(area.Left, paragraphTop, lineHeight);
             foreach (var picture in pictures)
             {
                 token.ThrowIfCancellationRequested();
-                var anchor = picture.Anchor!;
-                var site = sites is not null && sites.TryGetValue(picture.Id, out var found)
-                    ? found : new(columnLeft, paragraphTop, lineHeight);
-                var horizontal = anchor.Horizontal switch
-                {
-                    TextPictureHorizontalReference.Page => (0d, setup.Width),
-                    TextPictureHorizontalReference.Character => ((double)site.X, 0d),
-                    TextPictureHorizontalReference.Margin => (setup.Left, (double)bodyWidth),
-                    TextPictureHorizontalReference.ParagraphContent => ParagraphPictureArea(layout, columnLeft, columnWidth),
-                    _ => ((double)columnLeft, (double)columnWidth)
-                };
-                var vertical = anchor.Vertical switch
-                {
-                    TextPictureVerticalReference.Page => (0d, setup.Height),
-                    TextPictureVerticalReference.Margin => (setup.Top, (double)bodyHeight),
-                    TextPictureVerticalReference.Line => ((double)site.Top, (double)site.Height),
-                    _ => ((double)paragraphTop, (double)paragraphHeight)
-                };
-                var frame = picture.Layout(double.PositiveInfinity, double.PositiveInfinity);
-                float x = Coordinate(horizontal, frame.ImageWidth, anchor.X, anchor.HorizontalAlignment) + (float)((frame.ImageWidth - frame.Width) / 2);
-                float y = Coordinate(vertical, frame.ImageHeight, anchor.Y, anchor.VerticalAlignment) + (float)((frame.ImageHeight - frame.Height) / 2);
-                page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height),
-                    new InlinePicture(picture, document.Assets.GetValueOrDefault(picture.AssetId), frame)));
+                PlaceWordPicture(page, picture, flow.Layout, setup, area, paragraphTop, paragraphHeight, site);
             }
+        }
+
+        private static void PlaceWordPicture(FloatingWordPage page, InlinePicture picture, TextParagraphLayout layout,
+            PageSetup setup, WordBodyArea area, float paragraphTop, float paragraphHeight, WordAnchorSite site)
+        {
+            var anchor = picture.Model.Anchor!;
+            var horizontal = anchor.Horizontal switch
+            {
+                TextPictureHorizontalReference.Page => (0d, setup.Width),
+                TextPictureHorizontalReference.Character => ((double)site.X, 0d),
+                TextPictureHorizontalReference.Margin => (setup.Left, setup.Width - setup.Left - setup.Right),
+                TextPictureHorizontalReference.ParagraphContent => ParagraphPictureArea(layout, area.Left, area.Width),
+                _ => ((double)area.Left, (double)area.Width)
+            };
+            var vertical = anchor.Vertical switch
+            {
+                TextPictureVerticalReference.Page => (0d, setup.Height),
+                TextPictureVerticalReference.Margin => (setup.Top, setup.Height - setup.Top - setup.Bottom),
+                TextPictureVerticalReference.Line => ((double)site.Top, (double)site.Height),
+                _ => ((double)paragraphTop, (double)paragraphHeight)
+            };
+            var frame = picture.Model.Layout(double.PositiveInfinity, double.PositiveInfinity);
+            float x = Coordinate(horizontal, frame.ImageWidth, anchor.X, anchor.HorizontalAlignment) + (float)((frame.ImageWidth - frame.Width) / 2);
+            float y = Coordinate(vertical, frame.ImageHeight, anchor.Y, anchor.VerticalAlignment) + (float)((frame.ImageHeight - frame.Height) / 2);
+            page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height), picture with { Frame = frame }));
         }
 
         private static (double Start, double Length) ParagraphPictureArea(TextParagraphLayout layout, float left, float width)
