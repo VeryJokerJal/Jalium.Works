@@ -1034,11 +1034,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         Typeface Face(string family) => new(new FontFamily(family), italic ? FontStyles.Italic : FontStyles.Normal,
             bold ? FontWeights.Bold : FontWeights.Normal, FontStretches.Normal);
 
-        FormattedText FormatRun(string text, Typeface family) => new(text, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
-            family, pointSize, brush, 1)
-        {
-            MaxLineCount = 1
-        };
+        FormattedText FormatRun(string text, Typeface family) => FormatTextRun(text, family, pointSize, brush);
 
         StageTextLine Format(string text)
         {

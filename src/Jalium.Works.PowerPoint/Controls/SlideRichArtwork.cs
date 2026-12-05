@@ -67,7 +67,7 @@ public sealed partial class SlideArtwork
 
                 void Draw(string value, FormattedSlideSpan span, double spacing)
                 {
-                    FormattedText words = value == span.Text ? span.Layout : Create(value, span.Face, span.Size, span.Foreground);
+                    FormattedText words = value == span.Text ? span.Layout : FormatTextRun(value, span.Face, span.Size, span.Foreground);
                     context.DrawText(words, new Point(x, baseline - words.Baseline));
                     double width = words.WidthIncludingTrailingWhitespace;
                     if (span.Underline)
@@ -94,7 +94,7 @@ public sealed partial class SlideArtwork
             double width = 0, ascent = 0, descent = 0;
             if (runs.Count == 0)
             {
-                var sample = Create("Ag", Face(box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, false),
+                var sample = FormatTextRun("Ag", Face(box.LatinFont ?? SlideTextBox.DefaultLatinFont, item.Bold, false),
                     item.PointSize * scale * zoom, DefaultInk);
                 return new(spans, 0, sample.Baseline / zoom, sample.Height / zoom);
             }
@@ -139,7 +139,7 @@ public sealed partial class SlideArtwork
                     var brush = ColorOf(style?.Color ?? item.Color, DefaultInk)!;
                     var face = Face(family, style?.Bold ?? item.Bold, style?.Italic ?? false);
                     double size = Math.Max(.01, (style?.PointSize ?? item.PointSize) * scale * zoom);
-                    var formatted = Create(segment, face, size, brush);
+                    var formatted = FormatTextRun(segment, face, size, brush);
                     spans.Add(new FormattedSlideSpan(segment, formatted, brush, face, size, style?.Underline == true, segment.Count(ch => ch == ' ')));
                     width += formatted.WidthIncludingTrailingWhitespace;
                     ascent = Math.Max(ascent, formatted.Baseline);
@@ -171,8 +171,14 @@ public sealed partial class SlideArtwork
             DocumentOutput.RenderSlideEquation(equation.Expression, equation.Points, equation.Display, equation.Ink));
     }
 
-    private static FormattedText Create(string value, Typeface face, double points, Brush brush) => new(value, CultureInfo.CurrentCulture,
-        FlowDirection.LeftToRight, face, Math.Max(.01, points), brush, 1) { MaxLineCount = 1 };
+    private static FormattedText FormatTextRun(string value, Typeface face, double points, Brush brush)
+    {
+        var text = new FormattedText(value, CultureInfo.CurrentCulture, FlowDirection.LeftToRight,
+            face, Math.Max(.01, points), brush, 1) { MaxLineCount = 1 };
+        // Wrapping, alignment and the next run's origin all depend on the drawn font's advances.
+        Jalium.UI.Interop.TextMeasurement.MeasureText(text);
+        return text;
+    }
 
     private abstract record SlideRichSpan;
     private sealed record FormattedSlideSpan(string Text, FormattedText Layout, Brush Foreground, Typeface Face,
