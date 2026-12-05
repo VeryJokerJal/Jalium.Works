@@ -205,15 +205,10 @@ internal static partial class OpenDocumentPresentation
         private string ReadNotes(XElement? notes, string location)
         {
             if (notes is null) return "";
-            var frames = notes.Elements(Draw + "frame").Where(frame => frame.Element(Draw + "text-box") is not null).ToArray();
-            var body = frames.Where(frame => Value(frame, Presentation + "class") == "notes").ToArray();
-            if (body.Length == 0 && frames.Length == 1 && Value(frames[0], Presentation + "class") is null) body = frames;
-            if (notes.Elements().Any(item => item.Name != Draw + "page-thumbnail" && !body.Contains(item) &&
-                !(item.Name == Draw + "frame" && item.Descendants().Any(node => node.Name == Text + "page-number"))))
-                Loss("ODP-NOTES-ARTWORK", location, "演讲者备注文字可编辑，额外的备注页对象仅随源文件保留。");
+            var body = NotesTextFrames(notes);
             var result = new StringBuilder();
             bool first = true;
-            foreach (var paragraph in body.SelectMany(frame => frame.Element(Draw + "text-box")!.Descendants(Text + "p")))
+            foreach (var paragraph in body.SelectMany(PrintParagraphs))
             {
                 if (!first) result.Append('\n');
                 first = false;

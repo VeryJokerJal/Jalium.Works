@@ -619,6 +619,12 @@ public static partial class DocumentStore
             if (presentation.VbaProject is not null && !format.AllowsVba())
                 notices.Add(new("EXPORT-PPT-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
                     $"{Extension(format).TrimStart('.').ToUpperInvariant()} 文件会省略 VBA 项目。"));
+            if (presentation.PrintPaper(handouts: true) != presentation.PrintPaper(handouts: false))
+                notices.Add(new("EXPORT-PPT-HANDOUT-PAPER", "讲义母版", CompatibilityImpact.PotentialLoss,
+                    "PowerPoint 格式共用备注纸张。讲义母版的装饰和字段将等比放入备注纸张。"));
+            if (presentation.HandoutMaster is { HandoutFrames.IsEmpty: false })
+                notices.Add(new("EXPORT-PPT-HANDOUT-LAYOUT", "讲义母版", CompatibilityImpact.PotentialLoss,
+                    "PowerPoint 使用内置讲义网格。ODP 的自定义缩略图位置可在 ODP 或 JWORK 中保留。"));
             if (!presentation.CommentThreads.IsEmpty)
             {
                 var slides = presentation.Slides.Select(slide => slide.Id).ToHashSet();

@@ -100,6 +100,12 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         ? bounds with { X = X(bounds.X), Y = Y(bounds.Y) }
         : new(X(bounds.X), Y(bounds.Y), Math.Max(1, bounds.Width * Scale), Math.Max(1, bounds.Height * Scale));
 
+    internal PresentationMasterText Resize(PresentationMasterText field) => field with
+    {
+        Bounds = field.Bounds is { } bounds ? Resize(bounds) : null,
+        PointSize = Font(field.PointSize)
+    };
+
     internal SlideObject Resize(SlideObject shape)
     {
         var bounds = Resize(shape.Bounds);

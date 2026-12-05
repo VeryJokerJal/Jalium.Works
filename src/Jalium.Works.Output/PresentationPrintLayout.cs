@@ -96,6 +96,32 @@ public static partial class DocumentOutput
 
     private static ImmutableArray<PresentationPrintSheet> PlanHandouts(PresentationPrintJob job)
     {
+        var slots = job.UsesHandoutFrames ? NativeHandoutSlots(job) : DefaultHandoutSlots(job);
+        var sheets = ImmutableArray.CreateBuilder<PresentationPrintSheet>();
+        for (int first = 0; first < job.SlideNumbers.Length; first += slots.Length)
+        {
+            int length = Math.Min(slots.Length, job.SlideNumbers.Length - first);
+            var placements = ImmutableArray.CreateBuilder<PresentationPrintPlacement>(length);
+            for (int index = 0; index < length; index++)
+                placements.Add(new(job.SlideNumbers[first + index], slots[index]));
+            sheets.Add(new(new(sheets.Count + 1, placements.MoveToImmutable())));
+        }
+        return sheets.ToImmutable();
+    }
+
+    private static LogicalBounds[] NativeHandoutSlots(PresentationPrintJob job)
+    {
+        var layout = job.Composite!;
+        var slots = job.Master!.OrderedHandoutFrames(job.Options.HandoutOrder == PresentationHandoutOrder.Columns)
+            .Select(frame => PresentationPaperLayout.Intersect(layout.Map(frame), job.PrintableArea))
+            .Select(frame => frame with { Height = frame.Height - CaptionHeight(job, frame.Height) }).ToArray();
+        if (slots.Any(frame => frame.Width < 12 || frame.Height < 12))
+            throw new ArgumentException("当前纸张无法容纳讲义母版的缩略图位置。", nameof(job));
+        return slots;
+    }
+
+    private static LogicalBounds[] DefaultHandoutSlots(PresentationPrintJob job)
+    {
         var area = job.Composite!.Body;
         int perPage = job.Options.SlidesPerHandout;
         bool landscape = job.Paper.Width > job.Paper.Height;
@@ -113,28 +139,23 @@ public static partial class DocumentOutput
         double gap = Math.Min(16, Math.Min(area.Width / columns, area.Height / rows) / 6);
         double width = (area.Width - (columns - 1) * gap) / columns;
         double height = (area.Height - (rows - 1) * gap) / rows;
-        double caption = job.Options.ShowSlideNumbers ? Math.Min(15, height / 4) : 0;
+        double caption = CaptionHeight(job, height);
         double slideWidth = perPage == 3 ? (width - gap) / 2 : width;
         if (slideWidth < 12 || height - caption < 12)
             throw new ArgumentException("当前纸张无法容纳所选讲义版式。", nameof(job));
 
-        var sheets = ImmutableArray.CreateBuilder<PresentationPrintSheet>();
-        for (int first = 0; first < job.SlideNumbers.Length; first += perPage)
+        var slots = new LogicalBounds[perPage];
+        for (int index = 0; index < slots.Length; index++)
         {
-            int length = Math.Min(perPage, job.SlideNumbers.Length - first);
-            var placements = ImmutableArray.CreateBuilder<PresentationPrintPlacement>(length);
-            for (int index = 0; index < length; index++)
-            {
-                var (column, row) = job.Options.HandoutOrder == PresentationHandoutOrder.Rows
-                    ? (index % columns, index / columns) : (index / rows, index % rows);
-                var bounds = new LogicalBounds(area.X + column * (width + gap), area.Y + row * (height + gap),
-                    slideWidth, height - caption);
-                placements.Add(new(job.SlideNumbers[first + index], bounds));
-            }
-            sheets.Add(new(new(sheets.Count + 1, placements.MoveToImmutable())));
+            var (column, row) = job.Options.HandoutOrder == PresentationHandoutOrder.Rows
+                ? (index % columns, index / columns) : (index / rows, index % rows);
+            slots[index] = new(area.X + column * (width + gap), area.Y + row * (height + gap), slideWidth, height - caption);
         }
-        return sheets.ToImmutable();
+        return slots;
     }
+
+    private static double CaptionHeight(PresentationPrintJob job, double height) =>
+        job.Options.ShowSlideNumbers ? Math.Min(15, height / 4) : 0;
 
     private sealed partial class PageRenderer
     {

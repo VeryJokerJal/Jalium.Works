@@ -437,7 +437,7 @@ await legacy.SaveAsync(destination, new SaveOptions(AllowLoss: true));
 
 ### OpenDocument 演示文稿
 
-`PowerPointSdk.OpenAsync` 从 ODP 包的媒体类型与清单识别 `DocumentFormat.Odp`。读入后使用现有的幻灯片事务和编辑控件，可编辑文字、基础图形、组合、图片、表格和备注。`SaveAsync` 支持 `.odp` 路径，`SaveCopyAsync` 支持 `DocumentFormat.Odp`。重新生成的文件使用 ODF 1.3。 [OpenDocument 1.3 包格式](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part2-packages.html)
+`PowerPointSdk.OpenAsync` 从 ODP 包的媒体类型与清单识别 `DocumentFormat.Odp`。读入后使用现有的幻灯片事务和编辑控件，可编辑文字、基础图形、组合、图片、表格和备注。`SaveAsync` 支持 `.odp` 路径，`SaveCopyAsync` 支持 `DocumentFormat.Odp`。重新生成的文件使用 ODF 1.3。备注与讲义各自的纸张、字段和支持的母版图形以原生样式写入。各页备注母版不同时，编辑后的副本采用首个备注页的版式，各页讲者备注仍关联原来的幻灯片。兼容预览会列出版式合并和原日期格式的差异。 [OpenDocument 1.3 包格式](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part2-packages.html)
 
 可保留普通母版图形、隐藏页、图形级跳转、淡入淡出与基础切换、自动推进时长、PNG、JPEG、受支持的 SVG，以及包内 WAV、MP3、M4A 和 MP4。`PreviewSave` 会提示原生对象动画、表格模板规则、自定义图形路径、图片裁剪、VBA、外部资源和高级媒体设置等差异。源包完整性受影响时，可通过另存副本提交已编辑的内容。 [OpenDocument 1.3 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html)
 
@@ -644,7 +644,9 @@ await job.ExportPagePngAsync("report-page-1.png", new(PageNumber: 1, Dpi: 300));
 
 ### 讲义母版和备注页
 
-`PowerPointSdk.GetHandoutMaster` 读取讲义母版。`SetHandoutMaster` 作为一次可撤销的演示文稿编辑更新母版。支持打印字段、底色、基础装饰图形和图片，文档保存为 PPTX 系列格式或 JWORK 时保留。可使用 `PresentationPrintMaster` 的 `Header`、`Footer`、`Date` 和 `PageNumber` 设置字段。日期可以固定为文字，也可以随打印任务捕获的时间和区域格式化。复杂母版效果在源包兼容报告中列出。 [PowerPoint 讲义母版部件](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-handout-master-slides)
+`PowerPointSdk.GetHandoutMaster` 读取讲义母版。`SetHandoutMaster` 作为一次可撤销的演示文稿编辑更新母版。支持打印字段、底色、基础装饰图形和图片，文档保存为 PPTX 系列格式、ODP 或 JWORK 时保留。可使用 `PresentationPrintMaster` 的 `Header`、`Footer`、`Date` 和 `PageNumber` 设置字段。日期可以固定为文字，也可以随打印任务捕获的时间和区域格式化。复杂母版效果在源包兼容报告中列出。 [PowerPoint 讲义母版部件](https://learn.microsoft.com/en-us/office/open-xml/presentation/working-with-handout-master-slides)
+
+ODP 的 `NotesPaper` 和 `HandoutPaper` 分别描述备注页与讲义纸张，单位为磅。`HandoutPaper` 省略时沿用备注页纸张。`HandoutFrames` 保留源讲义母版中 1、2、3、4、6 或 9 个缩略图框。当 `SlidesPerHandout` 与母版框数量一致且启用 `UseMaster`，打印任务使用这些位置并按 `HandoutOrder` 填入幻灯片。桌面打印设置从 ODP 母版读取初始数量和顺序。另存 PPTX 时，讲义字段和装饰等比放入共用纸张，缩略图使用 PowerPoint 的内置网格。保存预览会显示相应差异。 [ODF 1.3 文档结构](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html)
 
 备注版式使用同一修订的讲者备注，并按纸面空间续页。`UseMaster` 控制在当前任务使用文档母版，`ShowSlideNumbers` 控制源编号，`ShowPageNumbers` 可覆盖母版的实体页码设置。桌面用户可在「打印预览」中的「讲义母版」修改文档级设置。
 

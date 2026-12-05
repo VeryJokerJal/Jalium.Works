@@ -146,25 +146,33 @@ internal static partial class OpenXmlFormat
         IEnumerable<XElement> Shapes()
         {
             if (master is null) yield break;
+            var paper = document.PrintPaper(handouts: !notes);
+            var projection = SlidePageTransform.Create(paper, document.PrintPaper(handouts: false), PresentationResizeMode.Fit);
             int next = 2;
-            foreach (var item in master.Artwork)
+            foreach (var source in master.Artwork)
             {
+                var item = projection.IsIdentity ? source : projection.Resize(source);
                 package.Identity(ArtworkKey(part, next - 2), item.Id);
                 int index = next++;
                 yield return item.Visual is { } visual ? visuals.Write(item, visual, index, null, relationships) :
                     item.AssetId is not null ? WriteRasterPicture(package, item, document.Assets, index, null, relationships) :
                     WriteSlideObject(item, index);
             }
-            var paper = document.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
-            if (master.Header is { } header) yield return WritePrintMasterField(WithPrintFieldBounds(header, "hdr", paper), "hdr", next++);
-            if (master.Footer is { } footer) yield return WritePrintMasterField(WithPrintFieldBounds(footer, "ftr", paper), "ftr", next++);
-            if (master.Date is { } date) yield return WritePrintMasterField(WithPrintFieldBounds(date, "dt", paper), "dt", next++);
+            if (master.Header is { } header) yield return Field(header, "hdr", next++);
+            if (master.Footer is { } footer) yield return Field(footer, "ftr", next++);
+            if (master.Date is { } date) yield return Field(date, "dt", next++);
             if (master.PageNumber is not null || !notes)
-                yield return WritePrintMasterField(WithPrintFieldBounds(master.PageNumber ?? new() { PointSize = 9 }, "sldNum", paper), "sldNum", next++);
+                yield return Field(master.PageNumber ?? new() { PointSize = 9 }, "sldNum", next++);
             if (!notes) yield break;
             if (master.SlideFrame is { } slide)
                 yield return WriteTemplatePlaceholder(new((uint)next, "sldImg", new(Bounds: slide)), next++ - 2);
             if (master.NotesBody is { } body) yield return WritePrintMasterField(body with { Text = "" }, "body", next);
+
+            XElement Field(PresentationMasterText field, string kind, int index)
+            {
+                var positioned = WithPrintFieldBounds(field, kind, paper);
+                return WritePrintMasterField(projection.IsIdentity ? positioned : projection.Resize(positioned), kind, index);
+            }
         }
     }
 
@@ -257,19 +265,8 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static PresentationMasterText WithPrintFieldBounds(PresentationMasterText field, string kind, PresentationPageSize paper)
-    {
-        if (field.Bounds is not null) return field;
-        double inset = Math.Min(24, Math.Min(paper.Width, paper.Height) / 18);
-        double half = (paper.Width - inset * 2 - 8) / 2;
-        bool right = kind is "dt" or "sldNum";
-        return field with
-        {
-            Bounds = new(right ? paper.Width - inset - half : inset,
-                kind is "hdr" or "dt" ? inset : paper.Height - inset - 17, half, 17),
-            Alignment = right ? ParagraphAlignment.Right : field.Alignment
-        };
-    }
+    private static PresentationMasterText WithPrintFieldBounds(PresentationMasterText field, string kind, PresentationPageSize paper) =>
+        field.WithDefaultBounds(paper, top: kind is "hdr" or "dt", right: kind is "dt" or "sldNum");
 
     private static XElement PrintMasterVisibility(PresentationPrintMaster master) => new(P + "hf",
         new XAttribute("hdr", master.Header?.Visible == true ? 1 : 0), new XAttribute("ftr", master.Footer?.Visible == true ? 1 : 0),

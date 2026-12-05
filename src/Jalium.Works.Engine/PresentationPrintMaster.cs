@@ -15,6 +15,18 @@ public sealed record PresentationMasterText(string Text = "", bool Visible = tru
     public bool Italic { get; init; }
     /// <summary>Resolves the date field using the time and culture of the print job.</summary>
     public bool AutomaticDate { get; init; }
+
+    internal PresentationMasterText WithDefaultBounds(PresentationPageSize paper, bool top, bool right)
+    {
+        if (Bounds is not null) return this;
+        double inset = Math.Min(24, Math.Min(paper.Width, paper.Height) / 18);
+        double half = (paper.Width - inset * 2 - 8) / 2;
+        return this with
+        {
+            Bounds = new(right ? paper.Width - inset - half : inset, top ? inset : paper.Height - inset - 17, half, 17),
+            Alignment = right ? ParagraphAlignment.Right : Alignment
+        };
+    }
 }
 
 /// <summary>The reusable print design stored in a presentation's notes master or handout master.</summary>
@@ -29,12 +41,23 @@ public sealed record PresentationPrintMaster
     public LogicalBounds? SlideFrame { get; init; }
     /// <summary>The speaker-notes frame and text style on a notes page.</summary>
     public PresentationMasterText? NotesBody { get; init; }
+    /// <summary>Native thumbnail frames on a handout master, in paper points and source layout order.</summary>
+    public ImmutableArray<LogicalBounds> HandoutFrames { get; init; } = [];
     public ImmutableArray<SlideObject> Artwork { get; init; } = [];
+
+    internal static bool ValidHandoutCount(int count) => count is 1 or 2 or 3 or 4 or 6 or 9;
+
+    internal IEnumerable<LogicalBounds> OrderedHandoutFrames(bool columns) => columns
+        ? HandoutFrames.OrderBy(frame => Math.Round(frame.X)).ThenBy(frame => frame.Y)
+        : HandoutFrames.OrderBy(frame => Math.Round(frame.Y)).ThenBy(frame => frame.X);
 
     internal void Validate(PresentationDocument document)
     {
         if (!ValidBounds(SlideFrame) || !ValidColor(Background))
             throw new InvalidDataException("打印母版的底色或幻灯片框无效。");
+        if (HandoutFrames.IsDefault || !HandoutFrames.IsEmpty &&
+            (!ValidHandoutCount(HandoutFrames.Length) || HandoutFrames.Any(frame => frame is null || !ValidBounds(frame))))
+            throw new InvalidDataException("讲义母版的缩略图位置无效。");
         foreach (var field in new[] { Header, Footer, Date, PageNumber, NotesBody })
         {
             if (field is null) continue;

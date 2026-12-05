@@ -822,7 +822,7 @@ internal static class DocumentValidation
                     SlideDesignProjection.ValidateArtworkResources(design, presentation.Assets, presentation.VisualAssets);
                 }
                 else SlideDesignProjection.ValidateWithoutDesign(presentation.Slides);
-                if (presentation.NotesPaper is { } paper && !paper.IsValid)
+                if (presentation.NotesPaper is { IsValid: false } || presentation.HandoutPaper is { IsValid: false })
                     throw new InvalidDataException("备注和讲义的母版纸张无效。");
                 presentation.NotesMaster?.Validate(presentation);
                 presentation.HandoutMaster?.Validate(presentation);

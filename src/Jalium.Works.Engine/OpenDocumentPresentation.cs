@@ -92,13 +92,7 @@ internal static partial class OpenDocumentPresentation
                 string location = $"母版 {name}";
                 Guid masterId = StableIds.From(identity, "master:" + name), layoutId = StableIds.From(identity, "layout:" + name);
                 var properties = _masterStyles.Get("drawing-page", Value(master, Draw + "style-name"));
-                var objects = ReadObjects(master, _masterStyles, location, "master:" + name, skipPlaceholders: true);
-                var artwork = SlideObjectTree.Project(objects).Where(item => item.Kind is
-                    SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse or SlideObjectKind.Line or SlideObjectKind.Image)
-                    .Select(item => item with { ClickAction = null }).ToImmutableArray();
-                if (objects.Any(item => item.Group is not null || item.ClickAction is not null) ||
-                    artwork.Length != SlideObjectTree.Project(objects).Count())
-                    Loss("ODP-MASTER-ARTWORK", location, "母版中部分组合、嵌入对象或动作会在另存时简化。");
+                var artwork = MasterArtwork(ReadObjects(master, _masterStyles, location, "master:" + name, skipPlaceholders: true), location);
                 var background = Background(properties, location);
                 string display = Value(master, Style + "display-name") ?? name;
                 if (!SlideObjectTree.ValidName(display)) display = "OpenDocument";
@@ -150,9 +144,11 @@ internal static partial class OpenDocumentPresentation
                 });
             }
 
-            if (deck.Elements().Any(element => element.Name != Draw + "page" && element.Name != Presentation + "settings") ||
+            var print = ReadPrintMasters(deck, pages, masterElements, fallbackMaster, layoutElements);
+            if (deck.Elements().Any(element => element.Name != Draw + "page" && element.Name != Presentation + "settings" &&
+                !_usedPrintDeclarations.Contains(element)) ||
                 deck.Element(Presentation + "settings") is { HasAttributes: true } or { HasElements: true })
-                Loss("ODP-SHOW-SETTINGS", "放映设置", "自定义放映、页脚声明或其他演示设置仅随源文件保留。");
+                Loss("ODP-SHOW-SETTINGS", "放映设置", "自定义放映、未映射的字段声明或其他演示设置仅随源文件保留。");
             if (_package.Xml("meta.xml")?.Element(Office + "meta") is { } meta &&
                 meta.Elements().Any(item => item.Name.LocalName is "title" or "subject" or "description" or "keyword" or "user-defined"))
                 Loss("ODP-METADATA", "文档属性", "文档属性中的标题、主题、关键字或自定义字段仅随源文件保留。");
@@ -170,7 +166,8 @@ internal static partial class OpenDocumentPresentation
             var projection = design is null ? slides.MoveToImmutable() : new SlideDesignProjection(design).Resolve(slides.MoveToImmutable(), dimensions.Width);
             return new PresentationDocument(StableIds.From("odp", identity), projection, dimensions.Width, dimensions.Height)
             {
-                Assets = _assets.ToImmutable(), VisualAssets = _visuals.ToImmutable(), MediaAssets = _media.ToImmutable(), Design = design
+                Assets = _assets.ToImmutable(), VisualAssets = _visuals.ToImmutable(), MediaAssets = _media.ToImmutable(), Design = design,
+                NotesPaper = print.NotesPaper, NotesMaster = print.Notes, HandoutPaper = print.HandoutPaper, HandoutMaster = print.Handout
             };
         }
 

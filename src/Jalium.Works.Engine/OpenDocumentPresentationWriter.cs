@@ -43,22 +43,16 @@ internal static partial class OpenDocumentPresentation
                 token.ThrowIfCancellationRequested();
                 string? master = slide.Design is { } binding && projection is not null ? ExportMaster(binding.LayoutId, binding.ShowMasterArtwork, projection) : null;
                 needsDefaultMaster |= master is null;
-                slides.Add(Page(slide, master ?? DefaultMaster, flattenArtwork: master is null && !slide.InheritedArtwork.IsEmpty));
+                slides.Add(Page(slide, master ?? DefaultMaster, slides.Count + 1, flattenArtwork: master is null && !slide.InheritedArtwork.IsEmpty));
             }
             if (document.Design is { } design && projection is not null)
                 foreach (var layout in design.Layouts)
                     _ = ExportMaster(layout.Id, showArtwork: true, projection);
             if (needsDefaultMaster) _masters.Insert(0, Master(DefaultMaster, null, null, []));
-            var body = new XElement(Office + "body", new XElement(Office + "presentation", slides));
-            XmlPart("content.xml", Root("document-content", _contentStyles.Content(), body));
-
-            var pageLayout = new XElement(Style + "page-layout", new XAttribute(Style + "name", "PageSize"),
-                new XElement(Style + "page-layout-properties",
-                    new XAttribute(Fo + "page-width", Point(document.Width)), new XAttribute(Fo + "page-height", Point(document.Height)),
-                    new XAttribute(Style + "print-orientation", document.Width >= document.Height ? "landscape" : "portrait"),
-                    new XAttribute(Fo + "margin", "0pt")));
-            XmlPart("styles.xml", Root("document-styles", new XElement(Office + "styles"), _masterStyles.Content(pageLayout),
-                new XElement(Office + "master-styles", _masters)));
+            var dates = document.NotesMaster?.Date?.AutomaticDate == true || document.HandoutMaster?.Date?.AutomaticDate == true
+                ? new[] { PrintDateDefinition() } : [];
+            XmlPart("content.xml", Root("document-content", _contentStyles.Content(dates), PresentationBody(slides)));
+            XmlPart("styles.xml", PrintStyles());
 
             var manifest = new XElement(Manifest + "manifest", new XAttribute(XNamespace.Xmlns + "manifest", Manifest.NamespaceName),
                 new XAttribute(Manifest + "version", Version),
@@ -100,7 +94,7 @@ internal static partial class OpenDocumentPresentation
                 new XElement(Style + "drawing-page-properties", Paint(background)))),
             artwork.Select(item => Shape(item, _masterStyles, includeIdentity: false)));
 
-        private XElement Page(Slide slide, string master, bool flattenArtwork)
+        private XElement Page(Slide slide, string master, int number, bool flattenArtwork)
         {
             var transition = slide.Transition;
             string xmlId = "works-slide-" + slide.Id.ToString("N");
@@ -129,7 +123,7 @@ internal static partial class OpenDocumentPresentation
                 new XAttribute(Draw + "style-name", _contentStyles.Register("drawing-page", properties)),
                 flattenArtwork ? slide.InheritedArtwork.Select(item => Shape(item, _contentStyles, includeIdentity: false)) : null,
                 slide.Objects.Select(item => Shape(item, _contentStyles)),
-                timeline, Notes(slide.Notes));
+                timeline, NotesPage(slide.Notes, number));
         }
 
         private XElement? Shape(SlideObject item, StyleWriter styles, bool includeIdentity = true)
@@ -248,14 +242,6 @@ internal static partial class OpenDocumentPresentation
             return shape;
         }
 
-        private static XElement? Notes(string value)
-        {
-            if (value.Length == 0) return null;
-            return new(Presentation + "notes", new XElement(Draw + "frame", Frame(new(54, 340, 432, 284)),
-                new XAttribute(Presentation + "class", "notes"), new XAttribute(Presentation + "placeholder", "false"),
-                new XElement(Draw + "text-box", value.ReplaceLineEndings("\n").Split('\n').Select(line => new XElement(Text + "p", Inline(line))))));
-        }
-
         private void XmlPart(string name, XElement contents)
         {
             token.ThrowIfCancellationRequested();
@@ -298,14 +284,14 @@ internal static partial class OpenDocumentPresentation
             return name;
         }
 
-        internal XElement Content(XElement? layout = null) => new(Office + "automatic-styles", layout, _items);
+        internal XElement Content(params XElement[] definitions) => new(Office + "automatic-styles", definitions, _items);
     }
 
     private static XElement Root(string name, params object[] content) => new(Office + name,
         new XAttribute(Office + "version", Version), Namespace("office", Office), Namespace("draw", Draw),
         Namespace("style", Style), Namespace("text", Text), Namespace("table", Table), Namespace("presentation", Presentation),
         Namespace("svg", Svg), Namespace("fo", Fo), Namespace("xlink", Link), Namespace("anim", Animation),
-        Namespace("smil", Smil), Namespace("script", Script), Namespace("dom", Events), content);
+        Namespace("smil", Smil), Namespace("script", Script), Namespace("dom", Events), Namespace("number", NumberStyle), content);
 
     private static XAttribute Namespace(string prefix, XNamespace name) => new(XNamespace.Xmlns + prefix, name.NamespaceName);
     private static XElement Entry(string path, string mediaType) => new(Manifest + "file-entry",

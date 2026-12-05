@@ -28,7 +28,7 @@ public sealed record PresentationPrintMargins(double Left = 0, double Top = 0, d
 /// <summary>Presentation printing options. Slide ranges use one-based source slide numbers.</summary>
 public sealed record PresentationPrintOptions
 {
-    /// <summary>When omitted, uses the slide size for slides and the document's notes paper for composite layouts.</summary>
+    /// <summary>When omitted, uses the document's paper for the selected layout.</summary>
     public PresentationPrintPaper? Paper { get; init; }
     public PresentationPrintMargins Margins { get; init; } = new();
     /// <summary>The source slide rectangle to retain, in points from the top left.</summary>
@@ -62,13 +62,13 @@ public sealed class PresentationPrintJob
         if (!Enum.IsDefined(options.Scale) || !Enum.IsDefined(options.Color) || !Enum.IsDefined(options.Layout) ||
             !Enum.IsDefined(options.HandoutOrder))
             throw new ArgumentOutOfRangeException(nameof(options), "请选择有效的打印版式、顺序、缩放方式和色彩模式。");
-        if (options.Layout == PresentationPrintLayout.Handouts && options.SlidesPerHandout is not (1 or 2 or 3 or 4 or 6 or 9))
+        if (options.Layout == PresentationPrintLayout.Handouts && !PresentationPrintMaster.ValidHandoutCount(options.SlidesPerHandout))
             throw new ArgumentOutOfRangeException(nameof(options), "讲义每页可放置 1、2、3、4、6 或 9 张幻灯片。");
 
         Snapshot = snapshot;
         Options = options;
         Environment = environment;
-        var documentPaper = deck.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
+        var documentPaper = deck.PrintPaper(options.Layout == PresentationPrintLayout.Handouts);
         Paper = options.Paper ?? (options.Layout == PresentationPrintLayout.Slides
             ? new(deck.Width, deck.Height) : new(documentPaper.Width, documentPaper.Height));
         Master = !options.UseMaster ? null : options.Layout switch
@@ -117,6 +117,8 @@ public sealed class PresentationPrintJob
     internal DocumentSnapshot Snapshot { get; }
     internal FixedPageSettings Environment { get; }
     internal PresentationPrintMaster? Master { get; }
+    internal bool UsesHandoutFrames => Options.Layout == PresentationPrintLayout.Handouts &&
+        Master?.HandoutFrames.Length == Options.SlidesPerHandout;
     internal PresentationPaperLayout? Composite { get; }
     internal ImmutableArray<PresentationPrintSheet> Sheets { get; }
     internal DocumentOutput.PresentationPageCache SlideDrawings { get; } = new();

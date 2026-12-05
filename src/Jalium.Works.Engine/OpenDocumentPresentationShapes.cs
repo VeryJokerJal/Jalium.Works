@@ -9,7 +9,7 @@ internal static partial class OpenDocumentPresentation
     private sealed partial class Reader
     {
         private ImmutableArray<SlideObject> ReadObjects(XElement root, StyleCatalog catalog, string location, string key,
-            bool skipPlaceholders = false, XElement? master = null)
+            bool skipPlaceholders = false, XElement? master = null, Func<XElement, bool>? skipShape = null)
         {
             int sequence = 0;
             return ReadLayer(root, 0);
@@ -30,7 +30,7 @@ internal static partial class OpenDocumentPresentation
                         continue;
                     }
                     if (skipPlaceholders && Value(shape, Presentation + "class") is not null ||
-                        True(Value(shape, Presentation + "placeholder"))) continue;
+                        True(Value(shape, Presentation + "placeholder")) || skipShape?.Invoke(entry) == true) continue;
                     if (++sequence > SlideObjectTree.MaximumObjects)
                         throw new InvalidDataException("ODP 超出幻灯片对象数量预算。");
                     var id = Identity(shape, $"{key}:shape:{sequence}", "works-object-");

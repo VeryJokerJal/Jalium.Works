@@ -24,7 +24,16 @@ public sealed class PresentationPrintSetup : Control
         ArgumentNullException.ThrowIfNull(snapshot);
         if (snapshot.Document is not PresentationDocument deck)
             throw new ArgumentException("请选择演示文稿。", nameof(snapshot));
-        _form = new Form(snapshot, deck, initial ?? new(), dpi);
+        initial ??= deck.HandoutMaster is { HandoutFrames.IsEmpty: false } handout
+            ? new PresentationPrintOptions
+            {
+                SlidesPerHandout = handout.HandoutFrames.Length,
+                HandoutOrder = handout.HandoutFrames.SequenceEqual(handout.OrderedHandoutFrames(columns: true)) &&
+                    !handout.HandoutFrames.SequenceEqual(handout.OrderedHandoutFrames(columns: false))
+                    ? PresentationHandoutOrder.Columns : PresentationHandoutOrder.Rows
+            }
+            : new();
+        _form = new Form(snapshot, deck, initial, dpi);
         if (_fields is not null) _fields.DataContext = _form;
     }
 
@@ -76,9 +85,9 @@ public sealed class PresentationPrintSetup : Control
             UseMaster = initial.UseMaster;
             ShowSlideNumbers = initial.ShowSlideNumbers;
             PageNumbers = initial.ShowPageNumbers switch { true => 1, false => 2, _ => 0 };
-            var notes = deck.NotesPaper ?? PresentationDocument.DefaultNotesPaper;
-            var paper = initial.Paper ?? (initial.Layout == PresentationPrintLayout.Slides
-                ? new PresentationPrintPaper(deck.Width, deck.Height) : new(notes.Width, notes.Height));
+            var size = initial.Layout == PresentationPrintLayout.Slides ? new PresentationPageSize(deck.Width, deck.Height)
+                : deck.PrintPaper(initial.Layout == PresentationPrintLayout.Handouts);
+            var paper = initial.Paper ?? new(size.Width, size.Height);
             PaperWidth = Millimeters(paper.Width);
             PaperHeight = Millimeters(paper.Height);
             Orientation = paper.Width >= paper.Height ? 0 : 1;

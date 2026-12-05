@@ -139,7 +139,7 @@ public static partial class DocumentOutput
         {
             var outline = new FixedPagePaint(Color("#9DAAB0", FixedPageColor.White), .55f);
             canvas.DrawRect(PrintRect(visible), outline);
-            if (job.Options.Layout == PresentationPrintLayout.Handouts && job.Options.SlidesPerHandout == 3)
+            if (job.Options.Layout == PresentationPrintLayout.Handouts && job.Options.SlidesPerHandout == 3 && !job.UsesHandoutFrames)
             {
                 float start = (float)(layout.Body.X + layout.Body.Width - placement.Bounds.Width);
                 float end = (float)(layout.Body.X + layout.Body.Width);

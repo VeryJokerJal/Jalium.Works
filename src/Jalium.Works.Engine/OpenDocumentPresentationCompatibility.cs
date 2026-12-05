@@ -16,6 +16,9 @@ internal static partial class OpenDocumentPresentation
         if (document.Design is { } catalog && catalog.Layouts.Length + document.Slides.Where(slide => slide.Design is { ShowMasterArtwork: false })
             .Select(slide => slide.Design!.LayoutId).Distinct().Count() >= MaximumMasters)
             Loss("EXPORT-ODP-MASTER-LIMIT", "母版与主题", "超出 ODP 写入预算的母版图形会作为普通幻灯片对象保存。超出预算的未用母版会省略。");
+        if ((document.NotesMaster?.Artwork ?? []).Concat(document.HandoutMaster?.Artwork ?? [])
+            .Any(item => item.Crop is not null || item.HasPictureOutline || item.OriginalPictureAssetId is not null))
+            Loss("EXPORT-ODP-PRINT-ARTWORK", "打印母版", "母版图片将按原始画幅写入，裁剪、轮廓和附带的原图可能简化。");
         for (int index = 0; index < document.Slides.Length; index++)
         {
             var slide = document.Slides[index];
