@@ -44,7 +44,7 @@ public sealed class CellFontPreviewSurface : FrameworkElement
         var style = sample.Style with
         {
             HorizontalAlignment = CellHorizontalAlignment.Center, VerticalAlignment = CellVerticalAlignment.Center,
-            Indent = 0, WrapText = false, ShrinkToFit = true, TextRotation = 0,
+            Indent = 0, WrapText = sample.RichText is not null, ShrinkToFit = sample.RichText is null, TextRotation = 0,
             PointSize = Math.Min(36, sample.Style.PointSize ?? 16)
         };
         WorksheetRichTextInput? rich = sample.RichText is { } runs ? new(runs, sample.Theme, sample.Palette) : null;

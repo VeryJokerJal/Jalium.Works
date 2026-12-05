@@ -66,7 +66,7 @@
             <StackPanel>
               <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                       BorderThickness="1" CornerRadius="8" Padding="9" Margin="0,0,0,11">
-                <works:CellFontPreview Height="55" Sample="{Binding Sample}" automation:AutomationProperties.Name="格内富文本预览" />
+                <works:CellFontPreview Height="76" Sample="{Binding Sample}" automation:AutomationProperties.Name="格内富文本预览" />
               </Border>
               <TextBox x:Name="PART_CellRichTextInput" Style="{StaticResource Works.Field}" MinHeight="90" MaxHeight="160"
                        Padding="9" AcceptsReturn="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" MaxLength="32767"
@@ -75,17 +75,17 @@
               <TextBlock Style="{StaticResource Works.SecondaryText}" Text="有选区时仅修改所选文字。" Margin="0,8,0,7" />
               <UniformGrid Columns="6" Margin="0,0,0,10">
                 <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="B" FontWeight="Bold"
-                                Command="{Binding Mark}" CommandParameter="Bold" AccessibleName="所选文字粗体" />
+                                Command="{Binding Mark}" CommandParameter="Bold" ToolTip="粗体" AccessibleName="所选文字粗体" />
                 <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="I" FontStyle="Italic"
-                                Command="{Binding Mark}" CommandParameter="Italic" AccessibleName="所选文字斜体" />
+                                Command="{Binding Mark}" CommandParameter="Italic" ToolTip="斜体" AccessibleName="所选文字斜体" />
                 <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="U"
-                                Command="{Binding Mark}" CommandParameter="Underline" AccessibleName="所选文字下划线" />
+                                Command="{Binding Mark}" CommandParameter="Underline" ToolTip="下划线" AccessibleName="所选文字下划线" />
                 <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="S"
-                                Command="{Binding Mark}" CommandParameter="Strike" AccessibleName="所选文字删除线" />
+                                Command="{Binding Mark}" CommandParameter="Strike" ToolTip="删除线" AccessibleName="所选文字删除线" />
                 <sdk:WorkButton Height="31" Margin="0,0,4,0" Content="x²"
-                                Command="{Binding Mark}" CommandParameter="Superscript" AccessibleName="所选文字上标" />
+                                Command="{Binding Mark}" CommandParameter="Superscript" ToolTip="上标" AccessibleName="所选文字上标" />
                 <sdk:WorkButton Height="31" Content="x₂"
-                                Command="{Binding Mark}" CommandParameter="Subscript" AccessibleName="所选文字下标" />
+                                Command="{Binding Mark}" CommandParameter="Subscript" ToolTip="下标" AccessibleName="所选文字下标" />
               </UniformGrid>
               <Grid Margin="0,0,0,8">
                 <Grid.ColumnDefinitions>
