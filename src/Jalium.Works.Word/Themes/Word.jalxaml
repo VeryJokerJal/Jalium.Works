@@ -1125,11 +1125,17 @@
                         <TextBox Style="{StaticResource Works.Field}" Height="30" Margin="0,7,0,0" IsReadOnly="True"
                                  Text="{Binding Pictures.LinkTarget, Mode=OneWay}" ToolTip="{Binding Pictures.LinkTarget}"
                                  automation:AutomationProperties.Name="链接图片地址" />
-                        <WrapPanel Margin="0,7,0,0">
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更新预览" Command="{Binding Pictures.RefreshLink}" Height="28" Margin="0,0,5,0" />
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更换来源" Command="{Binding Pictures.ChangeLink}" Height="28" Margin="0,0,5,0" />
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="转为嵌入" Command="{Binding Pictures.EmbedLink}" Height="28" />
-                        </WrapPanel>
+                        <Grid Margin="0,7,0,0">
+                          <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" />
+                          </Grid.ColumnDefinitions>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更新预览" Command="{Binding Pictures.RefreshLink}"
+                                          Height="28" MinWidth="0" Padding="4,0" Margin="0,0,5,0" />
+                          <sdk:WorkButton Grid.Column="1" Style="{StaticResource Works.Outline}" Content="更换来源" Command="{Binding Pictures.ChangeLink}"
+                                          Height="28" MinWidth="0" Padding="4,0" Margin="0,0,5,0" />
+                          <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.Outline}" Content="转为嵌入" Command="{Binding Pictures.EmbedLink}"
+                                          Height="28" MinWidth="0" Padding="4,0" />
+                        </Grid>
                       </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替代文字" Margin="0,0,0,5" />

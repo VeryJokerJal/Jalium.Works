@@ -39,6 +39,10 @@ public partial class WordEditor
         return marker;
     }
 
+    private static bool HasUncachedPictures(ImmutableArray<TextParagraph> paragraphs) =>
+        paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
+            (run.Picture ?? run.ContentControl?.Picture) is { LinkTarget: not null, AssetId: var asset } && asset == Guid.Empty));
+
     internal static TextPicture? ProjectedPicture(Inline inline) => inline.GetValue(ProjectedPictureProperty) as TextPicture;
     private static bool IsLiteralPictureCharacter(Run run) => run.GetValue(LiteralPictureCharacterProperty) is true;
 

@@ -240,7 +240,7 @@ public partial class WordEditor : DocumentPane
         var canvas = _editor as WordTextCanvas;
         canvas?.SetMinimumDocumentHeight(_paper is null ? 0 : Math.Max(0,
             PaperHeight - PaperPadding.Top - PaperPadding.Bottom - _paper.BorderThickness.Top - _paper.BorderThickness.Bottom));
-        canvas?.SetPictureAssets(document.Assets);
+        canvas?.SetPictureAssets(document.Assets, document.Assets.IsEmpty && HasUncachedPictures(document.Paragraphs));
         if (_displayed?.Paragraphs != document.Paragraphs)
         {
             canvas?.SetEquationPresence(document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Equation is not null)));

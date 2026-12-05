@@ -24,6 +24,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     private Rect _frameRegion = Rect.Empty;
     private Size _frameSize;
     private bool _positionsDirty = true;
+    private bool _hasPictureSlots;
     private (string Family, double AdvancePerEm)? _objectFont;
 
     internal string ObjectFontFamily => ObjectFont.Family;
@@ -62,7 +63,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     protected override Size MeasureOverride(Size availableSize)
     {
         _documentViewport = availableSize;
-        if (double.IsFinite(availableSize.Height) || _assets?.Count is null or 0)
+        if (double.IsFinite(availableSize.Height) || !_hasPictureSlots)
             return base.MeasureOverride(availableSize);
 
         // The outer ScrollViewer measures the paper without a height limit.
@@ -108,9 +109,12 @@ public sealed partial class WordTextCanvas : RichTextBox
         };
     }
 
-    internal void SetPictureAssets(IReadOnlyDictionary<Guid, RasterAsset>? assets)
+    internal void SetPictureAssets(IReadOnlyDictionary<Guid, RasterAsset>? assets, bool hasUncachedPictures = false)
     {
-        if (ReferenceEquals(_assets, assets)) return;
+        bool hasSlots = assets?.Count > 0 || hasUncachedPictures;
+        if (ReferenceEquals(_assets, assets) && _hasPictureSlots == hasSlots) return;
+        bool layoutChanged = _hasPictureSlots != hasSlots;
+        _hasPictureSlots = hasSlots;
         _assets = assets;
         if (assets is null)
         {
@@ -119,6 +123,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         }
         else _images.Update(assets);
         InvalidatePictures();
+        if (layoutChanged) InvalidateMeasure();
     }
 
     internal void InvalidatePictures()
@@ -164,7 +169,7 @@ public sealed partial class WordTextCanvas : RichTextBox
     {
         base.OnPostRender(drawingContext);
         DrawPresence(drawingContext);
-        bool hasMarkers = _hasEquations || _hasControls || _assets?.Count > 0;
+        bool hasMarkers = _hasEquations || _hasControls || _hasPictureSlots;
         if (_inlineTableSlots.Count == 0 && !hasMarkers || RenderSize.Width <= 0 || RenderSize.Height <= 0)
             return;
         var viewport = VisibleViewport();

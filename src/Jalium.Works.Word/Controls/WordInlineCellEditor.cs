@@ -159,7 +159,7 @@ public partial class WordEditor
             Foreground = editor.Foreground, FontSize = 10.75 * DipsPerPoint
         };
         var draft = new InlineCellDraft(session, cell, slot.Cell, flow, document.Assets, ViewStatus);
-        editor.SetPictureAssets(document.Assets);
+        editor.SetPictureAssets(document.Assets, document.Assets.IsEmpty && HasUncachedPictures(slot.Cell.Paragraphs));
         var styles = new TextStyleResolver(document.Styles);
         var tableStyle = new TextTableStyleResolver(document.TableStyles).ForTable(table).Resolve(slot);
         draft.Shading = tableStyle.Fill is { } fill && fill != TextTableStyleResolver.AutoFill ? UiState.Brush(fill) : null;
@@ -267,7 +267,7 @@ public partial class WordEditor
         editor.IsUndoEnabled = false;
         editor.SetCurrentValue(Control.BackgroundProperty, draft.Shading ?? _inlineCellBackground);
         editor.SetCurrentValue(RichTextBox.CaretBrushProperty, draft.Caret ?? _inlineCellCaret);
-        editor.SetPictureAssets(draft.Assets);
+        editor.SetPictureAssets(draft.Assets, draft.Assets.Count == 0 && HasUncachedPictures(draft.Paragraphs));
         editor.SetEquationPresence(draft.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.Equation is not null)));
         editor.SetControlPresence(draft.Paragraphs.Any(paragraph => paragraph.Runs.Any(run => run.ContentControl is not null)));
         editor.Document = draft.Flow;
