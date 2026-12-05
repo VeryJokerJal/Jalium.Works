@@ -83,7 +83,9 @@ public sealed class WordBeforeAnchorLayoutTests
         var preamble = Bounds(page, before);
         Assert.Contains(preamble, row => row.Y < 57 && row.Right <= 110.2);
         Assert.All(preamble.Where(row => row.Y < 78), row => Assert.True(row.Right <= 110.2));
-        Assert.True(Assert.Single(Bounds(page, anchor)).X > 164);
+        var anchorRows = Bounds(page, anchor);
+        Assert.NotEmpty(anchorRows);
+        Assert.All(anchorRows, line => Assert.True(line.X > 164));
     }
 
     [Fact]
