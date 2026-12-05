@@ -219,9 +219,18 @@ public static partial class DocumentOutput
                 var rotatedPageToDevice = rotation * _device;
                 var imageClip = clip.Intersect(RasterClip.Rectangle(left, top, width, height, rotatedPageToDevice));
                 if (imageClip.IsEmpty) return true;
+                if (picture.Asset is not { } asset)
+                {
+                    var bounds = FixedPageRect.Create(left, top, width, height);
+                    return Placeholder(bounds, WordPicturePlaceholderEdge) &&
+                        Placeholder(WordPicturePlaceholderInterior(bounds), WordPicturePlaceholderFill);
+
+                    bool Placeholder(FixedPageRect rect, uint color) =>
+                        RecordPath(Rectangle, Matrix3x2.CreateScale(rect.Width, rect.Height) *
+                            Matrix3x2.CreateTranslation(rect.Left, rect.Top) * rotation, color, imageClip, marks);
+                }
                 if (!ReserveWork(PngPageWriter.EstimateManagedImageTileWork(imageClip))) return false;
 
-                var asset = picture.Asset;
                 if (!_images.TryGetValue(asset.Id, out var image))
                 {
                     token.ThrowIfCancellationRequested();

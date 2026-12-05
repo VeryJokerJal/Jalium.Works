@@ -1008,6 +1008,8 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Content="插入表格" Command="{Binding InsertTableCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="插入图片" Command="{Binding Pictures.Insert}" Height="30" Padding="8,0" />
+                    <sdk:WorkButton Content="链接图片" Command="{Binding Pictures.InsertLinked}" Height="30" Padding="8,0"
+                                    AccessibleName="插入链接图片" />
                     <sdk:WorkButton Content="图形" Command="{Binding Figures.Toggle}" IsCurrent="{Binding Figures.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="图形" />
                     <sdk:WorkButton Content="图片属性" Command="{Binding Pictures.Toggle}" IsCurrent="{Binding Pictures.IsOpen}" Height="30" Padding="8,0"
@@ -1107,6 +1109,28 @@
                         </StackPanel>
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pictures.Position}" VerticalAlignment="Center" />
                       </DockPanel>
+                    </Border>
+                    <Border Visibility="{Binding Pictures.LinkVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8"
+                            Padding="9,8" Margin="0,0,0,12">
+                      <StackPanel>
+                        <DockPanel LastChildFill="True">
+                          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}"
+                                     Text="{Binding Pictures.LinkStatus}" VerticalAlignment="Center" />
+                          <StackPanel Orientation="Horizontal">
+                            <sdk:WorkGlyph Text="&#xE71B;" FontSize="14" Margin="0,0,6,0" Foreground="{DynamicResource Works.Accent}" />
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="图片来源" VerticalAlignment="Center" />
+                          </StackPanel>
+                        </DockPanel>
+                        <TextBox Style="{StaticResource Works.Field}" Height="30" Margin="0,7,0,0" IsReadOnly="True"
+                                 Text="{Binding Pictures.LinkTarget, Mode=OneWay}" ToolTip="{Binding Pictures.LinkTarget}"
+                                 automation:AutomationProperties.Name="链接图片地址" />
+                        <WrapPanel Margin="0,7,0,0">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更新预览" Command="{Binding Pictures.RefreshLink}" Height="28" Margin="0,0,5,0" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="更换来源" Command="{Binding Pictures.ChangeLink}" Height="28" Margin="0,0,5,0" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="转为嵌入" Command="{Binding Pictures.EmbedLink}" Height="28" />
+                        </WrapPanel>
+                      </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="替代文字" Margin="0,0,0,5" />
                     <TextBox Style="{StaticResource Works.Field}" Height="51" Padding="7" VerticalContentAlignment="Top" TextWrapping="Wrap"

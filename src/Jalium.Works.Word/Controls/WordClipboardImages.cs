@@ -137,7 +137,11 @@ public partial class WordEditor
 
     private void CopyPicture(TextPicture picture)
     {
-        if (Session?.Snapshot.Document is not TextDocument document || !document.Assets.TryGetValue(picture.AssetId, out var asset)) return;
+        if (Session?.Snapshot.Document is not TextDocument document || !document.Assets.TryGetValue(picture.AssetId, out var asset))
+        {
+            if (picture.LinkTarget is not null) SetStatus("更新图片来源后即可复制预览。");
+            return;
+        }
         try
         {
             WorksClipboardHost.CopyImage(new(asset, picture.AlternateText, picture.Crop, picture.Rotation % 360));

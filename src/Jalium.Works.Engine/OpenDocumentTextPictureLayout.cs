@@ -10,7 +10,7 @@ internal static partial class OpenDocumentText
 
     private sealed partial class Reader
     {
-        private TextPicture ReadPictureLayout(XElement frame, TextPicture picture, RasterAsset asset, bool allowFloating)
+        private TextPicture ReadPictureLayout(XElement frame, TextPicture picture, RasterAsset? asset, bool allowFloating)
         {
             var graphic = _styles.Get("graphic", Attr(frame, Draw + "style-name"));
             string kind = Attr(frame, Text + "anchor-type") ?? graphic[Text + "anchor-type"] ?? "paragraph";
@@ -30,8 +30,17 @@ internal static partial class OpenDocumentText
 
             if (graphic[Fo + "clip"] is not (null or "auto") and var clip)
             {
-                if (TryReadClip(clip, asset, out var crop)) picture = picture with { Crop = crop };
-                else Loss("ODT-PICTURE-CROP", "图片", "无法将部分图片裁剪区域映射到原图边缘。");
+                if (!TryReadClip(clip, out var crop))
+                    Loss("ODT-PICTURE-CROP", "图片", "无法将部分图片裁剪区域映射到原图边缘。");
+                else if (crop is not null)
+                {
+                    if (asset is null) picture = picture with { SourceCrop = crop };
+                    else
+                    {
+                        try { picture = picture with { Crop = ResolvePictureCrop(crop, asset) }; }
+                        catch (InvalidDataException error) { Loss("ODT-PICTURE-CROP", "图片", error.Message); }
+                    }
+                }
             }
 
             if (kind != "as-char")
@@ -133,7 +142,7 @@ internal static partial class OpenDocumentText
 
     private sealed partial class Writer
     {
-        private XElement PictureLayout(TextPicture picture, XElement frame, RasterAsset asset)
+        private XElement PictureLayout(TextPicture picture, XElement frame, RasterAsset? asset)
         {
             var properties = new XElement(Style + "graphic-properties");
             if (picture.Anchor is { } anchor)
@@ -144,8 +153,10 @@ internal static partial class OpenDocumentText
                 frame.SetAttributeValue(Draw + "z-index", anchor.ZOrder);
                 properties.Add(WriteAnchor(anchor));
             }
-            if (picture.Crop is { } crop)
+            if (picture.Crop is { } crop && asset is not null)
                 properties.Add(Attribute(Fo + "clip", WriteClip(crop, asset)));
+            else if (picture.SourceCrop is { } margins)
+                properties.Add(Attribute(Fo + "clip", WriteClip(margins)));
 
             double x = picture.Anchor?.X ?? 0, y = picture.Anchor?.Y ?? 0;
             if (picture.Anchor is not null)

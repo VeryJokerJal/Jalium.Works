@@ -91,16 +91,24 @@ internal static partial class OpenDocumentText
 
         private XElement Picture(TextPicture picture)
         {
-            var asset = document.Assets[picture.AssetId];
-            string path = $"Pictures/{asset.Id:N}.{(asset.Format == RasterFormat.Png ? "png" : "jpg")}";
-            _resources.TryAdd(path, (asset.Format == RasterFormat.Png ? "image/png" : "image/jpeg", asset.Bytes));
+            document.Assets.TryGetValue(picture.AssetId, out var asset);
+            string? path = null;
+            if (asset is not null)
+            {
+                path = $"Pictures/{asset.Id:N}.{(asset.Format == RasterFormat.Png ? "png" : "jpg")}";
+                _resources.TryAdd(path, (asset.Format == RasterFormat.Png ? "image/png" : "image/jpeg", asset.Bytes));
+            }
+            string? link = TextPictureLinks.Normalize(picture.LinkTarget);
+            if (link is not null && !Uri.TryCreate(link, UriKind.Absolute, out _)) link = "../" + link;
             var frame = new XElement(Draw + "frame", XmlId(picture.Id), Attribute(Draw + "name", IdentityPrefix + picture.Id.ToString("N")),
                 Attribute(Text + "anchor-type", "as-char"), LengthAttribute(Svg + "width", picture.Width),
                 LengthAttribute(Svg + "height", picture.Height),
-                new XElement(Draw + "image", Attribute(Link + "href", path), Attribute(Link + "type", "simple"),
-                    Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad")),
+                link is null ? null : Image(link), path is null ? null : Image(path),
                 picture.AlternateText.Length == 0 ? null : new XElement(Svg + "desc", picture.AlternateText));
             return PictureLayout(picture, frame, asset);
+
+            static XElement Image(string target) => new(Draw + "image", Attribute(Link + "href", target),
+                Attribute(Link + "type", "simple"), Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad"));
         }
     }
 

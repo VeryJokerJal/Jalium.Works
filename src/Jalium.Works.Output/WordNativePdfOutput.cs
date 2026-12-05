@@ -48,7 +48,9 @@ public static partial class DocumentOutput
             if (!TryGetNativeWordLayout(document, out var sections, out int remainingCharacters, managed))
                 return null;
             int total = CountPagesForRunningText(document, sections);
-            var pictures = managed && !document.Assets.IsEmpty ? new NativeWordPdfPictures(token) : null;
+            bool hasPictures = !document.Assets.IsEmpty || TextNavigation.Story(document)
+                .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture)?.LinkTarget is not null));
+            var pictures = managed && hasPictures ? new NativeWordPdfPictures(token) : null;
             var sink = new NativeTextPdfSink(title, $"Document {document.Id:D}, revision {snapshot.Revision}", managed, remainingCharacters,
                 _managedWordFonts?.UsesRegisteredAssets ?? false, pictures, allowShapedText: managed);
             var navigation = WordPdfNavigation.Create(document);
@@ -450,7 +452,20 @@ public static partial class DocumentOutput
                 float width = (float)frame.ImageWidth, height = (float)frame.ImageHeight;
                 float centerX = x + (float)frame.Width / 2, centerY = y + (float)frame.Height / 2;
                 double left = centerX - width / 2, top = centerY - height / 2;
-                var asset = picture.Asset;
+                double rotation = picture.Model.Rotation % 360;
+                if (picture.Asset is not { } asset)
+                {
+                    var interior = WordPicturePlaceholderInterior(FixedPageRect.Create((float)left, (float)top, width, height));
+                    page.Save();
+                    try
+                    {
+                        Rotate();
+                        page.FillRectangle(new(left, top, width, height), FixedPageColor.Pdf(WordPicturePlaceholderEdge));
+                        page.FillRectangle(new(interior.Left, interior.Top, interior.Width, interior.Height), FixedPageColor.Pdf(WordPicturePlaceholderFill));
+                    }
+                    finally { page.Restore(); }
+                    return;
+                }
                 var crop = picture.Model.Crop;
                 double sourceLeft = (float)((crop?.Left ?? 0) * asset.PixelWidth);
                 double sourceTop = (float)((crop?.Top ?? 0) * asset.PixelHeight);
@@ -469,18 +484,22 @@ public static partial class DocumentOutput
                 try { NativePdfSyntax.ValidateRectangle(bounds); }
                 catch (ArgumentOutOfRangeException) { throw new ManagedWordFontUnavailableException(); }
                 var image = ReadImage(asset, window);
-                double rotation = picture.Model.Rotation % 360;
                 page.Save();
                 try
                 {
-                    if (rotation != 0)
-                        page.Transform(Matrix3x2.CreateRotation((float)(rotation * Math.PI / 180), new(centerX, centerY)));
+                    Rotate();
                     if (crop is not null)
                         page.Clip(new NativePdfPath().MoveTo(left, top).LineTo(left + width, top)
                             .LineTo(left + width, top + height).LineTo(left, top + height).Close());
                     page.DrawImage(image, bounds);
                 }
                 finally { page.Restore(); }
+
+                void Rotate()
+                {
+                    if (rotation != 0)
+                        page.Transform(Matrix3x2.CreateRotation((float)(rotation * Math.PI / 180), new(centerX, centerY)));
+                }
             }
 
             private NativePdfImage ReadImage(RasterAsset asset, ImageWindow window)

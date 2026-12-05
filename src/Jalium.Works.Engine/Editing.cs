@@ -894,7 +894,7 @@ internal static class DocumentValidation
                         run.Format.Fonts?.IsValid == false || run.Format.ThemeColor?.IsValid == false ||
                         run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
                         throw new InvalidDataException("字符格式无效。");
-                    if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !assets.ContainsKey(picture.AssetId)
+                    if (run.Picture is { } picture && (run.Text.Length != 0 || !Unique(picture.Id) || !picture.HasValidSource(assets)
                         || !Dimension(picture.Width) || !Dimension(picture.Height) || !double.IsFinite(picture.Rotation)
                         || picture.AlternateText is null || picture.AlternateText.Length > 4096 || picture.Crop is { IsValid: false }
                         || picture.Anchor is { } anchor && (!allowFloatingPictures || !anchor.IsValid)
@@ -914,7 +914,7 @@ internal static class DocumentValidation
                         if (control.Block && (!allowFloatingPictures || paragraph.Runs.Length != 1))
                             throw new InvalidDataException("块级内容控件需要独立段落。");
                         TextContentControls.Validate(control);
-                        if (control.Picture is { } image && (!Unique(image.Id) || !assets.ContainsKey(image.AssetId) || !Dimension(image.Width) ||
+                        if (control.Picture is { } image && (!Unique(image.Id) || !image.HasValidSource(assets) || !Dimension(image.Width) ||
                             !Dimension(image.Height) || !double.IsFinite(image.Rotation) || image.Anchor is not null ||
                             image.AlternateText is null || image.AlternateText.Length > 4096 || image.Crop is { IsValid: false } ||
                             ++pictureCount > TextPictures.MaximumPictures))

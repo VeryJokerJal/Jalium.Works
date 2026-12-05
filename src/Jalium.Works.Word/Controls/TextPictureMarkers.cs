@@ -26,7 +26,7 @@ public partial class WordEditor
         if (run.Picture is not { } picture)
             return PresentRun(run);
 
-        Inline marker = canvas?.HasPictureAsset(picture.AssetId) == true
+        Inline marker = canvas is not null && (picture.LinkTarget is not null || canvas.HasPictureAsset(picture.AssetId))
             ? WordTextCanvas.CreatePictureSlot(picture, width)
             : new Run(PictureReplacement.ToString())
             {

@@ -196,36 +196,49 @@ internal static partial class OpenDocumentText
 
         private TextPicture? ReadPicture(XElement frame, bool allowFloating)
         {
-            string? href = Attr(frame.Element(Draw + "image"), Link + "href");
-            if (OpenDocumentPackage.ResourcePath(href) is not { } path)
+            RasterAsset? asset = null;
+            string? target = null;
+            foreach (var image in frame.Elements(Draw + "image"))
             {
-                Loss("ODT-PICTURE", "图片", "仅可将包内 PNG 或 JPEG 映射为可编辑图片。");
-                return null;
-            }
-            if (!_rasterParts.TryGetValue(path, out var asset))
-            {
-                var data = package.Resource(path, RasterAsset.MaximumImageBytes);
-                if (data is not null)
+                if (Attr(image, Link + "href") is not { Length: > 0 } href) continue;
+                if (OpenDocumentPackage.ResourcePath(href) is { } path)
+                    asset ??= ReadPictureAsset(path);
+                else
                 {
-                    try { asset = RasterAsset.Read(data); }
-                    catch (Exception error) when (error is InvalidDataException or NotSupportedException) { asset = null; }
+                    while (href.StartsWith("./", StringComparison.Ordinal)) href = href[2..];
+                    // The first parent segment escapes the root of the package.
+                    if (href.StartsWith("../", StringComparison.Ordinal))
+                        target ??= TextPictureLinks.Normalize(href[3..]);
+                    else if (Uri.TryCreate(href, UriKind.Absolute, out _))
+                        target ??= TextPictureLinks.Normalize(href);
                 }
-                _rasterParts[path] = asset;
             }
-            if (asset is null)
+            if (asset is null && target is null)
             {
-                Loss("ODT-PICTURE", path, "图片资源无法识别为受支持的 PNG 或 JPEG。");
+                Loss("ODT-PICTURE", "图片", "找不到受支持的图片资源或外部链接。");
                 return null;
             }
             if (++_pictureId > TextPictures.MaximumPictures) throw new InvalidDataException("ODT 图片数量超出预算。");
-            if (_assets.TryAdd(asset.Id, asset) && (_assetBytes += asset.Bytes.Length) > RasterAsset.MaximumTotalBytes)
+            if (asset is not null && _assets.TryAdd(asset.Id, asset) && (_assetBytes += asset.Bytes.Length) > RasterAsset.MaximumTotalBytes)
                 throw new InvalidDataException("ODT 图片资产超出读取预算。");
-            double width = Math.Clamp(Length(Attr(frame, Svg + "width"), asset.PixelWidth * .75), .01, 14_400);
-            double height = Math.Clamp(Length(Attr(frame, Svg + "height"), asset.PixelHeight * .75), .01, 14_400);
+            double width = Math.Clamp(Length(Attr(frame, Svg + "width"), asset is null ? 72 : asset.PixelWidth * .75), .01, 14_400);
+            double height = Math.Clamp(Length(Attr(frame, Svg + "height"), asset is null ? 48 : asset.PixelHeight * .75), .01, 14_400);
             string alternative = frame.Element(Svg + "desc")?.Value ?? frame.Element(Svg + "title")?.Value ?? "";
-            var picture = new TextPicture(Id(frame, $"picture:{_pictureId}"), asset.Id, width, height,
-                AlternateText: alternative.Length > 4096 ? alternative[..4096] : alternative);
+            var picture = new TextPicture(Id(frame, $"picture:{_pictureId}"), asset?.Id ?? Guid.Empty, width, height,
+                AlternateText: alternative.Length > 4096 ? alternative[..4096] : alternative) { LinkTarget = target };
             return ReadPictureLayout(frame, picture, asset, allowFloating);
+        }
+
+        private RasterAsset? ReadPictureAsset(string path)
+        {
+            if (_rasterParts.TryGetValue(path, out var asset)) return asset;
+            if (package.Resource(path, RasterAsset.MaximumImageBytes) is { } data)
+            {
+                try { asset = RasterAsset.Read(data); }
+                catch (Exception error) when (error is InvalidDataException or NotSupportedException) { }
+            }
+            _rasterParts[path] = asset;
+            return asset;
         }
     }
 

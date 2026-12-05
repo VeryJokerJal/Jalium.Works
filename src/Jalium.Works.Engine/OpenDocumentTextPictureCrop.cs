@@ -4,26 +4,35 @@ namespace Jalium.Works.Engine;
 
 internal static partial class OpenDocumentText
 {
-    private static bool TryReadClip(string value, RasterAsset asset, out ImageCrop? crop)
+    private static bool TryReadClip(string value, out TextPictureSourceCrop? crop)
     {
         crop = null;
         value = value.Trim();
         if (!value.StartsWith("rect(", StringComparison.Ordinal) || !value.EndsWith(')') || value.Length > 256) return false;
         var edges = value[5..^1].Split([' ', '\t', '\r', '\n', ','], StringSplitOptions.RemoveEmptyEntries);
         if (edges.Length != 4) return false;
-        var (width, height) = OriginalPictureSize(asset);
-        var result = new ImageCrop(Edge(3) / width, Edge(0) / height, Edge(1) / width, Edge(2) / height);
+        var result = new TextPictureSourceCrop(Edge(3), Edge(0), Edge(1), Edge(2));
         if (!result.IsValid) return false;
-        if (result.Left != 0 || result.Top != 0 || result.Right != 0 || result.Bottom != 0) crop = result;
+        if (result != new TextPictureSourceCrop(0, 0, 0, 0)) crop = result;
         return true;
 
-        double Edge(int index) => edges[index] == "auto" ? 0 : Length(edges[index]);
+        double Edge(int index) => edges[index] == "auto" ? 0 : Length(edges[index], double.NaN);
     }
 
     private static string WriteClip(ImageCrop crop, RasterAsset asset)
     {
         var (width, height) = OriginalPictureSize(asset);
-        return $"rect({Point(crop.Top * height)}, {Point(crop.Right * width)}, {Point(crop.Bottom * height)}, {Point(crop.Left * width)})";
+        return WriteClip(new TextPictureSourceCrop(crop.Left * width, crop.Top * height, crop.Right * width, crop.Bottom * height));
+    }
+
+    private static string WriteClip(TextPictureSourceCrop crop) =>
+        $"rect({Point(crop.Top)}, {Point(crop.Right)}, {Point(crop.Bottom)}, {Point(crop.Left)})";
+
+    internal static ImageCrop ResolvePictureCrop(TextPictureSourceCrop crop, RasterAsset asset)
+    {
+        var (width, height) = OriginalPictureSize(asset);
+        var normalized = new ImageCrop(crop.Left / width, crop.Top / height, crop.Right / width, crop.Bottom / height);
+        return normalized.IsValid ? normalized : throw new InvalidDataException("源图片尺寸无法容纳现有裁剪区域。");
     }
 
     private static (double Width, double Height) OriginalPictureSize(RasterAsset asset)

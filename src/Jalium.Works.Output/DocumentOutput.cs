@@ -1787,7 +1787,7 @@ public static partial class DocumentOutput
             {
                 var format = styles.EffectiveRun(run.Format, baseline, linked: link is not null);
                 var picture = run.Picture ?? run.ContentControl?.Picture;
-                var image = picture is null ? null : new InlinePicture(picture, assets[picture.AssetId]);
+                var image = picture is null ? null : new InlinePicture(picture, assets.GetValueOrDefault(picture.AssetId));
                 foreach (var range in TextScriptFontLayout.Split(run.Text, format))
                     yield return new TextPiece(range.Text, range.Family, (float?)format.PointSize ?? defaultSize,
                         FixedPageColor.Parse(format.Color, 0xff1b2823), format.Bold, format.Italic, format.Underline, image,
@@ -2026,7 +2026,7 @@ public static partial class DocumentOutput
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }
-        private record InlinePicture(TextPicture Model, RasterAsset Asset, TextPictureLayout Frame = default);
+        private record InlinePicture(TextPicture Model, RasterAsset? Asset, TextPictureLayout Frame = default);
         private record TextLine(List<GlyphPiece> Spans, float Width, float Ascent, float Height, int JustificationSlots, bool EndsParagraph,
             ComplexLine? Complex = null, int SourceEnd = -1)
         {

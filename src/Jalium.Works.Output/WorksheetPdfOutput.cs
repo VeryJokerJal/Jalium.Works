@@ -201,7 +201,7 @@ public static partial class DocumentOutput
                 float width = (float)frame.ImageWidth, height = (float)frame.ImageHeight;
                 Save();
                 if (picture.Model.Rotation % 360 != 0) Rotate((float)(picture.Model.Rotation % 360), centerX, centerY);
-                Raster(FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height), picture.Asset,
+                Raster(FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height), picture.Asset!,
                     picture.Model.Crop, monochrome: false);
                 Restore();
             }

@@ -268,6 +268,11 @@ public sealed partial class WordTextCanvas : RichTextBox
         var slot = frame.Slot;
         if (_images.Get(picture.AssetId) is not { } bitmap)
         {
+            if (picture.LinkTarget is not null)
+            {
+                DrawLinkedPicturePlaceholder(context, frame, selected);
+                return;
+            }
             var icon = new FormattedText(WordEditor.PictureReplacement.ToString(), ObjectFontFamily, Math.Min(15, slot.Height - 2))
             {
                 Foreground = PictureAccent()
@@ -299,6 +304,45 @@ public sealed partial class WordTextCanvas : RichTextBox
                 context.DrawLine(pen, boundary.BottomRight, boundary.BottomLeft);
                 context.DrawLine(pen, boundary.BottomLeft, boundary.TopLeft);
             }
+        }
+        finally { context.Pop(); }
+    }
+
+    private void DrawLinkedPicturePlaceholder(DrawingContext context, PictureFrame frame, bool selected)
+    {
+        var boundary = frame.Bounds;
+        var ink = PictureAccent();
+        var paper = TryFindResource("Works.Paper") as Brush ?? UiState.Brush("#F3F6F4");
+        context.PushClip(new RectangleGeometry(frame.Slot));
+        try
+        {
+            context.DrawRectangle(paper, null, boundary);
+            var line = new Pen(ink, selected ? 1.5 : .8);
+            context.DrawLine(line, boundary.TopLeft, boundary.TopRight);
+            context.DrawLine(line, boundary.TopRight, boundary.BottomRight);
+            context.DrawLine(line, boundary.BottomRight, boundary.BottomLeft);
+            context.DrawLine(line, boundary.BottomLeft, boundary.TopLeft);
+            if (boundary.Width < 28 || boundary.Height < 22) return;
+
+            const double inset = 7;
+            context.PushClip(new RectangleGeometry(boundary));
+            try
+            {
+                var title = new FormattedText("链接图片 · 无预览", "Segoe UI", 11)
+                {
+                    Foreground = ink, MaxTextWidth = boundary.Width - 2 * inset, Trimming = TextTrimming.CharacterEllipsis
+                };
+                context.DrawText(title, new Point(boundary.Left + inset, boundary.Top + 5));
+                if (boundary.Height >= 41 && !string.IsNullOrWhiteSpace(frame.Picture.AlternateText))
+                {
+                    var label = new FormattedText(frame.Picture.AlternateText, "Segoe UI", 11)
+                    {
+                        Foreground = ink, MaxTextWidth = boundary.Width - 2 * inset, Trimming = TextTrimming.CharacterEllipsis
+                    };
+                    context.DrawText(label, new Point(boundary.Left + inset, boundary.Top + 22));
+                }
+            }
+            finally { context.Pop(); }
         }
         finally { context.Pop(); }
     }

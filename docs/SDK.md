@@ -94,6 +94,19 @@ Word 的 `SetTextFigure`、`GroupTextFigures`、`UngroupTextFigure` 和 `AlignTe
 
 `WordSdk.ProofreadAsync` 返回带文档、修订、段落和字符范围的建议。宿主可用 `IWordProofingProvider` 提供拼写、语法、自动更正、同义词和语言检测。建议通过 `WordSdk.AcceptProofingSuggestion` 进入可撤销的文档编辑，校验当前修订和原文，维护现有批注锚点。Word 默认提供有限的离线规则；宿主可通过字典流接口读取和保存个人词典。
 
+## Word 链接图片
+
+`WordSdk.InsertLinkedPicture` 在正文的 UTF-16 位置插入链接 PNG 或 JPEG。尺寸以磅为单位，可同时传入原始预览字节。链接接受文件路径、HTTP(S) 地址或相对于文档目录的路径。`ReadLinkedPictureAsync` 显式读取来源，`UpdateLinkedPicture` 写入新预览并可更换地址，`EmbedLinkedPicture` 将现有预览转为嵌入图片。更新和嵌入都可撤销。
+
+```csharp
+var source = new Uri(Path.GetFullPath("plan.png")).AbsoluteUri;
+var preview = await WordSdk.ReadLinkedPictureAsync(source);
+WordSdk.InsertLinkedPicture(word, new TextRangePoint(paragraphId, 0), source,
+    width: 144, height: 90, preview: preview, alternateText: "平面图");
+```
+
+DOCX 使用外部图片关系和可选的嵌入预览，ODT 在同一图片边框内记录链接和可选的替代预览。JWORK 保存同一模型。打开、排版和导出时使用现有预览，缺少预览的图片按原尺寸占位。ODT 图片以物理长度存储裁剪边缘。缺少预览时，原裁剪可随 ODT 或 JWORK 保存，更新图片后转换成百分比。 [DOCX 图片引用](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.blip) · [ODF 图片元素](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html#element-draw_image)
+
 ## Word 文件与模板
 
 `WordSdk.OpenAsync` 根据主部件识别 DOCX、DOCM、DOTX 和 DOTM。`WorksSession.SourceFormat` 返回实际格式。使用 `SaveAsync` 或 `SaveCopyAsync` 写入所选格式。桌面可从模板页的「从本地模板新建」打开 DOTX、DOTM 或 DOT，SDK 可从路径调用 `CreateFromTemplateAsync`，也可用 `CreateFromTemplate` 从已打开的模板会话创建文档。

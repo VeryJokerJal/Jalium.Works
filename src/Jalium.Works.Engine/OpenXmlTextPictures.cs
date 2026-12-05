@@ -32,9 +32,9 @@ internal static partial class OpenXmlFormat
             var picture = Child(graphic, "pic");
             var imageProperties = Child(picture, "blipFill");
             var blip = Child(imageProperties, "blip");
-            if (frame is null || picture is null || EmbedId(blip) is not { } id || package.Related(part, "image", id) is not { } imagePart)
+            if (frame is null || picture is null || blip is null)
             {
-                notices.Add(Loss("DOC-PICTURE", part, "链接图片或未识别的绘图对象仅随原件保留。"));
+                notices.Add(Loss("DOC-PICTURE", part, "未识别的绘图对象仅随原件保留。"));
                 return null;
             }
             if (_count >= TextPictures.MaximumPictures)
@@ -42,7 +42,22 @@ internal static partial class OpenXmlFormat
                 notices.Add(Loss("DOC-PICTURE-BUDGET", part, "图片对象超出文档预算，其余图片仍随原件保留。"));
                 return null;
             }
-            if (LoadAsset(imagePart) is not { } asset) return null;
+            var linkedId = blip.Attributes().FirstOrDefault(attribute => attribute.Name.LocalName == "link" &&
+                (attribute.Name.Namespace == R || attribute.Name.NamespaceName == StrictRelationship.TrimEnd('/')))?.Value;
+            string? link = null;
+            if (linkedId is not null)
+            {
+                link = TextPictureLinks.Normalize(package.ExternalRelationship(part, linkedId, "image"));
+                if (link is not null) package.PreserveExternal(part, linkedId);
+                else notices.Add(Loss("DOC-PICTURE-LINK", part, "图片的外部引用缺失或使用了不支持的位置。"));
+            }
+            string? imagePart = EmbedId(blip) is { } embeddedId ? package.Related(part, "image", embeddedId) : null;
+            var asset = imagePart is null ? null : LoadAsset(imagePart);
+            if (link is null && asset is null)
+            {
+                if (linkedId is null && imagePart is null) notices.Add(Loss("DOC-PICTURE", part, "找不到图片资源。"));
+                return null;
+            }
 
             TextPictureAnchor? anchor = null;
             if (floating is not null)
@@ -64,18 +79,19 @@ internal static partial class OpenXmlFormat
             var clip = Child(imageProperties, "srcRect");
             var crop = clip is null ? null : new ImageCrop(Number(Attr(clip, "l")) / 100_000, Number(Attr(clip, "t")) / 100_000,
                 Number(Attr(clip, "r")) / 100_000, Number(Attr(clip, "b")) / 100_000);
-            double width = Number(Attr(extent, "cx"), Emu(asset.PixelWidth * .75)) / EmuPerPoint;
-            double height = Number(Attr(extent, "cy"), Emu(asset.PixelHeight * .75)) / EmuPerPoint;
+            double width = Number(Attr(extent, "cx"), Emu(asset is null ? 72 : asset.PixelWidth * .75)) / EmuPerPoint;
+            double height = Number(Attr(extent, "cy"), Emu(asset is null ? 48 : asset.PixelHeight * .75)) / EmuPerPoint;
             string alternative = Attr(options, "descr") ?? Attr(Child(Child(picture, "nvPicPr"), "cNvPr"), "descr") ?? Attr(options, "title") ?? "";
             if (crop is { IsValid: false } || width is <= 0 or > 14_400 || height is <= 0 or > 14_400
                 || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true"
-                || geometry is not (null or "rect") || blip?.HasElements == true || Attr(blip, "link") is not null
+                || geometry is not (null or "rect") || blip?.HasElements == true
                 || Child(imageProperties, "tile") is not null || Child(options, "hlinkClick") is not null)
-                notices.Add(Loss("DOC-PICTURE-STYLE", imagePart, "图片的特殊裁剪、翻转、链接或其他效果仍随原件保留。"));
+                notices.Add(Loss("DOC-PICTURE-STYLE", imagePart ?? part, "图片的特殊裁剪、翻转或其他效果仍随原件保留。"));
             _count++;
-            return new TextPicture(package.Identity(WordPictureKey(paragraphId, index)), asset.Id, Math.Clamp(width, .01, 14_400),
+            return new TextPicture(package.Identity(WordPictureKey(paragraphId, index)), asset?.Id ?? Guid.Empty, Math.Clamp(width, .01, 14_400),
                 Math.Clamp(height, .01, 14_400), crop is { IsValid: true } && crop != new ImageCrop(0, 0, 0, 0) ? crop : null,
-                Number(Attr(transform, "rot")) / 60_000, alternative[..Math.Min(alternative.Length, 4096)]) { Anchor = anchor };
+                Number(Attr(transform, "rot")) / 60_000, alternative[..Math.Min(alternative.Length, 4096)])
+            { Anchor = anchor, LinkTarget = link };
         }
 
         internal RasterAsset? LoadAsset(string imagePart)
@@ -128,21 +144,39 @@ internal static partial class OpenXmlFormat
     private sealed class WordPictureWriter(PackageWriter package, ImmutableDictionary<Guid, RasterAsset> assets)
     {
         private readonly Dictionary<Guid, (string Id, string Type, string Target)> _relations = [];
+        private readonly Dictionary<string, (string Id, string Type, string Target)> _links = new(StringComparer.Ordinal);
         private int _index;
 
         internal IEnumerable<(string Id, string Type, string Target)> Relationships => _relations.Values;
-        internal XAttribute[] Namespaces => _relations.Count == 0 ? [] :
+        internal IEnumerable<(string Id, string Type, string Target)> ExternalRelationships => _links.Values;
+        internal XAttribute[] Namespaces => _relations.Count == 0 && _links.Count == 0 ? [] :
             [new(XNamespace.Xmlns + "wp", WordDrawing), new(XNamespace.Xmlns + "a", A), new(XNamespace.Xmlns + "pic", DrawingPicture)];
 
         internal XElement Write(TextPicture picture, Guid paragraphId, int index, double? watermarkOpacity = null, int? globalId = null)
         {
             package.Identity(WordPictureKey(paragraphId, index), picture.Id);
-            if (!_relations.TryGetValue(picture.AssetId, out var relationship))
+            var blip = new XElement(A + "blip");
+            if (assets.TryGetValue(picture.AssetId, out var asset))
             {
-                string name = package.Raster("word/media", assets[picture.AssetId]);
-                relationship = ($"rIdPicture{_relations.Count + 1}", "image", "media/" + name);
-                _relations.Add(picture.AssetId, relationship);
+                if (!_relations.TryGetValue(asset.Id, out var relationship))
+                {
+                    string name = package.Raster("word/media", asset);
+                    relationship = ($"rIdPicture{_relations.Count + 1}", "image", "media/" + name);
+                    _relations.Add(asset.Id, relationship);
+                }
+                blip.Add(new XAttribute(R + "embed", relationship.Id));
             }
+            if (TextPictureLinks.Normalize(picture.LinkTarget) is { } target)
+            {
+                if (!_links.TryGetValue(target, out var relationship))
+                {
+                    relationship = ($"rIdPictureLink{_links.Count + 1}", "image", target);
+                    _links.Add(target, relationship);
+                }
+                blip.Add(new XAttribute(R + "link", relationship.Id));
+            }
+            if (watermarkOpacity is { } opacity)
+                blip.Add(new XElement(A + "alphaModFix", new XAttribute("amt", (int)Math.Round(opacity * 100_000))));
             int docId = globalId ?? ++_index;
             long width = Math.Max(1, Emu(picture.Width)), height = Math.Max(1, Emu(picture.Height));
             string label = watermarkOpacity is null ? $"Picture {docId}" : "Jalium Watermark";
@@ -150,8 +184,7 @@ internal static partial class OpenXmlFormat
                 new XElement(DrawingPicture + "nvPicPr",
                     new XElement(DrawingPicture + "cNvPr", new XAttribute("id", 0), new XAttribute("name", label)),
                     new XElement(DrawingPicture + "cNvPicPr")),
-                new XElement(DrawingPicture + "blipFill", new XElement(A + "blip", new XAttribute(R + "embed", relationship.Id),
-                    watermarkOpacity is { } opacity ? new XElement(A + "alphaModFix", new XAttribute("amt", (int)Math.Round(opacity * 100_000))) : null),
+                new XElement(DrawingPicture + "blipFill", blip,
                     picture.Crop is { } crop ? new XElement(A + "srcRect",
                         Percent("l", crop.Left), Percent("t", crop.Top), Percent("r", crop.Right), Percent("b", crop.Bottom)) : null,
                     new XElement(A + "stretch", new XElement(A + "fillRect"))),

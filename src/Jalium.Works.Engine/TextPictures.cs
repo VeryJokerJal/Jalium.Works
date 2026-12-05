@@ -3,12 +3,31 @@ using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
-/// <summary>An embedded image. Width and height are expressed in points.</summary>
+/// <summary>An embedded or linked image. Width and height are expressed in points.</summary>
 public sealed record TextPicture(Guid Id, Guid AssetId, double Width, double Height, ImageCrop? Crop = null,
     double Rotation = 0, string AlternateText = "")
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextPictureAnchor? Anchor { get; init; }
+
+    /// <summary>External image URI. Relative targets are based on the document's location.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? LinkTarget { get; init; }
+
+    /// <summary>Absolute source margins in points, retained until an image with known dimensions is available.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextPictureSourceCrop? SourceCrop { get; init; }
+
+    internal bool HasValidSource(ImmutableDictionary<Guid, RasterAsset> assets) =>
+        (LinkTarget is null || TextPictureLinks.Normalize(LinkTarget) is not null) &&
+        (AssetId == Guid.Empty ? LinkTarget is not null : assets.ContainsKey(AssetId)) &&
+        (SourceCrop is null || LinkTarget is not null && AssetId == Guid.Empty && Crop is null && SourceCrop.IsValid);
+
+    internal TextPicture WithPreview(RasterAsset source)
+    {
+        var crop = SourceCrop is { } margins ? OpenDocumentText.ResolvePictureCrop(margins, source) : Crop;
+        return this with { AssetId = source.Id, Crop = crop, SourceCrop = null };
+    }
 
     public TextPictureLayout Layout(double maximumWidth, double maximumHeight)
     {
@@ -18,6 +37,13 @@ public sealed record TextPicture(Guid Id, Guid AssetId, double Width, double Hei
         double scale = Math.Min(1, Math.Min(maximumWidth / width, maximumHeight / height));
         return new(width * scale, height * scale, Width * scale, Height * scale);
     }
+}
+
+/// <summary>Physical source margins for a linked image without a local preview.</summary>
+public sealed record TextPictureSourceCrop(double Left, double Top, double Right, double Bottom)
+{
+    internal bool IsValid => Valid(Left) && Valid(Top) && Valid(Right) && Valid(Bottom);
+    private static bool Valid(double value) => value >= 0 && double.IsFinite(value);
 }
 
 public readonly record struct TextPictureLayout(double Width, double Height, double ImageWidth, double ImageHeight);

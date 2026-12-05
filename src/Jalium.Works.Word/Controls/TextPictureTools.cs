@@ -9,7 +9,7 @@ namespace Jalium.Works.Word;
 
 public partial class WordEditor
 {
-    private async Task InsertPictureAsync()
+    private async Task InsertPictureAsync(bool linked = false)
     {
         if (!CanEdit || Session is not { } session || session.Snapshot.Document is not TextDocument document
             || Window.GetWindow(this) is not { } window || !_tools.Pictures.Commit())
@@ -24,7 +24,7 @@ public partial class WordEditor
 
         var dialog = new Microsoft.Win32.OpenFileDialog
         {
-            Title = "插入正文图片",
+            Title = linked ? "插入链接图片" : "插入正文图片",
             Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg"
         };
         if (dialog.ShowDialog(window) != true)
@@ -46,12 +46,17 @@ public partial class WordEditor
                 height = 360;
             }
             var picture = new TextPicture(Guid.NewGuid(), asset.Id, width, height,
-                AlternateText: System.IO.Path.GetFileNameWithoutExtension(dialog.FileName));
+                AlternateText: System.IO.Path.GetFileNameWithoutExtension(dialog.FileName))
+            {
+                LinkTarget = linked ? PictureFileUri(dialog.FileName) : null
+            };
             if (Execute(new SetParagraphPicture(paragraph.Id, picture, offset, asset)))
                 _tools.Pictures.Show(picture.Id);
         }
         catch (Exception error) { Report?.Invoke(error.Message); }
     }
+
+    private static string PictureFileUri(string path) => new Uri(System.IO.Path.GetFullPath(path)).AbsoluteUri;
 
     private void LocatePicture(Guid paragraphId, Guid pictureId)
     {
@@ -87,7 +92,7 @@ public partial class WordEditor
         private readonly WordEditor _owner;
         private ImmutableArray<Entry> _entries = [];
         private int _index;
-        private bool _isOpen, _loading, _changed;
+        private bool _isOpen, _loading, _changed, _readingLink;
         private string _name = "", _width = "", _height = "", _rotation = "";
         private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
         private string _anchorX = "0", _anchorY = "0";
@@ -99,18 +104,26 @@ public partial class WordEditor
         {
             _owner = owner;
             Insert = new(() => _ = owner.InsertPictureAsync(), () => owner.CanEdit);
+            InsertLinked = new(() => _ = owner.InsertPictureAsync(linked: true), () => owner.CanEdit);
+            RefreshLink = new(() => _ = UpdateLinkAsync(changeSource: false), CanEditLink);
+            ChangeLink = new(() => _ = UpdateLinkAsync(changeSource: true), CanEditLink);
+            EmbedLink = new(() =>
+            {
+                if (Commit() && Current is { } entry)
+                    owner.Execute(new SetParagraphPicture(entry.ParagraphId, entry.Picture with { LinkTarget = null }));
+            }, () => CanEditLink() && HasPreview);
             Toggle = new(() => { if (IsOpen) Close(); else Show(); }, () => !_entries.IsEmpty);
             CloseCommand = new(() => Close());
             Previous = new(() => Step(-1), () => _index > 0);
             Next = new(() => Step(1), () => _index + 1 < _entries.Length);
             Locate = new(() => { if (Current is { } entry) owner.LocatePicture(entry.ParagraphId, entry.Picture.Id); }, () => Current is not null);
             Copy = new(() => { if (Current is { } entry && Commit()) owner.CopyPicture(Current?.Picture ?? entry.Picture); },
-                () => Current is not null);
+                () => HasPreview);
             Apply = new(() => Commit(), () => owner.CanEdit && Current is not null && _changed);
             ResetCrop = new(() =>
             {
                 CropLeft = CropTop = CropRight = CropBottom = "0";
-                Commit();
+                Commit(resetSourceCrop: true);
             }, () => owner.CanEdit && Current is not null);
             Delete = new(() =>
             {
@@ -120,6 +133,10 @@ public partial class WordEditor
         }
 
         public WorksCommand Insert { get; }
+        public WorksCommand InsertLinked { get; }
+        public WorksCommand RefreshLink { get; }
+        public WorksCommand ChangeLink { get; }
+        public WorksCommand EmbedLink { get; }
         public WorksCommand Toggle { get; }
         public WorksCommand CloseCommand { get; }
         public WorksCommand Previous { get; }
@@ -135,6 +152,10 @@ public partial class WordEditor
         public bool IsReadOnly => !_owner.CanEdit;
         public bool IsEditable => _owner.CanEdit;
         public string Position => Current is null ? "" : $"第 {_index + 1} 张 · 共 {_entries.Length} 张";
+        public Visibility LinkVisibility => UiState.Visible(Current?.Picture.LinkTarget is not null);
+        public string LinkTarget => Current?.Picture.LinkTarget ?? "";
+        public string LinkStatus => _readingLink ? "正在读取…" : HasPreview ? "已有预览" : "等待预览";
+        private bool HasPreview => Current?.Picture.AssetId is { } asset && asset != Guid.Empty;
         public string AltText { get => _name; set => Change(ref _name, value); }
         public string Width { get => _width; set => Change(ref _width, value); }
         public string Height { get => _height; set => Change(ref _height, value); }
@@ -184,6 +205,56 @@ public partial class WordEditor
         public Visibility WrapDistanceVisibility => UiState.Visible(WrapIndex is 1 or 2);
         private Entry? Current => !_entries.IsEmpty && _index < _entries.Length ? _entries[_index] : null;
 
+        private bool CanEditLink() => _owner.CanEdit && !_readingLink && Current?.Picture.LinkTarget is not null;
+
+        private async Task UpdateLinkAsync(bool changeSource)
+        {
+            if (!CanEditLink() || !Commit() || Current is not { Picture.LinkTarget: { } source } entry ||
+                _owner.Session is not { } session)
+                return;
+
+            var documentPath = session.Path;
+            if (changeSource)
+            {
+                if (Window.GetWindow(_owner) is not { } window) return;
+                var dialog = new Microsoft.Win32.OpenFileDialog
+                {
+                    Title = "选择新的图片来源",
+                    Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg"
+                };
+                if (dialog.ShowDialog(window) != true) return;
+                source = PictureFileUri(dialog.FileName);
+            }
+
+            _readingLink = true;
+            Requery();
+            try
+            {
+                var asset = await WordSdk.ReadLinkedPictureAsync(source, documentPath);
+                if (!ReferenceEquals(_owner.Session, session) || !_owner.CanEdit || !Commit() ||
+                    session.Snapshot.Document is not TextDocument current ||
+                    current.Paragraphs.FirstOrDefault(paragraph => paragraph.Id == entry.ParagraphId)?.Runs
+                        .FirstOrDefault(run => run.Picture?.Id == entry.Picture.Id)?.Picture != entry.Picture)
+                {
+                    _owner.Report?.Invoke("图片发生了变化，请重新更新来源。");
+                    return;
+                }
+
+                var next = WordSdk.UpdatePicturePreview(entry.Picture, asset, changeSource ? source : null);
+                if (next == entry.Picture || _owner.Execute(new SetParagraphPicture(entry.ParagraphId, next, Asset: asset)))
+                    _owner.SetStatus("图片预览已更新");
+            }
+            catch (Exception error) when (error is not OutOfMemoryException)
+            {
+                _owner.Report?.Invoke($"无法更新图片来源。{error.Message}");
+            }
+            finally
+            {
+                _readingLink = false;
+                Requery();
+            }
+        }
+
         internal void Refresh(TextDocument document)
         {
             var previous = Current;
@@ -224,9 +295,9 @@ public partial class WordEditor
             return true;
         }
 
-        internal bool Commit()
+        internal bool Commit(bool resetSourceCrop = false)
         {
-            if (!_changed || !_owner.CanEdit || Current is not { } entry)
+            if ((!_changed && !resetSourceCrop) || !_owner.CanEdit || Current is not { } entry)
                 return true;
             if (!Number(Width, out double width) || width is < .01 or > 14_400 ||
                 !Number(Height, out double height) || height is < .01 or > 14_400 || !Number(Rotation, out double rotation))
@@ -248,6 +319,7 @@ public partial class WordEditor
             }
             var next = entry.Picture with { Width = width, Height = height, Rotation = rotation % 360,
                 Crop = crop == new ImageCrop(0, 0, 0, 0) ? null : crop, AlternateText = AltText };
+            if (next.Crop is not null || resetSourceCrop) next = next with { SourceCrop = null };
             if (WrapIndex > 0)
             {
                 double x = 0, y = 0;
@@ -297,7 +369,9 @@ public partial class WordEditor
         {
             Notify(nameof(IsReadOnly)); Notify(nameof(IsEditable)); Notify(nameof(Position));
             Notify(nameof(EditHorizontalOffset)); Notify(nameof(EditVerticalOffset));
-            Insert.Requery(); Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery(); Copy.Requery();
+            Notify(nameof(LinkVisibility)); Notify(nameof(LinkTarget)); Notify(nameof(LinkStatus));
+            Insert.Requery(); InsertLinked.Requery(); RefreshLink.Requery(); ChangeLink.Requery(); EmbedLink.Requery();
+            Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery(); Copy.Requery();
             Apply.Requery(); ResetCrop.Requery(); Delete.Requery();
         }
 

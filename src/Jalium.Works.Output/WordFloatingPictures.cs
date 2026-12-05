@@ -177,7 +177,7 @@ public static partial class DocumentOutput
                 float x = Coordinate(horizontal, frame.ImageWidth, anchor.X, anchor.HorizontalAlignment) + (float)((frame.ImageWidth - frame.Width) / 2);
                 float y = Coordinate(vertical, frame.ImageHeight, anchor.Y, anchor.VerticalAlignment) + (float)((frame.ImageHeight - frame.Height) / 2);
                 page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height),
-                    new InlinePicture(picture, document.Assets[picture.AssetId], frame)));
+                    new InlinePicture(picture, document.Assets.GetValueOrDefault(picture.AssetId), frame)));
             }
         }
 
@@ -205,6 +205,15 @@ public static partial class DocumentOutput
             }
         }
 
+        private const uint WordPicturePlaceholderEdge = 0xffa7b4ad;
+        private const uint WordPicturePlaceholderFill = 0xfff3f6f4;
+
+        private static FixedPageRect WordPicturePlaceholderInterior(FixedPageRect bounds)
+        {
+            float inset = Math.Min(.8f, Math.Min(bounds.Width, bounds.Height) / 4);
+            return FixedPageRect.Create(bounds.Left + inset, bounds.Top + inset, bounds.Width - 2 * inset, bounds.Height - 2 * inset);
+        }
+
         private void DrawTextPicture(FixedPageCanvas canvas, float x, float y, InlinePicture picture)
         {
             var frame = picture.Frame;
@@ -213,7 +222,14 @@ public static partial class DocumentOutput
             canvas.Save();
             if (picture.Model.Rotation % 360 != 0)
                 canvas.Rotate((float)(picture.Model.Rotation % 360), centerX, centerY);
-            DrawRaster(canvas, FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height), picture.Asset, picture.Model.Crop);
+            var bounds = FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height);
+            if (picture.Asset is { } asset)
+                DrawRaster(canvas, bounds, asset, picture.Model.Crop);
+            else
+            {
+                Fill(canvas, bounds, WordPicturePlaceholderEdge);
+                Fill(canvas, WordPicturePlaceholderInterior(bounds), WordPicturePlaceholderFill);
+            }
             canvas.Restore();
         }
     }

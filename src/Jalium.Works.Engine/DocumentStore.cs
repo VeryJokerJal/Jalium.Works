@@ -642,6 +642,10 @@ public static partial class DocumentStore
              anchored.Figures.Any(figure => figure.Anchor.Horizontal == TextPictureHorizontalReference.ParagraphContent)))
             notices.Add(new("EXPORT-DOCX-PICTURE-ANCHOR", "浮动对象", CompatibilityImpact.PotentialLoss,
                 "相对段落内容区的横向锚点在 Word 包格式中改用栏作为基准。"));
+        if (document is TextDocument linkedText && format.IsWordPackage() && TextNavigation.Story(linkedText)
+            .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture)?.SourceCrop is not null)))
+            notices.Add(new("EXPORT-DOCX-PICTURE-CROP", "图片", CompatibilityImpact.PotentialLoss,
+                "缺少原图尺寸，绝对裁剪无法写入 Word 包格式。更新图片预览后可保留裁剪。"));
         if (document is TextDocument rtf && format == DocumentFormat.Rtf)
             RichTextFormat.Preview(rtf, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)
@@ -656,7 +660,7 @@ public static partial class DocumentStore
                 !text.Assets.IsEmpty || text.HeaderFooter is not null || !text.Lists.IsEmpty
                 || !text.SectionBreaks.IsEmpty || text.FirstPageNumber is not null || !text.Notes.IsEmpty || !text.Figures.IsEmpty
                 || text.Styles is not null || text.Paragraphs.Any(p => p.Role != ParagraphRole.Body || p.Alignment != ParagraphAlignment.Left ||
-                    !p.Links.IsEmpty || !p.Bookmarks.IsEmpty || p.Runs.Any(run => run.Equation is not null || run.ContentControl is not null || run.Format != new TextFormat()))))
+                    !p.Links.IsEmpty || !p.Bookmarks.IsEmpty || p.Runs.Any(run => run.Picture is not null || run.Equation is not null || run.ContentControl is not null || run.Format != new TextFormat()))))
             notices.Add(new("EXPORT-TEXT", "正文", CompatibilityImpact.PotentialLoss, "纯文本会固定列表编号，把表格和公式转换为文本，并移除图片、样式和页面设置。"));
         if (document is TextDocument protectedText && format == DocumentFormat.Text &&
             (protectedText.EditingProtection is not null || !protectedText.EditableRanges.IsEmpty))

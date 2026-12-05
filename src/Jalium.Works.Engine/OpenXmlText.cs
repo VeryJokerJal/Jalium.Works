@@ -717,7 +717,7 @@ internal static partial class OpenXmlFormat
                 document.PageBackgroundColor is { } paperColor ? new XElement(W + "background", new XAttribute(W + "color", ColorValue(paperColor))) : null,
                 new XElement(W + "body", content, WriteSection(sectionIndex))));
         relationships.AddRange(pictures.Relationships);
-        package.Relationships(part, relationships, navigation.Relationships);
+        package.Relationships(part, relationships, navigation.Relationships.Concat(pictures.ExternalRelationships).ToArray());
         if (document.Styles is not null) package.Identity(StyleSheetIdentityKey, StyleSheetMarker);
         var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing, document.Styles);
         styles.Add(WriteWordTableStyles(document.TableStyles));
