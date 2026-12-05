@@ -1260,7 +1260,7 @@ WordSdk.SetTableFloatingPosition(word, tableId, new TextTableFloatingPosition(
     AllowOverlap: false));
 ```
 
-水平基准可用正文栏、页边距或页面，垂直基准可用锚点段落、页边距或页面。偏移和间距以磅为单位。省略 `AnchorParagraphId` 时从表格在正文中的位置取后续普通段落作为锚点。移动锚点段落时，表格随之换页并重新布局。DOCX 以原生 `w:tblpPr` 和 `w:tblOverlap` 保存，JWORK 保留编辑模型。页面视图、打印、PDF 和 PNG 共用环绕与分页。连续编辑按正文顺序显示表格。转存 ODT 或 RTF 时将表格放入正文流，并在保存预览中列出浮动定位差异。 [WordprocessingML 表格定位](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablepositionproperties?view=openxml-3.0.1) · [WordprocessingML 表格重叠](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableoverlap?view=openxml-3.0.1)
+水平基准可用正文栏、页边距或页面，垂直基准可用锚点段落、页边距或页面。偏移和间距以磅为单位。省略 `AnchorParagraphId` 时从表格在正文中的位置取后续普通段落作为锚点。移动锚点段落时，表格随之换页并重新布局。同页的较早段落和栏也按最终浮动位置排版。DOCX 以原生 `w:tblpPr` 和 `w:tblOverlap` 保存，JWORK 保留编辑模型。页面视图、打印、PDF 和 PNG 共用环绕与分页。连续编辑按正文顺序显示表格。转存 ODT 或 RTF 时将表格放入正文流，并在保存预览中列出浮动定位差异。 [WordprocessingML 表格定位](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablepositionproperties?view=openxml-3.0.1) · [WordprocessingML 表格重叠](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableoverlap?view=openxml-3.0.1)
 
 ### 命名样式与底纹
 

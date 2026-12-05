@@ -70,7 +70,7 @@ public static partial class DocumentOutput
                 var placed = new WordFigurePlacement(figure, number, x, y, clip);
                 var bounds = placed.Bounds;
                 page.Add(new(anchor, WordObjectBounds.FromSize((float)bounds.X, (float)bounds.Y,
-                    (float)bounds.Width, (float)bounds.Height), Figure: placed));
+                    (float)bounds.Width, (float)bounds.Height), Figure: placed, Owner: figure.AnchorParagraphId));
             }
         }
 

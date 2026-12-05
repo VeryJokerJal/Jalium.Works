@@ -351,8 +351,9 @@ public static partial class DocumentOutput
             LayoutText(drawing, document, layouts, pageCount ?? CountPagesForRunningText(document, layouts), navigation: _wordPdfNavigation);
         }
 
-        private int LayoutText(IWordCompatibilityDrawing? drawing, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,
-            WordAnchorLocator? anchors = null, ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null,
+        private int LayoutTextCore(IWordCompatibilityDrawing? drawing, TextDocument document, ImmutableArray<TextSectionLayout> layouts, int total,
+            WordBeforeAnchorPlan? earlyPlan, WordWrapSurvey? wrapSurvey, WordAnchorLocator? anchors = null,
+            ICollection<WordFigurePlacement>? figureLocations = null, IWordPageOutput? nativeOutput = null,
             WordPdfNavigation? navigation = null, WordTextPageLocator? textPage = null)
         {
             int sectionIndex = 0;
@@ -404,6 +405,7 @@ public static partial class DocumentOutput
                     if (!NextPage()) return pageNumber;
                 }
 
+                if (!RespectFloatAnchorFloor(paragraph.Id)) return pageNumber;
                 bool firstFragment = true;
                 foreach (var fragment in flow.Fragments)
                 {
@@ -447,6 +449,27 @@ public static partial class DocumentOutput
             WordBodyArea CurrentBodyArea() => new(left, width, columnTop, BodyBottom(), Math.Max(1, bottom - top - 32),
                 layouts[sectionIndex].DocumentGrid);
 
+            bool RespectFloatAnchorFloor(Guid owner)
+            {
+                if (earlyPlan?.MinimumSites.TryGetValue(owner, out var floor) != true) return true;
+                while (pageNumber < floor.Page || pageNumber == floor.Page && columnIndex < floor.Column)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!NextBodyColumn()) return false;
+                }
+                if (floor.IsOn(pageNumber, columnIndex)) position = Math.Max(position, floor.Top);
+                return true;
+            }
+
+            FloatingWordPage? StartAnchorBlock(FloatingWordPage? page, Guid owner)
+            {
+                if (page is null || !page.HasEarlyWrap(owner) && earlyPlan?.PlaceBelowBody != true) return page;
+                var prepared = page.Copy();
+                prepared.RemoveEarlyWrap(owner);
+                if (earlyPlan?.PlaceBelowBody == true) prepared.MinimumWrapTop = Math.Max(position, occupiedEnd);
+                return prepared;
+            }
+
             IEnumerable<TextTable> InlineTables(Guid? paragraph) =>
                 tables.At(null, paragraph).Where(table => table.FloatingPosition is null);
 
@@ -465,7 +488,7 @@ public static partial class DocumentOutput
             }
 
             void PlanFloatingTable(FloatingWordPage page, WordFloatingTableCursor pending, float anchorTop,
-                bool continuation, bool first)
+                bool continuation, bool first, Guid? owner = null)
             {
                 token.ThrowIfCancellationRequested();
                 var flow = pending.Flow;
@@ -500,13 +523,14 @@ public static partial class DocumentOutput
                     part = At(top);
                 if (part.Band is { } band)
                 {
-                    page.Add(new(flow.Wrap, WordObjectBounds.FromSize(x, y, flow.Width, band.Height), Table: band));
+                    page.Add(new(flow.Wrap, WordObjectBounds.FromSize(x, y, flow.Width, band.Height), Table: band, Owner: owner));
                     if (part.Next is { } next) page.TableContinuations.Add(pending with { Cursor = next });
                 }
                 else page.TableContinuations.Add(pending);
 
                 WordNestedPage At(float preferredY)
                 {
+                    if (owner is not null) preferredY = Math.Max(preferredY, page.MinimumWrapTop + (float)settings.DistanceTop);
                     var check = WordObjectBounds.FromSize(x, preferredY, flow.Width, Math.Min(height, Math.Max(0, end - preferredY)));
                     y = page.AvoidOverlap(flow.Wrap, check).Top;
                     float available = end - y;
@@ -545,9 +569,10 @@ public static partial class DocumentOutput
             IEnumerable<WordFloatingObject> NewFloatingObjects(FloatingWordPage? planned) =>
                 planned is null || ReferenceEquals(planned, floating) ? [] : planned.Objects.Skip(floating?.Objects.Count ?? 0);
 
-            bool CommitFloatingPage(FloatingWordPage? planned, IEnumerable<Guid> references, float end, bool first)
+            bool CommitFloatingPage(FloatingWordPage? planned, IEnumerable<Guid> references, float end, bool first, Guid? anchor = null)
             {
                 var added = NewFloatingObjects(planned);
+                wrapSurvey?.Observe(anchor, new(pageNumber, columnIndex, position), top, occupiedEnd, added);
                 float tableBottom = planned?.TableBottom ?? 0;
                 if (!ReserveBodyNotes(references.Concat(FloatingWordTableNotes(added)), Math.Max(end, tableBottom), first, commit: true))
                     throw new InvalidDataException("无法保留浮动表格和正文的脚注位置。");
@@ -567,26 +592,32 @@ public static partial class DocumentOutput
             bool RenderTrailingFloats()
             {
                 if (floating is null || !floatingTables.Contains(null)) return true;
-                var planned = floating.Copy();
+                if (!RespectFloatAnchorFloor(Guid.Empty)) return false;
+                var planned = StartAnchorBlock(floating, Guid.Empty);
+                if (ReferenceEquals(planned, floating)) planned = floating!.Copy();
                 foreach (var table in floatingTables[null])
-                    PlanFloatingTable(planned, PrepareFloatingTable(table), position + pendingSpace, continuation: false, first: position <= top);
-                return CommitFloatingPage(planned, [], position, position <= top);
+                    PlanFloatingTable(planned!, PrepareFloatingTable(table), position + pendingSpace, continuation: false,
+                        first: position <= top, owner: Guid.Empty);
+                return CommitFloatingPage(planned, [], position, position <= top, anchor: Guid.Empty);
             }
 
             FloatingWordPage? PlanParagraphFloats(FloatingWordPage? page, WordParagraphFlow flow, WordFlowFragment fragment,
                 WordBodyArea area, bool firstFragment, float start)
             {
-                bool placeFigures = firstFragment && figures.Contains(flow.Paragraph.Id);
-                bool placeTables = firstFragment && floatingTables.Contains(flow.Paragraph.Id);
-                if (page is null || !placeFigures && !placeTables && !fragment.Pieces.Any(piece =>
+                var owner = flow.Paragraph.Id;
+                bool placeFigures = firstFragment && figures.Contains(owner);
+                bool placeTables = firstFragment && floatingTables.Contains(owner);
+                var planned = StartAnchorBlock(page, owner);
+                if (planned is null || !placeFigures && !placeTables && !fragment.Pieces.Any(piece =>
                         piece.Picture?.Model.Anchor is { } anchor && !FollowsWordCharacter(anchor)))
-                    return page;
-                var planned = page.Copy();
+                    return planned;
+                if (ReferenceEquals(planned, page)) planned = planned.Copy();
                 PlaceParagraphPictures(planned, document, flow, fragment, setup, area, start);
                 if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, area.Left, area.Width, start, flow.Layout);
                 if (placeTables)
-                    foreach (var table in floatingTables[flow.Paragraph.Id])
-                        PlanFloatingTable(planned, PrepareFloatingTable(table), start, continuation: false, first: position <= top && columnIndex == 0);
+                    foreach (var table in floatingTables[owner])
+                        PlanFloatingTable(planned, PrepareFloatingTable(table), start, continuation: false,
+                            first: position <= top && columnIndex == 0, owner: owner);
                 return planned;
             }
 
@@ -616,7 +647,7 @@ public static partial class DocumentOutput
                     do
                     {
                         var attachment = pictures[nextPicture++];
-                        PlaceWordPicture(adjusted, attachment.Picture, flow.Layout, setup, area, start, paragraphHeight, site);
+                        PlaceWordPicture(adjusted, attachment.Picture, flow.Layout, setup, area, start, paragraphHeight, site, flow.Paragraph.Id);
                         wraps |= attachment.Wraps;
                     }
                     while (nextPicture < pictures.Count && pictures[nextPicture].Position == position);
@@ -650,7 +681,8 @@ public static partial class DocumentOutput
                     var area = CurrentBodyArea();
                     float start = position + (started ? 0 : above);
                     bool freshColumn = position <= columnTop && columnTop == top;
-                    var paragraphFloats = anchorsPending ? PlanParagraphFloats(floating, flow, fragment, area, firstFragment, start) : floating;
+                    var paragraphFloats = anchorsPending ? PlanParagraphFloats(floating, flow, fragment, area, firstFragment, start) :
+                        StartAnchorBlock(floating, flow.Paragraph.Id);
                     var (rows, complete, planned, placedPictures) = PlanFragmentRows(cursor, flow, area, paragraphFloats, start,
                         firstFragment, freshColumn, !started, nextPicture, measured);
                     if (rows.Count == 0)
@@ -660,7 +692,7 @@ public static partial class DocumentOutput
                             if (planned is not { HasWrap: true })
                                 throw new InvalidDataException("本页正文与对应脚注无法同时排下；请增大可印区域或缩短同一行的注释引用。");
                             // A wrapping object can occupy a whole column. Keep its anchor on that page and advance.
-                            if (!CommitFloatingPage(planned, [], start, first: true)) return false;
+                            if (!CommitFloatingPage(planned, [], start, first: true, anchor: flow.Paragraph.Id)) return false;
                             anchorsPending = false;
                             nextPicture = placedPictures;
                         }
@@ -668,7 +700,7 @@ public static partial class DocumentOutput
                         continue;
                     }
 
-                    if (!CommitFloatingPage(planned, rows.SelectMany(row => row.Notes), rows[^1].End, freshColumn))
+                    if (!CommitFloatingPage(planned, rows.SelectMany(row => row.Notes), rows[^1].End, freshColumn, flow.Paragraph.Id))
                         return false;
                     anchorsPending = false;
                     nextPicture = placedPictures;
@@ -766,6 +798,11 @@ public static partial class DocumentOutput
                         var flow = slot == index ? first : PrepareWordParagraph(paragraphLayout, document.Paragraphs[slot]);
                         var part = slot == index ? fragment : flow.Fragments[0];
                         bool firstPart = slot != index || firstFragment;
+                        if (earlyPlan?.MinimumSites.TryGetValue(flow.Paragraph.Id, out var floor) == true)
+                        {
+                            if (floor.IsOn(pageNumber, columnIndex)) y = Math.Max(y, floor.Top);
+                            else if (floor.IsAfter(new(pageNumber, columnIndex, y))) return false;
+                        }
                         y += slot == index ? above : Math.Max(previousSpace, flow.Above);
                         preview = PlanParagraphFloats(preview, flow, part, area, firstPart, y);
                         var (rows, complete, page, _) = PlanFragmentRows(new WordColumnCursor(part.Pieces), flow, area, preview,
@@ -1016,6 +1053,7 @@ public static partial class DocumentOutput
             bool BeginTextPage(bool showDecorations = true, bool continuationOnly = false)
             {
                 floating?.Clear();
+                if (earlyPlan is not null && showDecorations) floating?.AddEarlyWraps(earlyPlan.Pages[pageNumber]);
                 pageNotes?.Start(bottom - top, continuationOnly);
                 columnIndex = 0;
                 left = pageLeft;

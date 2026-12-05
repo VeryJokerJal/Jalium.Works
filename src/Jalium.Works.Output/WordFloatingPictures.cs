@@ -10,7 +10,10 @@ public static partial class DocumentOutput
         private readonly record struct WordAnchorSite(float X, float Top, float Height);
         private sealed record WordFloatingObject(TextPictureAnchor Anchor, WordObjectBounds Bounds,
             InlinePicture? Picture = null, WordFigurePlacement? Figure = null, WordWrapGeometry? WrapGeometry = null,
-            WordNestedBand? Table = null);
+            WordNestedBand? Table = null, Guid? Owner = null)
+        {
+            internal WordWrapExclusion Exclusion => new(Anchor, Bounds, WrapGeometry, Table is not null);
+        }
 
         private readonly record struct WordObjectBounds(float Left, float Top, float Right, float Bottom)
         {
@@ -25,15 +28,24 @@ public static partial class DocumentOutput
             internal List<WordFloatingObject> Objects { get; } = [];
             internal List<WordFloatingTableCursor> TableContinuations { get; } = [];
             internal float TableBottom { get; private set; }
-            internal bool HasWrap { get; private set; }
+            internal bool HasWrap => _hasPlacedWrap || _earlyWraps.Count != 0;
+            internal float MinimumWrapTop { get; set; } = float.NegativeInfinity;
+            private bool _hasPlacedWrap;
+            private readonly List<WordEarlyPlacement> _earlyWraps = [];
             private readonly List<WordWrapInterval> _obstacles = [];
             private readonly List<WordWrapInterval> _projected = [];
             private readonly List<WordWrapGeometry.Crossing> _crossings = [];
 
             internal FloatingWordPage Copy()
             {
-                var copy = new FloatingWordPage { HasWrap = HasWrap, TableBottom = TableBottom };
+                var copy = new FloatingWordPage
+                {
+                    _hasPlacedWrap = _hasPlacedWrap,
+                    TableBottom = TableBottom,
+                    MinimumWrapTop = MinimumWrapTop
+                };
                 copy.Objects.AddRange(Objects);
+                copy._earlyWraps.AddRange(_earlyWraps);
                 copy.TableContinuations.AddRange(TableContinuations);
                 return copy;
             }
@@ -47,19 +59,41 @@ public static partial class DocumentOutput
                 Objects.Clear();
                 TableContinuations.Clear();
                 TableBottom = 0;
-                HasWrap = false;
+                _hasPlacedWrap = false;
+                _earlyWraps.Clear();
+                MinimumWrapTop = float.NegativeInfinity;
             }
+
+            internal void AddEarlyWraps(IEnumerable<WordEarlyPlacement> placements) => _earlyWraps.AddRange(placements);
+
+            internal bool HasEarlyWrap(Guid paragraph) => _earlyWraps.Exists(item => item.Identity.Paragraph == paragraph);
+
+            internal void RemoveEarlyWrap(Guid paragraph) => _earlyWraps.RemoveAll(item => item.Identity.Paragraph == paragraph);
+
+            private WordWrapExclusion ExclusionAt(int index) => index < Objects.Count
+                ? Objects[index].Exclusion : _earlyWraps[index - Objects.Count].Exclusion;
 
             internal void Add(WordFloatingObject item)
             {
                 var anchor = item.Anchor;
                 var bounds = item.Table is null ? AvoidOverlap(anchor, item.Bounds) : item.Bounds;
-                var figure = item.Figure is { } placed ? placed with { Y = placed.Y + bounds.Top - item.Bounds.Top } : null;
-                var positioned = item with { Bounds = bounds, Figure = figure };
-                if (anchor.UsesContour) positioned = positioned with { WrapGeometry = WordWrapGeometry.Create(positioned) };
+                var positioned = At(bounds);
+                bool wraps = WrapsWordText(anchor);
+                if (item.Table is null && item.Owner is not null && wraps)
+                {
+                    float difference = MinimumWrapTop - positioned.Exclusion.Visible.Top + (float)anchor.DistanceTop;
+                    if (difference > 0) positioned = At(AvoidOverlap(anchor, bounds.MoveDown(difference)));
+                }
                 Objects.Add(positioned);
-                HasWrap |= WrapsWordText(anchor);
-                if (item.Table is not null) TableBottom = Math.Max(TableBottom, bounds.Bottom);
+                _hasPlacedWrap |= wraps;
+                if (item.Table is not null) TableBottom = Math.Max(TableBottom, positioned.Bounds.Bottom);
+
+                WordFloatingObject At(WordObjectBounds target)
+                {
+                    var figure = item.Figure is { } placed ? placed with { Y = placed.Y + target.Top - item.Bounds.Top } : null;
+                    var positioned = item with { Bounds = target, Figure = figure };
+                    return anchor.UsesContour ? positioned with { WrapGeometry = WordWrapGeometry.Create(positioned) } : positioned;
+                }
             }
 
             internal WordObjectBounds AvoidOverlap(TextPictureAnchor anchor, WordObjectBounds bounds)
@@ -83,9 +117,11 @@ public static partial class DocumentOutput
                 while (top < bottom)
                 {
                     float end = bottom, clear = top;
-                    foreach (var item in Objects)
+                    int count = Objects.Count + _earlyWraps.Count;
+                    for (int index = 0; index < count; index++)
                     {
-                        if (item.Table is null || item.Bounds.Right + item.Anchor.DistanceRight <= left ||
+                        var item = ExclusionAt(index);
+                        if (!item.Table || item.Bounds.Right + item.Anchor.DistanceRight <= left ||
                             item.Bounds.Left - item.Anchor.DistanceLeft >= right) continue;
                         float obstacleTop = item.Bounds.Top - (float)item.Anchor.DistanceTop;
                         float obstacleBottom = item.Bounds.Bottom + (float)item.Anchor.DistanceBottom;
@@ -108,18 +144,20 @@ public static partial class DocumentOutput
                     float clear = bottom;
                     bool largestOnly = false;
                     _obstacles.Clear();
-                    foreach (var item in Objects)
+                    int count = Objects.Count + _earlyWraps.Count;
+                    for (int index = 0; index < count; index++)
                     {
+                        var item = ExclusionAt(index);
                         var anchor = item.Anchor;
                         if (!WrapsWordText(anchor)) continue;
-                        var bounds = item.WrapGeometry?.Bounds ?? item.Bounds;
+                        var bounds = item.Visible;
                         float obstacleTop = bounds.Top - (float)anchor.DistanceTop;
                         float obstacleBottom = bounds.Bottom + (float)anchor.DistanceBottom;
                         if (bounds.Right + anchor.DistanceRight <= left || bounds.Left - anchor.DistanceLeft >= right ||
                             obstacleTop >= y + lineHeight || obstacleBottom <= y) continue;
 
                         int previous = _obstacles.Count;
-                        if (item.WrapGeometry is { } geometry)
+                        if (item.Shape is { } geometry)
                         {
                             geometry.Project(y - (float)anchor.DistanceBottom, y + lineHeight + (float)anchor.DistanceTop,
                                 _projected, _crossings);
@@ -259,12 +297,12 @@ public static partial class DocumentOutput
             foreach (var picture in pictures)
             {
                 token.ThrowIfCancellationRequested();
-                PlaceWordPicture(page, picture, flow.Layout, setup, area, paragraphTop, paragraphHeight, site);
+                PlaceWordPicture(page, picture, flow.Layout, setup, area, paragraphTop, paragraphHeight, site, flow.Paragraph.Id);
             }
         }
 
         private static void PlaceWordPicture(FloatingWordPage page, InlinePicture picture, TextParagraphLayout layout,
-            PageSetup setup, WordBodyArea area, float paragraphTop, float paragraphHeight, WordAnchorSite site)
+            PageSetup setup, WordBodyArea area, float paragraphTop, float paragraphHeight, WordAnchorSite site, Guid? owner = null)
         {
             var anchor = picture.Model.Anchor!;
             var horizontal = anchor.Horizontal switch
@@ -285,7 +323,7 @@ public static partial class DocumentOutput
             var frame = picture.Model.Layout(double.PositiveInfinity, double.PositiveInfinity);
             float x = Coordinate(horizontal, frame.ImageWidth, anchor.X, anchor.HorizontalAlignment) + (float)((frame.ImageWidth - frame.Width) / 2);
             float y = Coordinate(vertical, frame.ImageHeight, anchor.Y, anchor.VerticalAlignment) + (float)((frame.ImageHeight - frame.Height) / 2);
-            page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height), picture with { Frame = frame }));
+            page.Add(new(anchor, WordObjectBounds.FromSize(x, y, (float)frame.Width, (float)frame.Height), picture with { Frame = frame }, Owner: owner));
         }
 
         private static (double Start, double Length) ParagraphPictureArea(TextParagraphLayout layout, float left, float width)
