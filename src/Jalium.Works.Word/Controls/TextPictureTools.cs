@@ -108,6 +108,8 @@ public partial class WordEditor
         private int _index;
         private bool _isOpen, _loading, _changed, _readingLink;
         private string _name = "", _width = "", _height = "", _rotation = "", _opacity = "";
+        private string _brightness = "0", _contrast = "0";
+        private int _colorMode;
         private string _cropLeft = "", _cropTop = "", _cropRight = "", _cropBottom = "";
         private string _anchorX = "0", _anchorY = "0";
         private string _distanceLeft = "0", _distanceTop = "0", _distanceRight = "0", _distanceBottom = "0";
@@ -134,6 +136,12 @@ public partial class WordEditor
             Copy = new(() => { if (Current is { } entry && Commit()) owner.CopyPicture(Current?.Picture ?? entry.Picture); },
                 () => HasPreview);
             Apply = new(() => Commit(), () => owner.CanEdit && Current is not null && _changed);
+            ResetColor = new(() =>
+            {
+                ColorMode = 0;
+                Brightness = Contrast = "0";
+                Commit();
+            }, () => owner.CanEdit && Current is not null);
             ResetCrop = new(() =>
             {
                 CropLeft = CropTop = CropRight = CropBottom = "0";
@@ -158,6 +166,7 @@ public partial class WordEditor
         public WorksCommand Locate { get; }
         public WorksCommand Copy { get; }
         public WorksCommand Apply { get; }
+        public WorksCommand ResetColor { get; }
         public WorksCommand ResetCrop { get; }
         public WorksCommand Delete { get; }
         public bool IsOpen => _isOpen;
@@ -176,6 +185,9 @@ public partial class WordEditor
         public string Height { get => _height; set => Change(ref _height, value); }
         public string Rotation { get => _rotation; set => Change(ref _rotation, value); }
         public string Opacity { get => _opacity; set => Change(ref _opacity, value); }
+        public string Brightness { get => _brightness; set => Change(ref _brightness, value); }
+        public string Contrast { get => _contrast; set => Change(ref _contrast, value); }
+        public int ColorMode { get => _colorMode; set { if (value is 0 or 1) Change(ref _colorMode, value); } }
         public string CropLeft { get => _cropLeft; set => Change(ref _cropLeft, value); }
         public string CropTop { get => _cropTop; set => Change(ref _cropTop, value); }
         public string CropRight { get => _cropRight; set => Change(ref _cropRight, value); }
@@ -329,6 +341,13 @@ public partial class WordEditor
                 _owner.Report?.Invoke("图片不透明度须介于 0% 和 100% 之间。");
                 return false;
             }
+            if (!Number(Brightness, out double brightness) || brightness is < -100 or > 100 ||
+                !Number(Contrast, out double contrast) || contrast is < -100 or > 100)
+            {
+                _owner.Report?.Invoke("图片亮度和对比度须介于 −100% 和 100% 之间。");
+                return false;
+            }
+            var color = new PictureColorAdjustments(brightness / 100, contrast / 100, ColorMode == 1);
             if (!Number(CropLeft, out double left) || !Number(CropTop, out double top) ||
                 !Number(CropRight, out double right) || !Number(CropBottom, out double bottom))
             {
@@ -343,7 +362,7 @@ public partial class WordEditor
             }
             var next = entry.Picture with { Width = width, Height = height, Rotation = rotation % 360,
                 Crop = crop == new ImageCrop(0, 0, 0, 0) ? null : crop, AlternateText = AltText,
-                Opacity = opacity == 100 ? null : opacity / 100 };
+                Opacity = opacity == 100 ? null : opacity / 100, ColorAdjustments = color.IsIdentity ? null : color };
             if (next.Crop is not null || resetSourceCrop) next = next with { SourceCrop = null };
             if (WrapIndex > 0)
             {
@@ -397,7 +416,7 @@ public partial class WordEditor
             Notify(nameof(LinkVisibility)); Notify(nameof(LinkTarget)); Notify(nameof(LinkStatus));
             Insert.Requery(); InsertLinked.Requery(); RefreshLink.Requery(); ChangeLink.Requery(); EmbedLink.Requery();
             Toggle.Requery(); Previous.Requery(); Next.Requery(); Locate.Requery(); Copy.Requery();
-            Apply.Requery(); ResetCrop.Requery(); Delete.Requery();
+            Apply.Requery(); ResetColor.Requery(); ResetCrop.Requery(); Delete.Requery();
         }
 
         private int Find(Guid pictureId)
@@ -423,6 +442,10 @@ public partial class WordEditor
             AltText = picture?.AlternateText ?? "";
             Width = Format(picture?.Width); Height = Format(picture?.Height); Rotation = Format(picture?.Rotation);
             Opacity = Format((picture?.Opacity ?? 1) * 100);
+            var color = picture?.ColorAdjustments ?? default;
+            ColorMode = color.Grayscale ? 1 : 0;
+            Brightness = (color.Brightness * 100).ToString("0.######", System.Globalization.CultureInfo.CurrentCulture);
+            Contrast = (color.Contrast * 100).ToString("0.######", System.Globalization.CultureInfo.CurrentCulture);
             CropLeft = Format((picture?.Crop?.Left ?? 0) * 100); CropTop = Format((picture?.Crop?.Top ?? 0) * 100);
             CropRight = Format((picture?.Crop?.Right ?? 0) * 100); CropBottom = Format((picture?.Crop?.Bottom ?? 0) * 100);
             var anchor = picture?.Anchor ?? new TextPictureAnchor(DistanceLeft: 6, DistanceRight: 6);

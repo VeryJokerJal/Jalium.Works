@@ -46,7 +46,7 @@ public static partial class DocumentOutput
                 new(FixedPathVerb.Line, new(1, 1)), new(FixedPathVerb.Line, new(0, 1)), new(FixedPathVerb.Close, new(0, 0))
             ];
             private readonly Dictionary<(ManagedOpenTypeFace, ushort), FixedPathSegment[]> _outlines = [];
-            private readonly Dictionary<Guid, DecodedRaster> _images = [];
+            private readonly Dictionary<(Guid Asset, PictureColorAdjustments Colors), DecodedRaster> _images = [];
             private readonly List<RasterLine> _lines = [];
             private WindowsHintedGlyphs? _hinted;
             private LinuxHintedGlyphs? _linuxHinted;
@@ -221,8 +221,9 @@ public static partial class DocumentOutput
                 var rotatedPageToDevice = rotation * _device;
                 var imageClip = clip.Intersect(RasterClip.Rectangle(left, top, width, height, rotatedPageToDevice));
                 if (imageClip.IsEmpty) return true;
+                var colors = picture.Model.ColorAdjustments.GetValueOrDefault();
                 if (picture.Model.Svg is { } svg &&
-                    PicturePaths(svg.Drawing, new(left, top, width, height), picture.Model.Crop) is { } paths)
+                    PicturePaths(svg.Drawing, new(left, top, width, height), picture.Model.Crop, colors) is { } paths)
                 {
                     if (!ReserveWork(PngPageWriter.EstimatePathsTileWork(paths, rotatedPageToDevice, imageClip, opacity, token))) return false;
                     marks.Add(new(null, rotatedPageToDevice, 0, null, imageClip, VectorPaths: paths, Opacity: opacity));
@@ -240,16 +241,17 @@ public static partial class DocumentOutput
                 }
                 if (!ReserveWork(PngPageWriter.EstimateManagedImageTileWork(imageClip))) return false;
 
-                if (!_images.TryGetValue(asset.Id, out var image))
+                var key = (asset.Id, colors);
+                if (!_images.TryGetValue(key, out var image))
                 {
                     token.ThrowIfCancellationRequested();
                     long pixels = (long)asset.PixelWidth * asset.PixelHeight;
                     if (pixels > RasterAsset.MaximumPixelCount - _imagePixels || !(asset.Format == RasterFormat.Png
                             ? RasterAssetDecoder.CanDecodePngAsSrgb(asset)
                             : RasterAssetDecoder.TryGetJpegColorTransform(asset, out _))) return false;
-                    image = DecodeWorksheetRaster(asset, monochrome: false, token);
+                    image = DecodeWorksheetRaster(asset, monochrome: false, token, colors);
                     _imagePixels += pixels;
-                    _images.Add(asset.Id, image);
+                    _images.Add(key, image);
                 }
 
                 var crop = picture.Model.Crop;

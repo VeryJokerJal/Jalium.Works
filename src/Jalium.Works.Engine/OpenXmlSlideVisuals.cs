@@ -178,9 +178,15 @@ internal static partial class OpenXmlFormat
     private static XElement ModelDirection(string name, int x, int y, int z) => new(Model3D + name, new XAttribute("dx", x), new XAttribute("dy", y), new XAttribute("dz", z));
     private static XElement ModelRatio(string name, int n) => new(Model3D + name, new XAttribute("n", n), new XAttribute("d", 1_000_000));
 
-    private static double? ReadPictureOpacity(XElement? blip, out bool unsupported)
+    private static double? ReadPictureOpacity(XElement? blip, out bool unsupported) =>
+        ReadPictureEffects(blip, includeColor: false, out unsupported).Opacity;
+
+    private static (double? Opacity, PictureColorAdjustments? Color) ReadPictureEffects(XElement? blip,
+        bool includeColor, out bool unsupported)
     {
         double opacity = 1;
+        var color = default(PictureColorAdjustments);
+        bool hasLuminance = false;
         unsupported = false;
         foreach (var effect in blip?.Elements() ?? [])
         {
@@ -190,20 +196,39 @@ internal static partial class OpenXmlFormat
                  Attr(extension.Element(PictureDpi + "useLocalDpi"), "val") is "0" or "false")))
                 continue;
 
-            if (effect.Name == A + "alphaModFix" && !effect.HasElements && string.IsNullOrWhiteSpace(effect.Value))
+            if (!effect.HasElements && string.IsNullOrWhiteSpace(effect.Value))
             {
-                var amount = Attr(effect, "amt");
-                double fraction = amount is null ? 1 : amount.EndsWith('%')
-                    ? Number(amount[..^1], double.NaN) / 100 : Number(amount, double.NaN) / 100_000;
-                if (fraction is >= 0 and <= 1)
+                if (effect.Name == A + "alphaModFix" && ReadFraction(Attr(effect, "amt"), 1) is >= 0 and <= 1 and var fraction)
                 {
                     opacity *= fraction;
                     continue;
                 }
+                if (includeColor && effect.Name == A + "grayscl")
+                {
+                    color = color with { Grayscale = true };
+                    continue;
+                }
+                if (includeColor && !hasLuminance && effect.Name == A + "lum")
+                {
+                    var luminance = color with
+                    {
+                        Brightness = ReadFraction(Attr(effect, "bright"), 0),
+                        Contrast = ReadFraction(Attr(effect, "contrast"), 0)
+                    };
+                    if (luminance.IsValid)
+                    {
+                        hasLuminance = true;
+                        color = luminance;
+                        continue;
+                    }
+                }
             }
             unsupported = true;
         }
-        return opacity < 1 ? opacity : null;
+        return (opacity < 1 ? opacity : null, color.IsIdentity ? null : color);
+
+        static double ReadFraction(string? value, double fallback) => value is null ? fallback : value.EndsWith('%')
+            ? Number(value[..^1], double.NaN) / 100 : Number(value, double.NaN) / 100_000;
     }
 
     internal static XElement ReadProtectedModelMarkup(string source)

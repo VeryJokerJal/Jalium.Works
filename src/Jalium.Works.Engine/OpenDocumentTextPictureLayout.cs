@@ -57,6 +57,14 @@ internal static partial class OpenDocumentText
                 else Loss("ODT-PICTURE-OPACITY", "图片", "无法识别图片的不透明度。");
             }
 
+            string? colorMode = graphic[Draw + "color-mode"];
+            var color = new PictureColorAdjustments(ReadColorPercent(graphic[Draw + "luminance"]),
+                ReadColorPercent(graphic[Draw + "contrast"]), colorMode == "greyscale");
+            if (color.IsValid && !color.IsIdentity) picture = picture with { ColorAdjustments = color };
+            if (!color.IsValid || colorMode is not (null or "standard" or "greyscale") ||
+                graphic[Draw + "color-inversion"] is "true" or "1")
+                Loss("ODT-PICTURE-COLOR", "图片", "部分图片色彩效果在编辑副本中使用近似呈现。");
+
             if (kind != "as-char")
             {
                 if (!allowFloating || kind is not ("paragraph" or "char" or "page") ||
@@ -73,6 +81,9 @@ internal static partial class OpenDocumentText
             if (approximation)
                 Loss("ODT-PICTURE-POSITION", "图片", "部分定位、复杂环绕、边界或图片变换使用近似排版。");
             return picture;
+
+            static double ReadColorPercent(string? value) => value is null ? 0 :
+                value.EndsWith('%') ? Real(value[..^1], double.NaN) / 100 : double.NaN;
         }
 
         private static TextPictureAnchor ReadAnchor(XElement frame, Properties graphic, string kind,
@@ -181,6 +192,12 @@ internal static partial class OpenDocumentText
                 properties.Add(Attribute(Fo + "clip", WriteClip(margins)));
             if (picture.Opacity is { } opacity)
                 properties.Add(Attribute(Draw + "image-opacity", Percent(opacity * 100)));
+            if (picture.ColorAdjustments is { } color)
+            {
+                if (color.Grayscale) properties.Add(Attribute(Draw + "color-mode", "greyscale"));
+                if (color.Brightness != 0) properties.Add(Attribute(Draw + "luminance", Percent(color.Brightness * 100)));
+                if (color.Contrast != 0) properties.Add(Attribute(Draw + "contrast", Percent(color.Contrast * 100)));
+            }
 
             double x = picture.Anchor?.X ?? 0, y = picture.Anchor?.Y ?? 0;
             if (picture.Anchor is not null)

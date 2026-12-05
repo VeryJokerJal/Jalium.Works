@@ -225,11 +225,12 @@ public static partial class DocumentOutput
             if (picture.Model.Rotation % 360 != 0)
                 canvas.Rotate((float)(picture.Model.Rotation % 360), centerX, centerY);
             var bounds = FixedPageRect.Create(centerX - width / 2, centerY - height / 2, width, height);
+            var colors = picture.Model.ColorAdjustments.GetValueOrDefault();
             if (picture.Model.Svg is not { } svg ||
-                !DrawSvg(canvas, svg.Drawing, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), picture.Model.Crop, opacity))
+                !DrawSvg(canvas, svg.Drawing, new(bounds.Left, bounds.Top, bounds.Width, bounds.Height), picture.Model.Crop, opacity, colors))
             {
                 if (picture.Asset is { } asset)
-                    DrawRaster(canvas, bounds, asset, picture.Model.Crop, opacity: opacity);
+                    DrawRaster(canvas, bounds, asset, picture.Model.Crop, opacity: opacity, colors: colors);
                 else
                 {
                     Fill(canvas, bounds, WordPicturePlaceholderEdge);

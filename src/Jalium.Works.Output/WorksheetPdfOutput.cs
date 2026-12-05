@@ -275,18 +275,21 @@ public static partial class DocumentOutput
             }
         }
 
-        private static DecodedRaster DecodeWorksheetRaster(RasterAsset asset, bool monochrome, CancellationToken token)
+        private static DecodedRaster DecodeWorksheetRaster(RasterAsset asset, bool monochrome, CancellationToken token,
+            PictureColorAdjustments colors = default)
         {
-            try { return DecodeFixedPageRaster(asset, monochrome, token); }
+            try { return DecodeFixedPageRaster(asset, monochrome, token, colors); }
             catch (Exception error) when (error is InvalidDataException or NotSupportedException)
             {
                 throw new ManagedWordFontUnavailableException();
             }
         }
 
-        private static DecodedRaster DecodeFixedPageRaster(RasterAsset asset, bool monochrome, CancellationToken token)
+        private static DecodedRaster DecodeFixedPageRaster(RasterAsset asset, bool monochrome, CancellationToken token,
+            PictureColorAdjustments colors = default)
         {
             var decoded = RasterAssetDecoder.Decode(asset);
+            if (!colors.IsIdentity) new PictureColorTransform(colors).Apply(decoded.Pixels, cancellationToken: token);
             if (!monochrome) return decoded;
             var color = decoded.Pixels;
             for (int index = 0; index < color.Length; index += 4)

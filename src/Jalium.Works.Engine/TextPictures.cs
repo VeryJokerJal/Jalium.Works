@@ -30,11 +30,15 @@ public sealed record TextPicture(Guid Id, Guid AssetId, double Width, double Hei
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? Opacity { get; init; }
 
+    /// <summary>Display color adjustments applied to the original source.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public PictureColorAdjustments? ColorAdjustments { get; init; }
+
     internal bool HasValidSource(ImmutableDictionary<Guid, RasterAsset> assets) =>
         (LinkTarget is null ? !IsSvgLink : TextPictureLinks.Normalize(LinkTarget) is not null && (Svg is null || IsSvgLink)) &&
         (AssetId == Guid.Empty ? LinkTarget is not null || Svg is not null : assets.ContainsKey(AssetId)) &&
         (SourceCrop is null || LinkTarget is not null && AssetId == Guid.Empty && Svg is null && Crop is null && SourceCrop.IsValid) &&
-        (Opacity is null or (>= 0 and <= 1));
+        (Opacity is null or (>= 0 and <= 1)) && (ColorAdjustments is null or { IsValid: true });
 
     internal byte Alpha => (byte)Math.Round((Opacity ?? 1) * 255);
 

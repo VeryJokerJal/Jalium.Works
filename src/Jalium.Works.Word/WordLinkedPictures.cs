@@ -74,11 +74,14 @@ public static partial class WordSdk
     private static string NormalizePictureSource(string target) =>
         TextPictureLinks.Normalize(target) ?? throw new ArgumentException("图片来源需要使用文件路径或 HTTP(S) 地址。", nameof(target));
 
-    private static TextPicture LinkedPicture(DocumentSnapshot snapshot, Guid paragraphId, Guid pictureId)
+    private static TextPicture LinkedPicture(DocumentSnapshot snapshot, Guid paragraphId, Guid pictureId) =>
+        BodyPicture(snapshot, paragraphId, pictureId) is { LinkTarget: not null } picture
+            ? picture : throw new ArgumentException("找不到指定的正文链接图片。", nameof(pictureId));
+
+    private static TextPicture? BodyPicture(DocumentSnapshot snapshot, Guid paragraphId, Guid pictureId)
     {
         var paragraph = (snapshot.Document as TextDocument)?.Paragraphs.FirstOrDefault(item => item.Id == paragraphId);
-        return paragraph?.Runs.FirstOrDefault(run => run.Picture?.Id == pictureId)?.Picture is { LinkTarget: not null } picture
-            ? picture : throw new ArgumentException("找不到指定的正文链接图片。", nameof(pictureId));
+        return paragraph?.Runs.FirstOrDefault(run => run.Picture?.Id == pictureId)?.Picture;
     }
 
     private static EditResult ApplyPictureSourceEdit(WorksSession session, DocumentSnapshot snapshot, SetParagraphPicture edit) =>

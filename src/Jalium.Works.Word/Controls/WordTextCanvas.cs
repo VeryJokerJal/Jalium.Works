@@ -17,7 +17,8 @@ public sealed partial class WordTextCanvas : RichTextBox
     private static readonly string[] ObjectFonts =
         [DefaultObjectFont, "monospace", "DejaVu Sans Mono", "Liberation Mono", "Menlo", "Courier New"];
     private readonly RasterImageStore _images = new();
-    private readonly Dictionary<Guid, SvgArtwork?> _vectorArtwork = [];
+    private readonly Dictionary<(Guid Asset, PictureColorAdjustments Colors), SvgArtwork?> _vectorArtwork = [];
+    private readonly Dictionary<(BitmapSource Source, PictureColorAdjustments Colors), BitmapSource> _coloredBitmaps = [];
     private readonly List<PicturePosition> _positions = [];
     private readonly List<PictureFrame> _frames = [];
     private readonly Dictionary<Guid, PictureCrop> _crops = [];
@@ -105,6 +106,7 @@ public sealed partial class WordTextCanvas : RichTextBox
             ReleaseInlineTables();
             _images.Dispose();
             _vectorArtwork.Clear();
+            _coloredBitmaps.Clear();
             ClearEquationPreviews();
             _crops.Clear();
             if (_assets is not null) _images.Update(_assets);
@@ -119,6 +121,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         bool layoutChanged = _hasPictureSlots != hasSlots;
         _hasPictureSlots = hasSlots;
         _assets = assets;
+        _coloredBitmaps.Clear();
         if (assets is null)
         {
             _images.Dispose();
@@ -275,7 +278,8 @@ public sealed partial class WordTextCanvas : RichTextBox
     {
         var picture = frame.Picture;
         var slot = frame.Slot;
-        var vector = picture.Svg is { } svg ? PictureArtwork(svg) : null;
+        var colors = picture.ColorAdjustments.GetValueOrDefault();
+        var vector = picture.Svg is { } svg ? PictureArtwork(svg, colors) : null;
         var bitmap = _images.Get(picture.AssetId);
         if (vector is null && bitmap is null)
         {
@@ -308,7 +312,7 @@ public sealed partial class WordTextCanvas : RichTextBox
                 if (!painted && bitmap is not null && opacity > 0)
                 {
                     if (opacity < 1) context.PushOpacity(opacity);
-                    try { context.DrawImage(CropPicture(picture, bitmap), imageBounds, BitmapScalingMode.HighQuality); }
+                    try { context.DrawImage(CropPicture(picture, ColorizeBitmap(bitmap, colors)), imageBounds, BitmapScalingMode.HighQuality); }
                     finally { if (opacity < 1) context.Pop(); }
                 }
             }
@@ -326,11 +330,28 @@ public sealed partial class WordTextCanvas : RichTextBox
         finally { context.Pop(); }
     }
 
-    private SvgArtwork? PictureArtwork(SvgImageAsset svg)
+    private SvgArtwork? PictureArtwork(SvgImageAsset svg, PictureColorAdjustments colors)
     {
-        if (_vectorArtwork.TryGetValue(svg.ContentId, out var artwork)) return artwork;
+        var key = (svg.ContentId, colors);
+        if (_vectorArtwork.TryGetValue(key, out var artwork)) return artwork;
         if (_vectorArtwork.Count >= 16) _vectorArtwork.Clear();
-        return _vectorArtwork[svg.ContentId] = SvgArtwork.Prepare(svg.Drawing);
+        var drawing = colors.IsIdentity ? svg.Drawing : new PictureColorTransform(colors).Apply(svg.Drawing);
+        return _vectorArtwork[key] = SvgArtwork.Prepare(drawing);
+    }
+
+    private BitmapSource ColorizeBitmap(BitmapSource source, PictureColorAdjustments colors)
+    {
+        if (colors.IsIdentity) return source;
+        var key = (source, colors);
+        if (_coloredBitmaps.TryGetValue(key, out var colored)) return colored;
+        var bgra = source.Format == PixelFormat.Bgra32 ? source : new FormatConvertedBitmap(source, PixelFormat.Bgra32, null, 0);
+        int width = bgra.PixelWidth, height = bgra.PixelHeight, stride = width * 4;
+        var pixels = new byte[checked(stride * height)];
+        bgra.CopyPixels(new Int32Rect(0, 0, width, height), pixels, stride, 0);
+        new PictureColorTransform(colors).Apply(pixels, blueFirst: true);
+        colored = BitmapSource.Create(width, height, bgra.DpiX, bgra.DpiY, PixelFormat.Bgra32, null, pixels, stride);
+        if (_coloredBitmaps.Count >= 4) _coloredBitmaps.Clear();
+        return _coloredBitmaps[key] = colored;
     }
 
     private void DrawPicturePlaceholder(DrawingContext context, PictureFrame frame, bool selected)

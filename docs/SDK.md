@@ -107,11 +107,18 @@ WordSdk.InsertLinkedPicture(word, new TextRangePoint(paragraphId, 0), source,
 
 DOCX 使用外部图片关系和可选的嵌入预览，ODT 在同一图片边框内记录链接和可选的替代预览。JWORK 保存同一模型。打开、排版和导出时使用现有预览，缺少预览的图片按原尺寸占位。ODT 图片以物理长度存储裁剪边缘。缺少预览时，原裁剪可随 ODT 或 JWORK 保存，更新图片后转换成百分比。 [DOCX 图片引用](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.blip) · [ODF 图片元素](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html#element-draw_image)
 
-### SVG 和图片不透明度
+### SVG 和图片外观
 
 `SvgImageAsset.OpenAsync` 读取并验证原始 SVG。`WordSdk.InsertSvgPicture` 接收以磅为单位的显示尺寸，也可传入外部地址和供旧版应用使用的 PNG 或 JPEG 预览。使用 `InsertLinkedSvgPicture` 可先保存带尺寸的链接占位，随后用 `ReadLinkedSvgPictureAsync` 和 `UpdateLinkedSvgPicture` 更新矢量源。图片对象上的 `Opacity` 接受 0 至 1，默认完全不透明。
 
 DOCX 将 SVG 保存为原生图片扩展，ODT 可在相同边框中保存 SVG 和兼容预览。支持的路径、形状、变换和纯色绘制以矢量形式进入 PDF。使用当前渲染器未支持特性的 SVG 时，编辑器显示已有预览并保留通过验证的原件。 [DOCX SVG 扩展](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-odrawxml/2451f45e-5d77-4661-86d1-0a017fced779) · [ODF 图片与边框](https://docs.oasis-open.org/office/OpenDocument/v1.3/OpenDocument-v1.3-part3-schema.html#element-draw_frame)
+
+用 `WordSdk.SetPictureColor` 调整正文图片的亮度、对比度和灰度。亮度和对比度取值为 −1 至 1。传入默认值还原原色。设置随 DOCX、ODT 和 JWORK 保留，链接预览更新时也会保留原有色彩设置。 [DrawingML 亮度和对比度](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.luminanceeffect) · [ODF 图片色彩属性](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.html#attribute-draw_color-mode)
+
+```csharp
+WordSdk.SetPictureColor(word, paragraphId, pictureId, new PictureColorAdjustments(
+    Brightness: .15, Contrast: -.2, Grayscale: true));
+```
 
 ## Word 文件与模板
 

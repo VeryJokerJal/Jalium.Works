@@ -219,7 +219,7 @@ public static partial class DocumentOutput
     {
         private const int PageLimit = 1_000;
         private FixedPagePaint _paint;
-        private Dictionary<(Guid Id, bool Monochrome), DecodedRaster>? _decodedImages;
+        private Dictionary<(Guid Id, bool Monochrome, PictureColorAdjustments Colors), DecodedRaster>? _decodedImages;
         private int _pageCount;
         private WordPdfNavigation? _wordPdfNavigation;
         private CancellationToken Cancellation => token;
@@ -1709,14 +1709,14 @@ public static partial class DocumentOutput
         }
 
         private void DrawRaster(FixedPageCanvas canvas, FixedPageRect bounds, RasterAsset asset, ImageCrop? crop,
-            bool monochrome = false, byte opacity = 255)
+            bool monochrome = false, byte opacity = 255, PictureColorAdjustments colors = default)
         {
             var images = _decodedImages ??= [];
-            var key = (asset.Id, monochrome);
+            var key = (asset.Id, monochrome, colors);
             if (!images.TryGetValue(key, out var image))
             {
                 if (images.Count >= 8) images.Remove(images.First().Key);
-                image = DecodeFixedPageRaster(asset, monochrome, token);
+                image = DecodeFixedPageRaster(asset, monochrome, token, colors);
                 images.Add(key, image);
             }
             canvas.DrawCroppedImage(image, bounds, crop, opacity);

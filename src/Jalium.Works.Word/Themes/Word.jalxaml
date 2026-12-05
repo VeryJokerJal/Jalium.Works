@@ -1168,6 +1168,34 @@
                     </DockPanel>
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,12">
                       <StackPanel>
+                        <DockPanel Margin="0,0,0,7" LastChildFill="True">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="还原色彩"
+                                          Command="{Binding Pictures.ResetColor}" Height="27" MinWidth="0" Padding="8,0" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="色彩" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <ComboBox Style="{StaticResource Works.PictureSelect}" Height="35" IsEnabled="{Binding Pictures.IsEditable}"
+                                  SelectedIndex="{Binding Pictures.ColorMode, Mode=TwoWay}" automation:AutomationProperties.Name="图片色彩模式">
+                          <ComboBoxItem Content="彩色" />
+                          <ComboBoxItem Content="灰度" />
+                        </ComboBox>
+                        <UniformGrid Columns="2" Margin="0,8,0,0">
+                          <StackPanel Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="亮度（%）" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                     Text="{Binding Pictures.Brightness, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图片亮度百分比" />
+                          </StackPanel>
+                          <StackPanel Margin="4,0,0,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="对比度（%）" Margin="0,0,0,4" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="31" IsReadOnly="{Binding Pictures.IsReadOnly}"
+                                     Text="{Binding Pictures.Contrast, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="图片对比度百分比" />
+                          </StackPanel>
+                        </UniformGrid>
+                      </StackPanel>
+                    </Border>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,11,0,12">
+                      <StackPanel>
                         <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文字环绕" Margin="0,0,0,6" />
                         <ComboBox Style="{StaticResource Works.PictureSelect}" Height="35" IsEnabled="{Binding Pictures.IsEditable}"
                                   SelectedIndex="{Binding Pictures.WrapIndex, Mode=TwoWay}" automation:AutomationProperties.Name="图片文字环绕">

@@ -34,9 +34,11 @@ public static partial class DocumentOutput
         catch (InvalidDataException) { return null; }
     }
 
-    private static GraphicsSlidePath[]? PicturePaths(SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop)
+    private static GraphicsSlidePath[]? PicturePaths(SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop,
+        PictureColorAdjustments colors = default)
     {
         if (svg.Limited) return null;
+        if (!colors.IsIdentity) svg = new PictureColorTransform(colors).Apply(svg);
         var projection = svg.Project(bounds, crop);
         var paths = new GraphicsSlidePath[svg.Paths.Length];
         for (int index = 0; index < paths.Length; index++)
@@ -48,9 +50,10 @@ public static partial class DocumentOutput
         return paths;
     }
 
-    private static bool DrawSvg(FixedPageCanvas canvas, SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop, byte opacity)
+    private static bool DrawSvg(FixedPageCanvas canvas, SlideSvgDrawing svg, LogicalBounds bounds, ImageCrop? crop, byte opacity,
+        PictureColorAdjustments colors = default)
     {
-        if (PicturePaths(svg, bounds, crop) is not { } paths) return false;
+        if (PicturePaths(svg, bounds, crop, colors) is not { } paths) return false;
         var frame = FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height);
         canvas.Save();
         canvas.ClipRect(frame);

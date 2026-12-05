@@ -91,7 +91,7 @@ internal static partial class OpenXmlFormat
                 Number(Attr(clip, "r")) / 100_000, Number(Attr(clip, "b")) / 100_000);
             double width = Number(Attr(extent, "cx"), Emu((svg?.Width ?? asset?.PixelWidth ?? 96) * .75)) / EmuPerPoint;
             double height = Number(Attr(extent, "cy"), Emu((svg?.Height ?? asset?.PixelHeight ?? 64) * .75)) / EmuPerPoint;
-            double? opacity = ReadPictureOpacity(blip, out bool unsupportedEffect);
+            var (opacity, color) = ReadPictureEffects(blip, includeColor: true, out bool unsupportedEffect);
             string alternative = Attr(options, "descr") ?? Attr(Child(Child(picture, "nvPicPr"), "cNvPr"), "descr") ?? Attr(options, "title") ?? "";
             if (crop is { IsValid: false } || width is <= 0 or > 14_400 || height is <= 0 or > 14_400
                 || Attr(transform, "flipH") is "1" or "true" || Attr(transform, "flipV") is "1" or "true"
@@ -103,7 +103,7 @@ internal static partial class OpenXmlFormat
             return new TextPicture(package.Identity(WordPictureKey(paragraphId, index)), asset?.Id ?? Guid.Empty, Math.Clamp(width, .01, 14_400),
                 Math.Clamp(height, .01, 14_400), crop is { IsValid: true } && crop != new ImageCrop(0, 0, 0, 0) ? crop : null,
                 Number(Attr(transform, "rot")) / 60_000, alternative[..Math.Min(alternative.Length, 4096)])
-            { Anchor = anchor, LinkTarget = link, Svg = svg, IsSvgLink = svgLink, Opacity = opacity };
+            { Anchor = anchor, LinkTarget = link, Svg = svg, IsSvgLink = svgLink, Opacity = opacity, ColorAdjustments = color };
 
             static string? LinkId(XElement? source) => source?.Attributes().FirstOrDefault(attribute =>
                 attribute.Name.LocalName == "link" && (attribute.Name.Namespace == R ||
@@ -208,6 +208,12 @@ internal static partial class OpenXmlFormat
             }
             if ((watermarkOpacity ?? picture.Opacity) is { } opacity)
                 blip.Add(new XElement(A + "alphaModFix", Percent("amt", opacity)));
+            if (picture.ColorAdjustments is { } color)
+            {
+                if (color.Grayscale) blip.Add(new XElement(A + "grayscl"));
+                if (color.Brightness != 0 || color.Contrast != 0)
+                    blip.Add(new XElement(A + "lum", Percent("bright", color.Brightness), Percent("contrast", color.Contrast)));
+            }
             string? svgId = picture.Svg is { } svg ? WriteSvg(svg) : null;
             if (svgId is not null || picture.IsSvgLink)
                 blip.Add(SvgBlipExtension(svgId, picture.IsSvgLink ? linkId : null));

@@ -443,7 +443,7 @@ public static partial class DocumentOutput
 
         private sealed class NativeWordPdfPictures(CancellationToken token)
         {
-            private readonly Dictionary<(Guid Asset, ImageWindow Window), NativePdfImage> _images = [];
+            private readonly Dictionary<(Guid Asset, ImageWindow Window, PictureColorAdjustments Colors), NativePdfImage> _images = [];
             private long _pixels;
 
             internal void Draw(NativePdfPage page, InlinePicture picture, float x, float y)
@@ -456,8 +456,9 @@ public static partial class DocumentOutput
                 float centerX = x + (float)frame.Width / 2, centerY = y + (float)frame.Height / 2;
                 double left = centerX - width / 2, top = centerY - height / 2;
                 double rotation = picture.Model.Rotation % 360;
+                var colors = picture.Model.ColorAdjustments.GetValueOrDefault();
                 if (picture.Model.Svg is { } svg &&
-                    PicturePaths(svg.Drawing, new(left, top, width, height), picture.Model.Crop) is { } paths)
+                    PicturePaths(svg.Drawing, new(left, top, width, height), picture.Model.Crop, colors) is { } paths)
                 {
                     page.Save();
                     try
@@ -499,7 +500,7 @@ public static partial class DocumentOutput
                     window.Width * scaleX, window.Height * scaleY);
                 try { NativePdfSyntax.ValidateRectangle(bounds); }
                 catch (ArgumentOutOfRangeException) { throw new ManagedWordFontUnavailableException(); }
-                var image = ReadImage(asset, window);
+                var image = ReadImage(asset, window, colors);
                 page.Save();
                 try
                 {
@@ -519,9 +520,9 @@ public static partial class DocumentOutput
                 }
             }
 
-            private NativePdfImage ReadImage(RasterAsset asset, ImageWindow window)
+            private NativePdfImage ReadImage(RasterAsset asset, ImageWindow window, PictureColorAdjustments colors)
             {
-                var key = (asset.Id, window);
+                var key = (asset.Id, window, colors);
                 if (_images.TryGetValue(key, out var existing)) return existing;
                 long pixels = (long)asset.PixelWidth * asset.PixelHeight;
                 if (pixels > RasterAsset.MaximumPixelCount - _pixels) throw new ManagedWordFontUnavailableException();
@@ -542,9 +543,15 @@ public static partial class DocumentOutput
                 }
                 token.ThrowIfCancellationRequested();
                 bool fullImage = window.Width == decoded.Width && window.Height == decoded.Height;
-                var image = fullImage && jpegTransform is { } mode
-                    ? new NativePdfImage(asset.PixelWidth, asset.PixelHeight, asset.Bytes.AsSpan(), mode)
-                    : new NativePdfImage(window.Width, window.Height, fullImage ? decoded.Pixels : CropPixels(decoded, window));
+                NativePdfImage image;
+                if (fullImage && jpegTransform is { } mode && colors.IsIdentity)
+                    image = new NativePdfImage(asset.PixelWidth, asset.PixelHeight, asset.Bytes.AsSpan(), mode);
+                else
+                {
+                    byte[] pixelsForPdf = fullImage ? decoded.Pixels : CropPixels(decoded, window);
+                    if (!colors.IsIdentity) new PictureColorTransform(colors).Apply(pixelsForPdf, cancellationToken: token);
+                    image = new NativePdfImage(window.Width, window.Height, pixelsForPdf);
+                }
                 _images.Add(key, image);
                 _pixels += pixels;
                 return image;
