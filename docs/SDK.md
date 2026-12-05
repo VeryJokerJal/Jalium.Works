@@ -1245,6 +1245,23 @@ DOCX 使用 `gridSpan` 和 `vMerge` 保存矩形区域。JWORK 保留结构与�
 
 `SetTableDefaultCellMargins` 设置整张表的默认内边距，`SetTableCellMargins` 设置选区内的内边距，单位为磅。四边各自读取单元格设置、DOCX 行级默认值、表格默认值，最后使用 5 磅。`null` 继承，`0` 表示零边距。`SetTableCellVerticalAlignment` 支持靠上、居中和靠下。合并区域中的地址定位到首格。DOCX 和 JWORK 保存这些属性，固定页面预览、PDF 和 PNG 使用相同的分页设置。桌面表格窗格在「布局」中提供表头、行跨页、对齐和选区内边距。 [WordprocessingML 单元格边距](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablecellmargindefault?view=openxml-3.0.1) · [分页和导出回归用例](../tests/Jalium.Works.Tests/WordTablePaginationTests.cs)
 
+### Word 浮动表格
+
+`WordSdk.GetTableFloatingPosition` 读取指定修订的定位。给 `SetTableFloatingPosition` 传入 `TextTableFloatingPosition` 后，正文按表格外框与四边间距环绕。传入 `null` 可还原为嵌入正文，修改可撤销。
+
+```csharp
+WordSdk.SetTableFloatingPosition(word, tableId, new TextTableFloatingPosition(
+    Horizontal: TextTablePositionReference.Margin,
+    Vertical: TextTablePositionReference.Text,
+    HorizontalAlignment: TextTablePositionAlignment.End,
+    DistanceLeft: 8,
+    DistanceTop: 4,
+    DistanceBottom: 4,
+    AllowOverlap: false));
+```
+
+水平基准可用正文栏、页边距或页面，垂直基准可用锚点段落、页边距或页面。偏移和间距以磅为单位。省略 `AnchorParagraphId` 时从表格在正文中的位置取后续普通段落作为锚点。移动锚点段落时，表格随之换页并重新布局。DOCX 以原生 `w:tblpPr` 和 `w:tblOverlap` 保存，JWORK 保留编辑模型。页面视图、打印、PDF 和 PNG 共用环绕与分页。连续编辑按正文顺序显示表格。转存 ODT 或 RTF 时将表格放入正文流，并在保存预览中列出浮动定位差异。 [WordprocessingML 表格定位](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tablepositionproperties?view=openxml-3.0.1) · [WordprocessingML 表格重叠](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.tableoverlap?view=openxml-3.0.1)
+
 ### 命名样式与底纹
 
 `GetTableStyles` 读取文档的样式表。`SetTableStyle` 定义或更新 `TextTableStyle`，可通过 `BasedOn` 继承基样式，按整表、带状行列、首末行列和四角指定底纹及文字格式。`ApplyTableStyle` 将命名样式应用到表格。`ApplyTableStylePreset` 可在一次可撤销的编辑中定义并应用林青、海蓝或暖岩。

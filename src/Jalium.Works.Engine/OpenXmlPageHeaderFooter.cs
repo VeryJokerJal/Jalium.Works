@@ -175,11 +175,12 @@ internal static partial class OpenXmlFormat
     private static void WriteTextSettings(PackageWriter package, List<(string Id, string Type, string Target)> relationships,
         bool evenPages, TextPageBinding binding, TextPunctuationCompression? compression, bool trackRevisions, bool displayBackground,
         TextEditingProtection? protection, XElement? footnotes, XElement? endnotes, TextTheme? theme, double? defaultTabWidth,
-        bool ignoreHangingIndentForNumberingTab)
+        bool ignoreHangingIndentForNumberingTab, bool keepFloatingTablesOnPage)
     {
         var themeSettings = WriteWordThemeSettings(theme).ToArray();
         if (!evenPages && binding == TextPageBinding.Standard && compression is null && !trackRevisions && !displayBackground && protection is null && footnotes is null &&
-            endnotes is null && themeSettings.Length == 0 && defaultTabWidth is null && !ignoreHangingIndentForNumberingTab) return;
+            endnotes is null && themeSettings.Length == 0 && defaultTabWidth is null && !ignoreHangingIndentForNumberingTab &&
+            !keepFloatingTablesOnPage) return;
         relationships.Add(("rIdSettings", "settings", "settings.xml"));
         package.Add("word/settings.xml", new XElement(W + "settings",
             displayBackground ? new XElement(W + "displayBackgroundShape") : null,
@@ -195,7 +196,9 @@ internal static partial class OpenXmlFormat
                 TextPunctuationCompression.PunctuationAndKana => "compressPunctuationAndJapaneseKana",
                 _ => "compressPunctuation"
             })), footnotes, endnotes,
-            ignoreHangingIndentForNumberingTab ? new XElement(W + "compat", new XElement(W + "doNotUseIndentAsNumberingTabStop")) : null,
+            ignoreHangingIndentForNumberingTab || keepFloatingTablesOnPage ? new XElement(W + "compat",
+                keepFloatingTablesOnPage ? new XElement(W + "doNotBreakWrappedTables") : null,
+                ignoreHangingIndentForNumberingTab ? new XElement(W + "doNotUseIndentAsNumberingTabStop") : null) : null,
             themeSettings), WordMime + "settings+xml");
     }
 

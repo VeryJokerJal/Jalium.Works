@@ -148,7 +148,8 @@ internal static partial class OpenXmlFormat
             Styles = styles,
             DefaultTabWidth = ReadWordDefaultTabWidth(settings, part, notices),
             IgnoreHangingIndentForNumberingTab = StyleFlag(Child(settings, "compat"), "doNotUseIndentAsNumberingTabStop") == true,
-            Tables = tables.ToImmutable(),
+            KeepFloatingTablesOnPage = StyleFlag(Child(settings, "compat"), "doNotBreakWrappedTables") == true,
+            Tables = TextTableFloatingPosition.AlignAnchors(tables.ToImmutable(), paragraphs.ToImmutable()),
             TableStyles = tableStyles,
             ListStyles = numbering.Styles,
             Lists = numbering.Lists,
@@ -287,6 +288,12 @@ internal static partial class OpenXmlFormat
         var tableMargins = ReadWordTableMargins(Child(tableProperties, "tblCellMar"), ref unsupportedLayout);
         var layout = ReadWordTableLayout(Child(tableProperties, "tblLayout"), ref unsupportedLayout);
         var preferredWidth = ReadWordTableWidth(Child(tableProperties, "tblW"), ref unsupportedLayout);
+        var floatingPosition = ReadWordTablePosition(tableProperties, ref unsupportedLayout);
+        if (floatingPosition is not null && parentCell is not null)
+        {
+            floatingPosition = null;
+            unsupportedLayout = true;
+        }
         var rows = ImmutableArray.CreateBuilder<TextTableRow>(rowElements.Length);
         var vertical = new List<(CellRange Range, int CellIndex)>();
         var active = new Dictionary<int, int>();
@@ -429,6 +436,7 @@ internal static partial class OpenXmlFormat
         tables.Insert(insertAt, new TextTable(package.Identity(tableKey), anchor, widths, modelRows)
         {
             ParentCellId = parentCell,
+            FloatingPosition = floatingPosition,
             VerticalMerges = vertical.Select(item => item.Range).Where(range => range.Bottom > range.Top).ToImmutableArray(),
             CellMargins = tableMargins,
             PreferredWidth = preferredWidth,
@@ -665,7 +673,7 @@ internal static partial class OpenXmlFormat
         var figureGroups = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
         var controls = new WordContentControlWriter(package, document, relationships, pictures);
         var numbering = new WordNumberingWriter(package, document);
-        var tableGroups = new TextTableHierarchy(document.Tables);
+        var tableGroups = new TextTableHierarchy(TextTableFloatingPosition.AlignAnchors(document.Tables, document.Paragraphs));
         var tableStyles = new TextTableStyleResolver(document.TableStyles);
         var layouts = TextSections.Resolve(document);
         if (numbering.HasLists) relationships.Add(("rIdNumbering", "numbering", "numbering.xml"));
@@ -678,7 +686,7 @@ internal static partial class OpenXmlFormat
         WriteTextSettings(package, relationships, layouts[0].HeaderFooter?.DifferentEvenPages == true, document.PageBinding, document.PunctuationCompression,
             document.TrackTextRevisions, document.PageBackgroundColor is not null, document.EditingProtection,
             notes.Properties(TextNoteKind.Footnote, document.NoteSettings), notes.Properties(TextNoteKind.Endnote, document.NoteSettings),
-            theme, document.DefaultTabWidth, document.IgnoreHangingIndentForNumberingTab);
+            theme, document.DefaultTabWidth, document.IgnoreHangingIndentForNumberingTab, document.KeepFloatingTablesOnPage);
         int sectionIndex = 0;
         int tableIndex = 0;
         foreach (var table in tableGroups.At(null, null))
@@ -825,6 +833,7 @@ internal static partial class OpenXmlFormat
         bool isFixed = table.Layout == TextTableLayout.Fixed;
         var properties = new XElement(W + "tblPr",
             table.Design?.StyleId is { } style ? StyleProperty("tblStyle", style) : null,
+            WriteWordTablePosition(table.FloatingPosition),
             WriteWordBandSizes(table.Design?.RowBandSize, table.Design?.ColumnBandSize),
             WriteWordTableWidth("tblW", table.PreferredWidth, isFixed ? table.ColumnWidths.Sum() : null),
             WriteWordTableBorders("tblBorders", tableStyles.ForTable(table).DirectTableBorders),

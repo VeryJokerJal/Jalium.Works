@@ -136,6 +136,9 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     public double? DefaultTabWidth { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool IgnoreHangingIndentForNumberingTab { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool KeepFloatingTablesOnPage { get; init; }
     public ImmutableArray<TextCommentThread> CommentThreads { get; init; } = [];
     private readonly ImmutableArray<TextFigure> _figures = [];
     public ImmutableArray<TextFigure> Figures { get => _figures; init => _figures = value.IsDefault ? [] : value; }
@@ -229,6 +232,9 @@ public sealed record TextTable(Guid Id, Guid? AfterParagraphId, ImmutableArray<d
     /// <summary>The owning cell of a nested table. Its paragraph anchor is relative to that cell.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public Guid? ParentCellId { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextTableFloatingPosition? FloatingPosition { get; init; }
 
     /// <summary>Rectangles spanning multiple rows. The upper-left cell owns the content.</summary>
     public ImmutableArray<CellRange> VerticalMerges { get; init; } = [];

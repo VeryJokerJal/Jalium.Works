@@ -2921,6 +2921,8 @@
                                   AccessibleName="表格边框设置" />
                   <sdk:WorkButton Height="30" Content="布局" Command="{Binding LayoutCommand}" IsCurrent="{Binding LayoutOpen}"
                                   AccessibleName="表格分页和单元格布局" />
+                  <sdk:WorkButton Height="30" Content="环绕" Command="{Binding Positioning.ToggleCommand}" IsCurrent="{Binding Positioning.IsOpen}"
+                                  Visibility="{Binding Positioning.ToolVisibility}" AccessibleName="表格环绕设置" />
                 </WrapPanel>
                 <DockPanel Margin="0,4,0,0">
                   <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="删除表格" Command="{Binding RemoveTableCommand}" />
@@ -3012,6 +3014,87 @@
                                  automation:AutomationProperties.Name="单元格下内边距，单位为磅" />
                       </StackPanel>
                     </Grid>
+                  </StackPanel>
+                </Border>
+                <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="7" Padding="9" Margin="0,6,0,3" Visibility="{Binding Positioning.PanelVisibility}">
+                  <StackPanel>
+                    <DockPanel>
+                      <sdk:WorkButton DockPanel.Dock="Right" Height="28" Content="应用" Command="{Binding Positioning.ApplyCommand}"
+                                      AccessibleName="应用表格环绕和位置" />
+                      <StackPanel Orientation="Horizontal">
+                        <sdk:WorkButton Height="28" Padding="8,0" Content="嵌入正文" Command="{Binding Positioning.InlineCommand}"
+                                        IsCurrent="{Binding Positioning.Inline}" AccessibleName="表格嵌入正文" />
+                        <sdk:WorkButton Height="28" Padding="8,0" Content="四周环绕" Command="{Binding Positioning.FloatCommand}"
+                                        IsCurrent="{Binding Positioning.Floating}" AccessibleName="表格四周环绕" />
+                      </StackPanel>
+                    </DockPanel>
+                    <ScrollViewer Margin="0,7,0,0" MaxHeight="236" VerticalScrollBarVisibility="Auto"
+                                  HorizontalScrollBarVisibility="Disabled" Visibility="{Binding Positioning.FieldsVisibility}">
+                      <StackPanel>
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                          <StackPanel Grid.Column="0" Margin="0,0,8,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="水平位置（磅）" Margin="0,0,0,4" />
+                            <ComboBox Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,0,4"
+                                      ItemsSource="{Binding Positioning.HorizontalReferences}"
+                                      SelectedIndex="{Binding Positioning.HorizontalReference, Mode=TwoWay}"
+                                      IsEnabled="{Binding Positioning.Editable}" automation:AutomationProperties.Name="水平定位基准" />
+                            <ComboBox Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,0,4"
+                                      ItemsSource="{Binding Positioning.HorizontalAlignments}"
+                                      SelectedIndex="{Binding Positioning.HorizontalAlignment, Mode=TwoWay}"
+                                      IsEnabled="{Binding Positioning.Editable}" automation:AutomationProperties.Name="水平对齐方式" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="18"
+                                     Text="{Binding Positioning.OffsetX, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     IsEnabled="{Binding Positioning.CanSetOffsetX}" automation:AutomationProperties.Name="水平偏移，单位为磅" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="垂直位置（磅）" Margin="0,0,0,4" />
+                            <ComboBox Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,0,4"
+                                      ItemsSource="{Binding Positioning.VerticalReferences}"
+                                      SelectedIndex="{Binding Positioning.VerticalReference, Mode=TwoWay}"
+                                      IsEnabled="{Binding Positioning.Editable}" automation:AutomationProperties.Name="垂直定位基准" />
+                            <ComboBox Style="{StaticResource Works.PictureSelect}" MinWidth="0" Height="30" Margin="0,0,0,4"
+                                      ItemsSource="{Binding Positioning.VerticalAlignments}"
+                                      SelectedIndex="{Binding Positioning.VerticalAlignment, Mode=TwoWay}"
+                                      IsEnabled="{Binding Positioning.Editable}" automation:AutomationProperties.Name="垂直对齐方式" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="18"
+                                     Text="{Binding Positioning.OffsetY, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     IsEnabled="{Binding Positioning.CanSetOffsetY}" automation:AutomationProperties.Name="垂直偏移，单位为磅" />
+                          </StackPanel>
+                        </Grid>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="距正文（磅）" Margin="0,8,0,4" />
+                        <Grid>
+                          <Grid.ColumnDefinitions><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /><ColumnDefinition /></Grid.ColumnDefinitions>
+                          <StackPanel Grid.Column="0" Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="18" IsReadOnly="{Binding Positioning.ReadOnly}"
+                                     Text="{Binding Positioning.DistanceLeft, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="表格左侧距正文，单位为磅" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="1" Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="上" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="18" IsReadOnly="{Binding Positioning.ReadOnly}"
+                                     Text="{Binding Positioning.DistanceTop, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="表格上侧距正文，单位为磅" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2" Margin="0,0,4,0">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="右" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="18" IsReadOnly="{Binding Positioning.ReadOnly}"
+                                     Text="{Binding Positioning.DistanceRight, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="表格右侧距正文，单位为磅" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="3">
+                            <TextBlock Style="{StaticResource Works.SecondaryText}" Text="下" Margin="0,0,0,3" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="30" MaxLength="18" IsReadOnly="{Binding Positioning.ReadOnly}"
+                                     Text="{Binding Positioning.DistanceBottom, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="表格下侧距正文，单位为磅" />
+                          </StackPanel>
+                        </Grid>
+                        <CheckBox Content="允许与浮动对象重叠" Margin="0,7,0,0" IsEnabled="{Binding Positioning.Editable}"
+                                  IsChecked="{Binding Positioning.AllowOverlap, Mode=TwoWay}" />
+                      </StackPanel>
+                    </ScrollViewer>
                   </StackPanel>
                 </Border>
                 <Border x:Name="PART_TableStylePanel" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"

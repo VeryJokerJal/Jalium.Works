@@ -363,7 +363,12 @@ public static partial class DocumentOutput
             float columnTop = top, bandEnd = top, occupiedEnd = top;
             var pagePictures = document.PagePictures.ToLookup(placement => placement.PageNumber);
             int lastPicturePage = pagePictures.Select(page => page.Key).DefaultIfEmpty(1).Max();
-            var floating = pagePictures.Count != 0 || !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
+            var floatingTables = TextTableFloatingPosition.AlignAnchors(document.Tables, document.Paragraphs)
+                .Where(table => table is { ParentCellId: null, FloatingPosition: not null })
+                .ToLookup(table => table.FloatingPosition!.AnchorParagraphId);
+            var measuredFloats = new Dictionary<(Guid Table, float Width, float Height), WordFloatingTableFlow>();
+            WordFloatingTableCursor[] continuingTables = [];
+            var floating = pagePictures.Count != 0 || floatingTables.Count != 0 || !document.Figures.IsEmpty || document.Paragraphs.Any(paragraph => paragraph.Runs.Any(run =>
                 (run.Picture ?? run.ContentControl?.Picture)?.Anchor is not null)) ? new FloatingWordPage() : null;
             var pageBands = layouts[0].HeaderFooter;
             bool alternatingPages = pageBands?.DifferentEvenPages == true || document.PageBinding == TextPageBinding.Mirrored;
@@ -377,13 +382,16 @@ public static partial class DocumentOutput
             var paragraphNotes = paragraphLayout.Notes;
             var pageNotes = noteEntries.Any(entry => entry.Note.Kind == TextNoteKind.Footnote)
                 ? new FootnotePages(this, document, noteEntries.ToDictionary(entry => entry.Note.Id)) : null;
-            BeginTextPage();
             float position = top;
             var tables = paragraphLayout.Tables;
             var figures = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
             var sectionEnds = document.SectionBreaks.Select(section => section.AfterParagraphId).ToHashSet();
             int keepGroupEnd = -1;
             float pendingSpace = 0;
+            if (!BeginTextPage()) return pageNumber;
+            if (document.Paragraphs.IsEmpty && !RenderTrailingFloats()) return pageNumber;
+            foreach (var table in InlineTables(null))
+                if (!RenderTable(table)) return pageNumber;
             for (int index = 0; index < document.Paragraphs.Length; index++)
             {
                 token.ThrowIfCancellationRequested();
@@ -415,7 +423,7 @@ public static partial class DocumentOutput
                 }
                 pendingSpace = flow.Below;
                 bool sectionEnd = sectionIndex < document.SectionBreaks.Length && document.SectionBreaks[sectionIndex].AfterParagraphId == paragraph.Id;
-                var followingTables = tables.At(null, paragraph.Id);
+                var followingTables = InlineTables(paragraph.Id);
                 if (sectionEnd || followingTables.Any())
                 {
                     position += pendingSpace;
@@ -426,6 +434,7 @@ public static partial class DocumentOutput
                     if (!RenderTable(table))
                         return pageNumber;
             }
+            if (!document.Paragraphs.IsEmpty && !RenderTrailingFloats()) return pageNumber;
             if (!FinishAndDrain() || !RenderEndnotes()) return pageNumber;
             while (pageNumber < lastPicturePage)
             {
@@ -438,16 +447,146 @@ public static partial class DocumentOutput
             WordBodyArea CurrentBodyArea() => new(left, width, columnTop, BodyBottom(), Math.Max(1, bottom - top - 32),
                 layouts[sectionIndex].DocumentGrid);
 
+            IEnumerable<TextTable> InlineTables(Guid? paragraph) =>
+                tables.At(null, paragraph).Where(table => table.FloatingPosition is null);
+
+            WordFloatingTableCursor PrepareFloatingTable(TextTable table)
+            {
+                float available = table.FloatingPosition!.Horizontal switch
+                {
+                    TextTablePositionReference.Page => (float)setup.Width,
+                    TextTablePositionReference.Margin => pageWidth,
+                    _ => width
+                };
+                var key = (table.Id, available, bottom - top);
+                if (!measuredFloats.TryGetValue(key, out var flow))
+                    measuredFloats[key] = flow = PrepareFloatingWordTable(paragraphLayout, table, available, bottom - top);
+                return new(flow, columnIndex);
+            }
+
+            void PlanFloatingTable(FloatingWordPage page, WordFloatingTableCursor pending, float anchorTop,
+                bool continuation, bool first)
+            {
+                token.ThrowIfCancellationRequested();
+                var flow = pending.Flow;
+                var settings = flow.Position;
+                int column = Math.Min(pending.Column, columns.Length - 1);
+                float columnLeft = pageLeft;
+                for (int index = 0; index < column; index++) columnLeft += (float)(columns[index].Width + columns[index].GapAfter);
+                var horizontal = settings.Horizontal switch
+                {
+                    TextTablePositionReference.Page => (0, (float)setup.Width),
+                    TextTablePositionReference.Margin => (pageLeft, pageWidth),
+                    _ => (columnLeft, (float)columns[column].Width)
+                };
+                float x = WordTableCoordinate(horizontal, flow.Width, settings.X, settings.HorizontalAlignment, displayedNumber);
+                float full = bottom - top;
+                float end = BodyBottom();
+                float height = pending.Cursor?.HeightLeft ?? flow.Content.TailHeights[0];
+                var vertical = settings.Vertical switch
+                {
+                    TextTablePositionReference.Page => (0, (float)setup.Height),
+                    TextTablePositionReference.Margin => (top, full),
+                    _ => (anchorTop, Math.Max(0, end - anchorTop))
+                };
+                float y = continuation ? top : settings.VerticalAlignment == TextTablePositionAlignment.Inline ? anchorTop :
+                    WordTableCoordinate(vertical, Math.Min(height, full), settings.Y, settings.VerticalAlignment, displayedNumber);
+                y = Math.Clamp(y, 0, end);
+                bool keepWhole = document.KeepFloatingTablesOnPage && pending.Cursor is null && height <= full + TableFitTolerance;
+                if (keepWhole && height > end - y) y = Math.Max(0, end - height);
+
+                var part = At(y);
+                if (part.Band is null && first && y > top)
+                    part = At(top);
+                if (part.Band is { } band)
+                {
+                    page.Add(new(flow.Wrap, WordObjectBounds.FromSize(x, y, flow.Width, band.Height), Table: band));
+                    if (part.Next is { } next) page.TableContinuations.Add(pending with { Cursor = next });
+                }
+                else page.TableContinuations.Add(pending);
+
+                WordNestedPage At(float preferredY)
+                {
+                    var check = WordObjectBounds.FromSize(x, preferredY, flow.Width, Math.Min(height, Math.Max(0, end - preferredY)));
+                    y = page.AvoidOverlap(flow.Wrap, check).Top;
+                    float available = end - y;
+                    var part = Fit(available);
+                    if (part.Band is not { } current || pageNotes is null) return part;
+                    var priorNotes = FloatingWordTableNotes(NewFloatingObjects(page));
+                    while (true)
+                    {
+                        var notes = priorNotes.Concat(current.Rows.SelectMany(row => WordTableNotes(row.Cells)));
+                        float bodyEnd = Math.Max(Math.Max(occupiedEnd, page.TableBottom), y + current.Height);
+                        if (pageNotes.Reserve(notes, bodyEnd, top, bottom, pageWidth, first, out float limit, commit: false))
+                            return part;
+                        float nextRoom = limit - y;
+                        if (Math.Max(occupiedEnd, page.TableBottom) > limit || nextRoom >= available - TableFitTolerance)
+                            return default;
+                        available = nextRoom;
+                        part = Fit(available);
+                        if (part.Band is not { } retry) return default;
+                        current = retry;
+                    }
+                }
+
+                WordNestedPage Fit(float available)
+                {
+                    if (keepWhole)
+                    {
+                        if (height <= available + TableFitTolerance) return new(flow.Content.Complete(), null, false);
+                        if (!first || y > top) return default;
+                    }
+                    if (available < 1) return default;
+                    return PlanNestedWordTable(flow.Content, pending.Cursor,
+                        new WordTableRoom(available, full, pageNumber, column, first && y <= top, HeaderSpace: 0));
+                }
+            }
+
+            IEnumerable<WordFloatingObject> NewFloatingObjects(FloatingWordPage? planned) =>
+                planned is null || ReferenceEquals(planned, floating) ? [] : planned.Objects.Skip(floating?.Objects.Count ?? 0);
+
+            bool CommitFloatingPage(FloatingWordPage? planned, IEnumerable<Guid> references, float end, bool first)
+            {
+                var added = NewFloatingObjects(planned);
+                float tableBottom = planned?.TableBottom ?? 0;
+                if (!ReserveBodyNotes(references.Concat(FloatingWordTableNotes(added)), Math.Max(end, tableBottom), first, commit: true))
+                    throw new InvalidDataException("无法保留浮动表格和正文的脚注位置。");
+                foreach (var item in added)
+                {
+                    if (item.Table is not { } band) continue;
+                    var bounds = item.Bounds;
+                    var clip = new FixedPageRect(Math.Max(0, bounds.Left), Math.Max(0, bounds.Top),
+                        Math.Min((float)setup.Width, bounds.Right), Math.Min(BodyBottom(), bounds.Bottom));
+                    if (!DrawBand(band, bounds.Left, bounds.Top, repeated: false, clip)) return false;
+                }
+                occupiedEnd = Math.Max(occupiedEnd, tableBottom);
+                floating = planned;
+                return true;
+            }
+
+            bool RenderTrailingFloats()
+            {
+                if (floating is null || !floatingTables.Contains(null)) return true;
+                var planned = floating.Copy();
+                foreach (var table in floatingTables[null])
+                    PlanFloatingTable(planned, PrepareFloatingTable(table), position + pendingSpace, continuation: false, first: position <= top);
+                return CommitFloatingPage(planned, [], position, position <= top);
+            }
+
             FloatingWordPage? PlanParagraphFloats(FloatingWordPage? page, WordParagraphFlow flow, WordFlowFragment fragment,
                 WordBodyArea area, bool firstFragment, float start)
             {
                 bool placeFigures = firstFragment && figures.Contains(flow.Paragraph.Id);
-                if (page is null || !placeFigures && !fragment.Pieces.Any(piece =>
+                bool placeTables = firstFragment && floatingTables.Contains(flow.Paragraph.Id);
+                if (page is null || !placeFigures && !placeTables && !fragment.Pieces.Any(piece =>
                         piece.Picture?.Model.Anchor is { } anchor && !FollowsWordCharacter(anchor)))
                     return page;
                 var planned = page.Copy();
                 PlaceParagraphPictures(planned, document, flow, fragment, setup, area, start);
                 if (placeFigures) PlaceWordFigures(planned, figures[flow.Paragraph.Id], setup, pageNumber, area.Left, area.Width, start, flow.Layout);
+                if (placeTables)
+                    foreach (var table in floatingTables[flow.Paragraph.Id])
+                        PlanFloatingTable(planned, PrepareFloatingTable(table), start, continuation: false, first: position <= top && columnIndex == 0);
                 return planned;
             }
 
@@ -491,7 +630,7 @@ public static partial class DocumentOutput
                 {
                     var layout = MeasureWordBodyRows(paragraphLayout, flow, area, pieces, start, firstFragment, obstacles,
                         freshColumn, source);
-                    return PlanBodyRows(layout, flow.Pagination, start, freshColumn, startsFragment, inheritedNotes);
+                    return PlanBodyRows(layout, flow.Pagination, start, freshColumn, startsFragment, obstacles, inheritedNotes);
                 }
             }
 
@@ -521,7 +660,7 @@ public static partial class DocumentOutput
                             if (planned is not { HasWrap: true })
                                 throw new InvalidDataException("本页正文与对应脚注无法同时排下；请增大可印区域或缩短同一行的注释引用。");
                             // A wrapping object can occupy a whole column. Keep its anchor on that page and advance.
-                            floating = planned;
+                            if (!CommitFloatingPage(planned, [], start, first: true)) return false;
                             anchorsPending = false;
                             nextPicture = placedPictures;
                         }
@@ -529,9 +668,8 @@ public static partial class DocumentOutput
                         continue;
                     }
 
-                    if (!ReserveBodyNotes(rows.SelectMany(row => row.Notes), rows[^1].End, freshColumn, commit: true))
-                        throw new InvalidDataException("无法保留正文的脚注位置。");
-                    floating = planned;
+                    if (!CommitFloatingPage(planned, rows.SelectMany(row => row.Notes), rows[^1].End, freshColumn))
+                        return false;
                     anchorsPending = false;
                     nextPicture = placedPictures;
                     foreach (var row in rows)
@@ -556,10 +694,11 @@ public static partial class DocumentOutput
             }
 
             (List<WordBodyRow> Rows, bool Complete) PlanBodyRows(IEnumerable<WordBodyRow> layout, TextParagraphPagination rules,
-                float start, bool freshColumn, bool startsFragment, HashSet<Guid>? inheritedNotes = null)
+                float start, bool freshColumn, bool startsFragment, FloatingWordPage? planned, HashSet<Guid>? inheritedNotes)
             {
                 var rows = new List<WordBodyRow>();
                 HashSet<Guid>? notes = pageNotes is null ? null : inheritedNotes is null ? [] : [.. inheritedNotes];
+                notes?.UnionWith(FloatingWordTableNotes(NewFloatingObjects(planned)));
                 using var remaining = layout.GetEnumerator();
                 while (remaining.MoveNext())
                 {
@@ -569,7 +708,7 @@ public static partial class DocumentOutput
                         row.Height > bottom - start;
                     if (notes is not null) notes.UnionWith(row.Notes);
                     if ((row.Top + row.Height <= BodyBottom() || tooTall) &&
-                        (notes is null || ReserveBodyNotes(notes, row.End, freshColumn, commit: false)))
+                        (notes is null || ReserveBodyNotes(notes, Math.Max(row.End, planned?.TableBottom ?? 0), freshColumn, commit: false)))
                     {
                         rows.Add(row);
                         continue;
@@ -595,10 +734,10 @@ public static partial class DocumentOutput
 
             bool KeepWithFollowing(int index, WordParagraphFlow first, WordFlowFragment fragment, bool firstFragment, float above)
             {
-                bool hasTable = !sectionEnds.Contains(first.Paragraph.Id) && tables.At(null, first.Paragraph.Id).Any();
+                bool hasTable = !sectionEnds.Contains(first.Paragraph.Id) && InlineTables(first.Paragraph.Id).Any();
                 int end = index;
                 while (end + 1 < document.Paragraphs.Length && !sectionEnds.Contains(document.Paragraphs[end].Id) &&
-                    !tables.At(null, document.Paragraphs[end].Id).Any())
+                    !InlineTables(document.Paragraphs[end].Id).Any())
                 {
                     token.ThrowIfCancellationRequested();
                     var next = document.Paragraphs[end + 1];
@@ -633,18 +772,22 @@ public static partial class DocumentOutput
                             y, firstPart, freshColumn: false, startsFragment: true, nextPicture: 0, inheritedNotes: notes);
                         preview = page;
                         var table = slot == end && !sectionEnds.Contains(flow.Paragraph.Id) && part.BreakAfter == WordFlowBreak.None &&
-                            flow.Pagination.KeepWithNext == true ? tables.At(null, flow.Paragraph.Id).FirstOrDefault() : null;
+                            flow.Pagination.KeepWithNext == true ? InlineTables(flow.Paragraph.Id).FirstOrDefault() : null;
                         if (rows.Count == 0 || !complete && (slot < end || table is not null)) return false;
                         notes.UnionWith(rows.SelectMany(row => row.Notes));
                         y = rows[^1].End;
                         previousSpace = flow.Below;
-                        if (table is not null) return FitsTableStart(table, y + previousSpace, notes);
+                        if (table is not null)
+                        {
+                            notes.UnionWith(FloatingWordTableNotes(NewFloatingObjects(preview)));
+                            return FitsTableStart(table, y + previousSpace, notes, preview);
+                        }
                     }
                     return true;
                 }
             }
 
-            bool FitsTableStart(TextTable table, float y, HashSet<Guid> notes)
+            bool FitsTableStart(TextTable table, float y, HashSet<Guid> notes, FloatingWordPage? preview)
             {
                 var grid = new TextTableGrid(table);
                 var appearance = paragraphLayout.TableStyles.ForTable(table);
@@ -654,7 +797,9 @@ public static partial class DocumentOutput
                 int headers = RepeatableWordTableRows(table, grid);
                 var group = MeasureGroup(0);
                 y += 6;
-                float available = BodyBottom() - y;
+                float limit = BodyBottom();
+                (y, limit) = preview?.FindTableBand(left, edges[^1], y, limit) ?? (y, limit);
+                float available = limit - y;
                 bool keepHeaders = WholeWordTableHeaderFits(group, headers, bottom - top);
                 int keepThrough = firstRowRules.KeepWithNext == true ? ResolveWordTablePagination(paragraphLayout, table, grid)[0].KeepThrough : 0;
                 if (keepThrough > 0)
@@ -856,9 +1001,8 @@ public static partial class DocumentOutput
                 (setup, pageWidth, pageLeft, top, bottom, columns) = PageGeometry();
                 nextDisplayedNumber = null;
                 firstInSection = first;
-                BeginTextPage(showDecorations, continuationOnly);
                 position = top;
-                return true;
+                return BeginTextPage(showDecorations, continuationOnly);
             }
 
             (PageSetup Setup, float Width, float Left, float Top, float Bottom, ImmutableArray<TextColumn> Columns) PageGeometry()
@@ -869,7 +1013,7 @@ public static partial class DocumentOutput
                     (float)(page.Height - page.Bottom), layout.Columns.GetColumns(page));
             }
 
-            void BeginTextPage(bool showDecorations = true, bool continuationOnly = false)
+            bool BeginTextPage(bool showDecorations = true, bool continuationOnly = false)
             {
                 floating?.Clear();
                 pageNotes?.Start(bottom - top, continuationOnly);
@@ -896,11 +1040,21 @@ public static partial class DocumentOutput
                 nativeOutput?.BeginPage(pageNumber, setup.Width, setup.Height, background);
                 drawing?.Begin(setup, background, floating is not null, showDecorations ? layouts[sectionIndex].Decorations : null,
                     pageBands, displayedNumber, firstInSection, document.Assets);
+                if (continuingTables.Length == 0 || floating is null || !showDecorations) return true;
+                var planned = floating.Copy();
+                foreach (var table in continuingTables)
+                    PlanFloatingTable(planned, table, top, continuation: true, first: true);
+                continuingTables = [];
+                return CommitFloatingPage(planned, [], top, first: true);
             }
 
             void FinishPage(bool showBands = true)
             {
-                if (showBands) DrawColumnRules(Math.Min(BodyBottom(), bandEnd));
+                if (showBands)
+                {
+                    DrawColumnRules(Math.Min(BodyBottom(), bandEnd));
+                    continuingTables = floating?.TableContinuations.ToArray() ?? [];
+                }
                 if (pageNotes is not null)
                 {
                     if (drawing is not null) drawing.DrawFootnotes(pageNotes, anchors, pageLeft, bottom, pageWidth, pageNumber, displayedNumber);
@@ -924,9 +1078,9 @@ public static partial class DocumentOutput
             bool FinishAndDrain()
             {
                 FinishPage();
-                while (pageNotes?.HasContinuation == true)
+                while (continuingTables.Length > 0 || pageNotes?.HasContinuation == true)
                 {
-                    if (!OpenPage(false, continuationOnly: true)) return false;
+                    if (!OpenPage(false, continuationOnly: continuingTables.Length == 0)) return false;
                     FinishPage();
                 }
                 return true;
@@ -993,6 +1147,7 @@ public static partial class DocumentOutput
                     int nextRow = rowIndex - group.First + 1;
                     float remaining = row.Height;
                     bool continued = false;
+                    float tableLimit = BodyBottom();
 
                     while (true)
                     {
@@ -1002,7 +1157,12 @@ public static partial class DocumentOutput
                         {
                             if (!MoveColumn(newPage: true)) return false;
                         }
-                        float available = BodyBottom() - position;
+                        float bodyLimit = BodyBottom();
+                        var free = floating?.FindTableBand(left, edges[^1], position - pendingHeader, bodyLimit) ??
+                            (Top: position - pendingHeader, Bottom: bodyLimit);
+                        position = free.Top + pendingHeader;
+                        tableLimit = free.Bottom;
+                        float available = tableLimit - position;
                         bool firstInGroup = !continued && rowIndex == group.First && !groupHasInternalBreak;
                         bool keepHeader = firstInGroup && WholeWordTableHeaderFits(group, headerRows, bottom - top);
                         bool drawGroup = firstInGroup && (group.Rows.Length > 1 || keepHeader) &&
@@ -1096,6 +1256,13 @@ public static partial class DocumentOutput
 
                     bool MoveColumn(bool newPage = false)
                     {
+                        if (!newPage && tableLimit < BodyBottom())
+                        {
+                            position = tableLimit;
+                            leadingGap = false;
+                            pendingHeader = 0;
+                            return true;
+                        }
                         int previous = pageNumber;
                         if (!(newPage ? NextPage() : NextBodyColumn())) return false;
                         leadingGap = false;
@@ -1106,7 +1273,7 @@ public static partial class DocumentOutput
                     }
 
                     float OptionalSpace() => pendingHeader + (leadingGap ? 6 : 0);
-                    bool AtColumnStart() => position <= columnTop + OptionalSpace() + fitTolerance;
+                    bool AtColumnStart() => position <= columnTop + OptionalSpace() + fitTolerance && tableLimit >= BodyBottom();
                     WordTableRoom Room(float available) => new(available, bottom - top, pageNumber, columnIndex, AtColumnStart(), OptionalSpace());
 
                     WordTableRowPlan? Plan(float available) => PlanWordTableRow(row, cursors, remaining, continued, Room(available), out _);
@@ -1206,82 +1373,83 @@ public static partial class DocumentOutput
                     }
                 }
 
-                bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated,
-                    int? repeatedHeaderRows = null, FixedPageRect? containingClip = null)
+            }
+
+            bool DrawSlice(WordTableCellSlice[] slices, float rowLeft, float y, float height, bool repeated,
+                int? repeatedHeaderRows = null, FixedPageRect? containingClip = null)
+            {
+                bool locateText = textPage?.PageNumber == pageNumber;
+                if (!locateText && anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
+                foreach (var slice in slices)
                 {
-                    bool locateText = textPage?.PageNumber == pageNumber;
-                    if (!locateText && anchors is null && drawing?.IsDrawing != true && nativeOutput is null) return true;
-                    foreach (var slice in slices)
+                    var cell = slice.Cell;
+                    float x = rowLeft + cell.X;
+                    float cellHeight = slice.Height ?? height;
+                    var cellClip = FixedPageRect.Create(x, y, cell.Width, cellHeight);
+                    var navigationClip = containingClip is { } parent ? Intersect(parent, cellClip) : cellClip;
+                    var paint = nativeOutput is not null || drawing?.IsDrawing == true
+                        ? WordTableCellPaint.Create(slice, x, y, cellHeight, repeatedHeaderRows) : default;
+                    nativeOutput?.DrawTableCell(paint);
+                    if (nativeOutput?.Failed == true) return false;
+                    drawing?.BeginTableCell(paint);
+                    try
                     {
-                        var cell = slice.Cell;
-                        float x = rowLeft + cell.X;
-                        float cellHeight = slice.Height ?? height;
-                        var cellClip = FixedPageRect.Create(x, y, cell.Width, cellHeight);
-                        var navigationClip = containingClip is { } parent ? Intersect(parent, cellClip) : cellClip;
-                        var paint = nativeOutput is not null || drawing?.IsDrawing == true
-                            ? WordTableCellPaint.Create(slice, x, y, cellHeight, repeatedHeaderRows) : default;
-                        nativeOutput?.DrawTableCell(paint);
-                        if (nativeOutput?.Failed == true) return false;
-                        drawing?.BeginTableCell(paint);
-                        try
+                        float textY = y + slice.TextOffset;
+                        float textX = x + cell.LeftPadding;
+                        foreach (var item in slice.Items)
                         {
-                            float textY = y + slice.TextOffset;
-                            float textX = x + cell.LeftPadding;
-                            foreach (var item in slice.Items)
+                            if (item.Band is { } band)
                             {
-                                if (item.Band is { } band)
-                                {
-                                    if (!DrawBand(band, textX, textY, repeated, navigationClip)) return false;
-                                }
-                                else if (item.Line is { } line)
-                                {
-                                    if (!repeated) LocateLine(line, textY);
-                                    navigation?.AddLine(pageNumber, line, textX, textY, cell.TextWidth, line.Ascent, navigationClip, repeated);
-                                    if (locateText) textPage!.AddLine(line, textX, textY, cell.TextWidth, line.Ascent, navigationClip);
-                                    if (nativeOutput is not null)
-                                    {
-                                        DrawNativeParagraphLine(line, textX, textY, cell.TextWidth, line.Ascent,
-                                            cellClip);
-                                        if (nativeOutput.Failed) return false;
-                                    }
-                                    drawing?.DrawParagraphLine(line, textX, textY, cell.TextWidth);
-                                }
-                                textY += item.Height;
+                                if (!DrawBand(band, textX, textY, repeated, navigationClip)) return false;
                             }
+                            else if (item.Line is { } line)
+                            {
+                                if (!repeated) LocateLine(line, textY);
+                                navigation?.AddLine(pageNumber, line, textX, textY, cell.TextWidth, line.Ascent, navigationClip, repeated);
+                                if (locateText) textPage!.AddLine(line, textX, textY, cell.TextWidth, line.Ascent, navigationClip);
+                                if (nativeOutput is not null)
+                                {
+                                    DrawNativeParagraphLine(line, textX, textY, cell.TextWidth, line.Ascent,
+                                        cellClip);
+                                    if (nativeOutput.Failed) return false;
+                                }
+                                drawing?.DrawParagraphLine(line, textX, textY, cell.TextWidth);
+                            }
+                            textY += item.Height;
                         }
-                        finally { drawing?.EndClip(); }
                     }
-                    return true;
+                    finally { drawing?.EndClip(); }
                 }
+                return true;
+            }
 
-                bool DrawBand(WordNestedBand band, float x, float y, bool repeated, FixedPageRect clip)
+            bool DrawBand(WordNestedBand band, float x, float y, bool repeated, FixedPageRect clip)
+            {
+                int? repeatedRows = null;
+                if (band.PageHeader is { } header)
                 {
-                    int? repeatedRows = null;
-                    if (band.PageHeader is { } header)
-                    {
-                        if (!DrawNestedHeader(header, x, y, repeated, clip)) return false;
-                        y += header.Height;
-                        repeatedRows = header.Rows.Length;
-                    }
-                    foreach (var row in band.Rows)
-                    {
-                        if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated, repeatedRows, clip)) return false;
-                        repeatedRows = null;
-                    }
-                    return true;
+                    if (!DrawNestedHeader(header, x, y, repeated, clip)) return false;
+                    y += header.Height;
+                    repeatedRows = header.Rows.Length;
                 }
-
-                bool DrawNestedHeader(WordNestedBand band, float x, float y, bool alreadyRepeated, FixedPageRect clip)
+                foreach (var row in band.Rows)
                 {
-                    if (alreadyRepeated) return DrawBand(band, x, y, repeated: true, clip);
-                    drawing?.BeginTableHeaderRepeat();
-                    nativeOutput?.BeginTableHeaderRepeat();
-                    try { return DrawBand(band, x, y, repeated: true, clip); }
-                    finally
-                    {
-                        drawing?.EndTableHeaderRepeat();
-                        nativeOutput?.EndTableHeaderRepeat();
-                    }
+                    if (!DrawSlice(row.Cells, x, y + row.Offset, row.Height, repeated, repeatedRows, clip)) return false;
+                    repeatedRows = null;
+                }
+                return true;
+            }
+
+            bool DrawNestedHeader(WordNestedBand band, float x, float y, bool alreadyRepeated, FixedPageRect clip)
+            {
+                if (alreadyRepeated) return DrawBand(band, x, y, repeated: true, clip);
+                drawing?.BeginTableHeaderRepeat();
+                nativeOutput?.BeginTableHeaderRepeat();
+                try { return DrawBand(band, x, y, repeated: true, clip); }
+                finally
+                {
+                    drawing?.EndTableHeaderRepeat();
+                    nativeOutput?.EndTableHeaderRepeat();
                 }
             }
         }

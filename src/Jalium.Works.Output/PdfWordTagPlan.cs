@@ -20,7 +20,7 @@ internal sealed class PdfWordTagPlan
         if (!document.Notes.IsEmpty)
             throw new NotSupportedException("当前带标签导出尚未处理脚注和尾注的语义；可改用 PDF 或 PDF/A-2b。");
         var plan = new PdfWordTagPlan();
-        var tables = new TextTableHierarchy(document.Tables);
+        var tables = new TextTableHierarchy(TextTableFloatingPosition.AlignAnchors(document.Tables, document.Paragraphs));
         var bookmarks = TextNavigation.Bookmarks(document).ToDictionary(bookmark => bookmark.Name, bookmark => bookmark.Name,
             StringComparer.OrdinalIgnoreCase);
         var styles = document.ListStyles.ToDictionary(style => style.Id);

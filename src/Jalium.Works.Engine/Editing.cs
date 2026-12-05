@@ -27,6 +27,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextCharacterStyle), "setTextCharacterStyle")]
 [JsonDerivedType(typeof(SetTextTheme), "setTextTheme")]
 [JsonDerivedType(typeof(SetTextTableStyle), "setTextTableStyle")]
+[JsonDerivedType(typeof(SetTextTableFloatingPosition), "setTextTableFloatingPosition")]
 [JsonDerivedType(typeof(SetTextTableFormula), "setTextTableFormula")]
 [JsonDerivedType(typeof(RefreshTextTableFormulas), "refreshTextTableFormulas")]
 [JsonDerivedType(typeof(SetTextList), "setTextList")]
@@ -223,7 +224,7 @@ public sealed record ReplaceParagraphs(ImmutableArray<TextParagraph> Paragraphs,
         if (document is not TextDocument text)
             throw new InvalidOperationException("当前文档不支持段落编辑。");
         var paragraphs = TextNavigation.Preserve(text.Paragraphs, Paragraphs, UseSuppliedPictures, UseSuppliedFields, UseSuppliedNavigation);
-        var tables = Tables.IsDefault ? Reanchor(text, paragraphs) : Tables;
+        var tables = TextTableFloatingPosition.AlignAnchors(Tables.IsDefault ? Reanchor(text, paragraphs) : Tables, paragraphs);
         var assets = text.Assets;
         if (!AddAssets.IsDefaultOrEmpty)
         {
@@ -860,7 +861,9 @@ internal static class DocumentValidation
             if (table is null || !Unique(table.Id) || table.ParentCellId is null && table.AfterParagraphId is { } anchor && !anchorIds.Contains(anchor)
                 || table.ColumnWidths.IsDefaultOrEmpty || table.ColumnWidths.Length > 63 || table.Rows.IsDefaultOrEmpty
                 || table.Rows.Length > 12_000 || table.ColumnWidths.Any(width => !double.IsFinite(width) || width is < 1 or > 14_400)
-                || table.CellMargins is { IsValid: false } || table.PreferredWidth is { IsValid: false } || !Enum.IsDefined(table.Layout))
+                || table.CellMargins is { IsValid: false } || table.PreferredWidth is { IsValid: false } || !Enum.IsDefined(table.Layout)
+                || table.FloatingPosition is { } floating && (!floating.IsValid || table.ParentCellId is not null ||
+                    floating.AnchorParagraphId is { } attached && !anchorIds.Contains(attached)))
                 throw new InvalidDataException("表格的标识、尺寸或结构无效。");
             foreach (var row in table.Rows)
             {

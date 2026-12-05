@@ -657,6 +657,10 @@ public static partial class DocumentStore
             .Any(paragraph => paragraph.Runs.Any(run => (run.Picture ?? run.ContentControl?.Picture)?.SourceCrop is not null)))
             notices.Add(new("EXPORT-DOCX-PICTURE-CROP", "图片", CompatibilityImpact.PotentialLoss,
                 "缺少原图尺寸，绝对裁剪无法写入 Word 包格式。更新图片预览后可保留裁剪。"));
+        if (document is TextDocument floatingTables && format is DocumentFormat.Odt or DocumentFormat.Rtf &&
+            floatingTables.Tables.Any(table => table.FloatingPosition is not null))
+            notices.Add(new("EXPORT-FLOATING-TABLE-POSITION", "表格", CompatibilityImpact.PotentialLoss,
+                "此格式会把浮动表格保存为正文表格。DOCX 和 JWORK 保留浮动位置和环绕。"));
         if (document is TextDocument rtf && format == DocumentFormat.Rtf)
             RichTextFormat.Preview(rtf, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)

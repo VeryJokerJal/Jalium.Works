@@ -9,7 +9,8 @@ public static partial class DocumentOutput
         private readonly record struct WordLineRegion(float Left, float Width);
         private readonly record struct WordAnchorSite(float X, float Top, float Height);
         private sealed record WordFloatingObject(TextPictureAnchor Anchor, WordObjectBounds Bounds,
-            InlinePicture? Picture = null, WordFigurePlacement? Figure = null, WordWrapGeometry? WrapGeometry = null);
+            InlinePicture? Picture = null, WordFigurePlacement? Figure = null, WordWrapGeometry? WrapGeometry = null,
+            WordNestedBand? Table = null);
 
         private readonly record struct WordObjectBounds(float Left, float Top, float Right, float Bottom)
         {
@@ -22,6 +23,8 @@ public static partial class DocumentOutput
         private sealed class FloatingWordPage
         {
             internal List<WordFloatingObject> Objects { get; } = [];
+            internal List<WordFloatingTableCursor> TableContinuations { get; } = [];
+            internal float TableBottom { get; private set; }
             internal bool HasWrap { get; private set; }
             private readonly List<WordWrapInterval> _obstacles = [];
             private readonly List<WordWrapInterval> _projected = [];
@@ -29,8 +32,9 @@ public static partial class DocumentOutput
 
             internal FloatingWordPage Copy()
             {
-                var copy = new FloatingWordPage { HasWrap = HasWrap };
+                var copy = new FloatingWordPage { HasWrap = HasWrap, TableBottom = TableBottom };
                 copy.Objects.AddRange(Objects);
+                copy.TableContinuations.AddRange(TableContinuations);
                 return copy;
             }
 
@@ -41,14 +45,26 @@ public static partial class DocumentOutput
             internal void Clear()
             {
                 Objects.Clear();
+                TableContinuations.Clear();
+                TableBottom = 0;
                 HasWrap = false;
             }
 
             internal void Add(WordFloatingObject item)
             {
                 var anchor = item.Anchor;
-                var bounds = item.Bounds;
-                // Every adjustment advances past an existing picture's lower edge.
+                var bounds = item.Table is null ? AvoidOverlap(anchor, item.Bounds) : item.Bounds;
+                var figure = item.Figure is { } placed ? placed with { Y = placed.Y + bounds.Top - item.Bounds.Top } : null;
+                var positioned = item with { Bounds = bounds, Figure = figure };
+                if (anchor.UsesContour) positioned = positioned with { WrapGeometry = WordWrapGeometry.Create(positioned) };
+                Objects.Add(positioned);
+                HasWrap |= WrapsWordText(anchor);
+                if (item.Table is not null) TableBottom = Math.Max(TableBottom, bounds.Bottom);
+            }
+
+            internal WordObjectBounds AvoidOverlap(TextPictureAnchor anchor, WordObjectBounds bounds)
+            {
+                // Each adjustment starts the object below the obstacle that displaced it.
                 while (true)
                 {
                     float clear = bounds.Top;
@@ -58,11 +74,29 @@ public static partial class DocumentOutput
                     if (clear <= bounds.Top) break;
                     bounds = bounds.MoveDown(clear - bounds.Top);
                 }
-                var figure = item.Figure is { } placed ? placed with { Y = placed.Y + bounds.Top - item.Bounds.Top } : null;
-                var positioned = item with { Bounds = bounds, Figure = figure };
-                if (anchor.UsesContour) positioned = positioned with { WrapGeometry = WordWrapGeometry.Create(positioned) };
-                Objects.Add(positioned);
-                HasWrap |= WrapsWordText(anchor);
+                return bounds;
+            }
+
+            internal (float Top, float Bottom) FindTableBand(float left, float width, float top, float bottom)
+            {
+                float right = left + width;
+                while (top < bottom)
+                {
+                    float end = bottom, clear = top;
+                    foreach (var item in Objects)
+                    {
+                        if (item.Table is null || item.Bounds.Right + item.Anchor.DistanceRight <= left ||
+                            item.Bounds.Left - item.Anchor.DistanceLeft >= right) continue;
+                        float obstacleTop = item.Bounds.Top - (float)item.Anchor.DistanceTop;
+                        float obstacleBottom = item.Bounds.Bottom + (float)item.Anchor.DistanceBottom;
+                        if (obstacleBottom <= top) continue;
+                        if (obstacleTop <= top) clear = Math.Max(clear, obstacleBottom);
+                        else end = Math.Min(end, obstacleTop);
+                    }
+                    if (clear <= top) return (top, end);
+                    top = clear;
+                }
+                return (top, bottom);
             }
 
             internal float FindRegions(float left, float width, float y, float bottom, float lineHeight, List<WordLineRegion> regions)

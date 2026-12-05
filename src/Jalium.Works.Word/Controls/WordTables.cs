@@ -31,6 +31,7 @@ public sealed partial class WordTables : Control
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableSortTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableSortKeyEditor))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableFormulaTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TablePositionTools))]
     public WordTables()
     {
         _model = new TableModel(this);
@@ -471,6 +472,7 @@ public sealed partial class WordTables : Control
             Borders = new(owner, CloseStylesAndLayout);
             Sorting = new(owner, OpenSorting);
             Formulas = new(owner, OpenFormulas);
+            Positioning = new(owner, OpenPositioning);
             CopyCommand = new(owner.CopyTable, () => owner.Current is not null);
             MergeCommand = new(owner.MergeCells, () => owner.CanMerge);
             SplitCommand = new(owner.SplitCell, () => owner.CanSplit);
@@ -503,6 +505,7 @@ public sealed partial class WordTables : Control
         public TableBorderTools Borders { get; }
         public TableSortTools Sorting { get; }
         public TableFormulaTools Formulas { get; }
+        public TablePositionTools Positioning { get; }
         public string TablePath => _owner.TablePath();
         public Visibility ParentVisibility => UiState.Visible(_owner.ContainingCell is not null);
         public Visibility ChildrenVisibility => UiState.Visible(ChildTabs.Count != 0);
@@ -543,6 +546,7 @@ public sealed partial class WordTables : Control
                     Borders.Close();
                     Sorting.Close();
                     Formulas.Close();
+                    Positioning.Close();
                 }
                 RefreshLayout();
                 Notify(nameof(LayoutVisibility));
@@ -617,6 +621,7 @@ public sealed partial class WordTables : Control
             Borders.Refresh();
             Sorting.Refresh();
             Formulas.Refresh();
+            Positioning.Refresh();
             if (LayoutOpen) RefreshLayout();
         }
 
@@ -625,6 +630,7 @@ public sealed partial class WordTables : Control
             Borders.Close();
             Sorting.Close();
             Formulas.Close();
+            Positioning.Close();
             LayoutOpen = false;
         }
 
@@ -633,6 +639,7 @@ public sealed partial class WordTables : Control
             Styles.Close();
             Sorting.Close();
             Formulas.Close();
+            Positioning.Close();
             LayoutOpen = false;
         }
 
@@ -641,6 +648,7 @@ public sealed partial class WordTables : Control
             Styles.Close();
             Borders.Close();
             Formulas.Close();
+            Positioning.Close();
             LayoutOpen = false;
         }
 
@@ -649,6 +657,16 @@ public sealed partial class WordTables : Control
             Styles.Close();
             Borders.Close();
             Sorting.Close();
+            Positioning.Close();
+            LayoutOpen = false;
+        }
+
+        private void OpenPositioning()
+        {
+            Styles.Close();
+            Borders.Close();
+            Sorting.Close();
+            Formulas.Close();
             LayoutOpen = false;
         }
 
