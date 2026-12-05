@@ -30,7 +30,7 @@ public partial class WordEditor
         // The replacement character carries the document position and the canvas paints the image over its bounds.
         var marker = new Run(PictureReplacement.ToString())
         {
-            FontFamily = new FontFamily(WordTextCanvas.PictureFont),
+            FontFamily = new FontFamily(canvas?.ObjectFontFamily ?? WordTextCanvas.DefaultObjectFont),
             Foreground = TryFindResource("Works.Accent") as Brush ?? UiState.Brush("#226349")
         };
         if (canvas?.HasPictureAsset(picture.AssetId) == true)

@@ -19,7 +19,7 @@ public partial class WordEditor
     {
         var marker = control.Picture is { } picture ? PresentInline(TextRun.FromPicture(picture), canvas, width) : new Run(TextContentControl.Anchor.ToString())
         {
-            FontFamily = new FontFamily(WordTextCanvas.PictureFont), Foreground = UiState.Brush("#226349")
+            FontFamily = new FontFamily(canvas?.ObjectFontFamily ?? WordTextCanvas.DefaultObjectFont), Foreground = UiState.Brush("#226349")
         };
         if (marker is Run run && control.Picture is null && canvas is not null)
         {

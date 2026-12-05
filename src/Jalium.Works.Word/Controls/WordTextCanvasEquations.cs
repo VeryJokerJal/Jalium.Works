@@ -1,6 +1,5 @@
 using Jalium.UI;
 using Jalium.UI.Documents;
-using Jalium.UI.Interop;
 using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
@@ -24,13 +23,9 @@ public sealed partial class WordTextCanvas
     internal double? EquationSlotSize(TextEquation equation, double available)
     {
         if (GetEquationPreview(equation) is not { } bitmap) return null;
-        if (_advancePerEm == 0)
-        {
-            var sample = new FormattedText(TextEquation.Anchor.ToString(), PictureFont, 32);
-            _advancePerEm = TextMeasurement.MeasureText(sample) && sample.Width is > 8 and < 64 ? sample.Width / 32 : .9;
-        }
         var size = EquationSize(bitmap);
-        return Math.Min(Math.Max(size.Width / _advancePerEm, size.Height * .82), Math.Max(14, available / _advancePerEm - 4));
+        double advance = ObjectFont.AdvancePerEm;
+        return Math.Min(Math.Max(size.Width / advance, size.Height * .82), Math.Max(14, available / advance - 4));
     }
 
     internal void ClearEquationPreviews()

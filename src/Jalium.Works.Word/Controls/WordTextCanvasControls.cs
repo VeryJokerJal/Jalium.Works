@@ -20,8 +20,8 @@ public sealed partial class WordTextCanvas
 
     internal double ControlSlotSize(TextContentControl control, double available)
     {
-        var sample = new FormattedText(TextContentControl.Anchor.ToString(), PictureFont, 32) { FontStretch = 9 };
-        double advance = TextMeasurement.MeasureText(sample) && sample.Width > 8 ? sample.Width / 32 : 1;
+        var sample = new FormattedText(TextContentControl.Anchor.ToString(), ObjectFontFamily, 32) { FontStretch = 9 };
+        double advance = TextMeasurement.MeasureText(sample) && sample.Width > 8 ? sample.Width / 32 : ObjectFont.AdvancePerEm;
         var text = new FormattedText(ControlCaption(control), "Segoe UI", 14);
         if (!TextMeasurement.MeasureText(text)) return 16;
         return Math.Clamp(Math.Min(available, text.Width + 12) / advance, 15, 44);

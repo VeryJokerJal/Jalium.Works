@@ -12,7 +12,9 @@ namespace Jalium.Works.Word;
 public sealed partial class WordTextCanvas : RichTextBox
 {
     private const double DipsPerPoint = 96d / 72d;
-    internal const string PictureFont = "Segoe UI Symbol";
+    internal const string DefaultObjectFont = "Segoe UI Symbol";
+    private static readonly string[] ObjectFonts =
+        [DefaultObjectFont, "monospace", "DejaVu Sans Mono", "Liberation Mono", "Menlo", "Courier New"];
     private readonly RasterImageStore _images = new();
     private readonly List<PicturePosition> _positions = [];
     private readonly List<PictureFrame> _frames = [];
@@ -22,7 +24,29 @@ public sealed partial class WordTextCanvas : RichTextBox
     private Rect _frameRegion = Rect.Empty;
     private Size _frameSize;
     private bool _positionsDirty = true;
-    private double _advancePerEm;
+    private (string Family, double AdvancePerEm, double BaselineFraction)? _objectFont;
+
+    internal string ObjectFontFamily => ObjectFont.Family;
+
+    private (string Family, double AdvancePerEm, double BaselineFraction) ObjectFont => _objectFont ??= MeasureObjectFont();
+
+    private static (string Family, double AdvancePerEm, double BaselineFraction) MeasureObjectFont()
+    {
+        // Some fonts, including the Linux sans-serif fallback, give U+FFFC no advance.
+        // Keep U+FFFC as the editable object position and use a face with a measurable advance.
+        const double sampleSize = 32;
+        foreach (string family in ObjectFonts)
+        {
+            var sample = new FormattedText(WordEditor.PictureReplacement.ToString(), family, sampleSize);
+            if (TextMeasurement.MeasureText(sample) && sample.Width is > 8 and < 64)
+            {
+                double baseline = sample.LineHeight > 0 ? Math.Clamp(sample.Ascent / sample.LineHeight, 0, 1) : .8;
+                return (family, sample.Width / sampleSize, baseline);
+            }
+        }
+
+        return OperatingSystem.IsWindows() ? (DefaultObjectFont, .9, .8) : ("monospace", .6, .8);
+    }
 
     public WordTextCanvas()
     {
@@ -71,18 +95,13 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     internal double PictureSlotFontSize(TextPicture picture, double pageWidth)
     {
-        if (_advancePerEm == 0)
-        {
-            var sample = new FormattedText(WordEditor.PictureReplacement.ToString(), PictureFont, 32);
-            _advancePerEm = TextMeasurement.MeasureText(sample) && sample.Width is > 8 and < 64
-                ? sample.Width / 32 : 0.9;
-        }
+        double advance = ObjectFont.AdvancePerEm;
         var (width, height) = PreviewLimits(picture);
         // Keep the indivisible one-character slot inside the editor's text width.
         width = Math.Min(width, Math.Max(1, pageWidth * .8));
         var frame = picture.Layout(width / DipsPerPoint, height / DipsPerPoint);
-        double desired = Math.Max(frame.Width * DipsPerPoint / _advancePerEm, frame.Height * DipsPerPoint * .8);
-        return Math.Clamp(desired, 1, Math.Max(1, width / _advancePerEm));
+        double desired = Math.Max(frame.Width * DipsPerPoint / advance, frame.Height * DipsPerPoint * .8);
+        return Math.Clamp(desired, 1, Math.Max(1, width / advance));
     }
 
     internal Guid? PictureAt(Point position)
@@ -227,7 +246,7 @@ public sealed partial class WordTextCanvas : RichTextBox
         var slot = frame.Slot;
         if (_images.Get(picture.AssetId) is not { } bitmap)
         {
-            var icon = new FormattedText(WordEditor.PictureReplacement.ToString(), PictureFont, Math.Min(15, slot.Height - 2))
+            var icon = new FormattedText(WordEditor.PictureReplacement.ToString(), ObjectFontFamily, Math.Min(15, slot.Height - 2))
             {
                 Foreground = PictureAccent()
             };
@@ -250,7 +269,14 @@ public sealed partial class WordTextCanvas : RichTextBox
             }
             finally { if (rotation != 0) context.Pop(); }
             if (selected || picture.Anchor is not null)
-                context.DrawRectangle(null, new Pen(PictureAccent(), selected ? 1.5 : .6), boundary);
+            {
+                // The Vulkan rectangle stroke can cover a narrow frame's bitmap.
+                var pen = new Pen(PictureAccent(), selected ? 1.5 : .6);
+                context.DrawLine(pen, boundary.TopLeft, boundary.TopRight);
+                context.DrawLine(pen, boundary.TopRight, boundary.BottomRight);
+                context.DrawLine(pen, boundary.BottomRight, boundary.BottomLeft);
+                context.DrawLine(pen, boundary.BottomLeft, boundary.TopLeft);
+            }
         }
         finally { context.Pop(); }
     }
@@ -314,13 +340,16 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     private Brush PictureAccent() => TryFindResource("Works.Accent") as Brush ?? UiState.Brush("#226349");
 
-    private static Rect PictureBounds(Rect slot, TextPicture picture, out TextPictureLayout layout)
+    private Rect PictureBounds(Rect slot, TextPicture picture, out TextPictureLayout layout)
     {
         layout = default;
         if (slot.IsEmpty || slot.Width <= 2 || slot.Height <= 2) return Rect.Empty;
         var (width, height) = PreviewLimits(picture);
         layout = picture.Layout(Math.Min(width, slot.Width - 2) / DipsPerPoint, Math.Min(height, slot.Height - 2) / DipsPerPoint);
-        return new Rect(slot.Left + 1, slot.Top + 1, layout.Width * DipsPerPoint, layout.Height * DipsPerPoint);
+        double imageHeight = layout.Height * DipsPerPoint;
+        double top = Math.Clamp(slot.Height * ObjectFont.BaselineFraction - imageHeight,
+            1, Math.Max(1, slot.Height - imageHeight - 1));
+        return new Rect(slot.Left + 1, slot.Top + top, layout.Width * DipsPerPoint, imageHeight);
     }
 
     private static (double Width, double Height) PreviewLimits(TextPicture picture) =>

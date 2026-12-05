@@ -19,7 +19,7 @@ public partial class WordEditor
     {
         var marker = new Run(TextEquation.Anchor.ToString())
         {
-            FontFamily = new FontFamily(WordTextCanvas.PictureFont), Foreground = UiState.Brush("#226349")
+            FontFamily = new FontFamily(canvas?.ObjectFontFamily ?? WordTextCanvas.DefaultObjectFont), Foreground = UiState.Brush("#226349")
         };
         if (canvas?.EquationSlotSize(equation, Math.Max(1, width)) is { } size)
         {
