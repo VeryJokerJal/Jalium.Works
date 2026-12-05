@@ -26,18 +26,13 @@ public partial class WordEditor
         if (run.Picture is not { } picture)
             return PresentRun(run);
 
-        // InlineUIContainer puts Jalium.UI 26.11.1 in a document CSS relayout loop.
-        // The replacement character carries the document position and the canvas paints the image over its bounds.
-        var marker = new Run(PictureReplacement.ToString())
-        {
-            FontFamily = new FontFamily(canvas?.ObjectFontFamily ?? WordTextCanvas.DefaultObjectFont),
-            Foreground = TryFindResource("Works.Accent") as Brush ?? UiState.Brush("#226349")
-        };
-        if (canvas?.HasPictureAsset(picture.AssetId) == true)
-        {
-            marker.FontSize = canvas.PictureSlotFontSize(picture, width);
-            marker.Foreground = Brushes.Transparent;
-        }
+        Inline marker = canvas?.HasPictureAsset(picture.AssetId) == true
+            ? WordTextCanvas.CreatePictureSlot(picture, width)
+            : new Run(PictureReplacement.ToString())
+            {
+                FontFamily = new FontFamily(canvas?.ObjectFontFamily ?? WordTextCanvas.DefaultObjectFont),
+                Foreground = TryFindResource("Works.Accent") as Brush ?? UiState.Brush("#226349")
+            };
         marker.SetValue(ProjectedPictureProperty, picture);
         string name = picture.AlternateText.Length > 0 ? picture.AlternateText : "正文图片";
         AutomationProperties.SetName(marker, picture.Anchor is not null ? "浮动图片锚点 · " + name : name);
@@ -106,25 +101,25 @@ public partial class WordEditor
         if (_editor is not { } editor) return;
         var position = e.GetPosition(editor);
         if (editor is WordTextCanvas tableCanvas && tableCanvas.InlineCellAt(position) is not null) return;
-        if (editor.GetPositionFromPoint(position, false)?.Parent is Run controlRun && ProjectedContentControl(controlRun) is { } control)
+        var pictureSlot = (editor as WordTextCanvas)?.PictureAt(position);
+        var marker = pictureSlot ?? editor.GetPositionFromPoint(position, false)?.Parent as Inline;
+        if (marker is null) return;
+        if (ProjectedContentControl(marker) is { } control)
         {
             _tools.ContentControls.Show(control.Id);
             e.Handled = true;
             return;
         }
-        if (editor.GetPositionFromPoint(position, false)?.Parent is Run equationRun && ProjectedEquation(equationRun) is { } equation)
+        if (marker is Run equationRun && ProjectedEquation(equationRun) is { } equation)
         {
             _tools.Equations.Show(equation.Id);
             e.Handled = true;
             return;
         }
-        var canvas = editor as WordTextCanvas;
-        Guid? selected = canvas?.PictureAt(position);
-        if (selected is null && editor.GetPositionFromPoint(position, false)?.Parent is Run run &&
-            run.Text.Contains(PictureReplacement) && ProjectedPicture(run) is { } marker && canvas?.HasPictureAsset(marker.AssetId) != true)
-            selected = marker.Id;
-        if (selected is not { } pictureId) return;
-        _tools.Pictures.Show(pictureId);
+        if (ProjectedPicture(marker) is not { } picture ||
+            pictureSlot is null && marker is Run run && !run.Text.Contains(PictureReplacement))
+            return;
+        _tools.Pictures.Show(picture.Id);
         e.Handled = true;
     }
 
@@ -149,19 +144,27 @@ public partial class WordEditor
             {
                 if (paragraph.ContentEnd.DocumentOffset <= start) continue;
                 if (paragraph.ContentStart.DocumentOffset >= end) break;
-                foreach (var run in LeafInlines(paragraph.Inlines).OfType<Run>())
+                foreach (var inline in LeafInlines(paragraph.Inlines))
                 {
-                    if (!run.Text.Contains(PictureReplacement)) continue;
-                    int offset = run.ContentStart.DocumentOffset;
-                    for (int index = Math.Max(0, start - offset); index < Math.Min(run.Text.Length, end - offset); index++)
+                    int offset = inline.ContentStart.DocumentOffset;
+                    var picture = ProjectedPicture(inline);
+                    if (inline is InlineUIContainer)
                     {
-                        if (run.Text[index] != PictureReplacement) continue;
-                        var picture = ProjectedPicture(run);
-                        replacementCharacters.Add(picture is not null);
-                        if (picture is not null && text.Length == 1) pictureOnly = picture;
+                        if (offset >= start && offset < end) RecordReplacement(picture);
+                    }
+                    else if (inline is Run run && run.Text.Contains(PictureReplacement))
+                    {
+                        for (int index = Math.Max(0, start - offset); index < Math.Min(run.Text.Length, end - offset); index++)
+                            if (run.Text[index] == PictureReplacement) RecordReplacement(picture);
                     }
                 }
             }
+            void RecordReplacement(TextPicture? picture)
+            {
+                replacementCharacters.Add(picture is not null);
+                if (text.Length == 1) pictureOnly = picture;
+            }
+
             if (!replacementCharacters.Contains(true)) return false;
             if (cut)
             {

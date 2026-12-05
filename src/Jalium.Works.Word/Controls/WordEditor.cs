@@ -238,6 +238,8 @@ public partial class WordEditor : DocumentPane
             (protection.Mode is TextEditingMode.FillForms or TextEditingMode.Comments or TextEditingMode.Unsupported ||
                 protection.Mode == TextEditingMode.ReadOnly && !document.EditableRanges.Any(range => range.GrantsEveryone));
         var canvas = _editor as WordTextCanvas;
+        canvas?.SetMinimumDocumentHeight(_paper is null ? 0 : Math.Max(0,
+            PaperHeight - PaperPadding.Top - PaperPadding.Bottom - _paper.BorderThickness.Top - _paper.BorderThickness.Bottom));
         canvas?.SetPictureAssets(document.Assets);
         if (_displayed?.Paragraphs != document.Paragraphs)
         {
@@ -541,7 +543,7 @@ public partial class WordEditor : DocumentPane
             refreshMarkers |= LeafInlines(paragraph.Inlines).OfType<Run>().Any(run => ProjectedEquation(run) is not null || ProjectedContentControl(run) is not null
                 ? run.Text.Length != 1 || run.Text[0] != TextEquation.Anchor : ProjectedPicture(run) is { } picture
                 ? run.Text.Length != 1 || run.Text[0] != PictureReplacement ||
-                    _editor is WordTextCanvas canvas && canvas.HasPictureAsset(picture.AssetId) && run.Foreground is not SolidColorBrush { Color.A: 0 }
+                    _editor is WordTextCanvas canvas && canvas.HasPictureAsset(picture.AssetId)
                 : !IsLiteralPictureCharacter(run) && run.Text.Contains(PictureReplacement));
         }
         if (paragraphs.Count == 0)
@@ -593,6 +595,15 @@ public partial class WordEditor : DocumentPane
                 }
                 else if (inline is LineBreak line)
                     yield return new TextRun(line.GetValue(FlowBreakMarkerProperty) is char marker ? marker.ToString() : "\n");
+                else if (inline is InlineUIContainer)
+                {
+                    if (ProjectedContentControl(inline) is { } control)
+                    {
+                        if ((controls ??= []).Add(control.Id)) yield return TextRun.FromContentControl(control);
+                    }
+                    else if (ProjectedPicture(inline) is { } picture && (pictures ??= []).Add(picture.Id))
+                        yield return TextRun.FromPicture(picture);
+                }
                 else if (inline is Run run)
                 {
                     string content = run.Text;

@@ -2259,6 +2259,12 @@
                         Width="{TemplateBinding PaperWidth}" MinHeight="{TemplateBinding PaperHeight}" Padding="{TemplateBinding PaperPadding}"
                         HorizontalAlignment="Center" VerticalAlignment="Top">
                   <Grid ClipToBounds="True">
+                    <Grid.Resources>
+                      <!-- The editor's inline text boxes have no visible border. -->
+                      <Style TargetType="Border">
+                        <Setter Property="BorderBrush" Value="{x:Null}" />
+                      </Style>
+                    </Grid.Resources>
                     <works:WordTextCanvas x:Name="PART_Text" AllowDrop="True" AcceptsTab="True" automation:AutomationProperties.Name="文字正文" Background="White" Foreground="#1B2921" BorderThickness="0" Padding="0"
                                  FontFamily="Segoe UI" FontSize="15.33" SelectionBrush="#BFDCC8" CaretBrush="#172922"
                                  HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />

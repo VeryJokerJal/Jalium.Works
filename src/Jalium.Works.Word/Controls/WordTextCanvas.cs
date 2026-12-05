@@ -24,13 +24,13 @@ public sealed partial class WordTextCanvas : RichTextBox
     private Rect _frameRegion = Rect.Empty;
     private Size _frameSize;
     private bool _positionsDirty = true;
-    private (string Family, double AdvancePerEm, double BaselineFraction)? _objectFont;
+    private (string Family, double AdvancePerEm)? _objectFont;
 
     internal string ObjectFontFamily => ObjectFont.Family;
 
-    private (string Family, double AdvancePerEm, double BaselineFraction) ObjectFont => _objectFont ??= MeasureObjectFont();
+    private (string Family, double AdvancePerEm) ObjectFont => _objectFont ??= MeasureObjectFont();
 
-    private static (string Family, double AdvancePerEm, double BaselineFraction) MeasureObjectFont()
+    private static (string Family, double AdvancePerEm) MeasureObjectFont()
     {
         // Some fonts, including the Linux sans-serif fallback, give U+FFFC no advance.
         // Keep U+FFFC as the editable object position and use a face with a measurable advance.
@@ -39,13 +39,51 @@ public sealed partial class WordTextCanvas : RichTextBox
         {
             var sample = new FormattedText(WordEditor.PictureReplacement.ToString(), family, sampleSize);
             if (TextMeasurement.MeasureText(sample) && sample.Width is > 8 and < 64)
-            {
-                double baseline = sample.LineHeight > 0 ? Math.Clamp(sample.Ascent / sample.LineHeight, 0, 1) : .8;
-                return (family, sample.Width / sampleSize, baseline);
-            }
+                return (family, sample.Width / sampleSize);
         }
 
-        return OperatingSystem.IsWindows() ? (DefaultObjectFont, .9, .8) : ("monospace", .6, .8);
+        return OperatingSystem.IsWindows() ? (DefaultObjectFont, .9) : ("monospace", .6);
+    }
+
+    private bool _needsDocumentMeasure = true;
+    private double _minimumDocumentHeight;
+    private Size _documentMeasureConstraint;
+    private Size _documentDesiredSize;
+    private Size _documentViewport;
+
+    internal void SetMinimumDocumentHeight(double height)
+    {
+        if (_minimumDocumentHeight == height) return;
+        _minimumDocumentHeight = height;
+        _needsDocumentMeasure = true;
+        InvalidateMeasure();
+    }
+
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        _documentViewport = availableSize;
+        if (double.IsFinite(availableSize.Height) || _assets?.Count is null or 0)
+            return base.MeasureOverride(availableSize);
+
+        // The outer ScrollViewer measures the paper without a height limit.
+        // Once we know its natural height, reuse that viewport during arrange.
+        if (_needsDocumentMeasure || _documentMeasureConstraint != availableSize)
+        {
+            _needsDocumentMeasure = false;
+            _documentMeasureConstraint = availableSize;
+            _documentDesiredSize = base.MeasureOverride(availableSize);
+        }
+
+        _documentViewport = new Size(availableSize.Width, Math.Max(_minimumDocumentHeight, _documentDesiredSize.Height));
+        var measured = base.MeasureOverride(_documentViewport);
+        return new Size(Math.Max(measured.Width, _documentDesiredSize.Width), _documentViewport.Height);
+    }
+
+    protected override Size ArrangeOverride(Size finalSize)
+    {
+        double width = Math.Abs(finalSize.Width - _documentViewport.Width) < .000001 ? _documentViewport.Width : finalSize.Width;
+        double height = Math.Abs(finalSize.Height - _documentViewport.Height) < .000001 ? _documentViewport.Height : finalSize.Height;
+        return base.ArrangeOverride(new Size(width, height));
     }
 
     public WordTextCanvas()
@@ -85,6 +123,7 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     internal void InvalidatePictures()
     {
+        _needsDocumentMeasure = true;
         _inlineTableTops.Clear();
         _positionsDirty = true;
         _frameRegion = Rect.Empty;
@@ -93,22 +132,24 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     internal bool HasPictureAsset(Guid assetId) => _assets?.ContainsKey(assetId) == true;
 
-    internal double PictureSlotFontSize(TextPicture picture, double pageWidth)
+    internal static InlineUIContainer CreatePictureSlot(TextPicture picture, double availableWidth)
     {
-        double advance = ObjectFont.AdvancePerEm;
         var (width, height) = PreviewLimits(picture);
-        // Keep the indivisible one-character slot inside the editor's text width.
-        width = Math.Min(width, Math.Max(1, pageWidth * .8));
-        var frame = picture.Layout(width / DipsPerPoint, height / DipsPerPoint);
-        double desired = Math.Max(frame.Width * DipsPerPoint / advance, frame.Height * DipsPerPoint * .8);
-        return Math.Clamp(desired, 1, Math.Max(1, width / advance));
+        var layout = picture.Layout(Math.Min(width, Math.Max(1, availableWidth * .8)) / DipsPerPoint, height / DipsPerPoint);
+        // The document arranges this slot. The canvas paints its image, crop and selection.
+        return new InlineUIContainer(new Border
+        {
+            Width = layout.Width * DipsPerPoint + 2,
+            Height = layout.Height * DipsPerPoint + 2,
+            IsHitTestVisible = false
+        });
     }
 
-    internal Guid? PictureAt(Point position)
+    internal InlineUIContainer? PictureAt(Point position)
     {
         if (_positionsDirty) return null;
         foreach (var frame in _frames)
-            if (frame.Bounds.Contains(position)) return frame.Picture.Id;
+            if (frame.Bounds.Contains(position)) return frame.Marker;
         return null;
     }
 
@@ -175,12 +216,13 @@ public sealed partial class WordTextCanvas : RichTextBox
                         _controlPositions.Add((run, field, offset + field, control));
                     if (WordEditor.ProjectedEquation(run) is { } equation && run.Text.IndexOf(TextEquation.Anchor) is >= 0 and var math)
                         _equationPositions.Add((run, math, offset + math, equation));
-                    if (WordEditor.ProjectedPicture(run) is { } picture)
-                    {
-                        int marker = run.Text.IndexOf(WordEditor.PictureReplacement);
-                        if (marker >= 0) _positions.Add(new(run, marker, offset + marker, picture));
-                    }
                     offset += run.Text.Length;
+                }
+                else if (inline is InlineUIContainer marker)
+                {
+                    if (WordEditor.ProjectedPicture(marker) is { } picture)
+                        _positions.Add(new(marker, offset, picture));
+                    offset++;
                 }
                 else if (inline is LineBreak) offset++;
             }
@@ -191,26 +233,18 @@ public sealed partial class WordTextCanvas : RichTextBox
     private void PlacePictures(Rect viewport)
     {
         _frameSize = RenderSize;
-        // Find a band of text in one pass; native character bounds are queried only
-        // for pictures near the viewport and reused across caret blinks and small scrolls.
+        // Keep the arranged objects in a band around the viewport.
         double top = Math.Max(0, viewport.Top - viewport.Height / 2);
         double bottom = Math.Min(RenderSize.Height, viewport.Bottom + viewport.Height / 2);
         _frameRegion = new Rect(0, top, RenderSize.Width, bottom - top);
-        int start = LineOffset(top, last: false) ?? 0;
-        int end = LineOffset(bottom, last: true) ?? int.MaxValue;
-        if (start > end) (start, end) = (end, start);
         _frames.Clear();
-        for (int index = LowerBound(start); index < _positions.Count && _positions[index].Offset <= end; index++)
+        foreach (var entry in _positions)
         {
-            var entry = _positions[index];
-            // ContentStart points at the exact run even when its predecessor ends
-            // at the same document offset.
-            var pointer = entry.Index == 0 ? entry.Run.ContentStart : entry.Run.ContentStart.GetPositionAtOffset(entry.Index);
-            if (pointer is null) continue;
-            var slot = pointer.GetCharacterRect(LogicalDirection.Forward);
+            if (entry.Marker.Child is not { IsArrangeValid: true, VisualParent: not null } child) continue;
+            var slot = new Rect(child.TranslatePoint(default, this), child.RenderSize);
+            if (!slot.IntersectsWith(_frameRegion)) continue;
             var bounds = PictureBounds(slot, entry.Picture, out var layout);
-            if (!bounds.IsEmpty && bounds.IntersectsWith(_frameRegion))
-                _frames.Add(new(entry.Offset, entry.Picture, slot, bounds, layout));
+            if (!bounds.IsEmpty) _frames.Add(new(entry.Marker, entry.Offset, entry.Picture, slot, bounds, layout));
         }
         if (_crops.Count > 0)
         {
@@ -226,18 +260,6 @@ public sealed partial class WordTextCanvas : RichTextBox
         var right = GetPositionFromPoint(new Point(Math.Max(0, RenderSize.Width - 1), y), snapToText: true)?.DocumentOffset;
         if (left is { } first && right is { } second) return last ? Math.Max(first, second) : Math.Min(first, second);
         return left ?? right;
-    }
-
-    private int LowerBound(int offset)
-    {
-        int lo = 0, hi = _positions.Count;
-        while (lo < hi)
-        {
-            int mid = lo + (hi - lo) / 2;
-            if (_positions[mid].Offset < offset) lo = mid + 1;
-            else hi = mid;
-        }
-        return lo;
     }
 
     private void DrawPicture(DrawingContext context, PictureFrame frame, bool selected)
@@ -347,15 +369,13 @@ public sealed partial class WordTextCanvas : RichTextBox
         var (width, height) = PreviewLimits(picture);
         layout = picture.Layout(Math.Min(width, slot.Width - 2) / DipsPerPoint, Math.Min(height, slot.Height - 2) / DipsPerPoint);
         double imageHeight = layout.Height * DipsPerPoint;
-        double top = Math.Clamp(slot.Height * ObjectFont.BaselineFraction - imageHeight,
-            1, Math.Max(1, slot.Height - imageHeight - 1));
-        return new Rect(slot.Left + 1, slot.Top + top, layout.Width * DipsPerPoint, imageHeight);
+        return new Rect(slot.Left + 1, slot.Top + 1, layout.Width * DipsPerPoint, imageHeight);
     }
 
     private static (double Width, double Height) PreviewLimits(TextPicture picture) =>
         picture.Anchor is null ? (220, 160) : (78, 52);
 
-    private readonly record struct PicturePosition(Run Run, int Index, int Offset, TextPicture Picture);
-    private readonly record struct PictureFrame(int Offset, TextPicture Picture, Rect Slot, Rect Bounds, TextPictureLayout Layout);
+    private readonly record struct PicturePosition(InlineUIContainer Marker, int Offset, TextPicture Picture);
+    private readonly record struct PictureFrame(InlineUIContainer Marker, int Offset, TextPicture Picture, Rect Slot, Rect Bounds, TextPictureLayout Layout);
     private readonly record struct PictureCrop(BitmapSource Source, ImageCrop Crop, CroppedBitmap Bitmap);
 }
