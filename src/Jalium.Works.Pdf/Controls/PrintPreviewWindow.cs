@@ -4,7 +4,9 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Threading;
 using ModelPdf = Jalium.Works.Engine.PdfDocument;
+using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Pdf;
@@ -28,6 +30,24 @@ internal sealed class PrintPreviewWindow : Window
         if (outputDetails is not null) reader.SetResourceReference(StyleProperty, "Works.PdfPrintPage");
         return new(owner, title, reader, () => reader.CurrentPageNumber, (_, _, token) => reader.PrintAsync(title, token),
             notify, savePng, savePdf, outputDetails);
+    }
+
+    internal static PrintPreviewWindow ForPresentation(Window owner, string title, PresentationPrintJob job, Action<string> notify,
+        Func<Window, int, CancellationToken, Task> print, Func<Window, int, CancellationToken, Task> savePng,
+        Func<Window, CancellationToken, Task> savePdf, string details)
+    {
+        var reader = new PdfReader { IsPageOrganizationEnabled = false, Report = notify };
+        reader.SetResourceReference(StyleProperty, "Works.PdfPrintPage");
+        reader.ShowPrintedPages(job.PageCount, async (page, zoom, token) =>
+        {
+            double scale = Math.Min(96d / 72, 840 / Math.Max(job.Paper.Width, job.Paper.Height)) * zoom;
+            var size = new Size(job.Paper.Width * scale, job.Paper.Height * scale);
+            int width = Math.Clamp((int)Math.Ceiling(size.Width * 1.5), 1, 2_800);
+            int height = Math.Clamp((int)Math.Ceiling(size.Height * 1.5), 1, 2_800);
+            var raster = await job.RenderPrintPageAsync(page + 1, width, height, token).ConfigureAwait(false);
+            return new(size, new DecodedImage(raster.Pixels, raster.Width, raster.Height, raster.Width * 4, NativePixelFormat.Rgba8));
+        });
+        return new(owner, title, reader, () => reader.CurrentPageNumber, print, notify, savePng, savePdf, details);
     }
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PreviewActions))]

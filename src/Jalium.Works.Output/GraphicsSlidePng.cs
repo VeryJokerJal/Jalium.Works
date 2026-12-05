@@ -103,7 +103,7 @@ internal static partial class PngPageWriter
     }
 
     internal static byte[] RenderManagedPixels(PngPageReceipt receipt,
-        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token)
+        Action<FixedRasterSurface, Matrix3x2, CancellationToken> draw, CancellationToken token, bool binary = false)
     {
         token.ThrowIfCancellationRequested();
         var pixels = new byte[checked(receipt.PixelWidth * receipt.PixelHeight * 4)];
@@ -112,7 +112,7 @@ internal static partial class PngPageWriter
         foreach (var tile in Tiles(receipt))
         {
             token.ThrowIfCancellationRequested();
-            DrawManagedTile(surface, tile, pixels.AsSpan(tile.OutputY * tile.BandStride), pageToDevice, draw, token, binary: false);
+            DrawManagedTile(surface, tile, pixels.AsSpan(tile.OutputY * tile.BandStride), pageToDevice, draw, token, binary);
         }
         return pixels;
     }

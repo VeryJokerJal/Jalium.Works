@@ -23,6 +23,7 @@ public partial class PdfReader : DocumentPane
     private readonly LatestUiRequest _search = new();
     private readonly LatestUiRequest _copy = new();
     private FixedPdfPages? _pdf;
+    private PrintedPages? _printedPages;
     private ModelPdf? _model;
     private BitmapImage? _bitmap;
     private TextBox? _searchBox;
@@ -56,6 +57,17 @@ public partial class PdfReader : DocumentPane
 
     public event EventHandler<string>? PageCopySaved;
     internal int CurrentPageNumber => _page + 1;
+    private int DisplayPageCount => _printedPages?.Count ?? _pdf?.PageCount ?? 0;
+
+    internal void ShowPrintedPages(int count, Func<int, double, CancellationToken, Task<FixedPdfFrame>> render)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentOutOfRangeException.ThrowIfLessThan(count, 1);
+        ArgumentNullException.ThrowIfNull(render);
+        ResetDocument();
+        _printedPages = new(count, render);
+        _ = RenderAsync(0);
+    }
     internal event Action<int>? ReviewPageChanged;
 
     public override void OnApplyTemplate()
@@ -156,6 +168,7 @@ public partial class PdfReader : DocumentPane
         ResetAccess();
         var previous = _pdf;
         _pdf = null;
+        _printedPages = null;
         _model = null;
         _page = 0;
         ReplaceBitmap(null);
@@ -228,7 +241,9 @@ public partial class PdfReader : DocumentPane
 
     private async Task RenderAsync(int page)
     {
-        if (_pdf is not { } pdf || page < 0 || page >= pdf.PageCount)
+        var printed = _printedPages;
+        var pdf = _pdf;
+        if (page < 0 || page >= (printed?.Count ?? pdf?.PageCount ?? 0))
             return;
         using var request = _render.Begin();
         if (request is null) return;
@@ -247,7 +262,9 @@ public partial class PdfReader : DocumentPane
         _tools.Message = "正在渲染页面…";
         try
         {
-            var frame = await pdf.RenderPreviewAsync(page, zoom, request.Token).ConfigureAwait(false);
+            var frame = await (printed is not null
+                ? printed.Render(page, zoom, request.Token)
+                : pdf!.RenderPreviewAsync(page, zoom, request.Token)).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 var image = BitmapImage.FromDecodedImage(frame.Image);
@@ -283,7 +300,7 @@ public partial class PdfReader : DocumentPane
 
     private void Navigate(int next)
     {
-        if (_pdf is null || next == _page || next < 0 || next >= _pdf.PageCount)
+        if (next == _page || next < 0 || next >= DisplayPageCount)
             return;
         _pendingDestination = null;
         _restoredView = null;
@@ -294,8 +311,9 @@ public partial class PdfReader : DocumentPane
     private void NotifyPage()
     {
         _tools.PageNumber = (_page + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _tools.PageCount = $"/  {_pdf?.PageCount ?? 0}";
-        SetStatus(_pdf is { } pdf ? $"第 {_page + 1} / {pdf.PageCount} 页" : "");
+        int count = DisplayPageCount;
+        _tools.PageCount = $"/  {count}";
+        SetStatus(count == 0 ? "" : $"第 {_page + 1} / {count} 页");
         _navigationPane?.SetActivePage(_page + 1);
         RefreshAnnotations();
         RefreshOcr();
@@ -306,7 +324,10 @@ public partial class PdfReader : DocumentPane
         if (_pdf is not null) ReviewPageChanged?.Invoke(_page + 1);
     }
 
-    protected override void OnZoomChanged() { if (_pdf is { } pdf) _ = RenderAsync(PageForView(pdf.PageCount)); }
+    protected override void OnZoomChanged()
+    {
+        if (DisplayPageCount > 0) _ = RenderAsync(PageForView(DisplayPageCount));
+    }
 
     public override void Find()
     {
@@ -432,7 +453,7 @@ public partial class PdfReader : DocumentPane
     {
         if (e.Key != Key.Enter || _pageBox is null)
             return;
-        if (int.TryParse(_pageBox.Text, out int page) && page >= 1 && page <= _pdf?.PageCount)
+        if (int.TryParse(_pageBox.Text, out int page) && page >= 1 && page <= DisplayPageCount)
             Navigate(page - 1);
         else
         {
@@ -492,6 +513,8 @@ public partial class PdfReader : DocumentPane
         base.Dispose();
     }
 
+    private sealed record PrintedPages(int Count, Func<int, double, CancellationToken, Task<FixedPdfFrame>> Render);
+
     private sealed partial class ReaderTools : Bindable
     {
         private readonly PdfReader _owner;
@@ -505,7 +528,7 @@ public partial class PdfReader : DocumentPane
         {
             _owner = owner;
             PreviousCommand = new(() => owner.Navigate(owner._page - 1), () => owner._page > 0);
-            NextCommand = new(() => owner.Navigate(owner._page + 1), () => owner._pdf is { } pdf && owner._page + 1 < pdf.PageCount);
+            NextCommand = new(() => owner.Navigate(owner._page + 1), () => owner._page + 1 < owner.DisplayPageCount);
             SearchCommand = new(() => _ = owner.FindAsync(), () => owner._pdf is not null && owner.MayExtract);
             CopyCommand = new(() => _ = owner.CopyPageAsync(), () => owner._pdf is not null && owner.MayExtract);
             DismissCommand = new(() => SearchVisible = false);

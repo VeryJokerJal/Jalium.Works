@@ -131,6 +131,16 @@ public sealed class PresentationPrintJob
     public ImmutableArray<PresentationPrintPage> Pages { get; }
     public int PageCount => Pages.Length;
 
+    internal Task<DecodedRaster> RenderPrintPageAsync(int pageNumber, int maximumWidth, int maximumHeight, CancellationToken token)
+    {
+        if (pageNumber < 1 || pageNumber > PageCount)
+            throw new ArgumentOutOfRangeException(nameof(pageNumber), "指定的打印页面不存在。");
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumWidth, 1);
+        ArgumentOutOfRangeException.ThrowIfLessThan(maximumHeight, 1);
+        double dpi = Math.Min(600, Math.Min(maximumWidth * 72d / Paper.Width, maximumHeight * 72d / Paper.Height));
+        return DocumentOutput.RenderPresentationPrintRasterAsync(this, pageNumber, dpi, token);
+    }
+
     public Task<PdfArtifact> RenderPdfAsync(string title, CancellationToken cancellationToken = default) =>
         DocumentOutput.RenderPresentationPrintPdfAsync(this, title, cancellationToken);
 

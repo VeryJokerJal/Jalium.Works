@@ -39,8 +39,7 @@ internal sealed partial class WorkspaceModel
 
         tab.PresentationPrint = (job.Options, dpi);
         var sourcePath = tab.Session.Path;
-        var pdf = await job.RenderPdfAsync(tab.Title, _lifetime.Token);
-        if (_closing || _lifetime.IsCancellationRequested || !Tabs.Contains(tab)) return;
+        var title = tab.Title;
         const double millimetersPerPoint = 25.4 / 72;
         string color = job.Options.Color switch
         {
@@ -55,10 +54,12 @@ internal sealed partial class WorkspaceModel
             _ => "整页幻灯片"
         };
         string details = $"{layout} · {job.Paper.Width * millimetersPerPoint:0.##} × {job.Paper.Height * millimetersPerPoint:0.##} mm · {color} · {job.PageCount} 页 · PNG {dpi:0.##} DPI";
-        var preview = PrintPreviewWindow.ForPdf(_window, tab.Title, pdf.Bytes, Inform,
+        var preview = PrintPreviewWindow.ForPresentation(_window, title, job, Inform,
+            (owner, page, token) => PrintPreparedPagesAsync(owner, title, job.PageCount, page,
+                _ => PrintPageSize(job.Paper.Width, job.Paper.Height), job.RenderPrintPageAsync, token),
             (owner, page, token) => ExportPreviewPngAsync(sourcePath, owner, page,
                 (output, cancellation) => job.ExportPagePngAsync(output, new(page, dpi), overwrite: true, cancellation), token),
-            (owner, token) => SavePrintPdfAsync(sourcePath, owner, _ => Task.FromResult(pdf), token), details);
+            (owner, token) => SavePrintPdfAsync(sourcePath, owner, cancellation => job.RenderPdfAsync(title, cancellation), token), details);
         preview.Show();
     }
 

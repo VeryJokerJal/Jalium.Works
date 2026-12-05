@@ -165,6 +165,23 @@ public sealed class PresentationPrintTests
     }
 
     [Theory]
+    [InlineData(PresentationPrintLayout.Notes, PresentationPrintColor.Color)]
+    [InlineData(PresentationPrintLayout.Handouts, PresentationPrintColor.BlackAndWhite)]
+    public async Task ManagedPreviewAndPrinterPixelsMatchTheSamePaperPng(PresentationPrintLayout layout, PresentationPrintColor color)
+    {
+        var deck = Deck();
+        deck = deck with { Slides = deck.Slides.SetItem(0, deck.Slides[0] with { Notes = "Print notes for this source." }) };
+        var job = DocumentOutput.PreparePresentationPrint(new(12, deck), new()
+        {
+            Paper = new(350, 470), Layout = layout, Color = color
+        });
+        var first = await job.RenderPrintPageAsync(1, 350, 470, CancellationToken.None);
+        var exported = await Render(job, new(Dpi: 72));
+        Assert.Equal((350, 470), (first.Width, first.Height));
+        Assert.True(first.Pixels.AsSpan().SequenceEqual(exported.Pixels));
+    }
+
+    [Theory]
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]

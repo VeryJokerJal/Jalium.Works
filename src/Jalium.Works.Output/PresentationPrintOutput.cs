@@ -30,6 +30,13 @@ public static partial class DocumentOutput
         return await renderer.WritePngPageAsync(output, options).ConfigureAwait(false);
     }, token);
 
+    internal static Task<DecodedRaster> RenderPresentationPrintRasterAsync(PresentationPrintJob job, int pageNumber,
+        double dpi, CancellationToken token) => Task.Run(() =>
+    {
+        using var renderer = CreatePrintRenderer(job, token);
+        return renderer.RasterizePrintPage(pageNumber, dpi);
+    }, token);
+
     private static PageRenderer CreatePrintRenderer(PresentationPrintJob job, CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
@@ -45,6 +52,15 @@ public static partial class DocumentOutput
     private sealed partial class PageRenderer
     {
         internal PresentationPrintJob? PresentationPrint { private get; init; }
+
+        internal DecodedRaster RasterizePrintPage(int pageNumber, double dpi)
+        {
+            var page = RecordPngPage(new(pageNumber, dpi));
+            var colors = PrintColors();
+            using var raster = ReplayPageRaster(page, token, colors);
+            byte[] pixels = PngPageWriter.RenderManagedPixels(page.Receipt, raster.DrawTile, token, colors?.IsBinary == true);
+            return new(page.Receipt.PixelWidth, page.Receipt.PixelHeight, pixels, HasAlpha: false);
+        }
 
         private PresentationPrintColorConversion? PrintColors() =>
             PresentationPrint is { Options.Color: not PresentationPrintColor.Color } print ? new(print.Options.Color, token) : null;

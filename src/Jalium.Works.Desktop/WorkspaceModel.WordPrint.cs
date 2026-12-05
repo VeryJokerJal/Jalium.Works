@@ -2,6 +2,7 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Pdf;
 using Jalium.Works.Word;
 
@@ -44,18 +45,26 @@ internal sealed partial class WorkspaceModel
         window.Show();
     }
 
-    private async Task PrintWordAsync(Window owner, WordPrintJob job, int pageNumber, string title,
+    private Task PrintWordAsync(Window owner, WordPrintJob job, int pageNumber, string title, CancellationToken token) =>
+        PrintPreparedPagesAsync(owner, title, job.SideCount, pageNumber, index =>
+        {
+            var paper = job.Sides[index].Paper;
+            return PrintPageSize(paper.Width, paper.Height);
+        }, job.RenderPrintPageAsync, token);
+
+    private async Task PrintPreparedPagesAsync(Window owner, string title, int pageCount, int pageNumber,
+        Func<int, Size> pageSize, Func<int, int, int, CancellationToken, Task<DecodedRaster>> renderPage,
         CancellationToken previewToken)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, previewToken);
         var token = operation.Token;
         token.ThrowIfCancellationRequested();
 #if WINDOWS
-        int count = await WindowsPrintJob.PrintAsync(owner.Handle, title, job.SideCount, pageNumber - 1,
-            (page, _) => Task.FromResult(PrintPageSize(job.Sides[page].Paper)),
+        int count = await WindowsPrintJob.PrintAsync(owner.Handle, title, pageCount, pageNumber - 1,
+            (page, _) => Task.FromResult(pageSize(page)),
             async (page, width, height, cancellation) =>
             {
-                var raster = await job.RenderPrintPageAsync(page + 1, width, height, cancellation).ConfigureAwait(false);
+                var raster = await renderPage(page + 1, width, height, cancellation).ConfigureAwait(false);
                 var pixels = raster.Pixels;
                 for (int offset = 0; offset < pixels.Length; offset += 4)
                     (pixels[offset], pixels[offset + 2]) = (pixels[offset + 2], pixels[offset]);
@@ -67,16 +76,16 @@ internal sealed partial class WorkspaceModel
         var dialog = new PrintDialog
         {
             MinPage = 1,
-            MaxPage = (uint)job.SideCount,
+            MaxPage = (uint)pageCount,
             PageRange = new PageRange(pageNumber, pageNumber),
             CurrentPageEnabled = true
         };
         if (dialog.ShowDialog() != true) return;
         token.ThrowIfCancellationRequested();
-        using var pages = new FixedPagePrintPaginator(job.SideCount, index =>
+        using var pages = new FixedPagePrintPaginator(pageCount, index =>
         {
-            var size = PrintPageSize(job.Sides[index].Paper);
-            var raster = job.RenderPrintPageAsync(index + 1, (int)Math.Ceiling(size.Width),
+            var size = pageSize(index);
+            var raster = renderPage(index + 1, (int)Math.Ceiling(size.Width),
                 (int)Math.Ceiling(size.Height), token).GetAwaiter().GetResult();
             return (size, new DecodedImage(raster.Pixels, raster.Width, raster.Height, raster.Width * 4, NativePixelFormat.Rgba8));
         });
@@ -85,9 +94,9 @@ internal sealed partial class WorkspaceModel
 #endif
     }
 
-    private static Size PrintPageSize(WordPrintPaper paper)
+    private static Size PrintPageSize(double width, double height)
     {
         const double dipsPerPoint = 96d / 72;
-        return new(paper.Width * dipsPerPoint, paper.Height * dipsPerPoint);
+        return new(width * dipsPerPoint, height * dipsPerPoint);
     }
 }

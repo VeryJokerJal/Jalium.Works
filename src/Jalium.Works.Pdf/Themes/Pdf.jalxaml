@@ -1043,7 +1043,7 @@
                      HorizontalAlignment="Center" VerticalAlignment="Center">
               <Border Background="{DynamicResource Works.DocumentPaper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
                 <Image Source="{Binding PageImage}" Width="{Binding PageWidth}" Height="{Binding PageHeight}"
-                       Stretch="Uniform" automation:AutomationProperties.Name="PDF 页面预览" />
+                       Stretch="Uniform" automation:AutomationProperties.Name="打印页面预览" />
               </Border>
             </Viewbox>
             <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
