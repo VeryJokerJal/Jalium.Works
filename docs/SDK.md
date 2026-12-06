@@ -778,6 +778,31 @@ var draft = PivotFieldLayout.From(pivot.Definition);
 
 可给 `Start` 和 `End` 提供不含时区的日期时间。留空的边界在刷新时随日期范围更新。早于起点、晚于终点的记录分别归入边界组，源日期为空的记录进入起点之前一组。小于等于结束时间的记录包含在区间内。单独按日使用 `DayInterval` 可建立多天分段。一天的分组按月日循环，加入年份可逐年区分。XLSX 和 JWORK 保存分组、日期系统、区间和项目标签。 [Excel 日期分组](https://support.microsoft.com/en-us/excel/get-started/group-or-ungroup-data-in-a-pivottable)
 
+#### Excel 数据透视表排序与筛选
+
+`WorkbookPivotAxisOptions` 设置行列字段的 `Sorts`、`LabelFilters`、`DateFilters`、`ValueFilters` 和 `HiddenMembers`。字段使用 `GetPivotFieldCache` 中的零起始索引。值字段使用其唯一的显示名称。名称与值在布局中一起移动。预览时把选项赋给透视表定义的 `AxisOptions`。提交时可调用 `SetPivotAxisOptions`，传 `null` 可清除整份透视表的行列规则。
+
+```csharp
+var rules = new WorkbookPivotAxisOptions
+{
+    Sorts =
+    [
+        new WorkbookPivotSort(0, WorkbookPivotSortDirection.Descending)
+        {
+            Measure = "Revenue",
+            OppositeAxisPath = [FormulaValue.String("Store")]
+        }
+    ],
+    LabelFilters = [new(1, WorkbookPivotFilterOperator.NotBeginsWith, "停售")],
+    ValueFilters = [new(0, "Revenue", WorkbookPivotFilterOperator.TopCount, 5)]
+};
+ExcelSdk.SetPivotAxisOptions(session, reportId, pivotId, rules, expectedRevision: revision);
+```
+
+`OppositeAxisPath` 使用对侧字段从外至内的类型化项目值。留空基于整个行或列组的汇总。排序和值筛选使用所选度量的原始汇总值。等于、不等于、前后缀和包含条件支持 `*`、`?` 与 `~` 转义。日期条件可指定时刻和范围，`WholeDays` 按日比较。日期分组产生的标签可直接按文本筛选。
+
+页筛选、标签、日期和手动隐藏先限制记录。多个值筛选按数组顺序执行，每个筛选在该字段的父组中汇总。排名边界保留并列项。仅在对侧被值筛选排除的项目仍可作为本侧标签出现，交叉位置显示空值。值规则比较时空汇总按零参与。总计、父级百分比及下钻使用通过筛选的记录。刷新后根据原规则计算新数据。XLSX 和 JWORK 保存条件及顺序，支持原生 Excel 的固定日期比较、自动排序范围及手动隐藏项目。 [Excel 透视筛选](https://learn.microsoft.com/en-us/office/vba/api/excel.pivotfilters.add) · [Excel 自动排序](https://learn.microsoft.com/en-us/office/vba/api/excel.pivotfield.autosort)
+
 ### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。

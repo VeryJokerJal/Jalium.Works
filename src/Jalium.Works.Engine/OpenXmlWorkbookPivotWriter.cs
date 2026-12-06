@@ -45,6 +45,22 @@ internal static partial class OpenXmlFormat
                 if (!filter.AllMembers && !dateGroups.ContainsKey(filter.Field))
                     fields[filter.Field].TryAdd(filter.Member, fields[filter.Field].Count);
 
+            if (definition.AxisOptions is { } options)
+            {
+                foreach (var item in options.HiddenMembers)
+                    if (!dateGroups.ContainsKey(item.Field))
+                        fields[item.Field].TryAdd(item.Value, fields[item.Field].Count);
+                foreach (var sort in options.Sorts)
+                {
+                    var opposite = definition.RowFields.Contains(sort.Field) ? definition.ColumnFields : definition.RowFields;
+                    for (int index = 0; index < sort.OppositeAxisPath.Length; index++)
+                    {
+                        int field = opposite[index];
+                        if (!dateGroups.ContainsKey(field)) fields[field].TryAdd(sort.OppositeAxisPath[index], fields[field].Count);
+                    }
+                }
+            }
+
             var origin = workbook.Sheets.First(item => item.Id == definition.Source.SheetId);
             int cacheVersion = dates.Fields.IsEmpty && !definition.Measures.Any(UsesPivotValueExtension) ? 3 : 6;
             package.Add(cachePart, new XElement(S + "pivotCacheDefinition", new XAttribute(XNamespace.Xmlns + "r", R),
@@ -93,6 +109,8 @@ internal static partial class OpenXmlFormat
         bool repeatDefault = reportRows is not null && !definition.RowFields.IsEmpty &&
             definition.RowFields.All(field => reportRows.GetValueOrDefault(field)?.RepeatLabel == true);
         var collapsed = WorkbookPivots.CollapsedByField(definition.CollapsedMembers);
+        var sortFields = definition.AxisOptions?.Sorts.ToDictionary(item => item.Field);
+        var hidden = WorkbookPivots.CollapsedByField(definition.AxisOptions?.HiddenMembers ?? []);
         var itemPositions = memberIndices.Select((cacheMembers, field) =>
         {
             if (table.NativeView is not { FieldMembers.IsDefault: false } native || native.FieldMembers[field].IsEmpty) return cacheMembers;
@@ -112,6 +130,10 @@ internal static partial class OpenXmlFormat
             compact ? new XAttribute("indent", 0) : null,
             new XAttribute("rowGrandTotals", definition.RowTotals ? 1 : 0), new XAttribute("colGrandTotals", definition.ColumnTotals ? 1 : 0),
             new XAttribute("useAutoFormatting", 1), new XAttribute("showDrill", 1),
+            definition.AxisOptions is { } filterSettings &&
+                filterSettings.LabelFilters.Select(filter => filter.Field).Concat(filterSettings.DateFilters.Select(filter => filter.Field))
+                    .Concat(filterSettings.ValueFilters.Select(filter => filter.Field)).Concat(hidden.Keys)
+                    .GroupBy(field => field).Any(group => group.Skip(1).Any()) ? new XAttribute("multipleFieldFilters", 1) : null,
             new XElement(S + "location", new XAttribute("ref", location.ToString()),
                 new XAttribute("firstHeaderRow", state.FirstHeaderRow),
                 new XAttribute("firstDataRow", state.HeaderRows), new XAttribute("firstDataCol", state.LabelColumns),
@@ -121,17 +143,21 @@ internal static partial class OpenXmlFormat
                 string? axis = definition.RowFields.Contains(field) ? "axisRow" : definition.ColumnFields.Contains(field) ? "axisCol"
                     : definition.Filters.Any(filter => filter.Field == field) ? "axisPage" : null;
                 bool row = axis == "axisRow";
+                var sort = sortFields?.GetValueOrDefault(field);
                 var display = reportRows?.GetValueOrDefault(field);
                 bool subtotal = display is not null && display.Subtotal != WorkbookPivotSubtotalPosition.None;
                 return new XElement(S + "pivotField", axis is null ? null : new XAttribute("axis", axis),
                     definition.Measures.Any(measure => measure.Field == field) ? new XAttribute("dataField", 1) : null,
                     new XAttribute("compact", row && compact ? 1 : 0), report is null ? null : new XAttribute("outline", row && outline ? 1 : 0),
                     new XAttribute("showAll", 0), new XAttribute("defaultSubtotal", subtotal ? 1 : 0),
+                    sort is null ? null : new XAttribute("sortType", sort.Direction == WorkbookPivotSortDirection.Ascending ? "ascending" : "descending"),
                     display?.Subtotal == WorkbookPivotSubtotalPosition.Bottom ? new XAttribute("subtotalTop", 0) : null,
                     axis is null || members.Count == 0 ? null : CountedPivotElement("items",
                         itemPositions[field].Keys.Select(value => new XElement(S + "item", new XAttribute("x", members[value]),
-                            collapsed.TryGetValue(field, out var hidden) && hidden.Contains(value) ? new XAttribute("sd", "0") : null))
+                            collapsed.TryGetValue(field, out var closed) && closed.Contains(value) ? new XAttribute("sd", "0") : null,
+                            hidden.TryGetValue(field, out var removed) && removed.Contains(value) ? new XAttribute("h", 1) : null))
                         .Concat(subtotal ? [new XElement(S + "item", new XAttribute("t", "default"))] : [])),
+                    WritePivotSortScope(sort, definition, state.LayoutCache, itemPositions),
                     display?.RepeatLabel == true ? LabelsExtension(PivotLabelsFieldExtension, "pivotField", "fillDownLabels") : null);
             })),
             AxisFields("rowFields", definition.RowFields),
@@ -155,6 +181,7 @@ internal static partial class OpenXmlFormat
             new XElement(S + "pivotTableStyleInfo", new XAttribute("name", "PivotStyleMedium9"),
                 new XAttribute("showRowHeaders", 1), new XAttribute("showColHeaders", 1),
                 new XAttribute("showRowStripes", 0), new XAttribute("showColStripes", 0), new XAttribute("showLastColumn", 1)),
+            WritePivotAxisFilters(definition, state.LayoutCache),
             repeatDefault ? LabelsExtension(PivotLabelsTableExtension, "pivotTableDefinition", "fillDownLabelsDefault") : null);
 
         static XElement LabelsExtension(string uri, string name, string attribute) => new(S + "extLst",

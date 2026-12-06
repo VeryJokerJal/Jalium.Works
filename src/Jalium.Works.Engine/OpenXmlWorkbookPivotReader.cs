@@ -56,7 +56,7 @@ internal static partial class OpenXmlFormat
                     Attr(table, "dataOnRows") is "1" or "true" ||
                     table.Elements().Any(element => element.Name.LocalName is not
                         ("location" or "pivotFields" or "rowFields" or "rowItems" or "colFields" or "colItems" or "pageFields" or
-                         "dataFields" or "pivotTableStyleInfo") && !IsPivotLayoutExtension(element)) ||
+                         "dataFields" or "pivotTableStyleInfo" or "filters") && !IsPivotLayoutExtension(element)) ||
                     !TryPivotRange(Attr(Child(table, "location"), "ref"), out var location) ||
                     Integer(Attr(table, "cacheId"), -1) is not (>= 0 and var cacheId) || !links.TryGetValue(cacheId, out var cachePart) ||
                     !string.Equals(package.Related(part, "pivotCacheDefinition"), cachePart, StringComparison.OrdinalIgnoreCase))
@@ -119,15 +119,16 @@ internal static partial class OpenXmlFormat
                     ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false"),
                     ReportLayout = legacy ? null : layout, DateGroups = dateGroups
                 };
-                if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed) return null;
-                definition = definition with { CollapsedMembers = collapsed };
+                if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed ||
+                    ReadPivotAxisOptions(table, definition, cache, metadata, members) is not { } options) return null;
+                definition = definition with { CollapsedMembers = collapsed, AxisOptions = options.IsEmpty ? null : options };
                 var summary = new CellRange(anchor, location.End);
                 try
                 {
                     var dates = WorkbookPivots.PrepareDates(dateGroups, cache);
                     definition = definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, dates.Values) };
                     var state = WorkbookPivots.Project(definition, cache, dates: dates);
-                    if (dateGroups.IsEmpty && Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false))
+                    if (dateGroups.IsEmpty && options.IsEmpty && Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false))
                         return new(definition, cache, summary);
                     if (ReadPivotNativeView(table, definition, metadata, members) is not { } native) return null;
                     state = WorkbookPivots.Project(definition, cache, native.View, dates: dates);

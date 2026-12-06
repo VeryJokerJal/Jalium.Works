@@ -76,6 +76,17 @@ public static partial class ExcelSdk
         return SetPivot(session, sheetId, definition, snapshot.Revision);
     }
 
+    /// <summary>Replaces the row and column sort and filter settings in one revision. Pass null to clear those settings.</summary>
+    public static EditResult SetPivotAxisOptions(WorksSession session, Guid sheetId, Guid pivotId, WorkbookPivotAxisOptions? options,
+        long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        return SetPivot(session, sheetId, pivot.Definition with { AxisOptions = options }, snapshot.Revision);
+    }
+
     public static EditResult RefreshPivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new RefreshWorksheetPivot(sheetId, pivotId), expectedRevision);
 

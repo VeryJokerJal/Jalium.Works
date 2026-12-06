@@ -164,13 +164,14 @@ public partial class ExcelEditor
 
         private void PublishFieldLayout(PivotFieldLocation? selection)
         {
+            RetainAxisDraft();
             if (_fieldCache is { } cache)
             {
                 var source = ReferenceEquals(_boardCache, cache)
                     ? _boardItems.Source : [.. cache.Fields.Select(field => new PivotFieldTile(field))];
                 Set(ref _boardItems, new PivotFieldBoardItems(source,
-                    [.. _fieldLayout.Rows.Select(field => new PivotFieldTile(cache.Fields[field]))],
-                    [.. _fieldLayout.Columns.Select(field => new PivotFieldTile(cache.Fields[field]))],
+                    [.. _fieldLayout.Rows.Select(field => new PivotFieldTile(cache.Fields[field], AxisTileDetail(field)))],
+                    [.. _fieldLayout.Columns.Select(field => new PivotFieldTile(cache.Fields[field], AxisTileDetail(field)))],
                     [.. _fieldLayout.Values.Select(value => new PivotFieldTile(value.Caption ?? cache.Fields[value.Field],
                         ValueTileDetail(value)))],
                     [.. _fieldLayout.Filters.Select(filter => new PivotFieldTile(cache.Fields[filter.Field],
@@ -199,6 +200,7 @@ public partial class ExcelEditor
                 Set(ref _filterIndex, filter, nameof(FilterIndex));
                 UpdateValueOptions();
                 SyncDateOptions();
+                SyncAxisRules();
                 Notify(nameof(FieldOptionsVisibility));
                 Notify(nameof(OrderVisibility));
                 Notify(nameof(AggregateVisibility));

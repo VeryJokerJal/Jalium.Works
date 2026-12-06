@@ -8,7 +8,8 @@ public static partial class WorkbookPivots
     internal readonly record struct Coordinate(int Row, int Column, int Measure);
     internal sealed record ProjectionState(WorkbookPivotProjection Projection, ImmutableArray<Group> RowGroups,
         ImmutableArray<Group> ColumnGroups, ImmutableArray<PivotRow> RowLines, int FilterRows, int FirstHeaderRow,
-        int HeaderRows, int LabelColumns, Dictionary<CellAddress, Coordinate> Coordinates, WorkbookPivotCache LayoutCache);
+        int HeaderRows, int LabelColumns, Dictionary<CellAddress, Coordinate> Coordinates, WorkbookPivotCache LayoutCache,
+        ImmutableArray<WorkbookPivotSourceRecord> SelectedRecords);
 
     private static int HeaderRowsFor(WorkbookPivotDefinition definition) =>
         (definition.ColumnFields.IsEmpty ? 0 : FirstHeaderRowFor(definition)) +
@@ -27,18 +28,22 @@ public static partial class WorkbookPivots
         var columns = new GroupAxis(definition.ColumnFields, collapsed, ordinalDates);
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
-        var records = new List<(WorkbookPivotSourceRecord Source, int Row, int Column)>();
-        foreach (var record in cache.Records)
-            if (record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters))
-                records.Add((record, rows.Index(record), columns.Index(record)));
+        var filtered = ApplyPivotFilters(definition, cache);
+        if (filtered.Rows != filtered.Values)
+            foreach (var record in filtered.Rows) rows.Index(record);
+        if (filtered.Columns != filtered.Values)
+            foreach (var record in filtered.Columns) columns.Index(record);
+        var records = filtered.Values.Select(record => (Source: record, Row: rows.Index(record), Column: columns.Index(record))).ToArray();
 
         int labels = LabelColumnsFor(definition);
         int measureCount = definition.Measures.Length;
         int headerRows = view?.HeaderRows ?? HeaderRowsFor(definition);
         int firstHeader = view?.FirstHeaderRow ?? FirstHeaderRowFor(definition);
         int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
+        var rowRanks = view is null || rebuildOrder
+            ? PivotSortRanks(definition, dates, rows, definition.RowFields, definition.ColumnFields, filtered.Values) : null;
         var rowOrder = view is null && definition.ReportLayout is not null
-            ? rows.InDisplayOrder([], rebuild: true) : rows.InDisplayOrder(view?.Rows, rebuildOrder);
+            ? rows.InDisplayOrder([], rebuild: true, ranks: rowRanks) : rows.InDisplayOrder(view?.Rows, rebuildOrder, rowRanks);
         var rowLines = rowLayout.Build(rowOrder);
         int outputRows = filterRows + headerRows + rowLines.Length + (totalDown ? 1 : 0);
         int outputColumns = Math.Max(filterRows == 0 ? 1 : 2, labels + (columns.Count + (totalAcross ? 1 : 0)) * measureCount);
@@ -68,7 +73,9 @@ public static partial class WorkbookPivots
         var range = new CellRange(definition.Anchor, new(definition.Anchor.Row + outputRows - 1, definition.Anchor.Column + outputColumns - 1));
         var data = new FormulaValue[outputRows][];
         for (int index = 0; index < data.Length; index++) data[index] = new FormulaValue[outputColumns];
-        var columnOrder = columns.InDisplayOrder(view?.Columns, rebuildOrder);
+        var columnRanks = view is null || rebuildOrder
+            ? PivotSortRanks(definition, dates, columns, definition.ColumnFields, definition.RowFields, filtered.Values) : null;
+        var columnOrder = columns.InDisplayOrder(view?.Columns, rebuildOrder, columnRanks);
         var rowGroups = rowOrder.Select(index => rows.Groups[index]).ToImmutableArray();
         var columnGroups = columnOrder.Select(index => columns.Groups[index]).ToImmutableArray();
         var points = new Dictionary<CellAddress, Coordinate>();
@@ -145,7 +152,7 @@ public static partial class WorkbookPivots
         }
 
         return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups, rowLines,
-            filterRows, firstHeader, headerRows, labels, points, cache);
+            filterRows, firstHeader, headerRows, labels, points, cache, filtered.Values);
 
         void Add(Coordinate position, FormulaValue value)
         {
@@ -251,12 +258,13 @@ public static partial class WorkbookPivots
             return index;
         }
 
-        internal int[] InDisplayOrder(ImmutableArray<ImmutableArray<FormulaValue>>? saved, bool rebuild)
+        internal int[] InDisplayOrder(ImmutableArray<ImmutableArray<FormulaValue>>? saved, bool rebuild,
+            Dictionary<ImmutableArray<FormulaValue>, int>? ranks = null)
         {
             if (saved is not { } order)
-                return _dateOrder is not null && _fields.Any(_dateOrder.ContainsKey)
-                    ? PreserveParentOrder([]) : Enumerable.Range(0, Count).ToArray();
-            if (rebuild) return PreserveParentOrder(order);
+                return ranks is not null || _dateOrder is not null && _fields.Any(_dateOrder.ContainsKey)
+                    ? PreserveParentOrder([], ranks) : Enumerable.Range(0, Count).ToArray();
+            if (rebuild) return PreserveParentOrder(order, ranks);
             if (order.Length != Count) throw new WorksheetPivotException("源透视表的显示分组与缓存不一致。");
             var seen = new HashSet<int>();
             var result = new int[Count];
@@ -269,7 +277,7 @@ public static partial class WorkbookPivots
             return result;
         }
 
-        private int[] PreserveParentOrder(ImmutableArray<ImmutableArray<FormulaValue>> order)
+        private int[] PreserveParentOrder(ImmutableArray<ImmutableArray<FormulaValue>> order, Dictionary<ImmutableArray<FormulaValue>, int>? overrides)
         {
             var ranks = new Dictionary<ImmutableArray<FormulaValue>, int>(Members);
             foreach (var key in order)
@@ -284,7 +292,8 @@ public static partial class WorkbookPivots
                 {
                     var prefix = key[..(child + 1)];
                     if (!ranks.TryGetValue(prefix, out int rank)) ranks.Add(prefix, rank = ranks.Count);
-                    if (_dateOrder?.TryGetValue(_fields[child], out var dates) == true)
+                    if (overrides?.TryGetValue(prefix, out int sorted) == true) rank = sorted;
+                    else if (_dateOrder?.TryGetValue(_fields[child], out var dates) == true)
                         rank = dates.TryGetValue(key[child], out int chronological) ? chronological : dates.Count + rank;
                     path[child] = rank;
                 }

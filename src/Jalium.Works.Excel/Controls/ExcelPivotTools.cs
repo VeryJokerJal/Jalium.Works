@@ -31,7 +31,15 @@ public partial class ExcelEditor
             _owner = owner;
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
             Load = new(LoadSource, () => owner.ActiveSheet is not null);
-            ReportOptions = new(() => ReportOptionsOpen = !ReportOptionsOpen);
+            ReportOptions = new(() =>
+            {
+                ReportOptionsOpen = !ReportOptionsOpen;
+                if (ReportOptionsOpen) AxisRulesOpen = false;
+            });
+            AxisRules = new(ToggleAxisRules, () => _ruleField >= 0);
+            AxisRuleMode = new(SelectAxisRuleMode);
+            SetAxisRule = new(ApplyAxisRule, CanSetRule);
+            RestorePivotItems = new(RestoreAxisItems, HasHiddenItems);
             DateOptions = new(ToggleDateOptions, () => _dateField >= 0);
             GroupDates = new(() => ChangeDateGroups(clear: false), () => _dateField >= 0 && _dateUnits != 0);
             UngroupDates = new(() => ChangeDateGroups(clear: true), HasDateGroups);
@@ -221,6 +229,7 @@ public partial class ExcelEditor
                 _loadedSource = definition.Source;
             }
             ResetDateDraft(pivot?.Definition);
+            ResetAxisDraft(pivot?.Definition);
             PublishFieldLayout(FirstSourceField);
             Notify(nameof(ExistingVisibility));
             Notify(nameof(HierarchyVisibility));
@@ -241,7 +250,11 @@ public partial class ExcelEditor
                 if (!sameSource) _fieldLayout = PivotFieldLayout.Empty;
                 _cache = cache;
                 _loadedSource = source;
-                if (!sameSource) ResetDateDraft(null);
+                if (!sameSource)
+                {
+                    ResetDateDraft(null);
+                    ResetAxisDraft(null);
+                }
                 else if (_dateGroups.IsEmpty) _fieldCache = cache;
                 PublishFieldLayout(sameSource ? FieldSelection ?? FirstSourceField : FirstSourceField);
                 Status = $"已读取 {cache.Fields.Length} 个字段。";
@@ -264,10 +277,11 @@ public partial class ExcelEditor
             var source = ReadSourceAddress();
             if (source != _loadedSource || _cache is null) throw new WorksheetPivotException("请先读取此源区域的字段。");
             if (!CellAddress.TryParse(Destination, out var anchor)) throw new WorksheetPivotException("请输入当前工作表中的目标单元格。");
-            var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor, [], [], [])
+            var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor,
+                _fieldLayout.Rows, _fieldLayout.Columns, _fieldLayout.Values)
             {
                 RowTotals = RowTotals, ColumnTotals = ColumnTotals, ReportLayout = DraftReportLayout(),
-                CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups
+                CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups, AxisOptions = _axisOptions
             };
             return _fieldLayout.ApplyTo(definition, _fieldCache!);
         }

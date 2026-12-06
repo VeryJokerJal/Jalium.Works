@@ -75,6 +75,8 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
 {
     public ImmutableArray<WorkbookPivotFilter> Filters { get; init; } = [];
     public ImmutableArray<WorkbookPivotDateGroup> DateGroups { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookPivotAxisOptions? AxisOptions { get; init; }
     public bool RowTotals { get; init; } = true;
     public bool ColumnTotals { get; init; } = true;
     public ImmutableArray<WorkbookPivotMember> CollapsedMembers { get; init; } = [];
@@ -208,7 +210,7 @@ public static partial class WorkbookPivots
         var state = Project(definition, table.Cache, table.NativeView);
         if (!state.Coordinates.TryGetValue(cell, out var point))
             throw new WorksheetPivotException("请选择透视表中的汇总值以查看明细。", cell);
-        var records = state.LayoutCache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters) &&
+        var records = state.SelectedRecords.Where(record =>
             (point.Row == -1 || Members.Equals(state.RowLines[point.Row].Key, record, definition.RowFields)) &&
             (point.Column == -1 || Members.Equals(state.ColumnGroups[point.Column].Key, record, definition.ColumnFields)));
         return new(definition.Source.SheetId, definition.Source.Range, table.Cache.Fields,
@@ -243,7 +245,8 @@ public static partial class WorkbookPivots
             definition = definition with
             {
                 Filters = RetainDateFilters(definition.Filters, dates),
-                CollapsedMembers = RetainCollapsedMembers(definition, dates.Values)
+                CollapsedMembers = RetainCollapsedMembers(definition, dates.Values),
+                AxisOptions = refresh ? RetainGroupedAxisMembers(definition, dates) : definition.AxisOptions
             };
         }
         else if (refresh)
@@ -266,6 +269,7 @@ public static partial class WorkbookPivots
         ProjectionState? previous = null;
         Dictionary<PivotValuePosition, PivotValueStyle>? valueStyles = null;
         if (prior is not null && (prior.Definition.ReportLayout is not null || definition.ReportLayout is not null ||
+            prior.Definition.AxisOptions is not null || definition.AxisOptions is not null ||
             prior.Definition.Measures.Any(measure => measure.HasValueNumberFormat) ||
             definition.Measures.Any(measure => measure.HasValueNumberFormat)))
         {
@@ -416,6 +420,7 @@ public static partial class WorkbookPivots
                     Records = [.. cache.Records.Select(record => record with { Values = SelectFields(record.Values) })],
                     DateFields = [.. cache.DateFields.Select(Destination).Order()]
                 };
+                var oldDefinition = definition;
                 definition = definition with
                 {
                     RowFields = [.. definition.RowFields.Select(Destination)],
@@ -432,6 +437,11 @@ public static partial class WorkbookPivots
                         ? layout with { RowFields = [.. layout.RowFields.Select(field => field with { Field = Destination(field.Field) })] }
                         : null
                 };
+                if (oldDefinition.AxisOptions is not null)
+                    definition = definition with
+                    {
+                        AxisOptions = RetainAxisOptions(oldDefinition, definition, LayoutCache(definition, cache), Destination)
+                    };
                 if (pivot.NativeView is { FieldMembers.IsDefault: false } view)
                     pivot = pivot with { NativeView = view with { FieldMembers = SelectFields(view.FieldMembers).AddRange(view.FieldMembers.Skip(order.Length)) } };
 
@@ -530,7 +540,8 @@ public static partial class WorkbookPivots
             }
             previousRow = record.Row;
         }
-        return ContainsValidCollapseState(definition, dates.Values) && ValidReportLayout(definition);
+        return ContainsValidCollapseState(definition, dates.Values) && ValidReportLayout(definition) &&
+            ValidAxisOptions(definition, dates);
     }
 
     internal static string Caption(WorkbookPivotMeasure measure, ImmutableArray<string> fields) =>
@@ -582,7 +593,8 @@ public static partial class WorkbookPivots
         left.RowTotals == right.RowTotals && left.ColumnTotals == right.ColumnTotals && left.RowFields.SequenceEqual(right.RowFields) &&
         left.ColumnFields.SequenceEqual(right.ColumnFields) && left.Measures.SequenceEqual(right.Measures) &&
         left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers) &&
-        EqualReportLayout(left.ReportLayout, right.ReportLayout) && EqualDateGroups(left.DateGroups, right.DateGroups);
+        EqualReportLayout(left.ReportLayout, right.ReportLayout) && EqualDateGroups(left.DateGroups, right.DateGroups) &&
+        EqualAxisOptions(left.AxisOptions, right.AxisOptions);
 
     internal static CellStyle? DisplayStyle(Worksheet sheet, CellAddress address, CellStyle? original)
     {

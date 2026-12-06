@@ -425,12 +425,18 @@ public sealed partial class WorkbookCalculation
         return result;
     }
 
-    private static bool? MatchesWildcard(Evaluation context, List<WildcardAtom> pattern, string text)
+    internal static Predicate<string> WildcardMatcher(string pattern)
+    {
+        var compiled = ParseWildcard(pattern);
+        return text => MatchesWildcard(null, compiled, text) == true;
+    }
+
+    private static bool? MatchesWildcard(Evaluation? context, List<WildcardAtom> pattern, string text)
     {
         int entry = 0, offset = 0, star = -1, restart = 0;
         while (offset < text.Length)
         {
-            if (!context.Charge()) return null;
+            if (context?.Charge() == false) return null;
             if (entry < pattern.Count && pattern[entry].Kind == WildcardKind.Multiple)
             {
                 star = entry++;

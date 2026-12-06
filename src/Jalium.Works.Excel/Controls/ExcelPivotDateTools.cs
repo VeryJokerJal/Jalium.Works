@@ -119,7 +119,11 @@ public partial class ExcelEditor
         private void ToggleDateOptions()
         {
             DateOptionsOpen = !DateOptionsOpen;
-            if (DateOptionsOpen) _owner.RevealPivotDateOptions();
+            if (DateOptionsOpen)
+            {
+                AxisRulesOpen = false;
+                _owner.RevealPivotDateOptions();
+            }
         }
 
         private void RequeryDateOptions()
@@ -151,6 +155,7 @@ public partial class ExcelEditor
                 _fieldLayout = PivotFieldLayout.From(definition);
                 ResetReportOptions(definition.ReportLayout);
                 ResetDateDraft(definition);
+                ResetAxisDraft(definition);
                 PublishFieldLayout(new(PivotFieldArea.Source, source));
                 Status = clear ? "已取消日期分组。应用透视表以更新工作表。" : "已安排日期字段。应用透视表以更新工作表。";
             }

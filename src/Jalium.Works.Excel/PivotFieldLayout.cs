@@ -174,7 +174,11 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
             ReportLayout = WorkbookPivots.RetainReportLayout(definition.ReportLayout, Rows)
         };
         var fields = cache.GroupedFields.IsEmpty ? WorkbookPivots.LayoutCache(updated, cache) : cache;
-        return updated with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(updated, fields) };
+        return updated with
+        {
+            CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(updated, fields),
+            AxisOptions = WorkbookPivots.RetainAxisOptions(definition, updated, fields)
+        };
     }
 
     internal int FieldAt(PivotFieldLocation location) => location.Area switch

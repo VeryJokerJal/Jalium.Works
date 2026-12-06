@@ -75,11 +75,13 @@ public static partial class WorkbookPivots
                 .Select(member => member with { Field = Map(member.Field) })]
         };
         var dates = PrepareDates(updated.DateGroups, cache);
-        return updated with
+        updated = updated with
         {
             Filters = RetainDateFilters(updated.Filters, dates),
-            CollapsedMembers = RetainCollapsedMembers(updated, dates.Values)
+            CollapsedMembers = RetainCollapsedMembers(updated, dates.Values),
+            AxisOptions = RetainAxisOptions(definition, updated, dates.Values, Map)
         };
+        return updated with { AxisOptions = RetainGroupedAxisMembers(updated, dates) };
 
         ImmutableArray<int> RemapAxis(ImmutableArray<int> fields) =>
             [.. fields.Where(index => !(grouping is not null && selected.Count == 0 && index == sourceField))

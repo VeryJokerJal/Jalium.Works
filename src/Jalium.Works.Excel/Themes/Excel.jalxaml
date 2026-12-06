@@ -4063,6 +4063,16 @@
                                   Visibility="{Binding Pivots.DateGroupVisibility}" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据透视表" FontSize="17" VerticalAlignment="Center" />
                 </DockPanel>
+                <Border DockPanel.Dock="Top" Visibility="{Binding Pivots.AxisRuleContextVisibility}"
+                        Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                        CornerRadius="7" Padding="8,4" Margin="0,0,0,9">
+                  <DockPanel LastChildFill="True">
+                    <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="28" Padding="8,0"
+                                    Content="排序与筛选" IsCurrent="{Binding Pivots.AxisRulesOpen}" Command="{Binding Pivots.AxisRules}" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Pivots.RuleContext}" Margin="1,0,8,0"
+                               VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                </Border>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
                   <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                           CornerRadius="6" Margin="0,0,0,7" Padding="6,5" Visibility="{Binding Pivots.PreviewVisibility}">
@@ -4088,6 +4098,58 @@
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
+                    <Border x:Name="PART_PivotAxisRules" Visibility="{Binding Pivots.AxisRuleCardVisibility}"
+                            Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="8" Padding="10,9" Margin="0,0,0,9">
+                      <StackPanel>
+                        <UniformGrid Columns="3" Margin="0,0,0,8">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="29" Margin="0,0,4,0" Content="排序"
+                                          IsCurrent="{Binding Pivots.SortRuleMode}" Command="{Binding Pivots.AxisRuleMode}" CommandParameter="0" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="29" Margin="2,0" Content="{Binding Pivots.LabelRuleTitle}"
+                                          IsCurrent="{Binding Pivots.LabelRuleMode}" Command="{Binding Pivots.AxisRuleMode}" CommandParameter="1" />
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="29" Margin="4,0,0,0" Content="值筛选"
+                                          IsEnabled="{Binding Pivots.HasRuleMeasures}" IsCurrent="{Binding Pivots.ValueRuleMode}"
+                                          Command="{Binding Pivots.AxisRuleMode}" CommandParameter="2" />
+                        </UniformGrid>
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,0,0,6"
+                                  Visibility="{Binding Pivots.SortRuleVisibility}" ItemsSource="{Binding Pivots.RuleSorts}"
+                                  SelectedIndex="{Binding Pivots.RuleSortIndex, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="透视表排序方式" />
+                        <StackPanel Visibility="{Binding Pivots.RuleMeasureVisibility}" Margin="0,0,0,6">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="值字段" Margin="0,0,0,3" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" ItemsSource="{Binding Pivots.RuleMeasures}"
+                                    SelectedIndex="{Binding Pivots.RuleMeasureIndex, Mode=TwoWay}" ToolTip="根据所选值字段的原始汇总值计算"
+                                    automation:AutomationProperties.Name="排序或筛选所用值字段" />
+                        </StackPanel>
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,0,0,6"
+                                  Visibility="{Binding Pivots.RuleScopeVisibility}" ItemsSource="{Binding Pivots.RuleScopeNames}"
+                                  SelectedIndex="{Binding Pivots.RuleScopeIndex, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="汇总值排序范围" />
+                        <StackPanel Visibility="{Binding Pivots.FilterRuleVisibility}">
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32" Margin="0,0,0,6"
+                                    ItemsSource="{Binding Pivots.RuleConditions}" SelectedIndex="{Binding Pivots.RuleConditionIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="透视表筛选条件" />
+                          <Grid Visibility="{Binding Pivots.RuleInputVisibility}" Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="255" PlaceholderText="{Binding Pivots.RulePlaceholder}"
+                                     Text="{Binding Pivots.RuleStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="透视表筛选条件下限" />
+                            <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="32" Width="140" MaxLength="255"
+                                     Visibility="{Binding Pivots.RuleUpperVisibility}" Margin="6,0,0,0" PlaceholderText="{Binding Pivots.RuleEndPlaceholder}"
+                                     Text="{Binding Pivots.RuleEnd, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="透视表筛选条件上限" />
+                          </Grid>
+                          <CheckBox Visibility="{Binding Pivots.WholeDaysVisibility}" Margin="0,0,0,6" Content="按整天比较"
+                                    IsChecked="{Binding Pivots.WholeDayRule, Mode=TwoWay}" />
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal">
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Padding="9,0" Content="设置规则"
+                                          Command="{Binding Pivots.SetAxisRule}" />
+                          <sdk:WorkButton Height="31" Padding="8,0" Margin="6,0,0,0" Content="恢复隐藏项目"
+                                          Visibility="{Binding Pivots.RestoreItemsVisibility}" Command="{Binding Pivots.RestorePivotItems}" />
+                        </StackPanel>
+                      </StackPanel>
+                    </Border>
                     <Border Visibility="{Binding Pivots.ReportOptionsVisibility}" Background="{DynamicResource Works.Paper}"
                             BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,0,0,10">
                       <StackPanel>

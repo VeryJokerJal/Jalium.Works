@@ -109,7 +109,7 @@ internal static partial class OpenXmlFormat
             foreach (var item in Items(Child(metadata[field], "items"), "item"))
             {
                 if (index.Count >= WorkbookPivots.MaximumCacheCells ||
-                    grouping && (PivotFlag(Attr(item, "h")) || PivotFlag(Attr(item, "f")))) return null;
+                    grouping && PivotFlag(Attr(item, "f"))) return null;
                 int shared = Integer(Attr(item, "x"), -1);
                 if (Attr(item, "t") is not (null or "data")) index.Add(null);
                 else if ((uint)shared >= (uint)members[field].Length) return null;

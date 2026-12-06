@@ -22,7 +22,8 @@ public static partial class WorkbookPivots
         internal FormulaValue ValueAt(WorkbookPivotAggregate aggregate, Dictionary<Coordinate, Summary> summaries,
             Coordinate cell, GroupAxis rows, ImmutableArray<FormulaValue> rowPath, GroupAxis columns, ImmutableArray<FormulaValue> columnPath)
         {
-            var numerator = summaries.TryGetValue(cell, out var source) ? source.Result(aggregate) : FormulaValue.Blank;
+            bool hasNumerator = summaries.TryGetValue(cell, out var source);
+            var numerator = hasNumerator ? source.Result(aggregate) : FormulaValue.Blank;
             if (Display == WorkbookPivotValueDisplay.Normal) return numerator;
             if (Display == WorkbookPivotValueDisplay.PercentOfParentTotal &&
                 (rowPath.Length < RowBaseDepth || columnPath.Length < ColumnBaseDepth)) return FormulaValue.Blank;
@@ -40,7 +41,9 @@ public static partial class WorkbookPivots
                     cell with { Row = rows.SummaryAt(rowPath, RowBaseDepth, cell.Row) },
                 _ => cell with { Column = columns.SummaryAt(columnPath, ColumnBaseDepth, cell.Column) }
             };
-            var denominator = summaries.TryGetValue(total, out var reference) ? reference.Result(aggregate) : FormulaValue.Blank;
+            bool hasDenominator = summaries.TryGetValue(total, out var reference);
+            if (!hasNumerator && !hasDenominator) return FormulaValue.Blank;
+            var denominator = hasDenominator ? reference.Result(aggregate) : FormulaValue.Blank;
             bool parent = Display is WorkbookPivotValueDisplay.PercentOfParentRowTotal or WorkbookPivotValueDisplay.PercentOfParentColumnTotal
                 or WorkbookPivotValueDisplay.PercentOfParentTotal;
             if (parent && (denominator.Kind != FormulaValueKind.Number || denominator.Number == 0)) return FormulaValue.Blank;
