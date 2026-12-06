@@ -22,7 +22,7 @@ public sealed record WorksheetCleanupPreview(Guid DocumentId, long Revision, Gui
 }
 
 /// <summary>Builds an exact cell-edit plan for a specific worksheet revision.</summary>
-public static class WorksheetCleanup
+public static partial class WorksheetCleanup
 {
     public const int MaximumSourceBytes = 4 * 1024 * 1024;
     private const int MaximumCells = 20_000;
@@ -80,15 +80,7 @@ public static class WorksheetCleanup
     internal static string DecodeSource(ReadOnlySpan<byte> data, WorksheetTextEncoding encoding)
     {
         if (data.Length > MaximumSourceBytes) throw new InvalidDataException("文本文件超出 4 MiB 输入预算。");
-        var decoder = encoding switch
-        {
-            WorksheetTextEncoding.Utf8 => new UTF8Encoding(true, true),
-            WorksheetTextEncoding.Utf16LittleEndian => new UnicodeEncoding(false, true, true),
-            WorksheetTextEncoding.Utf16BigEndian => new UnicodeEncoding(true, true, true),
-            WorksheetTextEncoding.Gb18030 => CodePage(54936),
-            WorksheetTextEncoding.Windows1252 => CodePage(1252),
-            _ => throw new ArgumentOutOfRangeException(nameof(encoding))
-        };
+        var decoder = TextCodec(encoding);
         var preamble = decoder.Preamble;
         if (data.StartsWith(new byte[] { 0xff, 0xfe, 0, 0 }) || data.StartsWith(new byte[] { 0, 0, 0xfe, 0xff }))
             throw new InvalidDataException("请选择受支持的文本编码。文件使用 UTF-32。");
@@ -99,11 +91,21 @@ public static class WorksheetCleanup
         string text = decoder.GetString(data);
         if (text.Contains('\0')) throw new InvalidDataException("文本文件含空字符，请检查所选编码。");
         return text;
-
-        static Encoding CodePage(int code) => CodePagesEncodingProvider.Instance.GetEncoding(code,
-            EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback) ??
-            throw new NotSupportedException("当前运行环境无法解码所选字符集。");
     }
+
+    private static Encoding TextCodec(WorksheetTextEncoding encoding) => encoding switch
+    {
+        WorksheetTextEncoding.Utf8 => new UTF8Encoding(true, true),
+        WorksheetTextEncoding.Utf16LittleEndian => new UnicodeEncoding(false, true, true),
+        WorksheetTextEncoding.Utf16BigEndian => new UnicodeEncoding(true, true, true),
+        WorksheetTextEncoding.Gb18030 => CodePage(54936),
+        WorksheetTextEncoding.Windows1252 => CodePage(1252),
+        _ => throw new ArgumentOutOfRangeException(nameof(encoding))
+    };
+
+    private static Encoding CodePage(int code) => CodePagesEncodingProvider.Instance.GetEncoding(code,
+        EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback) ??
+        throw new NotSupportedException("当前运行环境不支持所选字符集。");
 
     /// <summary>Finds duplicate records or plans to compact the selected range while keeping each first occurrence.</summary>
     public static WorksheetCleanupPreview PreviewRemoveDuplicates(DocumentSnapshot snapshot, Guid sheetId, CellRange range,
@@ -260,7 +262,8 @@ public static class WorksheetCleanup
         }
     }
 
-    private sealed class PlanBuilder(DocumentSnapshot snapshot, WorkbookDocument workbook, Worksheet sheet, CellAddress first)
+    private sealed class PlanBuilder(DocumentSnapshot snapshot, WorkbookDocument workbook, Worksheet sheet, CellAddress first,
+        int maximumFields = MaximumCells)
     {
         private readonly ImmutableDictionary<CellAddress, Cell?>.Builder _edits = ImmutableDictionary.CreateBuilder<CellAddress, Cell?>();
         private readonly List<WorksheetCleanupCell> _sample = [];
@@ -268,13 +271,19 @@ public static class WorksheetCleanup
 
         internal void WriteField(CellAddress address, string value, WorksheetTextInference inference, CellAddress? source)
         {
-            if (!address.IsValid || ++_fields > MaximumCells)
-                throw new InvalidDataException("分列结果超出工作表边界或 20,000 个单元格预算。");
+            var existing = sheet.Cells.GetValueOrDefault(address);
+            var result = ConvertField(value, inference, existing?.Style, workbook.DateSystem);
+            WriteField(address, result.Cell, result.Inferred, result.Ambiguous, result.Note, source);
+        }
+
+        internal void WriteField(CellAddress address, Cell? cell, bool inferred, bool ambiguous, string? note, CellAddress? source = null)
+        {
+            if (!address.IsValid || ++_fields > maximumFields)
+                throw new InvalidDataException($"文本结果超出工作表边界或 {maximumFields:N0} 个单元格预算。");
             _bottom = Math.Max(_bottom, address.Row);
             _right = Math.Max(_right, address.Column);
             var existing = sheet.Cells.GetValueOrDefault(address);
-            var result = ConvertField(value, inference, existing?.Style, workbook.DateSystem);
-            Write(address, result.Cell, source != address && existing is { Input.Length: > 0 }, result.Inferred, result.Ambiguous, result.Note);
+            Write(address, cell, source != address && existing is { Input.Length: > 0 }, inferred, ambiguous, note);
         }
 
         internal void Write(CellAddress address, Cell? cell, bool overwrites, bool inferred, bool ambiguous, string? note)

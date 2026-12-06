@@ -123,7 +123,7 @@ public static class WorksheetProtectionPolicy
         if (command is not (EditBatch or SetWorksheetChart or SetWorksheetPrintSettings or SetWorkbookName or DeleteWorkbookName) &&
             workbook.Sheets.Any(sheet => sheet.IsChartSheet && command.Targets.Contains(sheet.Id)))
             throw new InvalidOperationException("图表工作表没有可编辑的单元格。");
-        if (command is EditBatch or SetCells or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
+        if (command is EditBatch or SetCells or ImportWorksheetDelimitedText or SetWorkbookCells or FillRange or AutoFillWorksheetRange or SetWorkbookProtection or SetWorksheetProtection or VerifiedProtectionRemoval or
             SetFrozenPane or SetWorksheetSplitView or SetWorksheetPrintSettings or ApplyWorksheetAdvancedFilter { CopyTo: not null })
             return;
 

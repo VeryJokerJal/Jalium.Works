@@ -67,6 +67,8 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalTools.ConditionalIconBand))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ProtectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.DelimitedColumnRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(CleanupTools.DelimitedHistoryRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ChartTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(NoteLocation))]
@@ -850,6 +852,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     public override void Dispose()
     {
+        _tools.Cleanup.Dispose();
         _dimensionRequests.Dispose();
         UnbindFormulaBox();
         CancelSelectionSummary();

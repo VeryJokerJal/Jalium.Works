@@ -50,7 +50,7 @@ internal sealed record WorkbookPackageEdit(
         blocked = null;
         if (!source.CanPreserveIdentity) return null;
         if (previous.Sheets.Length != current.Sheets.Length ||
-            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames } != previous ||
+            current with { Sheets = previous.Sheets, DefinedNames = previous.DefinedNames, DelimitedImports = previous.DelimitedImports } != previous ||
             !WorkbookTablePackageEdit.TryCreate(previous, current, source, out var tables, out blocked))
             return null;
         var expectedNames = tables?.References.RewriteNames(previous.DefinedNames) ?? previous.DefinedNames;

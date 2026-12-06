@@ -690,6 +690,9 @@ public static partial class DocumentStore
             chartText.Figures.Any(item => item.Root.ChartSourceUnavailable))
             notices.Add(new("EXPORT-CHART-LINK", "图表", CompatibilityImpact.PotentialLoss,
                 "缺少可读取数据源的图表将用当前缓存重建为内嵌数据副本。原文件仍保留原链接。"));
+        if (document is WorkbookDocument { DelimitedImports.IsEmpty: false } && format is DocumentFormat.Csv or DocumentFormat.Tsv or DocumentFormat.Ods
+            or DocumentFormat.Xls or DocumentFormat.Xlt)
+            notices.Add(new("EXPORT-TEXT-IMPORTS", "文本导入记录", CompatibilityImpact.PotentialLoss, "此格式不保存导入记录。XLSX 和 JWORK 可保留来源校验值及列类型。"));
         if (document is WorkbookDocument workbook && format is DocumentFormat.Csv or DocumentFormat.Tsv)
         {
             var firstVisible = DelimitedText.ExportSheet(workbook);
@@ -1004,9 +1007,13 @@ public static class DelimitedText
         return CellValueKind.Text;
     }
 
-    internal static string Write(WorkbookDocument workbook, char separator, CancellationToken token)
+    internal static string Write(WorkbookDocument workbook, char separator, CancellationToken token) =>
+        Write(workbook, ExportSheet(workbook), separator, CultureInfo.InvariantCulture, writeFormulas: false,
+            protectFormulaLikeText: true, token);
+
+    internal static string Write(WorkbookDocument workbook, Worksheet sheet, char separator, CultureInfo culture,
+        bool writeFormulas, bool protectFormulaLikeText, CancellationToken token)
     {
-        var sheet = ExportSheet(workbook);
         if (sheet.Cells.IsEmpty)
             return "";
         var calculation = new WorkbookCalculation(workbook);
@@ -1025,9 +1032,14 @@ public static class DelimitedText
                 var address = new CellAddress(row, column);
                 if (!used.Contains(address))
                     continue;
+                if (writeFormulas && sheet.Cells.GetValueOrDefault(address) is { IsFormula: true } cell)
+                {
+                    result.Append(Escape(cell.Input, separator));
+                    continue;
+                }
                 var value = calculation.Value(sheet.Id, address);
-                string display = value.Display(culture: CultureInfo.InvariantCulture);
-                if (value.Kind == FormulaValueKind.Text && PotentialFormula(display))
+                string display = value.Display(culture: culture);
+                if (protectFormulaLikeText && value.Kind == FormulaValueKind.Text && PotentialFormula(display))
                     display = "'" + display;
                 result.Append(Escape(display, separator));
             }

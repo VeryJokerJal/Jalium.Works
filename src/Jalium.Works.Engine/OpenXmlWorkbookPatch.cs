@@ -38,6 +38,11 @@ internal static partial class OpenXmlFormat
                 PatchWorkbookPageBreaks(package, document, baseline, edit.PrintBreaks, native, parts);
             if (edit.TableSettings is { } tables)
                 PatchWorkbookTableSettings(package, workbookPart, workbook, document, tables, native, parts);
+            if (!document.DelimitedImports.AsSpan().SequenceEqual(original.DelimitedImports.AsSpan()))
+            {
+                PatchDelimitedImportExtension(workbook, document.DelimitedImports);
+                parts[workbookPart] = workbook;
+            }
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
                 !layout.ManualCalculation && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;

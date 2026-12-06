@@ -7,7 +7,7 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private sealed class CleanupTools : Bindable
+    private sealed partial class CleanupTools : Bindable
     {
         private readonly ExcelEditor _owner;
         private bool _open, _infer, _overwrite, _header = true, _matchCase;
@@ -22,8 +22,14 @@ public partial class ExcelEditor
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
             UseSelection = new(LoadSelection, () => owner._grid is not null);
             Browse = new(() => _owner.Dispatcher.BeginInvoke(ChooseFile));
-            Preview = new(BuildPreview, () => owner.ActiveSheet is not null);
-            Apply = new(ApplyPreview, () => owner.CanEdit && _plan is { CanApply: true });
+            Preview = new(BuildPreview, () => !_fileBusy && owner.ActiveSheet is not null);
+            Apply = new(ApplyPreview, () => !_fileBusy && owner.CanEdit && _plan is { CanApply: true });
+            OpenImport = new(() => ShowMode(1), () => owner.ActiveSheet is { IsChartSheet: false });
+            OpenExport = new(() => ShowMode(4), () => owner.ActiveSheet is { IsChartSheet: false });
+            SaveTextFile = new(() => _owner.Dispatcher.BeginInvoke(ChooseExportFile),
+                () => !_fileBusy && owner.ActiveSheet is { IsChartSheet: false });
+            CancelFile = new(CancelReading, () => _fileBusy);
+            ToggleFileSettings = new(() => ShowFileSettings(!_showFileSettings));
         }
 
         public WorksCommand Toggle { get; }
@@ -37,21 +43,21 @@ public partial class ExcelEditor
             private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); }
         }
         public Visibility Visibility => UiState.Visible(IsOpen);
-        public Visibility RangeVisibility => UiState.Visible(Mode != 1);
-        public Visibility SplitVisibility => UiState.Visible(Mode < 2);
+        public Visibility RangeVisibility => UiState.Visible(Mode is 0 or 2 or 3);
+        public Visibility SplitVisibility => UiState.Visible(Mode == 0 || Mode == 1 && _showFileSettings);
         public Visibility FileVisibility => UiState.Visible(Mode == 1);
-        public Visibility DuplicateVisibility => UiState.Visible(Mode >= 2);
+        public Visibility DuplicateVisibility => UiState.Visible(Mode is 2 or 3);
         public Visibility CustomVisibility => UiState.Visible(Delimiter == 4);
-        public Visibility ApplyVisibility => UiState.Visible(Mode != 3);
+        public Visibility ApplyVisibility => UiState.Visible(Mode is 0 or 1 or 2);
         public Visibility PreviewVisibility => UiState.Visible(_plan is not null);
         public Visibility DuplicateRowsVisibility => UiState.Visible(DuplicateRows.Length != 0);
         public Visibility SampleVisibility => UiState.Visible(_plan is { Sample.Length: > 0 });
         public ImmutableArray<WorksheetCleanupCell> Sample => _plan?.Sample ?? [];
         public string Range { get => _range; set { if (Set(ref _range, value)) ResetPreview(); } }
         public string Destination { get => _destination; set { if (Set(ref _destination, value)) ResetPreview(); } }
-        public string Separator { get => _separator; set { if (Set(ref _separator, value)) ResetPreview(); } }
+        public string Separator { get => _separator; set { if (Set(ref _separator, value)) { ForgetColumnChoices(); ResetPreview(); } } }
         public string Keys { get => _keys; set { if (Set(ref _keys, value)) ResetPreview(); } }
-        public int Encoding { get => _encoding; set { if (Set(ref _encoding, value)) ResetPreview(); } }
+        public int Encoding { get => _encoding; set { if (value is >= 0 and <= 5 && Set(ref _encoding, value)) { ForgetColumnChoices(); ResetPreview(); } } }
         public bool Infer { get => _infer; set { if (Set(ref _infer, value)) ResetPreview(); } }
         public bool Overwrite { get => _overwrite; set { if (Set(ref _overwrite, value)) ResetPreview(); } }
         public bool Header { get => _header; set { if (Set(ref _header, value)) ResetPreview(); } }
@@ -69,7 +75,16 @@ public partial class ExcelEditor
             get => _mode;
             set
             {
-                if (value is < 0 or > 3 || !Set(ref _mode, value)) return;
+                if (value is < 0 or > 5 || !Set(ref _mode, value)) return;
+                if (value == 0 && Delimiter == 5) Delimiter = 0;
+                Notify(nameof(PanelTitle));
+                Notify(nameof(ExportVisibility));
+                Notify(nameof(HistoryVisibility));
+                Notify(nameof(HistoryRows));
+                Notify(nameof(HistoryStatus));
+                Notify(nameof(ExportSheet));
+                Notify(nameof(ColumnPreviewVisibility));
+                Notify(nameof(PreviewActionsVisibility));
                 Notify(nameof(RangeVisibility));
                 Notify(nameof(SplitVisibility));
                 Notify(nameof(FileVisibility));
@@ -83,7 +98,8 @@ public partial class ExcelEditor
             get => _delimiter;
             set
             {
-                if (value is < 0 or > 4 || !Set(ref _delimiter, value)) return;
+                if (value is < 0 or > 5 || !Set(ref _delimiter, value)) return;
+                ForgetColumnChoices();
                 Notify(nameof(CustomVisibility));
                 ResetPreview();
             }
@@ -95,6 +111,7 @@ public partial class ExcelEditor
             IsOpen = false;
             ResetPreview();
             _file = null;
+            ForgetColumnChoices();
             Notify(nameof(FileName));
         }
 
@@ -106,6 +123,11 @@ public partial class ExcelEditor
                 ResetPreview();
                 Status = "工作表已更新，请重新预览。";
             }
+            if (Mode == 5)
+            {
+                Notify(nameof(HistoryRows));
+                Notify(nameof(HistoryStatus));
+            }
             UpdateCommands();
         }
 
@@ -115,6 +137,10 @@ public partial class ExcelEditor
             UseSelection.Requery();
             Preview.Requery();
             Apply.Requery();
+            OpenImport.Requery();
+            OpenExport.Requery();
+            SaveTextFile.Requery();
+            CancelFile.Requery();
         }
 
         private void TogglePanel()
@@ -134,6 +160,7 @@ public partial class ExcelEditor
             tools.CloseAnnotations();
             tools.Audit.Close();
             tools.Outline.Close();
+            tools.DataConnections.Close();
             LoadSelection();
             IsOpen = true;
         }
@@ -158,25 +185,22 @@ public partial class ExcelEditor
             if (picker.ShowDialog(window) != true) return;
             _file = picker.FileName;
             Notify(nameof(FileName));
-            string extension = Path.GetExtension(_file);
-            if (extension.Equals(".tsv", StringComparison.OrdinalIgnoreCase)) Delimiter = 1;
-            if (extension.Equals(".csv", StringComparison.OrdinalIgnoreCase)) Delimiter = 0;
-            ResetPreview();
+            ForgetColumnChoices();
+            Delimiter = Path.GetExtension(_file).Equals(".tsv", StringComparison.OrdinalIgnoreCase) ? 1 : 5;
+            _ = BuildDelimitedPreviewAsync();
         }
 
         private void BuildPreview()
         {
+            if (Mode == 1) { _ = BuildDelimitedPreviewAsync(); return; }
             ResetPreview();
-            if (_owner.Session is not { } session || _owner.ActiveSheet is not { } sheet) return;
-            _owner.CommitPendingInput();
+            if (_owner.Session is not { } session || _owner.ActiveSheet is not { } sheet || !_owner.TryCommitPendingInput()) return;
             var snapshot = session.Snapshot;
             try
             {
                 var plan = Mode switch
                 {
                     0 => WorksheetCleanup.PreviewTextToColumns(snapshot, sheet.Id, ParseRange(), ParseDestination(), SplitOptions()),
-                    1 => WorksheetCleanup.PreviewDelimitedBytes(snapshot, sheet.Id, ParseDestination(), ReadFile(),
-                        (WorksheetTextEncoding)Encoding, SplitOptions()),
                     _ => WorksheetCleanup.PreviewRemoveDuplicates(snapshot, sheet.Id, ParseRange(),
                         new WorksheetDuplicateOptions(ParseKeys(), Header, MatchCase, FindOnly: Mode == 3))
                 };
@@ -218,8 +242,9 @@ public partial class ExcelEditor
         private void ApplyPreview()
         {
             if (!_owner.RequireSingleWorksheet()) return;
-            if (_plan is not { Command: { } edit } plan || _owner.Session is not { IsReadOnly: false } session) return;
-            _owner.CommitPendingInput();
+            if (_plan is not { Command: { } cells } plan || _owner.Session is not { IsReadOnly: false } session) return;
+            DocumentEdit edit = _import?.CreateEdit() ?? cells;
+            if (!_owner.TryCommitPendingInput()) return;
             try
             {
                 var result = session.Execute(new EditCommand(Guid.NewGuid(), plan.DocumentId, plan.Revision, "local", edit, "Desktop"));
@@ -240,7 +265,9 @@ public partial class ExcelEditor
 
         private void ResetPreview()
         {
+            StopFileWork();
             _plan = null;
+            _import = null;
             Summary = DuplicateRows = Status = "";
             NotifyPreview();
         }
@@ -250,6 +277,8 @@ public partial class ExcelEditor
             Notify(nameof(PreviewVisibility));
             Notify(nameof(SampleVisibility));
             Notify(nameof(Sample));
+            Notify(nameof(ImportProfile));
+            Notify(nameof(ImportProfileVisibility));
             Apply.Requery();
         }
 
@@ -293,16 +322,5 @@ public partial class ExcelEditor
             return columns.ToImmutable();
         }
 
-        private byte[] ReadFile()
-        {
-            if (_file is null) throw new ArgumentException("请选择要分列的文本文件。");
-            using var stream = File.OpenRead(_file);
-            if (stream.Length > WorksheetCleanup.MaximumSourceBytes)
-                throw new InvalidDataException("文本文件超出 4 MiB 输入预算。");
-            var bytes = new byte[(int)stream.Length];
-            stream.ReadExactly(bytes);
-            if (stream.ReadByte() != -1) throw new IOException("文件在读取时变更。请重新预览。");
-            return bytes;
-        }
     }
 }

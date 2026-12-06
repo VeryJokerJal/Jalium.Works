@@ -1850,6 +1850,31 @@ ExcelSdk.MoveColumns(session, sheetId, firstColumn: 1, count: 1, insertBefore: 0
 
 `ExcelSdk.PreviewTextToColumns` 预览选区分列，`PreviewDelimitedBytes` 使用选择的 UTF 编码或 GB18030 解析分隔文本。`PreviewRemoveDuplicates` 按所选列查重或保留首次记录。检查预览中的类型转换、歧义值、覆盖区域和 `CanApply` 后，再用 `ApplyCleanup` 对原修订应用整组修改。每次写入有一个撤销点，与日常命令相同地执行编辑保护和数据验证。
 
+## Excel 分隔文本
+
+`ExcelSdk.PreviewDelimitedImport` 按指定修订预览源字节。编码为空时使用 BOM 或 UTF-8。可手选 UTF-8、UTF-16、GB18030 或 Windows-1252。分隔符为空时探测逗号、制表符、分号和竖线，也可指定单字符。解析保留引号中的分隔符、双引号和换行。
+
+默认按文本导入。自动推断使用所选地区的小数格式、ISO 日期和逻辑值。给指定列设置日期类型后也接受该地区的完整四位年份日期格式。前导零、超过 15 位数字及转换失败的原值保留为文本。仅选为公式的列会解释以 `=` 开头的非空公式。首行标题始终按文本导入。空字段会清空目标，覆盖已有内容需要显式允许。
+
+```csharp
+var options = new WorksheetDelimitedImportOptions(CultureName: "de-DE",
+    DefaultType: WorksheetDelimitedColumnType.Automatic,
+    Columns: [new(0, WorksheetDelimitedColumnType.Text), new(2, WorksheetDelimitedColumnType.Date)]);
+var plan = ExcelSdk.PreviewDelimitedImport(workbook, sheetId, new CellAddress(0, 0),
+    csvBytes, "sales.csv", options);
+
+if (plan.CanApply)
+    ExcelSdk.ApplyDelimitedImport(workbook, plan, Guid.NewGuid(), "import");
+
+var history = ExcelSdk.GetDelimitedImports(workbook);
+await ExcelSdk.WriteDelimitedAsync(workbook, sheetId, output,
+    new WorksheetDelimitedExportOptions(Delimiter: ';', CultureName: "de-DE"));
+```
+
+预览报告实际读取的编码、分隔符、原值与转换结果。应用时校验工作簿修订，把单元格与导入记录提交为一次可撤销编辑。XLSX 和 JWORK 保存源文件名、SHA-256、导入区域、地区和逐列类型。记录窗口保留最近至多 32 次导入，最多合计保留 32,768 项列设置。单次导入支持 4 MiB 源文件和 200,000 个字段。
+
+`WriteDelimitedAsync` 从指定可见工作表和修订导出。默认输出带 BOM 的 UTF-8，公式单元格写入计算结果，可能被其他编辑器解释为公式的普通文本加前导单引号。可显式选择写入公式代码、取消文字保护或切换输出编码和分隔符。导出流不更改工作簿语义和导入记录。
+
 ## Excel 公式审计
 
 `ExcelSdk.AuditFormulaAsync` 根据工作表、单元格和指定修订返回直接及间接引用、从属项、实际求值步骤、错误源格及循环路径。整行整列引用保留为范围，步骤沿实际求值分支记录，受保护的隐藏公式遵守工作表权限。超出预算时结果包含限制标记。外部工作簿数据未纳入追踪。[只读公式审计示例](../samples/Jalium.Works.Sdk.Headless/FormulaAuditExample.cs)

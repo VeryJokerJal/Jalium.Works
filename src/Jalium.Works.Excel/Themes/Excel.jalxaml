@@ -357,6 +357,31 @@
       </StackPanel>
     </Border>
   </DataTemplate>
+  <DataTemplate x:Key="Works.DelimitedColumn">
+    <Grid Margin="1,1,1,2">
+      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="108" /></Grid.ColumnDefinitions>
+      <StackPanel Margin="0,1,8,0">
+        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Title}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Title}" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Example}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Example}" Margin="0,3,0,0" />
+      </StackPanel>
+      <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" Height="32"
+                ItemsSource="{Binding Types}" SelectedIndex="{Binding Type, Mode=TwoWay}"
+                automation:AutomationProperties.Name="{Binding AccessibleName}" />
+    </Grid>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.DelimitedHistory">
+    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+            CornerRadius="8" Padding="10,8" Margin="0,0,0,7">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding File}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Destination}" TextWrapping="Wrap" Margin="0,4,0,0" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Encoding}" TextWrapping="Wrap" Margin="0,3,0,0" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Choices}" TextWrapping="Wrap" Margin="0,6,0,0" />
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ShortFingerprint}" ToolTip="{Binding Fingerprint}" Margin="0,5,0,0" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+
   <DataTemplate x:Key="Works.CleanupSample">
     <Border Padding="0,7" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
       <Grid>
@@ -704,6 +729,8 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="高级筛选" IsCurrent="{Binding Filters.Advanced.Active}"
                                     Command="{Binding Filters.Advanced.Toggle}" AccessibleName="高级条件范围筛选" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据整理" IsCurrent="{Binding Cleanup.IsOpen}" Command="{Binding Cleanup.Toggle}" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="从文本" Command="{Binding Cleanup.OpenImport}" AccessibleName="从分隔文本导入" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="导出文本" Command="{Binding Cleanup.OpenExport}" AccessibleName="导出当前工作表为文本" />
                   </StackPanel>
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Height="30" Padding="8,0" Content="大纲" IsCurrent="{Binding Outline.IsOpen}"
@@ -3664,22 +3691,26 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="344" Visibility="{Binding Cleanup.Visibility}"
+            <Border DockPanel.Dock="Right" Width="374" Visibility="{Binding Cleanup.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="16,14,16,12">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,10">
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
                                   Command="{Binding Cleanup.Toggle}" AccessibleName="关闭数据整理" />
-                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据整理" FontSize="17" VerticalAlignment="Center" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="{Binding Cleanup.PanelTitle}" FontSize="19" VerticalAlignment="Center" />
                 </DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,10,0,0">
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Cleanup.Status}" TextWrapping="Wrap" Margin="0,0,0,7" />
-                  <DockPanel>
+                  <DockPanel Visibility="{Binding Cleanup.PreviewActionsVisibility}">
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="应用整理" Command="{Binding Cleanup.Apply}"
                                     Height="36" Width="122" Margin="7,0,0,0" Visibility="{Binding Cleanup.ApplyVisibility}" />
                     <sdk:WorkButton Content="预览结果" Command="{Binding Cleanup.Preview}" Height="36"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" />
                   </DockPanel>
+                  <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="选择路径并导出" Command="{Binding Cleanup.SaveTextFile}"
+                                  Visibility="{Binding Cleanup.ExportVisibility}" />
+                  <sdk:WorkButton Height="30" Margin="0,5,0,0" Content="取消文件操作" Command="{Binding Cleanup.CancelFile}"
+                                  Visibility="{Binding Cleanup.CancelVisibility}" />
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
@@ -3688,6 +3719,7 @@
                               automation:AutomationProperties.Name="数据整理方式">
                       <ComboBoxItem Content="工作表文本分列" /><ComboBoxItem Content="导入分隔文本" />
                       <ComboBoxItem Content="删除重复项" /><ComboBoxItem Content="查找重复项" />
+                      <ComboBoxItem Content="导出当前工作表" /><ComboBoxItem Content="查看文本导入记录" />
                     </ComboBox>
                     <StackPanel Visibility="{Binding Cleanup.RangeVisibility}">
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="源区域" Margin="0,0,0,5" />
@@ -3703,16 +3735,26 @@
                       <DockPanel Margin="0,0,0,9">
                         <sdk:WorkButton DockPanel.Dock="Right" Content="选择文件" Height="33" Width="85" Margin="6,0,0,0"
                                         Command="{Binding Cleanup.Browse}" />
+                        <sdk:WorkButton DockPanel.Dock="Right" Content="{Binding Cleanup.FileSettingsAction}" Height="33" Padding="6,0" Margin="5,0,0,0"
+                                        Command="{Binding Cleanup.ToggleFileSettings}" Visibility="{Binding Cleanup.FileSettingsActionVisibility}" />
                         <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Cleanup.FileName}" VerticalAlignment="Center"
                                    TextTrimming="CharacterEllipsis" ToolTip="{Binding Cleanup.FileName}" />
                       </DockPanel>
-                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="文件编码" Margin="0,0,0,5" />
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
-                                SelectedIndex="{Binding Cleanup.Encoding, Mode=TwoWay}" Height="34" Margin="0,0,0,9"
-                                automation:AutomationProperties.Name="文件编码">
-                        <ComboBoxItem Content="UTF-8" /><ComboBoxItem Content="UTF-16 LE" /><ComboBoxItem Content="UTF-16 BE" />
-                        <ComboBoxItem Content="GB18030" /><ComboBoxItem Content="Windows-1252" />
-                      </ComboBox>
+                      <StackPanel Visibility="{Binding Cleanup.FileSettingsVisibility}">
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="文件编码" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemContainerStyle="{StaticResource Works.ValidationOption}"
+                                  SelectedIndex="{Binding Cleanup.Encoding, Mode=TwoWay}" Height="34" Margin="0,0,0,9"
+                                  automation:AutomationProperties.Name="文件编码">
+                          <ComboBoxItem Content="自动（BOM 或 UTF-8）" />
+                          <ComboBoxItem Content="UTF-8" /><ComboBoxItem Content="UTF-16 LE" /><ComboBoxItem Content="UTF-16 BE" />
+                          <ComboBoxItem Content="GB18030" /><ComboBoxItem Content="Windows-1252" />
+                        </ComboBox>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数字与日期区域" Margin="0,0,0,5" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Cleanup.CultureOptions}"
+                                  SelectedIndex="{Binding Cleanup.CultureIndex, Mode=TwoWay}" Height="34" Margin="0,0,0,6"
+                                  automation:AutomationProperties.Name="文本导入区域" />
+                        <CheckBox Content="首行是列名" IsChecked="{Binding Cleanup.FirstRow, Mode=TwoWay}" Margin="0,1,0,8" />
+                      </StackPanel>
                     </StackPanel>
                     <StackPanel Visibility="{Binding Cleanup.SplitVisibility}">
                       <Grid Margin="0,0,0,10">
@@ -3730,6 +3772,7 @@
                                     automation:AutomationProperties.Name="分隔符">
                             <ComboBoxItem Content="逗号 (,)" /><ComboBoxItem Content="制表符" /><ComboBoxItem Content="分号 (;)" />
                             <ComboBoxItem Content="竖线 (|)" /><ComboBoxItem Content="自定义" />
+                            <ComboBoxItem Content="自动识别" Visibility="{Binding Cleanup.FileVisibility}" />
                           </ComboBox>
                         </StackPanel>
                       </Grid>
@@ -3738,6 +3781,59 @@
                                Text="{Binding Cleanup.Separator, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                       <CheckBox Content="推断数值、日期和布尔值" IsChecked="{Binding Cleanup.Infer, Mode=TwoWay}" Margin="0,0,0,5" />
                       <CheckBox Content="允许覆盖目标已有值" IsChecked="{Binding Cleanup.Overwrite, Mode=TwoWay}" />
+                    </StackPanel>
+                    <Border Visibility="{Binding Cleanup.ColumnPreviewVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8,8,6" Margin="0,10,0,0">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="列类型" Margin="1,0,0,3" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Cleanup.ImportProfile}"
+                                   Visibility="{Binding Cleanup.ImportProfileVisibility}" TextWrapping="Wrap" Margin="1,0,0,6" />
+                        <ListBox ItemsSource="{Binding Cleanup.ColumnRows}" ItemTemplate="{StaticResource Works.DelimitedColumn}"
+                                 ItemContainerStyle="{StaticResource Works.ExcelSearchItem}" Height="226"
+                                 BorderThickness="0" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 automation:AutomationProperties.Name="文本列类型预览">
+                          <ListBox.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        </ListBox>
+                      </StackPanel>
+                    </Border>
+                    <StackPanel Visibility="{Binding Cleanup.ExportVisibility}">
+                      <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                              CornerRadius="8" Padding="10,8" Margin="0,0,0,12">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="当前工作表" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Cleanup.ExportSheet}" FontSize="16"
+                                     FontWeight="SemiBold" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+                        </StackPanel>
+                      </Border>
+                      <Grid Margin="0,0,0,10">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,7,0">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="分隔符" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Cleanup.ExportDelimiters}"
+                                    SelectedIndex="{Binding Cleanup.ExportDelimiter, Mode=TwoWay}" Height="34"
+                                    automation:AutomationProperties.Name="导出分隔符" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1">
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="文件编码" Margin="0,0,0,5" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Cleanup.ExportEncodings}"
+                                    SelectedIndex="{Binding Cleanup.ExportEncoding, Mode=TwoWay}" Height="34"
+                                    automation:AutomationProperties.Name="导出文本编码" />
+                        </StackPanel>
+                      </Grid>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="数字区域" Margin="0,0,0,5" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Cleanup.CultureOptions}"
+                                SelectedIndex="{Binding Cleanup.CultureIndex, Mode=TwoWay}" Height="34" Margin="0,0,0,10"
+                                automation:AutomationProperties.Name="导出数字区域" />
+                      <CheckBox Content="写入 BOM" IsChecked="{Binding Cleanup.WriteBom, Mode=TwoWay}" Visibility="{Binding Cleanup.BomVisibility}" Margin="0,0,0,7" />
+                      <CheckBox Content="写入公式代码" IsChecked="{Binding Cleanup.WriteFormulas, Mode=TwoWay}" Margin="0,0,0,7"
+                                ToolTip="默认导出计算结果。启用后将公式单元格写成公式代码。" />
+                      <CheckBox Content="保护公式样式文本" IsChecked="{Binding Cleanup.ProtectText, Mode=TwoWay}"
+                                ToolTip="给可能被其他表格软件解释成公式的普通文字添加前导单引号。" />
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Cleanup.HistoryVisibility}">
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Cleanup.HistoryStatus}" TextWrapping="Wrap" Margin="0,0,0,5" />
+                      <ItemsControl ItemsSource="{Binding Cleanup.HistoryRows}" ItemTemplate="{StaticResource Works.DelimitedHistory}"
+                                    automation:AutomationProperties.Name="文本导入记录列表" />
                     </StackPanel>
                     <StackPanel Visibility="{Binding Cleanup.DuplicateVisibility}">
                       <TextBlock Style="{StaticResource Works.SecondaryText}" Text="比较列" Margin="0,0,0,5" />

@@ -368,6 +368,15 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
         get => _dataConnections;
         init => _dataConnections = value.IsDefault ? [] : value;
     }
+    private readonly ImmutableArray<WorksheetDelimitedImportRecord> _delimitedImports = [];
+
+    /// <summary>Recent successful text imports, with their source fingerprint and interpretation choices.</summary>
+    public ImmutableArray<WorksheetDelimitedImportRecord> DelimitedImports
+    {
+        get => _delimitedImports;
+        init => _delimitedImports = value.IsDefault ? [] : value;
+    }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookProtection? Protection { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]

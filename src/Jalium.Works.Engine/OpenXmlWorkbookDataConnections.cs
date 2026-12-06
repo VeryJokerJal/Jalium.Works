@@ -40,12 +40,19 @@ internal static partial class OpenXmlFormat
     private static XElement? WriteWorkbookExtensions(WorkbookDocument workbook)
     {
         var extensions = WriteLegacyFormulaMode(workbook.LegacyImplicitIntersection);
-        if (workbook.DataConnections.IsEmpty) return extensions;
-        var text = JsonSerializer.Serialize(workbook.DataConnections, WorkbookDataConnectionJson.Default.ConnectionArray);
-        if (text.Length > DataConnectionMetadataLimit) throw new InvalidDataException("数据连接元数据超出写入预算。");
-        extensions ??= new XElement(S + "extLst");
-        extensions.Add(new XElement(S + "ext", new XAttribute("uri", DataConnectionExtension),
-            new XElement(DataConnectionNamespace + "manifest", text)));
+        if (!workbook.DataConnections.IsEmpty)
+        {
+            var text = JsonSerializer.Serialize(workbook.DataConnections, WorkbookDataConnectionJson.Default.ConnectionArray);
+            if (text.Length > DataConnectionMetadataLimit) throw new InvalidDataException("数据连接元数据超出写入预算。");
+            extensions ??= new XElement(S + "extLst");
+            extensions.Add(new XElement(S + "ext", new XAttribute("uri", DataConnectionExtension),
+                new XElement(DataConnectionNamespace + "manifest", text)));
+        }
+        if (!workbook.DelimitedImports.IsEmpty)
+        {
+            extensions ??= new XElement(S + "extLst");
+            extensions.Add(WriteDelimitedImportExtension(S, workbook.DelimitedImports));
+        }
         return extensions;
     }
 }

@@ -17,7 +17,8 @@ internal static partial class OpenXmlFormat
         var vbaBindings = ImmutableDictionary.CreateBuilder<Guid, WorkbookVbaSheet>();
         if (main.Elements().Any(element => element.Name.LocalName is not ("sheets" or "definedNames" or "bookViews" or "fileVersion" or "workbookPr" or "workbookProtection" or "calcPr" or "pivotCaches" or "externalReferences") &&
             (element.Name.LocalName != "extLst" || element.Elements().Any(extension =>
-                !IsLegacyFormulaExtension(extension) && !IsWorkbookDataConnectionExtension(extension)))))
+                !IsLegacyFormulaExtension(extension) && !IsWorkbookDataConnectionExtension(extension) &&
+                !IsWorkbookDelimitedImportExtension(extension)))))
             notices.Add(Loss("XLS-METADATA", part, "外部数据、保护或其他高级工作簿属性仅随原文件保留。"));
         var dateSystem = Attr(Child(main, "workbookPr"), "date1904") is "1" or "true"
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
@@ -316,8 +317,11 @@ internal static partial class OpenXmlFormat
         var advancedNames = new HashSet<XElement>();
         workbook = ReadAdvancedFilters(package, workbook, nativeNames, scopes, advancedFilterMarks, explicitManualRows, advancedNames, notices);
         workbook = workbook with { DefinedNames = ReadDefinedNames(package, nativeNames, scopes, advancedNames, part, notices) };
-        workbook = SeparateFilteredRows(workbook with { DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices) },
-            explicitManualRows, filterContext.DynamicBounds);
+        workbook = SeparateFilteredRows(workbook with
+        {
+            DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices),
+            DelimitedImports = ReadWorkbookDelimitedImports(main, part, notices)
+        }, explicitManualRows, filterContext.DynamicBounds);
         if (workbook.Sheets.Any(sheet => sheet.IsVisible))
         {
             var bookView = Child(Child(main, "bookViews"), "workbookView");

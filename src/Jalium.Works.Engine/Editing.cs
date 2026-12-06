@@ -81,6 +81,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetTextPageDecorations), "setTextPageDecorations")]
 [JsonDerivedType(typeof(SetTextPageBackground), "setTextPageBackground")]
 [JsonDerivedType(typeof(SetCells), "setCells")]
+[JsonDerivedType(typeof(ImportWorksheetDelimitedText), "importWorksheetDelimitedText")]
 [JsonDerivedType(typeof(SetWorkbookCells), "setWorkbookCells")]
 [JsonDerivedType(typeof(SetWorkbookCellPalette), "setWorkbookCellPalette")]
 [JsonDerivedType(typeof(SetWorksheetNamedStyle), "setWorksheetNamedStyle")]
@@ -809,6 +810,7 @@ internal static class DocumentValidation
                 WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
                 WorkbookExternalLinks.Validate(workbook.ExternalLinks);
                 WorkbookDataConnections.ValidateConnections(workbook, workbook.DataConnections);
+                WorksheetCleanup.ValidateDelimitedHistory(workbook.DelimitedImports);
                 break;
             case PresentationDocument presentation:
                 presentation.ViewSettings?.Validate();
