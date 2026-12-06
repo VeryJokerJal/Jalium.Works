@@ -12,6 +12,7 @@ public partial class WordEditor
     private void OpenMergedPageView(WordMergePreview preview)
     {
         if (_pageView is not { } pageView || preview.Document is not { } document || IsPageViewOpen) return;
+        _tools.Statistics.Close(restoreFocus: false);
         _showingMergePreview = true;
         SetPageViewOpen(true);
         pageView.SetSnapshot(new DocumentSnapshot(0, document));

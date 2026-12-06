@@ -670,8 +670,9 @@ public static partial class DocumentOutput
                 if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
                 var cursor = new WordColumnCursor(fragment.Pieces);
                 int nextPicture = 0;
-                Func<int, bool, int>? sourceOffset = textPage is not null || navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
-                    WordTags?.HasInlineTags(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
+                Func<int, bool, int>? sourceOffset = textPage is not null || anchors?.ObserveSource is not null ||
+                    navigation?.NeedsOffsets(flow.Paragraph.Id) == true || WordTags?.HasInlineTags(flow.Paragraph.Id) == true
+                    ? cursor.SourceOffset : null;
                 bool started = false, anchorsPending = true;
                 bool sameWidth = columns.All(column => column.Width == columns[0].Width);
                 using var measured = sameWidth && !cursor.CharacterPictures.Any(attachment => attachment.Wraps) ? new WordBodyLineBuffer() : null;
@@ -865,7 +866,7 @@ public static partial class DocumentOutput
 
             void DrawBodyLine(ParagraphLine line, float x, float available, float y, float ascent, Func<int, bool, int>? sourceOffset)
             {
-                LocateLine(line, y);
+                LocateLine(line, y, sourceOffset);
                 float clipLeft = Math.Max(0, x + Math.Min(0, line.Indent));
                 float clipRight = Math.Min((float)setup.Width, x + available - Math.Min(0, line.RightIndent));
                 var clip = new FixedPageRect(clipLeft, columnTop, clipRight, BodyBottom());
@@ -919,12 +920,29 @@ public static partial class DocumentOutput
                 drawing.DrawTextLine(textLine, edge - textLine.Width, baseline - textLine.Ascent, textLine.Width, ParagraphAlignment.Left);
             }
 
-            void LocateLine(ParagraphLine line, float y)
+            void LocateLine(ParagraphLine line, float y, Func<int, bool, int>? sourceOffset = null)
             {
                 if (anchors is null) return;
                 anchors.AddLine(line.ParagraphId, line.Body.SourceEnd, pageNumber, displayedNumber, y);
                 foreach (var id in References(line))
                     anchors.AddPoint(new WordLayoutAnchor(id, 0, WordAnchorKind.NoteReference), pageNumber, displayedNumber, y);
+                if (anchors.ObserveSource is not { } observe) return;
+
+                bool hasText = false;
+                foreach (var span in line.Body.Spans)
+                {
+                    if (span.SourceStart < 0 || span.SourceEnd <= span.SourceStart || span.NoteId.HasValue) continue;
+                    int start = sourceOffset is null ? span.SourceStart : sourceOffset(span.SourceStart, true);
+                    int end = sourceOffset is null ? span.SourceEnd : sourceOffset(span.SourceEnd, false);
+                    if (start < 0 || end <= start) continue;
+                    observe(line.ParagraphId, start, end, pageNumber);
+                    hasText = true;
+                }
+                if (!hasText)
+                {
+                    int offset = Math.Max(0, line.Body.SourceEnd);
+                    observe(line.ParagraphId, offset, offset, pageNumber);
+                }
             }
 
             static IEnumerable<Guid> References(ParagraphLine line) => line.Body.Spans.Select(span => span.NoteId).OfType<Guid>();

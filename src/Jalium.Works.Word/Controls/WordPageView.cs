@@ -409,6 +409,7 @@ public sealed partial class WordPageView : Control, IDisposable
             Previous = new(() => owner.BrowsePage(owner._page - 1), () => owner._page > 0);
             Next = new(() => owner.BrowsePage(owner._page + 1), () => owner._page + 1 < owner.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
+            ShowStatistics = new(() => owner.EditingHost?.ToggleStatistics(), () => StatisticsVisibility == Visibility.Visible);
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
             ToggleRectangle = new(owner.ToggleRectangleSelection, () => owner._textLayout is not null && PageImage is not null);
         }
@@ -429,6 +430,8 @@ public sealed partial class WordPageView : Control, IDisposable
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand Dismiss { get; }
+        public WorksCommand ShowStatistics { get; }
+        public Visibility StatisticsVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost?.CanShowStatistics == true);
         public WorksCommand CopySelection { get; }
         public WorksCommand ToggleRectangle { get; }
         public bool RectangularSelection => _owner._rectangleMode;
@@ -488,6 +491,8 @@ public sealed partial class WordPageView : Control, IDisposable
         {
             Notify(nameof(Editing)); Notify(nameof(EditLabel)); Notify(nameof(EditVisibility)); Notify(nameof(InputVisibility));
             ToggleEdit.Requery();
+            Notify(nameof(StatisticsVisibility));
+            ShowStatistics.Requery();
             Character.EditingChanged();
         }
     }

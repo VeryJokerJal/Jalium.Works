@@ -53,6 +53,8 @@ public partial class WordEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MailMergeTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(StatisticsMetric))]
     public WordEditor() : base(DocumentKind.Text)
     {
         _tools = new TextTools(this);
@@ -108,6 +110,7 @@ public partial class WordEditor : DocumentPane
             _editor.Drop -= PictureDrop;
         }
         base.OnApplyTemplate();
+        _statisticsPane = GetTemplateChild("PART_StatisticsPane") as FrameworkElement;
         BindOutline();
         BindComments();
         BindProofing();
@@ -174,6 +177,7 @@ public partial class WordEditor : DocumentPane
         _restoredView = null;
         _pendingBookmark = null;
         _tools.Search.Close(restoreFocus: false);
+        _tools.Statistics.Reset();
         _tools.PageBands.ChangeSession();
         SwitchInlineCellSession();
         CloseComments();
@@ -200,8 +204,13 @@ public partial class WordEditor : DocumentPane
 
     protected override void Refresh(DocumentSnapshot snapshot)
     {
-        if (snapshot.Document is not TextDocument document)
-            return;
+        if (snapshot.Document is not TextDocument document) return;
+        RefreshDocument(snapshot, document);
+        StatisticsSelectionChanged();
+    }
+
+    private void RefreshDocument(DocumentSnapshot snapshot, TextDocument document)
+    {
         _tools.Search.Refresh(snapshot.Revision);
         RefreshChapterState(document);
         UpdateOutline(snapshot);
@@ -232,10 +241,9 @@ public partial class WordEditor : DocumentPane
         if (_editor is not null and not WordTextCanvas && _displayed is null && document.Tables.Length != 0 &&
             !_tools.PageBands.IsOpen && ReferencesVisibility != Visibility.Visible)
             _tools.TablesVisible = true;
-        var tableParagraphs = document.Tables.SelectMany(table => table.Rows).SelectMany(row => row.Cells).SelectMany(cell => cell.Paragraphs);
-        int characters = document.Paragraphs.Concat(tableParagraphs).Sum(paragraph => paragraph.Runs.Sum(run => run.Text.Length));
-        SetStatus($"{document.Paragraphs.Length:N0} 段  ·  {characters:N0} 字符" + (!document.Tables.IsEmpty ? $"  ·  {document.Tables.Length} 个表格" : "") +
-            (!document.SectionBreaks.IsEmpty ? $"  ·  {document.SectionBreaks.Length + 1} 节" : ""));
+        string details = (!document.Tables.IsEmpty ? $"  ·  {document.Tables.Length:N0} 个表格" : "") +
+            (!document.SectionBreaks.IsEmpty ? $"  ·  {document.SectionBreaks.Length + 1:N0} 节" : "");
+        _tools.Statistics.RefreshSummary(snapshot, document, details);
         if (_editor is null || IsPageViewOpen)
             return;
         _editor.IsReadOnly = Session?.IsReadOnly != false || document.EditingProtection is { IsActive: true } protection &&
@@ -950,6 +958,8 @@ public partial class WordEditor : DocumentPane
         _tools.MailMerge.Dispose();
         _tools.Figures.Dispose();
         _tools.Search.Dispose();
+        _tools.Statistics.Dispose();
+        _statisticsPane = null;
         if (_pageView is not null)
         {
             _pageView.Dismissed -= DismissPageView;
@@ -973,6 +983,7 @@ public partial class WordEditor : DocumentPane
         {
             _owner = owner;
             Search = new(owner);
+            Statistics = new(owner);
             SearchCommand = new(owner.Find, () => owner.Session is not null);
             ToolbarTabCommand = new(value =>
             {
@@ -1052,6 +1063,7 @@ public partial class WordEditor : DocumentPane
         }
         public Visibility ListToolsVisibility => UiState.Visible(ListToolsVisible && HomeCurrent && !_owner.IsPageViewOpen);
         public SearchTools Search { get; }
+        public StatisticsTools Statistics { get; }
         public WorksCommand SearchCommand { get; }
         public WorksCommand ToolbarTabCommand { get; }
         public bool HomeCurrent => _toolbarTab == "Home";
@@ -1110,6 +1122,7 @@ public partial class WordEditor : DocumentPane
             FormatCommand.Requery(); ListCommand.Requery(); PaperCommand.Requery(); InsertTableCommand.Requery();
             SearchCommand.Requery();
             Search.Requery();
+            Statistics.ToggleCommand.Requery();
             OpenPageViewCommand.Requery();
             ToggleOutlineCommand.Requery();
             ToggleCommentsCommand.Requery();

@@ -25,8 +25,19 @@ public static partial class DocumentOutput
         }, cancellationToken).ConfigureAwait(false);
     }
 
-    private sealed class WordAnchorLocator(IEnumerable<WordLayoutAnchor> anchors)
+    internal static int CountWordPages(DocumentSnapshot snapshot, CultureInfo culture, bool showHiddenText, CancellationToken token,
+        Action<Guid, int, int, int>? observeSource = null)
     {
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { ShowHiddenWordText = showHiddenText };
+        var document = (TextDocument)snapshot.Document;
+        return observeSource is null
+            ? renderer.LayoutWordPageCount(document)
+            : renderer.LocateWordAnchors(document, new([], observeSource));
+    }
+
+    private sealed class WordAnchorLocator(IEnumerable<WordLayoutAnchor> anchors, Action<Guid, int, int, int>? observeSource = null)
+    {
+        internal Action<Guid, int, int, int>? ObserveSource { get; } = observeSource;
         private readonly HashSet<WordLayoutAnchor> _explicit = anchors.Where(anchor => anchor.Kind != WordAnchorKind.Paragraph).ToHashSet();
         private readonly Dictionary<Guid, Pending> _pending = anchors.Where(anchor => anchor.Kind == WordAnchorKind.Paragraph).GroupBy(anchor => anchor.Paragraph)
             .ToDictionary(group => group.Key, group => new Pending(group.Select(anchor => anchor.Offset).Distinct().Order().ToArray()));
@@ -71,6 +82,9 @@ public static partial class DocumentOutput
     {
         internal int LocateWordAnchors(TextDocument document, WordAnchorLocator locator) =>
             LayoutText(null, document, document.GetSectionLayouts(), 0, locator);
+
+        internal int LayoutWordPageCount(TextDocument document) =>
+            LayoutText(null, document, document.GetSectionLayouts(), 0);
 
         private static IEnumerable<(string Value, int Start, int End)> SourceElements(TextPiece piece)
         {

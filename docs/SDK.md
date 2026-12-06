@@ -405,6 +405,28 @@ var preview = await WordSdk.OpenPagePreviewAsync(word, result.Change.Revision);
 
 `ReplaceText` 使用段落 ID 和 UTF-16 位置，端点必须落在字素边界，返回编辑结果与新的逻辑光标。先于或晚于同一段内的字素都可以作为选区端点，反向选区会按文档顺序解释。可在正文或一个单元格内跨段替换。分页编辑中的粘贴使用纯文本。`ReplaceSelection(word, selection, text)` 在一次编辑中替换当前修订的多段选区，允许分属正文与不同单元格。首段替换后返回新的光标，撤销一次恢复所有范围，直接相邻的源范围一起替换。跨段替换仍遵循每段范围所在正文流或单元格的结构限制。任何范围受保护或已经过期时，整次编辑保留原有内容。结构变更涉及分节、受保护的注释锚点或追踪修订时报告编辑限制。阅读和打印可继续使用冻结修订，`WordPageTextLayout.GetCaret` 在对应页解析已知位置与亲和性。
 
+### Word 字数统计
+
+在 Word 的「审阅 → 字数统计」、页面视图的「统计」或 `Ctrl+Shift+G` 中打开面板。已有选区时默认显示选区，可以随时切换全文。脚注、尾注和隐藏文字默认不计，三个选项可以分别切换。汉字默认每字计入一个词，关掉这一项后仍显示单独的汉字数。
+
+```csharp
+var page = await WordSdk.GetPageTextLayoutAsync(word, 1, cancellationToken: token);
+var selection = page.SelectRectangle(new LayoutRect(72, 96, 180, 56));
+var options = new WordStatisticsOptions(IncludeFootnotes: true, IncludeHiddenText: true);
+var selected = await WordSdk.GetStatisticsAsync(word, options, selection, cancellationToken: token);
+var whole = await WordSdk.GetStatisticsAsync(word, options, revision: selected.Revision, cancellationToken: token);
+```
+
+`WordStatistics` 返回文档 ID、修订、范围、物理页数、段落数、词数、汉字数与两种字符数。提供选区时使用它所属的可用修订，显式传入修订时必须与选区一致。重叠或相邻的选区合并，分离的选区分别计词。全文和选区都按以下规则计算。
+
+- 字符按 Unicode 扩展字素计数。组合重音和 emoji 组合各算一个字符。字符总数含空格与制表符，非空白字符数排除 Unicode 空白。换行、分栏符、分页符和对象标记用于划分文字。
+- 连续字母与数字算一个词。单词内连接两侧文字的撇号或连字符保留在同一个词内。汉字独立计数，包含补充平面的汉字。格式变更不切分单词。 [.NET 字素分割](https://learn.microsoft.com/en-us/dotnet/api/system.globalization.stringinfo.getnexttextelementlength?view=net-10.0)
+- 正文与嵌套表格按文档顺序计数，每个源段落计一次。已填写的文字型内容控件计入其值。占位提示、自动编号、页眉页脚和批注排除在文字统计之外。隐文按段落、字符和表格样式解析后的有效属性处理。
+- 脚注和尾注按正文或单元格中的锚点归属。一般以选区起点包含、终点排除。选区到达段尾时计入段尾注释。注释中的换段计入段落数。
+- 全文页数使用固定版式的实际物理页，包含附注和插入的空白页。选区只计正文或单元格文字覆盖的不同物理页，分离选区之间未覆盖的页面排除。包含隐文时按显示隐文的版式计算。
+
+模板可通过 `WordEditor.TemplateState.Statistics` 绑定命令、范围、指标和选项，统计面板使用 `PART_StatisticsPane`。连续编辑状态栏显示默认选项下的全文文字统计。
+
 ### Word 输入法
 
 分页编辑和连续正文支持系统输入法。候选更新保留在当前控件，确认后才写入文档会话并形成可撤销编辑。按 Esc 可以取消当前合成。分页输入跟随当前页面的文字光标，缩放、滚动、窗口移动和 DPI 变化会刷新 Jalium 的候选位置。Windows 和提供文字输入协议的 Wayland 使用该位置。X11 的候选窗口位置由 XIM 服务决定。

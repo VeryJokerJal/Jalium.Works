@@ -15,6 +15,15 @@
     <Setter Property="BorderThickness" Value="1" />
     <Setter Property="CornerRadius" Value="3" />
   </Style>
+  <DataTemplate x:Key="Works.WordStatisticsMetric">
+    <Border Background="{DynamicResource Works.Paper}" CornerRadius="8" Margin="0,0,7,7" Padding="12,9">
+      <StackPanel>
+        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Label}" FontSize="12" />
+        <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Value}" FontSize="23" FontWeight="SemiBold"
+                   Margin="0,2,0,0" automation:AutomationProperties.Name="{Binding AccessibleValue}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
   <DataTemplate x:Key="Works.TextNavigationRow">
     <StackPanel>
       <TextBlock Style="{StaticResource Works.BodyText}" Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
@@ -1046,6 +1055,8 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Content="批注" Command="{Binding ToggleCommentsCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="校对" Command="{Binding ToggleProofingCommand}" Height="30" Padding="8,0" AccessibleName="校对" />
+                    <sdk:WorkButton Content="字数统计" Command="{Binding Statistics.ToggleCommand}" IsCurrent="{Binding Statistics.IsOpen}"
+                                    Height="30" Padding="8,0" AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" />
                     <sdk:WorkButton Content="修订" Command="{Binding ToggleRevisionsCommand}" Height="30" Padding="8,0" />
                     <sdk:WorkButton Content="编辑限制" Icon="&#xE72E;" Command="{Binding Protection.Toggle}" IsCurrent="{Binding Protection.IsOpen}"
                                     Height="30" Padding="8,0" AccessibleName="编辑限制" />
@@ -2572,6 +2583,45 @@
               </ScrollViewer>
             </DockPanel>
           </Border>
+          <Border x:Name="PART_StatisticsPane" Grid.RowSpan="4" Grid.ColumnSpan="3"
+                  HorizontalAlignment="Right" VerticalAlignment="Top" Width="340" Margin="0,88,16,12"
+                  Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                  CornerRadius="12" Focusable="True" Visibility="{Binding Statistics.Visibility}"
+                  automation:AutomationProperties.Name="字数统计面板">
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+              <StackPanel Margin="15,12,15,14">
+                <DockPanel LastChildFill="True" Margin="0,0,0,10">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Icon="&#xE711;"
+                                  Command="{Binding Statistics.Dismiss}" Height="29" Width="29"
+                                  AccessibleName="关闭字数统计" ToolTip="关闭字数统计（Esc）" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="字数统计" FontSize="20" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border Background="{DynamicResource Works.Rail}" CornerRadius="8" Padding="3" Margin="0,0,0,11">
+                  <UniformGrid Columns="2">
+                    <sdk:WorkButton Content="全文" Height="28" Command="{Binding Statistics.ShowDocument}" IsCurrent="{Binding Statistics.DocumentCurrent}" />
+                    <sdk:WorkButton Content="当前选区" Height="28" Command="{Binding Statistics.ShowSelection}" IsCurrent="{Binding Statistics.SelectionCurrent}" />
+                  </UniformGrid>
+                </Border>
+                <sdk:WorkItemsControl ItemsSource="{Binding Statistics.Metrics}" ItemTemplate="{StaticResource Works.WordStatisticsMetric}" Margin="0,0,-7,2">
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                </sdk:WorkItemsControl>
+                <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Statistics.Message}"
+                           Visibility="{Binding Statistics.MessageVisibility}" TextWrapping="Wrap" Margin="0,2,0,8" />
+                <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
+                  <StackPanel>
+                    <UniformGrid Columns="2" Margin="0,0,0,5">
+                      <CheckBox Content="包含脚注" IsChecked="{Binding Statistics.IncludeFootnotes, Mode=TwoWay}" />
+                      <CheckBox Content="包含尾注" IsChecked="{Binding Statistics.IncludeEndnotes, Mode=TwoWay}" />
+                    </UniformGrid>
+                    <UniformGrid Columns="2">
+                      <CheckBox Content="包含隐藏文字" IsChecked="{Binding Statistics.IncludeHiddenText, Mode=TwoWay}" />
+                      <CheckBox Content="汉字计入词数" IsChecked="{Binding Statistics.CountHanAsWords, Mode=TwoWay}" />
+                    </UniformGrid>
+                  </StackPanel>
+                </Border>
+              </StackPanel>
+            </ScrollViewer>
+          </Border>
         </Grid>
       </ControlTemplate>
     </Setter>
@@ -2797,7 +2847,11 @@
                   BorderThickness="0,0,0,1" Padding="14,7">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <TextBlock Style="{StaticResource Works.SectionTitle}" Text="页面视图" FontSize="15" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Style="{StaticResource Works.SectionTitle}" Text="页面视图" FontSize="15" VerticalAlignment="Center" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="统计" Command="{Binding ShowStatistics}" Visibility="{Binding StatisticsVisibility}"
+                                AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" Height="29" Padding="8,0" Margin="10,0,0,0" />
+              </StackPanel>
               <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0">
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
                                 AccessibleName="上一页版式" ToolTip="上一页（Page Up）" />

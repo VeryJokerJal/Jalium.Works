@@ -84,6 +84,7 @@ public partial class WordEditor
     private void BodySelectionChanged(object? sender, EventArgs e)
     {
         if (_projecting) return;
+        StatisticsSelectionChanged();
         _tools.Sections.RefreshPagination();
         _tools.Sections.RefreshParagraphLayout();
         if (StylesVisibility == Visibility.Visible && Session?.Snapshot.Document is TextDocument document)

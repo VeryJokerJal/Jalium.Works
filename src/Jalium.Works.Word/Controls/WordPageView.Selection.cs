@@ -31,6 +31,9 @@ public sealed partial class WordPageView
         return (start, end, focus.Position, layout.ParagraphCount(start, end));
     }
 
+    internal WordPageTextSelection? StatisticsSelection(DocumentSnapshot snapshot) =>
+        ReferenceEquals(snapshot, _snapshot) && _textLayout is { } layout ? ActiveSelection(layout) : null;
+
     private bool BeginTextSelection(MouseButtonEventArgs args)
     {
         if (PageTextPoint(args) is not { } page) return false;
@@ -239,5 +242,6 @@ public sealed partial class WordPageView
         _tools.RectangleGeometry = rectangle;
         UpdateEditInput();
         RefreshCharacterFormatting();
+        EditingHost?.StatisticsSelectionChanged();
     }
 }
