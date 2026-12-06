@@ -24,6 +24,7 @@ internal sealed class PrintPreviewWindow : Window
         var reader = new PdfReader
         {
             IsPageOrganizationEnabled = false,
+            IsPrintPreview = true,
             Report = notify,
             Session = DocumentSession.FromDocument(new ModelPdf(Guid.NewGuid(), ImmutableArray.Create(document)))
         };
@@ -36,7 +37,7 @@ internal sealed class PrintPreviewWindow : Window
         Func<Window, int, CancellationToken, Task> print, Func<Window, int, CancellationToken, Task> savePng,
         Func<Window, CancellationToken, Task> savePdf, string details)
     {
-        var reader = new PdfReader { IsPageOrganizationEnabled = false, Report = notify };
+        var reader = new PdfReader { IsPageOrganizationEnabled = false, IsPrintPreview = true, Report = notify };
         reader.SetResourceReference(StyleProperty, "Works.PdfPrintPage");
         reader.ShowPrintedPages(job.PageCount, async (page, zoom, token) =>
         {

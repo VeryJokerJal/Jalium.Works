@@ -24,6 +24,9 @@ public sealed record PdfViewState(double Zoom, FixedPageViewport Page)
 
     /// <summary>The displayed zoom at which the page scroll offsets were captured.</summary>
     public double? PageViewZoom { get; init; }
+
+    /// <summary>The palette used to display the pages when this view was captured.</summary>
+    public PdfReadingTheme ReadingTheme { get; init; }
 }
 
 [TemplatePart(Name = "PART_PdfScroll", Type = typeof(ScrollViewer))]
@@ -73,7 +76,8 @@ public partial class PdfReader
         new(Zoom, new(_page + 1, _bitmap is null ? default : EditorViewport.Capture(_scroll)))
         {
             ZoomMode = ZoomMode,
-            PageViewZoom = _bitmap is null ? null : _renderedZoom
+            PageViewZoom = _bitmap is null ? null : _renderedZoom,
+            ReadingTheme = ReadingTheme
         });
 
     /// <summary>Restores a view of the current session when the reader can display the requested page.</summary>
@@ -88,9 +92,10 @@ public partial class PdfReader
         {
             Zoom = view.Zoom;
             ZoomMode = view.ZoomMode;
+            ReadingTheme = view.ReadingTheme;
             double capturedZoom = view.PageViewZoom is >= FixedPdfPreview.MinimumFitZoom and <= FixedPdfPreview.MaximumFitZoom
                 ? view.PageViewZoom.Value : Zoom;
-            _restoredView = view with { Zoom = Zoom, ZoomMode = ZoomMode, PageViewZoom = capturedZoom };
+            _restoredView = view with { Zoom = Zoom, ZoomMode = ZoomMode, PageViewZoom = capturedZoom, ReadingTheme = ReadingTheme };
         }
         finally { _restoringView = false; }
         if (_pdf is { } pdf) _ = RenderAsync(PageForView(pdf.PageCount));
@@ -204,7 +209,8 @@ public partial class PdfReader
         _restoredView = new(Zoom, new(page + 1, EditorViewport.Capture(_scroll)))
         {
             ZoomMode = ZoomMode,
-            PageViewZoom = priorZoom
+            PageViewZoom = priorZoom,
+            ReadingTheme = ReadingTheme
         };
     }
 

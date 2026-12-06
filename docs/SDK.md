@@ -52,6 +52,8 @@ Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageV
 
 `PdfReader.ZoomMode` 接受 `Manual`、`FitWidth` 和 `FitPage`。适宽使用 `PART_PdfScroll` 的可见宽度，整页同时计入可见高度。模板可通过 `PART_PdfPaper` 边框预留页边距。读取 `DisplayedZoom` 或订阅 `DisplayedZoomChanged` 可显示实际倍率，`Zoom` 保留手动倍率。恢复 `PdfViewState` 时会结合 `PageViewZoom` 在新视口定位，旧版视图数据按手动倍率恢复。阅读倍率仅作用于阅读位图，打印和导出使用 PDF 的实际裁剪尺寸。
 
+宿主可将 `PdfReader.ReadingTheme` 设置为 `PdfReadingTheme.Original`、`Dark` 或 `HighContrast`。`PdfViewState.ReadingTheme` 与页码和视图位置一并恢复，旧版状态按原色读取。暗色调整预览的亮度并保留彩色内容的色相，高对比增强页面灰阶的明暗差异。打印、打印预览与导出沿用 PDF 原色，主题切换也保留会话修订和原始 PDF 数据。
+
 ## 本地笔记和邮件
 
 `NotesSdk.OpenOrCreateAsync` 接受一个宿主指定的 `.jnotes` 文件路径。`NotesSession` 读写修订快照。`NotesSdk.CreateLink` 和 `ResolveLink` 使用稳定的页面及对象 ID。`NotesSdk.Search` 返回页面、对象及匹配来源，`ExportPageText` 返回可编辑的文本表示。Windows 宿主在创建 `NotesWorkspace` 时设置 `StoragePath`，可在结束时调用 `FlushAsync` 再释放控件。

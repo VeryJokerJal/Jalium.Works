@@ -6,6 +6,10 @@
   <ResourceDictionary.MergedDictionaries>
     <ResourceDictionary Source="/Jalium.Works.Sdk;component/Themes/Foundation.jalxaml" />
   </ResourceDictionary.MergedDictionaries>
+  <SolidColorBrush x:Key="Works.PdfDarkStage" Color="#14191F" />
+  <SolidColorBrush x:Key="Works.PdfDarkPaper" Color="#1B1B1B" />
+  <SolidColorBrush x:Key="Works.PdfDarkEdge" Color="#434A51" />
+  <SolidColorBrush x:Key="Works.PdfReadingFocus" Color="#397C76" />
   <Style TargetType="{x:Type works:PdfPageLinkButton}">
     <Setter Property="Cursor" Value="Hand" />
     <Setter Property="Template">
@@ -14,7 +18,7 @@
           <Path x:Name="LinkHighlight" Data="{TemplateBinding LinkGeometry}" Stretch="Fill"
                 Fill="{DynamicResource Works.DocumentSelection}" Opacity="0" />
           <Path x:Name="LinkOutline" Data="{TemplateBinding LinkGeometry}" Stretch="Fill" StrokeThickness="1.5"
-                Stroke="{DynamicResource Works.DocumentFocus}" Opacity="0" />
+                Stroke="{DynamicResource Works.PdfReadingFocus}" Opacity="0" />
         </Grid>
         <ControlTemplate.Triggers>
           <Trigger Property="IsMouseOver" Value="True">
@@ -824,6 +828,11 @@
                                 Command="{Binding FitPageCommand}" IsCurrent="{Binding FitsPage}" AccessibleName="适合整页"
                                 ToolTip="缩放到可见的整页" automation:AutomationProperties.HelpText="{Binding ZoomValue}" />
               </WrapPanel>
+              <ComboBox Width="100" MinWidth="100" Height="32" MinHeight="32" Padding="7,0"
+                        VerticalAlignment="Center" Margin="0,0,4,0"
+                        ItemsSource="{Binding ReadingThemeChoices}" SelectedIndex="{Binding ReadingThemeIndex, Mode=TwoWay}"
+                        Visibility="{Binding ReadingThemeVisibility}" ToolTip="阅读主题"
+                        automation:AutomationProperties.Name="PDF 阅读主题" />
               <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
                 <sdk:WorkButton Height="32" Padding="9,0" Icon="&#xE8A5;" Content="整理页面"
                                 Command="{Binding OrganizeCommand}" Visibility="{Binding OrganizerButtonVisibility}" />
@@ -849,7 +858,17 @@
               <sdk:WorkButton Height="32" Padding="10,0" Content="复制本页文本" Command="{Binding CopyCommand}" />
             </WrapPanel>
           </Border>
-          <DockPanel Grid.Row="1" LastChildFill="True" Background="{DynamicResource Works.Stage}">
+          <DockPanel Grid.Row="1" LastChildFill="True">
+            <DockPanel.Style>
+              <Style TargetType="{x:Type DockPanel}">
+                <Setter Property="Background" Value="{DynamicResource Works.Stage}" />
+                <Style.Triggers>
+                  <DataTrigger Binding="{Binding DarkReading}" Value="True">
+                    <Setter Property="Background" Value="{DynamicResource Works.PdfDarkStage}" />
+                  </DataTrigger>
+                </Style.Triggers>
+              </Style>
+            </DockPanel.Style>
             <Border DockPanel.Dock="Top" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="0,0,0,1" Padding="14,3" Visibility="{Binding SecurityVisibility}">
               <DockPanel LastChildFill="True">
@@ -995,12 +1014,18 @@
               <ScrollViewer x:Name="PART_PdfScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                             IsOverlayScrollBarEnabled="True">
                 <Grid>
-                  <Border x:Name="PART_PdfPaper" Margin="22,23,22,25" Background="White" BorderBrush="{DynamicResource Works.Line}"
+                  <Border x:Name="PART_PdfPaper" Margin="22,23,22,25"
                           BorderThickness="1" HorizontalAlignment="Center" Visibility="{Binding PaperVisibility}">
                     <Border.Style>
                       <Style TargetType="{x:Type Border}">
                         <Setter Property="VerticalAlignment" Value="Top" />
+                        <Setter Property="Background" Value="White" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
                         <Style.Triggers>
+                          <DataTrigger Binding="{Binding DarkReading}" Value="True">
+                            <Setter Property="Background" Value="{DynamicResource Works.PdfDarkPaper}" />
+                            <Setter Property="BorderBrush" Value="{DynamicResource Works.PdfDarkEdge}" />
+                          </DataTrigger>
                           <DataTrigger Binding="{Binding FitsPage}" Value="True">
                             <Setter Property="VerticalAlignment" Value="Center" />
                           </DataTrigger>
@@ -1015,7 +1040,7 @@
                         <ItemsControl.ItemsPanel><ItemsPanelTemplate><Grid /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                       </ItemsControl>
                       <Border IsHitTestVisible="False" HorizontalAlignment="Left" VerticalAlignment="Top" BorderThickness="2"
-                              BorderBrush="{DynamicResource Works.Accent}" Background="#26479170" CornerRadius="2"
+                              BorderBrush="{DynamicResource Works.PdfReadingFocus}" Background="#26479170" CornerRadius="2"
                               Visibility="{Binding AnnotationCueVisibility}" Margin="{Binding AnnotationCueMargin}"
                               Width="{Binding AnnotationCueWidth}" Height="{Binding AnnotationCueHeight}" />
                       <ItemsControl IsHitTestVisible="False" Visibility="{Binding RedactionVisibility}"

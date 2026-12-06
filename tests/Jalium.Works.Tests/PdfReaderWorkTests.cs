@@ -1,3 +1,4 @@
+using Jalium.Works.Pdf;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Tests;
@@ -41,6 +42,36 @@ public sealed class PdfReaderWorkTests
         Assert.InRange(raster.Width, 1, 40);
         Assert.InRange(raster.Height, 3999, 4000);
         Assert.True((long)raster.Width * raster.Height <= 16_000_000);
+    }
+
+    [Fact]
+    public void DarkReadingCompositesTransparentPaperAndKeepsColoredMarks()
+    {
+        byte[] original =
+        [
+            230, 40, 91, 0, 0, 0, 0, 128, 0, 0, 0, 255, 9, 9, 9, 9,
+            31, 122, 236, 255, 255, 255, 255, 255, 90, 90, 90, 255, 8, 8, 8, 8
+        ];
+        byte[] before = original.ToArray();
+
+        var tinted = PdfReadingPalette.Recolor(original, 3, 2, 16, redFirst: false, PdfReadingTheme.Dark, default);
+
+        Assert.Equal(before, original);
+        Assert.Equal(24, tinted.Length);
+        Assert.Equal(new byte[] { 27, 27, 27, 255, 132, 132, 132, 255, 236, 236, 236, 255 }, tinted[..12]);
+        Assert.True(tinted[14] > tinted[13] && tinted[13] > tinted[12]);
+        Assert.Equal(new byte[] { 27, 27, 27, 255 }, tinted[16..20]);
+    }
+
+    [Fact]
+    public void HighContrastKeepsAntialiasingSamplesAndHonorsCancellation()
+    {
+        byte[] original = [15, 15, 15, 255, 140, 140, 140, 255, 245, 245, 245, 255];
+        var contrasted = PdfReadingPalette.Recolor(original, 3, 1, 12, redFirst: true, PdfReadingTheme.HighContrast, default);
+
+        Assert.Equal(new byte[] { 0, 0, 0, 255, 127, 127, 127, 255, 255, 255, 255, 255 }, contrasted);
+        Assert.Throws<OperationCanceledException>(() =>
+            PdfReadingPalette.Recolor(original, 3, 1, 12, redFirst: true, PdfReadingTheme.Dark, new CancellationToken(true)));
     }
 
     [Fact]

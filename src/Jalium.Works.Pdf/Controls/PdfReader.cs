@@ -256,6 +256,7 @@ public partial class PdfReader : DocumentPane
         using var request = _render.Begin();
         if (request is null) return;
         var preview = PreviewRequest();
+        var theme = printed is null && !IsPrintPreview ? ReadingTheme : PdfReadingTheme.Original;
         _requestedPreview = preview;
         _rendering = true;
         if (_page != page)
@@ -276,9 +277,11 @@ public partial class PdfReader : DocumentPane
             var frame = await (printed is not null
                 ? printed.Render(page, preview.Zoom, request.Token)
                 : pdf!.RenderPreviewAsync(page, preview, request.Token)).ConfigureAwait(false);
+            var pixels = theme == PdfReadingTheme.Original ? frame.Image :
+                await Task.Run(() => ApplyReadingTheme(frame.Image, theme, request.Token), request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
-                var image = BitmapImage.FromDecodedImage(frame.Image);
+                var image = BitmapImage.FromDecodedImage(pixels);
                 double zoom = printed is null ? frame.Zoom : preview.Zoom;
                 PreserveReadingPosition(page, zoom);
                 _renderedPage = page;
