@@ -44,15 +44,17 @@ public sealed class DocumentTabPanel : Panel
     protected override Size ArrangeOverride(Size finalSize)
     {
         _originalPositions.Clear();
+        // Close a departing tab's gap without moving the scrollbar during the preview.
+        bool removingSource = _source >= 0 && _destination < 0;
         double offset = 0;
         if (_source != _destination && _source >= 0 && _source < Children.Count)
         {
             double sourceWidth = Children[_source].DesiredSize.Width;
-            offset = _source < _destination ? -sourceWidth : sourceWidth;
+            offset = removingSource || _source < _destination ? -sourceWidth : sourceWidth;
         }
 
-        int first = Math.Min(_source, _destination);
-        int last = Math.Max(_source, _destination);
+        int first = removingSource ? _source + 1 : Math.Min(_source, _destination);
+        int last = removingSource ? Children.Count - 1 : Math.Max(_source, _destination);
         double x = 0;
         for (int index = 0; index < Children.Count; index++)
         {

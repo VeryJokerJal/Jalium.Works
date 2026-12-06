@@ -262,8 +262,11 @@ public partial class WorkspaceControl
         var slot = drag.Target is { } target && target.CanDrop(drag.Tab)
             ? workspace.FindTabSlot(target, drag.Tab)
             : (Index: -1, Left: 0d);
-        int destination = ReferenceEquals(drag.Target?.Workspace, this) && slot.Index >= 0
-            ? slot.Index : drag.SourceIndex;
+        int destination = drag.SourceIndex;
+        if (drag.Target is null || slot.Index >= 0 && !ReferenceEquals(workspace, this))
+            destination = -1;
+        else if (slot.Index >= 0)
+            destination = slot.Index;
         drag.ProjectReorder(destination, previewIsLeading: drag.Target is null || slot.Index == 0);
 
         if (drag.PreviewWorkspace != workspace) drag.PreviewWorkspace?.HideTabDragPreview();
