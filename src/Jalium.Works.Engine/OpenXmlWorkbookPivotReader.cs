@@ -7,7 +7,8 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static ImmutableArray<Worksheet> ReadPivotTables(PackageReader package, string workbookPart, XElement workbook,
-        ImmutableArray<Worksheet> sheets, IReadOnlyList<string> sheetParts, ImmutableArray<CompatibilityNotice>.Builder notices)
+        ImmutableArray<Worksheet> sheets, IReadOnlyList<string> sheetParts, ImmutableArray<CompatibilityNotice>.Builder notices,
+        IReadOnlyDictionary<int, string> numberFormats)
     {
         var links = new Dictionary<int, string>();
         foreach (var pivotCache in Items(Child(workbook, "pivotCaches"), "pivotCache"))
@@ -86,9 +87,8 @@ internal static partial class OpenXmlFormat
                         _ => null
                     };
                     if (column < 0 || column >= cache.Fields.Length || aggregate is null ||
-                        Attr(field, "showDataAs") is not (null or "normal")) return null;
+                        ReadPivotValueOptions(field, new(column, aggregate.Value), numberFormats) is not { } item) return null;
                     string? caption = Attr(field, "name");
-                    var item = new WorkbookPivotMeasure(column, aggregate.Value);
                     if (caption is not null && caption != WorkbookPivots.Caption(item, cache.Fields)) item = item with { Caption = caption };
                     data.Add(item);
                 }

@@ -16,15 +16,16 @@ internal static partial class OpenXmlFormat
     private static bool IsPivotLayoutExtension(XElement element) => element.Name == S + "extLst" &&
         element.Elements().All(extension => Attr(extension, "uri") switch
         {
-            PivotLabelsTableExtension => ValidExtensionLeaf(extension, PivotLabels2010 + "pivotTableDefinition", "fillDownLabelsDefault"),
+            PivotLabelsTableExtension => ValidExtensionLeaf(extension, PivotLabels2010 + "pivotTableDefinition", "fillDownLabelsDefault", "hideValuesRow"),
             PivotDefaultLayoutExtension => ValidExtensionLeaf(extension, XName.Get("pivotTableDefinition16",
                 "http://schemas.microsoft.com/office/spreadsheetml/2016/pivotdefaultlayout")),
             _ => false
         });
 
-    private static bool ValidExtensionLeaf(XElement extension, XName name, string? allowed = null) =>
+    private static bool ValidExtensionLeaf(XElement extension, XName name, params string[] allowed) =>
         extension.Elements().Count() == 1 && extension.Element(name) is { HasElements: false } item &&
-        item.Attributes().All(attribute => attribute.IsNamespaceDeclaration || allowed is not null && attribute.Name == allowed);
+        item.Attributes().All(attribute => attribute.IsNamespaceDeclaration ||
+            attribute.Name.NamespaceName.Length == 0 && allowed.Contains(attribute.Name.LocalName));
 
     private static bool PivotFlag(string? value) => value is "1" or "true";
 
@@ -100,14 +101,15 @@ internal static partial class OpenXmlFormat
         if (first < 0 || height is < 1 or > WorkbookPivots.MaximumFields + 2 ||
             first > height - definition.ColumnFields.Length) return null;
         var items = new Dictionary<int, FormulaValue?[]>();
-        foreach (int field in definition.RowFields.Concat(definition.ColumnFields))
+        foreach (int field in definition.RowFields.Concat(definition.ColumnFields).Concat(definition.Filters.Select(filter => filter.Field)))
         {
             if ((uint)field >= (uint)metadata.Length || items.ContainsKey(field)) return null;
+            bool grouping = definition.RowFields.Contains(field) || definition.ColumnFields.Contains(field);
             var index = new List<FormulaValue?>();
             foreach (var item in Items(Child(metadata[field], "items"), "item"))
             {
-                if (index.Count >= WorkbookPivots.MaximumCacheCells || PivotFlag(Attr(item, "h")) ||
-                    PivotFlag(Attr(item, "f"))) return null;
+                if (index.Count >= WorkbookPivots.MaximumCacheCells ||
+                    grouping && (PivotFlag(Attr(item, "h")) || PivotFlag(Attr(item, "f")))) return null;
                 int shared = Integer(Attr(item, "x"), -1);
                 if (Attr(item, "t") is not (null or "data")) index.Add(null);
                 else if ((uint)shared >= (uint)members[field].Length) return null;
@@ -119,7 +121,13 @@ internal static partial class OpenXmlFormat
         var collapsed = WorkbookPivots.CollapsedByField(definition.CollapsedMembers);
         var rows = ReadAxis("rowItems", definition.RowFields, definition.ColumnTotals, 1, rowAxis: true);
         var columns = ReadAxis("colItems", definition.ColumnFields, definition.RowTotals, definition.Measures.Length, rowAxis: false);
-        return rows is not null && columns is not null ? new(new(first, height, rows.Keys, columns.Keys), rows.Lines) : null;
+        if (rows is null || columns is null) return null;
+        var order = ImmutableArray.CreateBuilder<ImmutableArray<FormulaValue>>(metadata.Length);
+        for (int field = 0; field < metadata.Length; field++)
+            order.Add(items.TryGetValue(field, out var fieldItems)
+                ? [.. fieldItems.Where(item => item.HasValue).Select(item => item!.Value).Distinct()]
+                : []);
+        return new(new(first, height, rows.Keys, columns.Keys) { FieldMembers = order.MoveToImmutable() }, rows.Lines);
 
         NativeAxis? ReadAxis(string name, ImmutableArray<int> fields, bool totals, int measures, bool rowAxis)
         {

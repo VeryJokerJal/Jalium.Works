@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
@@ -13,7 +14,12 @@ public sealed record WorkbookPivotBranch(WorkbookPivotAxis Axis, CellAddress Add
 
 /// <summary>The saved display order and header positions of an imported worksheet pivot.</summary>
 public sealed record WorkbookPivotNativeView(int FirstHeaderRow, int HeaderRows,
-    ImmutableArray<ImmutableArray<FormulaValue>> Rows, ImmutableArray<ImmutableArray<FormulaValue>> Columns);
+    ImmutableArray<ImmutableArray<FormulaValue>> Rows, ImmutableArray<ImmutableArray<FormulaValue>> Columns)
+{
+    /// <summary>The item order used by the imported Excel field lists when refreshing the pivot.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<ImmutableArray<FormulaValue>> FieldMembers { get; init; }
+}
 
 /// <summary>Expands or collapses one member, or every member of a field when Member is null.</summary>
 public sealed record SetWorksheetPivotDetails(Guid SheetId, Guid PivotId, int Field, FormulaValue? Member, bool Expanded) : DocumentEdit
@@ -133,11 +139,12 @@ public static partial class WorkbookPivots
 
     private static WorkbookPivotNativeView? CompatibleNativeView(WorkbookPivotTable? pivot, WorkbookPivotDefinition definition)
     {
-        if (pivot?.NativeView is not { } view || !pivot.Definition.RowFields.SequenceEqual(definition.RowFields) ||
-            !pivot.Definition.ColumnFields.SequenceEqual(definition.ColumnFields) ||
-            pivot.Definition.Measures.Length != definition.Measures.Length)
-            return null;
-        return (pivot.Definition.ReportLayout is null) == (definition.ReportLayout is null) ? view :
+        if (pivot?.NativeView is not { } view || pivot.Definition.Source != definition.Source ||
+            !pivot.Definition.RowFields.SequenceEqual(definition.RowFields) ||
+            !pivot.Definition.ColumnFields.SequenceEqual(definition.ColumnFields)) return null;
+        bool sameHeaders = (pivot.Definition.ReportLayout is null) == (definition.ReportLayout is null) &&
+            pivot.Definition.Measures.Length == definition.Measures.Length;
+        return sameHeaders ? view :
             view with { FirstHeaderRow = FirstHeaderRowFor(definition), HeaderRows = HeaderRowsFor(definition) };
     }
 
@@ -150,6 +157,10 @@ public static partial class WorkbookPivots
             view.Rows.IsDefault || view.Columns.IsDefault ||
             view.Rows.Length > MaximumOutputCells || view.Columns.Length > MaximumOutputCells) return false;
         if (!ValidKeys(view.Rows, definition.RowFields.Length) || !ValidKeys(view.Columns, definition.ColumnFields.Length)) return false;
+        if (!view.FieldMembers.IsDefault && (view.FieldMembers.Length != pivot.Cache.Fields.Length ||
+            view.FieldMembers.Any(items => items.IsDefault || items.Length > MaximumCacheCells ||
+                !items.All(ValidValue) || items.Distinct().Count() != items.Length) ||
+            view.FieldMembers.Sum(items => items.Length) > MaximumCacheCells)) return false;
         try { return Project(definition, pivot.Cache, view).Projection.Range == pivot.Output; }
         catch (WorksheetPivotException) { return false; }
 

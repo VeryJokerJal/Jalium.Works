@@ -46,7 +46,7 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
 
         selected = null;
         if (to.Area == PivotFieldArea.Source)
-            return Remove(from);
+            return Remove(from).RetainValueBases();
 
         int field = from.Area == PivotFieldArea.Source ? from.Index : FieldAt(from);
         if ((uint)field >= (uint)cache.Fields.Length)
@@ -79,7 +79,7 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
                 WorkbookPivots.Caption(measure, cache.Fields), StringComparison.OrdinalIgnoreCase)))
                 throw new WorksheetPivotException("此汇总名称已被使用，请先移除同名值字段。");
             selected = new(to.Area, index);
-            return layout with { Values = layout.Values.Insert(index, measure) };
+            return (layout with { Values = layout.Values.Insert(index, measure) }).RetainValueBases();
         }
 
         if (layout.GroupPlacement(field) is { } existing)
@@ -88,12 +88,13 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
             RemoveExisting(existing);
         }
         selected = new(to.Area, index);
-        return to.Area switch
+        var placed = to.Area switch
         {
             PivotFieldArea.Row => layout with { Rows = layout.Rows.Insert(index, field) },
             PivotFieldArea.Column => layout with { Columns = layout.Columns.Insert(index, field) },
             _ => layout with { Filters = layout.Filters.Insert(index, filter ?? new(field, FormulaValue.Blank) { AllMembers = true }) }
         };
+        return placed.RetainValueBases();
 
         void RemoveExisting(PivotFieldLocation location)
         {
@@ -101,6 +102,65 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
             if (location.Area == to.Area && location.Index < index) index--;
         }
     }
+
+    /// <summary>Changes the value calculation for one entry in the draft's Values area.</summary>
+    public PivotFieldLayout ShowValuesAs(int measureIndex, WorkbookPivotValueDisplay display, int? baseField = null)
+    {
+        var measure = ValueAt(measureIndex);
+        if (!Enum.IsDefined(display)) throw new WorksheetPivotException("无效的透视表值显示方式。");
+        if (display == WorkbookPivotValueDisplay.PercentOfParentTotal)
+        {
+            if (baseField is not { } field || !HasBaseField(field))
+                throw new WorksheetPivotException("父级汇总百分比需要行或列区域中的基准字段。");
+        }
+        else if (baseField is not null)
+            throw new WorksheetPivotException("当前值显示方式使用自动分母，请清除基准字段。");
+        return this with { Values = Values.SetItem(measureIndex, measure.ShowValuesAs(display, baseField)) };
+    }
+
+    /// <summary>Inserts another copy of the same value field, with a distinct caption.</summary>
+    public PivotFieldLayout DuplicateValue(WorkbookPivotCache cache, int measureIndex)
+    {
+        ArgumentNullException.ThrowIfNull(cache);
+        var measure = ValueAt(measureIndex);
+        if (Values.Length >= WorkbookPivots.MaximumMeasures)
+            throw new WorksheetPivotException($"每个透视表最多可放入 {WorkbookPivots.MaximumMeasures} 个汇总值字段。");
+        if (Values.Any(value => value is null || (uint)value.Field >= (uint)cache.Fields.Length))
+            throw new WorksheetPivotException("透视表字段超出当前数据源。");
+        var captions = Values.Select(value => WorkbookPivots.Caption(value, cache.Fields))
+            .Concat(cache.Fields).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        string original = WorkbookPivots.Caption(measure, cache.Fields);
+        string caption;
+        int number = 2;
+        do
+        {
+            string suffix = $" ({number++})";
+            int end = Math.Min(original.Length, 255 - suffix.Length);
+            if (end > 0 && end < original.Length && char.IsHighSurrogate(original[end - 1])) end--;
+            caption = original[..end] + suffix;
+        }
+        while (captions.Contains(caption));
+        return this with { Values = Values.Insert(measureIndex + 1, measure with { Caption = caption }) };
+    }
+
+    private WorkbookPivotMeasure ValueAt(int index)
+    {
+        ValidateAreas();
+        if ((uint)index >= (uint)Values.Length || Values[index] is not { } value)
+            throw new WorksheetPivotException("请选择一个值字段。");
+        return value;
+    }
+
+    private bool HasBaseField(int field) => Rows.Contains(field) || Columns.Contains(field);
+
+    private PivotFieldLayout RetainValueBases() =>
+        Values.Any(value => value.BaseField is { } field && !HasBaseField(field))
+            ? this with
+            {
+                Values = [.. Values.Select(value => value.BaseField is { } field && !HasBaseField(field)
+                    ? value.ShowValuesAs(WorkbookPivotValueDisplay.Normal, null) : value)]
+            }
+            : this;
 
     public WorkbookPivotDefinition ApplyTo(WorkbookPivotDefinition definition, WorkbookPivotCache cache)
     {

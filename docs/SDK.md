@@ -744,7 +744,24 @@ ExcelSdk.SetPivotReportLayout(workbook, reportSheetId, pivot.Definition.Id, repo
 
 设置报表布局会复用当前缓存并重新计算报表位置，应用前检查输出区。父级分类汇总用原始记录计算，下钻返回参与该组汇总的源行。行字段、列字段与度量保持相同时，布局变化会按组和度量转移已有汇总格式。XLSX 和 JWORK 保存版式、标签、分类汇总及总计。原生 Excel 互通覆盖三种统一行版式及按字段设置的自动行分类汇总。 [Excel 报表形式](https://learn.microsoft.com/en-us/office/vba/api/excel.pivottable.rowaxislayout) · [Excel 重复项目标签](https://learn.microsoft.com/en-us/office/vba/api/excel.pivottable.repeatalllabels)
 
-#### Excel 数据透视表层级
+#### Excel 数据透视表值显示方式
+
+值字段默认显示原始汇总。也可以选择总计、行总计、列总计、父级行、父级列或指定基准字段的百分比。最后一种方式的 `baseField` 是行或列区域中字段的源索引。深度不足以包含基准字段的汇总位置留空。按父级计算时，分母是零或错误值的位置留空。
+
+```csharp
+ExcelSdk.SetPivotValueDisplay(session, reportId, pivotId, measureIndex: 0,
+    WorkbookPivotValueDisplay.PercentOfParentRowTotal, expectedRevision: revision);
+
+var pivot = ExcelSdk.GetPivotTables(session, reportId).Single(item => item.Definition.Id == pivotId);
+var draft = PivotFieldLayout.From(pivot.Definition)
+    .DuplicateValue(pivot.Cache, 0)
+    .ShowValuesAs(1, WorkbookPivotValueDisplay.PercentOfParentTotal, baseField: 1);
+ExcelSdk.SetPivotFieldLayout(session, reportId, pivotId, draft);
+```
+
+按完成筛选后的原始记录计算分子和分母，平均值保留记录权重。关闭行或列总计仍可计算对应百分比。布局草案中的 `ShowValuesAs` 可先用于预览，提交后可以撤销，并可继续下钻到源行。基准字段在行列之间移动时随该字段保留，移出行列区域时相关值字段恢复为原始汇总。可通过值字段的 `NumberFormatCode` 或 `BuiltInNumberFormatId` 指定格式。XLSX 和 JWORK 保存值显示方式、基准字段和数字格式。 [Excel 的值显示方式](https://support.microsoft.com/en-us/excel/show-different-calculations-in-pivottable-value-fields)
+
+### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。
 

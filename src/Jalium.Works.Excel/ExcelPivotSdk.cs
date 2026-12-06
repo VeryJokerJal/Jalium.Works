@@ -45,6 +45,18 @@ public static partial class ExcelSdk
         return SetPivot(session, sheetId, pivot.Definition with { ReportLayout = layout }, snapshot.Revision);
     }
 
+    /// <summary>Changes one displayed calculation against the saved pivot cache in one worksheet edit.</summary>
+    public static EditResult SetPivotValueDisplay(WorksSession session, Guid sheetId, Guid pivotId, int measureIndex,
+        WorkbookPivotValueDisplay display, int? baseField = null, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        var values = PivotFieldLayout.From(pivot.Definition).ShowValuesAs(measureIndex, display, baseField).Values;
+        return SetPivot(session, sheetId, pivot.Definition with { Measures = values }, snapshot.Revision);
+    }
+
     public static EditResult RefreshPivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new RefreshWorksheetPivot(sheetId, pivotId), expectedRevision);
 

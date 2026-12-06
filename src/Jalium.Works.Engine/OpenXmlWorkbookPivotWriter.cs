@@ -7,7 +7,7 @@ internal static partial class OpenXmlFormat
 {
     private static void WritePivotParts(PackageWriter package, WorkbookDocument workbook, Worksheet sheet, int sheetIndex,
         List<(string Id, string Type, string Target)> worksheet, List<(string Id, string Type, string Target)> main,
-        List<XElement> cacheLinks)
+        List<XElement> cacheLinks, Dictionary<string, int> numberFormats)
     {
         for (int slot = 0; slot < sheet.PivotTables.Length; slot++)
         {
@@ -26,6 +26,8 @@ internal static partial class OpenXmlFormat
             main.Add((workbookEdge, "pivotCacheDefinition", "pivotCache/" + cacheName));
             cacheLinks.Add(new XElement(S + "pivotCache", new XAttribute("cacheId", cacheId), new XAttribute(R + "id", workbookEdge)));
 
+            var indexedFields = definition.RowFields.Concat(definition.ColumnFields)
+                .Concat(definition.Filters.Select(filter => filter.Field)).ToHashSet();
             var fields = cache.Fields.Select(_ => new Dictionary<FormulaValue, int>()).ToArray();
             foreach (var record in cache.Records)
                 for (int field = 0; field < fields.Length; field++)
@@ -34,29 +36,32 @@ internal static partial class OpenXmlFormat
                 if (!filter.AllMembers) fields[filter.Field].TryAdd(filter.Member, fields[filter.Field].Count);
 
             var origin = workbook.Sheets.First(item => item.Id == definition.Source.SheetId);
+            int cacheVersion = definition.Measures.Any(UsesPivotValueExtension) ? 6 : 3;
             package.Add(cachePart, new XElement(S + "pivotCacheDefinition", new XAttribute(XNamespace.Xmlns + "r", R),
                 new XAttribute(R + "id", "rId1"), new XAttribute("recordCount", cache.Records.Length), new XAttribute("saveData", 1),
-                new XAttribute("refreshOnLoad", 0), new XAttribute("createdVersion", 3), new XAttribute("refreshedVersion", 3),
+                new XAttribute("refreshOnLoad", 0), new XAttribute("createdVersion", cacheVersion), new XAttribute("refreshedVersion", cacheVersion),
                 new XAttribute("minRefreshableVersion", 3),
                 new XElement(S + "cacheSource", new XAttribute("type", "worksheet"),
                     new XElement(S + "worksheetSource", new XAttribute("ref", definition.Source.Range.ToString()),
                         new XAttribute("sheet", origin.Name))),
                 CountedPivotElement("cacheFields", cache.Fields.Select((field, index) =>
-                    new XElement(S + "cacheField", new XAttribute("name", field), WriteSharedItems(fields[index].Keys))))),
+                    new XElement(S + "cacheField", new XAttribute("name", field),
+                        WriteSharedItems(fields[index].Keys, indexedFields.Contains(index)))))),
                 SheetMime + "pivotCacheDefinition+xml");
             package.Add("xl/pivotCache/" + dataName,
                 CountedPivotElement("pivotCacheRecords", cache.Records.Select(record =>
                     new XElement(S + "r", record.Values.Select((value, column) =>
-                        new XElement(S + "x", new XAttribute("v", fields[column][value])))))),
+                        indexedFields.Contains(column) ? new XElement(S + "x", new XAttribute("v", fields[column][value])) :
+                            WriteCacheValue(value))))),
                 SheetMime + "pivotCacheRecords+xml");
             package.Relationships(cachePart, ("rId1", "pivotCacheRecords", dataName));
-            package.Add(pivotPart, WritePivotDefinition(pivot, state, cacheId, fields), SheetMime + "pivotTable+xml");
+            package.Add(pivotPart, WritePivotDefinition(pivot, state, cacheId, fields, cacheVersion, numberFormats), SheetMime + "pivotTable+xml");
             package.Relationships(pivotPart, ("rId1", "pivotCacheDefinition", "../pivotCache/" + cacheName));
         }
     }
 
     private static XElement WritePivotDefinition(WorkbookPivotTable table, WorkbookPivots.ProjectionState state, int cacheId,
-        Dictionary<FormulaValue, int>[] memberIndices)
+        Dictionary<FormulaValue, int>[] memberIndices, int cacheVersion, Dictionary<string, int> numberFormats)
     {
         var definition = table.Definition;
         bool multiMeasure = definition.Measures.Length > 1;
@@ -67,10 +72,20 @@ internal static partial class OpenXmlFormat
         bool repeatDefault = reportRows is not null && !definition.RowFields.IsEmpty &&
             definition.RowFields.All(field => reportRows.GetValueOrDefault(field)?.RepeatLabel == true);
         var collapsed = WorkbookPivots.CollapsedByField(definition.CollapsedMembers);
+        var itemPositions = memberIndices.Select((cacheMembers, field) =>
+        {
+            if (table.NativeView is not { FieldMembers.IsDefault: false } native || native.FieldMembers[field].IsEmpty) return cacheMembers;
+            var positions = new Dictionary<FormulaValue, int>();
+            foreach (var value in native.FieldMembers[field])
+                if (cacheMembers.ContainsKey(value)) positions.TryAdd(value, positions.Count);
+            foreach (var value in cacheMembers.Keys) positions.TryAdd(value, positions.Count);
+            return positions;
+        }).ToArray();
         var location = new CellRange(new(table.Output.Top + state.FilterRows, table.Output.Left), table.Output.End);
         return new XElement(S + "pivotTableDefinition",
             new XAttribute("name", definition.Name), new XAttribute("cacheId", cacheId), new XAttribute("dataCaption", "Values"),
-            new XAttribute("createdVersion", 3), new XAttribute("updatedVersion", report is null ? 3 : 8), new XAttribute("minRefreshableVersion", 3),
+            new XAttribute("createdVersion", report is null ? 3 : cacheVersion), new XAttribute("updatedVersion", report is null ? 3 : 8),
+            new XAttribute("minRefreshableVersion", 3),
             new XAttribute("compact", compact ? 1 : 0), new XAttribute("compactData", compact ? 1 : 0),
             new XAttribute("outline", outline ? 1 : 0), new XAttribute("outlineData", outline ? 1 : 0),
             compact ? new XAttribute("indent", 0) : null,
@@ -93,8 +108,8 @@ internal static partial class OpenXmlFormat
                     new XAttribute("showAll", 0), new XAttribute("defaultSubtotal", subtotal ? 1 : 0),
                     display?.Subtotal == WorkbookPivotSubtotalPosition.Bottom ? new XAttribute("subtotalTop", 0) : null,
                     axis is null || members.Count == 0 ? null : CountedPivotElement("items",
-                        members.Select(pair => new XElement(S + "item", new XAttribute("x", pair.Value),
-                            collapsed.TryGetValue(field, out var hidden) && hidden.Contains(pair.Key) ? new XAttribute("sd", "0") : null))
+                        itemPositions[field].Keys.Select(value => new XElement(S + "item", new XAttribute("x", members[value]),
+                            collapsed.TryGetValue(field, out var hidden) && hidden.Contains(value) ? new XAttribute("sd", "0") : null))
                         .Concat(subtotal ? [new XElement(S + "item", new XAttribute("t", "default"))] : [])),
                     display?.RepeatLabel == true ? LabelsExtension(PivotLabelsFieldExtension, "pivotField", "fillDownLabels") : null);
             })),
@@ -108,14 +123,14 @@ internal static partial class OpenXmlFormat
                     definition.RowTotals && !definition.ColumnFields.IsEmpty, multiMeasure),
             definition.Filters.IsEmpty ? null : CountedPivotElement("pageFields", definition.Filters.Select(filter =>
                 new XElement(S + "pageField", new XAttribute("fld", filter.Field),
-                    filter.AllMembers ? null : new XAttribute("item", memberIndices[filter.Field][filter.Member]),
+                    filter.AllMembers ? null : new XAttribute("item", itemPositions[filter.Field][filter.Member]),
                     new XAttribute("hier", -1)))),
             CountedPivotElement("dataFields", definition.Measures.Select(measure => new XElement(S + "dataField",
                 new XAttribute("name", WorkbookPivots.Caption(measure, table.Cache.Fields)), new XAttribute("fld", measure.Field),
                 new XAttribute("subtotal", measure.Aggregate switch
                 {
                     WorkbookPivotAggregate.Count => "count", WorkbookPivotAggregate.Average => "average", _ => "sum"
-                })))),
+                }), WritePivotValueOptions(measure, numberFormats)))),
             new XElement(S + "pivotTableStyleInfo", new XAttribute("name", "PivotStyleMedium9"),
                 new XAttribute("showRowHeaders", 1), new XAttribute("showColHeaders", 1),
                 new XAttribute("showRowStripes", 0), new XAttribute("showColStripes", 0), new XAttribute("showLastColumn", 1)),
@@ -140,7 +155,7 @@ internal static partial class OpenXmlFormat
                     line.Kind == WorkbookPivots.PivotRowKind.Subtotal ? new XAttribute("t", "default") : null,
                     shared == 0 ? null : new XAttribute("r", shared),
                     path.Skip(shared).Select((value, offset) =>
-                        new XElement(S + "x", new XAttribute("v", memberIndices[definition.RowFields[shared + offset]][value])))));
+                        new XElement(S + "x", new XAttribute("v", itemPositions[definition.RowFields[shared + offset]][value])))));
                 previous = path;
             }
             if (definition.ColumnTotals)
@@ -157,7 +172,7 @@ internal static partial class OpenXmlFormat
             foreach (var group in groups)
                 for (int measure = 0; measure < (dataAxis ? definition.Measures.Length : 1); measure++)
                     items.Add(new XElement(S + "i", dataAxis && measure > 0 ? new XAttribute("i", measure) : null,
-                        group.Key.Select((value, field) => new XElement(S + "x", new XAttribute("v", memberIndices[fields[field]][value]))),
+                        group.Key.Select((value, field) => new XElement(S + "x", new XAttribute("v", itemPositions[fields[field]][value]))),
                         dataAxis ? Enumerable.Range(group.Key.Length, fields.Length - group.Key.Length)
                             .Select(_ => new XElement(S + "x", new XAttribute("v", MissingPivotItemIndex))) : null,
                         dataAxis ? new XElement(S + "x", new XAttribute("v", measure)) : null));
@@ -170,24 +185,29 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static XElement WriteSharedItems(IEnumerable<FormulaValue> source)
+    private static XElement WriteSharedItems(IEnumerable<FormulaValue> source, bool indexed)
     {
         var members = source.ToArray();
         var kinds = members.Select(value => value.Kind).ToHashSet();
-        return new XElement(S + "sharedItems", new XAttribute("count", members.Length),
-            new XAttribute("containsSemiMixedTypes", kinds.Contains(FormulaValueKind.Text) || kinds.Contains(FormulaValueKind.Blank) ? 1 : 0),
+        bool textual = kinds.Contains(FormulaValueKind.Text) || kinds.Contains(FormulaValueKind.Error) ||
+            kinds.Contains(FormulaValueKind.Boolean);
+        return new XElement(S + "sharedItems", indexed ? new XAttribute("count", members.Length) : null,
+            new XAttribute("containsSemiMixedTypes", textual || kinds.Contains(FormulaValueKind.Blank) ? 1 : 0),
             new XAttribute("containsMixedTypes", kinds.Count - (kinds.Contains(FormulaValueKind.Blank) ? 1 : 0) > 1 ? 1 : 0),
-            new XAttribute("containsString", kinds.Contains(FormulaValueKind.Text) ? 1 : 0),
+            new XAttribute("containsString", textual ? 1 : 0),
             new XAttribute("containsBlank", kinds.Contains(FormulaValueKind.Blank) ? 1 : 0),
             new XAttribute("containsNumber", kinds.Contains(FormulaValueKind.Number) ? 1 : 0),
             new XAttribute("containsInteger", kinds.Contains(FormulaValueKind.Number) &&
                 members.All(value => value.Kind != FormulaValueKind.Number || value.Number == Math.Truncate(value.Number)) ? 1 : 0),
-            members.Select(value => value.Kind == FormulaValueKind.Blank ? new XElement(S + "m")
-                : new XElement(S + (value.Kind switch
-                {
-                    FormulaValueKind.Number => "n", FormulaValueKind.Boolean => "b", FormulaValueKind.Error => "e", _ => "s"
-                }), new XAttribute("v", SpreadsheetValue(value)))));
+            indexed ? members.Select(WriteCacheValue) : null);
     }
+
+    private static XElement WriteCacheValue(FormulaValue value) => value.Kind == FormulaValueKind.Blank
+        ? new XElement(S + "m")
+        : new XElement(S + (value.Kind switch
+        {
+            FormulaValueKind.Number => "n", FormulaValueKind.Boolean => "b", FormulaValueKind.Error => "e", _ => "s"
+        }), new XAttribute("v", SpreadsheetValue(value)));
 
     private static XElement CountedPivotElement(string name, IEnumerable<XElement> children)
     {

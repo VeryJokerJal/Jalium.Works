@@ -35,6 +35,7 @@ public partial class ExcelEditor
             Drop = new(ReceiveFieldDrop, CanReceiveFieldDrop);
             Assign = new(AssignField, CanAssignField);
             Remove = new(RemoveField, () => PlacedSelection is not null);
+            DuplicateValue = new(DuplicateSelectedValue, CanDuplicateValue);
             MoveUp = new(() => MoveSelectedField(-1), () => CanMoveSelectedField(-1));
             MoveDown = new(() => MoveSelectedField(1), () => CanMoveSelectedField(1));
             Preview = new(PreviewLayout, HasMeasures);
@@ -262,14 +263,12 @@ public partial class ExcelEditor
             try
             {
                 var definition = Draft();
-                var result = WorkbookPivots.Preview(definition, _cache!, _current);
+                var preview = WorkbookPivots.PreviewState(definition, _cache!, _current);
+                var result = preview.Projection;
                 _details = null;
                 DetailRows.Clear();
                 Notify(nameof(DetailVisibility));
-                int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
-                Replace(PreviewRows, result.Rows.Skip(filterRows)
-                    .Where(row => row.Any(value => value.Kind != FormulaValueKind.Blank))
-                    .Take(10).Select(row => FormatRow([.. row.Where(value => value.Kind != FormulaValueKind.Blank)])));
+                Replace(PreviewRows, FormatValuePreview(preview, definition));
                 Notify(nameof(PreviewVisibility));
                 Status = $"输出 {result.Range} · {result.Rows.Length} 行 · {result.Rows[0].Length} 列";
             }

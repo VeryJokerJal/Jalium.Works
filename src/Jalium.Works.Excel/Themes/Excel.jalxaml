@@ -4131,9 +4131,41 @@
                                   SelectedIndex="{Binding Pivots.DestinationAreaIndex, Mode=TwoWay}" Height="33"
                                   automation:AutomationProperties.Name="透视表字段目标区域" />
                       </DockPanel>
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.AggregateVisibility}"
-                                ItemsSource="{Binding Pivots.Aggregates}" SelectedIndex="{Binding Pivots.AggregateIndex, Mode=TwoWay}"
-                                Height="33" Margin="0,0,0,5" automation:AutomationProperties.Name="透视表汇总方式" />
+                      <Border x:Name="PART_PivotValueOptions" Visibility="{Binding Pivots.AggregateVisibility}"
+                              Background="{DynamicResource Works.Paper}"
+                              BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,2,0,6">
+                        <StackPanel>
+                          <Grid>
+                            <Grid.ColumnDefinitions><ColumnDefinition Width="99" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="汇总方式" Margin="0,0,0,4" />
+                              <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.Aggregates}"
+                                        SelectedIndex="{Binding Pivots.AggregateIndex, Mode=TwoWay}" Height="33"
+                                        automation:AutomationProperties.Name="透视表汇总方式" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="值显示方式" Margin="0,0,0,4" />
+                              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33"
+                                        SelectedIndex="{Binding Pivots.ValueDisplayIndex, Mode=TwoWay}"
+                                        automation:AutomationProperties.Name="透视表值显示方式">
+                                <ComboBoxItem Content="原始汇总" />
+                                <ComboBoxItem Content="总计百分比" />
+                                <ComboBoxItem Content="行汇总百分比" />
+                                <ComboBoxItem Content="列汇总百分比" />
+                                <ComboBoxItem Content="父级行汇总百分比" />
+                                <ComboBoxItem Content="父级列汇总百分比" />
+                                <ComboBoxItem Content="父级汇总百分比" IsEnabled="{Binding Pivots.HasBaseFields}" />
+                              </ComboBox>
+                            </StackPanel>
+                          </Grid>
+                          <StackPanel Visibility="{Binding Pivots.BaseFieldVisibility}" Margin="0,8,0,0">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="基准字段" Margin="0,0,0,4" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.BaseFields}"
+                                      SelectedIndex="{Binding Pivots.BaseFieldIndex, Mode=TwoWay}" Height="33"
+                                      automation:AutomationProperties.Name="百分比基准字段" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
                       <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.FilterVisibility}"
                                 ItemsSource="{Binding Pivots.FilterMembers}" SelectedIndex="{Binding Pivots.FilterIndex, Mode=TwoWay}"
                                 Height="33" Margin="0,0,0,5" automation:AutomationProperties.Name="透视表筛选成员" />
@@ -4141,6 +4173,8 @@
                         <sdk:WorkButton Content="上移" Command="{Binding Pivots.MoveUp}" Height="30" Margin="0,0,5,0" />
                         <sdk:WorkButton Content="下移" Command="{Binding Pivots.MoveDown}" Height="30" Margin="0,0,5,0" />
                         <sdk:WorkButton Content="移除" Command="{Binding Pivots.Remove}" Height="30" />
+                        <sdk:WorkButton Content="复制值字段" Command="{Binding Pivots.DuplicateValue}" Icon="&#xE8C8;"
+                                        Visibility="{Binding Pivots.AggregateVisibility}" Height="30" Margin="6,0,0,0" />
                       </StackPanel>
                     </StackPanel>
                     <Grid Margin="0,0,0,6">

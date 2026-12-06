@@ -19,25 +19,15 @@ public static partial class WorkbookPivots
     {
         if (!IsDefinitionValid(definition, cache)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
         var collapsed = CollapsedByField(definition.CollapsedMembers);
-        var rowLayout = new PivotRows(definition);
         var rows = new GroupAxis(definition.RowFields, collapsed);
+        var rowLayout = new PivotRows(definition, rows);
         var columns = new GroupAxis(definition.ColumnFields, collapsed);
-        var summaries = new Dictionary<Coordinate, Summary>();
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
+        var records = new List<(WorkbookPivotSourceRecord Source, int Row, int Column)>();
         foreach (var record in cache.Records)
-        {
-            if (!record.Values.AsSpan().ContainsAnyValue() || !PassesFilters(record, definition.Filters)) continue;
-            int row = rows.Index(record), column = columns.Index(record);
-            var rollups = rowLayout.Rollups(row, rows.Groups[row].Key);
-            for (int measure = 0; measure < definition.Measures.Length; measure++)
-            {
-                var input = record.Values[definition.Measures[measure].Field];
-                AddRow(row, column, measure, input);
-                foreach (int subtotal in rollups) AddRow(subtotal, column, measure, input);
-                if (totalDown) AddRow(-1, column, measure, input);
-            }
-        }
+            if (record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters))
+                records.Add((record, rows.Index(record), columns.Index(record)));
 
         int labels = LabelColumnsFor(definition);
         int measureCount = definition.Measures.Length;
@@ -46,13 +36,31 @@ public static partial class WorkbookPivots
         int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
         var rowOrder = view is null && definition.ReportLayout is not null
             ? rows.InDisplayOrder([], rebuild: true) : rows.InDisplayOrder(view?.Rows, rebuildOrder);
-        var rowLines = rowLayout.Build(rows.Groups, rowOrder);
+        var rowLines = rowLayout.Build(rowOrder);
         int outputRows = filterRows + headerRows + rowLines.Length + (totalDown ? 1 : 0);
         int outputColumns = Math.Max(filterRows == 0 ? 1 : 2, labels + (columns.Count + (totalAcross ? 1 : 0)) * measureCount);
         if ((long)outputRows * outputColumns > MaximumOutputCells ||
             outputRows > CellAddress.RowCount - definition.Anchor.Row ||
             outputColumns > CellAddress.ColumnCount - definition.Anchor.Column)
             throw new WorksheetPivotException("透视表输出超出工作表边界或 20,000 个单元格的预算。", definition.Anchor);
+
+        var summaries = new Dictionary<Coordinate, Summary>();
+        var plans = definition.Measures.Select(measure => PivotValuePlan.Create(definition, measure)).ToArray();
+        var subtotalDepths = rowLayout.SubtotalDepths;
+        for (int measure = 0; measure < measureCount; measure++)
+        {
+            var rowRollups = plans[measure].ForRows(rows, subtotalDepths, totalDown);
+            var columnRollups = plans[measure].ForColumns(columns, totalAcross);
+            int field = definition.Measures[measure].Field;
+            foreach (var (source, row, column) in records)
+            {
+                var value = source.Values[field];
+                var columnSlots = columnRollups.ForGroup(column);
+                foreach (int rowSlot in rowRollups.ForGroup(row))
+                    foreach (int columnSlot in columnSlots)
+                        Add(new(rowSlot, columnSlot, measure), value);
+            }
+        }
 
         var range = new CellRange(definition.Anchor, new(definition.Anchor.Row + outputRows - 1, definition.Anchor.Column + outputColumns - 1));
         var data = new FormulaValue[outputRows][];
@@ -113,17 +121,20 @@ public static partial class WorkbookPivots
                 rowLayout.Labels(item, previousRow, line);
                 if (item.Kind != PivotRowKind.Subtotal) previousRow = item.Key;
             }
-            int? rowSummary = grand ? -1 : rowLines[row].Summary;
+            int? rowSummary = grand ? rows.GrandSummary : rowLines[row].Summary;
             if (rowSummary is not { } summaryRow) continue;
+            var rowPath = grand ? [] : rowLines[row].Key;
             for (int column = 0; column < columns.Count + (totalAcross ? 1 : 0); column++)
             {
+                bool lastColumn = column == columns.Count;
+                var columnPath = lastColumn ? [] : columnGroups[column].Key;
+                int summaryColumn = lastColumn ? columns.GrandSummary : columnOrder[column];
                 for (int measure = 0; measure < measureCount; measure++)
                 {
                     int outputColumn = labels + column * measureCount + measure;
-                    bool lastColumn = column == columns.Count;
-                    var summaryKey = new Coordinate(summaryRow, lastColumn ? -1 : columnOrder[column], measure);
-                    if (summaries.TryGetValue(summaryKey, out var summary))
-                        line[outputColumn] = summary.Result(definition.Measures[measure].Aggregate);
+                    var summaryKey = new Coordinate(summaryRow, summaryColumn, measure);
+                    line[outputColumn] = plans[measure].ValueAt(definition.Measures[measure].Aggregate, summaries, summaryKey,
+                        rows, rowPath, columns, columnPath);
                     points.Add(new(range.Top + filterRows + headerRows + row, range.Left + outputColumn),
                         new(grand ? -1 : row, lastColumn ? -1 : column, measure));
                 }
@@ -132,12 +143,6 @@ public static partial class WorkbookPivots
 
         return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups, rowLines,
             filterRows, firstHeader, headerRows, labels, points);
-
-        void AddRow(int row, int column, int measure, FormulaValue value)
-        {
-            Add(new(row, column, measure), value);
-            if (totalAcross) Add(new(row, -1, measure), value);
-        }
 
         void Add(Coordinate position, FormulaValue value)
         {
@@ -194,6 +199,7 @@ public static partial class WorkbookPivots
         private readonly ImmutableArray<int> _fields;
         private readonly Dictionary<int, HashSet<FormulaValue>> _collapsed;
         private readonly Dictionary<ImmutableArray<FormulaValue>, int> _indices = new(Members);
+        private readonly Dictionary<ImmutableArray<FormulaValue>, int> _prefixes = new(Members);
 
         internal GroupAxis(ImmutableArray<int> fields, Dictionary<int, HashSet<FormulaValue>> collapsed)
         {
@@ -208,6 +214,18 @@ public static partial class WorkbookPivots
 
         internal List<Group> Groups { get; } = [];
         internal int Count => Groups.Count;
+        internal int GrandSummary => _fields.IsEmpty ? 0 : -1;
+
+        internal int SummaryAt(ImmutableArray<FormulaValue> path, int depth, int group)
+        {
+            if (depth == path.Length) return group;
+            if (depth == 0) return GrandSummary;
+            var key = path[..depth];
+            if (_prefixes.TryGetValue(key, out int summary)) return summary;
+            summary = -2 - _prefixes.Count;
+            _prefixes.Add(key, summary);
+            return summary;
+        }
 
         internal int Index(WorkbookPivotSourceRecord record)
         {
@@ -287,7 +305,7 @@ public static partial class WorkbookPivots
         {
             WorkbookPivotAggregate.Count => FormulaValue.Numeric(_nonblank),
             WorkbookPivotAggregate.Average => _error ?? (_numeric == 0 ? FormulaValue.Error("#DIV/0!") : FormulaValue.Numeric(_sum / _numeric)),
-            _ => _error ?? FormulaValue.Numeric(_sum)
+            _ => _error ?? (_nonblank == 0 ? FormulaValue.Blank : FormulaValue.Numeric(_sum))
         };
     }
 }

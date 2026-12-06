@@ -42,6 +42,7 @@ public partial class ExcelEditor
                 if (!Set(ref _fieldSelection, value is { } location && HasField(location) ? location : null)) return;
                 if (PlacedSelection is { } placed) DestinationAreaIndex = (int)placed.Area;
                 UpdateFieldOptions();
+                if (PlacedSelection is { Area: PivotFieldArea.Value }) _owner.RevealPivotValueOptions();
             }
         }
 
@@ -147,9 +148,11 @@ public partial class ExcelEditor
                     FieldSelection = focus;
                     return;
                 }
+                bool removedBase = _fieldLayout.Values.Any(value => value.BaseField is { } field &&
+                    !next.Rows.Contains(field) && !next.Columns.Contains(field));
                 _fieldLayout = next;
                 PublishFieldLayout(focus);
-                Status = "";
+                Status = removedBase ? "移除基准字段后，相关值已恢复为原始汇总。" : "";
             }
             catch (WorksheetPivotException error) { Status = error.Message; }
         }
@@ -164,7 +167,7 @@ public partial class ExcelEditor
                     [.. _fieldLayout.Rows.Select(field => new PivotFieldTile(cache.Fields[field]))],
                     [.. _fieldLayout.Columns.Select(field => new PivotFieldTile(cache.Fields[field]))],
                     [.. _fieldLayout.Values.Select(value => new PivotFieldTile(value.Caption ?? cache.Fields[value.Field],
-                        AggregateNames[(int)value.Aggregate]))],
+                        ValueTileDetail(value)))],
                     [.. _fieldLayout.Filters.Select(filter => new PivotFieldTile(cache.Fields[filter.Field],
                         filter.AllMembers ? "全部" : Display(filter.Member)))]), nameof(BoardItems));
             }
@@ -189,6 +192,7 @@ public partial class ExcelEditor
                     filter = FindFilterIndex(cache, _fieldLayout.Filters[page.Index]);
                 Set(ref _aggregateIndex, aggregate, nameof(AggregateIndex));
                 Set(ref _filterIndex, filter, nameof(FilterIndex));
+                UpdateValueOptions();
                 Notify(nameof(FieldOptionsVisibility));
                 Notify(nameof(OrderVisibility));
                 Notify(nameof(AggregateVisibility));
@@ -229,7 +233,7 @@ public partial class ExcelEditor
 
         private void RequeryFieldCommands()
         {
-            Drop.Requery(); Assign.Requery(); Remove.Requery(); MoveUp.Requery(); MoveDown.Requery();
+            Drop.Requery(); Assign.Requery(); Remove.Requery(); MoveUp.Requery(); MoveDown.Requery(); DuplicateValue.Requery();
         }
     }
 }

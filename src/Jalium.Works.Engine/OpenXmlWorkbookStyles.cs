@@ -32,8 +32,10 @@ internal static partial class OpenXmlFormat
     }
 
     private static CellStyle?[] ReadCellStyles(XElement? source, WorkbookGridFont? gridFont, WorkbookFontTheme? fontTheme, WorkbookColors palette, string part,
-        ImmutableArray<CompatibilityNotice>.Builder notices, out ImmutableArray<WorksheetNamedStyle> namedStyles)
+        ImmutableArray<CompatibilityNotice>.Builder notices, out ImmutableArray<WorksheetNamedStyle> namedStyles, out IReadOnlyDictionary<int, string> numberFormats)
     {
+        var customFormats = new Dictionary<int, string>();
+        numberFormats = customFormats;
         namedStyles = [];
         if (source is null)
             return [];
@@ -42,7 +44,6 @@ internal static partial class OpenXmlFormat
         var fills = Items(Child(source, "fills"), "fill").ToArray();
         var borders = Items(Child(source, "borders"), "border").ToArray();
         var inherited = Items(Child(source, "cellStyleXfs"), "xf").ToArray();
-        var customFormats = new Dictionary<int, string>();
         bool lostNumberFormat = false, limitedNumberFormat = false, limitedDecorations = false;
         foreach (var element in Items(Child(source, "numFmts"), "numFmt"))
         {
@@ -163,10 +164,10 @@ internal static partial class OpenXmlFormat
 
     private static XElement WriteCellStyles(IReadOnlyList<CellStyle> styles, WorkbookDocument workbook,
         IReadOnlyList<ConditionalCellFormat> differential,
-        IReadOnlyList<WorksheetColorFilter> filterDifferential, IReadOnlyList<WorksheetColorFilter> sortDifferential)
+        IReadOnlyList<WorksheetColorFilter> filterDifferential, IReadOnlyList<WorksheetColorFilter> sortDifferential,
+        Dictionary<string, int>? numberFormats = null)
     {
-        var codes = new Dictionary<string, int>(StringComparer.Ordinal);
-        var numberFormats = new XElement(S + "numFmts");
+        var codes = numberFormats ?? new Dictionary<string, int>(StringComparer.Ordinal);
         var fontIds = new Dictionary<(bool Bold, bool Italic, string Family, double Points, WorksheetFontDetails Details), int>();
         var fonts = new XElement(S + "fonts");
         var fillIds = new Dictionary<WorksheetPatternFill, int>
@@ -209,8 +210,9 @@ internal static partial class OpenXmlFormat
         fonts.SetAttributeValue("count", fontIds.Count);
         fills.SetAttributeValue("count", fillIds.Count);
         borders.SetAttributeValue("count", borderIds.Count);
-        numberFormats.SetAttributeValue("count", codes.Count);
-        return new XElement(S + "styleSheet", numberFormats.HasElements ? numberFormats : null, fonts, fills, borders,
+        var formatsByCode = codes.Count == 0 ? null : new XElement(S + "numFmts", new XAttribute("count", codes.Count),
+            codes.Select(pair => new XElement(S + "numFmt", new XAttribute("numFmtId", pair.Value), new XAttribute("formatCode", pair.Key))));
+        return new XElement(S + "styleSheet", formatsByCode, fonts, fills, borders,
             bases, formats, master, WriteDifferentialFormats(differential, filterDifferential, sortDifferential),
             WriteWorkbookIndexedColors(workbook.CellPalette));
 
@@ -238,23 +240,23 @@ internal static partial class OpenXmlFormat
                 borderIds.Add(edge, borderId);
                 borders.Add(WriteWorksheetCellBorders(edge));
             }
-            int number = NumberFormatId(style);
+            int number = StyleNumberFormatId(style, codes);
             return new XElement(S + "xf", new XAttribute("numFmtId", number), new XAttribute("fontId", fontId),
                 new XAttribute("fillId", fillId), new XAttribute("borderId", borderId),
                 baseIndex is { } value ? new XAttribute("xfId", value) : null, flags,
                 WriteWorkbookAlignment(style), WriteCellProtection(style));
         }
 
-        int NumberFormatId(CellStyle style)
-        {
-            var (builtIn, code) = WorkbookStyleNumberFormat(style);
-            if (code is null) return builtIn;
-            if (codes.TryGetValue(code, out int existing)) return existing;
-            int number = 164 + codes.Count;
-            codes.Add(code, number);
-            numberFormats.Add(new XElement(S + "numFmt", new XAttribute("numFmtId", number), new XAttribute("formatCode", code)));
-            return number;
-        }
+    }
+
+    private static int StyleNumberFormatId(CellStyle style, Dictionary<string, int> codes)
+    {
+        var (builtIn, code) = WorkbookStyleNumberFormat(style);
+        if (code is null) return builtIn;
+        if (codes.TryGetValue(code, out int existing)) return existing;
+        int number = 164 + codes.Count;
+        codes.Add(code, number);
+        return number;
     }
 
     private static (bool Bold, bool Italic, string Family, double Points, WorksheetFontDetails Details) WorkbookStyleFont(

@@ -30,7 +30,7 @@ internal static partial class OpenXmlFormat
         var palette = new WorkbookColors(theme, styleDocument);
         var fontTheme = ReadWorkbookFontTheme(theme);
         var gridFont = ReadWorkbookGridFont(styleDocument, fontTheme);
-        var styles = ReadCellStyles(styleDocument, gridFont, fontTheme, palette, stylePart ?? part, notices, out var namedStyles);
+        var styles = ReadCellStyles(styleDocument, gridFont, fontTheme, palette, stylePart ?? part, notices, out var namedStyles, out var formatsById);
         if (styles.Length > 0 && styles[0]?.Locked == false)
             notices.Add(Loss("XLS-DEFAULT-PROTECTION", stylePart ?? part, "默认未锁定样式仅应用于显式单元格，空白位置在保护模式下保持锁定。"));
         var differentialFormats = Child(styleDocument, "dxfs");
@@ -287,7 +287,7 @@ internal static partial class OpenXmlFormat
         if (sheets.Count == 0)
             throw new NotSupportedException("工作簿没有可读取的工作表。");
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
-        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices);
+        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById);
         WorkbookVbaProject? project = bindsVba
             ? new(macroBytes, Attr(Child(main, "workbookPr"), "codeName"), vbaBindings.ToImmutable()) : null;
         if (project is not null)
@@ -457,6 +457,7 @@ internal static partial class OpenXmlFormat
             windows[0].Worksheets.Count != 0 || document.Sheets.Any(sheet => sheet.IsChartSheet || sheet.RightToLeft) ||
             document.Sheets[0].Id != windows[0].Tabs.ActiveSheetId;
         var styles = new List<CellStyle> { new() };
+        var numberFormats = new Dictionary<string, int>(StringComparer.Ordinal);
         var indices = new Dictionary<CellStyle, int> { [styles[0]] = 0 };
         var differential = document.Sheets.SelectMany(sheet => sheet.ConditionalFormats)
             .Where(rule => !IsExtendedIconRule(rule.Condition) && NeedsDifferentialFormat(rule)).Select(rule => rule.Format)
@@ -577,7 +578,7 @@ internal static partial class OpenXmlFormat
                 })));
             string worksheetPart = "xl/" + filename;
             var sheetRelationships = new List<(string Id, string Type, string Target)>();
-            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks);
+            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks, numberFormats);
             WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
@@ -643,7 +644,7 @@ internal static partial class OpenXmlFormat
         package.Add("xl/styles.xml", WriteCellStyles(styles, document,
             differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
             filterDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),
-            sortDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray()), SheetMime + "styles+xml");
+            sortDifferential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(), numberFormats), SheetMime + "styles+xml");
     }
 
     private static double? ReadRowHeight(XElement? row, string attribute, string part,

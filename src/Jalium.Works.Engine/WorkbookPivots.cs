@@ -7,7 +7,63 @@ namespace Jalium.Works.Engine;
 public enum WorkbookPivotAggregate { Sum, Count, Average }
 
 public sealed record WorkbookPivotSource(Guid SheetId, CellRange Range);
-public sealed record WorkbookPivotMeasure(int Field, WorkbookPivotAggregate Aggregate, string? Caption = null);
+
+/// <summary>The calculation shown for a pivot value field after aggregation.</summary>
+public enum WorkbookPivotValueDisplay
+{
+    Normal,
+    PercentOfGrandTotal,
+    PercentOfRowTotal,
+    PercentOfColumnTotal,
+    PercentOfParentRowTotal,
+    PercentOfParentColumnTotal,
+    PercentOfParentTotal
+}
+
+public sealed record WorkbookPivotMeasure(int Field, WorkbookPivotAggregate Aggregate, string? Caption = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public WorkbookPivotValueDisplay ValueDisplay { get; init; }
+
+    /// <summary>The source field on the row or column axis for <see cref="WorkbookPivotValueDisplay.PercentOfParentTotal"/>.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BaseField { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NumberFormatCode { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? BuiltInNumberFormatId { get; init; }
+
+    internal bool IsPercentage => ValueDisplay != WorkbookPivotValueDisplay.Normal;
+
+    internal bool HasValueNumberFormat => IsPercentage || NumberFormatCode is not null || BuiltInNumberFormatId is not null;
+
+    internal WorkbookPivotMeasure ShowValuesAs(WorkbookPivotValueDisplay display, int? baseField)
+    {
+        bool keepFormat = IsPercentage == (display != WorkbookPivotValueDisplay.Normal);
+        return this with
+        {
+            ValueDisplay = display, BaseField = baseField,
+            NumberFormatCode = keepFormat ? NumberFormatCode : null,
+            BuiltInNumberFormatId = keepFormat ? BuiltInNumberFormatId : null
+        };
+    }
+
+    internal CellStyle ValueNumberStyle() => new(NumberFormat: BuiltInNumberFormatId switch
+    {
+        4 => CellNumberFormat.Decimal,
+        7 => CellNumberFormat.Currency,
+        10 => CellNumberFormat.Percent,
+        { } id => WorksheetNumberFormatting.Category(WorksheetNumberFormatting.BuiltInCode(id)),
+        _ => NumberFormatCode is { } code ? WorksheetNumberFormatting.Category(code) :
+            IsPercentage ? CellNumberFormat.Percent : CellNumberFormat.General
+    })
+    {
+        NumberFormatCode = NumberFormatCode, BuiltInNumberFormatId = BuiltInNumberFormatId
+    };
+}
+
 public sealed record WorkbookPivotFilter(int Field, FormulaValue Member)
 {
     /// <summary>Includes every cached member. Member is blank while the page is unfiltered.</summary>
@@ -118,7 +174,10 @@ public static partial class WorkbookPivots
         => Project(definition, cache).Projection;
 
     internal static WorkbookPivotProjection Preview(WorkbookPivotDefinition definition, WorkbookPivotCache cache, WorkbookPivotTable? prior) =>
-        Project(definition, cache, CompatibleNativeView(prior, definition), rebuildOrder: true).Projection;
+        PreviewState(definition, cache, prior).Projection;
+
+    internal static ProjectionState PreviewState(WorkbookPivotDefinition definition, WorkbookPivotCache cache, WorkbookPivotTable? prior) =>
+        Project(definition, cache, CompatibleNativeView(prior, definition), rebuildOrder: true);
 
     public static WorkbookPivotDrilldown DrillDown(WorkbookDocument workbook, Guid sheetId, Guid pivotId, CellAddress cell)
     {
@@ -170,14 +229,16 @@ public static partial class WorkbookPivots
         if (calculation.Spills(sheetId).Any(spill => !spill.IsBlocked && spill.Range is { } area && area.Intersects(projected.Range)))
             throw new WorksheetPivotException("透视表输出与公式溢出范围重叠。", projected.Range.Start);
         bool compact = definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact;
-        ProjectionState? oldCompact = null;
-        Dictionary<PivotValuePosition, CellStyle?>? valueStyles = null;
-        if (prior is not null && (prior.Definition.ReportLayout is not null || definition.ReportLayout is not null))
+        ProjectionState? previous = null;
+        Dictionary<PivotValuePosition, PivotValueStyle>? valueStyles = null;
+        if (prior is not null && (prior.Definition.ReportLayout is not null || definition.ReportLayout is not null ||
+            prior.Definition.Measures.Any(measure => measure.HasValueNumberFormat) ||
+            definition.Measures.Any(measure => measure.HasValueNumberFormat)))
         {
-            var previous = Project(prior.Definition, prior.Cache, prior.NativeView);
-            if (prior.Definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact) oldCompact = previous;
+            previous = Project(prior.Definition, prior.Cache, prior.NativeView);
             valueStyles = ReadReportValueStyles(sheet, prior.Definition, definition, previous);
         }
+        var oldCompact = prior?.Definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact ? previous : null;
 
         var generated = new Dictionary<CellAddress, Cell?>();
         if (prior is not null)
@@ -189,10 +250,22 @@ public static partial class WorkbookPivots
             if (prior?.Output.Contains(address) != true && stored is { Input.Length: > 0 })
                 throw new WorksheetPivotException($"透视表输出 {projected.Range} 受阻于已有单元格 {address}。", address);
             var style = ClearReportIndent(stored?.Style, oldCompact, address);
-            if (valueStyles is not null && state.Coordinates.TryGetValue(address, out var point) &&
-                valueStyles.TryGetValue(ValuePosition(state, point), out var previousStyle) &&
-                (previousStyle is not null || prior?.Output.Contains(address) == true))
-                style = previousStyle;
+            if (state.Coordinates.TryGetValue(address, out var point))
+            {
+                var measure = definition.Measures[point.Measure];
+                PivotValueStyle? saved = valueStyles?.GetValueOrDefault(ValuePosition(state, point));
+                if (saved is not null && (saved.Style is not null || prior?.Output.Contains(address) == true))
+                    style = saved.Style;
+                var oldMeasure = saved?.Measure;
+                if (oldMeasure is null && previous?.Coordinates.TryGetValue(address, out var oldPoint) == true)
+                    oldMeasure = prior!.Definition.Measures[oldPoint.Measure];
+                bool keepFormat = saved?.Measure is { } storedMeasure && SameValueNumberFormat(storedMeasure, measure);
+                if (!keepFormat && (measure.HasValueNumberFormat || oldMeasure?.HasValueNumberFormat == true))
+                    style = ApplyValueNumberFormat(style, measure);
+            }
+            else if (previous?.Coordinates.TryGetValue(address, out var oldPoint) == true &&
+                prior!.Definition.Measures[oldPoint.Measure].HasValueNumberFormat)
+                style = ApplyValueNumberFormat(style, null);
             if (compact) style = ApplyReportIndent(style, state, address);
             generated[address] = Materialize(projected.ValueAt(address), style);
         }
@@ -376,6 +449,7 @@ public static partial class WorkbookPivots
         var captions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var measure in definition.Measures)
             if (measure is null || measure.Field < 0 || measure.Field >= fieldCount || !Enum.IsDefined(measure.Aggregate) ||
+                !ValidPivotValueDisplay(definition, measure) ||
                 measure.Caption is { } caption && (string.IsNullOrWhiteSpace(caption) || caption.Length > 255 || caption.Any(char.IsControl)) ||
                 !captions.Add(Caption(measure, cache.Fields)))
                 return false;

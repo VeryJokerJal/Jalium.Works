@@ -24,63 +24,45 @@ public static partial class WorkbookPivots
         return index;
     }
 
-    private sealed class PivotRows(WorkbookPivotDefinition definition)
+    private sealed class PivotRows(WorkbookPivotDefinition definition, GroupAxis axis)
     {
         private readonly WorkbookPivotReportLayout? _layout = definition.ReportLayout;
         private readonly Dictionary<int, WorkbookPivotRowFieldLayout> _options =
             definition.ReportLayout?.RowFields.ToDictionary(item => item.Field) ?? [];
-        private readonly Dictionary<ImmutableArray<FormulaValue>, int> _subtotals = new(Members);
-        private readonly Dictionary<int, int[]> _rollupsByLeaf = [];
 
         private WorkbookPivotRowFieldLayout? Options(int level) => _options.GetValueOrDefault(definition.RowFields[level]);
         private WorkbookPivotSubtotalPosition Subtotal(int level) => Options(level)?.Subtotal ?? WorkbookPivotSubtotalPosition.None;
 
-        internal ReadOnlySpan<int> Rollups(int group, ImmutableArray<FormulaValue> key)
-        {
-            if (_options.Count == 0 || key.Length < 2) return [];
-            if (_rollupsByLeaf.TryGetValue(group, out var found)) return found;
-            var result = new List<int>();
-            for (int level = 0; level < key.Length - 1; level++)
-            {
-                if (Subtotal(level) == WorkbookPivotSubtotalPosition.None) continue;
-                var prefix = key[..(level + 1)];
-                if (!_subtotals.TryGetValue(prefix, out int summary))
-                {
-                    // The grand total uses -1. Subtotals share the coordinate map with nonnegative leaf rows.
-                    summary = -2 - _subtotals.Count;
-                    _subtotals.Add(prefix, summary);
-                }
-                result.Add(summary);
-            }
-            var registered = result.ToArray();
-            _rollupsByLeaf.Add(group, registered);
-            return registered;
-        }
+        internal ImmutableArray<int> SubtotalDepths =>
+            [.. Enumerable.Range(0, definition.RowFields.Length).Where(level => Subtotal(level) != WorkbookPivotSubtotalPosition.None)
+                .Select(level => level + 1)];
 
-        internal ImmutableArray<PivotRow> Build(List<Group> groups, int[] order)
+        internal ImmutableArray<PivotRow> Build(int[] order)
         {
             var lines = ImmutableArray.CreateBuilder<PivotRow>(order.Length);
             if (_layout is null)
             {
-                foreach (int index in order) lines.Add(new(groups[index].Key, PivotRowKind.Detail, index));
+                foreach (int index in order) lines.Add(new(axis.Groups[index].Key, PivotRowKind.Detail, index));
                 return lines.MoveToImmutable();
             }
 
             ImmutableArray<FormulaValue> previous = [];
+            int previousIndex = -1;
             foreach (int index in order)
             {
-                var key = groups[index].Key;
+                var key = axis.Groups[index].Key;
                 int prefix = CommonPrefix(previous, key);
                 CloseGroups(prefix);
                 if (_layout.Form != WorkbookPivotReportForm.Tabular)
                     for (int depth = prefix + 1; depth < key.Length; depth++)
                     {
                         var path = key[..depth];
-                        int? summary = Subtotal(depth - 1) == WorkbookPivotSubtotalPosition.Top ? _subtotals[path] : null;
+                        int? summary = Subtotal(depth - 1) == WorkbookPivotSubtotalPosition.Top ? axis.SummaryAt(key, depth, index) : null;
                         lines.Add(new(path, PivotRowKind.Heading, summary));
                     }
                 lines.Add(new(key, PivotRowKind.Detail, index));
                 previous = key;
+                previousIndex = index;
             }
             CloseGroups(0);
             return lines.ToImmutable();
@@ -91,7 +73,7 @@ public static partial class WorkbookPivots
                 {
                     if (Subtotal(depth - 1) != WorkbookPivotSubtotalPosition.Bottom) continue;
                     var path = previous[..depth];
-                    lines.Add(new(path, PivotRowKind.Subtotal, _subtotals[path]));
+                    lines.Add(new(path, PivotRowKind.Subtotal, axis.SummaryAt(previous, depth, previousIndex)));
                 }
             }
         }
