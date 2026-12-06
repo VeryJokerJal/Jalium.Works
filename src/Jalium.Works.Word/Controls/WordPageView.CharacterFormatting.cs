@@ -80,7 +80,7 @@ public sealed partial class WordPageView
 
     private bool ApplyCharacterFormatting(WordCharacterFormatChange change)
     {
-        if (!_editing || _editPoint is null || _textLayout is not { } layout ||
+        if (!_editing || HasInputComposition || _editPoint is null || _textLayout is not { } layout ||
             _snapshot is not { } snapshot || EditingHost is not { } host) return false;
         try
         {
@@ -117,7 +117,7 @@ public sealed partial class WordPageView
 
     private void ToggleHiddenText()
     {
-        if (_snapshot is not { } snapshot || !_editing) return;
+        if (_snapshot is not { } snapshot || !_editing || HasInputComposition) return;
         _restoreFormattingSelection = _textLayout is { } layout ? ActiveSelection(layout)?.Ranges ?? [] : [];
         FinishTextDrag();
         _multipleSelection = null;

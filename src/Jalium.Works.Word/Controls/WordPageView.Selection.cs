@@ -14,6 +14,7 @@ public sealed partial class WordPageView
     private WordPageCaret? _selectionFocus;
     private WordPageTextSelection? _multipleSelection, _dragBase;
     private LayoutPoint? _rectangleOrigin;
+    private Point? _textPressPosition;
     private LayoutRect? _dragRectangle;
     private int _focusPage;
     private bool _trackingText, _rectangleMode;
@@ -33,6 +34,7 @@ public sealed partial class WordPageView
     private bool BeginTextSelection(MouseButtonEventArgs args)
     {
         if (PageTextPoint(args) is not { } page) return false;
+        _editComposition?.Cancel();
         var modifiers = args.KeyboardModifiers;
         bool append = (modifiers & ModifierKeys.Control) != 0;
         bool extend = (modifiers & ModifierKeys.Shift) != 0;
@@ -43,6 +45,7 @@ public sealed partial class WordPageView
             return false;
         }
 
+        _textPressPosition = args.GetPosition(this);
         _typingFormat = null;
         _dragBase = append ? ActiveSelection(page.Layout) : null;
         _multipleSelection = _dragBase;
@@ -83,6 +86,12 @@ public sealed partial class WordPageView
 
     private void UpdateTextDrag(MouseEventArgs args)
     {
+        if (_textPressPosition is { } press)
+        {
+            var position = args.GetPosition(this);
+            if (Math.Abs(position.X - press.X) < 1 && Math.Abs(position.Y - press.Y) < 1) return;
+            _textPressPosition = null;
+        }
         if (PageTextPoint(args) is not { } page || page.Layout.HitTest(page.Point, snapToText: true) is not { } hit) return;
         if (_rectangleOrigin is { } origin)
         {
@@ -103,6 +112,7 @@ public sealed partial class WordPageView
     {
         bool wasTracking = _trackingText;
         _trackingText = false;
+        _textPressPosition = null;
         _dragBase = null;
         _rectangleOrigin = null;
         _dragRectangle = null;
@@ -151,6 +161,7 @@ public sealed partial class WordPageView
 
     private void ToggleRectangleSelection()
     {
+        _editComposition?.Cancel();
         FinishTextDrag();
         _rectangleMode = !_rectangleMode;
         _tools.RefreshSelectionMode();
@@ -213,7 +224,7 @@ public sealed partial class WordPageView
                     group.Children.Add(new RectangleGeometry(ToDisplay(box)));
                 highlight = group;
             }
-            if (!CanCopySelection && _focusPage == _page && _selectionFocus is { } point)
+            if (!HasInputComposition && !CanCopySelection && _focusPage == _page && _selectionFocus is { } point)
             {
                 var position = ToDisplay(point.Bounds);
                 caret = new RectangleGeometry(new Rect(position.X, position.Y, 1.5, position.Height));

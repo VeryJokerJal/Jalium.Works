@@ -2899,11 +2899,15 @@
                         IsHitTestVisible="False" />
                   <Canvas IsHitTestVisible="False">
                     <TextBox x:Name="PART_PageTextInput" Visibility="{Binding InputVisibility}" IsTabStop="False" Focusable="True"
-                             FocusVisualStyle="{x:Null}"
                              Canvas.Left="{Binding InputX}" Canvas.Top="{Binding InputY}" Width="{Binding InputWidth}" Height="{Binding InputHeight}"
                              FontSize="{Binding InputFontSize}" FontFamily="Segoe UI" Foreground="{DynamicResource Works.Ink}"
                              Background="Transparent" BorderThickness="0" Padding="0" CaretBrush="Transparent"
-                             automation:AutomationProperties.Name="分页文字输入">
+                             VerticalContentAlignment="Top" automation:AutomationProperties.Name="分页文字输入">
+                      <TextBox.FocusVisualStyle>
+                        <Style TargetType="Control">
+                          <Setter Property="Opacity" Value="0" />
+                        </Style>
+                      </TextBox.FocusVisualStyle>
                       <TextBox.Template>
                         <ControlTemplate TargetType="TextBox">
                           <Grid x:Name="PART_ContentHost" />

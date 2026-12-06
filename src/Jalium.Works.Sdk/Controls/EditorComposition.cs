@@ -8,24 +8,28 @@ namespace Jalium.Works.Sdk.UI;
 /// <summary>Keeps an editor's preedit state local until the input method confirms it.</summary>
 internal sealed class EditorComposition : IDisposable
 {
-    private readonly TextBox _field;
+    private readonly FrameworkElement _field;
     private GridEditText _draft;
     private bool _subscribed, _active, _restoring, _placementPending;
     private Placement? _placement;
     private Window? _window;
 
-    internal EditorComposition(TextBox field)
+    internal EditorComposition(FrameworkElement field)
     {
         _field = field;
-        Remember();
         field.Loaded += Loaded;
         field.Unloaded += Unloaded;
-        field.TextChanged += TextChanged;
-        field.SelectionChanged += SelectionChanged;
+        if (field is TextBox textBox)
+        {
+            Remember();
+            textBox.TextChanged += TextChanged;
+            textBox.SelectionChanged += SelectionChanged;
+        }
         if (field.IsLoaded) Subscribe();
     }
 
-    internal event EventHandler? Accepted;
+    internal event EventHandler<CompositionResultEventArgs>? Accepted;
+    internal event EventHandler? ActivityChanged;
     internal bool IsComposing => _active || InputMethod.IsComposing && ReferenceEquals(InputMethod.CurrentTarget, _field);
     internal bool IsProvisional => IsComposing || _restoring;
 
@@ -33,7 +37,7 @@ internal sealed class EditorComposition : IDisposable
     {
         if (InputMethod.IsComposing && ReferenceEquals(InputMethod.CurrentTarget, _field))
             InputMethod.CancelComposition();
-        if (_active) Finish(accepted: false);
+        if (_active) Finish(new CompositionResultEventArgs(null));
     }
 
     private void Loaded(object sender, RoutedEventArgs e) => Subscribe();
@@ -49,6 +53,7 @@ internal sealed class EditorComposition : IDisposable
         if (_subscribed) return;
         _subscribed = true;
         InputMethod.CompositionStarted += Started;
+        InputMethod.CompositionUpdated += Updated;
         InputMethod.CompositionEnded += Ended;
     }
 
@@ -57,6 +62,7 @@ internal sealed class EditorComposition : IDisposable
         if (!_subscribed) return;
         _subscribed = false;
         InputMethod.CompositionStarted -= Started;
+        InputMethod.CompositionUpdated -= Updated;
         InputMethod.CompositionEnded -= Ended;
     }
 
@@ -65,8 +71,8 @@ internal sealed class EditorComposition : IDisposable
 
     private void Remember()
     {
-        if (!IsProvisional)
-            _draft = GridEditText.From(_field);
+        if (!IsProvisional && _field is TextBox textBox)
+            _draft = GridEditText.From(textBox);
     }
 
     private void Started(object? sender, EventArgs e)
@@ -78,42 +84,52 @@ internal sealed class EditorComposition : IDisposable
         _window = Window.GetWindow(_field);
         if (_window is not null)
         {
+            _window.LocationChanged += WindowGeometryChanged;
             _window.SizeChanged += WindowGeometryChanged;
             _window.DpiChanged += WindowGeometryChanged;
         }
+        ActivityChanged?.Invoke(this, EventArgs.Empty);
         QueuePlacement();
+    }
+
+    private void Updated(object? sender, CompositionEventArgs e)
+    {
+        if (ReferenceEquals(InputMethod.CurrentTarget, _field))
+            QueuePlacement();
     }
 
     private void Ended(object? sender, CompositionResultEventArgs e)
     {
         if (_active && ReferenceEquals(InputMethod.CurrentTarget, _field))
-            Finish(!string.IsNullOrEmpty(e.Result));
+            Finish(e);
     }
 
-    private void Finish(bool accepted)
+    private void Finish(CompositionResultEventArgs result)
     {
+        bool accepted = !string.IsNullOrEmpty(result.Result);
         _active = false;
         _field.LayoutUpdated -= UpdatePlacement;
         if (_window is not null)
         {
+            _window.LocationChanged -= WindowGeometryChanged;
             _window.SizeChanged -= WindowGeometryChanged;
             _window.DpiChanged -= WindowGeometryChanged;
             _window = null;
         }
         _placement = null;
-        bool changed = _field.Text != _draft.Text;
-        if (!accepted)
+        if (!accepted && _field is TextBox textBox)
         {
             _restoring = true;
             try
             {
-                if (changed) _field.Text = _draft.Text;
-                _draft.SelectIn(_field);
+                if (textBox.Text != _draft.Text) textBox.Text = _draft.Text;
+                _draft.SelectIn(textBox);
             }
             finally { _restoring = false; }
         }
         Remember();
-        if (accepted) Accepted?.Invoke(this, EventArgs.Empty);
+        if (accepted) Accepted?.Invoke(this, result);
+        ActivityChanged?.Invoke(this, EventArgs.Empty);
     }
 
     internal void QueuePlacement()
@@ -135,8 +151,9 @@ internal sealed class EditorComposition : IDisposable
     {
         if (!_field.IsKeyboardFocused || Window.GetWindow(_field) is not { } window)
             return;
-        var current = new Placement(window, _field.TransformToAncestor(null),
-            new Size(_field.ActualWidth, _field.ActualHeight), window.DpiScale);
+        var current = new Placement(window, new Point(window.Left, window.Top), _field.TransformToAncestor(null),
+            new Size(_field.ActualWidth, _field.ActualHeight), window.DpiScale,
+            InputMethod.CompositionString, InputMethod.CompositionCursor);
         if (_placement == current) return;
         _placement = current;
         window.UpdateImeCompositionWindow();
@@ -148,9 +165,13 @@ internal sealed class EditorComposition : IDisposable
         Unsubscribe();
         _field.Loaded -= Loaded;
         _field.Unloaded -= Unloaded;
-        _field.TextChanged -= TextChanged;
-        _field.SelectionChanged -= SelectionChanged;
+        if (_field is TextBox textBox)
+        {
+            textBox.TextChanged -= TextChanged;
+            textBox.SelectionChanged -= SelectionChanged;
+        }
     }
 
-    private readonly record struct Placement(Window Window, Point Origin, Size Size, double Scale);
+    private readonly record struct Placement(Window Window, Point WindowLocation, Point Origin, Size Size, double Scale,
+        string Text, int Cursor);
 }

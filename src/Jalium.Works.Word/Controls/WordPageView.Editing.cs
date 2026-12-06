@@ -3,12 +3,15 @@ using Jalium.UI.Controls;
 using Jalium.UI.Controls.Platform;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Word;
 
 public sealed partial class WordPageView
 {
     private TextBox? _editInput;
+    private EditorComposition? _editComposition;
+    private string? _awaitingImeText;
     private TextRangePoint? _editPoint, _committingCaret;
     private bool _editing, _resettingInput, _clearInputPosted, _selectPageEdge, _trailingEdge;
     private string _acceptedInput = "";
@@ -17,6 +20,7 @@ public sealed partial class WordPageView
     private double? _preferredX;
 
     internal WordEditor? EditingHost { get; set; }
+    internal bool HasInputComposition => _editing && _editComposition?.IsComposing == true;
 
     private bool CanBeginEditing => !_disposed && _editInput is not null && _printJob is null &&
         _snapshot is { } snapshot && EditingHost?.CanEditFixedPage(snapshot) == true;
@@ -27,6 +31,9 @@ public sealed partial class WordPageView
         if (_editInput is not null)
         {
             _editInput.IsUndoEnabled = false;
+            _editComposition = new(_editInput);
+            _editComposition.Accepted += PageCompositionAccepted;
+            _editComposition.ActivityChanged += PageCompositionActivityChanged;
             _editInput.TextChanged += OnPageInputChanged;
         }
         _tools.RefreshEditing();
@@ -35,7 +42,15 @@ public sealed partial class WordPageView
     private void UnbindEditInput()
     {
         if (_editInput is not null) _editInput.TextChanged -= OnPageInputChanged;
+        if (_editComposition is { } composition)
+        {
+            composition.Accepted -= PageCompositionAccepted;
+            composition.ActivityChanged -= PageCompositionActivityChanged;
+            composition.Dispose();
+            _editComposition = null;
+        }
         _editInput = null;
+        _awaitingImeText = null;
         _acceptedInput = "";
     }
 
@@ -68,6 +83,7 @@ public sealed partial class WordPageView
         _editPoint = _committingCaret = null;
         _selectPageEdge = false;
         _typingFormat = null;
+        _editComposition?.Cancel();
         ResetInput();
         EndTyping();
         _tools.Message = "";
@@ -93,15 +109,51 @@ public sealed partial class WordPageView
 
     private void OnPageInputChanged(object? sender, TextChangedEventArgs args)
     {
-        if (_resettingInput || !_editing || _editInput is not { } input) return;
+        if (_resettingInput || !_editing || _editInput is not { } input || _editComposition?.IsProvisional == true)
+            return;
+
         string value = input.Text;
-        if (value.StartsWith(_acceptedInput, StringComparison.Ordinal) && value.Length > _acceptedInput.Length)
+        string added = value.StartsWith(_acceptedInput, StringComparison.Ordinal) ? value[_acceptedInput.Length..] : "";
+        _acceptedInput = value;
+        if (added.Length != 0)
         {
-            string added = value[_acceptedInput.Length..];
-            _acceptedInput = value;
-            ApplyText(added, typing: true);
+            bool composition = string.Equals(_awaitingImeText, added, StringComparison.Ordinal);
+            _awaitingImeText = null;
+            ApplyText(added, typing: !composition);
         }
-        else _acceptedInput = value;
+        QueueInputReset();
+    }
+
+    private void PageCompositionAccepted(object? sender, CompositionResultEventArgs args)
+    {
+        if (!_editing || _editInput is not { } input || args.Result is not { Length: > 0 } result)
+            return;
+
+        // Windows forwards the result to the input field before CompositionEnded.
+        // Linux and macOS raise CompositionEnded first and route the text afterwards.
+        if (input.Text != _acceptedInput && input.Text.EndsWith(result, StringComparison.Ordinal))
+        {
+            _acceptedInput = input.Text;
+            ApplyText(result);
+        }
+        else
+        {
+            _awaitingImeText = result;
+        }
+        QueueInputReset();
+    }
+
+    private void PageCompositionActivityChanged(object? sender, EventArgs args)
+    {
+        if (!_editing) return;
+        EndTyping();
+        UpdateTextSelection();
+        if (HasInputComposition) ScrollToEditCaret();
+        else QueueInputReset();
+    }
+
+    private void QueueInputReset()
+    {
         if (_clearInputPosted) return;
         _clearInputPosted = true;
         Dispatcher.BeginInvoke(() =>
@@ -113,6 +165,8 @@ public sealed partial class WordPageView
 
     private void ResetInput()
     {
+        if (_editComposition?.IsProvisional == true) return;
+        _awaitingImeText = null;
         _acceptedInput = "";
         if (_editInput is not { Text.Length: > 0 } input) return;
         _resettingInput = true;
@@ -132,6 +186,7 @@ public sealed partial class WordPageView
             snapshot is not { Document: TextDocument current } || previous.Id != current.Id ||
             EditingHost?.CanEditFixedPage(snapshot) != true)
             return false;
+        _editComposition?.Cancel();
         _editPoint = _committingCaret ?? (_editPoint is { } point ? WordTextEditing.RetainCaret(previous, current, point) : null);
         _restoreFormattingSelection = _formattingSelection?.Ranges ?? [];
         if (_committingCaret is null) _typingFormat = null;
@@ -367,6 +422,7 @@ public sealed partial class WordPageView
     private void NavigateWhileEditing(int page, bool extend, bool trailing, bool preserveSelection = false)
     {
         if (page < 0 || page >= PageCount || page == _page) return;
+        _editComposition?.Cancel();
         _multipleSelection = preserveSelection && _textLayout is { } layout ? ActiveSelection(layout) : null;
         _typingFormat = null;
         if (!extend) _selectionAnchor = null;
@@ -376,6 +432,7 @@ public sealed partial class WordPageView
         _trailingEdge = trailing;
         _typingGroup = Guid.Empty;
         Navigate(page);
+        Focus();
     }
 
     private void UpdateEditInput()
@@ -390,6 +447,7 @@ public sealed partial class WordPageView
         _tools.InputWidth = Math.Clamp(_tools.PageWidth - x, 24, 360);
         _tools.InputHeight = Math.Max(18, height + 2);
         _tools.InputFontSize = Math.Clamp(height * .81, 10, 84);
+        _editComposition?.QueuePlacement();
     }
 
     private void ScrollToEditCaret()

@@ -12,7 +12,7 @@ namespace Jalium.Works.Word;
 
 internal readonly record struct WordPagePoint(int Page, double X, double Y);
 
-/// <summary>The read-only fixed-page part hosted by the Word editor template.</summary>
+/// <summary>Displays and optionally edits the Word document using fixed-page layout.</summary>
 public sealed partial class WordPageView : Control, IDisposable
 {
     private readonly PageTools _tools;
@@ -134,6 +134,7 @@ public sealed partial class WordPageView : Control, IDisposable
         if (request is null) return;
         if (_page != page)
         {
+            _editComposition?.Cancel();
             FinishTextDrag();
             if (_editing) _textLayout = null;
             else ReplaceImage(null);
@@ -217,7 +218,11 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private int PageIndex(FixedPageViewport view) => Math.Clamp(view.PageNumber, 1, _pages!.PageCount) - 1;
 
-    private void PageScrollChanged(object sender, ScrollChangedEventArgs e) => QueueRestoredViewport();
+    private void PageScrollChanged(object sender, ScrollChangedEventArgs e)
+    {
+        QueueRestoredViewport();
+        _editComposition?.QueuePlacement();
+    }
 
     private void QueueRestoredViewport()
     {
@@ -269,6 +274,14 @@ public sealed partial class WordPageView : Control, IDisposable
     private void NavigationKey(object sender, KeyEventArgs e)
     {
         if (_characterPanel?.IsKeyboardFocusWithin == true) return;
+        if (HasInputComposition)
+        {
+            if (e.Key == Key.Escape) _editComposition!.Cancel();
+            if (e.IsControlDown || e.Key is Key.Escape or Key.Tab or Key.Enter or Key.Back or Key.Delete or Key.F2 or
+                Key.Left or Key.Right or Key.Up or Key.Down or Key.Home or Key.End or Key.PageUp or Key.PageDown)
+                e.Handled = true;
+            return;
+        }
         if (PageEditingKey(e))
         {
             e.Handled = true;

@@ -80,6 +80,7 @@ public partial class WordEditor : DocumentPane
     public override void OnApplyTemplate()
     {
         UnbindInlineCellEditor();
+        UnbindBodyComposition();
         var previousPageView = _pageView;
         if (previousPageView is not null)
         {
@@ -154,6 +155,7 @@ public partial class WordEditor : DocumentPane
             SetPictureClipboardMenu(_editor);
             _editor.IsUndoEnabled = false;
         }
+        BindBodyComposition();
         BindInlineCellEditor();
         BindViewScroll(GetTemplateChild("PART_TextScroll") as ScrollViewer);
         OnZoomChanged();
@@ -350,6 +352,11 @@ public partial class WordEditor : DocumentPane
 
     public override bool TryCommitPendingInput()
     {
+        if (HasInputComposition)
+        {
+            Report?.Invoke("请先确认或取消当前的输入法选词。");
+            return false;
+        }
         if (!TryCommitInlineCell()) return false;
         _tables?.Commit();
         return _tools.PageBands.Commit() && _tools.Pictures.Commit();
@@ -456,6 +463,15 @@ public partial class WordEditor : DocumentPane
 
     private void HandleFormatShortcut(object sender, KeyEventArgs e)
     {
+        if (_bodyComposition?.IsComposing == true)
+        {
+            if (e.Key == Key.Escape)
+            {
+                _bodyComposition.Cancel();
+                e.Handled = true;
+            }
+            return;
+        }
         if (HandleSelectedCellKey(e)) return;
         if (e.Key == Key.Enter && CanEdit && Keyboard.Modifiers is ModifierKeys.Control or (ModifierKeys.Control | ModifierKeys.Shift))
         {
@@ -490,13 +506,20 @@ public partial class WordEditor : DocumentPane
     {
         if (_projecting || _applyingEdit || !CanEdit || _editor is WordTextCanvas { UpdatingInlineTableSpacing: true })
             return;
-        long now = Environment.TickCount64;
-        if (_typingGroup == Guid.Empty || now - _lastTypingTime > 850)
-            _typingGroup = Guid.NewGuid();
-        _lastTypingTime = now;
+        string? group = null;
+        if (_bodyComposition?.IsComposing == true || _bodyImeCommitPending)
+            _typingGroup = Guid.Empty;
+        else
+        {
+            long now = Environment.TickCount64;
+            if (_typingGroup == Guid.Empty || now - _lastTypingTime > 850)
+                _typingGroup = Guid.NewGuid();
+            _lastTypingTime = now;
+            group = _typingGroup.ToString("N");
+        }
         var hint = _revisionInput;
         _revisionInput = null;
-        Transfer(_typingGroup.ToString("N"), hint);
+        Transfer(group, hint);
     }
 
     private bool CanEdit => Session is { IsReadOnly: false } && _editor is not null && !IsPageViewOpen;
