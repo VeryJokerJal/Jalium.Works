@@ -231,8 +231,11 @@ public sealed partial class WordPageView : Control, IDisposable
         try
         {
             var frame = await ReadFrameAsync(pages, job, page + 1, zoom, request.Token).ConfigureAwait(false);
-            var image = theme == DocumentReadingTheme.Original ? frame.Image :
-                await Task.Run(() => ApplyReadingTheme(frame.Image, theme, request.Token), request.Token).ConfigureAwait(false);
+            var image = frame.Image;
+            if (job is not null)
+                image = await Task.Run(() => PreparePrintPreviewImage(frame.Image, request.Token), request.Token).ConfigureAwait(false);
+            else if (theme != DocumentReadingTheme.Original)
+                image = await Task.Run(() => ApplyReadingTheme(frame.Image, theme, request.Token), request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 bool sameLayout = ReferenceEquals(_textLayout, frame.TextLayout);
@@ -283,6 +286,21 @@ public sealed partial class WordPageView : Control, IDisposable
         var raster = await job.RenderPreviewAsync(number, width, token).ConfigureAwait(false);
         return new(new DecodedImage(raster.Pixels, raster.Width, raster.Height, raster.Width * 4, NativePixelFormat.Rgba8),
             width, paper.Height * scale, null);
+    }
+
+    private static DecodedImage PreparePrintPreviewImage(DecodedImage image, CancellationToken token)
+    {
+        // Word rasters use RGBA. The print preview window uploads native BGRA pixels.
+        var pixels = image.Pixels.ToArray();
+        for (int row = 0; row < image.Height; row++)
+        {
+            token.ThrowIfCancellationRequested();
+            int start = row * image.Stride;
+            int end = start + image.Width * 4;
+            for (int offset = start; offset < end; offset += 4)
+                (pixels[offset], pixels[offset + 2]) = (pixels[offset + 2], pixels[offset]);
+        }
+        return new DecodedImage(pixels, image.Width, image.Height, image.Stride, NativePixelFormat.Bgra8);
     }
 
     private static DecodedImage ApplyReadingTheme(DecodedImage image, DocumentReadingTheme theme, CancellationToken token)
