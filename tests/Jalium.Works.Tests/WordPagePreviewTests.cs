@@ -88,6 +88,40 @@ public sealed class WordPagePreviewTests
     }
 
     [Fact]
+    public async Task FitsEachPaperToTheSameViewportWidthWithoutChangingItsTextGeometry()
+    {
+        var portrait = TextParagraph.Create("Portrait page");
+        var landscape = TextParagraph.Create("Landscape page");
+        var document = new TextDocument(Guid.NewGuid(), [portrait, landscape], new(595, 842, 54, 54, 54, 54))
+        {
+            SectionBreaks = [new(portrait.Id, Page: new(842, 595, 54, 54, 54, 54))]
+        };
+        await using var word = WordSdk.FromDocument(document);
+        var preview = await WordSdk.OpenPagePreviewAsync(word);
+        Assert.Equal(2, preview.PageCount);
+
+        const double viewportWidth = 417;
+        for (int number = 1; number <= preview.PageCount; number++)
+        {
+            var standard = await preview.RenderPageAsync(number);
+            double zoom = preview.GetFitWidthZoom(number, viewportWidth);
+            var fitted = await preview.RenderPageAsync(number, zoom);
+
+            Assert.Equal(viewportWidth, fitted.DisplayWidth, 7);
+            Assert.Equal(viewportWidth * standard.TextLayout.Bounds.Height / standard.TextLayout.Bounds.Width, fitted.DisplayHeight, 7);
+            Assert.Same(standard.TextLayout, fitted.TextLayout);
+            Assert.Equal(preview.GetPageBounds(number), fitted.TextLayout.Bounds);
+        }
+        Assert.NotEqual(preview.GetFitWidthZoom(1, viewportWidth), preview.GetFitWidthZoom(2, viewportWidth));
+        Assert.Equal(.05, preview.GetFitWidthZoom(1, .5));
+        Assert.Equal(8, preview.GetFitWidthZoom(1, 100_000));
+        Assert.Throws<ArgumentOutOfRangeException>(() => preview.GetFitWidthZoom(1, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => preview.GetFitWidthZoom(1, double.NaN));
+        Assert.Throws<ArgumentOutOfRangeException>(() => preview.GetFitWidthZoom(1, double.PositiveInfinity));
+        Assert.Throws<ArgumentOutOfRangeException>(() => preview.GetFitWidthZoom(3, viewportWidth));
+    }
+
+    [Fact]
     public async Task KeepsTheRequestedRevisionAndObservesCancellation()
     {
         var paragraph = TextParagraph.Create("Original");

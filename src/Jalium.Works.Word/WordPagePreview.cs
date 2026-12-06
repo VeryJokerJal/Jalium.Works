@@ -37,6 +37,8 @@ public sealed class WordPagePreviewFrame
 /// <summary>Renders physical pages on demand from an immutable Word revision.</summary>
 public sealed partial class WordPagePreview
 {
+    private const double MinimumZoom = .05;
+    private const double MaximumZoom = 8;
     private const int CachedPageLimit = 3;
     private const long CacheByteLimit = 64L * 1024 * 1024;
 
@@ -81,6 +83,18 @@ public sealed partial class WordPagePreview
         return new(0, 0, page.Width, page.Height);
     }
 
+    /// <summary>Returns the supported zoom closest to fitting the page within a width in device-independent pixels.</summary>
+    /// <param name="pageNumber">The physical page number, starting at one.</param>
+    /// <param name="availableWidth">The width available to the paper, excluding any viewer gutters.</param>
+    public double GetFitWidthZoom(int pageNumber, double availableWidth)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThanOrEqual(availableWidth, 0);
+        if (!double.IsFinite(availableWidth))
+            throw new ArgumentOutOfRangeException(nameof(availableWidth));
+        double paperWidth = GetPageBounds(pageNumber).Width;
+        return Math.Clamp(availableWidth / (paperWidth * DisplayScale(paperWidth, 1)), MinimumZoom, MaximumZoom);
+    }
+
     /// <summary>Plans the printable sides. Including revision marks paginates the marked view of this revision.</summary>
     public WordPrintJob CreatePrintJob(WordPrintOptions? options = null) => PreparePrintJob(options ?? new(), default);
 
@@ -106,7 +120,7 @@ public sealed partial class WordPagePreview
         CancellationToken cancellationToken = default)
     {
         ValidatePageNumber(pageNumber);
-        if (!double.IsFinite(zoom) || zoom is < .05 or > 8)
+        if (!double.IsFinite(zoom) || zoom is < MinimumZoom or > MaximumZoom)
             throw new ArgumentOutOfRangeException(nameof(zoom));
         return await UsePageAsync(pageNumber, (page, token) => Task.FromResult(RenderPage(page, zoom, token)),
             cancellationToken).ConfigureAwait(false);

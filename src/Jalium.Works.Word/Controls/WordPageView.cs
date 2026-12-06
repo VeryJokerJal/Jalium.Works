@@ -1,10 +1,13 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using Jalium.UI;
+using Jalium.UI.Automation;
+using Jalium.UI.Automation.Peers;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.UI.Media.Imaging;
+using Jalium.UI.Threading;
 using Jalium.Works.Engine;
 using Jalium.Works.Sdk;
 
@@ -13,6 +16,8 @@ namespace Jalium.Works.Word;
 internal readonly record struct WordPagePoint(int Page, double X, double Y);
 
 /// <summary>Displays and optionally edits the Word document using fixed-page layout.</summary>
+[TemplatePart(Name = "PART_PageScroll", Type = typeof(ScrollViewer))]
+[TemplatePart(Name = "PART_PagePaper", Type = typeof(Border))]
 public sealed partial class WordPageView : Control, IDisposable
 {
     private readonly PageTools _tools;
@@ -24,10 +29,16 @@ public sealed partial class WordPageView : Control, IDisposable
     private TextBox? _pageInput;
     private Image? _pageImage;
     private ScrollViewer? _scroll;
+    private ScrollViewerAutomationPeer? _scrollPeer;
     private int _page;
     private int? _outlinePage;
-    private FixedPageViewport? _restoredViewport;
+    private (FixedPageViewport View, double? Zoom)? _restoredViewport;
+    private readonly DispatcherTimer _fitTimer = new() { Interval = TimeSpan.FromMilliseconds(75) };
+    private Border? _pagePaper;
     private double _zoom = 1;
+    private double? _requestedZoom, _renderedZoom;
+    private int _renderedPage = -1;
+    private bool _fitPageWidth;
     private bool _disposed;
 
     static WordPageView() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WordPageView),
@@ -41,6 +52,7 @@ public sealed partial class WordPageView : Control, IDisposable
         _tools = new PageTools(this);
         DataContext = _tools;
         PreviewKeyDown += NavigationKey;
+        _fitTimer.Tick += OnFitTimer;
     }
 
     internal event EventHandler? Dismissed;
@@ -58,16 +70,36 @@ public sealed partial class WordPageView : Control, IDisposable
             surface.DataContext = _tools;
         _pageInput = GetTemplateChild("PART_PageInput") as TextBox;
         _scroll = GetTemplateChild("PART_PageScroll") as ScrollViewer;
+        _scrollPeer = null;
+        _pagePaper = GetTemplateChild("PART_PagePaper") as Border;
         if (_scroll is not null) _scroll.ScrollChanged += PageScrollChanged;
         _pageImage = GetTemplateChild("PART_PageImage") as Image;
         if (_pageInput is not null) _pageInput.KeyDown += PageNumberKey;
         if (_pageImage is not null) _pageImage.MouseLeftButtonDown += PressedPagePoint;
         BindEditInput();
         BindCharacterFields();
+        _tools.RefreshFitWidth();
+        QueueFitWidth();
         QueueRestoredViewport();
     }
 
+    protected override AutomationPeer OnCreateAutomationPeer() => new PageViewPeer(this);
+
+    private sealed class PageViewPeer(WordPageView owner) : FrameworkElementAutomationPeer(owner)
+    {
+        protected override AutomationControlType GetAutomationControlTypeCore() => AutomationControlType.Pane;
+        protected override string GetClassNameCore() => nameof(WordPageView);
+
+        protected override string GetNameCore() => "页面阅读区域";
+
+        protected override object? GetPatternCore(PatternInterface patternInterface) =>
+            patternInterface == PatternInterface.Scroll && owner._scroll is { } scroll
+                ? owner._scrollPeer ??= new ScrollViewerAutomationPeer(scroll)
+                : base.GetPatternCore(patternInterface);
+    }
+
     internal int CurrentPageNumber => _page + 1;
+    internal double DisplayedZoom => _renderedZoom ?? _zoom;
     private int PageCount => _printJob?.SideCount ?? _pages?.PageCount ?? 0;
 
     internal WordPagePreview? GetPreparedPreview(DocumentSnapshot snapshot) =>
@@ -93,11 +125,52 @@ public sealed partial class WordPageView : Control, IDisposable
         if (snapshot is not null) _ = LoadAsync(snapshot, page);
     }
 
-    internal void SetZoom(double zoom)
+    internal void SetScale(double zoom, bool fitPageWidth)
     {
-        if (_disposed || zoom == _zoom) return;
+        if (_disposed || (zoom == _zoom && fitPageWidth == _fitPageWidth)) return;
         _zoom = zoom;
-        if (_pages is not null) _ = RenderAsync(_page);
+        _fitPageWidth = fitPageWidth;
+        _fitTimer.Stop();
+        _tools.RefreshFitWidth();
+        RefreshScale();
+    }
+
+    private double ResolveZoom(WordPagePreview pages, int page)
+    {
+        if (!_fitPageWidth || _printJob is not null || _scroll is not { ViewportWidth: > 0 } scroll)
+            return _zoom;
+        var insets = PageInsets();
+        double available = Math.Floor(scroll.ViewportWidth - insets.Left - insets.Right - 1);
+        return available > 0 ? pages.GetFitWidthZoom(page + 1, available) : _zoom;
+    }
+
+    private Thickness PageInsets()
+    {
+        if (_pagePaper is not { } paper) return default;
+        var margin = paper.Margin;
+        var edge = paper.BorderThickness;
+        var padding = paper.Padding;
+        return new(margin.Left + edge.Left + padding.Left, margin.Top + edge.Top + padding.Top,
+            margin.Right + edge.Right + padding.Right, margin.Bottom + edge.Bottom + padding.Bottom);
+    }
+
+    private void QueueFitWidth()
+    {
+        if (!_fitPageWidth || _disposed || _printJob is not null || _scroll is not { ViewportWidth: > 0 }) return;
+        _fitTimer.Stop();
+        _fitTimer.Start();
+    }
+
+    private void OnFitTimer(object? sender, EventArgs e)
+    {
+        _fitTimer.Stop();
+        RefreshScale();
+    }
+
+    private void RefreshScale()
+    {
+        if (_pages is { } pages && _requestedZoom != ResolveZoom(pages, _page))
+            _ = RenderAsync(_page, scaleOnly: true);
     }
 
     private async Task LoadAsync(DocumentSnapshot snapshot, int page, TextRangePoint? focus = null, bool refreshEdit = false)
@@ -113,7 +186,7 @@ public sealed partial class WordPageView : Control, IDisposable
             {
                 _pages = loaded;
                 int requested = loaded.FocusPage is { } anchorPage ? anchorPage - 1 :
-                    _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view) : page);
+                    _outlinePage ?? (_restoredViewport is { } view ? PageIndex(view.View) : page);
                 _outlinePage = null;
                 _ = RenderAsync(Math.Min(requested, loaded.PageCount - 1));
             }).ConfigureAwait(false);
@@ -126,7 +199,7 @@ public sealed partial class WordPageView : Control, IDisposable
         }
     }
 
-    private async Task RenderAsync(int page)
+    private async Task RenderAsync(int page, bool scaleOnly = false)
     {
         if (_pages is not { } pages) return;
         var job = _printJob;
@@ -140,13 +213,23 @@ public sealed partial class WordPageView : Control, IDisposable
             else ReplaceImage(null);
         }
         _page = page;
-        UpdateNavigation();
-        if (!_editing || _tools.PageImage is null) _tools.Message = "正在渲染页面…";
+        if (!scaleOnly) UpdateNavigation();
+        if (_tools.PageImage is null) _tools.Message = "正在渲染页面…";
+        double zoom = ResolveZoom(pages, page);
+        _requestedZoom = zoom;
         try
         {
-            var frame = await ReadFrameAsync(pages, job, page + 1, _zoom, request.Token).ConfigureAwait(false);
+            var frame = await ReadFrameAsync(pages, job, page + 1, zoom, request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
+                bool sameLayout = ReferenceEquals(_textLayout, frame.TextLayout);
+                if (_restoredViewport is null && _renderedPage == page && _renderedZoom is { } previousZoom &&
+                    previousZoom != zoom && _tools.PageImage is not null)
+                {
+                    _restoredViewport = (new FixedPageViewport(page + 1, EditorViewport.Capture(_scroll)), previousZoom);
+                }
+                _renderedPage = page;
+                _renderedZoom = zoom;
                 _tools.PageWidth = frame.Width;
                 _tools.PageHeight = frame.Height;
                 _textLayout = frame.TextLayout;
@@ -156,11 +239,13 @@ public sealed partial class WordPageView : Control, IDisposable
                     _restoreFormattingSelection = [];
                 }
                 ReplaceImage(BitmapImage.FromDecodedImage(frame.Image));
-                RestoreEditCaret();
+                if (!scaleOnly || !sameLayout) RestoreEditCaret();
                 RefreshCharacterFormatting();
                 _tools.RefreshEditing();
                 _tools.Message = "";
                 ApplyRestoredViewport();
+                _tools.RefreshFitWidth();
+                EditingHost?.NotifyDisplayedZoom();
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -206,13 +291,16 @@ public sealed partial class WordPageView : Control, IDisposable
         else Navigate(pageNumber - 1);
     }
 
-    internal FixedPageViewport CaptureViewport() => _restoredViewport ?? new(_page + 1, EditorViewport.Capture(_scroll));
+    internal (FixedPageViewport View, double Zoom) CaptureViewport() =>
+        _restoredViewport is { } pending
+            ? (pending.View, pending.Zoom ?? _zoom)
+            : (new(_page + 1, EditorViewport.Capture(_scroll)), DisplayedZoom);
 
-    internal void RestoreViewport(FixedPageViewport view)
+    internal void RestoreViewport(FixedPageViewport view, double? capturedZoom)
     {
         if (_snapshot is null) return;
         _outlinePage = null;
-        _restoredViewport = view;
+        _restoredViewport = (view, capturedZoom is >= .05 and <= 8 ? capturedZoom : null);
         if (_pages is not null) _ = RenderAsync(PageIndex(view));
     }
 
@@ -220,6 +308,7 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void PageScrollChanged(object sender, ScrollChangedEventArgs e)
     {
+        if (e.ViewportWidthChange != 0) QueueFitWidth();
         QueueRestoredViewport();
         _editComposition?.QueuePlacement();
     }
@@ -231,13 +320,21 @@ public sealed partial class WordPageView : Control, IDisposable
 
     private void ApplyRestoredViewport()
     {
-        if (_restoredViewport is not { } view || _tools.PageImage is null || _tools.Message.Length != 0 ||
-            _scroll is not { } scroll) return;
+        if (_restoredViewport is not { } pending || _tools.PageImage is null || _tools.Message.Length != 0 ||
+            _renderedPage != _page || _renderedZoom != _requestedZoom || _scroll is not { } scroll) return;
         scroll.UpdateLayout();
         if (!EditorViewport.CanApply(scroll)) return;
         _restoredViewport = null;
-        view.Scroll.Apply(scroll);
+
+        var position = pending.View.Scroll;
+        double ratio = pending.Zoom is { } zoom ? DisplayedZoom / zoom : 1;
+        var insets = PageInsets();
+        new EditorViewport(ScaleOffset(position.HorizontalOffset, insets.Left, ratio),
+            ScaleOffset(position.VerticalOffset, insets.Top, ratio)).Apply(scroll);
     }
+
+    private static double ScaleOffset(double offset, double gutter, double ratio) =>
+        offset <= gutter ? offset : gutter + (offset - gutter) * ratio;
 
     private void PressedPagePoint(object sender, MouseButtonEventArgs args)
     {
@@ -356,6 +453,9 @@ public sealed partial class WordPageView : Control, IDisposable
     {
         _layoutRequest.Cancel();
         _pageRequest.Cancel();
+        _fitTimer.Stop();
+        _requestedZoom = _renderedZoom = null;
+        _renderedPage = -1;
         StopPageEditing();
         ResetTextPage();
         _showHiddenText = false;
@@ -372,6 +472,7 @@ public sealed partial class WordPageView : Control, IDisposable
         _scroll?.ScrollToHorizontalOffset(0);
         _tools.Message = "";
         UpdateNavigation();
+        EditingHost?.NotifyDisplayedZoom();
     }
 
     public void Dispose()
@@ -412,6 +513,10 @@ public sealed partial class WordPageView : Control, IDisposable
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             ShowStatistics = new(() => owner.EditingHost?.ToggleStatistics(), () => StatisticsVisibility == Visibility.Visible);
             FindText = new(() => owner.EditingHost?.Find(), () => FindVisibility == Visibility.Visible);
+            ToggleFitWidth = new(() =>
+            {
+                if (owner.EditingHost is { } editor) editor.FitPageWidth = !editor.FitPageWidth;
+            }, () => FitWidthVisibility == Visibility.Visible);
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
             ToggleRectangle = new(owner.ToggleRectangleSelection, () => owner._textLayout is not null && PageImage is not null);
         }
@@ -434,6 +539,11 @@ public sealed partial class WordPageView : Control, IDisposable
         public WorksCommand Dismiss { get; }
         public WorksCommand ShowStatistics { get; }
         public WorksCommand FindText { get; }
+        public WorksCommand ToggleFitWidth { get; }
+        public bool FitsWidth => _owner._fitPageWidth;
+        public Visibility FitWidthVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost is not null &&
+            _owner._scroll is not null);
+        public string FitWidthHint => FitsWidth ? $"适应宽度（{_owner.DisplayedZoom:P0}）" : "使页面随阅读区域宽度缩放";
         public Visibility FindVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost is not null && _owner._snapshot is not null);
         public Visibility StatisticsVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost?.CanShowStatistics == true);
         public WorksCommand CopySelection { get; }
@@ -472,8 +582,17 @@ public sealed partial class WordPageView : Control, IDisposable
         }
         public Visibility MessageVisibility => UiState.Visible(Message.Length > 0);
 
+        internal void RefreshFitWidth()
+        {
+            Notify(nameof(FitsWidth));
+            Notify(nameof(FitWidthVisibility));
+            Notify(nameof(FitWidthHint));
+            ToggleFitWidth.Requery();
+        }
+
         internal void UpdateCommands()
         {
+            RefreshFitWidth();
             Previous.Requery();
             Next.Requery();
             RefreshEditing();

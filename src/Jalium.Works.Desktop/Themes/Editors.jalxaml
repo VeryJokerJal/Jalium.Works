@@ -247,7 +247,8 @@
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE738;" Width="29" Height="29"
                                   Command="{Binding ZoomOutCommand}" automation:AutomationProperties.Name="缩小" ToolTip="缩小" />
                 <widgets:WorkButton Content="{Binding ZoomLabel}" Command="{Binding ZoomResetCommand}" Height="28" Padding="9,0"
-                                  automation:AutomationProperties.Name="重置缩放" ToolTip="重置缩放" />
+                                  automation:AutomationProperties.Name="重置缩放" automation:AutomationProperties.HelpText="{Binding ZoomLabel}"
+                                  ToolTip="重置缩放" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE710;" Width="29" Height="29"
                                   Command="{Binding ZoomInCommand}" automation:AutomationProperties.Name="放大" ToolTip="放大" />
               </StackPanel>

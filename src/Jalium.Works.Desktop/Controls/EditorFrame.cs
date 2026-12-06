@@ -59,6 +59,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         {
             workspace.BindProofingDictionary(word);
             word.PersonalProofingWordAdded += OnProofingWordAdded;
+            word.DisplayedZoomChanged += OnZoomChanged;
             word.FileLinkRequested += OpenWordFileLink;
         }
         if (Editor is PdfReader reader)
@@ -107,9 +108,9 @@ internal sealed class DocumentTab : Bindable, IDisposable
         ValidatePdfCommand = new(() => _ = _workspace.Run(() => _workspace.ValidatePdfAsync(this)), () => !Busy);
         PreviewCommand = new(() => _ = _workspace.Run(() => _workspace.PreviewAsync(this)), () => !Busy);
         NoticesCommand = new(() => _ = _workspace.Run(() => _workspace.ShowNoticesAsync(this)));
-        ZoomOutCommand = new(() => ChangeZoom(-0.1), () => Editor.Zoom > 0.5);
-        ZoomInCommand = new(() => ChangeZoom(0.1), () => Editor.Zoom < 2.0);
-        ZoomResetCommand = new(() => Editor.Zoom = 1);
+        ZoomOutCommand = new(() => ChangeZoom(-0.1), () => DisplayedZoom > 0.5);
+        ZoomInCommand = new(() => ChangeZoom(0.1), () => DisplayedZoom < 2.0);
+        ZoomResetCommand = new(() => SetManualZoom(1));
         NewWorkbookWindowCommand = new(() => _ = _workspace.Run(() => _workspace.NewWorkbookWindowAsync(this)),
             () => Kind == DocumentKind.Workbook && !Busy && Session.GetWorkbookWindows().Length < WorkbookWindowViews.MaximumWindows);
         LinkWorkbookScrollCommand = new(Document.ToggleScrollLink, () => !Busy && Document.Views.Skip(1).Any());
@@ -186,7 +187,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public string SelectionSummary => Editor.ViewSelectionSummary;
     public string SelectionDetails => Editor.ViewSelectionDetails;
     public Visibility SelectionSummaryVisibility => WorkspaceModel.Visible(SelectionSummary.Length != 0);
-    public string ZoomLabel => $"{Editor.Zoom:P0}";
+    private double DisplayedZoom => Editor is WordEditor word ? word.DisplayedZoom : Editor.Zoom;
+    public string ZoomLabel => $"{DisplayedZoom:P0}";
     public Visibility EditingVisibility => WorkspaceModel.Visible(!Session.IsReadOnly);
     public Visibility ExportVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf);
     public Visibility PdfValidationVisibility => WorkspaceModel.Visible(Kind == DocumentKind.Pdf);
@@ -298,7 +300,14 @@ internal sealed class DocumentTab : Bindable, IDisposable
         ZoomOutCommand.Requery();
     }
 
-    private void ChangeZoom(double delta) => Editor.Zoom = Math.Round(Editor.Zoom + delta, 2);
+    private void ChangeZoom(double delta) => SetManualZoom(Math.Round(DisplayedZoom + delta, 2));
+
+    private void SetManualZoom(double zoom)
+    {
+        Editor.Zoom = zoom;
+        if (Editor is WordEditor { PageViewVisibility: Visibility.Visible } word)
+            word.FitPageWidth = false;
+    }
 
     internal void Undo()
     {
@@ -327,6 +336,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         if (Editor is WordEditor word)
         {
             word.PersonalProofingWordAdded -= OnProofingWordAdded;
+            word.DisplayedZoomChanged -= OnZoomChanged;
             word.FileLinkRequested -= OpenWordFileLink;
         }
         if (Editor is PdfReader reader)

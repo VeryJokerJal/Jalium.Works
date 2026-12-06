@@ -9,7 +9,14 @@ public readonly record struct WordCaretLocation(Guid ParagraphId, int ParagraphN
 
 /// <summary>The zoom, body viewport and optional fixed-page view of one Word editor.</summary>
 public sealed record WordViewState(double Zoom, EditorViewport Body, WordCaretLocation? Caret = null,
-    FixedPageViewport? Pages = null);
+    FixedPageViewport? Pages = null)
+{
+    /// <summary>Whether the fixed-page view follows the reading viewport width.</summary>
+    public bool FitPageWidth { get; init; }
+
+    /// <summary>The magnification at which the fixed-page scroll offsets were captured.</summary>
+    public double? PageViewZoom { get; init; }
+}
 
 [TemplatePart(Name = "PART_TextScroll", Type = typeof(ScrollViewer))]
 public partial class WordEditor
@@ -31,7 +38,11 @@ public partial class WordEditor
                     break;
                 }
         var pages = IsPageViewOpen && !_showingMergePreview ? _pageView?.CaptureViewport() : null;
-        return new(Zoom, EditorViewport.Capture(_bodyScroll), caret, pages);
+        return new(Zoom, EditorViewport.Capture(_bodyScroll), caret, pages?.View)
+        {
+            FitPageWidth = FitPageWidth,
+            PageViewZoom = pages?.Zoom
+        };
     }
 
     /// <summary>Restores a view of the current session, deferring placement until its template is laid out.</summary>
@@ -40,6 +51,7 @@ public partial class WordEditor
         ArgumentNullException.ThrowIfNull(view);
         if (Session is null || !TryCommitPendingInput()) return false;
         Zoom = view.Zoom;
+        FitPageWidth = view.FitPageWidth;
         _restoredView = view with { Zoom = Zoom };
         QueueRestoredView();
         return true;
@@ -78,7 +90,7 @@ public partial class WordEditor
             _showingMergePreview = false;
             SetPageViewOpen(true);
             pageView.SetSnapshot(session.Snapshot);
-            pageView.RestoreViewport(pages);
+            pageView.RestoreViewport(pages, view.PageViewZoom);
             if (_editor.IsKeyboardFocusWithin) pageView.Focus();
             _tools.Refresh();
         }

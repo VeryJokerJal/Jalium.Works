@@ -69,6 +69,20 @@ public partial class WordEditor : DocumentPane
         typeof(WordEditor), new PropertyMetadata(new Thickness(75.6)));
     public static readonly DependencyProperty PageViewVisibilityProperty = DependencyProperty.Register(nameof(PageViewVisibility), typeof(Visibility),
         typeof(WordEditor), new PropertyMetadata(Visibility.Collapsed));
+    /// <summary>Identifies the preference for sizing fixed pages to the reading viewport.</summary>
+    public static readonly DependencyProperty FitPageWidthProperty = DependencyProperty.Register(nameof(FitPageWidth), typeof(bool),
+        typeof(WordEditor), new PropertyMetadata(false, OnFitPageWidthChanged));
+
+    /// <summary>Gets or sets whether fixed pages follow the available width. Zoom retains the manual level.</summary>
+    public bool FitPageWidth { get => (bool)GetValue(FitPageWidthProperty)!; set => SetValue(FitPageWidthProperty, value); }
+
+    /// <summary>The magnification currently displayed, including viewport-based zoom in fixed-page view.</summary>
+    public double DisplayedZoom => IsPageViewOpen ? _pageView?.DisplayedZoom ?? Zoom : Zoom;
+
+    /// <summary>Raised when the displayed magnification changes.</summary>
+    public event EventHandler? DisplayedZoomChanged;
+    private double _lastDisplayedZoom = 1;
+
     public double PaperWidth { get => (double)GetValue(PaperWidthProperty)!; private set => SetValue(PaperWidthProperty, value); }
     public double PaperHeight { get => (double)GetValue(PaperHeightProperty)!; private set => SetValue(PaperHeightProperty, value); }
     public Thickness PaperPadding { get => (Thickness)GetValue(PaperPaddingProperty)!; private set => SetValue(PaperPaddingProperty, value); }
@@ -332,7 +346,23 @@ public partial class WordEditor : DocumentPane
     {
         if (_paper is not null)
             _paper.LayoutTransform = Zoom == 1 ? null : new ScaleTransform(Zoom, Zoom);
-        _pageView?.SetZoom(Zoom);
+        _pageView?.SetScale(Zoom, FitPageWidth);
+        NotifyDisplayedZoom();
+    }
+
+    private static void OnFitPageWidthChanged(DependencyObject sender, DependencyPropertyChangedEventArgs args)
+    {
+        var editor = (WordEditor)sender;
+        editor._pageView?.SetScale(editor.Zoom, (bool)args.NewValue!);
+        editor.NotifyDisplayedZoom();
+    }
+
+    internal void NotifyDisplayedZoom()
+    {
+        double zoom = DisplayedZoom;
+        if (_lastDisplayedZoom == zoom) return;
+        _lastDisplayedZoom = zoom;
+        DisplayedZoomChanged?.Invoke(this, EventArgs.Empty);
     }
 
     public override void Activate()
@@ -431,6 +461,7 @@ public partial class WordEditor : DocumentPane
         }
         _tools.RefreshMode();
         UpdateChapterAvailability();
+        NotifyDisplayedZoom();
     }
 
     private void InsertTable()

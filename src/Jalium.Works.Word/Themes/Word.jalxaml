@@ -2855,47 +2855,52 @@
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="0,0,0,1" Padding="14,7">
-            <Grid>
-              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-              <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="页面视图" FontSize="15" VerticalAlignment="Center" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="统计" Command="{Binding ShowStatistics}" Visibility="{Binding StatisticsVisibility}"
-                                AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" Height="29" Padding="8,0" Margin="10,0,0,0" />
+                                AccessibleName="字数统计" ToolTip="字数统计（Ctrl+Shift+G）" Height="32" Padding="8,0" Margin="10,0,0,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="查找" Command="{Binding FindText}" Visibility="{Binding FindVisibility}"
-                                AccessibleName="页面内查找" ToolTip="查找（Ctrl+F）" Height="29" Padding="8,0" Margin="5,0,0,0" />
+                                AccessibleName="页面内查找" ToolTip="查找（Ctrl+F）" Height="32" Padding="8,0" Margin="5,0,0,0" />
               </StackPanel>
-              <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="7,0">
-                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}"
+              <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="适应宽度" Height="32" Padding="9,0"
+                              Command="{Binding ToggleFitWidth}" IsCurrent="{Binding FitsWidth}" Visibility="{Binding FitWidthVisibility}"
+                              AccessibleName="适应宽度" ToolTip="{Binding FitWidthHint}"
+                              automation:AutomationProperties.HelpText="{Binding FitWidthHint}" />
+              <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Command="{Binding Previous}" Width="31" Height="32"
                                 AccessibleName="上一页版式" ToolTip="上一页（Page Up）" />
-                <TextBox x:Name="PART_PageInput" Style="{StaticResource Works.Field}" Width="52" Height="31" Margin="5,0,0,0"
+                <TextBox x:Name="PART_PageInput" Style="{StaticResource Works.Field}" Width="48" Height="32" Margin="3,0,0,0"
                          TextAlignment="Center" MaxLength="7" Text="{Binding PageNumber, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                          automation:AutomationProperties.Name="页面视图页码" />
                 <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding PageCount}" Margin="6,0,5,0" VerticalAlignment="Center" />
-                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}"
+                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}" Width="31" Height="32"
                                 AccessibleName="下一页版式" ToolTip="下一页（Page Down）" />
               </StackPanel>
-              <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+              <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="矩形选区"
                                 Command="{Binding ToggleRectangle}" IsCurrent="{Binding RectangularSelection}"
                                 AccessibleName="{Binding RectangleSelectionName}" ToolTip="拖动框选文字，按 Ctrl 追加选区"
-                                Height="31" Padding="9,0" Margin="0,0,5,0" />
+                                Height="32" Padding="9,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="复制" Command="{Binding CopySelection}"
-                                AccessibleName="复制页面选区" ToolTip="{Binding CopyHint}" Height="31" Padding="9,0" Margin="0,0,5,0" />
+                                AccessibleName="复制页面选区" ToolTip="{Binding CopyHint}" Height="32" Padding="9,0" />
+              </WrapPanel>
+              <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE70F;" Content="{Binding EditLabel}"
                                 AccessibleName="{Binding EditLabel}" Command="{Binding ToggleEdit}" IsCurrent="{Binding Editing}"
-                                Visibility="{Binding EditVisibility}" Height="31" Padding="9,0" Margin="0,0,5,0" />
+                                Visibility="{Binding EditVisibility}" Height="32" Padding="9,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="字符格式" Command="{Binding Character.TogglePanel}"
                                 IsCurrent="{Binding Character.PanelOpen}" Visibility="{Binding Character.ButtonVisibility}"
-                                AccessibleName="字符格式" Height="31" Padding="9,0" Margin="0,0,5,0" />
+                                AccessibleName="字符格式" Height="32" Padding="9,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="连续编辑" Command="{Binding Dismiss}"
-                                AccessibleName="返回连续编辑" Height="31" Padding="9,0" ToolTip="返回连续编辑（Esc）" />
-              </StackPanel>
-            </Grid>
+                                AccessibleName="返回连续编辑" Height="32" Padding="9,0" ToolTip="返回连续编辑（Esc）" />
+              </WrapPanel>
+            </WrapPanel>
           </Border>
           <Border x:Name="PART_CharacterPanel" Grid.Row="1" Visibility="{Binding Character.PanelVisibility}"
                   Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
-            <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
-              <StackPanel Orientation="Horizontal" Margin="14,6,14,6">
+            <ScrollViewer HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" IsOverlayScrollBarEnabled="True" MaxHeight="152">
+              <WrapPanel Margin="14,6" HorizontalSpacing="4" VerticalSpacing="4">
                 <TextBox x:Name="PART_CharacterFont" Style="{StaticResource Works.Field}" Width="144" Height="31"
                          Text="{Binding Character.Font, Mode=OneWay}" PlaceholderText="字体" MaxLength="255" Margin="0,0,5,0"
                          ToolTip="输入字体名称后按 Enter" automation:AutomationProperties.Name="字体名称" />
@@ -2911,11 +2916,12 @@
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="下划线"
                                 IsCurrent="{Binding Character.IsUnderlined}" Command="{Binding Character.Underline}"
                                 AccessibleName="下划线" ToolTip="下划线（Ctrl+U）" Margin="0,0,9,0" />
-                <Border Width="1" Height="19" Background="{DynamicResource Works.Line}" Margin="0,0,9,0" />
-                <TextBlock Text="颜色" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,5,0" />
-                <TextBox x:Name="PART_CharacterColor" Style="{StaticResource Works.Field}" Width="88" Height="31"
-                         Text="{Binding Character.Color, Mode=OneWay}" PlaceholderText="#RRGGBB" MaxLength="7" Margin="0,0,5,0"
-                         ToolTip="输入颜色后按 Enter" automation:AutomationProperties.Name="文字颜色" />
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="颜色" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                  <TextBox x:Name="PART_CharacterColor" Style="{StaticResource Works.Field}" Width="88" Height="31"
+                           Text="{Binding Character.Color, Mode=OneWay}" PlaceholderText="#RRGGBB" MaxLength="7"
+                           ToolTip="输入颜色后按 Enter" automation:AutomationProperties.Name="文字颜色" />
+                </StackPanel>
                 <ComboBox Style="{StaticResource Works.PictureSelect}" Width="103" Height="31" Margin="0,0,9,0"
                           ItemsSource="{Binding Character.Highlights}" SelectedItem="{Binding Character.Highlight, Mode=TwoWay}"
                           ToolTip="高亮颜色" automation:AutomationProperties.Name="高亮颜色">
@@ -2929,31 +2935,32 @@
                     </DataTemplate>
                   </ComboBox.ItemTemplate>
                 </ComboBox>
-                <Border Width="1" Height="19" Background="{DynamicResource Works.Line}" Margin="0,0,9,0" />
-                <TextBlock Text="字距" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,5,0" />
-                <TextBox x:Name="PART_CharacterSpacing" Style="{StaticResource Works.Field}" Width="60" Height="31"
-                         Text="{Binding Character.Spacing, Mode=OneWay}" PlaceholderText="磅" MaxLength="12" Margin="0,0,9,0"
-                         ToolTip="正值扩展字距，负值收紧，按 Enter 应用" automation:AutomationProperties.Name="字距" />
+                <StackPanel Orientation="Horizontal">
+                  <TextBlock Text="字距" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center" Margin="0,0,5,0" />
+                  <TextBox x:Name="PART_CharacterSpacing" Style="{StaticResource Works.Field}" Width="60" Height="31"
+                           Text="{Binding Character.Spacing, Mode=OneWay}" PlaceholderText="磅" MaxLength="12"
+                           ToolTip="正值扩展字距，负值收紧，按 Enter 应用" automation:AutomationProperties.Name="字距" />
+                </StackPanel>
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Width="33" Height="31" Padding="4,0" Content="x²"
                                 IsCurrent="{Binding Character.IsSuperscript}" Command="{Binding Character.Superscript}"
                                 AccessibleName="上标" ToolTip="上标" Margin="0,0,4,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Width="33" Height="31" Padding="4,0" Content="x₂"
                                 IsCurrent="{Binding Character.IsSubscript}" Command="{Binding Character.Subscript}"
                                 AccessibleName="下标" ToolTip="下标" Margin="0,0,9,0" />
-                <Border Width="1" Height="19" Background="{DynamicResource Works.Line}" Margin="0,0,9,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="隐藏"
                                 IsCurrent="{Binding Character.IsHidden}" Command="{Binding Character.Hide}"
                                 AccessibleName="隐藏文字" ToolTip="设置选区的隐藏属性" Margin="0,0,5,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="31" Content="显示隐藏文字"
                                 IsCurrent="{Binding Character.ShowingHiddenText}" Command="{Binding Character.Reveal}"
                                 AccessibleName="显示隐藏文字" ToolTip="在编辑页面中显示隐藏文字" />
-              </StackPanel>
+              </WrapPanel>
             </ScrollViewer>
           </Border>
-          <ScrollViewer Grid.Row="2" x:Name="PART_PageScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto">
-            <Grid Margin="24,20,24,24">
-              <Border HorizontalAlignment="Center" VerticalAlignment="Top" BorderBrush="{DynamicResource Works.Line}"
-                      BorderThickness="1" Background="White" Visibility="{Binding ImageVisibility}">
+          <ScrollViewer Grid.Row="2" x:Name="PART_PageScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                        IsOverlayScrollBarEnabled="True">
+            <Grid>
+              <Border x:Name="PART_PagePaper" Margin="24,20,24,24" HorizontalAlignment="Center" VerticalAlignment="Top"
+                      BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="White" Visibility="{Binding ImageVisibility}">
                 <Grid Width="{Binding PageWidth}" Height="{Binding PageHeight}" ClipToBounds="True">
                   <Image x:Name="PART_PageImage" Source="{Binding PageImage}" Stretch="Uniform"
                          automation:AutomationProperties.Name="{Binding PageLabel}" />
