@@ -775,7 +775,7 @@ public sealed partial class SlideArtwork : FrameworkElement
                 bool rotated = item.Rotation != 0;
                 if (rotated) context.PushTransform(new RotateTransform(item.Rotation, frame.Left + frame.Width / 2, frame.Top + frame.Height / 2));
                 var pen = new Pen(SelectionBrush, 1.5) { DashStyle = new DashStyle([5d, 3d], 0) };
-                context.DrawRectangle(null, pen, frame);
+                DocumentDrawing.DrawRectangle(context, null, pen, frame);
                 if (rotated) context.Pop();
             }
             return;
@@ -817,8 +817,12 @@ public sealed partial class SlideArtwork : FrameworkElement
                 context.DrawLine(outline ?? new Pen(ColorOf(item.Color, DefaultInk)!, Math.Max(.65, scale)),
                     new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
                 break;
-            case SlideObjectKind.Ellipse: context.DrawEllipse(brush, outline, center, bounds.Width / 2, bounds.Height / 2); break;
-            default: if (brush is not null || outline is not null) context.DrawRectangle(brush, outline, bounds); break;
+            case SlideObjectKind.Ellipse:
+                DocumentDrawing.DrawEllipse(context, brush, outline, center, bounds.Width / 2, bounds.Height / 2);
+                break;
+            default:
+                DocumentDrawing.DrawRectangle(context, brush, outline, bounds);
+                break;
         }
         if (item.Kind is not (SlideObjectKind.Image or SlideObjectKind.Table or SlideObjectKind.Chart or SlideObjectKind.Media) &&
             (item.Text.Length > 0 || item.RichText is not null) && bounds.Width > 1 && bounds.Height > 1)
@@ -827,14 +831,14 @@ public sealed partial class SlideArtwork : FrameworkElement
             bounds.Width >= 36 && bounds.Height >= 18)
         {
             var border = new Pen(SelectionBrush, .85) { DashStyle = new DashStyle([4d, 3d], 0) };
-            context.DrawRectangle(null, border, bounds);
+            DocumentDrawing.DrawRectangle(context, null, border, bounds);
             string prompt = SlideDesignProjection.IsTitle(placeholder.PlaceholderType) ? "添加标题" :
                 placeholder.PlaceholderType == "subTitle" ? "添加副标题" : "添加正文";
             Text(context, item with { Text = prompt, Color = "#5C6E64",
                 Bold = false, PointSize = Math.Min(16, item.PointSize) }, bounds, scale);
         }
         if (reflected) context.Pop();
-        if (selected) context.DrawRectangle(null, new Pen(SelectionBrush, 1.5), bounds);
+        if (selected) DocumentDrawing.DrawRectangle(context, null, new Pen(SelectionBrush, 1.5), bounds);
         if (item.Rotation != 0) context.Pop();
         if (fade) context.Pop();
 
@@ -878,7 +882,7 @@ public sealed partial class SlideArtwork : FrameworkElement
                 Edge(borders.Bottom, rect.Left, rect.Bottom, rect.Right, rect.Bottom);
             }
             if (selection is { } selected && cell.Range.Intersects(selected))
-                context.DrawRectangle(null, new Pen(SelectionBrush, 2), rect);
+                DocumentDrawing.DrawRectangle(context, null, new Pen(SelectionBrush, 2), rect);
             if (cell.Cell.Text.Length == 0 || cell.Cell.RichText is null && cell.Cell.PointSize * scale < 2)
                 continue;
             var textBounds = ToScreen(cell.TextBounds);
@@ -917,7 +921,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             return;
         }
         var media = item.Media!;
-        context.DrawRectangle(ColorOf("#EDF4F0", DefaultPaper), new Pen(ColorOf("#C5DACF", DefaultInk)!, .8), bounds);
+        DocumentDrawing.DrawRectangle(context, ColorOf("#EDF4F0", DefaultPaper), new Pen(ColorOf("#C5DACF", DefaultInk)!, .8), bounds);
         if (bounds.Width < 30 || bounds.Height < 14) return;
         string label = media.Kind == SlideMediaKind.Audio ? "音频" : "视频";
         context.PushClip(new RectangleGeometry(bounds));
@@ -933,7 +937,7 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (item.AssetId is not { } id || Images?.Get(id) is not { } image)
         {
             var outline = new Pen(DefaultInk, 0.7);
-            context.DrawRectangle(null, outline, bounds);
+            DocumentDrawing.DrawRectangle(context, null, outline, bounds);
             context.DrawLine(outline, new Point(bounds.Left, bounds.Top), new Point(bounds.Right, bounds.Bottom));
         }
         else if (item.Crop is not { } crop)

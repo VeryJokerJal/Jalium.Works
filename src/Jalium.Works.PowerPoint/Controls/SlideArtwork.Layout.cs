@@ -74,8 +74,8 @@ public sealed partial class SlideArtwork
         var tick = new Pen(RulerForeground, .75);
         var guideTick = new Pen(GuideBrush, 2);
         var font = new Typeface("Segoe UI");
-        context.DrawRectangle(RulerBackground, edge, new(0, 0, ActualWidth, RulerDepth));
-        context.DrawRectangle(RulerBackground, edge, new(0, RulerDepth, RulerDepth, ActualHeight - RulerDepth));
+        DocumentDrawing.DrawRectangle(context, RulerBackground, edge, new(0, 0, ActualWidth, RulerDepth));
+        DocumentDrawing.DrawRectangle(context, RulerBackground, edge, new(0, RulerDepth, RulerDepth, ActualHeight - RulerDepth));
         context.DrawLine(edge, new(RulerDepth, 0), new(RulerDepth, RulerDepth));
         context.DrawText(Label("pt"), new Point(5, 5));
         double major = 12 * Math.Pow(2, Math.Clamp(Math.Ceiling(Math.Log2(56 / (12 * scale))), 0, 10));

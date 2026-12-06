@@ -25,11 +25,11 @@ public sealed class JaliumChartDrawing(DrawingContext context, Func<WorksheetCha
     public void PopClip() => context.Pop();
     public void DrawLine(ChartPen pen, ChartPoint first, ChartPoint last) => context.DrawLine(PenOf(pen)!, PointOf(first), PointOf(last));
     public void DrawRectangle(ChartBrush brush, ChartPen? pen, ChartRect bounds) =>
-        context.DrawRectangle(Paint(brush), PenOf(pen), Rectangle(bounds));
+        DocumentDrawing.DrawRectangle(context, Paint(brush), PenOf(pen), Rectangle(bounds));
     public void DrawRoundedRectangle(ChartBrush brush, ChartPen? pen, ChartRect bounds, double radiusX, double radiusY) =>
         context.DrawRoundedRectangle(Paint(brush), PenOf(pen), Rectangle(bounds), radiusX, radiusY);
     public void DrawEllipse(ChartBrush brush, ChartPen? pen, ChartPoint center, double radiusX, double radiusY) =>
-        context.DrawEllipse(Paint(brush), PenOf(pen), PointOf(center), radiusX, radiusY);
+        DocumentDrawing.DrawEllipse(context, Paint(brush), PenOf(pen), PointOf(center), radiusX, radiusY);
 
     public void DrawPolygon(IList<ChartPoint> points, ChartBrush fill)
     {

@@ -35,7 +35,7 @@ public sealed partial class SlideArtwork
                 var rect = new Rect(area.X + box.X * scale, area.Y + box.Y * scale, box.Width * scale, box.Height * scale);
                 if (!rect.IntersectsWith(area)) continue;
                 if (item.Rotation != 0) context.PushTransform(new RotateTransform(item.Rotation, rect.X + rect.Width / 2, rect.Y + rect.Height / 2));
-                context.DrawRectangle(PresenceVisual.Fill(peer.Color), new Pen(PresenceVisual.Ink(peer.Color), 1.8), rect);
+                DocumentDrawing.DrawRectangle(context, PresenceVisual.Fill(peer.Color), new Pen(PresenceVisual.Ink(peer.Color), 1.8), rect);
                 if (item.Rotation != 0) context.Pop();
                 if (first.IsEmpty) first = rect;
             }

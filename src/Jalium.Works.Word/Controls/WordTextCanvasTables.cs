@@ -259,7 +259,7 @@ public sealed partial class WordTextCanvas
     }
 
     private void DrawActiveCell(DrawingContext context, FixedPageRect bounds)
-        => context.DrawRectangle(null, new Pen(PictureAccent(), 1), new Rect(bounds.Left + .5, bounds.Top + .5,
+        => DocumentDrawing.DrawRectangle(context, null, new Pen(PictureAccent(), 1), new Rect(bounds.Left + .5, bounds.Top + .5,
             Math.Max(0, bounds.Width - 1), Math.Max(0, bounds.Height - 1)));
 
     private sealed record InlineTableSlot(WordInlineTableLayout Layout, Paragraph Paragraph, bool Before, double Offset);

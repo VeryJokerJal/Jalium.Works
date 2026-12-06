@@ -66,16 +66,16 @@ public sealed class WorksheetDrawingSurface : FrameworkElement
                     context.Pop();
                 }
                 else context.DrawImage(image, bounds);
-                if (line is not null) context.DrawRectangle(null, line, bounds);
+                if (line is not null) DocumentDrawing.DrawRectangle(context, null, line, bounds);
                 break;
             case WorksheetDrawingKind.Line:
                 if (line is not null) context.DrawLine(line, new Point(0, 0), new Point(bounds.Right, bounds.Bottom));
                 break;
             case WorksheetDrawingKind.Ellipse:
-                context.DrawEllipse(fill, line, center, center.X, center.Y);
+                DocumentDrawing.DrawEllipse(context, fill, line, center, center.X, center.Y);
                 break;
             default:
-                if (fill is not null || line is not null) context.DrawRectangle(fill, line, bounds);
+                DocumentDrawing.DrawRectangle(context, fill, line, bounds);
                 break;
         }
         if (drawing.Text.Length != 0 && bounds.Width > 15 * scale && bounds.Height > 10 * scale)
@@ -91,7 +91,7 @@ public sealed class WorksheetDrawingSurface : FrameworkElement
             context.Pop();
         }
         if (drawing.FlipHorizontal || drawing.FlipVertical) context.Pop();
-        if (IsSelected) context.DrawRectangle(null, new Pen(Accent, 1.6), bounds);
+        if (IsSelected) DocumentDrawing.DrawRectangle(context, null, new Pen(Accent, 1.6), bounds);
         if (drawing.Rotation != 0) context.Pop();
     }
 
