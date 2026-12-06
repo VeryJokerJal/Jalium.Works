@@ -73,8 +73,15 @@ public static partial class WordSdk
                 HangingIndent = style?.HangingIndent ?? current.HangingIndent
             }
             : current with { Layout = layout, ParagraphAlignment = alignment };
+        return EditListLevel(list, style, currentOverride, current, next);
+    }
+
+    private static SetTextList EditListLevel(TextListInstance list, TextListLevel? style, TextListLevelOverride? currentOverride,
+        TextListLevel current, TextListLevel next, RasterAsset? picture = null)
+    {
         var assignments = ImmutableDictionary<Guid, TextListAssignment?>.Empty;
         if (next == current) return new(assignments);
+        int level = current.Level;
 
         bool startOverridden = currentOverride?.Start.HasValue == true;
         bool equivalent = style is not null && (next == style || startOverridden && (next with { Start = style.Start }) == style);
@@ -82,7 +89,7 @@ public static partial class WordSdk
         var overrides = list.Overrides;
         if (currentOverride is not null) overrides = overrides.Remove(currentOverride);
         if (replacement.Definition is not null || replacement.Start.HasValue) overrides = overrides.Add(replacement);
-        return new(assignments, Instance: list with { Overrides = overrides });
+        return new(assignments, Instance: list with { Overrides = overrides }) { AddPictureAsset = picture };
     }
 
     private static EditResult ApplyParagraphLayout(WorksSession session, DocumentEdit edit, long? expectedRevision)

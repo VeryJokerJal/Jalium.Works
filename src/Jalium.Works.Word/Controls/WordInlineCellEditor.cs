@@ -183,7 +183,8 @@ public partial class WordEditor
             paragraph.Margin = new Thickness(paragraph.Margin.Left, layout.SpaceBefore * DipsPerPoint ?? 0,
                 paragraph.Margin.Right, layout.SpaceAfter * DipsPerPoint ?? 0);
             PresentParagraph(paragraph, model, styles, style with { Bold = Equals(paragraph.FontWeight, FontWeights.Bold) }, editor, width);
-            if (marker is { Text.Length: > 0 }) ProjectListMarker(paragraph, marker, layout, document);
+            if (marker is { Text.Length: > 0 } or { PictureBullet: not null })
+                ProjectListMarker(paragraph, marker, layout, document, editor);
             flow.Blocks.Add(paragraph);
             draft.Projected.Add(paragraph, new(model, [.. ReadInlines(paragraph.Inlines)]));
         }

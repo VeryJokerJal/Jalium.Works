@@ -30,6 +30,9 @@ internal static partial class OpenDocumentText
                 level.Pattern.Length > (char.IsSurrogatePair(level.Pattern, 0) ? 2 : 1) || !NativeNumberPattern(level))))
             Loss("EXPORT-ODT-LIST", "编号", "部分重启规则、层级覆盖和编号格式会映射为 ODF 列表。");
 
+        if (TextNumbering.Pictures(document).Any(picture => !string.IsNullOrEmpty(picture.AlternateText)))
+            Loss("EXPORT-ODT-BULLET-ALT", "编号", "ODT 保留列表图片。图片项目符号的替代文字随源文件保留。");
+
         foreach (var paragraph in TextNavigation.Story(document))
         {
             if (paragraph.Runs.Any(run => run.Picture is { Svg: null, AssetId: var asset, Crop: not null } && asset == Guid.Empty))

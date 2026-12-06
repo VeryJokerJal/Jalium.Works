@@ -9,6 +9,13 @@ public enum TextListFormat { Decimal, DecimalZero, UpperLetter, LowerLetter, Upp
 public enum TextListSuffix { Tab, Space, None }
 public enum TextListAlignment { Left, Center, Right }
 
+/// <summary>A raster list marker sized in points. The same asset can be used by several list levels.</summary>
+public sealed record TextPictureBullet(Guid AssetId, double Width, double Height, string? AlternateText = null)
+{
+    internal bool IsValid => AssetId != Guid.Empty && Width is > 0 and <= 14_400 && Height is > 0 and <= 14_400 &&
+        AlternateText?.Length is not > 1024 && AlternateText?.Any(char.IsControl) != true;
+}
+
 /// <summary>Defines a zero-based numbering level and its point measurements. Use -1 for a level that never restarts.</summary>
 public sealed record TextListLevel(int Level, TextListFormat Format, string Pattern, int Start = 1, int? RestartAfterLevel = null,
     double TextIndent = 36, double HangingIndent = 18, TextListSuffix Suffix = TextListSuffix.Tab,
@@ -22,6 +29,10 @@ public sealed record TextListLevel(int Level, TextListFormat Format, string Patt
     /// <summary>Alignment of the paragraph text. MarkerAlignment controls the number separately.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ParagraphAlignment? ParagraphAlignment { get; init; }
+
+    /// <summary>When present, the picture is drawn and Pattern supplies the plain-text marker.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextPictureBullet? PictureBullet { get; init; }
 }
 
 public sealed record TextListStyle(Guid Id, ImmutableArray<TextListLevel> Levels, string? Name = null)
@@ -58,6 +69,7 @@ public sealed record TextListMarker(string Text, double TextIndent, double Hangi
 {
     internal TextParagraphLayout? Layout { get; init; }
     internal ParagraphAlignment? ParagraphAlignment { get; init; }
+    public TextPictureBullet? PictureBullet { get; init; }
     public string PlainText => Text.Length == 0 ? "" : Text + (Suffix == TextListSuffix.None ? "" : " ");
 }
 
@@ -67,6 +79,9 @@ public sealed record SetTextList(ImmutableDictionary<Guid, TextListAssignment?> 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextNamedNumberingStyle? NamedStyle { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public RasterAsset? AddPictureAsset { get; init; }
 
     public override ImmutableArray<Guid> Targets =>
         (Assignments?.Keys ?? []).Concat(Style is null ? [] : new[] { Style.Id })
@@ -91,9 +106,27 @@ public sealed record SetTextList(ImmutableDictionary<Guid, TextListAssignment?> 
         var styles = Upsert(text.ListStyles, Style, style => style.Id);
         var lists = Upsert(text.Lists, Instance, list => list.Id);
         var named = Upsert(text.NumberingStyles, NamedStyle, style => style.Id);
-        if (paragraphs == text.Paragraphs && tables == text.Tables && styles == text.ListStyles && lists == text.Lists && named == text.NumberingStyles)
-            return text;
-        var updated = text with { Paragraphs = paragraphs, Tables = tables, ListStyles = styles, Lists = lists, NumberingStyles = named };
+        var assets = text.Assets;
+        if (AddPictureAsset is { } asset)
+        {
+            asset.Validate();
+            bool used = Style?.Levels.Any(level => level.PictureBullet?.AssetId == asset.Id) == true ||
+                Instance?.Overrides.Any(level => level.Definition?.PictureBullet?.AssetId == asset.Id) == true;
+            if (!used) throw new InvalidDataException("图片资源与要编辑的列表级别不匹配。");
+            if (!assets.ContainsKey(asset.Id)) assets = assets.Add(asset.Id, asset);
+        }
+        if (paragraphs == text.Paragraphs && tables == text.Tables && styles == text.ListStyles && lists == text.Lists &&
+            named == text.NumberingStyles && ReferenceEquals(assets, text.Assets)) return text;
+        var updated = text with
+        {
+            Paragraphs = paragraphs, Tables = tables, ListStyles = styles, Lists = lists, NumberingStyles = named, Assets = assets
+        };
+        if (!ReferenceEquals(assets, text.Assets) ||
+            (styles != text.ListStyles || lists != text.Lists) && TextNumbering.Pictures(text).Any())
+        {
+            updated = TextPictures.Prune(updated);
+            DocumentValidation.AssetBudget(updated.Assets);
+        }
         var definitions = TextNumbering.ValidateDefinitions(updated);
         updated = TextParagraphNumbering.Refresh(text, updated, definitions);
         TextNumbering.ValidateAssignments(updated, definitions);
@@ -164,7 +197,8 @@ public static class TextNumbering
                 level.Suffix, level.MarkerAlignment, DisplayFont(level))
             {
                 Layout = geometry,
-                ParagraphAlignment = level.ParagraphAlignment
+                ParagraphAlignment = level.ParagraphAlignment,
+                PictureBullet = level.PictureBullet
             });
         }
         return markers.ToImmutable();
@@ -203,6 +237,9 @@ public static class TextNumbering
                 seen |= 1 << item.Level;
             }
         }
+
+        if (Pictures(text).Any(picture => !text.Assets.ContainsKey(picture.AssetId)))
+            throw new InvalidDataException("找不到列表图片资源。");
 
         if (!text.NumberingStyles.IsEmpty)
         {
@@ -245,7 +282,13 @@ public static class TextNumbering
         ValidIndent(level.TextIndent) && ValidIndent(level.HangingIndent) && level.MarkerFont?.Length is not > 128 &&
         level.ParagraphStyleId?.Length is not > 253 && Enum.IsDefined(level.Format) && Enum.IsDefined(level.Suffix) &&
         Enum.IsDefined(level.MarkerAlignment) && level.Layout?.IsValidForNumberingLevel != false &&
-        (level.ParagraphAlignment is not { } alignment || Enum.IsDefined(alignment));
+        (level.ParagraphAlignment is not { } alignment || Enum.IsDefined(alignment)) &&
+        (level.PictureBullet is not { } picture || level.Format == TextListFormat.Bullet && picture.IsValid);
+
+    internal static IEnumerable<TextPictureBullet> Pictures(TextDocument document) =>
+        document.ListStyles.SelectMany(style => style.Levels).Select(level => level.PictureBullet)
+            .Concat(document.Lists.SelectMany(list => list.Overrides).Select(item => item.Definition?.PictureBullet))
+            .OfType<TextPictureBullet>();
 
     internal static bool ValidIndent(double? value) => value is null || double.IsFinite(value.Value) && value is >= 0 and <= 14_400;
     internal static bool ValidLevelIndent(double value) => ValidIndent(Math.Abs(value));

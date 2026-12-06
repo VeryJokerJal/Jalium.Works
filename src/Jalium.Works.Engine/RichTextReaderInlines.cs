@@ -103,11 +103,22 @@ internal static partial class RichTextFormat
 
         private bool AppendPicture(Group group, State state)
         {
+            if (ReadRasterPicture(group, state.Character, "正文图片") is not { } picture) return false;
+            if (_pictureIndex >= TextPictures.MaximumPictures) throw Invalid("图片数量");
+            MoveToParagraph(state);
+            _current.Add(new TextPicture(_identities.Get("picture:" + _pictureIndex++), picture.Asset.Id, picture.Width,
+                picture.Height, AlternateText: picture.Description));
+            return true;
+        }
+
+        private (RasterAsset Asset, double Width, double Height, string Description)? ReadRasterPicture(
+            Group group, CharacterState characterState, string location)
+        {
             RasterFormat? format = group.Has("pngblip") ? RasterFormat.Png : group.Has("jpegblip") ? RasterFormat.Jpeg : null;
             if (format is null)
             {
-                Loss("RTF-PICTURE", "正文图片", "图元文件或其他图像格式需要原件保留。");
-                return false;
+                Loss("RTF-PICTURE", location, "图元文件或其他图像格式需要原件保留。");
+                return null;
             }
             var data = new ArrayBufferWriter<byte>();
             int high = -1;
@@ -140,20 +151,16 @@ internal static partial class RichTextFormat
             var asset = RasterAsset.Read(data.WrittenSpan);
             if (asset.Format != format) throw Invalid("图片媒体类型");
             if (_assets.TryAdd(asset.Id, asset) && (_assetBytes += asset.Bytes.Length) > RasterAsset.MaximumTotalBytes) throw Invalid("图片总大小");
-            if (_pictureIndex >= TextPictures.MaximumPictures) throw Invalid("图片数量");
             double width = Size("picwgoal", "picscalex", asset.PixelWidth);
             double height = Size("pichgoal", "picscaley", asset.PixelHeight);
             string description = "";
             if (group.Find("picprop") is { } properties)
                 foreach (var property in properties.Groups.Where(item => item.Destination == "sp"))
-                    if (property.Find("sn") is { } key && Plain(key, state.Character).Trim() == "wzDescription" && property.Find("sv") is { } value)
-                        description = Plain(value, state.Character, limit: 4096);
+                    if (property.Find("sn") is { } key && Plain(key, characterState).Trim() == "wzDescription" && property.Find("sv") is { } value)
+                        description = Plain(value, characterState, limit: 4096);
             if (group.Entries.Any(item => item.Word is "piccropl" or "piccropr" or "piccropt" or "piccropb" && item.Number is not (null or 0)))
-                Loss("RTF-PICTURE", "正文图片", "图片的裁剪参数需要原件保留。");
-            MoveToParagraph(state);
-            _current.Add(new TextPicture(_identities.Get("picture:" + _pictureIndex++), asset.Id, width, height,
-                AlternateText: description));
-            return true;
+                Loss("RTF-PICTURE", location, "图片的裁剪参数需要原件保留。");
+            return (asset, width, height, description);
 
             double Size(string goal, string scale, int pixels) =>
                 Math.Clamp((group.Value(goal) is > 0 and var extent ? Points(extent) : pixels * .75) *

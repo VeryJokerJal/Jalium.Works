@@ -6,6 +6,8 @@ internal static partial class RichTextFormat
 
     private sealed partial class Writer
     {
+        private readonly Dictionary<TextPictureBullet, int> _listPictures = [];
+
         private void WriteLists()
         {
             if (_listStyles.Count == 0) return;
@@ -14,6 +16,7 @@ internal static partial class RichTextFormat
             var sizes = new Dictionary<Guid, int>();
             var templates = new TextListDefinitions(_document);
             _output.AppendLine(@"{\*\listtable");
+            WriteListPictures();
             foreach (var style in _document.ListStyles)
             {
                 _token.ThrowIfCancellationRequested();
@@ -69,6 +72,22 @@ internal static partial class RichTextFormat
             _output.AppendLine("}");
         }
 
+        private void WriteListPictures()
+        {
+            var bullets = TextNumbering.Pictures(_document).Distinct().ToArray();
+            if (bullets.Length == 0) return;
+            _output.Append(@"{\*\listpicture");
+            foreach (var bullet in bullets)
+            {
+                _token.ThrowIfCancellationRequested();
+                _listPictures.Add(bullet, _listPictures.Count);
+                _output.Append(@"{\*\shppict");
+                WriteRasterPicture(_document.Assets[bullet.AssetId], bullet.Width, bullet.Height, bullet.AlternateText ?? "");
+                _output.Append('}');
+            }
+            _output.AppendLine("}");
+        }
+
         private void WriteListLevel(TextListLevel level)
         {
             _output.Append(@"{\listlevel ");
@@ -80,6 +99,11 @@ internal static partial class RichTextFormat
             Word(_output, "levelstartat", level.Start);
             if (level.UseLegalNumbers) Word(_output, "levellegal", 1);
             if (level.RestartAfterLevel == -1) Word(_output, "levelnorestart", 1);
+            if (level.PictureBullet is { } bullet)
+            {
+                Word(_output, "levelpicture", _listPictures[bullet]);
+                Word(_output, "levelpicturenosize");
+            }
             if (level.ParagraphStyleId is { } style && _paragraphStyles.TryGetValue(style, out int id))
                 Word(_output, "s", id);
             WriteLevelText(level);

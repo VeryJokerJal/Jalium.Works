@@ -10,9 +10,11 @@ internal static partial class RichTextFormat
         private readonly Dictionary<int, TextListStyle> _listStyles = [];
         private readonly Dictionary<Guid, TextListStyle> _listStylesById = [];
         private readonly Dictionary<int, TextListInstance> _lists = [];
+        private readonly List<TextPictureBullet?> _listPictures = [];
 
         private void ReadLists(Group? table, Group? overrides)
         {
+            ReadListPictures(table?.Find("listpicture"));
             foreach (var item in table?.Groups.Where(group => group.Destination == "list") ?? [])
             {
                 if (item.Value("listid") is not { } number || _listStyles.ContainsKey(number)) continue;
@@ -49,10 +51,31 @@ internal static partial class RichTextFormat
             }
         }
 
+        private void ReadListPictures(Group? group)
+        {
+            foreach (var item in group?.Groups ?? [])
+            {
+                token.ThrowIfCancellationRequested();
+                if (item.Destination is not ("shppict" or "pict")) continue;
+                if (_listPictures.Count >= TextNumbering.DefinitionLimit) throw Invalid("图片项目符号数量");
+                var source = item.Destination == "pict" ? item : item.Find("pict");
+                var picture = source is null ? null : ReadRasterPicture(source, CharacterState.Empty, "列表图片");
+                _listPictures.Add(picture is { } image ? new TextPictureBullet(image.Asset.Id, image.Width, image.Height,
+                    image.Description is { Length: > 0 and <= 1024 } text && !text.Any(char.IsControl) ? text : null) : null);
+            }
+        }
+
         private TextListLevel? ReadLevel(Group level, int index)
         {
             var format = FromListCode(level.Value("levelnfc") ?? level.Value("levelnfcn") ?? 0);
-            if (format is null || level.Value("levelpicture") is not null) return null;
+            TextPictureBullet? picture = null;
+            if (level.Value("levelpicture") is { } reference)
+            {
+                if (reference >= 0 && reference < _listPictures.Count) picture = _listPictures[reference];
+                if (picture is null) Loss("RTF-LIST-PICTURE", "编号", "找不到可用的列表图片，使用文字项目符号。");
+                format = TextListFormat.Bullet;
+            }
+            if (format is null) return null;
             var font = level.Value("f");
             string raw = level.Find("leveltext") is { } text ? Plain(text, CharacterState.Empty with { Font = font }, limit: 512) : "";
             string pattern;
@@ -87,7 +110,8 @@ internal static partial class RichTextFormat
                 UseLegalNumbers: level.Has("levellegal"))
             {
                 Layout = layout?.IsValidForNumberingLevel == true ? layout : null,
-                ParagraphAlignment = properties.Alignment
+                ParagraphAlignment = properties.Alignment,
+                PictureBullet = picture
             };
             return TextNumbering.Valid(result) ? result : null;
         }

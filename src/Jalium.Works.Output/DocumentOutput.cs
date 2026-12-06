@@ -1558,10 +1558,14 @@ public static partial class DocumentOutput
             float markerX = firstIndent;
             if (marker is not null)
             {
-                if (firstFragment && marker.Text.Length > 0)
+                if (firstFragment && (marker.Text.Length > 0 || marker.PictureBullet is not null))
                 {
-                    label = Lines([new TextPiece(marker.Text, marker.Font, size, 0xff2d3e36, bold)],
-                        float.PositiveInfinity, size).First();
+                    var piece = marker.PictureBullet is { } bullet && context.Document.Assets.TryGetValue(bullet.AssetId, out var raster)
+                        ? new TextPiece("", null, size, FixedPageColor.Transparent, Picture: new(
+                            new TextPicture(paragraph.Id, bullet.AssetId, bullet.Width, bullet.Height,
+                                AlternateText: bullet.AlternateText ?? ""), raster))
+                        : new TextPiece(marker.Text, marker.Font, size, 0xff2d3e36, bold);
+                    label = Lines([piece], piece.Picture is null ? float.PositiveInfinity : Math.Max(1, available), size, pictureHeight).First();
                     separateMarker = marker.Suffix != TextListSuffix.None;
                     markerX -= marker.Alignment switch
                     {

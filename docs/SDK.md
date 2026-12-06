@@ -360,6 +360,12 @@ WordSdk.SetParagraphLayout(session, paragraph.Id,
 
 `TextListLevel.Layout` 和 `ParagraphAlignment` 定义编号级别的正文格式。列表级格式叠加在命名段落样式之上，每段的直接格式优先。`TextTabAlignment.Number` 为自动编号后的正文起点设置制表位置。固定页面分别测量编号后首行、后续行的悬挂缩进和正文中的小数点制表位。 [Word 样式优先级](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/f20aa1bd-46a8-4833-bf1c-ee47082e12ba) · [编号级段落属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.previousparagraphproperties)
 
+#### 图片项目符号
+
+在 Word 的「列表」工具中选择「图片项目符号」，从本地加载 PNG 或 JPEG。选区在同一列表级别时，更新该实例的级别标记。其他选区会创建新列表。同一次编辑写入图像资源和编号定义，撤销时一起恢复。
+
+`WordSdk.ApplyPictureBullets` 接受段落标识和 `RasterAsset`。`SetListLevelPicture` 可指定目标列表实例、级别、图像资源与磅值。传入空图片可恢复该级别的文字标记。固定页与 PDF、PNG 使用图片尺寸计算编号列、缩进和换行。DOCX 的项目符号使用 `numPicBullet`、`lvlPicBulletId` 和编号部件自己的图片关系。RTF 使用 `listpicture`，ODT 使用 `text:list-level-style-image`。ODT 副本保留列表图片，替代文字保留在原文档中。 [OOXML 项目符号引用](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.levelpicturebulletid?view=openxml-3.0.1) · [ODF 列表样式](https://docs.oasis-open.org/office/OpenDocument/v1.3/os/part3-schema/OpenDocument-v1.3-os-part3-schema.pdf#page=298)
+
 `WordSdk.SetListLevelLayout` 更新指定编号实例的一个级别，级别从 0 开始。同一实例内采用该级别的正文和表格段落继承更新。调用 `restoreStyle: true` 恢复共享列表样式中的级别格式，保留实例的编号方式和起始值。采用同一样式的多个列表在 DOCX 中独立计数，Jalium Works 重新打开时恢复共享的 SDK 样式。
 
 悬挂缩进可为自动编号后的制表符提供一个隐式位置。在「制表位」中启用「编号后跳过悬挂缩进位」，或在 `SetTextDefaultTabWidth` 中设置 `IgnoreHangingIndentForNumberingTab`，可让整篇文档使用显式编号制表位及自动间距。此设置随 DOCX 和 JWORK 保存。 [Word 编号制表兼容设置](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.donotuseindentasnumberingtabstop)

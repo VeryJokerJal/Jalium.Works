@@ -118,20 +118,25 @@ internal static partial class RichTextFormat
                 Text(_output, picture.AlternateText.Length == 0 ? "[图片]" : picture.AlternateText);
                 return;
             }
-            CheckSize(asset.Bytes.Length * 2L + picture.AlternateText.Length * 9L + 200);
             Identity("picture:" + _pictureIndex++, picture.Id);
+            WriteRasterPicture(asset, picture.Width, picture.Height, picture.AlternateText);
+        }
+
+        private void WriteRasterPicture(RasterAsset asset, double width, double height, string alternateText)
+        {
+            CheckSize(asset.Bytes.Length * 2L + alternateText.Length * 9L + 200);
             _output.Append(@"{\pict ");
-            if (picture.AlternateText.Length > 0)
+            if (alternateText.Length > 0)
             {
                 _output.Append(@"{\*\picprop{\sp{\sn wzDescription}{\sv ");
-                Text(_output, picture.AlternateText);
+                Text(_output, alternateText);
                 _output.Append("}}}");
             }
             Word(_output, asset.Format == RasterFormat.Png ? "pngblip" : "jpegblip");
             Word(_output, "picw", asset.PixelWidth);
             Word(_output, "pich", asset.PixelHeight);
-            Measure("picwgoal", picture.Width);
-            Measure("pichgoal", picture.Height);
+            Measure("picwgoal", width);
+            Measure("pichgoal", height);
             _output.Append(Convert.ToHexString(asset.Bytes.AsSpan())).Append('}');
         }
 

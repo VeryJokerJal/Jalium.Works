@@ -144,6 +144,8 @@ public sealed partial class WordTextCanvas : RichTextBox
 
     internal bool HasPictureAsset(Guid assetId) => _assets?.ContainsKey(assetId) == true;
 
+    internal BitmapSource? GetListPicture(Guid assetId) => _images.Get(assetId);
+
     internal static InlineUIContainer CreatePictureSlot(TextPicture picture, double availableWidth)
     {
         var (width, height) = PreviewLimits(picture);

@@ -13,6 +13,7 @@ internal static partial class OpenXmlFormat
         private readonly Dictionary<int, TextListStyle> _styles = [];
         private readonly Dictionary<Guid, TextListStyle> _sharedStyles = [];
         private readonly Dictionary<int, TextListInstance> _lists = [];
+        private readonly Dictionary<int, TextPictureBullet> _pictures = [];
         private readonly Dictionary<int, TextListLevel?[]> _effective = [];
         private readonly Dictionary<string, StyleLink> _paragraphStyles = new(StringComparer.Ordinal);
         private readonly ImmutableArray<CompatibilityNotice>.Builder _notices;
@@ -20,7 +21,8 @@ internal static partial class OpenXmlFormat
         private string? _defaultStyle;
         private bool _warned;
 
-        internal WordNumberingReader(PackageReader package, string documentPart, ImmutableArray<CompatibilityNotice>.Builder notices)
+        internal WordNumberingReader(PackageReader package, string documentPart, WordPictureReader pictures,
+            ImmutableArray<CompatibilityNotice>.Builder notices)
         {
             _notices = notices;
             string? part = package.Related(documentPart, "numbering");
@@ -37,7 +39,18 @@ internal static partial class OpenXmlFormat
             var instances = Items(root, "num").Take(TextNumbering.DefinitionLimit + 1).ToArray();
             if (definitions.Length > nativeLimit || instances.Length > TextNumbering.DefinitionLimit)
                 throw new InvalidDataException("DOCX 编号定义超出文档预算。");
-            if (Items(root, "numPicBullet").Any()) Warn();
+            var pictureDefinitions = Items(root, "numPicBullet").Take(TextNumbering.DefinitionLimit + 1).ToArray();
+            if (pictureDefinitions.Length > TextNumbering.DefinitionLimit)
+                throw new InvalidDataException("图片项目符号数量超出文档预算。");
+            foreach (var definition in pictureDefinitions)
+            {
+                package.CheckCancellation();
+                if (OptionalInt(Attr(definition, "numPicBulletId")) is not { } id || id < 0 || _pictures.ContainsKey(id) ||
+                    ReadNumberingPicture(package, part, definition, pictures) is not { } picture)
+                    Warn();
+                else
+                    _pictures.Add(id, picture);
+            }
 
             var owningStyles = new List<(int Template, string Style)>();
             foreach (var definition in definitions)
@@ -297,7 +310,13 @@ internal static partial class OpenXmlFormat
             if (format is not (null or "decimal" or "decimalZero" or "upperLetter" or "lowerLetter" or "upperRoman" or "lowerRoman" or "bullet" or "none"))
                 Warn();
             if (node.Elements().Any(item => item.Name.LocalName is not
-                ("start" or "numFmt" or "lvlRestart" or "pStyle" or "isLgl" or "suff" or "lvlText" or "lvlJc" or "pPr" or "rPr"))) Warn();
+                ("start" or "numFmt" or "lvlRestart" or "pStyle" or "isLgl" or "suff" or "lvlText" or "lvlPicBulletId" or "lvlJc" or "pPr" or "rPr"))) Warn();
+            TextPictureBullet? picture = null;
+            if (Child(node, "lvlPicBulletId") is { } reference)
+            {
+                if (OptionalInt(Attr(reference, "val")) is not { } pictureId || !_pictures.TryGetValue(pictureId, out picture)) Warn();
+                else kind = TextListFormat.Bullet;
+            }
             var props = Child(node, "pPr");
             bool unsupported = false;
             var layout = ReadWordParagraphLayout(props, ref unsupported, numberingLevel: true) ?? TextParagraphLayout.Empty;
@@ -316,6 +335,7 @@ internal static partial class OpenXmlFormat
                 Warn();
                 pattern = kind == TextListFormat.Bullet ? "•" : $"%{parsed + 1}.";
             }
+            if (picture is not null && pattern.Length == 0) pattern = "•";
             int start = OptionalInt(Attr(Child(node, "start"), "val")) ?? 0;
             if (!TextNumbering.ValidStart(start))
             {
@@ -334,7 +354,8 @@ internal static partial class OpenXmlFormat
                 Child(node, "isLgl") is { } legal && Attr(legal, "val") is not ("0" or "false" or "off"))
             {
                 Layout = layout,
-                ParagraphAlignment = alignment
+                ParagraphAlignment = alignment,
+                PictureBullet = picture
             };
         }
 
@@ -360,11 +381,13 @@ internal static partial class OpenXmlFormat
     {
         private readonly Dictionary<Guid, int> _listIds;
         private readonly ImmutableArray<TextNamedNumberingStyle> _namedStyles;
+        private readonly WordNumberingPictures _pictures;
         private readonly Dictionary<string, ParagraphRole> _paragraphStyles = new(StringComparer.Ordinal);
 
         internal WordNumberingWriter(PackageWriter package, TextDocument document)
         {
             _namedStyles = document.NumberingStyles;
+            _pictures = new WordNumberingPictures(package, document);
             _listIds = document.Lists.Select((item, index) => (item.Id, Number: index + 1)).ToDictionary(item => item.Id, item => item.Number);
             if (_listIds.Count == 0) return;
             var styleIds = document.ListStyles.Select((item, index) => (item.Id, Number: index)).ToDictionary(item => item.Id, item => item.Number);
@@ -394,6 +417,7 @@ internal static partial class OpenXmlFormat
                     list.Overrides.OrderBy(item => item.Level).Select(WriteLevelOverride)));
             }
             root.Add(instances);
+            _pictures.Write("word/numbering.xml", root);
             package.Add("word/numbering.xml", root, "application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml");
 
             void WriteStyle(TextListStyle style, int id, Guid instance)
@@ -452,7 +476,7 @@ internal static partial class OpenXmlFormat
             }
         }
 
-        private static XElement WriteLevelOverride(TextListLevelOverride item)
+        private XElement WriteLevelOverride(TextListLevelOverride item)
         {
             var definition = item.Definition;
             // Word reads the start in a full level definition when both elements are present.
@@ -462,7 +486,7 @@ internal static partial class OpenXmlFormat
                 definition is null ? null : WriteLevel(definition));
         }
 
-        private static XElement WriteLevel(TextListLevel level)
+        private XElement WriteLevel(TextListLevel level)
         {
             var layout = TextNumbering.LevelLayout(level);
             return new(W + "lvl", new XAttribute(W + "ilvl", level.Level),
@@ -477,6 +501,7 @@ internal static partial class OpenXmlFormat
             level.UseLegalNumbers ? new XElement(W + "isLgl") : null,
             Property("suff", level.Suffix switch { TextListSuffix.Space => "space", TextListSuffix.None => "nothing", _ => "tab" }),
             Property("lvlText", level.Pattern),
+            level.PictureBullet is { } bullet ? Property("lvlPicBulletId", _pictures.Register(bullet)) : null,
             Property("lvlJc", level.MarkerAlignment switch { TextListAlignment.Right => "right", TextListAlignment.Center => "center", _ => "left" }),
             new XElement(W + "pPr", WriteWordTabs(layout), WriteWordSpacing(layout), WriteWordParagraphIndent(layout),
                 WriteWordStyleAlignment(level.ParagraphAlignment)),

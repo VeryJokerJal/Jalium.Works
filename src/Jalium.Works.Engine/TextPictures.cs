@@ -279,6 +279,7 @@ internal static class TextPictures
                 .SelectMany(cell => cell.Paragraphs))
             .SelectMany(paragraph => paragraph.Runs).Select(run => (run.Picture ?? run.ContentControl?.Picture)?.AssetId).OfType<Guid>().ToHashSet();
         used.UnionWith(text.PagePictures.Select(placement => placement.Picture.AssetId));
+        used.UnionWith(TextNumbering.Pictures(text).Select(picture => picture.AssetId));
         if (text.PageDecorations is { } first) used.UnionWith(first.AssetIds());
         foreach (var section in text.SectionBreaks)
             if (section.Decorations is { } decorations) used.UnionWith(decorations.AssetIds());

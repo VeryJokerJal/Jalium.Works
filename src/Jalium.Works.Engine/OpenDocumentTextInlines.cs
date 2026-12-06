@@ -233,8 +233,7 @@ internal static partial class OpenDocumentText
                 return null;
             }
             if (++_pictureId > TextPictures.MaximumPictures) throw new InvalidDataException("ODT 图片数量超出预算。");
-            if (asset is not null && _assets.TryAdd(asset.Id, asset) && (_assetBytes += asset.Bytes.Length) > RasterAsset.MaximumTotalBytes)
-                throw new InvalidDataException("ODT 图片资产超出读取预算。");
+            if (asset is not null) AddPictureAsset(asset);
             double width = Math.Clamp(Length(Attr(frame, Svg + "width"), (svg?.Width ?? asset?.PixelWidth ?? 96) * .75), .01, 14_400);
             double height = Math.Clamp(Length(Attr(frame, Svg + "height"), (svg?.Height ?? asset?.PixelHeight ?? 64) * .75), .01, 14_400);
             string alternative = frame.Element(Svg + "desc")?.Value ?? frame.Element(Svg + "title")?.Value ?? "";
@@ -254,6 +253,14 @@ internal static partial class OpenDocumentText
             }
             _svgParts[path] = asset;
             return asset;
+        }
+
+        private void AddPictureAsset(RasterAsset asset)
+        {
+            if (!_assets.TryAdd(asset.Id, asset)) return;
+            _assetBytes += asset.Bytes.Length;
+            if (_assets.Count > 2000 || _assetBytes > RasterAsset.MaximumTotalBytes)
+                throw new InvalidDataException("ODT 图片资产超出读取预算。");
         }
 
         private RasterAsset? ReadPictureAsset(string path)

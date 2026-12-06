@@ -320,8 +320,8 @@ public partial class WordEditor : DocumentPane
                     ProjectedAlignment = alignment
                 });
                 PresentParagraph(para, model, styles, style with { Bold = Equals(para.FontWeight, FontWeights.Bold) });
-                if (marker is { Text.Length: > 0 })
-                    ProjectListMarker(para, marker, layout, document);
+                if (marker is not null && (marker.Text.Length > 0 || marker.PictureBullet is not null))
+                    ProjectListMarker(para, marker, layout, document, canvas);
                 flow.Blocks.Add(para);
                 projected.Add(model.Id, para);
             }
@@ -616,7 +616,8 @@ public partial class WordEditor : DocumentPane
                     SuppressLineNumbering = previous?.SuppressLineNumbering == true,
                     OutlineLevel = previous?.Role == model.Role ? previous.OutlineLevel : null
                 });
-            refreshMarkers |= (model.Marker is { Text.Length: > 0 }) != (ListPrefixLength(paragraph) != 0) ||
+            bool hasMarker = model.Marker is { Text.Length: > 0 } or { PictureBullet: not null };
+            refreshMarkers |= hasMarker != (ListPrefixLength(paragraph) != 0) ||
                 model.Marker is not null && previous is not null && model.Role != previous.Role;
             refreshMarkers |= LeafInlines(paragraph.Inlines).OfType<Run>().Any(run => ProjectedEquation(run) is not null || ProjectedContentControl(run) is not null
                 ? run.Text.Length != 1 || run.Text[0] != TextEquation.Anchor : ProjectedPicture(run) is { } picture

@@ -1094,6 +1094,8 @@
               <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="项目符号" Height="30" Margin="0,0,4,0"
                                 Command="{Binding ListCommand}" CommandParameter="Bullet" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="图片项目符号" Height="30" Margin="0,0,4,0"
+                                Command="{Binding ListCommand}" CommandParameter="PictureBullet" ToolTip="用本地 PNG 或 JPEG 设置列表标记" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="多级编号" Height="30"
                                 Command="{Binding ListCommand}" CommandParameter="Numbered" />
               </StackPanel>

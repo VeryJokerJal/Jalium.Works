@@ -1,7 +1,9 @@
 using System.Collections.Immutable;
 using System.Globalization;
 using Jalium.UI;
+using Jalium.UI.Controls;
 using Jalium.UI.Documents;
+using Jalium.UI.Media.Imaging;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
@@ -33,19 +35,23 @@ public partial class WordEditor
         return GetBodyPosition(paragraph, Math.Min(Math.Max(0, bodyLength), position.Offset));
     }
 
-    private static string? MarkerText(Run run) => run.GetValue(MarkerTextProperty) as string;
+    private static string? MarkerText(Inline inline) => inline.GetValue(MarkerTextProperty) as string;
 
-    private static int ListPrefixLength(Paragraph paragraph) =>
-        FirstInline(paragraph.Inlines) is Run run && MarkerText(run) is { } marker &&
-        run.Text.StartsWith(marker, StringComparison.Ordinal) ? marker.Length : 0;
+    private static int ListPrefixLength(Paragraph paragraph) => FirstInline(paragraph.Inlines) switch
+    {
+        Run run when MarkerText(run) is { } marker && run.Text.StartsWith(marker, StringComparison.Ordinal) => marker.Length,
+        InlineUIContainer slot when MarkerText(slot) is not null => 1,
+        _ => 0
+    };
 
     private static TextPointer? GetBodyPosition(Paragraph paragraph, int offset)
     {
         int prefix = ListPrefixLength(paragraph);
-        if (offset == 0 && prefix != 0 && FirstInline(paragraph.Inlines) is Run { Text.Length: var length } && length == prefix)
+        if (offset == 0 && prefix != 0 &&
+            (FirstInline(paragraph.Inlines) is InlineUIContainer || FirstInline(paragraph.Inlines) is Run { Text.Length: var length } && length == prefix))
         {
-            // Jalium resolves an exact run boundary to the preceding run. Keep edits inside the body run.
-            var firstBody = LeafInlines(paragraph.Inlines).FirstOrDefault(item => item is not Run run || MarkerText(run) is null);
+            // Jalium resolves an exact inline boundary to the preceding element. Keep edits inside the body.
+            var firstBody = LeafInlines(paragraph.Inlines).FirstOrDefault(item => MarkerText(item) is null);
             return firstBody?.ContentStart ?? paragraph.ContentEnd;
         }
         return paragraph.ContentStart.GetPositionAtOffset(prefix + offset);
@@ -76,8 +82,7 @@ public partial class WordEditor
         if (!CanEdit || _editor is not { } editor) return;
         var selection = editor.Selection;
         var start = selection.IsEmpty ? editor.CaretPosition ?? selection.Start : selection.Start;
-        if (start.Paragraph is not { } paragraph || ListPrefixLength(paragraph) == 0 ||
-            start.Parent is not Run run || MarkerText(run) is not { } prefix || start.Offset >= prefix.Length ||
+        if (start.Paragraph is not { } paragraph || paragraph.ContentStart.GetOffsetToPosition(start) >= ListPrefixLength(paragraph) ||
             GetBodyPosition(paragraph, 0) is not { } bodyStart)
             return;
         var end = selection.IsEmpty || selection.End.DocumentOffset <= bodyStart.DocumentOffset ? bodyStart : selection.End;
@@ -141,6 +146,12 @@ public partial class WordEditor
             end--;
         end = Math.Max(start, end);
 
+        if (operation == "PictureBullet")
+        {
+            _ = ChoosePictureBulletAsync(paragraphs[start..(end + 1)].Select(paragraph => paragraph.Id).ToArray());
+            return;
+        }
+
         var assignments = ImmutableDictionary.CreateBuilder<Guid, TextListAssignment?>();
         TextListStyle? newStyle = null;
         TextListInstance? newInstance = null;
@@ -153,7 +164,8 @@ public partial class WordEditor
             {
                 var format = operation == "Bullet" ? TextListFormat.Bullet : TextListFormat.Decimal;
                 var adjacent = active ?? (start > 0 ? paragraphs[start - 1].Numbering : null);
-                if (adjacent is not null && EffectiveLevels(adjacent.ListId).FirstOrDefault(item => item.Level == adjacent.Level)?.Format == format)
+                if (adjacent is not null && EffectiveLevels(adjacent.ListId).FirstOrDefault(item => item.Level == adjacent.Level) is
+                    { PictureBullet: null } existing && existing.Format == format)
                 {
                     for (int i = start; i <= end; i++)
                         assignments.Add(paragraphs[i].Id, paragraphs[i].Numbering is { } current && current.ListId == adjacent.ListId
@@ -249,8 +261,37 @@ public partial class WordEditor
         }
     }
 
-    private static void ProjectListMarker(Paragraph paragraph, TextListMarker marker, TextParagraphLayout layout, TextDocument document)
+    private async Task ChoosePictureBulletAsync(IReadOnlyCollection<Guid> paragraphs)
     {
+        if (Window.GetWindow(this) is not { } window || Session is not { } session || !TryCommitPendingInput() ||
+            session.Snapshot is not { Document: TextDocument document } baseline)
+            return;
+        var chooser = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "选择图片项目符号",
+            Filter = "PNG 或 JPEG 图片|*.png;*.jpeg;*.jpg"
+        };
+        if (chooser.ShowDialog(window) != true) return;
+        try
+        {
+            var image = await RasterAsset.OpenAsync(chooser.FileName);
+            if (!ReferenceEquals(Session, session) || !CanEdit || session.Snapshot.Revision != baseline.Revision)
+                throw new EditConflictException("选择图片时文档已更改，请重新选中列表。");
+            var edit = WordSdk.CreatePictureBulletEdit(document, paragraphs, image, Path.GetFileNameWithoutExtension(chooser.FileName));
+            _typingGroup = Guid.Empty;
+            if (Execute(edit)) Activate();
+        }
+        catch (Exception error) when (error is not OutOfMemoryException) { Report?.Invoke(error.Message); }
+    }
+
+    private static void ProjectListMarker(Paragraph paragraph, TextListMarker marker, TextParagraphLayout layout, TextDocument document,
+        WordTextCanvas? canvas)
+    {
+        if (marker.PictureBullet is { } picture && canvas?.GetListPicture(picture.AssetId) is { } source)
+        {
+            ProjectPictureMarker(paragraph, marker, layout, document, picture, source);
+            return;
+        }
         var body = FirstInline(paragraph.Inlines) as Run;
         var family = body?.FontFamily ?? new FontFamily(marker.Font ?? "Segoe UI");
         double size = body?.ReadLocalValue(TextElement.FontSizeProperty) is double bodySize && bodySize > 0 ? bodySize : paragraph.FontSize;
@@ -282,5 +323,37 @@ public partial class WordEditor
         // Keep the marker and initial body text within one layout run so the formatter can wrap them together.
         body.Text = label + body.Text;
         body.SetValue(MarkerTextProperty, label);
+    }
+
+    private static void ProjectPictureMarker(Paragraph paragraph, TextListMarker marker, TextParagraphLayout layout,
+        TextDocument document, TextPictureBullet picture, BitmapSource source)
+    {
+        double indent = (layout.LeftIndent ?? 0) + (layout.FirstLineIndent ?? 0);
+        double shift = marker.Alignment switch
+        {
+            TextListAlignment.Center => picture.Width / 2, TextListAlignment.Right => picture.Width, _ => 0
+        };
+        double end = indent + picture.Width - shift;
+        double gap = marker.Suffix switch
+        {
+            TextListSuffix.Tab => Math.Max(0, layout.NumberTabAfter(end, document.DefaultTabWidth,
+                document.IgnoreHangingIndentForNumberingTab) - end),
+            TextListSuffix.Space => paragraph.FontSize / DipsPerPoint * .32,
+            _ => 0
+        };
+        var image = new Image
+        {
+            Source = source, Width = picture.Width * DipsPerPoint, Height = picture.Height * DipsPerPoint,
+            Stretch = Stretch.Fill, IsHitTestVisible = false
+        };
+        if (!string.IsNullOrWhiteSpace(picture.AlternateText))
+            Jalium.UI.Automation.AutomationProperties.SetName(image, picture.AlternateText);
+        var slot = new InlineUIContainer(new Border
+        {
+            Child = image, Padding = new Thickness(0, 0, gap * DipsPerPoint, 0),
+            Margin = new Thickness(-shift * DipsPerPoint, 0, 0, 0), IsHitTestVisible = false
+        });
+        slot.SetValue(MarkerTextProperty, marker.Text);
+        paragraph.Inlines.Insert(0, slot);
     }
 }

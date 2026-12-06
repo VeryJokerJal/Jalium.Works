@@ -57,7 +57,7 @@ internal static partial class OpenDocumentText
         private static string ListStyleName(TextListInstance list) => list.Overrides.IsEmpty
             ? IdentityPrefix + list.StyleId.ToString("N") : IdentityPrefix + list.Id.ToString("N") + "-levels";
 
-        private static XElement ListLevel(TextListLevel level)
+        private XElement ListLevel(TextListLevel level)
         {
             var indent = level.Layout?.LeftIndent ?? level.TextIndent;
             var hanging = level.Layout?.FirstLineIndent ?? -level.HangingIndent;
@@ -72,6 +72,15 @@ internal static partial class OpenDocumentText
                     {
                         TextListSuffix.None => "nothing", TextListSuffix.Space => "space", _ => "listtab"
                     }), level.Suffix == TextListSuffix.Tab ? LengthAttribute(Text + "list-tab-stop-position", Math.Max(0, indent)) : null));
+            if (level.PictureBullet is { } bullet)
+            {
+                properties.Add(LengthAttribute(Fo + "width", bullet.Width));
+                properties.Add(LengthAttribute(Fo + "height", bullet.Height));
+                return new XElement(Text + "list-level-style-image", Attribute(Text + "level", level.Level + 1),
+                    Attribute(Link + "href", RegisterPictureResource(document.Assets[bullet.AssetId])),
+                    Attribute(Link + "type", "simple"), Attribute(Link + "show", "embed"), Attribute(Link + "actuate", "onLoad"),
+                    properties);
+            }
             if (level.Format == TextListFormat.Bullet)
                 return new XElement(Text + "list-level-style-bullet", Attribute(Text + "level", level.Level + 1),
                     Attribute(Text + "bullet-char", level.Pattern.Length == 0 ? "•" : level.Pattern[..(char.IsSurrogatePair(level.Pattern, 0) ? 2 : 1)]),

@@ -98,8 +98,9 @@ internal static partial class OpenDocumentText
                     Loss("ODT-LIST-LEVEL", "列表", "部分列表样式包含无效或重复的层级。");
                     continue;
                 }
-                if (element.Name != Text + "list-level-style-number" && element.Name != Text + "list-level-style-bullet")
-                    Loss("ODT-LIST-MARKER", "列表", "图片项目符号会映射为文字圆点。");
+                var picture = element.Name == Text + "list-level-style-image" ? ReadListPicture(element) : null;
+                if (picture is null && element.Name != Text + "list-level-style-number" && element.Name != Text + "list-level-style-bullet")
+                    Loss("ODT-LIST-MARKER", "列表", "找不到可用的列表图片资源，使用文字项目符号。");
                 var format = element.Name != Text + "list-level-style-number" ? TextListFormat.Bullet :
                     Attr(element, Style + "num-format") switch
                     {
@@ -132,7 +133,8 @@ internal static partial class OpenDocumentText
                     }, MarkerAlignment: Attr(layout, Fo + "text-align") switch
                     {
                         "right" or "end" => TextListAlignment.Right, "center" => TextListAlignment.Center, _ => TextListAlignment.Left
-                    }, MarkerFont: _styles.Font(null, Attr(element.Element(Style + "text-properties"), Style + "font-name"))));
+                    }, MarkerFont: _styles.Font(null, Attr(element.Element(Style + "text-properties"), Style + "font-name")))
+                { PictureBullet = picture });
             }
             var listId = name.StartsWith(IdentityPrefix, StringComparison.Ordinal) &&
                 Guid.TryParseExact(name.AsSpan(IdentityPrefix.Length), "N", out var own) && own != Guid.Empty
@@ -141,6 +143,16 @@ internal static partial class OpenDocumentText
                 TextListStyle.Create(TextListFormat.Bullet).Levels);
             _listStyles.Add(name, resolved);
             return resolved;
+        }
+
+        private TextPictureBullet? ReadListPicture(XElement element)
+        {
+            if (Attr(element, Link + "href") is not { } href || OpenDocumentPackage.ResourcePath(href) is not { } path ||
+                ReadPictureAsset(path) is not { } asset) return null;
+            AddPictureAsset(asset);
+            var layout = element.Element(Style + "list-level-properties");
+            return new(asset.Id, Math.Clamp(Length(Attr(layout, Fo + "width"), asset.PixelWidth * .75), .01, 14_400),
+                Math.Clamp(Length(Attr(layout, Fo + "height"), asset.PixelHeight * .75), .01, 14_400));
         }
     }
 }

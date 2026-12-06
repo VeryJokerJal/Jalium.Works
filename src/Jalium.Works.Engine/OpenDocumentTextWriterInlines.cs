@@ -89,15 +89,18 @@ internal static partial class OpenDocumentText
             bool? Flag(bool enabled, TextFormatOverride flag) => enabled ? true : format.ExplicitOverrides.HasFlag(flag) ? false : null;
         }
 
+        private string RegisterPictureResource(RasterAsset asset)
+        {
+            bool png = asset.Format == RasterFormat.Png;
+            var path = $"Pictures/{asset.Id:N}.{(png ? "png" : "jpg")}";
+            _resources.TryAdd(path, (png ? "image/png" : "image/jpeg", asset.Bytes));
+            return path;
+        }
+
         private XElement Picture(TextPicture picture, int? pageNumber = null)
         {
             document.Assets.TryGetValue(picture.AssetId, out var asset);
-            string? path = null;
-            if (asset is not null)
-            {
-                path = $"Pictures/{asset.Id:N}.{(asset.Format == RasterFormat.Png ? "png" : "jpg")}";
-                _resources.TryAdd(path, (asset.Format == RasterFormat.Png ? "image/png" : "image/jpeg", asset.Bytes));
-            }
+            string? path = asset is null ? null : RegisterPictureResource(asset);
             string? vector = null;
             if (picture.Svg is { } svg)
             {

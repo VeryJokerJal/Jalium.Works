@@ -28,7 +28,7 @@ internal static partial class OpenXmlFormat
         var controls = new WordContentControlReader(package, part, notices, pictures);
         string? glossary = controls.ReadGlossary();
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
-        var numbering = new WordNumberingReader(package, part, notices);
+        var numbering = new WordNumberingReader(package, part, pictures, notices);
         var settings = package.Related(part, "settings") is { } path ? package.TryXml(path) : null;
         var styles = ReadWordStyles(package, part, settings, notices, numbering, out var tableStyles);
         if (styles is null && !numbering.NumberingStyles.IsEmpty) styles = new TextStyleSheet([]);
