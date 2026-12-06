@@ -42,6 +42,7 @@ public partial class PdfReader : DocumentPane
     {
         _tools = new ReaderTools(this);
         TemplateState = _tools;
+        _fitTimer.Tick += OnFitTimer;
         PreviewKeyDown += StepFindShortcut;
     }
 
@@ -88,6 +89,7 @@ public partial class PdfReader : DocumentPane
         if (_disposed) return;
         _pageBox = GetTemplateChild("PART_PdfPage") as TextBox;
         _searchBox = GetTemplateChild("PART_PdfSearch") as TextBox;
+        _pagePaper = GetTemplateChild("PART_PdfPaper") as Border;
         BindViewScroll(GetTemplateChild("PART_PdfScroll") as ScrollViewer);
         _organizer = GetTemplateChild("PART_PdfOrganizer") as PdfPageOrganizer;
         AttachNavigation();
@@ -152,6 +154,11 @@ public partial class PdfReader : DocumentPane
     private void ResetDocument()
     {
         _restoredView = null;
+        _fitTimer.Stop();
+        _requestedPreview = null;
+        _renderedPage = -1;
+        _renderedZoom = null;
+        _rendering = false;
         _opening.Cancel();
         _render.Cancel();
         _search.Cancel();
@@ -177,6 +184,7 @@ public partial class PdfReader : DocumentPane
         _tools.SearchStatus = "";
         NotifyPage();
         UpdateOrganizer();
+        NotifyDisplayedZoom();
         previous?.Dispose();
     }
 
@@ -239,7 +247,7 @@ public partial class PdfReader : DocumentPane
         }
     }
 
-    private async Task RenderAsync(int page)
+    private async Task RenderAsync(int page, bool scaleOnly = false)
     {
         var printed = _printedPages;
         var pdf = _pdf;
@@ -247,9 +255,12 @@ public partial class PdfReader : DocumentPane
             return;
         using var request = _render.Begin();
         if (request is null) return;
-        double zoom = Zoom;
+        var preview = PreviewRequest();
+        _requestedPreview = preview;
+        _rendering = true;
         if (_page != page)
         {
+            scaleOnly = false;
             CancelReviewPlacement();
             SetAnnotationCue(null);
             _copy.Cancel();
@@ -258,16 +269,21 @@ public partial class PdfReader : DocumentPane
             _organizer?.SetActivePage(page + 1);
         }
         _page = page;
-        NotifyPage();
-        _tools.Message = "正在渲染页面…";
+        if (!scaleOnly) NotifyPage();
+        if (_bitmap is null) _tools.Message = "正在渲染页面…";
         try
         {
             var frame = await (printed is not null
-                ? printed.Render(page, zoom, request.Token)
-                : pdf!.RenderPreviewAsync(page, zoom, request.Token)).ConfigureAwait(false);
+                ? printed.Render(page, preview.Zoom, request.Token)
+                : pdf!.RenderPreviewAsync(page, preview, request.Token)).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 var image = BitmapImage.FromDecodedImage(frame.Image);
+                double zoom = printed is null ? frame.Zoom : preview.Zoom;
+                PreserveReadingPosition(page, zoom);
+                _renderedPage = page;
+                _renderedZoom = zoom;
+                _rendering = false;
                 _tools.PageWidth = frame.DisplaySize.Width;
                 _tools.PageHeight = frame.DisplaySize.Height;
                 ReplaceBitmap(image);
@@ -275,6 +291,7 @@ public partial class PdfReader : DocumentPane
                 ApplyPendingDestination();
                 ApplyRestoredView();
                 LoadPageLinks();
+                NotifyDisplayedZoom();
             }).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
@@ -282,6 +299,8 @@ public partial class PdfReader : DocumentPane
         {
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
+                _rendering = false;
+                _requestedPreview = null;
                 _tools.Message = "当前页无法渲染。";
                 Report?.Invoke(error.Message);
             }).ConfigureAwait(false);
@@ -304,6 +323,7 @@ public partial class PdfReader : DocumentPane
             return;
         _pendingDestination = null;
         _restoredView = null;
+        _scroll?.ScrollToHorizontalOffset(0);
         _scroll?.ScrollToVerticalOffset(0);
         _ = RenderAsync(next);
     }
@@ -322,11 +342,6 @@ public partial class PdfReader : DocumentPane
         _tools.NotifySearchGeometry();
         _tools.Requery();
         if (_pdf is not null) ReviewPageChanged?.Invoke(_page + 1);
-    }
-
-    protected override void OnZoomChanged()
-    {
-        if (DisplayPageCount > 0) _ = RenderAsync(PageForView(DisplayPageCount));
     }
 
     public override void Find()
@@ -479,6 +494,8 @@ public partial class PdfReader : DocumentPane
         _search.Dispose();
         _copy.Dispose();
         PreviewKeyDown -= StepFindShortcut;
+        _fitTimer.Stop();
+        _fitTimer.Tick -= OnFitTimer;
         _navigationWork.Dispose();
         _pageLinkWork.Dispose();
         _signatureWork.Dispose();
@@ -527,6 +544,9 @@ public partial class PdfReader : DocumentPane
         internal ReaderTools(PdfReader owner)
         {
             _owner = owner;
+            ManualZoomCommand = new(() => owner.ZoomMode = PdfZoomMode.Manual);
+            FitWidthCommand = new(() => owner.ZoomMode = PdfZoomMode.FitWidth);
+            FitPageCommand = new(() => owner.ZoomMode = PdfZoomMode.FitPage);
             PreviousCommand = new(() => owner.Navigate(owner._page - 1), () => owner._page > 0);
             NextCommand = new(() => owner.Navigate(owner._page + 1), () => owner._page + 1 < owner.DisplayPageCount);
             SearchCommand = new(() => _ = owner.FindAsync(), () => owner._pdf is not null && owner.MayExtract);
@@ -573,7 +593,12 @@ public partial class PdfReader : DocumentPane
         public ObservableCollection<ReaderHit> Hits { get; } = [];
         public string PageNumber { get => _page; set => Set(ref _page, value); }
         public string PageCount { get => _count; set => Set(ref _count, value); }
-        public ImageSource? PageImage { get => _image; set => Set(ref _image, value); }
+        public ImageSource? PageImage
+        {
+            get => _image;
+            set { if (Set(ref _image, value)) Notify(nameof(PaperVisibility)); }
+        }
+        public Visibility PaperVisibility => UiState.Visible(PageImage is not null);
         public double PageWidth { get => _width; set { if (Set(ref _width, value)) PageGeometryChanged(); } }
         public double PageHeight { get => _height; set { if (Set(ref _height, value)) PageGeometryChanged(); } }
         private void PageGeometryChanged()

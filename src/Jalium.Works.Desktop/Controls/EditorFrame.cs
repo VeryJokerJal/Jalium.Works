@@ -64,6 +64,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         }
         if (Editor is PdfReader reader)
         {
+            reader.DisplayedZoomChanged += OnZoomChanged;
             reader.PageCopySaved += OpenPdfCopy;
             reader.TextCopySaved += OpenPdfCopy;
             reader.ExternalLinkRequested += OpenPdfLink;
@@ -187,7 +188,12 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public string SelectionSummary => Editor.ViewSelectionSummary;
     public string SelectionDetails => Editor.ViewSelectionDetails;
     public Visibility SelectionSummaryVisibility => WorkspaceModel.Visible(SelectionSummary.Length != 0);
-    private double DisplayedZoom => Editor is WordEditor word ? word.DisplayedZoom : Editor.Zoom;
+    private double DisplayedZoom => Editor switch
+    {
+        WordEditor word => word.DisplayedZoom,
+        PdfReader pdf => pdf.DisplayedZoom,
+        _ => Editor.Zoom
+    };
     public string ZoomLabel => $"{DisplayedZoom:P0}";
     public Visibility EditingVisibility => WorkspaceModel.Visible(!Session.IsReadOnly);
     public Visibility ExportVisibility => WorkspaceModel.Visible(Kind != DocumentKind.Pdf);
@@ -307,6 +313,8 @@ internal sealed class DocumentTab : Bindable, IDisposable
         Editor.Zoom = zoom;
         if (Editor is WordEditor { PageViewVisibility: Visibility.Visible } word)
             word.FitPageWidth = false;
+        else if (Editor is PdfReader pdf)
+            pdf.ZoomMode = PdfZoomMode.Manual;
     }
 
     internal void Undo()
@@ -341,6 +349,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         }
         if (Editor is PdfReader reader)
         {
+            reader.DisplayedZoomChanged -= OnZoomChanged;
             reader.PageCopySaved -= OpenPdfCopy;
             reader.TextCopySaved -= OpenPdfCopy;
             reader.ExternalLinkRequested -= OpenPdfLink;

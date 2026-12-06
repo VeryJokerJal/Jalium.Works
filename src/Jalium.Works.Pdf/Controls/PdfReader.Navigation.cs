@@ -115,12 +115,11 @@ public partial class PdfReader
 
     private void ApplyPendingDestination()
     {
-        if (_pendingDestination is not { } target || target.PageNumber != _page + 1 ||
-            _bitmap is null || _tools.Message.Length != 0 || _scroll is not { } scroll)
+        if (_pendingDestination is not { } target || target.PageNumber != _page + 1 || _rendering ||
+            _renderedPage != _page || _bitmap is null || _tools.Message.Length != 0 || _scroll is not { } scroll)
             return;
+        if (!LayoutForPlacement(scroll)) return;
         _pendingDestination = null;
-        if (target.Left.HasValue || target.Top.HasValue)
-            scroll.UpdateLayout();
         var point = new Point((target.Left ?? 0) * _tools.PageWidth, (target.Top ?? 0) * _tools.PageHeight);
         if (_pageImage is { } image && scroll.Content is UIElement content)
             point = image.TranslatePoint(point, content);

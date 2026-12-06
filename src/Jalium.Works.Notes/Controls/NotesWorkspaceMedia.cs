@@ -41,7 +41,7 @@ public sealed partial class NotesWorkspace
                     try
                     {
                         using var pdf = await FixedPdfPages.OpenAsync(bytes, token);
-                        var pagePreview = await pdf.RenderPreviewAsync(0, .55, token);
+                        var pagePreview = await pdf.RenderPreviewAsync(0, new(Zoom: .55), token);
                         using var bitmap = BitmapImage.FromDecodedImage(pagePreview.Image);
                         var png = new PngBitmapEncoder();
                         png.Frames.Add(BitmapFrame.Create(bitmap));

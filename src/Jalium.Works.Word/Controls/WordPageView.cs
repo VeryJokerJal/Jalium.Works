@@ -329,12 +329,8 @@ public sealed partial class WordPageView : Control, IDisposable
         var position = pending.View.Scroll;
         double ratio = pending.Zoom is { } zoom ? DisplayedZoom / zoom : 1;
         var insets = PageInsets();
-        new EditorViewport(ScaleOffset(position.HorizontalOffset, insets.Left, ratio),
-            ScaleOffset(position.VerticalOffset, insets.Top, ratio)).Apply(scroll);
+        position.Rescale(ratio, insets.Left, insets.Top).Apply(scroll);
     }
-
-    private static double ScaleOffset(double offset, double gutter, double ratio) =>
-        offset <= gutter ? offset : gutter + (offset - gutter) * ratio;
 
     private void PressedPagePoint(object sender, MouseButtonEventArgs args)
     {

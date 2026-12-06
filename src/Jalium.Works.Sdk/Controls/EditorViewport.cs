@@ -11,6 +11,13 @@ public readonly record struct EditorViewport(double HorizontalOffset, double Ver
     internal static bool CanApply(ScrollViewer? viewer) =>
         viewer is { ViewportWidth: > 0, ViewportHeight: > 0 };
 
+    // Scale the paper-relative position. Offsets inside the fixed gutters stay in device-independent units.
+    internal EditorViewport Rescale(double ratio, double leftInset, double topInset) =>
+        new(ScaleOffset(HorizontalOffset, leftInset, ratio), ScaleOffset(VerticalOffset, topInset, ratio));
+
+    private static double ScaleOffset(double offset, double inset, double ratio) =>
+        offset <= inset ? offset : inset + (offset - inset) * ratio;
+
     internal void Apply(ScrollViewer viewer)
     {
         viewer.ScrollToHorizontalOffset(ViewOffset(HorizontalOffset));

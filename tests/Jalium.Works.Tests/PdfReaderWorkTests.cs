@@ -5,6 +5,45 @@ namespace Jalium.Works.Tests;
 public sealed class PdfReaderWorkTests
 {
     [Fact]
+    public void FitUsesTheRendererVisibleDimensionsAfterPageRotationAndClipping()
+    {
+        var width = new FixedPdfPreview(1.5, FitWidth: 450).Measure(480, 720);
+        Assert.Equal(.9375, width.Zoom, 9);
+        Assert.Equal(450, width.Width, 9);
+        Assert.Equal(675, width.Height, 9);
+
+        var page = new FixedPdfPreview(1.5, FitWidth: 450, FitHeight: 300);
+        var portrait = page.Measure(480, 720);
+        var landscape = page.Measure(720, 480);
+        Assert.Equal(200, portrait.Width, 9);
+        Assert.Equal(300, portrait.Height, 9);
+        Assert.Equal(450, landscape.Width, 9);
+        Assert.Equal(300, landscape.Height, 9);
+        Assert.NotEqual(portrait.Zoom, landscape.Zoom);
+
+        var manual = new FixedPdfPreview(1.25).Measure(1200, 1800);
+        Assert.Equal(1050, manual.Width, 9);
+        Assert.Equal(1575, manual.Height, 9);
+        Assert.Equal(1.25, manual.Zoom);
+    }
+
+    [Fact]
+    public void FitHasFiniteLimitsAndPreviewRasterRespectsTheLongEdgeBudget()
+    {
+        var small = new FixedPdfPreview(1, FitWidth: 1, FitHeight: 1).Measure(640, 480);
+        var large = new FixedPdfPreview(1, FitWidth: 100_000).Measure(640, 480);
+        Assert.Equal(.05, small.Zoom);
+        Assert.Equal(8, large.Zoom);
+
+        var longPaper = new FixedPdfPreview(1, FitWidth: 410).Measure(120, 32_000);
+        var raster = longPaper.RasterSize();
+        Assert.Equal(410, longPaper.Width, 9);
+        Assert.InRange(raster.Width, 1, 40);
+        Assert.InRange(raster.Height, 3999, 4000);
+        Assert.True((long)raster.Width * raster.Height <= 16_000_000);
+    }
+
+    [Fact]
     public async Task SlowNativeFrameThatIgnoresCancellationCannotOverwriteTheLatestPage()
     {
         using var work = new LatestUiRequest();

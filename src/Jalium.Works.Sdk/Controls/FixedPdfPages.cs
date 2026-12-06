@@ -47,10 +47,10 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
 
     internal IDisposable Retain() => _lifetime.Retain();
 
-    internal async Task<FixedPdfFrame> RenderPreviewAsync(int index, double zoom, CancellationToken token)
+    internal async Task<FixedPdfFrame> RenderPreviewAsync(int index, FixedPdfPreview preview, CancellationToken token)
     {
         using var lease = Retain();
-        return await Task.Run(() => RenderCoreAsync(index, zoom, token), token).ConfigureAwait(false);
+        return await Task.Run(() => RenderCoreAsync(index, preview, token), token).ConfigureAwait(false);
     }
 
     // The print job retains the document across the driver dialog and rendering passes.
@@ -124,7 +124,7 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
         }, token).ConfigureAwait(false);
     }
 
-    private async Task<FixedPdfFrame> RenderCoreAsync(int index, double zoom, CancellationToken token)
+    private async Task<FixedPdfFrame> RenderCoreAsync(int index, FixedPdfPreview preview, CancellationToken token)
     {
         await _pageGate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -132,11 +132,10 @@ internal sealed class FixedPdfPages(NativePdf document, IRandomAccessStream inpu
             token.ThrowIfCancellationRequested();
             using var page = document.GetPage((uint)index);
             var actual = PageSize(page);
-            double scale = Math.Min(1, 840 / Math.Max(1, actual.Width)) * zoom;
-            var displayed = new Size(actual.Width * scale, actual.Height * scale);
-            int width = Math.Clamp((int)(displayed.Width * 1.5), 380, 2800);
-            var image = await RenderBitmapAsync(page, width, 0, token).ConfigureAwait(false);
-            return new FixedPdfFrame(displayed, image);
+            var display = preview.Measure(actual.Width, actual.Height);
+            var (width, height) = display.RasterSize();
+            var image = await RenderBitmapAsync(page, width, height, token).ConfigureAwait(false);
+            return new FixedPdfFrame(new(display.Width, display.Height), image) { Zoom = display.Zoom };
         }
         finally { _pageGate.Release(); }
     }

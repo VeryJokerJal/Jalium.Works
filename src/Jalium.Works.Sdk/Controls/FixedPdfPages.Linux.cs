@@ -56,15 +56,16 @@ internal sealed class FixedPdfPages(nint document, int pageCount, bool limitPrin
 
     internal IDisposable Retain() => _lifetime.Retain();
 
-    internal async Task<FixedPdfFrame> RenderPreviewAsync(int index, double zoom, CancellationToken token)
+    internal async Task<FixedPdfFrame> RenderPreviewAsync(int index, FixedPdfPreview preview, CancellationToken token)
     {
         using var lease = Retain();
-        return await Task.Run(() => WithPage(index, token, (page, size) => Preview(page, size, zoom, false, token)), token).ConfigureAwait(false);
+        return await Task.Run(() => WithPage(index, token, (page, size) => RenderPreview(page, size, preview, token)),
+            token).ConfigureAwait(false);
     }
 
     // The paginator retains the document for the full print job.
     internal Task<FixedPdfFrame> RenderPrintAsync(int index) =>
-        Task.Run(() => WithPage(index, CancellationToken.None, (page, size) => Preview(page, size, 1, true, CancellationToken.None)));
+        Task.Run(() => WithPage(index, CancellationToken.None, RenderPrint));
 
     internal async Task<ReadOnlyMemory<byte>> RenderExportPngAsync(int index, double widthPoints, double heightPoints,
         int width, int height, CancellationToken token)
@@ -104,17 +105,27 @@ internal sealed class FixedPdfPages(nint document, int pageCount, bool limitPrin
         }
     }
 
-    private FixedPdfFrame Preview(nint page, Size size, double zoom, bool print, CancellationToken token)
+    private const double DipsPerPoint = 96d / 72;
+
+    private static FixedPdfFrame RenderPreview(nint page, Size size, FixedPdfPreview preview, CancellationToken token)
     {
-        const double pixelsPerPoint = 96d / 72;
-        var actual = new Size(size.Width * pixelsPerPoint, size.Height * pixelsPerPoint);
-        double scale = print ? 1 : Math.Min(1, 840 / Math.Max(1, actual.Width)) * zoom;
-        var displayed = new Size(actual.Width * scale, actual.Height * scale);
+        var display = preview.Measure(size.Width * DipsPerPoint, size.Height * DipsPerPoint);
+        var (width, height) = display.RasterSize();
+        return new FixedPdfFrame(new(display.Width, display.Height), Rasterize(page, size, width, height, false, token))
+        {
+            Zoom = display.Zoom
+        };
+    }
+
+    private FixedPdfFrame RenderPrint(nint page, Size size)
+    {
+        var display = new Size(size.Width * DipsPerPoint, size.Height * DipsPerPoint);
         double printScale = limitPrintResolution ? 150d / 96 : 2;
-        double width = print ? Math.Clamp(displayed.Width * printScale, 1, 2600) : Math.Clamp(displayed.Width * 1.5, 380, 2800);
+        double width = Math.Clamp(display.Width * printScale, 1, 2600);
         double height = width * size.Height / size.Width;
         double fit = Math.Min(1, 4000 / Math.Max(width, height));
-        return new(displayed, Rasterize(page, size, Math.Max(1, (int)(width * fit)), Math.Max(1, (int)(height * fit)), print, token));
+        return new(display, Rasterize(page, size, Math.Max(1, (int)(width * fit)),
+            Math.Max(1, (int)(height * fit)), true, CancellationToken.None));
     }
 
     private static DecodedImage Rasterize(nint page, Size size, int width, int height, bool print, CancellationToken token)
