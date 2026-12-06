@@ -32,6 +32,8 @@ public partial class ExcelEditor
         public Visibility FieldOptionsVisibility => UiState.Visible(FieldSelection is not null);
         public Visibility OrderVisibility => UiState.Visible(PlacedSelection is not null);
         public Visibility AggregateVisibility => UiState.Visible(PlacedSelection?.Area == PivotFieldArea.Value);
+        public bool CanChangeValueAggregate => PlacedSelection is { Area: PivotFieldArea.Value } value &&
+            _fieldCache is { } cache && _fieldLayout.Values[value.Index].Field < cache.FirstCalculatedField;
         public Visibility FilterVisibility => UiState.Visible(PlacedSelection?.Area == PivotFieldArea.Filter);
 
         public PivotFieldLocation? FieldSelection
@@ -60,7 +62,7 @@ public partial class ExcelEditor
             get => _aggregateIndex;
             set
             {
-                if (_updatingFieldOptions || value == _aggregateIndex || (uint)value >= AggregateNames.Length ||
+                if (_updatingFieldOptions || !CanChangeValueAggregate || value == _aggregateIndex || (uint)value >= AggregateNames.Length ||
                     PlacedSelection is not { Area: PivotFieldArea.Value } selected || _fieldCache is not { } cache) return;
                 var next = _fieldLayout.Values[selected.Index] with { Aggregate = (WorkbookPivotAggregate)value };
                 string caption = WorkbookPivots.Caption(next, cache.Fields);
@@ -115,8 +117,12 @@ public partial class ExcelEditor
         private bool CanAssignField() => FieldSelection is { } selection && HasField(selection) &&
             CanPlaceIn(selection, (PivotFieldArea)DestinationAreaIndex);
 
-        private bool CanPlaceIn(PivotFieldLocation from, PivotFieldArea area) =>
-            area != PivotFieldArea.Value || !_dateSlots.ContainsKey(_fieldLayout.FieldAt(from));
+        private bool CanPlaceIn(PivotFieldLocation from, PivotFieldArea area)
+        {
+            int field = _fieldLayout.FieldAt(from);
+            return area == PivotFieldArea.Value ? !_dateSlots.ContainsKey(field) :
+                area == PivotFieldArea.Source || field < _fieldCache!.FirstCalculatedField;
+        }
 
         private void AssignField()
         {
@@ -168,12 +174,13 @@ public partial class ExcelEditor
             if (_fieldCache is { } cache)
             {
                 var source = ReferenceEquals(_boardCache, cache)
-                    ? _boardItems.Source : [.. cache.Fields.Select(field => new PivotFieldTile(field))];
+                    ? _boardItems.Source : [.. cache.Fields.Select((field, index) =>
+                        new PivotFieldTile(field, index >= cache.FirstCalculatedField ? "计算字段" : null))];
                 Set(ref _boardItems, new PivotFieldBoardItems(source,
                     [.. _fieldLayout.Rows.Select(field => new PivotFieldTile(cache.Fields[field], AxisTileDetail(field)))],
                     [.. _fieldLayout.Columns.Select(field => new PivotFieldTile(cache.Fields[field], AxisTileDetail(field)))],
                     [.. _fieldLayout.Values.Select(value => new PivotFieldTile(value.Caption ?? cache.Fields[value.Field],
-                        ValueTileDetail(value)))],
+                        ValueTileDetail(value, value.Field >= cache.FirstCalculatedField)))],
                     [.. _fieldLayout.Filters.Select(filter => new PivotFieldTile(cache.Fields[filter.Field],
                         filter.AllMembers ? "全部" : Display(filter.Member)))]), nameof(BoardItems));
             }
@@ -204,6 +211,7 @@ public partial class ExcelEditor
                 Notify(nameof(FieldOptionsVisibility));
                 Notify(nameof(OrderVisibility));
                 Notify(nameof(AggregateVisibility));
+                Notify(nameof(CanChangeValueAggregate));
                 Notify(nameof(FilterVisibility));
                 RequeryFieldCommands();
             }

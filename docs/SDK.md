@@ -778,6 +778,18 @@ var draft = PivotFieldLayout.From(pivot.Definition);
 
 可给 `Start` 和 `End` 提供不含时区的日期时间。留空的边界在刷新时随日期范围更新。早于起点、晚于终点的记录分别归入边界组，源日期为空的记录进入起点之前一组。小于等于结束时间的记录包含在区间内。单独按日使用 `DayInterval` 可建立多天分段。一天的分组按月日循环，加入年份可逐年区分。XLSX 和 JWORK 保存分组、日期系统、区间和项目标签。 [Excel 日期分组](https://support.microsoft.com/en-us/excel/get-started/group-or-ungroup-data-in-a-pivottable)
 
+#### Excel 数据透视表计算字段
+
+`SetPivotCalculatedField` 在一个修订中创建或更新计算字段。名称不区分大小写，引号中的空格及符号保留。传入 `null` 删除字段。公式仍被其他字段引用时，编辑会保留当前修订。使用 `addToValues: false` 可只定义公式，之后将字段拖入值区。预览可用 `WorkbookPivots.ConfigureCalculatedField` 修改布局草稿。
+
+```csharp
+ExcelSdk.SetPivotCalculatedField(session, reportId, pivotId, "毛利率",
+    "=IFERROR((销售额-成本)/销售额,0)", expectedRevision: revision);
+var fields = ExcelSdk.GetPivotFieldCache(session, reportId, pivotId);
+```
+
+公式支持字段名、算术、百分号、比较、常用标量函数与对其他计算字段的引用。名称含空格或符号时用单引号包住，例如 `='Unit Cost'/Sales`。每个分组和总计先对引用源字段求和，再求公式值。排序和数值筛选使用公式的原始结果，百分比显示在此结果上继续计算。刷新沿用公式重新汇总源数据，下钻返回参与汇总的源记录。XLSX 使用原生缓存计算字段，JWORK 保存相同的定义。 [Excel 计算字段公式](https://support.microsoft.com/en-us/excel/calculate-values-in-a-pivottable)
+
 #### Excel 数据透视表排序与筛选
 
 `WorkbookPivotAxisOptions` 设置行列字段的 `Sorts`、`LabelFilters`、`DateFilters`、`ValueFilters` 和 `HiddenMembers`。字段使用 `GetPivotFieldCache` 中的零起始索引。值字段使用其唯一的显示名称。名称与值在布局中一起移动。预览时把选项赋给透视表定义的 `AxisOptions`。提交时可调用 `SetPivotAxisOptions`，传 `null` 可清除整份透视表的行列规则。

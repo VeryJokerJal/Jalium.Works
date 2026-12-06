@@ -164,8 +164,7 @@ public partial class ExcelEditor
         {
             AxisRulesOpen = !AxisRulesOpen;
             if (!AxisRulesOpen) return;
-            DateOptionsOpen = false;
-            ReportOptionsOpen = false;
+            DateOptionsOpen = CalculationOpen = ReportOptionsOpen = false;
             ReadAxisRule();
             _owner.RevealPivotAxisRules();
         }

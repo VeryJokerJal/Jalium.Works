@@ -34,7 +34,7 @@ public partial class ExcelEditor
             ReportOptions = new(() =>
             {
                 ReportOptionsOpen = !ReportOptionsOpen;
-                if (ReportOptionsOpen) AxisRulesOpen = false;
+                if (ReportOptionsOpen) AxisRulesOpen = CalculationOpen = false;
             });
             AxisRules = new(ToggleAxisRules, () => _ruleField >= 0);
             AxisRuleMode = new(SelectAxisRuleMode);
@@ -43,6 +43,10 @@ public partial class ExcelEditor
             DateOptions = new(ToggleDateOptions, () => _dateField >= 0);
             GroupDates = new(() => ChangeDateGroups(clear: false), () => _dateField >= 0 && _dateUnits != 0);
             UngroupDates = new(() => ChangeDateGroups(clear: true), HasDateGroups);
+            CalculationOptions = new(ToggleCalculationOptions, () => _cache is not null);
+            SaveCalculation = new(() => ChangeCalculation(remove: false), CanSaveCalculation);
+            DeleteCalculation = new(() => ChangeCalculation(remove: true), () => _cache is not null && EditingCalculation);
+            InsertCalculationReference = new(AppendCalculationReference, CanInsertCalculationReference);
             Drop = new(ReceiveFieldDrop, CanReceiveFieldDrop);
             Assign = new(AssignField, CanAssignField);
             Remove = new(RemoveField, () => PlacedSelection is not null);
@@ -175,7 +179,7 @@ public partial class ExcelEditor
 
         internal void Requery()
         {
-            Toggle.Requery(); Load.Requery(); RequeryFieldCommands(); RequeryDateOptions();
+            Toggle.Requery(); Load.Requery(); RequeryFieldCommands(); RequeryDateOptions(); RequeryCalculationOptions();
             Preview.Requery(); Apply.Requery(); Refresh.Requery(); Delete.Requery(); Drill.Requery(); Locate.Requery();
             ToggleDetails.Requery(); ExpandField.Requery(); CollapseField.Requery();
         }
@@ -228,6 +232,7 @@ public partial class ExcelEditor
                 _cache = pivot.Cache;
                 _loadedSource = definition.Source;
             }
+            ResetCalculatedFields(pivot?.Definition);
             ResetDateDraft(pivot?.Definition);
             ResetAxisDraft(pivot?.Definition);
             PublishFieldLayout(FirstSourceField);
@@ -252,10 +257,11 @@ public partial class ExcelEditor
                 _loadedSource = source;
                 if (!sameSource)
                 {
+                    ResetCalculatedFields(null);
                     ResetDateDraft(null);
                     ResetAxisDraft(null);
                 }
-                else if (_dateGroups.IsEmpty) _fieldCache = cache;
+                else if (_dateGroups.IsEmpty && _calculatedFields.IsEmpty) _fieldCache = cache;
                 PublishFieldLayout(sameSource ? FieldSelection ?? FirstSourceField : FirstSourceField);
                 Status = $"已读取 {cache.Fields.Length} 个字段。";
             }
@@ -281,7 +287,8 @@ public partial class ExcelEditor
                 _fieldLayout.Rows, _fieldLayout.Columns, _fieldLayout.Values)
             {
                 RowTotals = RowTotals, ColumnTotals = ColumnTotals, ReportLayout = DraftReportLayout(),
-                CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups, AxisOptions = _axisOptions
+                CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups, AxisOptions = _axisOptions,
+                CalculatedFields = _calculatedFields
             };
             return _fieldLayout.ApplyTo(definition, _fieldCache!);
         }

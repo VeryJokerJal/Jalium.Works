@@ -44,7 +44,7 @@ public static partial class WorkbookPivots
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(source);
-        return PrepareDates(definition.DateGroups, source).Values;
+        return IncludeCalculatedFields(definition, PrepareDates(definition.DateGroups, source).Values);
     }
 
     internal static PivotDateLayout PrepareDates(ImmutableArray<WorkbookPivotDateGroup> groups, WorkbookPivotCache cache, bool refresh = false)

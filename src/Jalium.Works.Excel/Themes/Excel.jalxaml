@@ -4175,7 +4175,12 @@
                                   IsEnabled="{Binding Pivots.CanRepeatReportLabels}" />
                       </StackPanel>
                     </Border>
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" Margin="0,0,0,5" />
+                    <DockPanel Margin="0,0,0,5" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29" Padding="9,0"
+                                      Icon="&#xE8EF;" Content="计算字段" Command="{Binding Pivots.CalculationOptions}"
+                                      IsCurrent="{Binding Pivots.CalculationOpen}" Visibility="{Binding Pivots.CalculationButtonVisibility}" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" VerticalAlignment="Center" />
+                    </DockPanel>
                     <Grid Margin="0,0,0,9">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
                       <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.SourceSheets}"
@@ -4187,6 +4192,37 @@
                       <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.Outline}" Height="33" Padding="9,0"
                                       Content="读取字段" Command="{Binding Pivots.Load}" />
                     </Grid>
+                    <Border x:Name="PART_PivotCalculations" Visibility="{Binding Pivots.CalculationVisibility}"
+                            Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="8" Padding="10,9" Margin="0,0,0,9">
+                      <StackPanel>
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.CalculationChoices}"
+                                  SelectedIndex="{Binding Pivots.CalculationIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,8"
+                                  automation:AutomationProperties.Name="选择计算字段" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6"
+                                 Text="{Binding Pivots.CalculationName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 IsReadOnly="{Binding Pivots.EditingCalculation}" PlaceholderText="字段名称"
+                                 automation:AutomationProperties.Name="计算字段名称" />
+                        <TextBox Style="{StaticResource Works.Field}" MinHeight="52" MaxLength="8192"
+                                 Padding="8,6" TextWrapping="Wrap" FontFamily="Consolas" VerticalContentAlignment="Top"
+                                 Text="{Binding Pivots.CalculationExpression, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="计算字段公式" />
+                        <DockPanel Margin="0,7,0,8" LastChildFill="True">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="插入引用"
+                                          Height="32" Padding="8,0" Margin="6,0,0,0"
+                                          Command="{Binding Pivots.InsertCalculationReference}" />
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.CalculationReferences}"
+                                    SelectedIndex="{Binding Pivots.CalculationReferenceIndex, Mode=TwoWay}" Height="32"
+                                    automation:AutomationProperties.Name="公式引用字段" />
+                        </DockPanel>
+                        <DockPanel LastChildFill="True">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Padding="8,0"
+                                          Content="{Binding Pivots.SaveCalculationLabel}" Command="{Binding Pivots.SaveCalculation}" />
+                          <sdk:WorkButton HorizontalAlignment="Left" Height="32" Padding="8,0" Content="删除字段"
+                                          Visibility="{Binding Pivots.DeleteCalculationVisibility}" Command="{Binding Pivots.DeleteCalculation}" />
+                        </DockPanel>
+                      </StackPanel>
+                    </Border>
                     <works:PivotFieldBoard Items="{Binding Pivots.BoardItems}" Selection="{Binding Pivots.FieldSelection, Mode=TwoWay}"
                                            DropCommand="{Binding Pivots.Drop}" Visibility="{Binding Pivots.FieldBoardVisibility}" Margin="0,0,0,9" />
                     <StackPanel Visibility="{Binding Pivots.FieldOptionsVisibility}" Margin="0,0,0,8">
@@ -4254,6 +4290,7 @@
                             <StackPanel>
                               <TextBlock Style="{StaticResource Works.GroupLabel}" Text="汇总方式" Margin="0,0,0,4" />
                               <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.Aggregates}"
+                                        IsEnabled="{Binding Pivots.CanChangeValueAggregate}"
                                         SelectedIndex="{Binding Pivots.AggregateIndex, Mode=TwoWay}" Height="33"
                                         automation:AutomationProperties.Name="透视表汇总方式" />
                             </StackPanel>

@@ -95,8 +95,8 @@ public partial class ExcelEditor
             Status = "";
         }
 
-        private static string ValueTileDetail(WorkbookPivotMeasure measure) => measure.IsPercentage
-            ? PercentageBadges[(int)measure.ValueDisplay] : AggregateNames[(int)measure.Aggregate];
+        private static string ValueTileDetail(WorkbookPivotMeasure measure, bool calculated) => measure.IsPercentage
+            ? PercentageBadges[(int)measure.ValueDisplay] : calculated ? "计算字段" : AggregateNames[(int)measure.Aggregate];
 
         private IEnumerable<string> FormatValuePreview(WorkbookPivots.ProjectionState state, WorkbookPivotDefinition definition)
         {

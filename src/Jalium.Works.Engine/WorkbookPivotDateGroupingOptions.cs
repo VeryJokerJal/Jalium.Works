@@ -33,9 +33,12 @@ public static partial class WorkbookPivots
                 old.End == grouping.End && old.DayInterval == (unit == WorkbookPivotDateUnit.Days ? grouping.DayInterval : 1)))
             return definition;
 
-        var changed = NewDateGroups(definition.DateGroups, cache.Fields, sourceField, grouping, oldUnits);
+        var changed = NewDateGroups(definition.DateGroups, [.. cache.Fields.Concat(definition.CalculatedFields.Select(field => field.Name))],
+            sourceField, grouping, oldUnits);
         var after = DateFieldSlots(changed, cache.Fields.Length);
         var byUnit = after.ToDictionary(item => (item.Value.SourceField, item.Value.Unit), item => item.Key);
+        int originalLayoutCount = cache.Fields.Length + before.Values.Count(group => !group.InSourceField);
+        int calculatedOffset = after.Values.Count(group => !group.InSourceField) - (originalLayoutCount - cache.Fields.Length);
         int Map(int index) => before.TryGetValue(index, out var old) ? byUnit.GetValueOrDefault((old.SourceField, old.Unit), -1) : index;
         bool Selected(int index) => selected.Count == 0 ? index == sourceField : selected.ContainsKey(index);
 
@@ -79,7 +82,7 @@ public static partial class WorkbookPivots
         {
             Filters = RetainDateFilters(updated.Filters, dates),
             CollapsedMembers = RetainCollapsedMembers(updated, dates.Values),
-            AxisOptions = RetainAxisOptions(definition, updated, dates.Values, Map)
+            AxisOptions = RetainAxisOptions(definition, updated, IncludeCalculatedFields(updated, dates.Values), Map)
         };
         return updated with { AxisOptions = RetainGroupedAxisMembers(updated, dates) };
 
@@ -108,6 +111,8 @@ public static partial class WorkbookPivots
 
         WorkbookPivotMeasure RemapBase(WorkbookPivotMeasure measure)
         {
+            if (measure.Field >= originalLayoutCount)
+                measure = measure with { Field = measure.Field + calculatedOffset };
             if (measure.BaseField is not { } oldBase) return measure;
             int index = Map(oldBase);
             return axes.Rows.Contains(index) || axes.Columns.Contains(index) ? measure with { BaseField = index }

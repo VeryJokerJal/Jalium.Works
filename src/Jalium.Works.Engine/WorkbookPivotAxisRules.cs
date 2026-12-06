@@ -9,7 +9,8 @@ public static partial class WorkbookPivots
     private sealed record FilteredPivotRecords(ImmutableArray<WorkbookPivotSourceRecord> Rows,
         ImmutableArray<WorkbookPivotSourceRecord> Columns, ImmutableArray<WorkbookPivotSourceRecord> Values);
 
-    private static FilteredPivotRecords ApplyPivotFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache)
+    private static FilteredPivotRecords ApplyPivotFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
+        PivotCalculatedFields calculations)
     {
         var options = definition.AxisOptions;
         var labels = options?.LabelFilters.Select(filter => (filter.Field, Match: LabelMatcher(filter))).ToArray();
@@ -25,7 +26,7 @@ public static partial class WorkbookPivots
             bool row = definition.RowFields.Contains(rule.Field);
             var axis = row ? definition.RowFields : definition.ColumnFields;
             var fields = axis[..(axis.IndexOf(rule.Field) + 1)];
-            var scores = PivotScores(filtered.Values, fields, measures[rule.Measure]);
+            var scores = PivotScores(filtered.Values, fields, calculations.Measure(measures[rule.Measure]));
             var domain = row ? filtered.Rows : filtered.Columns;
             if (domain != filtered.Values)
                 foreach (var record in domain) scores.TryAdd(PivotKey(record, fields), FormulaValue.Blank);
@@ -85,7 +86,8 @@ public static partial class WorkbookPivots
     }
 
     private static Dictionary<ImmutableArray<FormulaValue>, int>? PivotSortRanks(WorkbookPivotDefinition definition, PivotDateLayout dates,
-        GroupAxis axis, ImmutableArray<int> fields, ImmutableArray<int> opposite, ImmutableArray<WorkbookPivotSourceRecord> records)
+        GroupAxis axis, ImmutableArray<int> fields, ImmutableArray<int> opposite, ImmutableArray<WorkbookPivotSourceRecord> records,
+        PivotCalculatedFields calculations, ImmutableArray<string> captions)
     {
         if (definition.AxisOptions is not { Sorts.IsEmpty: false } options) return null;
         var ranks = new Dictionary<ImmutableArray<FormulaValue>, int>(Members);
@@ -100,10 +102,10 @@ public static partial class WorkbookPivots
             Dictionary<ImmutableArray<FormulaValue>, FormulaValue>? values = null;
             if (sort.Measure is { } name)
             {
-                var measure = definition.Measures.First(measure => string.Equals(Caption(measure, dates.Values.Fields), name, StringComparison.OrdinalIgnoreCase));
+                var measure = definition.Measures.First(measure => string.Equals(Caption(measure, captions), name, StringComparison.OrdinalIgnoreCase));
                 var scope = sort.OppositeAxisPath;
                 values = PivotScores(scope.IsEmpty ? records : records.Where(record => Members.Equals(scope, record, opposite)),
-                    fields[..depth], measure);
+                    fields[..depth], calculations.Measure(measure));
             }
             Array.Sort(keys, CompareKeys);
             for (int index = 0; index < keys.Length; index++) ranks.Add(keys[index], index);
@@ -140,17 +142,17 @@ public static partial class WorkbookPivots
         : left.Number.CompareTo(right.Number);
 
     private static Dictionary<ImmutableArray<FormulaValue>, FormulaValue> PivotScores(IEnumerable<WorkbookPivotSourceRecord> records,
-        ImmutableArray<int> fields, WorkbookPivotMeasure measure)
+        ImmutableArray<int> fields, PivotCalculatedFields.MeasurePlan evaluator)
     {
-        var scores = new Dictionary<ImmutableArray<FormulaValue>, Summary>(Members);
+        var scores = new Dictionary<ImmutableArray<FormulaValue>, MeasureSummary>(Members);
         foreach (var record in records)
         {
             var key = PivotKey(record, fields);
             var value = scores.GetValueOrDefault(key);
-            value.Add(record.Values[measure.Field]);
+            evaluator.Add(ref value, record);
             scores[key] = value;
         }
-        return scores.ToDictionary(item => item.Key, item => item.Value.Result(measure.Aggregate), Members);
+        return scores.ToDictionary(item => item.Key, item => evaluator.Result(item.Value), Members);
     }
 
     private static ImmutableArray<FormulaValue> PivotKey(WorkbookPivotSourceRecord record, ImmutableArray<int> fields)

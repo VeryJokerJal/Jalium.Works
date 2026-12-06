@@ -19,11 +19,11 @@ public static partial class WorkbookPivots
             new(axis, [], showGrand || Display is WorkbookPivotValueDisplay.PercentOfGrandTotal or WorkbookPivotValueDisplay.PercentOfRowTotal,
                 Display == WorkbookPivotValueDisplay.PercentOfParentColumnTotal, ColumnBaseDepth);
 
-        internal FormulaValue ValueAt(WorkbookPivotAggregate aggregate, Dictionary<Coordinate, Summary> summaries,
+        internal FormulaValue ValueAt(PivotCalculatedFields.MeasurePlan evaluator, Dictionary<Coordinate, MeasureSummary> summaries,
             Coordinate cell, GroupAxis rows, ImmutableArray<FormulaValue> rowPath, GroupAxis columns, ImmutableArray<FormulaValue> columnPath)
         {
-            bool hasNumerator = summaries.TryGetValue(cell, out var source);
-            var numerator = hasNumerator ? source.Result(aggregate) : FormulaValue.Blank;
+            bool hasNumerator = summaries.TryGetValue(cell, out var source) || evaluator.IsCalculated;
+            var numerator = hasNumerator ? evaluator.Result(source) : FormulaValue.Blank;
             if (Display == WorkbookPivotValueDisplay.Normal) return numerator;
             if (Display == WorkbookPivotValueDisplay.PercentOfParentTotal &&
                 (rowPath.Length < RowBaseDepth || columnPath.Length < ColumnBaseDepth)) return FormulaValue.Blank;
@@ -41,9 +41,9 @@ public static partial class WorkbookPivots
                     cell with { Row = rows.SummaryAt(rowPath, RowBaseDepth, cell.Row) },
                 _ => cell with { Column = columns.SummaryAt(columnPath, ColumnBaseDepth, cell.Column) }
             };
-            bool hasDenominator = summaries.TryGetValue(total, out var reference);
+            bool hasDenominator = summaries.TryGetValue(total, out var reference) || evaluator.IsCalculated;
             if (!hasNumerator && !hasDenominator) return FormulaValue.Blank;
-            var denominator = hasDenominator ? reference.Result(aggregate) : FormulaValue.Blank;
+            var denominator = hasDenominator ? evaluator.Result(reference) : FormulaValue.Blank;
             bool parent = Display is WorkbookPivotValueDisplay.PercentOfParentRowTotal or WorkbookPivotValueDisplay.PercentOfParentColumnTotal
                 or WorkbookPivotValueDisplay.PercentOfParentTotal;
             if (parent && (denominator.Kind != FormulaValueKind.Number || denominator.Number == 0)) return FormulaValue.Blank;

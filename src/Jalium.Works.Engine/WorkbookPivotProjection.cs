@@ -19,8 +19,10 @@ public static partial class WorkbookPivots
         WorkbookPivotNativeView? view = null, bool rebuildOrder = false, PivotDateLayout? dates = null)
     {
         dates ??= PrepareDates(definition.DateGroups, cache);
-        if (!IsDefinitionValid(definition, cache, dates)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
-        cache = dates.Values;
+        var layout = IncludeCalculatedFields(definition, dates.Values);
+        if (!IsDefinitionValid(definition, cache, dates, layout)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
+        var calculations = PrepareCalculatedFields(definition, cache, layout);
+        cache = layout;
         var ordinalDates = DateOrder(dates, view);
         var collapsed = CollapsedByField(definition.CollapsedMembers);
         var rows = new GroupAxis(definition.RowFields, collapsed, ordinalDates);
@@ -28,7 +30,7 @@ public static partial class WorkbookPivots
         var columns = new GroupAxis(definition.ColumnFields, collapsed, ordinalDates);
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
-        var filtered = ApplyPivotFilters(definition, cache);
+        var filtered = ApplyPivotFilters(definition, cache, calculations);
         if (filtered.Rows != filtered.Values)
             foreach (var record in filtered.Rows) rows.Index(record);
         if (filtered.Columns != filtered.Values)
@@ -41,7 +43,7 @@ public static partial class WorkbookPivots
         int firstHeader = view?.FirstHeaderRow ?? FirstHeaderRowFor(definition);
         int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
         var rowRanks = view is null || rebuildOrder
-            ? PivotSortRanks(definition, dates, rows, definition.RowFields, definition.ColumnFields, filtered.Values) : null;
+            ? PivotSortRanks(definition, dates, rows, definition.RowFields, definition.ColumnFields, filtered.Values, calculations, cache.Fields) : null;
         var rowOrder = view is null && definition.ReportLayout is not null
             ? rows.InDisplayOrder([], rebuild: true, ranks: rowRanks) : rows.InDisplayOrder(view?.Rows, rebuildOrder, rowRanks);
         var rowLines = rowLayout.Build(rowOrder);
@@ -52,21 +54,26 @@ public static partial class WorkbookPivots
             outputColumns > CellAddress.ColumnCount - definition.Anchor.Column)
             throw new WorksheetPivotException("透视表输出超出工作表边界或 20,000 个单元格的预算。", definition.Anchor);
 
-        var summaries = new Dictionary<Coordinate, Summary>();
+        var summaries = new Dictionary<Coordinate, MeasureSummary>();
+        var evaluators = definition.Measures.Select(calculations.Measure).ToArray();
         var plans = definition.Measures.Select(measure => PivotValuePlan.Create(definition, measure)).ToArray();
         var subtotalDepths = rowLayout.SubtotalDepths;
         for (int measure = 0; measure < measureCount; measure++)
         {
             var rowRollups = plans[measure].ForRows(rows, subtotalDepths, totalDown);
             var columnRollups = plans[measure].ForColumns(columns, totalAcross);
-            int field = definition.Measures[measure].Field;
+            var evaluator = evaluators[measure];
             foreach (var (source, row, column) in records)
             {
-                var value = source.Values[field];
                 var columnSlots = columnRollups.ForGroup(column);
                 foreach (int rowSlot in rowRollups.ForGroup(row))
                     foreach (int columnSlot in columnSlots)
-                        Add(new(rowSlot, columnSlot, measure), value);
+                    {
+                        var position = new Coordinate(rowSlot, columnSlot, measure);
+                        var summary = summaries.GetValueOrDefault(position);
+                        evaluator.Add(ref summary, source);
+                        summaries[position] = summary;
+                    }
             }
         }
 
@@ -74,7 +81,7 @@ public static partial class WorkbookPivots
         var data = new FormulaValue[outputRows][];
         for (int index = 0; index < data.Length; index++) data[index] = new FormulaValue[outputColumns];
         var columnRanks = view is null || rebuildOrder
-            ? PivotSortRanks(definition, dates, columns, definition.ColumnFields, definition.RowFields, filtered.Values) : null;
+            ? PivotSortRanks(definition, dates, columns, definition.ColumnFields, definition.RowFields, filtered.Values, calculations, cache.Fields) : null;
         var columnOrder = columns.InDisplayOrder(view?.Columns, rebuildOrder, columnRanks);
         var rowGroups = rowOrder.Select(index => rows.Groups[index]).ToImmutableArray();
         var columnGroups = columnOrder.Select(index => columns.Groups[index]).ToImmutableArray();
@@ -143,7 +150,7 @@ public static partial class WorkbookPivots
                 {
                     int outputColumn = labels + column * measureCount + measure;
                     var summaryKey = new Coordinate(summaryRow, summaryColumn, measure);
-                    line[outputColumn] = plans[measure].ValueAt(definition.Measures[measure].Aggregate, summaries, summaryKey,
+                    line[outputColumn] = plans[measure].ValueAt(evaluators[measure], summaries, summaryKey,
                         rows, rowPath, columns, columnPath);
                     points.Add(new(range.Top + filterRows + headerRows + row, range.Left + outputColumn),
                         new(grand ? -1 : row, lastColumn ? -1 : column, measure));
@@ -153,13 +160,6 @@ public static partial class WorkbookPivots
 
         return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups, rowLines,
             filterRows, firstHeader, headerRows, labels, points, cache, filtered.Values);
-
-        void Add(Coordinate position, FormulaValue value)
-        {
-            var summary = summaries.GetValueOrDefault(position);
-            summary.Add(value);
-            summaries[position] = summary;
-        }
     }
 
     private static readonly MemberComparer Members = new();

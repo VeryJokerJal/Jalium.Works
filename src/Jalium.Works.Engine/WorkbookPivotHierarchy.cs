@@ -145,6 +145,12 @@ public static partial class WorkbookPivots
             !EqualDateGroups(pivot.Definition.DateGroups, definition.DateGroups, compareMembers: false)) return null;
         bool sameHeaders = (pivot.Definition.ReportLayout is null) == (definition.ReportLayout is null) &&
             pivot.Definition.Measures.Length == definition.Measures.Length;
+        if (!view.FieldMembers.IsDefault && pivot.Definition.CalculatedFields.Length != definition.CalculatedFields.Length)
+        {
+            int first = view.FieldMembers.Length - pivot.Definition.CalculatedFields.Length;
+            view = view with { FieldMembers = view.FieldMembers[..first].AddRange(
+                Enumerable.Repeat(ImmutableArray<FormulaValue>.Empty, definition.CalculatedFields.Length)) };
+        }
         return sameHeaders ? view :
             view with { FirstHeaderRow = FirstHeaderRowFor(definition), HeaderRows = HeaderRowsFor(definition) };
     }
@@ -158,7 +164,8 @@ public static partial class WorkbookPivots
             view.Rows.IsDefault || view.Columns.IsDefault ||
             view.Rows.Length > MaximumOutputCells || view.Columns.Length > MaximumOutputCells) return false;
         if (!ValidKeys(view.Rows, definition.RowFields.Length) || !ValidKeys(view.Columns, definition.ColumnFields.Length)) return false;
-        if (!view.FieldMembers.IsDefault && (view.FieldMembers.Length != pivot.Cache.Fields.Length + definition.DateGroups.Count(group => !group.InSourceField) ||
+        if (!view.FieldMembers.IsDefault && (view.FieldMembers.Length != pivot.Cache.Fields.Length + definition.DateGroups.Count(group => !group.InSourceField) +
+            definition.CalculatedFields.Length ||
             view.FieldMembers.Any(items => items.IsDefault || items.Length > MaximumCacheCells ||
                 !items.All(ValidValue) || items.Distinct().Count() != items.Length) ||
             view.FieldMembers.Sum(items => items.Length) > MaximumCacheCells)) return false;

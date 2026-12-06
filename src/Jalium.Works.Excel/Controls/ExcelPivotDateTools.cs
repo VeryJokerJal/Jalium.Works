@@ -121,7 +121,7 @@ public partial class ExcelEditor
             DateOptionsOpen = !DateOptionsOpen;
             if (DateOptionsOpen)
             {
-                AxisRulesOpen = false;
+                AxisRulesOpen = CalculationOpen = false;
                 _owner.RevealPivotDateOptions();
             }
         }

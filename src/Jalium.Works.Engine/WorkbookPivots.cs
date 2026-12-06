@@ -75,6 +75,7 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
 {
     public ImmutableArray<WorkbookPivotFilter> Filters { get; init; } = [];
     public ImmutableArray<WorkbookPivotDateGroup> DateGroups { get; init; } = [];
+    public ImmutableArray<WorkbookPivotCalculatedField> CalculatedFields { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookPivotAxisOptions? AxisOptions { get; init; }
     public bool RowTotals { get; init; } = true;
@@ -96,6 +97,7 @@ public sealed record WorkbookPivotCache(ImmutableArray<string> Fields, Immutable
     // Only a layout projection carries synthetic fields. The stored cache keeps the original source records.
     [JsonIgnore]
     internal ImmutableHashSet<int> GroupedFields { get; init; } = ImmutableHashSet<int>.Empty;
+    internal int FirstCalculatedField { get; init; } = int.MaxValue;
 }
 public sealed record WorkbookPivotTable(WorkbookPivotDefinition Definition, WorkbookPivotCache Cache, CellRange Output)
 {
@@ -494,7 +496,8 @@ public static partial class WorkbookPivots
         }
     }
 
-    internal static bool IsDefinitionValid(WorkbookPivotDefinition? definition, WorkbookPivotCache? cache, PivotDateLayout? dates = null)
+    private static bool IsDefinitionValid(WorkbookPivotDefinition? definition, WorkbookPivotCache? cache, PivotDateLayout? dates = null,
+        WorkbookPivotCache? layout = null)
     {
         if (definition is null || cache is null || definition.Id == Guid.Empty || !WorkbookNames.ValidName(definition.Name) ||
             definition.Source is not { SheetId: var sourceId, Range: var range } || sourceId == Guid.Empty || !ValidSource(range) ||
@@ -503,26 +506,37 @@ public static partial class WorkbookPivots
             cache.Fields.IsDefaultOrEmpty || cache.Fields.Length != range.Right - range.Left + 1 || cache.Records.IsDefault ||
             cache.Records.Length != range.Bottom - range.Top || !Enum.IsDefined(cache.DateSystem) ||
             cache.DateFields.IsDefault || cache.DateFields.Any(field => (uint)field >= (uint)cache.Fields.Length) ||
-            cache.DateFields.Distinct().Count() != cache.DateFields.Length || !cache.GroupedFields.IsEmpty)
+            cache.DateFields.Distinct().Count() != cache.DateFields.Length || !cache.GroupedFields.IsEmpty || cache.FirstCalculatedField != int.MaxValue)
             return false;
 
-        try { dates ??= PrepareDates(definition.DateGroups, cache); }
-        catch (WorksheetPivotException) { return false; }
-        var fields = dates.Values.Fields;
-        int fieldCount = fields.Length;
-        var used = new HashSet<int>();
         var headings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in cache.Fields)
             if (string.IsNullOrWhiteSpace(header) || header.Length > 255 || header.Any(char.IsControl) || !headings.Add(header)) return false;
+
+        try
+        {
+            dates ??= PrepareDates(definition.DateGroups, cache);
+            if (layout is null)
+            {
+                layout = IncludeCalculatedFields(definition, dates.Values);
+                _ = PrepareCalculatedFields(definition, cache, layout);
+            }
+        }
+        catch (WorksheetPivotException) { return false; }
+        var fields = layout.Fields;
+        int fieldCount = fields.Length;
+        var used = new HashSet<int>();
+        int axisCount = Math.Min(fieldCount, layout.FirstCalculatedField);
         foreach (var field in definition.RowFields.Concat(definition.ColumnFields))
-            if (field < 0 || field >= fieldCount || !used.Add(field)) return false;
+            if (field < 0 || field >= axisCount || !used.Add(field)) return false;
         foreach (var filter in definition.Filters)
-            if (filter is null || filter.Field < 0 || filter.Field >= fieldCount || !used.Add(filter.Field) ||
+            if (filter is null || filter.Field < 0 || filter.Field >= axisCount || !used.Add(filter.Field) ||
                 !ValidValue(filter.Member) || filter.AllMembers && filter.Member != FormulaValue.Blank) return false;
         var captions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var measure in definition.Measures)
-            if (measure is null || measure.Field < 0 || measure.Field >= fieldCount || dates.Values.GroupedFields.Contains(measure.Field) ||
+            if (measure is null || measure.Field < 0 || measure.Field >= fieldCount || layout.GroupedFields.Contains(measure.Field) ||
                 !Enum.IsDefined(measure.Aggregate) ||
+                measure.Field >= layout.FirstCalculatedField && measure.Aggregate != WorkbookPivotAggregate.Sum ||
                 !ValidPivotValueDisplay(definition, measure) ||
                 measure.Caption is { } caption && (string.IsNullOrWhiteSpace(caption) || caption.Length > 255 || caption.Any(char.IsControl)) ||
                 !captions.Add(Caption(measure, fields)))
@@ -541,7 +555,7 @@ public static partial class WorkbookPivots
             previousRow = record.Row;
         }
         return ContainsValidCollapseState(definition, dates.Values) && ValidReportLayout(definition) &&
-            ValidAxisOptions(definition, dates);
+            ValidAxisOptions(definition, dates with { Values = layout });
     }
 
     internal static string Caption(WorkbookPivotMeasure measure, ImmutableArray<string> fields) =>
@@ -594,7 +608,7 @@ public static partial class WorkbookPivots
         left.ColumnFields.SequenceEqual(right.ColumnFields) && left.Measures.SequenceEqual(right.Measures) &&
         left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers) &&
         EqualReportLayout(left.ReportLayout, right.ReportLayout) && EqualDateGroups(left.DateGroups, right.DateGroups) &&
-        EqualAxisOptions(left.AxisOptions, right.AxisOptions);
+        left.CalculatedFields.SequenceEqual(right.CalculatedFields) && EqualAxisOptions(left.AxisOptions, right.AxisOptions);
 
     internal static CellStyle? DisplayStyle(Worksheet sheet, CellAddress address, CellStyle? original)
     {

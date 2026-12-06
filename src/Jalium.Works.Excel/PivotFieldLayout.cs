@@ -52,6 +52,9 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
         if ((uint)field >= (uint)cache.Fields.Length)
             throw new WorksheetPivotException("透视表字段超出当前数据源。");
 
+        if (field >= cache.FirstCalculatedField && to.Area != PivotFieldArea.Value)
+            throw new WorksheetPivotException("计算字段可以放入值区域。");
+
         if (from.Area == to.Area && (to.Index == from.Index || to.Index == from.Index + 1))
         {
             selected = from;
@@ -173,7 +176,8 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
             RowFields = Rows, ColumnFields = Columns, Measures = Values, Filters = Filters,
             ReportLayout = WorkbookPivots.RetainReportLayout(definition.ReportLayout, Rows)
         };
-        var fields = cache.GroupedFields.IsEmpty ? WorkbookPivots.LayoutCache(updated, cache) : cache;
+        var fields = cache.GroupedFields.IsEmpty && cache.FirstCalculatedField == int.MaxValue
+            ? WorkbookPivots.LayoutCache(updated, cache) : cache;
         return updated with
         {
             CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(updated, fields),
@@ -224,6 +228,7 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
 
     private static WorkbookPivotAggregate DefaultAggregate(WorkbookPivotCache cache, int field)
     {
+        if (field >= cache.FirstCalculatedField) return WorkbookPivotAggregate.Sum;
         bool number = false;
         foreach (var record in cache.Records)
         {

@@ -57,7 +57,7 @@ public static partial class ExcelSdk
         return SetPivot(session, sheetId, pivot.Definition with { Measures = values }, snapshot.Revision);
     }
 
-    /// <summary>Returns the draft field indices and members for date groups and original source fields.</summary>
+    /// <summary>Returns the layout indices for source fields, date groups and calculated fields.</summary>
     public static WorkbookPivotCache GetPivotFieldCache(WorksSession session, Guid sheetId, Guid pivotId, long? revision = null)
     {
         var pivot = WorkbookPivots.Find(GetDocument(session, revision), sheetId, pivotId);
@@ -73,6 +73,18 @@ public static partial class ExcelSdk
         if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
         var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
         var definition = WorkbookPivots.ConfigureDateGrouping(pivot.Definition, pivot.Cache, sourceField, grouping);
+        return SetPivot(session, sheetId, definition, snapshot.Revision);
+    }
+
+    /// <summary>Creates or updates a calculated field in one revision. Pass a null formula to remove it.</summary>
+    public static EditResult SetPivotCalculatedField(WorksSession session, Guid sheetId, Guid pivotId, string name,
+        string? formula, bool addToValues = true, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        var definition = WorkbookPivots.ConfigureCalculatedField(pivot.Definition, pivot.Cache, name, formula, addToValues);
         return SetPivot(session, sheetId, definition, snapshot.Revision);
     }
 

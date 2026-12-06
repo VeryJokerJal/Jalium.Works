@@ -37,10 +37,10 @@ internal static partial class OpenXmlFormat
             foreach (var record in cache.Records)
                 for (int field = 0; field < rawMembers.Length; field++)
                     rawMembers[field].TryAdd(record.Values[field], rawMembers[field].Count);
-            var fields = dates.Values.Fields.Select((_, index) => dateGroups.TryGetValue(index, out var grouped)
+            var fields = state.LayoutCache.Fields.Select((_, index) => dateGroups.TryGetValue(index, out var grouped)
                 ? grouped.Members.Labels.Select((label, item) => (Key: FormulaValue.String(label), Index: item))
                     .ToDictionary(item => item.Key, item => item.Index)
-                : rawMembers[index]).ToArray();
+                : index < rawMembers.Length ? rawMembers[index] : []).ToArray();
             foreach (var filter in definition.Filters)
                 if (!filter.AllMembers && !dateGroups.ContainsKey(filter.Field))
                     fields[filter.Field].TryAdd(filter.Member, fields[filter.Field].Count);
@@ -62,7 +62,8 @@ internal static partial class OpenXmlFormat
             }
 
             var origin = workbook.Sheets.First(item => item.Id == definition.Source.SheetId);
-            int cacheVersion = dates.Fields.IsEmpty && !definition.Measures.Any(UsesPivotValueExtension) ? 3 : 6;
+            int cacheVersion = dates.Fields.IsEmpty && definition.CalculatedFields.IsEmpty &&
+                !definition.Measures.Any(UsesPivotValueExtension) ? 3 : 6;
             package.Add(cachePart, new XElement(S + "pivotCacheDefinition", new XAttribute(XNamespace.Xmlns + "r", R),
                 new XAttribute(R + "id", "rId1"), new XAttribute("recordCount", cache.Records.Length), new XAttribute("saveData", 1),
                 new XAttribute("refreshOnLoad", 0), new XAttribute("createdVersion", cacheVersion), new XAttribute("refreshedVersion", cacheVersion),
@@ -70,13 +71,15 @@ internal static partial class OpenXmlFormat
                 new XElement(S + "cacheSource", new XAttribute("type", "worksheet"),
                     new XElement(S + "worksheetSource", new XAttribute("ref", definition.Source.Range.ToString()),
                         new XAttribute("sheet", origin.Name))),
-                CountedPivotElement("cacheFields", dates.Values.Fields.Select((field, index) =>
+                CountedPivotElement("cacheFields", state.LayoutCache.Fields.Select((field, index) =>
                 {
                     bool sourceField = index < rawMembers.Length;
                     bool isDate = dateSources.Contains(index);
                     int? parent = parents.TryGetValue(index, out int parentIndex) && parentIndex != index ? parentIndex : null;
+                    int calculated = index - dates.Values.Fields.Length;
                     return new XElement(S + "cacheField", new XAttribute("name", field),
                         sourceField ? null : new XAttribute("databaseField", 0),
+                        calculated >= 0 ? new XAttribute("formula", definition.CalculatedFields[calculated].Formula[1..]) : null,
                         isDate ? new XAttribute("numFmtId", StyleNumberFormatId(new(NumberFormat: CellNumberFormat.DateTime), numberFormats)) : null,
                         !sourceField ? null : isDate ? WritePivotDateItems(rawMembers[index].Keys, cache.DateSystem) :
                             WriteSharedItems(rawMembers[index].Keys, indexedFields.Contains(index)),
@@ -148,6 +151,8 @@ internal static partial class OpenXmlFormat
                 bool subtotal = display is not null && display.Subtotal != WorkbookPivotSubtotalPosition.None;
                 return new XElement(S + "pivotField", axis is null ? null : new XAttribute("axis", axis),
                     definition.Measures.Any(measure => measure.Field == field) ? new XAttribute("dataField", 1) : null,
+                    field >= state.LayoutCache.FirstCalculatedField
+                        ? new object[] { new XAttribute("dragToRow", 0), new XAttribute("dragToCol", 0), new XAttribute("dragToPage", 0) } : null,
                     new XAttribute("compact", row && compact ? 1 : 0), report is null ? null : new XAttribute("outline", row && outline ? 1 : 0),
                     new XAttribute("showAll", 0), new XAttribute("defaultSubtotal", subtotal ? 1 : 0),
                     sort is null ? null : new XAttribute("sortType", sort.Direction == WorkbookPivotSortDirection.Ascending ? "ascending" : "descending"),
