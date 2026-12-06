@@ -236,6 +236,7 @@ public partial class WordEditor : DocumentPane
         RefreshNotes(document);
         RefreshReferences(document);
         if (IsPageViewOpen && !_showingMergePreview) _pageView?.SetSnapshot(snapshot);
+        RefreshPaperBackground(document.PageBackgroundColor);
         var page = document.GetFirstPageGeometry();
         PaperWidth = page.Width * DipsPerPoint;
         PaperHeight = page.Height * DipsPerPoint;

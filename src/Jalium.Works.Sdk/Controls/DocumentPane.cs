@@ -23,6 +23,8 @@ public abstract class DocumentPane : Control, IDisposable
     [DynamicDependency(nameof(SdkSession), typeof(DocumentPane))]
     [DynamicDependency(nameof(TemplateState), typeof(DocumentPane))]
     [DynamicDependency(nameof(IsReadingView), typeof(DocumentPane))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(DocumentReadingEffectConverter))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors, typeof(DocumentReadingThemeIndexConverter))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkButton))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkGlyph))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellGrid))]

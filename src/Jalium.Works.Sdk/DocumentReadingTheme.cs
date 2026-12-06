@@ -1,6 +1,6 @@
 namespace Jalium.Works.Sdk;
 
-/// <summary>Chooses a color palette for the fixed-page document reading preview.</summary>
+/// <summary>Chooses a display palette for reading a document.</summary>
 public enum DocumentReadingTheme
 {
     Original,

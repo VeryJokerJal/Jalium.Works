@@ -971,6 +971,11 @@
                                 Height="32" AccessibleName="目录导航" ToolTip="目录导航" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8A5;" Command="{Binding OpenPageViewCommand}"
                                 Height="32" AccessibleName="页面视图" ToolTip="页面视图" />
+                <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" Margin="6,0,0,0"
+                          SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
+                          automation:AutomationProperties.Name="Word 正文阅读主题">
+                  <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
+                </ComboBox>
               </StackPanel>
               <WrapPanel x:Name="WordRibbonTabs" ItemHeight="32" Orientation="Horizontal">
                 <sdk:WorkButton Content="开始" Command="{Binding ToolbarTabCommand}" CommandParameter="Home"
@@ -2348,33 +2353,37 @@
             <Border DockPanel.Dock="Right" Width="400" Visibility="{Binding TableVisibility}">
               <works:WordTables x:Name="PART_Tables" />
             </Border>
-            <ScrollViewer x:Name="PART_TextScroll" Background="{DynamicResource Works.Stage}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-              <Grid Margin="28,24,28,28">
-                <Border x:Name="PART_Paper" Margin="0,0,0,2" Background="White" BorderBrush="#CFD9D1" BorderThickness="1"
-                        Width="{TemplateBinding PaperWidth}" MinHeight="{TemplateBinding PaperHeight}" Padding="{TemplateBinding PaperPadding}"
-                        HorizontalAlignment="Center" VerticalAlignment="Top">
-                  <Grid ClipToBounds="True">
-                    <Grid.Resources>
-                      <!-- The editor's inline text boxes have no visible border. -->
-                      <Style TargetType="Border">
-                        <Setter Property="BorderBrush" Value="{x:Null}" />
-                      </Style>
-                    </Grid.Resources>
-                    <works:WordTextCanvas x:Name="PART_Text" AllowDrop="True" AcceptsTab="True" automation:AutomationProperties.Name="文字正文" Background="White" Foreground="#1B2921" BorderThickness="0" Padding="0"
-                                 FontFamily="Segoe UI" FontSize="15.33" SelectionBrush="#BFDCC8" CaretBrush="#172922"
-                                 HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />
-                    <Canvas x:Name="PART_CellEditorLayer">
-                      <works:WordTextCanvas x:Name="PART_CellEditor" Visibility="Collapsed" FontFamily="Segoe UI" FontSize="14.33"
-                                   automation:AutomationProperties.Name="正文表格单元格"
-                                   Background="{DynamicResource Works.Surface}" Foreground="{DynamicResource Works.Ink}"
-                                   BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1.4" CornerRadius="1"
-                                   SelectionBrush="#BFDCC8" CaretBrush="#172922" AcceptsReturn="True"
-                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" />
-                    </Canvas>
-                  </Grid>
-                </Border>
-              </Grid>
-            </ScrollViewer>
+            <Border Style="{StaticResource Works.DocumentReadingSurround}">
+              <ScrollViewer x:Name="PART_TextScroll" Background="Transparent" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                            Effect="{TemplateBinding ContinuousReadingEffect}">
+                <Grid Margin="28,24,28,28">
+                  <Border x:Name="PART_Paper" Margin="0,0,0,2" Background="{TemplateBinding PaperBackground}" BorderBrush="#CFD9D1" BorderThickness="1"
+                          Width="{TemplateBinding PaperWidth}" MinHeight="{TemplateBinding PaperHeight}" Padding="{TemplateBinding PaperPadding}"
+                          HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid ClipToBounds="True">
+                      <Grid.Resources>
+                        <!-- The editor's inline text boxes have no visible border. -->
+                        <Style TargetType="Border">
+                          <Setter Property="BorderBrush" Value="{x:Null}" />
+                        </Style>
+                      </Grid.Resources>
+                      <works:WordTextCanvas x:Name="PART_Text" AllowDrop="True" AcceptsTab="True" automation:AutomationProperties.Name="文字正文"
+                                           Background="{TemplateBinding PaperBackground}" Foreground="#1B2921" BorderThickness="0" Padding="0"
+                                   FontFamily="Segoe UI" FontSize="15.33" SelectionBrush="#BFDCC8" CaretBrush="#172922"
+                                   HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />
+                      <Canvas x:Name="PART_CellEditorLayer">
+                        <works:WordTextCanvas x:Name="PART_CellEditor" Visibility="Collapsed" FontFamily="Segoe UI" FontSize="14.33"
+                                     automation:AutomationProperties.Name="正文表格单元格"
+                                     Background="{DynamicResource Works.Surface}" Foreground="{DynamicResource Works.Ink}"
+                                     BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1.4" CornerRadius="1"
+                                     SelectionBrush="#BFDCC8" CaretBrush="#172922" AcceptsReturn="True"
+                                     HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" />
+                      </Canvas>
+                    </Grid>
+                  </Border>
+                </Grid>
+              </ScrollViewer>
+            </Border>
           </DockPanel>
           <works:WordPageView Grid.RowSpan="4" Grid.Column="1" x:Name="PART_PageView" Visibility="{TemplateBinding PageViewVisibility}" />
           <works:WordOutlinePanel Grid.Row="2" Grid.RowSpan="2" x:Name="PART_Outline" Width="254" Visibility="{TemplateBinding OutlineVisibility}" />

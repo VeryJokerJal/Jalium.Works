@@ -1,14 +1,32 @@
 using System.Collections.Immutable;
+using Jalium.UI;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Excel;
 
 /// <summary>An editor's active worksheet, worksheet grouping and positions in the current workbook window.</summary>
 public sealed record ExcelViewState(Guid WorksheetId, string WorksheetName, WorksheetViewportState? Viewport,
-    WorksheetSplitView? SplitView, ImmutableArray<string> SelectedWorksheets);
+    WorksheetSplitView? SplitView, ImmutableArray<string> SelectedWorksheets)
+{
+    public DocumentReadingTheme ReadingTheme { get; init; }
+}
 
 public partial class ExcelEditor
 {
+    /// <summary>Identifies the document reading theme dependency property.</summary>
+    public static readonly DependencyProperty ReadingThemeProperty = DependencyProperty.Register(nameof(ReadingTheme),
+        typeof(DocumentReadingTheme), typeof(ExcelEditor),
+        new PropertyMetadata(DocumentReadingTheme.Original, null, (_, value) =>
+            value is DocumentReadingTheme.Original or DocumentReadingTheme.Dark or DocumentReadingTheme.HighContrast
+                ? value : DocumentReadingTheme.Original));
+
+    /// <summary>Gets or sets the palette for the worksheet viewport.</summary>
+    public DocumentReadingTheme ReadingTheme
+    {
+        get => (DocumentReadingTheme)GetValue(ReadingThemeProperty)!;
+        set => SetValue(ReadingThemeProperty, value);
+    }
     /// <summary>Captures the selected worksheet and its viewport without editing the workbook.</summary>
     public ExcelViewState? CaptureViewState()
     {
@@ -16,7 +34,7 @@ public partial class ExcelEditor
         var view = WorksheetView(active);
         var selected = book.Sheets.Where(sheet => _tabSelection?.SelectedSheetIds.Contains(sheet.Id) == true)
             .Select(sheet => sheet.Name).ToImmutableArray();
-        return new(active.Id, active.Name, view.Viewport, view.SplitView, selected);
+        return new(active.Id, active.Name, view.Viewport, view.SplitView, selected) { ReadingTheme = ReadingTheme };
     }
 
     /// <summary>Restores the selected worksheet by identity or name and applies its view to this editor window.</summary>
@@ -43,6 +61,8 @@ public partial class ExcelEditor
         bool changing = _selectedSheet != active.Id;
         SelectWorksheetTabs(active.Id, selected, fromSearch: true);
         if (!changing) BindGrid(resetView: true);
-        return _selectedSheet == active.Id;
+        if (_selectedSheet != active.Id) return false;
+        ReadingTheme = view.ReadingTheme;
+        return true;
     }
 }

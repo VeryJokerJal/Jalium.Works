@@ -39,9 +39,9 @@ await workbook.SaveProtectedAsync(path, replacementPassword, cancellationToken: 
 
 | 控件 | 视图对象 | 可恢复的位置 |
 | --- | --- | --- |
-| `WordEditor` | `WordViewState` | 正文滚动位置、段落内光标、分页模式、当前页及适应宽度 |
-| `ExcelEditor` | `ExcelViewState` | 活动工作表、工作表组、单元格选区和当前工作簿窗口的滚动位置 |
-| `PowerPointEditor` | `PowerPointViewState` | 编辑中的幻灯片，优先按幻灯片标识恢复 |
+| `WordEditor` | `WordViewState` | 正文滚动位置、段落内光标、分页模式、当前页、适应宽度和阅读主题 |
+| `ExcelEditor` | `ExcelViewState` | 活动工作表、工作表组、单元格选区、滚动位置和阅读主题 |
+| `PowerPointEditor` | `PowerPointViewState` | 编辑中的幻灯片和阅读主题，优先按幻灯片标识恢复 |
 | `PdfReader` | `PdfViewState` | 当前页、页内位置及手动、适宽或整页模式，受保护文件在授权后定位 |
 
 Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageView` 提供分页位置。PDF 使用 `PART_PdfScroll`。宿主采用 Native AOT 时，可在自己的 JSON 源生成上下文中登记用到的视图类型。桌面应用把这些数据写进本机工作区设置，重启时按文件或恢复副本加载。
@@ -50,7 +50,7 @@ Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageV
 
 在 Word 分页视图中，`WordEditor.FitPageWidth` 让页面适应阅读区域，`Zoom` 保存手动缩放倍率。`DisplayedZoom` 返回当前显示的倍率，`DisplayedZoomChanged` 在倍率变化时触发。`WordViewState.PageViewZoom` 记录页内滚动位置的捕获倍率，恢复时可按新视口重新定位。分页控件使用 `PART_PageScroll` 的可见宽度，如果模板提供 `PART_PagePaper` 边框，还会计入它的外边距、边框及内边距。
 
-Word 嵌入宿主可设置 `WordEditor.ReadingTheme`，接受 `DocumentReadingTheme.Original`、`Dark` 和 `HighContrast`。默认分页模板提供选择器，并用同一份页面文本几何定位选区、查找和光标。`WordViewState.ReadingTheme` 可与页面滚动位置一同保存，旧版数据恢复为原色。`WordPagePreview.RenderPageAsync`、`WordPrintJob` 及导出接口返回文档原色。
+嵌入宿主可设置 `WordEditor.ReadingTheme`、`ExcelEditor.ReadingTheme` 和 `PowerPointEditor.ReadingTheme`，接受 `DocumentReadingTheme.Original`、`Dark` 和 `HighContrast`。默认模板在连续正文、分页、工作表及幻灯片画布提供对应选择器。三个视图状态通过 `ReadingTheme` 一同保存主题，旧版数据按原色恢复。正式放映、页面渲染、打印和导出接口读取文档原色。
 
 无窗口宿主可用 `WordPagePreview.GetFitWidthZoom(pageNumber, availableWidth)` 计算适应宽度的倍率。可用宽度采用设备无关像素，传给该方法前先扣除宿主保留的留白。用返回值调用 `RenderPageAsync` 可获得对应的位图与逐页文字坐标。
 

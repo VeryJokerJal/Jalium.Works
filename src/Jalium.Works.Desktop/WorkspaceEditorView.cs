@@ -44,6 +44,7 @@ internal sealed record WorkspaceEditorView(WordViewState? Word = null, ExcelView
     private static bool SameExcelView(ExcelViewState? left, ExcelViewState? right) =>
         ReferenceEquals(left, right) || left is not null && right is not null &&
         left.WorksheetId == right.WorksheetId && left.WorksheetName == right.WorksheetName &&
+        left.ReadingTheme == right.ReadingTheme &&
         WorksheetViewportState.Equal(left.Viewport, right.Viewport) && WorksheetSplitView.Equal(left.SplitView, right.SplitView) &&
         left.SelectedWorksheets.AsSpan().SequenceEqual(right.SelectedWorksheets.AsSpan());
 }

@@ -679,9 +679,10 @@
   <Style TargetType="{x:Type works:SlideStage}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideStage}">
-        <Border Background="{DynamicResource Works.Stage}" ClipToBounds="True">
+        <Border Style="{StaticResource Works.DocumentReadingSurround}" ClipToBounds="True">
           <Grid>
             <works:SlideArtwork x:Name="PART_SlideArtwork" Inset="26" SelectionBrush="{DynamicResource Works.Accent}"
+                                Effect="{TemplateBinding ReadingEffect}"
                                 GridBrush="{DynamicResource Works.DocumentGridLine}" GuideBrush="{DynamicResource Works.Blue}"
                                 RulerBackground="{DynamicResource Works.Rail}" RulerForeground="{DynamicResource Works.Secondary}" />
             <Canvas x:Name="PART_GuideOverlay" IsHitTestVisible="False" ClipToBounds="True">
@@ -802,6 +803,11 @@
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,4">
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Top" Margin="8,1,0,0">
+                <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" Margin="0,0,8,0"
+                          SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
+                          automation:AutomationProperties.Name="幻灯片阅读主题">
+                  <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
+                </ComboBox>
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="▷  放映" Command="{Binding PlayCommand}" Height="31" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="演讲者视图" Command="{Binding PresenterCommand}"
                                 Height="31" Margin="5,0,0,0" />
@@ -816,6 +822,8 @@
                   <sdk:WorkButton Height="30" Content="{Binding HiddenLabel}" Command="{Binding HiddenCommand}" />
                   <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74A;" Command="{Binding EarlierCommand}" automation:AutomationProperties.Name="前移幻灯片" ToolTip="前移幻灯片" />
                   <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE74B;" Command="{Binding LaterCommand}" automation:AutomationProperties.Name="后移幻灯片" ToolTip="后移幻灯片" />
+                </StackPanel>
+                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                   <sdk:WorkButton Height="30" Content="切换" IsCurrent="{Binding Transitions.IsOpen}" Command="{Binding ToggleTransitionCommand}"
                                   automation:AutomationProperties.Name="幻灯片切换设置" />
                   <sdk:WorkButton Height="30" Content="检查" IsCurrent="{Binding Review.IsOpen}" Command="{Binding ToggleReviewCommand}"
@@ -826,6 +834,8 @@
                                   automation:AutomationProperties.Name="编辑对象动画" />
                   <sdk:WorkButton Height="30" Content="阅读顺序" IsCurrent="{Binding ReadingOrder.IsOpen}" Command="{Binding ToggleReadingOrderCommand}"
                                   automation:AutomationProperties.Name="编辑阅读顺序" />
+                </StackPanel>
+                <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                   <sdk:WorkButton Height="30" Content="布局" IsCurrent="{Binding Layout.LayoutOpen}" Command="{Binding ToggleLayoutCommand}"
                                   automation:AutomationProperties.Name="打开布局和选择窗格" />
                   <sdk:WorkButton Height="30" Content="母版与主题" IsCurrent="{Binding Layout.DesignOpen}" Command="{Binding ToggleDesignCommand}"
@@ -969,6 +979,7 @@
               </DockPanel>
             </Border>
             <works:SlideStage Grid.Column="1" x:Name="PART_Stage" Focusable="True" IsTabStop="True" AllowDrop="True"
+                              ReadingTheme="{TemplateBinding ReadingTheme}"
                               automation:AutomationProperties.Name="幻灯片画布" />
             <Border Grid.Column="2" Width="{Binding InspectorWidth}" Background="{DynamicResource Works.Surface}"
                     BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">

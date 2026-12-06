@@ -4105,7 +4105,8 @@
                            TextTrimming="CharacterEllipsis" Margin="2,0,12,0" />
               </DockPanel>
             </Border>
-            <Grid ClipToBounds="True">
+            <Grid ClipToBounds="True"
+                  Effect="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingEffect}}">
               <Grid x:Name="PART_PaneLayout" Visibility="{Binding GridVisibility}" ClipToBounds="True">
                 <Grid.ColumnDefinitions>
                   <ColumnDefinition Width="*" />
@@ -4156,6 +4157,11 @@
                                 Margin="0,2,5,0" Icon="&#xE710;" automation:AutomationProperties.Name="新建工作表" ToolTip="新建工作表" />
               <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.IconButton}" Command="{Binding Management.Toggle}" Width="31" Height="30"
                               Margin="0,2,7,0" Icon="&#xE8FD;" IsCurrent="{Binding Management.IsOpen}" AccessibleName="管理工作表" ToolTip="管理工作表" />
+              <ComboBox Style="{StaticResource Works.DocumentReadingThemePicker}" DockPanel.Dock="Right" Margin="8,2,0,2"
+                        SelectedIndex="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}, Converter={StaticResource Works.DocumentReadingThemeIndex}, Mode=TwoWay}"
+                        automation:AutomationProperties.Name="工作表阅读主题">
+                <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
+              </ComboBox>
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,2,0,0">
                 <sdk:WorkButton Height="28" Padding="8,0" Content="全选工作表" Command="{Binding GroupAllCommand}"
                                 Visibility="{Binding GroupAllVisibility}" />

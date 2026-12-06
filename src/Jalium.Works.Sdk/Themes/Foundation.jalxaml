@@ -47,6 +47,28 @@
   <SolidColorBrush x:Key="Works.DocumentFocus" Color="#226349" />
   <SolidColorBrush x:Key="Works.DocumentSelection" Color="#30A1C1AA" />
 
+  <works:DocumentReadingEffectConverter x:Key="Works.DocumentReadingEffect" />
+  <works:DocumentReadingThemeIndexConverter x:Key="Works.DocumentReadingThemeIndex" />
+  <Style x:Key="Works.DocumentReadingThemePicker" TargetType="ComboBox">
+    <Setter Property="Width" Value="118" />
+    <Setter Property="MinWidth" Value="118" />
+    <Setter Property="Height" Value="31" />
+    <Setter Property="MinHeight" Value="31" />
+    <Setter Property="Padding" Value="7,0" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+    <Setter Property="ToolTip" Value="选择文档阅读主题" />
+  </Style>
+
+  <SolidColorBrush x:Key="Works.ReadingDarkStage" Color="#151B22" />
+  <Style x:Key="Works.DocumentReadingSurround" TargetType="Border">
+    <Setter Property="Background" Value="{DynamicResource Works.Stage}" />
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding ReadingTheme, RelativeSource={RelativeSource TemplatedParent}}" Value="Dark">
+        <Setter Property="Background" Value="{DynamicResource Works.ReadingDarkStage}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
   <Style x:Key="Works.BodyText" TargetType="TextBlock">
     <Setter Property="FontFamily" Value="Segoe UI" />
     <Setter Property="FontSize" Value="13" />

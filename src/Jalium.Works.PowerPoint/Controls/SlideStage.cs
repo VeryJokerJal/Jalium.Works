@@ -6,8 +6,10 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
+using Jalium.UI.Media.Effects;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.PowerPoint;
 
@@ -45,6 +47,31 @@ public partial class SlideStage : Control
         CancelPictureCrop();
         if (IsDragging) CancelDrag();
     };
+
+    public static readonly DependencyProperty ReadingThemeProperty = PowerPointEditor.ReadingThemeProperty.AddOwner(typeof(SlideStage),
+        new PropertyMetadata(DocumentReadingTheme.Original, (owner, _) => ((SlideStage)owner).RefreshReadingEffect()));
+
+    private static readonly DependencyPropertyKey ReadingEffectPropertyKey = DependencyProperty.RegisterReadOnly(nameof(ReadingEffect),
+        typeof(Effect), typeof(SlideStage), new PropertyMetadata(null));
+    public static readonly DependencyProperty ReadingEffectProperty = ReadingEffectPropertyKey.DependencyProperty;
+
+    /// <summary>The display palette for the slide artwork.</summary>
+    public DocumentReadingTheme ReadingTheme
+    {
+        get => (DocumentReadingTheme)GetValue(ReadingThemeProperty)!;
+        set => SetValue(ReadingThemeProperty, value);
+    }
+
+    /// <summary>The current effect applied by the slide stage template.</summary>
+    public Effect? ReadingEffect => (Effect?)GetValue(ReadingEffectProperty);
+
+    private string? _readingBackground;
+
+    private void RefreshReadingEffect()
+    {
+        Color? paper = _readingBackground is { } background ? UiState.Brush(background).Color : null;
+        SetValue(ReadingEffectPropertyKey, DocumentReadingEffectConverter.ForPage(ReadingTheme, paper));
+    }
 
     internal event EventHandler<SlidePick>? SelectionChanged;
     internal event EventHandler<ShapeMove>? MoveCompleted;
@@ -123,7 +150,13 @@ public partial class SlideStage : Control
     {
         if (_artwork is null)
             return;
-        _artwork.Scene = _objectPreview?.Slide ?? _slide;
+        var scene = _objectPreview?.Slide ?? _slide;
+        _artwork.Scene = scene;
+        if (!string.Equals(_readingBackground, scene?.Background, StringComparison.OrdinalIgnoreCase))
+        {
+            _readingBackground = scene?.Background;
+            RefreshReadingEffect();
+        }
         _artwork.SceneWidth = _width;
         _artwork.SceneHeight = _height;
         _artwork.Zoom = Zoom;
