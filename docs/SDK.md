@@ -375,9 +375,21 @@ var frame = await preview.RenderPageAsync(pageNumber: 1, zoom: 1.25);
 var caret = frame.TextLayout.HitTest(new LayoutPoint(72, 90));
 ```
 
-`WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符及整形簇在点击定位时保持完整。`GetSelectionBounds` 可计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
+`WordSdk.GetPageTextLayoutAsync` 取得指定修订和实体页的正文与表格文字位置。页码从 1 开始，坐标以纸张左上角为原点，单位为磅。`HitTest` 返回源段落标识、UTF-16 位置和亲和性。组合字符保持完整。多个字素共用一个整形字形时，在该字形的排版宽度内定位字素边界。`GetSelectionBounds` 计算逻辑范围在当前页的可见矩形，`GetSelectionText` 按正文及嵌套表格的源顺序读取跨页文字。
 
-桌面页面视图支持拖选，换页后按住 `Shift` 点击可扩展选区。`Ctrl+C` 复制原文。切换到「连续编辑」时可在正文或单个单元格恢复相应选区。跨正文和单元格的选区切换时定位到活动端点。
+`SelectRectangle` 取指定纸张矩形内的字素范围，按视觉行保留分段。可用 `SelectText` 组合同一修订的 `WordTextRange`，重叠位置只保留一次。`GetSelectionBounds` 可在同一修订的每一页绘制结果，`GetSelectionText` 按源顺序复制，各段选区之间用换行分隔。
+
+```csharp
+var preview = await WordSdk.OpenPagePreviewAsync(word);
+var first = await preview.RenderPageAsync(1);
+var second = await preview.RenderPageAsync(2);
+var box = first.TextLayout.SelectRectangle(new LayoutRect(72, 80, 96, 64));
+var more = second.TextLayout.SelectRectangle(new LayoutRect(72, 120, 96, 48));
+var selection = first.TextLayout.SelectText(box.Ranges.AddRange(more.Ranges));
+string copied = second.TextLayout.GetSelectionText(selection);
+```
+
+在桌面点「矩形选区」后可拖出框线，`Alt` 加拖动可临时框选。按住 `Ctrl` 拖动追加另一段，使用页码或翻页按钮可以保留已有选区。`Shift` 加点击扩展连续选区，`Ctrl+C` 复制所选文字。连续选区可回到正文或单个单元格继续编辑。多段选区和跨正文与单元格的选区在切换时定位到活动端点。
 
 ### Word 分页编辑
 
@@ -391,7 +403,7 @@ var result = WordSdk.ReplaceText(word, at, at, "修订说明\n", revision: snaps
 var preview = await WordSdk.OpenPagePreviewAsync(word, result.Change.Revision);
 ```
 
-`ReplaceText` 使用段落 ID 和 UTF-16 位置，端点必须落在字素边界，返回编辑结果与新的逻辑光标。先于或晚于同一段内的字素都可以作为选区端点，反向选区会按文档顺序解释。可在正文或一个单元格内跨段替换。分页编辑中的粘贴使用纯文本。结构变更涉及分节、受保护的注释锚点或追踪修订时，保留原有结构并报告编辑限制。阅读和打印可继续使用冻结修订，`WordPageTextLayout.GetCaret` 可在对应页解析已知位置与亲和性。
+`ReplaceText` 使用段落 ID 和 UTF-16 位置，端点必须落在字素边界，返回编辑结果与新的逻辑光标。先于或晚于同一段内的字素都可以作为选区端点，反向选区会按文档顺序解释。可在正文或一个单元格内跨段替换。分页编辑中的粘贴使用纯文本。`ReplaceSelection(word, selection, text)` 在一次编辑中替换当前修订的多段选区，允许分属正文与不同单元格。首段替换后返回新的光标，撤销一次恢复所有范围，直接相邻的源范围一起替换。跨段替换仍遵循每段范围所在正文流或单元格的结构限制。任何范围受保护或已经过期时，整次编辑保留原有内容。结构变更涉及分节、受保护的注释锚点或追踪修订时报告编辑限制。阅读和打印可继续使用冻结修订，`WordPageTextLayout.GetCaret` 在对应页解析已知位置与亲和性。
 
 ### Word 打印版式
 

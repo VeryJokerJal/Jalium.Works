@@ -1,4 +1,3 @@
-using System.Globalization;
 using Jalium.Works.Engine;
 using Jalium.Works.Output;
 using Jalium.Works.Sdk;
@@ -28,15 +27,6 @@ public sealed partial class WordPageTextLayout
                     var candidate = Boundary(line, cluster, position.Offset == cluster.Start);
                     if (candidate.Affinity == affinity) return candidate;
                     alternative ??= candidate;
-                }
-                else if (position.Offset > cluster.Start && position.Offset < cluster.End &&
-                    Array.BinarySearch(StringInfo.ParseCombiningCharacters(source), position.Offset) >= 0)
-                {
-                    // Shaping can place several graphemes in a glyph cluster. Keep their logical boundaries.
-                    double fraction = (double)(position.Offset - cluster.Start) / (cluster.End - cluster.Start);
-                    if (cluster.RightToLeft) fraction = 1 - fraction;
-                    double x = cluster.Left + (cluster.Right - cluster.Left) * fraction;
-                    return new(position, affinity, new(x, line.Top, 0, line.Bottom - line.Top));
                 }
             }
         }

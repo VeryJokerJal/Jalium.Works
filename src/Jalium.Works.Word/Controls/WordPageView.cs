@@ -265,7 +265,9 @@ public sealed partial class WordPageView : Control, IDisposable
         }
         switch (e.Key)
         {
-            case Key.Escape: Dismissed?.Invoke(this, EventArgs.Empty); break;
+            case Key.Escape:
+                if (!CancelSelectionMode()) Dismissed?.Invoke(this, EventArgs.Empty);
+                break;
             case Key.F2 when e.KeyboardModifiers == ModifierKeys.None && _selectionFocus is not null:
                 Dismissed?.Invoke(this, EventArgs.Empty); break;
             case Key.C when (e.KeyboardModifiers & ModifierKeys.Control) != 0 &&
@@ -364,7 +366,7 @@ public sealed partial class WordPageView : Control, IDisposable
     {
         private string _pageNumber = "", _pageCount = "", _pageLabel = "分页页面", _paperSize = "", _message = "";
         private BitmapImage? _image;
-        private Geometry? _selectionGeometry, _caretGeometry;
+        private Geometry? _selectionGeometry, _caretGeometry, _rectangleGeometry;
         private double _width, _height;
         private string _sideDetails = "";
         private bool _showCopy = true;
@@ -379,6 +381,7 @@ public sealed partial class WordPageView : Control, IDisposable
             Next = new(() => owner.BrowsePage(owner._page + 1), () => owner._page + 1 < owner.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
+            ToggleRectangle = new(owner.ToggleRectangleSelection, () => owner._textLayout is not null && PageImage is not null);
         }
 
         public WorksCommand ToggleEdit { get; }
@@ -397,8 +400,14 @@ public sealed partial class WordPageView : Control, IDisposable
         public WorksCommand Next { get; }
         public WorksCommand Dismiss { get; }
         public WorksCommand CopySelection { get; }
+        public WorksCommand ToggleRectangle { get; }
+        public bool RectangularSelection => _owner._rectangleMode;
+        public string RectangleSelectionName => RectangularSelection ? "结束矩形选区" : "矩形选区";
+        public string CopyHint => _owner._multipleSelection is { IsEmpty: false } selection
+            ? $"复制 {selection.Ranges.Length:N0} 段选区（Ctrl+C）" : "复制页面选区（Ctrl+C）";
         public Geometry? SelectionGeometry { get => _selectionGeometry; set => Set(ref _selectionGeometry, value); }
         public Geometry? CaretGeometry { get => _caretGeometry; set => Set(ref _caretGeometry, value); }
+        public Geometry? RectangleGeometry { get => _rectangleGeometry; set => Set(ref _rectangleGeometry, value); }
         public string PageNumber { get => _pageNumber; set => Set(ref _pageNumber, value); }
         public string PageCount { get => _pageCount; set => Set(ref _pageCount, value); }
         public string PageLabel { get => _pageLabel; set => Set(ref _pageLabel, value); }
@@ -430,6 +439,19 @@ public sealed partial class WordPageView : Control, IDisposable
             Previous.Requery();
             Next.Requery();
             RefreshEditing();
+        }
+
+        internal void RefreshSelectionMode()
+        {
+            Notify(nameof(RectangularSelection));
+            Notify(nameof(RectangleSelectionName));
+        }
+
+        internal void RefreshSelectionCommands()
+        {
+            CopySelection.Requery();
+            ToggleRectangle.Requery();
+            Notify(nameof(CopyHint));
         }
 
         internal void RefreshEditing()

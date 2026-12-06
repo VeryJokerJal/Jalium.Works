@@ -132,6 +132,8 @@ public sealed partial class WordPageView
             EditingHost?.CanEditFixedPage(snapshot) != true)
             return false;
         _editPoint = _committingCaret ?? (_editPoint is { } point ? WordTextEditing.RetainCaret(previous, current, point) : null);
+        FinishTextDrag();
+        _multipleSelection = null;
         _selectionAnchor = _editPoint;
         _selectionFocus = null;
         _selectPageEdge = _editPoint is null;
@@ -169,12 +171,15 @@ public sealed partial class WordPageView
         var anchor = _selectionAnchor ?? focus;
         try
         {
-            if (deleteForward is { } forward && anchor == focus)
+            var selection = _multipleSelection is { IsEmpty: false } multiple ? multiple : null;
+            if (selection is null && deleteForward is { } forward && anchor == focus)
             {
                 if (WordTextEditing.Adjacent(doc, focus, forward) is not { } other) return true;
                 anchor = other;
             }
-            var plan = WordTextEditing.Prepare(doc, anchor, focus, text, host.PageRevisionAuthor, softBreak);
+            var plan = selection is null
+                ? WordTextEditing.Prepare(doc, anchor, focus, text, host.PageRevisionAuthor, softBreak)
+                : WordTextEditing.PrepareSelection(snapshot, selection, text, host.PageRevisionAuthor, softBreak);
             if (plan.Edit is null)
             {
                 MoveEditCaret(plan.Caret, extend: false);
@@ -182,7 +187,7 @@ public sealed partial class WordPageView
             }
 
             string? undoGroup = null;
-            if (typing && anchor == focus && plan.Caret.ParagraphId == focus.ParagraphId)
+            if (typing && selection is null && anchor == focus && plan.Caret.ParagraphId == focus.ParagraphId)
             {
                 var now = DateTime.UtcNow;
                 if (_typingGroup == Guid.Empty || (now - _lastInput).TotalMilliseconds > 950)
@@ -218,6 +223,7 @@ public sealed partial class WordPageView
                 case Key.A:
                     if (_snapshot is { Document: TextDocument document } && WordTextEditing.StoryEdges(document, point) is { } edges)
                     {
+                        _multipleSelection = null;
                         _selectionAnchor = edges.First;
                         MoveEditCaret(edges.Last, extend: true);
                     }
@@ -275,6 +281,11 @@ public sealed partial class WordPageView
         if (_editPoint is not { } point || _snapshot is not { Document: TextDocument document }) return;
         bool forward = key is Key.Right or Key.Down or Key.End;
         bool vertical = key is Key.Up or Key.Down;
+        if (!extend && _multipleSelection is { IsEmpty: false } selection && key is Key.Left or Key.Right)
+        {
+            MoveEditCaret(forward ? selection.Ranges[^1].End : selection.Ranges[0].Start, extend: false);
+            return;
+        }
         if (!extend && _selectionAnchor is { } anchor && anchor != point && _textLayout is { } order &&
             key is Key.Left or Key.Right)
         {
@@ -325,7 +336,9 @@ public sealed partial class WordPageView
     private void BeginCaretMove(TextRangePoint point, bool extend, bool keepX)
     {
         if (!extend) _selectionAnchor = point;
+        else if (_multipleSelection is { IsEmpty: false }) _selectionAnchor = _editPoint ?? point;
         else _selectionAnchor ??= _editPoint ?? point;
+        _multipleSelection = null;
         _editPoint = point;
         _typingGroup = Guid.Empty;
         if (!keepX) _preferredX = null;
@@ -333,13 +346,14 @@ public sealed partial class WordPageView
 
     private void BrowsePage(int page)
     {
-        if (_editing) NavigateWhileEditing(page, extend: false, trailing: false);
+        if (_editing) NavigateWhileEditing(page, extend: false, trailing: false, preserveSelection: true);
         else Navigate(page);
     }
 
-    private void NavigateWhileEditing(int page, bool extend, bool trailing)
+    private void NavigateWhileEditing(int page, bool extend, bool trailing, bool preserveSelection = false)
     {
         if (page < 0 || page >= PageCount || page == _page) return;
+        _multipleSelection = preserveSelection && _textLayout is { } layout ? ActiveSelection(layout) : null;
         if (!extend) _selectionAnchor = null;
         _editPoint = null;
         _selectionFocus = null;

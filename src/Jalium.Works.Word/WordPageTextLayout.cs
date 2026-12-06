@@ -15,13 +15,16 @@ public sealed record WordPageCaret(TextRangePoint Position, WordCaretAffinity Af
 /// <summary>Selects body and table text in a fixed page of one immutable document revision. Coordinates are in points from the top left.</summary>
 public sealed partial class WordPageTextLayout
 {
+    private readonly DocumentSnapshot _snapshot;
     private readonly TextParagraph[] _paragraphs;
     private readonly Dictionary<Guid, int> _paragraphIndices;
     private readonly ImmutableArray<WordTextLineGeometry> _lines;
+    private readonly Dictionary<Guid, (int[] Elements, int Length)> _visibleGraphemes;
 
     internal WordPageTextLayout(DocumentSnapshot snapshot, int pageNumber, WordTextPageGeometry geometry, CancellationToken token,
         TextSource? textSource = null)
     {
+        _snapshot = snapshot;
         DocumentId = snapshot.Document.Id;
         Revision = snapshot.Revision;
         PageNumber = pageNumber;
@@ -30,33 +33,56 @@ public sealed partial class WordPageTextLayout
         _paragraphs = textSource.Paragraphs;
         _paragraphIndices = textSource.Indices;
 
-        var boundaries = new Dictionary<Guid, (int[] Elements, int Length)>();
+        _visibleGraphemes = new();
         var lines = ImmutableArray.CreateBuilder<WordTextLineGeometry>(geometry.Lines.Length);
         foreach (var line in geometry.Lines)
         {
             token.ThrowIfCancellationRequested();
             if (!_paragraphIndices.TryGetValue(line.ParagraphId, out int ordinal)) continue;
-            if (!boundaries.TryGetValue(line.ParagraphId, out var source))
+            if (!_visibleGraphemes.TryGetValue(line.ParagraphId, out var source))
             {
                 string text = _paragraphs[ordinal].Text;
-                boundaries[line.ParagraphId] = source = (StringInfo.ParseCombiningCharacters(text), text.Length);
+                _visibleGraphemes[line.ParagraphId] = source = (StringInfo.ParseCombiningCharacters(text), text.Length);
             }
-            lines.Add(line with { Clusters = [.. line.Clusters.Select(cluster =>
+            var clusters = ImmutableArray.CreateBuilder<WordTextCluster>(line.Clusters.Length);
+            foreach (var cluster in line.Clusters)
             {
-                int start = cluster.Start < 0 ? source.Length : Snap(cluster.Start, trailing: false);
-                int end = cluster.Start == cluster.End ? start : Snap(cluster.End, trailing: true);
-                return cluster with { Start = start, End = end };
-            })] });
+                int start = cluster.Start < 0 ? source.Elements.Length : BoundaryIndex(cluster.Start, trailing: false);
+                int end = cluster.Start == cluster.End ? start : BoundaryIndex(cluster.End, trailing: true);
+                int count = end - start;
+                if (count == 0)
+                {
+                    int position = Offset(start);
+                    clusters.Add(cluster with { Start = position, End = position });
+                    continue;
+                }
 
-            int Snap(int offset, bool trailing)
+                // Shaped ligatures share an advance. Divide it at grapheme boundaries for selection and hit testing.
+                for (int visual = 0; visual < count; visual++)
+                {
+                    int logical = cluster.RightToLeft ? end - 1 - visual : start + visual;
+                    float left = cluster.Left + (cluster.Right - cluster.Left) * visual / count;
+                    float right = visual + 1 == count ? cluster.Right :
+                        cluster.Left + (cluster.Right - cluster.Left) * (visual + 1) / count;
+                    var segment = new WordTextCluster(Offset(logical), Offset(logical + 1), left, right, cluster.RightToLeft);
+                    if (clusters.Count > 0 && clusters[^1] is var previous && previous.Start == segment.Start &&
+                        previous.End == segment.End && previous.RightToLeft == segment.RightToLeft &&
+                        segment.Left <= previous.Right + .01)
+                        clusters[^1] = previous with { Right = Math.Max(previous.Right, segment.Right) };
+                    else
+                        clusters.Add(segment);
+                }
+            }
+            lines.Add(line with { Clusters = clusters.ToImmutable() });
+
+            int Offset(int index) => index == source.Elements.Length ? source.Length : source.Elements[index];
+
+            int BoundaryIndex(int offset, bool trailing)
             {
                 int position = Math.Clamp(offset, 0, source.Length);
-                if (position == source.Length) return position;
+                if (position == source.Length) return source.Elements.Length;
                 int at = Array.BinarySearch(source.Elements, position);
-                if (at >= 0) return position;
-                int next = ~at;
-                return trailing ? next == source.Elements.Length ? source.Length : source.Elements[next]
-                    : source.Elements[next - 1];
+                return at >= 0 ? at : trailing ? ~at : ~at - 1;
             }
         }
         _lines = lines.ToImmutable();
@@ -125,19 +151,21 @@ public sealed partial class WordPageTextLayout
     /// <summary>Returns the visible rectangles on this page for a logical range that may span pages.</summary>
     public ImmutableArray<LayoutRect> GetSelectionBounds(TextRangePoint anchor, TextRangePoint focus)
     {
-        var (first, start, last, end) = Order(anchor, focus);
-        if (first == last && start == end) return [];
+        var range = Order(anchor, focus);
+        return range.First == range.Last && range.Start == range.End ? [] : ProjectSelection([range]);
+    }
+
+    private ImmutableArray<LayoutRect> ProjectSelection(ReadOnlySpan<(int First, int Start, int Last, int End)> ranges)
+    {
         var bounds = ImmutableArray.CreateBuilder<LayoutRect>();
         foreach (var line in _lines)
         {
             int index = _paragraphIndices[line.ParagraphId];
-            if (index < first || index > last) continue;
-            int from = index == first ? start : 0;
-            int to = index == last ? end : int.MaxValue;
+            if (index < ranges[0].First || index > ranges[^1].Last) continue;
             int lineStart = bounds.Count;
             foreach (var cluster in line.Clusters)
             {
-                if (cluster.Start >= to || cluster.End <= from || cluster.Right <= cluster.Left) continue;
+                if (cluster.Right <= cluster.Left || !Overlaps(ranges, index, cluster.Start, cluster.End)) continue;
                 if (bounds.Count > lineStart && cluster.Left <= bounds[^1].Right + .01)
                 {
                     var previous = bounds[^1];
@@ -147,6 +175,20 @@ public sealed partial class WordPageTextLayout
             }
         }
         return bounds.ToImmutable();
+    }
+
+    private static bool Overlaps(ReadOnlySpan<(int First, int Start, int Last, int End)> ranges, int paragraph, int start, int end)
+    {
+        int low = 0, high = ranges.Length - 1;
+        while (low <= high)
+        {
+            int mid = low + (high - low) / 2;
+            var range = ranges[mid];
+            if ((paragraph, start).CompareTo((range.Last, range.End)) >= 0) low = mid + 1;
+            else if ((paragraph, end).CompareTo((range.First, range.Start)) <= 0) high = mid - 1;
+            else return true;
+        }
+        return false;
     }
 
     /// <summary>Reads the selected source text in document order, without visual line wrapping.</summary>
@@ -186,9 +228,16 @@ public sealed partial class WordPageTextLayout
         int Validate(TextRangePoint point)
         {
             ArgumentNullException.ThrowIfNull(point);
-            if (!_paragraphIndices.TryGetValue(point.ParagraphId, out int index) ||
-                point.Offset < 0 || point.Offset > _paragraphs[index].Runs.Sum(run => run.Text.Length))
+            if (!_paragraphIndices.TryGetValue(point.ParagraphId, out int index))
                 throw new ArgumentOutOfRangeException(nameof(point), "文字位置不属于当前文档版式。");
+            if (!_visibleGraphemes.TryGetValue(point.ParagraphId, out var source))
+            {
+                string text = _paragraphs[index].Text;
+                source = (StringInfo.ParseCombiningCharacters(text), text.Length);
+            }
+            if ((uint)point.Offset > (uint)source.Length ||
+                point.Offset != source.Length && Array.BinarySearch(source.Elements, point.Offset) < 0)
+                throw new ArgumentOutOfRangeException(nameof(point), "文字位置必须落在完整字素的边界。");
             return index;
         }
     }

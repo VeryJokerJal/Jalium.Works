@@ -19,10 +19,24 @@ public static partial class WordSdk
         var snapshot = session.GetSnapshot(revision);
         if (snapshot.Document is not TextDocument document) throw new ArgumentException("文字编辑需要 Word 会话。", nameof(session));
         var prepared = WordTextEditing.Prepare(document, start, end, text, revisionAuthor);
-        var result = prepared.Edit is { } edit
-            ? session.ApplyCommands(new(document.Id, snapshot.Revision, Guid.NewGuid(), "word.text", [edit]))
+        return CommitSelectionEdit(session, snapshot, prepared);
+    }
+
+    /// <summary>Replaces the selected source ranges together in the current document revision.</summary>
+    public static WordTextEditResult ReplaceSelection(WorksSession session, WordPageTextSelection selection, string text,
+        string revisionAuthor = "Works SDK")
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot();
+        return CommitSelectionEdit(session, snapshot, WordTextEditing.PrepareSelection(snapshot, selection, text, revisionAuthor));
+    }
+
+    private static WordTextEditResult CommitSelectionEdit(WorksSession session, DocumentSnapshot snapshot, WordTextEditing.Plan plan)
+    {
+        var result = plan.Edit is { } edit
+            ? session.ApplyCommands(new(snapshot.Document.Id, snapshot.Revision, Guid.NewGuid(), "word.text", [edit]))
             : new EditResult(snapshot.Revision, false, []);
-        return new(result, prepared.Caret);
+        return new(result, plan.Caret);
     }
 }
 
@@ -71,6 +85,58 @@ internal static class WordTextEditing
         }
 
         return ReplaceParagraphs(document, story, first, last, start, end, text, format, author);
+    }
+
+    internal static Plan PrepareSelection(DocumentSnapshot snapshot, WordPageTextSelection selection, string text,
+        string author, bool softLine = false)
+    {
+        ArgumentNullException.ThrowIfNull(selection);
+        ArgumentNullException.ThrowIfNull(text);
+        if (!TextRevisions.IsAuthor(author)) throw new ArgumentException("请输入有效的修订作者。", nameof(author));
+        selection.RequireSnapshot(snapshot);
+        if (selection.IsEmpty) throw new ArgumentException("请选择需要替换的文字。", nameof(selection));
+        var document = (TextDocument)snapshot.Document;
+
+        var ranges = new List<WordTextRange>();
+        foreach (var range in selection.Ranges)
+        {
+            if (ranges.Count > 0 && ranges[^1].End == range.Start)
+                ranges[^1] = ranges[^1] with { End = range.End };
+            else
+                ranges.Add(range);
+        }
+
+        var first = ranges[0];
+        if (ranges.Count == 1) return Prepare(document, first.Start, first.End, text, author, softLine);
+
+        string replacement = text.ReplaceLineEndings("\n");
+        XmlConvert.VerifyXmlChars(replacement);
+        if (ranges.Count <= ReplaceTextRanges.MaximumRanges && (softLine || !replacement.Contains('\n')) &&
+            ranges.All(range => range.Start.ParagraphId == range.End.ParagraphId))
+        {
+            var paragraphs = TextComments.Paragraphs(document).ToDictionary(paragraph => paragraph.Id);
+            var replacements = ranges.Select(range => new TextRangeReplacement(range.Start.ParagraphId, range.Start.Offset,
+                paragraphs[range.Start.ParagraphId].Text[range.Start.Offset..range.End.Offset], replacement)).ToImmutableArray();
+            if (replacements.All(range => range.Original == range.Replacement)) return new(null, first.End);
+            var edit = new ReplaceTextRanges(replacements, author, DateTimeOffset.UtcNow);
+            var edited = (TextDocument)edit.ApplyChecked(document);
+            var paragraph = TextComments.Paragraphs(edited).First(item => item.Id == first.Start.ParagraphId);
+            return new(edit, first.Start with { Offset = Snap(paragraph.Text, first.Start.Offset + replacement.Length, forward: true) });
+        }
+
+        // Plan structural changes in reverse source order so later edits cannot shift earlier endpoints.
+        var commands = ImmutableArray.CreateBuilder<DocumentEdit>();
+        TextRangePoint caret = first.End;
+        for (int index = ranges.Count - 1; index >= 0; index--)
+        {
+            var range = ranges[index];
+            var step = Prepare(document, range.Start, range.End, replacement, author, softLine);
+            caret = step.Caret;
+            if (step.Edit is not { } edit) continue;
+            document = (TextDocument)edit.ApplyChecked(document);
+            commands.Add(edit);
+        }
+        return new(commands.Count == 0 ? null : new EditBatch(commands.ToImmutable()), caret);
     }
 
     internal static TextRangePoint? Adjacent(TextDocument document, TextRangePoint point, bool forward)
