@@ -1,6 +1,7 @@
 using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Documents;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
@@ -16,6 +17,9 @@ public sealed record WordViewState(double Zoom, EditorViewport Body, WordCaretLo
 
     /// <summary>The magnification at which the fixed-page scroll offsets were captured.</summary>
     public double? PageViewZoom { get; init; }
+
+    /// <summary>The palette used when displaying the fixed-page view.</summary>
+    public DocumentReadingTheme ReadingTheme { get; init; }
 }
 
 [TemplatePart(Name = "PART_TextScroll", Type = typeof(ScrollViewer))]
@@ -41,7 +45,8 @@ public partial class WordEditor
         return new(Zoom, EditorViewport.Capture(_bodyScroll), caret, pages?.View)
         {
             FitPageWidth = FitPageWidth,
-            PageViewZoom = pages?.Zoom
+            PageViewZoom = pages?.Zoom,
+            ReadingTheme = ReadingTheme
         };
     }
 
@@ -52,7 +57,8 @@ public partial class WordEditor
         if (Session is null || !TryCommitPendingInput()) return false;
         Zoom = view.Zoom;
         FitPageWidth = view.FitPageWidth;
-        _restoredView = view with { Zoom = Zoom };
+        ReadingTheme = view.ReadingTheme;
+        _restoredView = view with { Zoom = Zoom, ReadingTheme = ReadingTheme };
         QueueRestoredView();
         return true;
     }

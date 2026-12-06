@@ -54,7 +54,7 @@ public sealed class PdfReaderWorkTests
         ];
         byte[] before = original.ToArray();
 
-        var tinted = PdfReadingPalette.Recolor(original, 3, 2, 16, redFirst: false, PdfReadingTheme.Dark, default);
+        var tinted = ReadingPagePalette.Recolor(original, 3, 2, 16, redFirst: false, DocumentReadingTheme.Dark, default);
 
         Assert.Equal(before, original);
         Assert.Equal(24, tinted.Length);
@@ -67,11 +67,11 @@ public sealed class PdfReaderWorkTests
     public void HighContrastKeepsAntialiasingSamplesAndHonorsCancellation()
     {
         byte[] original = [15, 15, 15, 255, 140, 140, 140, 255, 245, 245, 245, 255];
-        var contrasted = PdfReadingPalette.Recolor(original, 3, 1, 12, redFirst: true, PdfReadingTheme.HighContrast, default);
+        var contrasted = ReadingPagePalette.Recolor(original, 3, 1, 12, redFirst: true, DocumentReadingTheme.HighContrast, default);
 
         Assert.Equal(new byte[] { 0, 0, 0, 255, 127, 127, 127, 255, 255, 255, 255, 255 }, contrasted);
         Assert.Throws<OperationCanceledException>(() =>
-            PdfReadingPalette.Recolor(original, 3, 1, 12, redFirst: true, PdfReadingTheme.Dark, new CancellationToken(true)));
+            ReadingPagePalette.Recolor(original, 3, 1, 12, redFirst: true, DocumentReadingTheme.Dark, new CancellationToken(true)));
     }
 
     [Fact]

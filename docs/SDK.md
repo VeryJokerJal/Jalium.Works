@@ -50,6 +50,8 @@ Word 默认模板通过 `PART_TextScroll` 恢复正文滚动位置，`PART_PageV
 
 在 Word 分页视图中，`WordEditor.FitPageWidth` 让页面适应阅读区域，`Zoom` 保存手动缩放倍率。`DisplayedZoom` 返回当前显示的倍率，`DisplayedZoomChanged` 在倍率变化时触发。`WordViewState.PageViewZoom` 记录页内滚动位置的捕获倍率，恢复时可按新视口重新定位。分页控件使用 `PART_PageScroll` 的可见宽度，如果模板提供 `PART_PagePaper` 边框，还会计入它的外边距、边框及内边距。
 
+Word 嵌入宿主可设置 `WordEditor.ReadingTheme`，接受 `DocumentReadingTheme.Original`、`Dark` 和 `HighContrast`。默认分页模板提供选择器，并用同一份页面文本几何定位选区、查找和光标。`WordViewState.ReadingTheme` 可与页面滚动位置一同保存，旧版数据恢复为原色。`WordPagePreview.RenderPageAsync`、`WordPrintJob` 及导出接口返回文档原色。
+
 无窗口宿主可用 `WordPagePreview.GetFitWidthZoom(pageNumber, availableWidth)` 计算适应宽度的倍率。可用宽度采用设备无关像素，传给该方法前先扣除宿主保留的留白。用返回值调用 `RenderPageAsync` 可获得对应的位图与逐页文字坐标。
 
 `PdfReader.ZoomMode` 接受 `Manual`、`FitWidth` 和 `FitPage`。适宽使用 `PART_PdfScroll` 的可见宽度，整页同时计入可见高度。模板可通过 `PART_PdfPaper` 边框预留页边距。读取 `DisplayedZoom` 或订阅 `DisplayedZoomChanged` 可显示实际倍率，`Zoom` 保留手动倍率。恢复 `PdfViewState` 时会结合 `PageViewZoom` 在新视口定位，旧版视图数据按手动倍率恢复。阅读倍率仅作用于阅读位图，打印和导出使用 PDF 的实际裁剪尺寸。

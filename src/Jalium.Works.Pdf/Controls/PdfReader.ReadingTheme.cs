@@ -1,5 +1,6 @@
 using Jalium.UI;
 using Jalium.UI.Media.Imaging;
+using Jalium.Works.Sdk;
 using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Pdf;
@@ -32,8 +33,8 @@ public partial class PdfReader
 
     private static DecodedImage ApplyReadingTheme(DecodedImage image, PdfReadingTheme theme, CancellationToken token)
     {
-        var colored = PdfReadingPalette.Recolor(image.Pixels.Span, image.Width, image.Height, image.Stride,
-            image.Format == NativePixelFormat.Rgba8, theme, token);
+        var colored = ReadingPagePalette.Recolor(image.Pixels.Span, image.Width, image.Height, image.Stride,
+            image.Format == NativePixelFormat.Rgba8, (DocumentReadingTheme)theme, token);
         return new DecodedImage(colored, image.Width, image.Height, image.Width * 4, image.Format);
     }
 

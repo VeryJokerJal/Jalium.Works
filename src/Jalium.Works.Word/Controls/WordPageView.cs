@@ -98,6 +98,16 @@ public sealed partial class WordPageView : Control, IDisposable
                 : base.GetPatternCore(patternInterface);
     }
 
+    private DocumentReadingTheme PageReadingTheme => _printJob is null && EditingHost is { } editor
+        ? editor.ReadingTheme : DocumentReadingTheme.Original;
+
+    internal void RefreshReadingTheme()
+    {
+        _tools.RefreshReadingTheme();
+        if (!_disposed && _printJob is null && _pages is not null)
+            _ = RenderAsync(_page, scaleOnly: true);
+    }
+
     internal int CurrentPageNumber => _page + 1;
     internal double DisplayedZoom => _renderedZoom ?? _zoom;
     private int PageCount => _printJob?.SideCount ?? _pages?.PageCount ?? 0;
@@ -203,6 +213,7 @@ public sealed partial class WordPageView : Control, IDisposable
     {
         if (_pages is not { } pages) return;
         var job = _printJob;
+        var theme = PageReadingTheme;
         using var request = _pageRequest.Begin();
         if (request is null) return;
         if (_page != page)
@@ -220,6 +231,8 @@ public sealed partial class WordPageView : Control, IDisposable
         try
         {
             var frame = await ReadFrameAsync(pages, job, page + 1, zoom, request.Token).ConfigureAwait(false);
+            var image = theme == DocumentReadingTheme.Original ? frame.Image :
+                await Task.Run(() => ApplyReadingTheme(frame.Image, theme, request.Token), request.Token).ConfigureAwait(false);
             await UiState.PublishAsync(Dispatcher, request, () =>
             {
                 bool sameLayout = ReferenceEquals(_textLayout, frame.TextLayout);
@@ -238,7 +251,7 @@ public sealed partial class WordPageView : Control, IDisposable
                     _multipleSelection = layout.SelectText(_restoreFormattingSelection);
                     _restoreFormattingSelection = [];
                 }
-                ReplaceImage(BitmapImage.FromDecodedImage(frame.Image));
+                ReplaceImage(BitmapImage.FromDecodedImage(image));
                 if (!scaleOnly || !sameLayout) RestoreEditCaret();
                 RefreshCharacterFormatting();
                 _tools.RefreshEditing();
@@ -270,6 +283,12 @@ public sealed partial class WordPageView : Control, IDisposable
         var raster = await job.RenderPreviewAsync(number, width, token).ConfigureAwait(false);
         return new(new DecodedImage(raster.Pixels, raster.Width, raster.Height, raster.Width * 4, NativePixelFormat.Rgba8),
             width, paper.Height * scale, null);
+    }
+
+    private static DecodedImage ApplyReadingTheme(DecodedImage image, DocumentReadingTheme theme, CancellationToken token)
+    {
+        var colored = ReadingPagePalette.Recolor(image.Pixels.Span, image.Width, image.Height, image.Stride, redFirst: true, theme, token);
+        return new DecodedImage(colored, image.Width, image.Height, image.Width * 4, image.Format);
     }
 
     private readonly record struct PageFrame(DecodedImage Image, double Width, double Height, WordPageTextLayout? TextLayout);
@@ -540,6 +559,20 @@ public sealed partial class WordPageView : Control, IDisposable
         public WorksCommand ShowStatistics { get; }
         public WorksCommand FindText { get; }
         public WorksCommand ToggleFitWidth { get; }
+        public IReadOnlyList<string> ReadingThemeChoices { get; } = ["原色", "暗色", "高对比"];
+        public Visibility ReadingThemeVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost is not null);
+        public bool DarkReading => _owner.PageReadingTheme == DocumentReadingTheme.Dark;
+        public bool HighContrastReading => _owner.PageReadingTheme == DocumentReadingTheme.HighContrast;
+        public int ReadingThemeIndex
+        {
+            get => (int)_owner.PageReadingTheme;
+            set
+            {
+                if (value >= 0 && value < ReadingThemeChoices.Count && ReadingThemeVisibility == Visibility.Visible &&
+                    _owner.EditingHost is { } editor)
+                    editor.ReadingTheme = (DocumentReadingTheme)value;
+            }
+        }
         public bool FitsWidth => _owner._fitPageWidth;
         public Visibility FitWidthVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost is not null &&
             _owner._scroll is not null);
@@ -581,6 +614,14 @@ public sealed partial class WordPageView : Control, IDisposable
             set { if (Set(ref _message, value)) Notify(nameof(MessageVisibility)); }
         }
         public Visibility MessageVisibility => UiState.Visible(Message.Length > 0);
+
+        internal void RefreshReadingTheme()
+        {
+            Notify(nameof(ReadingThemeVisibility));
+            Notify(nameof(ReadingThemeIndex));
+            Notify(nameof(DarkReading));
+            Notify(nameof(HighContrastReading));
+        }
 
         internal void RefreshFitWidth()
         {

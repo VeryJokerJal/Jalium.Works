@@ -33,7 +33,19 @@ public sealed class WordPagePreviewTests
         Assert.Equal(2, pageTwo.TextLayout.PageNumber);
         Assert.Equal(1800, pageTwo.PixelWidth);
         Assert.Equal(1080, pageTwo.PixelHeight);
-        Assert.Equal(new byte[] { 245, 235, 219, 255 }, pageTwo.RgbaPixels.Slice(0, 4).ToArray());
+        byte[] originalPaper = [245, 235, 219, 255];
+        Assert.Equal(originalPaper, pageTwo.RgbaPixels.Slice(0, 4).ToArray());
+
+        var dark = ReadingPagePalette.Recolor(pageTwo.RgbaPixels.Span, pageTwo.PixelWidth, pageTwo.PixelHeight,
+            pageTwo.PixelWidth * 4, redFirst: true, DocumentReadingTheme.Dark, default);
+        var highContrast = ReadingPagePalette.Recolor(pageTwo.RgbaPixels.Span, pageTwo.PixelWidth, pageTwo.PixelHeight,
+            pageTwo.PixelWidth * 4, redFirst: true, DocumentReadingTheme.HighContrast, default);
+        Assert.All(dark[..3], channel => Assert.InRange(channel, 20, 80));
+        Assert.Equal(new byte[] { 255, 255, 255, 255 }, highContrast[..4]);
+        Assert.Equal(originalPaper, pageTwo.RgbaPixels.Slice(0, 4).ToArray());
+
+        var printFrame = await preview.CreatePrintJob().RenderPrintPageAsync(2, 1600, 1200, default);
+        Assert.Equal(originalPaper, printFrame.Pixels[..4]);
 
         var start = new TextRangePoint(first.Id, 6);
         var end = new TextRangePoint(second.Id, 4);

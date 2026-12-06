@@ -149,6 +149,7 @@ public partial class WordEditor : DocumentPane
         if (_pageView is not null)
         {
             _pageView.EditingHost = this;
+            _pageView.RefreshReadingTheme();
             _pageView.Dismissed += DismissPageView;
             _pageView.PagePointPressed += FigurePagePoint;
         }

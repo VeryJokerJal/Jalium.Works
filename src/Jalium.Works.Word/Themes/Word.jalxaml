@@ -2854,11 +2854,55 @@
     </Setter>
   </Style>
 
+  <SolidColorBrush x:Key="Works.WordReadingDarkStage" Color="#151B22" />
+  <SolidColorBrush x:Key="Works.WordReadingDarkPaper" Color="#1B1B1B" />
+  <SolidColorBrush x:Key="Works.WordReadingDarkEdge" Color="#46515D" />
+  <SolidColorBrush x:Key="Works.WordReadingDarkFocus" Color="#B2D6FF" />
+  <SolidColorBrush x:Key="Works.WordReadingDarkSelection" Color="#605D9CE6" />
+  <SolidColorBrush x:Key="Works.WordReadingContrastFocus" Color="#0055A4" />
+  <SolidColorBrush x:Key="Works.WordReadingContrastSelection" Color="#4060A4ED" />
+
+  <Style x:Key="Works.WordPageHighlight" TargetType="{x:Type Path}">
+    <Setter Property="Fill" Value="{DynamicResource Works.DocumentSelection}" />
+    <Setter Property="Stroke" Value="{DynamicResource Works.DocumentFocus}" />
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding DarkReading}" Value="True">
+        <Setter Property="Fill" Value="{DynamicResource Works.WordReadingDarkSelection}" />
+        <Setter Property="Stroke" Value="{DynamicResource Works.WordReadingDarkFocus}" />
+      </DataTrigger>
+      <DataTrigger Binding="{Binding HighContrastReading}" Value="True">
+        <Setter Property="Fill" Value="{DynamicResource Works.WordReadingContrastSelection}" />
+        <Setter Property="Stroke" Value="{DynamicResource Works.WordReadingContrastFocus}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+  <Style x:Key="Works.WordPageCaret" TargetType="{x:Type Path}">
+    <Setter Property="Fill" Value="{DynamicResource Works.DocumentFocus}" />
+    <Style.Triggers>
+      <DataTrigger Binding="{Binding DarkReading}" Value="True">
+        <Setter Property="Fill" Value="{DynamicResource Works.WordReadingDarkFocus}" />
+      </DataTrigger>
+      <DataTrigger Binding="{Binding HighContrastReading}" Value="True">
+        <Setter Property="Fill" Value="{DynamicResource Works.WordReadingContrastFocus}" />
+      </DataTrigger>
+    </Style.Triggers>
+  </Style>
+
   <Style TargetType="{x:Type works:WordPageView}">
     <Setter Property="Focusable" Value="True" />
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:WordPageView}">
-        <Grid x:Name="PART_PageSurface" Background="{DynamicResource Works.Rail}">
+        <Grid x:Name="PART_PageSurface">
+          <Grid.Style>
+            <Style TargetType="{x:Type Grid}">
+              <Setter Property="Background" Value="{DynamicResource Works.Rail}" />
+              <Style.Triggers>
+                <DataTrigger Binding="{Binding DarkReading}" Value="True">
+                  <Setter Property="Background" Value="{DynamicResource Works.WordReadingDarkStage}" />
+                </DataTrigger>
+              </Style.Triggers>
+            </Style>
+          </Grid.Style>
           <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
           <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="0,0,0,1" Padding="14,7">
@@ -2884,6 +2928,11 @@
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Command="{Binding Next}" Width="31" Height="32"
                                 AccessibleName="下一页版式" ToolTip="下一页（Page Down）" />
               </StackPanel>
+              <ComboBox Width="104" MinWidth="104" Height="32" MinHeight="32" Padding="7,0"
+                        VerticalAlignment="Center" Margin="0,0,4,0"
+                        ItemsSource="{Binding ReadingThemeChoices}" SelectedIndex="{Binding ReadingThemeIndex, Mode=TwoWay}"
+                        Visibility="{Binding ReadingThemeVisibility}" ToolTip="分页阅读主题"
+                        automation:AutomationProperties.Name="Word 阅读主题" />
               <WrapPanel HorizontalSpacing="6" VerticalSpacing="5">
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="矩形选区"
                                 Command="{Binding ToggleRectangle}" IsCurrent="{Binding RectangularSelection}"
@@ -2964,27 +3013,51 @@
             </ScrollViewer>
           </Border>
           <ScrollViewer Grid.Row="2" x:Name="PART_PageScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                        IsOverlayScrollBarEnabled="True">
+                        IsOverlayScrollBarEnabled="True" Background="Transparent">
             <Grid>
               <Border x:Name="PART_PagePaper" Margin="24,20,24,24" HorizontalAlignment="Center" VerticalAlignment="Top"
-                      BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Background="White" Visibility="{Binding ImageVisibility}">
+                      BorderThickness="1" Visibility="{Binding ImageVisibility}">
+                <Border.Style>
+                  <Style TargetType="{x:Type Border}">
+                    <Setter Property="Background" Value="White" />
+                    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+                    <Style.Triggers>
+                      <DataTrigger Binding="{Binding DarkReading}" Value="True">
+                        <Setter Property="Background" Value="{DynamicResource Works.WordReadingDarkPaper}" />
+                        <Setter Property="BorderBrush" Value="{DynamicResource Works.WordReadingDarkEdge}" />
+                      </DataTrigger>
+                    </Style.Triggers>
+                  </Style>
+                </Border.Style>
                 <Grid Width="{Binding PageWidth}" Height="{Binding PageHeight}" ClipToBounds="True">
                   <Image x:Name="PART_PageImage" Source="{Binding PageImage}" Stretch="Uniform"
                          automation:AutomationProperties.Name="{Binding PageLabel}" />
-                  <Path Data="{Binding SelectionGeometry}" Fill="{DynamicResource Works.DocumentSelection}" Stretch="None"
-                        IsHitTestVisible="False" />
-                  <Path Data="{Binding SearchGeometry}" Fill="{DynamicResource Works.DocumentSelection}" Stroke="{DynamicResource Works.DocumentFocus}"
+                  <Path Data="{Binding SelectionGeometry}" Style="{StaticResource Works.WordPageHighlight}"
+                        StrokeThickness="0" Stretch="None" IsHitTestVisible="False" />
+                  <Path Data="{Binding SearchGeometry}" Style="{StaticResource Works.WordPageHighlight}"
                         StrokeThickness="1.3" Stretch="None" IsHitTestVisible="False" />
-                  <Path Data="{Binding RectangleGeometry}" Stroke="{DynamicResource Works.DocumentFocus}" StrokeThickness="1"
-                        StrokeDashArray="3,2" Stretch="None" Opacity="0.75" IsHitTestVisible="False" />
-                  <Path Data="{Binding CaretGeometry}" Fill="{DynamicResource Works.DocumentFocus}" Stretch="None"
-                        IsHitTestVisible="False" />
+                  <Path Data="{Binding RectangleGeometry}" Style="{StaticResource Works.WordPageHighlight}" Fill="Transparent"
+                        StrokeThickness="1" StrokeDashArray="3,2" Stretch="None" Opacity="0.75" IsHitTestVisible="False" />
+                  <Path Data="{Binding CaretGeometry}" Style="{StaticResource Works.WordPageCaret}" Stretch="None" IsHitTestVisible="False" />
                   <Canvas IsHitTestVisible="False">
                     <TextBox x:Name="PART_PageTextInput" Visibility="{Binding InputVisibility}" IsTabStop="False" Focusable="True"
                              Canvas.Left="{Binding InputX}" Canvas.Top="{Binding InputY}" Width="{Binding InputWidth}" Height="{Binding InputHeight}"
-                             FontSize="{Binding InputFontSize}" FontFamily="Segoe UI" Foreground="{DynamicResource Works.Ink}"
+                             FontSize="{Binding InputFontSize}" FontFamily="Segoe UI"
                              Background="Transparent" BorderThickness="0" Padding="0" CaretBrush="Transparent"
                              VerticalContentAlignment="Top" automation:AutomationProperties.Name="分页文字输入">
+                      <TextBox.Style>
+                        <Style TargetType="{x:Type TextBox}">
+                          <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+                          <Style.Triggers>
+                            <DataTrigger Binding="{Binding DarkReading}" Value="True">
+                              <Setter Property="Foreground" Value="#F2F4F5" />
+                            </DataTrigger>
+                            <DataTrigger Binding="{Binding HighContrastReading}" Value="True">
+                              <Setter Property="Foreground" Value="Black" />
+                            </DataTrigger>
+                          </Style.Triggers>
+                        </Style>
+                      </TextBox.Style>
                       <TextBox.FocusVisualStyle>
                         <Style TargetType="Control">
                           <Setter Property="Opacity" Value="0" />
