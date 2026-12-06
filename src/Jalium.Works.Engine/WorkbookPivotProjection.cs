@@ -75,6 +75,8 @@ public static partial class WorkbookPivots
                         summaries[position] = summary;
                     }
             }
+            if (evaluator.IsCalculated && !definition.ColumnFields.IsEmpty)
+                RetainAcrossErrors(measure, rowRollups, evaluator);
         }
 
         var range = new CellRange(definition.Anchor, new(definition.Anchor.Row + outputRows - 1, definition.Anchor.Column + outputColumns - 1));
@@ -160,6 +162,26 @@ public static partial class WorkbookPivots
 
         return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups, rowLines,
             filterRows, firstHeader, headerRows, labels, points, cache, filtered.Values);
+
+        void RetainAcrossErrors(int measure, PivotAxisRollups rollups, PivotCalculatedFields.MeasurePlan evaluator)
+        {
+            // Excel carries errors in a displayed row's across-column total into its parent totals.
+            foreach (int row in rowOrder)
+            {
+                var position = new Coordinate(row, columns.GrandSummary, measure);
+                if (!summaries.TryGetValue(position, out var summary)) continue;
+                var error = evaluator.Result(summary);
+                if (error.Kind != FormulaValueKind.Error) continue;
+                foreach (int slot in rollups.ForGroup(row))
+                {
+                    if (slot == row) continue;
+                    var parent = position with { Row = slot };
+                    if (!summaries.TryGetValue(parent, out var total) || total.AcrossError is not null) continue;
+                    total.AcrossError = error;
+                    summaries[parent] = total;
+                }
+            }
+        }
     }
 
     private static readonly MemberComparer Members = new();

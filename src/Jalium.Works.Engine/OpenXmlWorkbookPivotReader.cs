@@ -117,11 +117,11 @@ internal static partial class OpenXmlFormat
                 int filterRows = filters.Count == 0 ? 0 : filters.Count + 1;
                 if (location.Top < filterRows) return null;
                 var anchor = new CellAddress(location.Top - filterRows, location.Left);
+                var (across, down) = ReadPivotGrandTotals(table, rowFields, colFields);
                 var definition = new WorkbookPivotDefinition(package.Identity($"pivot:{sheetIndex}:{instances.Count}"), name, source, anchor,
                     rowFields, colFields, data.ToImmutable())
                 {
-                    Filters = filters.ToImmutable(), RowTotals = Attr(table, "rowGrandTotals") is not ("0" or "false"),
-                    ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false"),
+                    Filters = filters.ToImmutable(), RowTotals = across, ColumnTotals = down,
                     ReportLayout = legacy ? null : layout, DateGroups = dateGroups, CalculatedFields = calculations
                 };
                 if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed ||
@@ -151,6 +151,23 @@ internal static partial class OpenXmlFormat
             }
         }
         return updated;
+    }
+
+    private static (bool Across, bool Down) ReadPivotGrandTotals(XElement table, ImmutableArray<int> rows, ImmutableArray<int> columns)
+    {
+        bool across = PivotDefaultOn(Attr(table, "colGrandTotals"));
+        bool down = PivotDefaultOn(Attr(table, "rowGrandTotals"));
+        if (across == down) return (across, down);
+
+        // Earlier Works versions wrote the flags in the opposite order. Their item lists still describe the saved axes.
+        bool? bottom = rows.IsEmpty ? null : HasGrand("rowItems");
+        bool? right = columns.IsEmpty ? null : HasGrand("colItems");
+        bool Matches(bool acrossValue, bool downValue) => (bottom is null || bottom == downValue) &&
+            (right is null || right == acrossValue);
+        return !Matches(across, down) && Matches(down, across) ? (down, across) : (across, down);
+
+        bool? HasGrand(string tag) => Child(table, tag) is { } items
+            ? Items(items, "i").Any(item => Attr(item, "t") == "grand") : null;
     }
 
     private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members,

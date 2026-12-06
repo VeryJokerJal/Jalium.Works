@@ -788,7 +788,7 @@ ExcelSdk.SetPivotCalculatedField(session, reportId, pivotId, "毛利率",
 var fields = ExcelSdk.GetPivotFieldCache(session, reportId, pivotId);
 ```
 
-公式支持字段名、算术、百分号、比较、常用标量函数与对其他计算字段的引用。名称含空格或符号时用单引号包住，例如 `='Unit Cost'/Sales`。每个分组和总计先对引用源字段求和，再求公式值。排序和数值筛选使用公式的原始结果，百分比显示在此结果上继续计算。刷新沿用公式重新汇总源数据，下钻返回参与汇总的源记录。XLSX 使用原生缓存计算字段，JWORK 保存相同的定义。 [Excel 计算字段公式](https://support.microsoft.com/en-us/excel/calculate-values-in-a-pivottable)
+公式支持字段名、算术、百分号、比较、常用标量函数与对其他计算字段的引用。名称含空格或符号时用单引号包住，例如 `='Unit Cost'/Sales`。每个分组和总计先对引用源字段求和，再求公式值。横向总计继承当前显示层级的明细公式错误。排序和数值筛选使用公式的原始结果，百分比显示在此结果上继续计算。刷新沿用公式重新汇总源数据，下钻返回参与汇总的源记录。XLSX 使用原生缓存计算字段，JWORK 保存相同的定义。 [Excel 计算字段公式](https://support.microsoft.com/en-us/excel/calculate-values-in-a-pivottable)
 
 #### Excel 数据透视表排序与筛选
 

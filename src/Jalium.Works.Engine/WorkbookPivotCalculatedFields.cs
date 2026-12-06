@@ -165,6 +165,7 @@ public static partial class WorkbookPivots
             {
                 int index = measure.Field - owner.First;
                 if (index < 0) return summary.Direct.Result(measure.Aggregate);
+                if (summary.AcrossError is { } error) return error;
                 var inputs = owner.Inputs[index];
                 var results = inputs.Calculated.Length == 0 ? [] : new FormulaValue[owner.Formulas.Length];
                 foreach (int field in inputs.Calculated)
@@ -199,5 +200,6 @@ public static partial class WorkbookPivots
     {
         internal Summary Direct;
         internal Summary[]? Inputs;
+        internal FormulaValue? AcrossError;
     }
 }

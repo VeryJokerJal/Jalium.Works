@@ -96,6 +96,74 @@ public sealed class WorksheetPivotCalculatedFieldTests
         Assert.Equal(0.8, result.Rows[^1][^1].Number, 13);
     }
 
+    [Fact]
+    public async Task AcrossColumnTotalsRetainErrorsFromTheDisplayedRowGroups()
+    {
+        var (book, report, definition) = Fixture();
+        var source = book.Sheets[0];
+        var cells = source.Cells.AddRange(new Dictionary<CellAddress, Cell>
+        {
+            [new(5, 0)] = new("North"), [new(5, 1)] = new("Web"), [new(5, 2)] = new("0"),
+            [new(5, 3)] = new("0"), [new(5, 4)] = new("45500", Style: new(NumberFormat: CellNumberFormat.Date))
+        });
+        book = book with { Sheets = book.Sheets.SetItem(0, source with { Cells = cells }) };
+        definition = definition with
+        {
+            Source = definition.Source with { Range = new(new(0, 0), new(5, 4)) }, RowFields = [0, 4],
+            ReportLayout = WorkbookPivotReportLayout.Uniform(WorkbookPivotReportForm.Tabular, [0, 4], true,
+                WorkbookPivotSubtotalPosition.Bottom)
+        };
+        await using var session = ExcelSdk.FromDocument(book);
+        ExcelSdk.SetPivot(session, report.Id, definition);
+        ExcelSdk.SetPivotCalculatedField(session, report.Id, definition.Id, "Ratio", "=1/Sales");
+        var expanded = ExcelSdk.GetPivotTables(session, report.Id).Single();
+        var preview = ExcelSdk.PreviewPivot(session, report.Id, expanded.Definition);
+        Assert.Equal(FormulaValue.Numeric(0.01), preview.Rows[^1][3]);
+        Assert.Equal(FormulaValue.Error("#DIV/0!"), preview.Rows[^1][^1]);
+        Assert.Contains(preview.Rows, row => row[0].Text == "North Total" && row[^1].Kind == FormulaValueKind.Error);
+
+        ExcelSdk.SetPivotMemberDetails(session, report.Id, definition.Id, 0, FormulaValue.String("North"), expanded: false);
+        var collapsed = ExcelSdk.GetPivotTables(session, report.Id).Single();
+        preview = ExcelSdk.PreviewPivot(session, report.Id, collapsed.Definition);
+        Assert.Equal(FormulaValue.Numeric(1d / 190), preview.Rows[^1][^1]);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task XlsxKeepsGrandTotalsOnTheirActualAxes(bool across, bool down)
+    {
+        var (book, report, definition) = Fixture();
+        await using var session = ExcelSdk.FromDocument(book);
+        ExcelSdk.SetPivot(session, report.Id, definition with { RowTotals = across, ColumnTotals = down });
+        ExcelSdk.SetPivotCalculatedField(session, report.Id, definition.Id, "Ratio", "=1/Sales");
+        var expected = ExcelSdk.GetPivotTables(session, report.Id).Single();
+        using var buffer = new MemoryStream();
+        await session.SaveCopyAsync(buffer, Format.Xlsx);
+        await Check();
+        buffer.Position = 0;
+        using (var native = SpreadsheetDocument.Open(buffer, true))
+        {
+            var pivot = native.WorkbookPart!.WorksheetParts.SelectMany(sheet => sheet.PivotTableParts).Single().PivotTableDefinition!;
+            Assert.Equal(across, pivot.ColumnGrandTotals!.Value);
+            Assert.Equal(down, pivot.RowGrandTotals!.Value);
+            pivot.ColumnGrandTotals = down;
+            pivot.RowGrandTotals = across;
+            pivot.Save();
+        }
+        await Check();
+
+        async Task Check()
+        {
+            using var input = new MemoryStream(buffer.ToArray());
+            await using var reopened = await ExcelSdk.OpenAsync(input, new WorksOpenOptions("Totals.xlsx"));
+            var restored = Assert.Single(ExcelSdk.GetPivotTables(reopened, report.Id));
+            Assert.Equal(across, restored.Definition.RowTotals);
+            Assert.Equal(down, restored.Definition.ColumnTotals);
+            Assert.Equal(expected.Output, restored.Output);
+        }
+    }
+
     [Theory]
     [InlineData(Format.Xlsx)]
     [InlineData(Format.Works)]

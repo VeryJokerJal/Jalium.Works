@@ -131,7 +131,7 @@ internal static partial class OpenXmlFormat
             new XAttribute("compact", compact ? 1 : 0), new XAttribute("compactData", compact ? 1 : 0),
             new XAttribute("outline", outline ? 1 : 0), new XAttribute("outlineData", outline ? 1 : 0),
             compact ? new XAttribute("indent", 0) : null,
-            new XAttribute("rowGrandTotals", definition.RowTotals ? 1 : 0), new XAttribute("colGrandTotals", definition.ColumnTotals ? 1 : 0),
+            new XAttribute("rowGrandTotals", definition.ColumnTotals ? 1 : 0), new XAttribute("colGrandTotals", definition.RowTotals ? 1 : 0),
             new XAttribute("useAutoFormatting", 1), new XAttribute("showDrill", 1),
             definition.AxisOptions is { } filterSettings &&
                 filterSettings.LabelFilters.Select(filter => filter.Field).Concat(filterSettings.DateFilters.Select(filter => filter.Field))
