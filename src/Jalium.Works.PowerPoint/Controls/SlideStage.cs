@@ -9,6 +9,7 @@ using Jalium.UI.Media;
 using Jalium.UI.Media.Effects;
 using Jalium.UI.Media.Imaging;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.PowerPoint;
@@ -473,7 +474,8 @@ public partial class SlideStage : Control
         }
     }
 
-    private SlideSnapLayout Snap(double scale) => new(_slide!, _selection, _view, _width, _height, SnapTolerance(scale));
+    private SlideSnapLayout Snap(double scale) => new(PowerPointSdk.FitTextFrames(_slide!), _selection,
+        _view, _width, _height, SnapTolerance(scale));
 
     private static double SnapTolerance(double scale) => Math.Clamp(6 / Math.Max(.01, scale), .125, 24);
 }
@@ -778,6 +780,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             }
             return;
         }
+        item = DocumentOutput.FitSlideTextFrame(item);
         bool fade = opacity < 1 && item.Kind != SlideObjectKind.Image;
         if (fade) context.PushOpacity(opacity);
         var bounds = ScreenBounds();
@@ -954,7 +957,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             DrawRichText(context, item, box, rich, bounds, scale);
             return;
         }
-        if (box.Columns > 1 || box.Fit == SlideTextFit.ShrinkText)
+        if (box.Columns > 1 || box.Fit != SlideTextFit.Default)
         {
             DrawRichText(context, item, box, SlideRichText.FromPlainText(item.Text), bounds, scale);
             return;

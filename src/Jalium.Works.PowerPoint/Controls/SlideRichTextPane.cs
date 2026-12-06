@@ -87,6 +87,7 @@ public partial class PowerPointEditor
             _owner = owner;
             Dismiss = new(owner.ToggleRichTextPane);
             Apply = new(() => ApplyDraft(), () => CanEdit);
+            PreviewFit = new(PreviewLayout, () => CanEdit && _cell is null);
             Previous = new(() => Select(_index - 1), () => _index > 0);
             Next = new(() => Select(_index + 1), () => _index + 1 < _model?.Paragraphs.Length);
             Insert = new(() => ChangeParagraph(remove: false), () => CanEdit && _model?.Paragraphs.Length < SlideRichText.MaximumParagraphs);
@@ -101,9 +102,10 @@ public partial class PowerPointEditor
 
         public string[] Alignments { get; } = ["默认对齐", "左对齐", "居中", "右对齐", "两端对齐"];
         public string[] Bullets { get; } = ["无项目符号", "圆点", "编号"];
-        public string[] Fits { get; } = ["默认扩框", "固定尺寸", "缩小文字", "自动扩框"];
+        public string[] Fits { get; } = ["沿用默认排版", "固定尺寸", "缩小文字", "随文字扩大"];
         public WorksCommand Dismiss { get; }
         public WorksCommand Apply { get; }
+        public WorksCommand PreviewFit { get; }
         public WorksCommand Previous { get; }
         public WorksCommand Next { get; }
         public WorksCommand Insert { get; }
@@ -212,7 +214,7 @@ public partial class PowerPointEditor
             Dirty = _loading = false;
             Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
             Notify(nameof(Title)); Notify(nameof(TextBoxOptions));
-            foreach (var command in new[] { Apply, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation }) command.Requery();
+            foreach (var command in new[] { Apply, PreviewFit, Previous, Next, Insert, Remove, Bold, Italic, Underline, Format, ToggleWrap, InsertEquation }) command.Requery();
         }
 
         private void Select(int index)
@@ -308,10 +310,28 @@ public partial class PowerPointEditor
             return true;
         }
 
+        private void PreviewLayout()
+        {
+            if (_source is not { } source || _model is not { } model || !Build(out var paragraph, out var box)) return;
+            try
+            {
+                var shape = source.WithRichText(new(model.Paragraphs.SetItem(_index, paragraph))) with { TextBox = box };
+                Status = DescribeFit(PowerPointSdk.InspectTextFit(shape));
+            }
+            catch (InvalidDataException error) { Status = error.Message; }
+        }
+
+        private static string DescribeFit(SlideTextFitPreview fit)
+        {
+            string dimensions = $"{fit.Bounds.Width:0.##} × {fit.Bounds.Height:0.##} 磅 · 字号 {fit.FontScale:0.#%}";
+            return fit.HasOverflow ? dimensions + " · 有文字超出边框" : dimensions;
+        }
+
         private bool Save(SlideRichText rich, SlideTextBox? box)
         {
             if (!CanEdit || _source is not { } source || _owner.CurrentSlide is not { } slide) return false;
             bool saved;
+            string status = "富文本已应用。";
             try
             {
                 if (_cell is { } cell)
@@ -324,14 +344,17 @@ public partial class PowerPointEditor
                 }
                 else
                 {
-                    var shape = source.WithRichText(rich) with { TextBox = box };
+                    var candidate = source.WithRichText(rich) with { TextBox = box };
+                    var fit = PowerPointSdk.InspectTextFit(candidate);
+                    var shape = candidate with { Bounds = fit.Bounds };
                     saved = shape == source || _owner.ChangeSlide(slide with { Objects = slide.Objects.Replace(source, shape) });
+                    status = "已应用 · " + DescribeFit(fit);
                 }
             }
             catch (InvalidDataException error) { Status = error.Message; return false; }
             if (!saved) { Status = "当前版本发生变化，请重新选择文本。"; return false; }
             Dirty = false;
-            Status = "富文本已应用。";
+            Status = status;
             return true;
         }
 

@@ -49,7 +49,7 @@ public static partial class PowerPointSdk
         if (!double.IsFinite(deltaX) || !double.IsFinite(deltaY)) throw new ArgumentOutOfRangeException(nameof(deltaX));
         var edit = LayoutChange(session, slideId, objectIds, expectedRevision);
         var snap = LayoutSnap(edit, snapTolerance);
-        var transform = new SlideSelectionTransform(edit.Slide, edit.Ids);
+        var transform = new SlideSelectionTransform(FitTextFrames(edit.Slide, edit.Ids), edit.Ids);
         return ApplyLayout(session, edit,
             transform.Resize(handle, deltaX, deltaY, preserveAspectRatio, fromCenter, bypassSnapping ? null : snap).Slide);
     }
@@ -60,7 +60,8 @@ public static partial class PowerPointSdk
     {
         if (!double.IsFinite(deltaDegrees)) throw new ArgumentOutOfRangeException(nameof(deltaDegrees));
         var edit = LayoutChange(session, slideId, objectIds, expectedRevision);
-        return ApplyLayout(session, edit, new SlideSelectionTransform(edit.Slide, edit.Ids).Rotate(deltaDegrees, snapToFifteenDegrees).Slide);
+        var transform = new SlideSelectionTransform(FitTextFrames(edit.Slide, edit.Ids), edit.Ids);
+        return ApplyLayout(session, edit, transform.Rotate(deltaDegrees, snapToFifteenDegrees).Slide);
     }
 
     /// <summary>Aligns projected edges or centers, or equalizes edge-to-edge gaps, in one undoable revision.</summary>
@@ -69,7 +70,8 @@ public static partial class PowerPointSdk
     {
         if (!Enum.IsDefined(operation) || !Enum.IsDefined(target)) throw new ArgumentOutOfRangeException(nameof(operation));
         var edit = LayoutChange(session, slideId, objectIds, expectedRevision);
-        return ApplyLayout(session, edit, SlideObjectLayout.Arrange(edit.Slide, edit.Ids, operation, target, edit.Deck.Width, edit.Deck.Height));
+        var fitted = FitTextFrames(edit.Slide, edit.Ids);
+        return ApplyLayout(session, edit, SlideObjectLayout.Arrange(fitted, edit.Ids, operation, target, edit.Deck.Width, edit.Deck.Height));
     }
 
     private static (PresentationDocument Deck, Slide Slide, HashSet<Guid> Ids, long Revision) LayoutChange(WorksSession session,
@@ -92,10 +94,11 @@ public static partial class PowerPointSdk
     {
         if (!double.IsFinite(tolerance) || tolerance is < 0 or > 1_440)
             throw new ArgumentOutOfRangeException(nameof(tolerance));
-        return new(edit.Slide, edit.Ids, edit.Deck.ViewSettings ?? SlideViewSettings.Default, edit.Deck.Width, edit.Deck.Height, tolerance);
+        return new(FitTextFrames(edit.Slide), edit.Ids, edit.Deck.ViewSettings ?? SlideViewSettings.Default,
+            edit.Deck.Width, edit.Deck.Height, tolerance);
     }
 
     private static EditResult ApplyLayout(WorksSession session, (PresentationDocument Deck, Slide Slide, HashSet<Guid> Ids, long Revision) edit,
         Slide updated) => session.ApplyCommands(new(session.DocumentId, edit.Revision, Guid.NewGuid(), "powerpoint.arrange",
-        [new SetSlides(edit.Deck.Slides.Replace(edit.Slide, updated))]));
+        [new SetSlides(edit.Deck.Slides.Replace(edit.Slide, FitTextFrames(updated, edit.Ids)))]));
 }

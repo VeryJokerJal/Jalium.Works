@@ -6,18 +6,33 @@ namespace Jalium.Works.Engine;
 internal readonly record struct SlideTextMeasurement<T>(T Content, double Width, double Ascent, double Height);
 internal readonly record struct SlideTextPlacement<T>(SlideTextMeasurement<T> Measure, double Left, double Top,
     double AvailableWidth, ParagraphAlignment Alignment, bool EndsParagraph);
-internal sealed record SlideTextLayoutResult<T>(LogicalBounds Bounds, List<SlideTextPlacement<T>> Lines, bool Overflow);
+internal sealed record SlideTextLayoutResult<T>(LogicalBounds Bounds, List<SlideTextPlacement<T>> Lines, bool Overflow, double FontScale = 1);
 
 /// <summary>Shared line wrapping, paragraph spacing, column flow and fitted bounds for editable slide text.</summary>
 internal static class SlideRichTextLayout
 {
+    internal const double MaximumShapeExtent = 14_400;
+    private const double Tolerance = .001;
+
     internal static SlideTextLayoutResult<T> Layout<T>(SlideObject shape, SlideTextBox box, SlideRichText text,
         Func<IReadOnlyList<SlideTextRun>, double, SlideTextMeasurement<T>> measure)
     {
         var frame = box.ContentBounds(shape.Bounds);
-        bool grow = box.Fit is SlideTextFit.Default or SlideTextFit.GrowShape;
         double highestScale = box.FontScale;
-        var result = At(highestScale, grow);
+        if (box.Fit == SlideTextFit.GrowShape)
+        {
+            var required = At(highestScale, grow: true).Bounds;
+            if (required.Width > frame.Width + Tolerance)
+            {
+                frame = frame with { Width = ExpandedExtent(frame.Width, required.Width, box.LeftInset + box.RightInset) };
+                required = At(highestScale, grow: true).Bounds;
+            }
+            frame = frame with { Height = ExpandedExtent(frame.Height, required.Height, box.TopInset + box.BottomInset) };
+            // Reflow at the enlarged frame. In particular the final column must not hang below the others.
+            return At(highestScale, grow: false);
+        }
+
+        var result = At(highestScale, grow: box.Fit == SlideTextFit.Default);
         if (box.Fit != SlideTextFit.ShrinkText || !result.Overflow) return result;
         const double minimum = .01;
         var best = At(minimum, grow: false);
@@ -42,7 +57,7 @@ internal static class SlideRichTextLayout
             var columnFrom = new int[box.Columns];
             var columnTo = new int[box.Columns];
             int column = 0, index = 0, ordinal = 0;
-            double top = 0, right = frame.X + frame.Width;
+            double top = 0, right = frame.X + frame.Width, requiredColumnWidth = width;
             foreach (var paragraph in text.Paragraphs)
             {
                 var spans = new ParagraphText(paragraph);
@@ -72,7 +87,7 @@ internal static class SlideRichTextLayout
                     double advance = paragraph.LineSpacingPoints is { } points ? points * scale
                         : paragraph.LineSpacingRatio is { } ratio ? height * ratio : box.LineAdvance(height);
                     if (first) top += before;
-                    if (top + height > frame.Height && top > (first ? before : 0) && column + 1 < box.Columns)
+                    if (top + height > frame.Height + Tolerance && top > (first ? before : 0) && column + 1 < box.Columns)
                     {
                         columnTop[column] = Math.Max(columnTop[column], top - (first ? before : 0));
                         columnTo[column] = index;
@@ -81,7 +96,7 @@ internal static class SlideRichTextLayout
                     }
                     double columnLeft = frame.X + column * (width + gap);
                     double y = frame.Y + top;
-                    overflow |= !grow && (top + height > frame.Height + .001 || body.Width > available + .001);
+                    overflow |= !grow && (top + height > frame.Height + Tolerance || body.Width > available + Tolerance);
                     if (!grow && column == box.Columns - 1 && top >= frame.Height && placed.Count > 0)
                         return Complete(true);
                     if (activeMarker is { } markerText)
@@ -92,7 +107,9 @@ internal static class SlideRichTextLayout
                     }
                     placed.Add(new(body, columnLeft + lineInset, y + ascent - body.Ascent, available, alignment, finished));
                     index++;
-                    right = Math.Max(right, columnLeft + lineInset + body.Width + paragraph.RightIndent);
+                    double lineWidth = lineInset + body.Width + paragraph.RightIndent;
+                    right = Math.Max(right, columnLeft + lineWidth);
+                    requiredColumnWidth = Math.Max(requiredColumnWidth, lineWidth);
                     columnTop[column] = Math.Max(columnTop[column], top + height);
                     top += Math.Max(.01, advance);
                     if (finished) break;
@@ -113,10 +130,25 @@ internal static class SlideRichTextLayout
                     if (inset <= 0) continue;
                     for (int row = columnFrom[i]; row < columnTo[i]; row++) placed[row] = placed[row] with { Top = placed[row].Top + inset };
                 }
-                var bounds = frame with { Width = grow ? right - frame.X : frame.Width, Height = heightLimit };
-                return new(bounds, placed, clipped);
+                double requiredWidth = right - frame.X;
+                if (grow && box.Fit == SlideTextFit.GrowShape)
+                {
+                    // A long unwrapped line needs equal-width columns after the frame expands.
+                    double expandedGap = Math.Min(box.ColumnGap, box.Columns * requiredColumnWidth / (box.Columns + 1));
+                    requiredWidth = box.Columns * requiredColumnWidth + (box.Columns - 1) * expandedGap;
+                }
+                var bounds = frame with { Width = grow ? Math.Max(frame.Width, requiredWidth) : frame.Width, Height = heightLimit };
+                return new(bounds, placed, clipped, scale);
             }
         }
+    }
+
+    private static double ExpandedExtent(double current, double required, double insets)
+    {
+        if (required <= current + Tolerance) return current;
+        // Round outward to the native PPTX coordinate so a save/reopen does not lose the last line.
+        double outer = Math.Min(MaximumShapeExtent, Math.Ceiling((required + insets) * 12_700) / 12_700);
+        return Math.Max(current, outer - insets);
     }
 
     private static string? Marker(SlideRichParagraph paragraph, ref int ordinal)

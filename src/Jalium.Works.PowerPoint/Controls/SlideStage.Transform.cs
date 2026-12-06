@@ -59,7 +59,7 @@ public partial class SlideStage
         Focus();
         if (CaptureMouse())
         {
-            var transform = new SlideSelectionTransform(slide, _selection);
+            var transform = new SlideSelectionTransform(PowerPointSdk.FitTextFrames(slide, _selection), _selection);
             _transformDrag = new(slide, transform, handle, pointer, Snap(artwork.Frame().Scale));
         }
         return true;
@@ -87,6 +87,16 @@ public partial class SlideStage
             if ((x * x + y * y) * view.Scale * view.Scale < 16) return;
             double angle = (Math.Atan2(y, x) - Math.Atan2(start.Y - frame.CenterY, start.X - frame.CenterX)) * 180 / Math.PI;
             _objectPreview = drag.Transform.Rotate(angle, (modifiers & ModifierKeys.Shift) != 0);
+        }
+        if (_objectPreview is { } preview)
+        {
+            var fitted = PowerPointSdk.FitTextFrames(preview.Slide, _selection);
+            if (!ReferenceEquals(fitted, preview.Slide))
+                _objectPreview = preview with
+                {
+                    Slide = fitted,
+                    Frame = SlideSelectionTransform.Measure(fitted.Objects.Where(item => _selection.Contains(item.Id)).ToArray())
+                };
         }
         DrawScene();
     }
@@ -156,7 +166,8 @@ public partial class SlideStage
 
         var crop = PictureCropDraft;
         var frame = crop is not null ? new SlideTransformFrame(crop.Bounds, crop.Rotation)
-            : _objectPreview?.Frame ?? SlideSelectionTransform.Measure(slide.Objects.Where(item => _selection.Contains(item.Id)).ToArray());
+            : _objectPreview?.Frame ?? SlideSelectionTransform.Measure(PowerPointSdk.FitTextFrames(slide, _selection)
+                .Objects.Where(item => _selection.Contains(item.Id)).ToArray());
         if (_preview is { } move)
             frame = frame with { Bounds = frame.Bounds with { X = frame.Bounds.X + move.X, Y = frame.Bounds.Y + move.Y } };
         _handleFrame = frame;

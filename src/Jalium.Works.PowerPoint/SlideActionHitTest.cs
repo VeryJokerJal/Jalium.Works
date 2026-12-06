@@ -1,4 +1,5 @@
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.PowerPoint;
 
@@ -32,8 +33,9 @@ internal static class SlideActionHitTest
                         return hit.Action is null && item.ClickAction is not null ? hit with { Action = item } : hit;
                 return null;
             }
-            if (!Contains(item, x, y, lineTolerance, boundsForRoot && root.Id == item.Id)) return null;
-            return new(root, item, item.ClickAction is not null || item.Media is not null ? item : null);
+            var fitted = DocumentOutput.FitSlideTextFrame(item);
+            if (!Contains(fitted, x, y, lineTolerance, boundsForRoot && root.Id == item.Id)) return null;
+            return new(root.Id == item.Id ? fitted : root, fitted, fitted.ClickAction is not null || fitted.Media is not null ? fitted : null);
         }
     }
 

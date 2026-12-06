@@ -40,9 +40,10 @@ internal sealed class GraphicsSlideReader(PresentationDocument deck)
     {
         int segments = 0;
         var items = new List<GraphicsSlideItem>(slide.Objects.Length + slide.InheritedArtwork.Length);
-        foreach (var item in slide.DrawingObjects)
+        foreach (var source in slide.DrawingObjects)
         {
             token.ThrowIfCancellationRequested();
+            var item = includeText ? DocumentOutput.FitSlideTextFrame(source) : source;
             var frame = item.Bounds;
             if (!Usable(frame)) return null;
             var center = Center(frame, includeText);

@@ -26,6 +26,7 @@ public sealed partial class SlideArtwork
     private void DrawRichText(DrawingContext context, SlideObject item, SlideTextBox box, SlideRichText text, Rect visual, double zoom,
         bool defaultItalic = false, bool showOverflow = true)
     {
+        if (box.Fit == SlideTextFit.GrowShape) box = box with { Fit = SlideTextFit.None };
         var fonts = new Dictionary<(string Family, bool Bold, bool Italic), Typeface>();
         var layout = SlideRichTextLayout.Layout(item, box, text, Measure);
         var bounds = layout.Bounds;

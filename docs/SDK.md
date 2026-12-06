@@ -519,6 +519,10 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 `PowerPointSdk.GetRichText` 和 `SetRichText` 读写形状中的段落、文字片段和可选文本框设置。段落支持列表、对齐、缩进和间距，文字可分配中西文字体、字号、颜色和强调。Jalium 画布、PDF 和 PNG 共用分栏与自适应计算，PPTX 和 JWORK 保留受支持的原生结构。纵排、复杂列表继承和 Office 像素级对照待扩展。[演示富文本示例](../samples/Jalium.Works.Sdk.Headless/SlideRichTextExample.cs)
 
+### 演示文稿文本自适应
+
+`PowerPointSdk.PreviewTextFit` 可使用当前或拟提交的正文和文本框设置测量版式，返回以磅计的边界、字号比例和溢出状态。可传入修订号，预览本身不会提交修改。`SetRichText` 使用 `SlideTextFit.GrowShape` 时会一起应用测得的尺寸、正文和排版，单次撤销可同时还原。扩框保留旋转后左上角的位置，多列共用列宽与行距。旧文件中的自动扩框对象在打开时按测量结果绘制和处理命中，编辑后可保存测得的尺寸。PPTX 写入原生自适应设置，JWORK 保存同一编辑模型。字号比例取决于宿主可用字体。 [文本框自适应回归](../tests/Jalium.Works.Tests/SlideTextFrameFitTests.cs)
+
 `PowerPointSdk.GetViewSettings` 与 `SetViewSettings` 读取和设置标尺、网格、参考线与吸附偏好。`MoveObjects`、`NudgeObjects` 和 `ArrangeObjects` 支持按选区或幻灯片对齐和分布。桌面拖动与方向键移动共用坐标计算。参考线和受支持的视图设置可随 PPTX 或 JWORK 保存。[演示辅助布局示例](../samples/Jalium.Works.Sdk.Headless/SlideLayoutExample.cs)
 
 在桌面选中表格单元格后可打开「编辑富文本」，修改所选字符或当前段落。SDK 的 `PowerPointSdk.GetTableCellRichText` 和 `SetTableCellRichText` 使用从零开始的行列坐标，合并区域指向左上角。设置操作接受可选的预期修订，并作为一次编辑提交。PPTX、ODP 和 JWORK 保留受支持的混合样式、软换行及段落对齐。`SlideTableCell.WithText` 可编辑文字并沿用现有格式。 [表格富文本往返用例](../tests/Jalium.Works.Tests/SlideTableRichTextTests.cs)

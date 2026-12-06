@@ -1,9 +1,36 @@
+using System.Runtime.CompilerServices;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Output;
 
 public static partial class DocumentOutput
 {
+    private static readonly ConditionalWeakTable<SlideObject, SlideObject> FittedSlideTextFrames = new();
+
+    internal static SlideObject FitSlideTextFrame(SlideObject item)
+    {
+        if (item.TextBox?.Fit != SlideTextFit.GrowShape ||
+            item.Kind is not (SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse) ||
+            item.Text.Length == 0)
+            return item;
+
+        return FittedSlideTextFrames.GetValue(item, static shape =>
+        {
+            var (bounds, _, _) = InspectSlideTextFit(shape);
+            return shape.Bounds == bounds ? shape : shape with { Bounds = bounds };
+        });
+    }
+
+    internal static (LogicalBounds Bounds, double FontScale, bool Overflow) InspectSlideTextFit(SlideObject item)
+    {
+        using var renderer = SlideTextMeasurementRenderer();
+        var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
+        return renderer.InspectSlideTextFit(item, box);
+    }
+
+    private static PageRenderer SlideTextMeasurementRenderer() => new(new DocumentSnapshot(0,
+        new TextDocument(Guid.Empty, [TextParagraph.Create()], new PageSetup())), CancellationToken.None);
+
     private sealed partial class PageRenderer
     {
         private const uint SlideOverflowInk = 0xffa6551d;
@@ -82,16 +109,37 @@ public static partial class DocumentOutput
             return true;
         }
 
+        internal (LogicalBounds Bounds, double FontScale, bool Overflow) InspectSlideTextFit(SlideObject item, SlideTextBox box)
+        {
+            if (item.Text.Length == 0) return (item.Bounds, box.FontScale, false);
+            var layout = LayoutRichSlideText(item, box, item.RichText ?? SlideRichText.FromPlainText(item.Text));
+            if (box.Fit != SlideTextFit.GrowShape) return (item.Bounds, layout.FontScale, layout.Overflow);
+
+            var original = item.Bounds;
+            var content = box.ContentBounds(original);
+            double width = layout.Bounds.Width > content.Width
+                ? Math.Max(original.Width, Math.Min(SlideRichTextLayout.MaximumShapeExtent, layout.Bounds.Width + box.LeftInset + box.RightInset))
+                : original.Width;
+            double height = layout.Bounds.Height > content.Height
+                ? Math.Max(original.Height, Math.Min(SlideRichTextLayout.MaximumShapeExtent, layout.Bounds.Height + box.TopInset + box.BottomInset))
+                : original.Height;
+            double halfWidth = (width - original.Width) / 2, halfHeight = (height - original.Height) / 2;
+            var (dx, dy) = SlideObjectTree.Rotate(halfWidth, halfHeight, item.Rotation);
+            // Preserve the visible, rotated top-left corner as the bottom and right edges move.
+            var bounds = new LogicalBounds(original.X + dx - halfWidth, original.Y + dy - halfHeight, width, height);
+            return (bounds, layout.FontScale, layout.Overflow);
+        }
+
         private SlideTextLayoutResult<TextLine> LayoutSlideText(SlideObject item, bool defaultItalic = false)
         {
             var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
+            if (box.Fit == SlideTextFit.GrowShape) box = box with { Fit = SlideTextFit.None };
             if (item.RichText is { } rich) return LayoutRichSlideText(item, box, rich, defaultItalic);
-            if (box.Columns > 1 || box.Fit == SlideTextFit.ShrinkText)
-                return LayoutRichSlideText(item, box, SlideRichText.FromPlainText(item.Text));
+            if (box.Columns > 1 || box.Fit != SlideTextFit.Default)
+                return LayoutRichSlideText(item, box, SlideRichText.FromPlainText(item.Text), defaultItalic);
 
             var bounds = box.ContentBounds(item.Bounds);
-            bool grows = box.Fit == SlideTextFit.GrowShape;
-            if ((!grows || box.Wrap) && bounds.Width <= 0 || !grows && bounds.Height <= 0)
+            if (bounds.Width <= 0 || bounds.Height <= 0)
                 return new(bounds, [], false);
 
             float points = (float)(item.PointSize * box.FontScale);
@@ -104,18 +152,12 @@ public static partial class DocumentOutput
             float left = (float)bounds.X, top = (float)bounds.Y, width = (float)bounds.Width, height = (float)bounds.Height;
             var lines = Lines(SlideTextPieces(item.Text, style, box.EastAsianFont ?? SlideTextBox.DefaultEastAsianFont),
                 box.Wrap ? width : float.PositiveInfinity, points);
-            if (!grows && advance > 0)
+            if (advance > 0)
                 lines = lines.Take((int)Math.Min(int.MaxValue, Math.Ceiling(height / advance)));
             var measured = lines.ToArray();
             if (measured.Length == 0) return new(bounds, [], false);
 
             float blockHeight = (float)naturalHeight + (measured.Length - 1) * advance;
-            if (grows)
-            {
-                height = Math.Max(height, blockHeight);
-                if (!box.Wrap) width = Math.Max(width, measured.Max(line => line.Width));
-            }
-
             var clip = new LogicalBounds(left, top, width, height);
             top += (float)box.Offset(height, blockHeight);
             var placed = new List<SlideTextPlacement<TextLine>>(measured.Length);

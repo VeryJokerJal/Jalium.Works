@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.RegularExpressions;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.PowerPoint;
@@ -200,7 +201,8 @@ public static partial class PowerPointSdk
                 {
                     item = change.Location.Story switch
                     {
-                        SlideTextStory.Shape => change.RichText is { } rich ? item.WithRichText(rich) : item with { Text = change.Text },
+                        SlideTextStory.Shape => DocumentOutput.FitSlideTextFrame(
+                            change.RichText is { } rich ? item.WithRichText(rich) : item with { Text = change.Text }),
                         SlideTextStory.AlternativeText => item with { AlternateText = change.Text },
                         SlideTextStory.ChartTitle => UpdateChartTitle(item, change.Text),
                         SlideTextStory.TableCell => UpdateTableCell(item, change),

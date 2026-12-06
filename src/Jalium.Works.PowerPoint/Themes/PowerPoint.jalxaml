@@ -1988,6 +1988,8 @@
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="自动换行" IsCurrent="{Binding Wrap}" Command="{Binding ToggleWrap}" Height="31" Margin="6,0,0,0" />
                     <ComboBox ItemsSource="{Binding Fits}" SelectedIndex="{Binding Fit, Mode=TwoWay}" IsEnabled="{Binding CanEdit}" Height="31" automation:AutomationProperties.Name="文本自适应" />
                   </DockPanel>
+                  <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="预览适应结果" Command="{Binding PreviewFit}"
+                                  HorizontalAlignment="Left" Height="29" Margin="0,8,0,0" />
                 </StackPanel>
               </Border>
             </StackPanel>

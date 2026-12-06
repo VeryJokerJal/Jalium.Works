@@ -1834,9 +1834,10 @@ public static partial class DocumentOutput
 
         private void RenderSlide(FixedPageCanvas canvas, PresentationDocument deck, Slide slide, bool includeImages = true)
         {
-            foreach (var item in slide.DrawingObjects)
+            foreach (var source in slide.DrawingObjects)
             {
                 token.ThrowIfCancellationRequested();
+                var item = FitSlideTextFrame(source);
                 var bounds = FixedPageRect.Create((float)item.Bounds.X, (float)item.Bounds.Y, (float)item.Bounds.Width, (float)item.Bounds.Height);
                 canvas.Save();
                 if (Math.Abs(item.Rotation) > 0.001)

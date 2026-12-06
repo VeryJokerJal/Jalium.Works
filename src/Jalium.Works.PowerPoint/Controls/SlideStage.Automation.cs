@@ -4,6 +4,7 @@ using Jalium.UI.Automation;
 using Jalium.UI.Automation.Peers;
 using Jalium.UI.Automation.Provider;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.PowerPoint;
 
@@ -42,7 +43,7 @@ public partial class SlideStage
         if (_artwork is not { } artwork || Visibility != Visibility.Visible) return Rect.Empty;
         var frame = artwork.Frame();
         if (frame.Scale <= 0) return Rect.Empty;
-        var bounds = SlideObjectLayout.Outline(item);
+        var bounds = SlideObjectLayout.Outline(DocumentOutput.FitSlideTextFrame(item));
         var clipped = Rect.Intersect(new Rect(frame.Bounds.X + bounds.X * frame.Scale, frame.Bounds.Y + bounds.Y * frame.Scale,
             bounds.Width * frame.Scale, bounds.Height * frame.Scale), new Rect(0, 0, artwork.ActualWidth, artwork.ActualHeight));
         if (clipped.IsEmpty || clipped.Width <= 0 || clipped.Height <= 0) return Rect.Empty;

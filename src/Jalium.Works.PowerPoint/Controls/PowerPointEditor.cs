@@ -6,6 +6,7 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 
 namespace Jalium.Works.PowerPoint;
 
@@ -417,7 +418,7 @@ public partial class PowerPointEditor : DocumentPane
     {
         if (CurrentSlide is not { } slide || slide.Objects.FirstOrDefault(item => item.Id == value.Id) is not { } old)
             return;
-        ChangeSlide(slide with { Objects = slide.Objects.Replace(old, value) });
+        ChangeSlide(slide with { Objects = slide.Objects.Replace(old, DocumentOutput.FitSlideTextFrame(value)) });
     }
 
     private bool ChangeSlide(Slide value) => _document is { } doc && Execute(new SetSlides(doc.Slides.SetItem(_index, value)));
@@ -431,10 +432,11 @@ public partial class PowerPointEditor : DocumentPane
             _tools.Text = item?.Group?.Name ??
                 (item?.Kind is SlideObjectKind.Image or SlideObjectKind.Chart or SlideObjectKind.Media ? item.AlternateText : item?.Text ?? "");
             _tools.MorphKey = item?.MorphKey ?? "";
-            _tools.Left = InspectorText(item?.Bounds.X);
-            _tools.Top = InspectorText(item?.Bounds.Y);
-            _tools.Width = InspectorText(item?.Bounds.Width);
-            _tools.Height = InspectorText(item?.Bounds.Height);
+            var frame = item is null ? null : DocumentOutput.FitSlideTextFrame(item).Bounds;
+            _tools.Left = InspectorText(frame?.X);
+            _tools.Top = InspectorText(frame?.Y);
+            _tools.Width = InspectorText(frame?.Width);
+            _tools.Height = InspectorText(frame?.Height);
             _tools.FontSize = InspectorText(item?.PointSize);
             _tools.Rotation = InspectorText(item?.Rotation);
             _tools.Notes = CurrentSlide?.Notes ?? "";
@@ -480,8 +482,9 @@ public partial class PowerPointEditor : DocumentPane
                     return false;
                 }
                 double minimum = item.Group is null ? 1 : 0;
-                if (!InspectorNumber(_tools.Left, item.Bounds.X, out double x) || !InspectorNumber(_tools.Top, item.Bounds.Y, out double y)
-                    || !InspectorNumber(_tools.Width, item.Bounds.Width, out double w) || !InspectorNumber(_tools.Height, item.Bounds.Height, out double h)
+                var frame = DocumentOutput.FitSlideTextFrame(item).Bounds;
+                if (!InspectorNumber(_tools.Left, frame.X, out double x) || !InspectorNumber(_tools.Top, frame.Y, out double y)
+                    || !InspectorNumber(_tools.Width, frame.Width, out double w) || !InspectorNumber(_tools.Height, frame.Height, out double h)
                     || !InspectorNumber(_tools.FontSize, item.PointSize, out double size) || !InspectorNumber(_tools.Rotation, item.Rotation, out double rotation)
                     || w < minimum || w > 14_400 || h < minimum || h > 14_400 || size is < 1 or > 400)
                 {
@@ -522,7 +525,7 @@ public partial class PowerPointEditor : DocumentPane
                 }
                 shape = shape with { ClickAction = action };
             }
-            updated = updated with { Objects = updated.Objects.Replace(item, shape) };
+            updated = updated with { Objects = updated.Objects.Replace(item, DocumentOutput.FitSlideTextFrame(shape)) };
         }
         if (updated != slide && !ChangeSlide(updated))
             return false;
