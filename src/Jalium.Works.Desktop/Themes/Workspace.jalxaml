@@ -96,7 +96,8 @@
         <Style TargetType="{x:Type Grid}">
           <Style.Triggers>
             <DataTrigger Binding="{Binding IsDragging}" Value="True">
-              <Setter Property="Opacity" Value="0.46" />
+              <Setter Property="Opacity" Value="0" />
+              <Setter Property="IsHitTestVisible" Value="False" />
             </DataTrigger>
           </Style.Triggers>
         </Style>
@@ -147,7 +148,7 @@
               <ScrollViewer x:Name="PART_TabScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
                 <widgets:WorkItemsControl x:Name="PART_OpenTabs" ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}"
                                           automation:AutomationProperties.Name="已打开文档">
-                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><StackPanel Orientation="Horizontal" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemsPanel><ItemsPanelTemplate><works:DocumentTabPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
                 </widgets:WorkItemsControl>
               </ScrollViewer>
             </DockPanel>
@@ -292,7 +293,7 @@
                 </StackPanel>
               </Border>
             </StackPanel>
-            <Border x:Name="PART_TabDropMarker" Width="6" Height="30" CornerRadius="3" BorderThickness="1"
+            <Border x:Name="PART_TabDropMarker" Width="4" Height="28" CornerRadius="2" BorderThickness="1"
                     Background="{DynamicResource Works.TabActive}" BorderBrush="{DynamicResource Works.TabActiveInk}"
                     Visibility="Collapsed" />
           </Canvas>

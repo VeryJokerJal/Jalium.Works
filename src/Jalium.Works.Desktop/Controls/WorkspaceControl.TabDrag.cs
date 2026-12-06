@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Diagnostics;
 using Jalium.UI;
 using Jalium.UI.Controls;
@@ -49,7 +50,7 @@ public partial class WorkspaceControl
     protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
     {
         base.OnPreviewMouseLeftButtonDown(e);
-        if (e.Handled || _tabScroll is null || _tabItems is null || DataContext is not WorkspaceModel model)
+        if (e.Handled || _tabDrag is not null || _tabScroll is null || _tabItems is null || DataContext is not WorkspaceModel model)
             return;
 
         var position = e.GetPosition(this);
@@ -66,7 +67,7 @@ public partial class WorkspaceControl
     {
         base.OnPreviewMouseMove(e);
         if (_tabDrag is not { } drag) return;
-        if (e.LeftButton != MouseButtonState.Pressed)
+        if (e.LeftButton != MouseButtonState.Pressed || !drag.Model.CanMoveTab(drag.Tab))
         {
             CancelTabDrag();
             return;
@@ -76,13 +77,15 @@ public partial class WorkspaceControl
         if (!drag.Started)
         {
             if (!drag.HasMoved(position)) return;
-            if (!drag.Model.CanMoveTab(drag.Tab) || !CaptureMouse())
+            if (!CaptureMouse())
             {
                 CancelTabDrag();
                 return;
             }
-            drag.Started = true;
-            drag.Tab.IsDragging = true;
+            var container = _tabItems!.ItemContainerGenerator.ContainerFromItem(drag.Tab);
+            var panel = container is Visual visual ? VisualTreeHelper.GetParent(visual) as DocumentTabPanel : null;
+            drag.Start(panel);
+            drag.Model.Tabs.CollectionChanged += CancelDragOnTabsChanged;
             drag.Model.DismissTabMenu();
         }
         UpdateTabDrag(drag, position);
@@ -154,11 +157,15 @@ public partial class WorkspaceControl
             drag.Header.ReleaseMouseCapture();
             return true;
         }
+        drag.Model.Tabs.CollectionChanged -= CancelDragOnTabsChanged;
+        drag.ResetProjection();
         drag.Tab.IsDragging = false;
         drag.PreviewWorkspace?.HideTabDragPreview();
         if (IsMouseCaptured) ReleaseMouseCapture();
         return true;
     }
+
+    private void CancelDragOnTabsChanged(object? sender, NotifyCollectionChangedEventArgs e) => CancelTabDrag();
 
     private void HideTabDragPreview()
     {
@@ -239,9 +246,19 @@ public partial class WorkspaceControl
         drag.Position = position;
         drag.Target = FindTabDropTarget(drag, position);
         var workspace = drag.Target?.Workspace ?? this;
+        var slot = drag.Target is { } target && target.CanDrop(drag.Tab)
+            ? workspace.FindTabSlot(target, drag.Tab)
+            : (Index: -1, Marker: 0d);
+        int destination = ReferenceEquals(drag.Target?.Workspace, this) && slot.Index >= 0
+            ? slot.Index : drag.SourceIndex;
+        drag.ProjectReorder(destination);
+        if (destination > drag.SourceIndex && drag.Panel is not null &&
+            _tabItems!.ItemContainerGenerator.ContainerFromItem(drag.Tab) is FrameworkElement container)
+            slot.Marker -= container.DesiredSize.Width;
+
         if (drag.PreviewWorkspace != workspace) drag.PreviewWorkspace?.HideTabDragPreview();
         drag.PreviewWorkspace = workspace;
-        workspace.ShowTabDragPreview(drag, drag.Target?.Position ?? position, drag.Target?.Viewport ?? TabViewport());
+        workspace.ShowTabDragPreview(drag, drag.Target?.Position ?? position, drag.Target?.Viewport ?? TabViewport(), slot);
         if (TabScrollVelocity(drag) == 0)
         {
             _tabScrollTimer.Stop();
@@ -253,10 +270,11 @@ public partial class WorkspaceControl
         }
     }
 
-    private void ShowTabDragPreview(TabDrag drag, Point position, Rect viewport)
+    private void ShowTabDragPreview(TabDrag drag, Point position, Rect viewport, (int Index, double Marker) slot)
     {
         bool detach = drag.Target is null;
-        bool canInsert = drag.Target is { } target && target.CanDrop(drag.Tab);
+        bool canInsert = slot.Index >= 0;
+        double rowHeight = drag.Target?.Model.Tabs.Count == 0 ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
         if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(detach);
         if (_emptyTabDropArea is { } empty)
             empty.Opacity = canInsert && drag.Target?.Model.Tabs.Count == 0 ? 1 : 0;
@@ -266,11 +284,13 @@ public partial class WorkspaceControl
             preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
             // The detach hint changes the size before the canvas's next layout pass.
             preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double left = Math.Clamp(position.X - Math.Clamp(drag.Grab.X, 0, preview.DesiredSize.Width), 4,
-                Math.Max(4, ActualWidth - preview.DesiredSize.Width - 4));
+            double minLeft = detach ? 4 : viewport.Left;
+            double maxRight = detach ? ActualWidth - 4 : viewport.Right;
+            double left = Math.Clamp(position.X - Math.Clamp(drag.Grab.X, 0, preview.DesiredSize.Width), minLeft,
+                Math.Max(minLeft, maxRight - preview.DesiredSize.Width));
             double previewHeight = preview.DesiredSize.Height;
             double bottom = Math.Max(4, ActualHeight - previewHeight - 4);
-            double top = detach ? position.Y + 12 : viewport.Bottom + 7;
+            double top = detach ? position.Y + 12 : viewport.Top + Math.Max(0, (rowHeight - previewHeight) / 2);
             if (detach && top > bottom) top = position.Y - previewHeight - 12;
             Canvas.SetLeft(preview, left);
             Canvas.SetTop(preview, Math.Clamp(top, 4, bottom));
@@ -282,12 +302,10 @@ public partial class WorkspaceControl
             marker.Visibility = Visibility.Collapsed;
             return;
         }
-        (int index, double edge) = FindTabSlot(drop, drag.Tab);
-        marker.Visibility = WorkspaceModel.Visible(index != drop.Model.Tabs.IndexOf(drag.Tab));
+        marker.Visibility = WorkspaceModel.Visible(slot.Index != drop.Model.Tabs.IndexOf(drag.Tab));
         double width = double.IsNaN(marker.Width) ? marker.ActualWidth : marker.Width;
         double height = double.IsNaN(marker.Height) ? marker.ActualHeight : marker.Height;
-        double rowHeight = drop.Model.Tabs.Count == 0 ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
-        Canvas.SetLeft(marker, Math.Clamp(edge - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
+        Canvas.SetLeft(marker, Math.Clamp(slot.Marker - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
         Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
     }
 
@@ -300,7 +318,9 @@ public partial class WorkspaceControl
             if (ReferenceEquals(item, tab)) continue;
             if (_tabItems!.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement container)
             {
-                double left = container.TranslatePoint(new Point(), this).X;
+                double left = VisualTreeHelper.GetParent(container) is DocumentTabPanel panel
+                    ? panel.OriginalLeft(container, this)
+                    : container.TranslatePoint(default, this).X;
                 if (target.Position.X < left + container.ActualWidth * .5) return (index, left);
                 slot = left + container.ActualWidth;
             }
@@ -351,7 +371,38 @@ public partial class WorkspaceControl
         internal TabDropTarget? Target { get; set; }
         internal Point Position { get; set; }
         internal long ScrollTimestamp { get; set; }
-        internal bool Started { get; set; }
+        internal DocumentTabPanel? Panel { get; private set; }
+        internal int SourceIndex { get; private set; }
+        internal bool Started { get; private set; }
+
+        internal void Start(DocumentTabPanel? panel)
+        {
+            Panel = panel;
+            SourceIndex = Model.Tabs.IndexOf(Tab);
+            Started = true;
+            Tab.IsDragging = true;
+        }
+
+        internal void ProjectReorder(int destination)
+        {
+            if (Panel is null) return;
+            Panel.PreviewOrder(SourceIndex, destination);
+            int leading = 0;
+            if (destination == 0) leading = SourceIndex;
+            else if (SourceIndex == 0) leading = 1;
+            SetLeadingTab(leading);
+        }
+
+        internal void ResetProjection()
+        {
+            Panel?.PreviewOrder(-1, -1);
+            SetLeadingTab(0);
+        }
+
+        private void SetLeadingTab(int leading)
+        {
+            for (int index = 0; index < Model.Tabs.Count; index++) Model.Tabs[index].IsLeading = index == leading;
+        }
 
         internal bool HasMoved(Point position)
         {
