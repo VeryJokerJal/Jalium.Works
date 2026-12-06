@@ -5,6 +5,7 @@ using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
 using Jalium.Works.Excel;
+using Jalium.Works.PowerPoint;
 using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Desktop;
@@ -146,6 +147,7 @@ public partial class WorksWindow : Window
             case Key.OemComma: _model.ShowAppearanceSettings(); break;
             case Key.F when _model.ActiveTab is not null: _model.ActiveTab.Editor.Find(); break;
             case Key.H when _model.ActiveTab?.Editor is ExcelEditor excel: excel.FindAndReplace(); break;
+            case Key.H when _model.ActiveTab?.Editor is PowerPointEditor slides: slides.FindAndReplace(); break;
             case Key.F or Key.K:
                 _model.GoHome();
                 if (WorkspaceSearch is { } search)

@@ -13,7 +13,14 @@ public partial class PowerPointEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (e.Handled || e.Key != Key.Escape) return;
+        if (e.Handled) return;
+        if (e.KeyboardModifiers == ModifierKeys.Control && e.Key is Key.F or Key.H && Session is not null)
+        {
+            OpenSearch(replace: e.Key == Key.H);
+            e.Handled = true;
+            return;
+        }
+        if (e.Key != Key.Escape) return;
         if (_stage?.IsCroppingPicture == true)
         {
             if (!_stage.CancelPictureOutline()) _stage.CancelPictureCrop();

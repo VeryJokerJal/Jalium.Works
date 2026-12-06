@@ -18,7 +18,6 @@ public partial class PowerPointEditor : DocumentPane
     private SlideCommentsPane? _commentsPane;
     private SlideAnimationPane? _animationPane;
     private SlideChartPane? _chartPane;
-    private TextBox? _searchBox;
     private PresentationDocument? _document;
     private SlideShowSession? _show;
     private int _index;
@@ -29,6 +28,8 @@ public partial class PowerPointEditor : DocumentPane
     static PowerPointEditor() => DefaultStyleKeyProperty.OverrideMetadata(typeof(PowerPointEditor), new FrameworkPropertyMetadata(typeof(PowerPointEditor)));
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresentationTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SearchTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideSearchRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideThumbnail))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SectionTools.SectionGroup))]
@@ -113,7 +114,7 @@ public partial class PowerPointEditor : DocumentPane
             _tools.NotifyInspectorMode();
         }
         _stage = GetTemplateChild("PART_Stage") as SlideStage;
-        _searchBox = GetTemplateChild("PART_DeckSearch") as TextBox;
+        BindSearchParts();
         _tableTextBox = GetTemplateChild("PART_TableText") as TextBox;
         if (_stage is not null)
         {
@@ -146,10 +147,12 @@ public partial class PowerPointEditor : DocumentPane
         _index = Math.Clamp(_index, 0, deck.Slides.Length - 1);
         _tools.Review.Observe(snapshot);
         UpdateStage(refreshThumbnails: true);
+        _tools.Search.Observe(snapshot);
     }
 
     protected override void SessionChanged()
     {
+        _tools.Search.Close(activate: false);
         _tools.Picture.Compression.Close();
         _tools.Picture.CancelTransparency();
         _stage?.CancelPictureCrop();
@@ -172,12 +175,7 @@ public partial class PowerPointEditor : DocumentPane
     protected override void OnZoomChanged() { if (_stage is not null) _stage.Zoom = Zoom; }
     public override void Activate() => _stage?.Focus();
 
-    public override void Find()
-    {
-        _tools.SearchVisible = true;
-        _searchBox?.Focus();
-        _searchBox?.SelectAll();
-    }
+    public override void Find() => OpenSearch(replace: false);
 
     public override bool HasPendingInput => _tools.InspectorDirty || _tools.Table.Dirty || _tools.Actions.Dirty ||
         _tools.Transitions.Dirty || _tools.RichText.Dirty || _stage?.HasPendingEdit == true || _pastingImages || _reviewingClipboard;
@@ -562,21 +560,6 @@ public partial class PowerPointEditor : DocumentPane
             ChangeSlide(slide with { Background = value });
     }
 
-    private void Search()
-    {
-        if (_document is not { } deck || _tools.Query.Length == 0)
-            return;
-        var found = Enumerable.Range(0, deck.Slides.Length).Where(i =>
-            deck.Slides[i].Notes.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase) ||
-            SlideObjectTree.All(deck.Slides[i].Objects).Any(shape => (shape.RichText?.AccessibleText ?? shape.Text).Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
-                || shape.AlternateText.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase)
-                || shape.Chart?.Title.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase) == true
-                || shape.Table?.Rows.Any(row => row.Cells.Any(cell => cell.Text.Contains(_tools.Query, StringComparison.OrdinalIgnoreCase))) == true)).ToList();
-        if (found.Count > 0)
-            Select(found.FirstOrDefault(i => i > _index, found[0]));
-        _tools.SearchStatus = found.Count > 0 ? $"{found.Count} 张幻灯片" : "没有匹配项";
-    }
-
     /// <summary>Starts the presentation in the editor's audience view.</summary>
     public void StartSlideShow() => Present(split: false);
 
@@ -631,6 +614,8 @@ public partial class PowerPointEditor : DocumentPane
 
     public override void Dispose()
     {
+        if (_searchPane is not null) _searchPane.PreviewKeyDown -= SearchKeyDown;
+        _tools.Search.Dispose();
         _show?.Dispose();
         _tools.Review.Close();
         _tools.Comments.Close(resetDraft: true);
@@ -648,8 +633,7 @@ public partial class PowerPointEditor : DocumentPane
     private sealed class PresentationTools : Bindable
     {
         private readonly PowerPointEditor _owner;
-        private bool _searchVisible;
-        private string _query = "", _searchStatus = "", _slideLabel = "", _hidden = "隐藏", _inspector = "幻灯片";
+        private string _slideLabel = "", _hidden = "隐藏", _inspector = "幻灯片";
         private string _text = "", _left = "", _top = "", _width = "", _height = "", _font = "", _rotation = "", _notes = "", _morphKey = "";
 
         internal PresentationTools(PowerPointEditor owner)
@@ -664,6 +648,7 @@ public partial class PowerPointEditor : DocumentPane
             ReadingOrder = new ReadingOrderTools(owner);
             Sections = new(owner);
             PageSize = new(owner);
+            Search = new(owner);
             NewCommand = new(() => owner.AddSlide(false), () => owner.CanEdit);
             DuplicateCommand = new(() => owner.AddSlide(true), () => owner.CanEdit);
             DeleteCommand = new(owner.RemoveSlide, () => owner.CanEdit && owner._document?.Slides.Length > 1);
@@ -762,8 +747,6 @@ public partial class PowerPointEditor : DocumentPane
             PlayCommand = new(() => owner.Present(split: false));
             PresenterCommand = new(() => owner.Present(split: true));
             RehearseCommand = new(() => owner.Present(split: true, rehearse: true), () => owner.CanEdit);
-            FindCommand = new(owner.Search);
-            DismissSearchCommand = new(() => { SearchVisible = false; owner.Activate(); });
         }
 
         private List<SlideThumbnail> Slides { get; } = [];
@@ -813,8 +796,7 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand PlayCommand { get; }
         public WorksCommand PresenterCommand { get; }
         public WorksCommand RehearseCommand { get; }
-        public WorksCommand FindCommand { get; }
-        public WorksCommand DismissSearchCommand { get; }
+        public SearchTools Search { get; }
         public bool IsReadOnly => !_owner.CanEdit;
         public bool IsEditable => _owner.CanEdit;
         public bool InspectorDirty { get; set; }
@@ -862,10 +844,6 @@ public partial class PowerPointEditor : DocumentPane
         public string FontSize { get => _font; set => Edit(ref _font, value); }
         public string Rotation { get => _rotation; set => Edit(ref _rotation, value); }
         public string Notes { get => _notes; set => Edit(ref _notes, value); }
-        public string Query { get => _query; set { if (Set(ref _query, value)) SearchStatus = ""; } }
-        public string SearchStatus { get => _searchStatus; set => Set(ref _searchStatus, value); }
-        public bool SearchVisible { set { if (Set(ref _searchVisible, value)) Notify(nameof(SearchVisibility)); } }
-        public Visibility SearchVisibility => UiState.Visible(_searchVisible);
 
         private void Edit(ref string field, string value, [System.Runtime.CompilerServices.CallerMemberName] string? name = null)
         {
@@ -911,6 +889,7 @@ public partial class PowerPointEditor : DocumentPane
             CopyPictureCommand.Requery();
             ToggleReadingOrderCommand.Requery();
             Sections.Requery();
+            Search.Requery();
             foreach (var command in new[] { NewCommand, DuplicateCommand, DeleteCommand, EarlierCommand, LaterCommand, HiddenCommand, ObjectCommand,
                 ImageCommand, ModelCommand, EmbedMediaCommand, LinkMediaCommand, ToggleMediaCommand, ToggleRichTextCommand, InsertEquationCommand, EditEquationCommand,
                 ToggleLayoutCommand, ToggleDesignCommand, ResetCropCommand, FillCommand, ApplyCommand, DeleteObjectCommand })

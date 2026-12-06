@@ -644,6 +644,27 @@ PowerPointSdk.RestorePictureSource(deck, slideId, pictureId);
 
 SDK 用快照修订验证压缩预览，受支持的组合成员按投影后的画面尺寸压缩。应用和恢复分别提交一次可撤销编辑。PNG 保留透明通道，JPEG 保留受支持的 RGB 色彩配置和方向标记。压缩结果大于或等于当前资源时会保留当前资源。
 
+## 演示文稿查找与替换
+
+`PowerPointSdk.Find` 按修订返回逐条匹配，包含幻灯片编号、故事类型、对象 ID、表格源单元格坐标、UTF-16 偏移和上下文。省略范围会搜索全部幻灯片，包含隐藏页。可通过 `SlideId` 限定单页，或通过 `SlideSearchSelection` 限定形状、组合及表格选区。命中组合成员时同时返回成员和顶层组合的 ID，合并单元格以左上角为源坐标并只返回一次。
+
+```csharp
+var options = new SlideSearchOptions(
+    Query: @"FY\d{2}",
+    Pattern: SlideSearchPattern.RegularExpression,
+    MatchCase: true,
+    Content: SlideSearchContent.Shapes | SlideSearchContent.Tables,
+    SlideId: slideId);
+var found = PowerPointSdk.Find(deck, options);
+var preview = PowerPointSdk.PreviewReplace(deck, options, "FY27", revision: found.Revision);
+foreach (var row in preview.Replacements)
+    Console.WriteLine($"{row.Match.Location.SlideNumber}: {row.Match.Text} → {row.Replacement} {row.BlockedReason}");
+if (preview.ChangeCount > 0)
+    PowerPointSdk.ApplyReplace(deck, preview);
+```
+
+`SlideSearchFormat` 可按粗体、斜体和下划线筛选。查询留空时返回匹配格式的文字范围。替换文字按字面应用，命中公式时保留公式结构并在预览显示原因。预览绑定到原会话和修订，宿主确认后可一次提交和撤销。桌面选项可重新捕获当前选区。直接保存旧 PPTX 中的修改遵循源包保留规则，超出原部件编辑范围时可保存副本。 [PowerPoint 原包保存](#powerpoint-原包保存)
+
 ### 演示文稿对象组合
 
 在桌面的「布局」中使用对象列表多选，再选择「组合对象」。单击组合里的形状或图片可选中整组。选区支持拖动、对齐、翻转及层级操作。关闭布局窗格后，属性面板可编辑组合的名称、位置、尺寸和旋转。「取消组合」释放当前层的成员，保留各成员在幻灯片上的位置、旋转及显示方向。
