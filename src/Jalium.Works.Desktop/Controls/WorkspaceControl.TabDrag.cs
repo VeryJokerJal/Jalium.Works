@@ -178,6 +178,7 @@ public partial class WorkspaceControl
         {
             preview.Visibility = Visibility.Collapsed;
             preview.DataContext = null;
+            preview.Clip = null;
         }
         if (_tabDropMarker is { } marker) marker.Visibility = Visibility.Collapsed;
         if (_tabDetachHint is { } hint) hint.Visibility = Visibility.Collapsed;
@@ -233,6 +234,7 @@ public partial class WorkspaceControl
             var area = BoundsInWorkspace(empty);
             return area.Contains(position) ? new TabDropTarget(this, model, position, area) : null;
         }
+        if (!_tabScroll.IsVisible) return null;
         var viewport = TabViewport();
         var rail = TabRailBounds(viewport);
         if (isSourceRail)
@@ -259,12 +261,10 @@ public partial class WorkspaceControl
         var workspace = drag.Target?.Workspace ?? this;
         var slot = drag.Target is { } target && target.CanDrop(drag.Tab)
             ? workspace.FindTabSlot(target, drag.Tab)
-            : (Index: -1, Marker: 0d);
+            : (Index: -1, Left: 0d);
         int destination = ReferenceEquals(drag.Target?.Workspace, this) && slot.Index >= 0
             ? slot.Index : drag.SourceIndex;
-        drag.ProjectReorder(destination);
-        if (destination > drag.SourceIndex && drag.Panel is not null)
-            slot.Marker -= drag.SlotWidth;
+        drag.ProjectReorder(destination, previewIsLeading: drag.Target is null || slot.Index == 0);
 
         if (drag.PreviewWorkspace != workspace) drag.PreviewWorkspace?.HideTabDragPreview();
         drag.PreviewWorkspace = workspace;
@@ -280,7 +280,7 @@ public partial class WorkspaceControl
         }
     }
 
-    private void ShowTabDragPreview(TabDrag drag, Point position, Rect viewport, (int Index, double Marker) slot)
+    private void ShowTabDragPreview(TabDrag drag, Point position, Rect viewport, (int Index, double Left) slot)
     {
         bool detach = drag.Target is null;
         bool canInsert = slot.Index >= 0;
@@ -298,18 +298,8 @@ public partial class WorkspaceControl
         {
             if (!ReferenceEquals(preview.DataContext, drag.Tab)) preview.DataContext = drag.Tab;
             preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
-            // The detach hint changes the size before the canvas's next layout pass.
-            preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            double minLeft = detach ? 4 : viewport.Left;
-            double maxRight = detach ? ActualWidth - 4 : viewport.Right;
-            double left = incomingPanel is not null ? slot.Marker : position.X - Math.Clamp(drag.Grab.X, 0, preview.DesiredSize.Width);
-            left = Math.Clamp(left, minLeft, Math.Max(minLeft, maxRight - preview.DesiredSize.Width));
-            double previewHeight = preview.DesiredSize.Height;
-            double bottom = Math.Max(4, ActualHeight - previewHeight - 4);
-            double top = detach ? position.Y + 12 : viewport.Top + Math.Max(0, (rowHeight - previewHeight) / 2);
-            if (detach && top > bottom) top = position.Y - previewHeight - 12;
-            Canvas.SetLeft(preview, left);
-            Canvas.SetTop(preview, Math.Clamp(top, 4, bottom));
+            if (detach || canInsert)
+                PlaceTabDragPreview(preview, drag, position, viewport, rowHeight, slot.Left, detach);
         }
 
         if (_tabDropMarker is not { } marker) return;
@@ -321,8 +311,38 @@ public partial class WorkspaceControl
         marker.Visibility = WorkspaceModel.Visible(slot.Index != drop.Model.Tabs.IndexOf(drag.Tab));
         double width = double.IsNaN(marker.Width) ? marker.ActualWidth : marker.Width;
         double height = double.IsNaN(marker.Height) ? marker.ActualHeight : marker.Height;
-        Canvas.SetLeft(marker, Math.Clamp(slot.Marker - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
+        Canvas.SetLeft(marker, Math.Clamp(slot.Left - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
         Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
+    }
+
+    private void PlaceTabDragPreview(FrameworkElement preview, TabDrag drag, Point position, Rect viewport,
+        double rowHeight, double slotLeft, bool detach)
+    {
+        // Measure the preview after changing the detach hint and before positioning it on the canvas.
+        preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var size = preview.DesiredSize;
+        double left = slotLeft;
+        double top = viewport.Top + Math.Max(0, (rowHeight - size.Height) / 2);
+        if (detach)
+        {
+            left = Math.Clamp(position.X - drag.Grab.X, 4, Math.Max(4, ActualWidth - size.Width - 4));
+            double bottom = Math.Max(4, ActualHeight - size.Height - 4);
+            top = position.Y + 12;
+            if (top > bottom) top = position.Y - size.Height - 12;
+            top = Math.Clamp(top, 4, bottom);
+            preview.Clip = null;
+        }
+        else
+        {
+            // Keep the preview in the actual insertion slot, including partially visible slots.
+            double visibleLeft = Math.Max(viewport.Left, left);
+            double visibleRight = Math.Min(viewport.Right, left + size.Width);
+            preview.Clip = left < viewport.Left || left + size.Width > viewport.Right
+                ? new RectangleGeometry(new Rect(visibleLeft - left, 0, Math.Max(0, visibleRight - visibleLeft), size.Height))
+                : null;
+        }
+        Canvas.SetLeft(preview, left);
+        Canvas.SetTop(preview, top);
     }
 
     private void SetIncomingTabGap(DocumentTabPanel? panel, int index, double width)
@@ -335,20 +355,28 @@ public partial class WorkspaceControl
         panel?.PreviewOrder(-1, index, width);
     }
 
-    private (int Index, double Marker) FindTabSlot(TabDropTarget target, DocumentTab tab)
+    private (int Index, double Left) FindTabSlot(TabDropTarget target, DocumentTab tab)
     {
         int index = 0;
         double slot = target.Viewport.Left;
+        double sourceWidth = 0;
         foreach (var item in target.Model.Tabs)
         {
-            if (ReferenceEquals(item, tab)) continue;
-            if (TabContainer(item) is { } container)
+            var container = TabContainer(item);
+            if (ReferenceEquals(item, tab))
+            {
+                sourceWidth = container?.DesiredSize.Width ?? 0;
+                continue;
+            }
+
+            if (container is not null)
             {
                 double left = PanelOf(container) is { } panel
                     ? panel.OriginalLeft(container, this)
                     : container.TranslatePoint(default, this).X;
-                if (target.Position.X < left + container.ActualWidth * .5) return (index, left);
-                slot = left + container.ActualWidth;
+                // Hit test the original positions, then locate the gap with the source slot removed.
+                if (target.Position.X < left + container.ActualWidth * .5) return (index, left - sourceWidth);
+                slot = left + container.DesiredSize.Width - sourceWidth;
             }
             index++;
         }
@@ -411,25 +439,28 @@ public partial class WorkspaceControl
             Tab.IsDragging = true;
         }
 
-        internal void ProjectReorder(int destination)
+        internal void ProjectReorder(int destination, bool previewIsLeading)
         {
-            if (Panel is null) return;
-            Panel.PreviewOrder(SourceIndex, destination);
+            Panel?.PreviewOrder(SourceIndex, destination);
             int leading = 0;
             if (destination == 0) leading = SourceIndex;
             else if (SourceIndex == 0) leading = 1;
-            SetLeadingTab(leading);
+            SetLeadingTab(leading, previewIsLeading);
         }
 
         internal void ResetProjection()
         {
             Panel?.PreviewOrder(-1, -1);
-            SetLeadingTab(0);
+            SetLeadingTab(0, SourceIndex == 0);
         }
 
-        private void SetLeadingTab(int leading)
+        private void SetLeadingTab(int leading, bool previewIsLeading)
         {
-            for (int index = 0; index < Model.Tabs.Count; index++) Model.Tabs[index].IsLeading = index == leading;
+            for (int index = 0; index < Model.Tabs.Count; index++)
+            {
+                var item = Model.Tabs[index];
+                item.IsLeading = ReferenceEquals(item, Tab) ? previewIsLeading : index == leading;
+            }
         }
 
         internal bool HasMoved(Point position)
