@@ -276,6 +276,7 @@ public partial class WordEditor : DocumentPane
         }
         if (_displayed is { } current && current.Paragraphs == document.Paragraphs && current.Tables == document.Tables &&
             current.Page == document.Page && current.Lists == document.Lists && current.ListStyles == document.ListStyles &&
+            current.NumberingStyles == document.NumberingStyles &&
             current.Styles == document.Styles && current.DefaultTabWidth == document.DefaultTabWidth &&
             current.IgnoreHangingIndentForNumberingTab == document.IgnoreHangingIndentForNumberingTab || _applyingEdit)
         {
@@ -607,7 +608,8 @@ public partial class WordEditor : DocumentPane
                 && previous.Runs.SequenceEqual(runs) ? previous :
                 new TextParagraph(model.Id, runs, model.Role, alignment)
                 {
-                    Numbering = model.Numbering, Typography = previous?.Typography, Pagination = previous?.Pagination, Layout = previous?.Layout,
+                    Numbering = model.Numbering, SuppressStyleNumbering = previous?.SuppressStyleNumbering == true,
+                    Typography = previous?.Typography, Pagination = previous?.Pagination, Layout = previous?.Layout,
                     Proofing = previous?.Proofing,
                     StyleId = previous?.Role == model.Role ? previous.StyleId : null,
                     ExplicitAlignment = explicitlyLeft,
@@ -635,13 +637,13 @@ public partial class WordEditor : DocumentPane
             DocumentEdit edit = ExactRevisionInput(original, projected, hint, now) ?? new ReplaceParagraphs(projected, UseSuppliedPictures: true,
                 RevisionAuthor: CurrentRevisionAuthor, RevisionTime: now);
             var changed = Execute(edit, group);
-            bool referenceTextChanged = changed && Session.Snapshot.Document is TextDocument refreshed &&
-                refreshed.Paragraphs.Zip(projected).Any(pair => TextHeadingReferences.HasLiveField(pair.First) &&
-                    pair.First.Text != pair.Second.Text);
+            bool projectionChanged = changed && Session.Snapshot.Document is TextDocument refreshed &&
+                refreshed.Paragraphs.Zip(projected).Any(pair => pair.First.Numbering != pair.Second.Numbering ||
+                    TextHeadingReferences.HasLiveField(pair.First) && pair.First.Text != pair.Second.Text);
             bool foldChanged = (oldChapterOwners.Count != 0 || _chapterOwners.Count != 0) &&
                 (UnfoldForVisibleParagraphs(visible.Select(paragraph => paragraph.Id)) ||
                     oldChapterOwners.Count != _chapterOwners.Count || oldChapterOwners.Keys.Any(id => !_chapterOwners.ContainsKey(id)));
-            if (foldChanged || (changed ? sequenceChanged || refreshMarkers || referenceTextChanged
+            if (foldChanged || (changed ? sequenceChanged || refreshMarkers || projectionChanged
                 : refreshMarkers || Session.Snapshot.Document is TextDocument current && !current.Paragraphs.SequenceEqual(projected)))
             {
                 _displayed = null;

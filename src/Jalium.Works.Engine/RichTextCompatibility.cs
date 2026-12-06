@@ -6,6 +6,8 @@ internal static partial class RichTextFormat
 {
     internal static void Preview(TextDocument document, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
+        if (!document.NumberingStyles.IsEmpty || document.Styles?.ParagraphStyles.Any(style => style.NumberingListId.HasValue) == true)
+            Loss("EXPORT-RTF-NUMBERING-STYLE", "编号", "RTF 副本将命名模板和段落样式中的编号绑定展开为列表格式。");
         if (!document.SectionBreaks.IsEmpty || document.Columns is not null || document.PageDecorations is not null ||
             document.DocumentGrid is not null || document.LineNumbering is not null || document.PageBackgroundColor is not null)
             Loss("EXPORT-RTF-PAGE", "版面", "RTF 副本使用首节的页幅和页眉页脚。独立分节、分栏、网格与页面装饰会简化。");

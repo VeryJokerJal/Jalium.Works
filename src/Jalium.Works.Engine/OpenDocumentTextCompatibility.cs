@@ -6,6 +6,8 @@ internal static partial class OpenDocumentText
 {
     internal static void Preview(TextDocument document, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
+        if (!document.NumberingStyles.IsEmpty || document.Styles?.ParagraphStyles.Any(style => style.NumberingListId.HasValue) == true)
+            Loss("EXPORT-ODT-NUMBERING-STYLE", "编号", "ODT 副本将命名模板和段落样式中的编号绑定展开为列表格式。");
         if (!document.SectionBreaks.IsEmpty || document.PageBinding != TextPageBinding.Standard || document.Page.Gutter > 0 ||
             document.Columns is not null || document.FirstPageNumber is not null || document.PageDecorations is not null ||
             document.DocumentGrid is not null || document.LineNumbering is not null)

@@ -9,7 +9,6 @@ internal static partial class OpenDocumentText
     {
         private readonly Dictionary<Guid, TextListInstance> _numbering = document.Lists.ToDictionary(item => item.Id);
         private readonly Dictionary<Guid, (int Count, string MostRecent)> _lists = [];
-        private readonly HashSet<(Guid List, int Level)> _startedLevels = [];
 
         private XElement WriteList(List<TextParagraph> paragraphs)
         {
@@ -18,7 +17,7 @@ internal static partial class OpenDocumentText
             string name = IdentityPrefix + list.Id.ToString("N");
             if (previous.Count != 0) name += "-" + previous.Count.ToString(CultureInfo.InvariantCulture);
             var root = new XElement(Text + "list", Attribute(XNamespace.Xml + "id", name),
-                Attribute(Text + "style-name", IdentityPrefix + list.StyleId.ToString("N")),
+                Attribute(Text + "style-name", ListStyleName(list)),
                 Attribute(Text + "continue-list", previous.MostRecent));
             _lists[list.Id] = (previous.Count + 1, name);
             var levels = new XElement?[TextNumbering.LevelLimit];
@@ -34,9 +33,7 @@ internal static partial class OpenDocumentText
                     if (items[index - 1] is null) levels[index - 1]!.Add(items[index - 1] = new XElement(Text + "list-item"));
                     items[index - 1]!.Add(levels[index] = new XElement(Text + "list"));
                 }
-                int? start = _startedLevels.Add((list.Id, depth))
-                    ? list.Overrides.FirstOrDefault(item => item.Level == depth)?.Start : null;
-                items[depth] = new XElement(Text + "list-item", Attribute(Text + "start-value", start), Paragraph(paragraph));
+                items[depth] = new XElement(Text + "list-item", Paragraph(paragraph));
                 levels[depth]!.Add(items[depth]);
                 Array.Clear(levels, depth + 1, levels.Length - depth - 1);
                 Array.Clear(items, depth + 1, items.Length - depth - 1);
@@ -44,8 +41,21 @@ internal static partial class OpenDocumentText
             return root;
         }
 
-        private IEnumerable<XElement> ListStyles() => document.ListStyles.Select(style => new XElement(Text + "list-style",
-            Attribute(Style + "name", IdentityPrefix + style.Id.ToString("N")), style.Levels.OrderBy(level => level.Level).Select(ListLevel)));
+        private IEnumerable<XElement> ListStyles()
+        {
+            var templates = new TextListDefinitions(document);
+            foreach (var style in document.ListStyles)
+                yield return new XElement(Text + "list-style", Attribute(Style + "name", IdentityPrefix + style.Id.ToString("N")),
+                    templates.ForStyle(style.Id)!.OfType<TextListLevel>().Select(ListLevel));
+            // A per-instance ODF style keeps overridden starts and child levels inside one sequence.
+            foreach (var list in document.Lists)
+                if (!list.Overrides.IsEmpty)
+                    yield return new XElement(Text + "list-style", Attribute(Style + "name", ListStyleName(list)),
+                        templates.ForList(list.Id)!.OfType<TextListLevel>().Select(ListLevel));
+        }
+
+        private static string ListStyleName(TextListInstance list) => list.Overrides.IsEmpty
+            ? IdentityPrefix + list.StyleId.ToString("N") : IdentityPrefix + list.Id.ToString("N") + "-levels";
 
         private static XElement ListLevel(TextListLevel level)
         {

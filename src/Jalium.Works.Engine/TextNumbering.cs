@@ -26,6 +26,10 @@ public sealed record TextListLevel(int Level, TextListFormat Format, string Patt
 
 public sealed record TextListStyle(Guid Id, ImmutableArray<TextListLevel> Levels, string? Name = null)
 {
+    /// <summary>Inherits the levels of this named numbering style. Linked templates have no local levels.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? NumberingStyleId { get; init; }
+
     public static TextListStyle Create(TextListFormat format)
     {
         var levels = Enumerable.Range(0, TextNumbering.LevelLimit).Select(level =>
@@ -36,10 +40,19 @@ public sealed record TextListStyle(Guid Id, ImmutableArray<TextListLevel> Levels
     }
 }
 
+/// <summary>A named Word numbering style backed by a list instance and its level overrides.</summary>
+public sealed record TextNamedNumberingStyle(string Id, string Name, Guid ListId);
+
 public sealed record TextListLevelOverride(int Level, int? Start = null, TextListLevel? Definition = null);
 public sealed record TextListInstance(Guid Id, Guid StyleId, ImmutableArray<TextListLevelOverride> Overrides);
 public sealed record TextListAssignment(Guid ListId, int Level, double? TextIndent = null, double? HangingIndent = null,
-    string? ParagraphStyleId = null);
+    string? ParagraphStyleId = null)
+{
+    /// <summary>The effective assignment comes from the paragraph style rather than direct list formatting.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool FromParagraphStyle { get; init; }
+}
+
 public sealed record TextListMarker(string Text, double TextIndent, double HangingIndent,
     TextListSuffix Suffix, TextListAlignment Alignment, string? Font)
 {
@@ -48,13 +61,17 @@ public sealed record TextListMarker(string Text, double TextIndent, double Hangi
     public string PlainText => Text.Length == 0 ? "" : Text + (Suffix == TextListSuffix.None ? "" : " ");
 }
 
-/// <summary>Updates list definitions and paragraph assignments in one undoable command.</summary>
+/// <summary>Updates list templates, named styles and paragraph assignments in one undoable command.</summary>
 public sealed record SetTextList(ImmutableDictionary<Guid, TextListAssignment?> Assignments,
     TextListStyle? Style = null, TextListInstance? Instance = null) : DocumentEdit
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextNamedNumberingStyle? NamedStyle { get; init; }
+
     public override ImmutableArray<Guid> Targets =>
         (Assignments?.Keys ?? []).Concat(Style is null ? [] : new[] { Style.Id })
-            .Concat(Instance is null ? [] : new[] { Instance.Id }).Distinct().ToImmutableArray();
+            .Concat(Instance is null ? [] : new[] { Instance.Id })
+            .Concat(NamedStyle is null ? [] : new[] { NamedStyle.ListId }).Distinct().ToImmutableArray();
 
     internal override OfficeDocument Apply(OfficeDocument document)
     {
@@ -73,10 +90,13 @@ public sealed record SetTextList(ImmutableDictionary<Guid, TextListAssignment?> 
             throw new InvalidDataException("找不到要设置编号的段落。");
         var styles = Upsert(text.ListStyles, Style, style => style.Id);
         var lists = Upsert(text.Lists, Instance, list => list.Id);
-        if (paragraphs == text.Paragraphs && tables == text.Tables && styles == text.ListStyles && lists == text.Lists)
+        var named = Upsert(text.NumberingStyles, NamedStyle, style => style.Id);
+        if (paragraphs == text.Paragraphs && tables == text.Tables && styles == text.ListStyles && lists == text.Lists && named == text.NumberingStyles)
             return text;
-        var updated = text with { Paragraphs = paragraphs, Tables = tables, ListStyles = styles, Lists = lists };
-        TextNumbering.Validate(updated);
+        var updated = text with { Paragraphs = paragraphs, Tables = tables, ListStyles = styles, Lists = lists, NumberingStyles = named };
+        var definitions = TextNumbering.ValidateDefinitions(updated);
+        updated = TextParagraphNumbering.Refresh(text, updated, definitions);
+        TextNumbering.ValidateAssignments(updated, definitions);
         return updated;
 
         TextParagraph Rewrite(TextParagraph paragraph)
@@ -84,7 +104,10 @@ public sealed record SetTextList(ImmutableDictionary<Guid, TextListAssignment?> 
             if (!Assignments.TryGetValue(paragraph.Id, out var value))
                 return paragraph;
             remaining.Remove(paragraph.Id);
-            return value == paragraph.Numbering ? paragraph : paragraph with { Numbering = value };
+            var direct = value is { FromParagraphStyle: true } ? value with { FromParagraphStyle = false } : value;
+            bool suppress = direct is null;
+            return direct == paragraph.Numbering && suppress == paragraph.SuppressStyleNumbering ? paragraph :
+                paragraph with { Numbering = direct, SuppressStyleNumbering = suppress };
         }
 
         static ImmutableArray<T> Update<T>(ImmutableArray<T> source, Func<T, T> transform)
@@ -99,10 +122,11 @@ public sealed record SetTextList(ImmutableDictionary<Guid, TextListAssignment?> 
             return result?.ToImmutable() ?? source;
         }
 
-        static ImmutableArray<T> Upsert<T>(ImmutableArray<T> items, T? value, Func<T, Guid> id) where T : class
+        static ImmutableArray<T> Upsert<T, TKey>(ImmutableArray<T> items, T? value, Func<T, TKey> id) where T : class
         {
             if (value is null) return items;
-            int index = DocumentValidation.FindIndex(items, item => id(item) == id(value));
+            var key = id(value);
+            int index = DocumentValidation.FindIndex(items, item => EqualityComparer<TKey>.Default.Equals(id(item), key));
             return index < 0 ? items.Add(value) : EqualityComparer<T>.Default.Equals(items[index], value)
                 ? items : items.SetItem(index, value);
         }
@@ -120,7 +144,10 @@ public static class TextNumbering
     {
         ArgumentNullException.ThrowIfNull(document);
         if (document.Lists.IsEmpty) return ImmutableDictionary<Guid, TextListMarker>.Empty;
-        var states = ResolveLists(document).ToDictionary(pair => pair.Key, pair => new Counter(pair.Value));
+        var definitions = new TextListDefinitions(document);
+        var states = new Dictionary<Guid, Counter>();
+        foreach (var list in document.Lists)
+            if (definitions.ForList(list.Id) is { } levels) states.Add(list.Id, new(levels));
         var markers = ImmutableDictionary.CreateBuilder<Guid, TextListMarker>();
         foreach (var paragraph in InBodyOrder(document))
         {
@@ -143,40 +170,71 @@ public static class TextNumbering
         return markers.ToImmutable();
     }
 
-    internal static void Validate(TextDocument text)
+    internal static void Validate(TextDocument text) => ValidateAssignments(text, ValidateDefinitions(text));
+
+    internal static TextListDefinitions ValidateDefinitions(TextDocument text)
     {
-        if (text.ListStyles.IsDefault || text.Lists.IsDefault || text.ListStyles.Length > DefinitionLimit || text.Lists.Length > DefinitionLimit)
+        if (text.ListStyles.IsDefault || text.Lists.IsDefault || text.NumberingStyles.IsDefault ||
+            text.ListStyles.Length > DefinitionLimit || text.Lists.Length > DefinitionLimit || text.NumberingStyles.Length > DefinitionLimit)
             throw new InvalidDataException("编号定义超出文档预算。");
         var styles = new Dictionary<Guid, TextListStyle>();
         foreach (var style in text.ListStyles)
         {
             if (style is null || style.Id == Guid.Empty || !styles.TryAdd(style.Id, style) || style.Name?.Length > 253 ||
-                style.Levels.IsDefaultOrEmpty || style.Levels.Length > LevelLimit || style.Levels.Any(level => !Valid(level)) ||
+                style.Levels.IsDefault || style.Levels.Length > LevelLimit ||
+                (style.NumberingStyleId is { } link ? !TextStyleResolver.ValidId(link) || !style.Levels.IsEmpty : style.Levels.IsEmpty) ||
+                style.Levels.Any(level => !Valid(level)) ||
                 style.Levels.Select(level => level.Level).Distinct().Count() != style.Levels.Length)
                 throw new InvalidDataException("编号样式定义无效。");
         }
-        var lists = new Dictionary<Guid, int>();
+        var lists = new HashSet<Guid>();
         foreach (var list in text.Lists)
         {
-            if (list is null || list.Id == Guid.Empty || styles.ContainsKey(list.Id) || lists.ContainsKey(list.Id) ||
-                !styles.TryGetValue(list.StyleId, out var style) || list.Overrides.IsDefault || list.Overrides.Length > LevelLimit)
+            if (list is null || list.Id == Guid.Empty || styles.ContainsKey(list.Id) || !lists.Add(list.Id) ||
+                !styles.ContainsKey(list.StyleId) || list.Overrides.IsDefault || list.Overrides.Length > LevelLimit)
                 throw new InvalidDataException("编号序列定义无效。");
-            int levels = style.Levels.Aggregate(0, (mask, level) => mask | (1 << level.Level));
             int seen = 0;
             foreach (var item in list.Overrides)
             {
                 if (item is null || item.Level is < 0 or >= LevelLimit || (seen & (1 << item.Level)) != 0 ||
                     !ValidStart(item.Start) || item.Definition is { } definition && (!Valid(definition) || definition.Level != item.Level) ||
-                    item.Definition is null && ((levels & (1 << item.Level)) == 0 || !item.Start.HasValue))
+                    item.Definition is null && !item.Start.HasValue)
                     throw new InvalidDataException("编号级别覆盖无效。");
                 seen |= 1 << item.Level;
-                levels |= 1 << item.Level;
             }
-            lists.Add(list.Id, levels);
         }
+
+        if (!text.NumberingStyles.IsEmpty)
+        {
+            var sheet = text.Styles ?? TextStyleResolver.BuiltIn;
+            var ids = sheet.ParagraphStyles.Select(style => style.Id).Concat(sheet.CharacterStyles.Select(style => style.Id))
+                .ToHashSet(StringComparer.Ordinal);
+            foreach (var named in text.NumberingStyles)
+                if (named is null || !TextStyleResolver.ValidId(named.Id) || !TextStyleResolver.ValidName(named.Name) ||
+                    !ids.Add(named.Id) || !lists.Contains(named.ListId))
+                    throw new InvalidDataException("命名编号样式无效。");
+        }
+        if (text.Styles?.ParagraphStyles.Any(style => style.NumberingListId is { } list && list != Guid.Empty && !lists.Contains(list)) == true)
+            throw new InvalidDataException("段落样式引用了不存在的编号序列。");
+
+        var definitions = new TextListDefinitions(text);
+        foreach (var style in text.ListStyles)
+            if (definitions.ForStyle(style.Id) is null)
+                throw new InvalidDataException("编号样式的引用缺失或存在循环。");
+        foreach (var list in text.Lists)
+        {
+            var levels = definitions.ForStyle(list.StyleId)!;
+            if (list.Overrides.Any(item => item.Definition is null && levels[item.Level] is null))
+                throw new InvalidDataException("编号级别覆盖无效。");
+        }
+        return definitions;
+    }
+
+    internal static void ValidateAssignments(TextDocument text, TextListDefinitions definitions)
+    {
         foreach (var paragraph in InBodyOrder(text))
             if (paragraph.Numbering is { } item &&
-                (item.Level is < 0 or >= LevelLimit || !lists.TryGetValue(item.ListId, out int levels) || (levels & (1 << item.Level)) == 0 ||
+                (paragraph.SuppressStyleNumbering || item.Level is < 0 or >= LevelLimit || definitions.ForList(item.ListId)?[item.Level] is null ||
                     !ValidIndent(item.TextIndent) || !ValidIndent(item.HangingIndent) || item.ParagraphStyleId?.Length > 253))
                 throw new InvalidDataException("段落引用了无效的编号级别。");
     }
@@ -202,28 +260,6 @@ public static class TextNumbering
 
     private static IEnumerable<TextParagraph> InBodyOrder(TextDocument text) =>
         new TextTableHierarchy(text.Tables).BodyParagraphs(text.Paragraphs);
-
-    private static Dictionary<Guid, TextListLevel?[]> ResolveLists(TextDocument text)
-    {
-        var styles = text.ListStyles.ToDictionary(style => style.Id, style =>
-        {
-            var levels = new TextListLevel?[LevelLimit];
-            foreach (var level in style.Levels) levels[level.Level] = level;
-            return levels;
-        });
-        return text.Lists.Where(list => styles.ContainsKey(list.StyleId)).ToDictionary(list => list.Id, list =>
-        {
-            var source = styles[list.StyleId];
-            if (list.Overrides.IsEmpty) return source;
-            var levels = (TextListLevel?[])source.Clone();
-            foreach (var item in list.Overrides)
-            {
-                var level = item.Definition ?? levels[item.Level];
-                levels[item.Level] = item.Start is { } start && level is not null ? level with { Start = start } : level;
-            }
-            return levels;
-        });
-    }
 
     private sealed class Counter(TextListLevel?[] levels)
     {

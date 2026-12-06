@@ -23,9 +23,8 @@ internal sealed class PdfWordTagPlan
         var tables = new TextTableHierarchy(TextTableFloatingPosition.AlignAnchors(document.Tables, document.Paragraphs));
         var bookmarks = TextNavigation.Bookmarks(document).ToDictionary(bookmark => bookmark.Name, bookmark => bookmark.Name,
             StringComparer.OrdinalIgnoreCase);
-        var styles = document.ListStyles.ToDictionary(style => style.Id);
+        var definitions = new TextListDefinitions(document);
         var paragraphStyles = new TextStyleResolver(document.Styles);
-        var lists = document.Lists.ToDictionary(list => list.Id);
         var listMarkers = TextNumbering.Resolve(document);
         Guid? openListId = null;
         PdfTagNode? openList = null;
@@ -37,12 +36,10 @@ internal sealed class PdfWordTagPlan
             if (paragraph.Numbering is { } assignment)
             {
                 if (assignment.Level != 0 || Heading(paragraph) is not null || !listMarkers.TryGetValue(paragraph.Id, out var marker) ||
-                    string.IsNullOrWhiteSpace(marker.Text) || !lists.TryGetValue(assignment.ListId, out var list) ||
-                    !styles.TryGetValue(list.StyleId, out var style))
+                    string.IsNullOrWhiteSpace(marker.Text) || definitions.ForList(assignment.ListId)?[0] is not { } level)
                     throw new NotSupportedException("带标签导出目前支持有可见标记的单级正文列表。");
                 if (openListId != assignment.ListId)
                 {
-                    var level = list.Overrides.FirstOrDefault(item => item.Level == 0)?.Definition ?? style.Levels.First(item => item.Level == 0);
                     openList = plan.Document.Add("/L", listNumbering: Numbering(level));
                     openListId = assignment.ListId;
                 }

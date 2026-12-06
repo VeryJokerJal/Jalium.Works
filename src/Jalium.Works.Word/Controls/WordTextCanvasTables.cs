@@ -142,7 +142,8 @@ public sealed partial class WordTextCanvas
         previous.Tables == current.Tables && previous.Page == current.Page && previous.PageBinding == current.PageBinding &&
         previous.SectionBreaks == current.SectionBreaks &&
         previous.Columns == current.Columns && previous.Styles == current.Styles && previous.Assets == current.Assets &&
-        previous.Lists == current.Lists && previous.ListStyles == current.ListStyles && previous.Notes == current.Notes &&
+        previous.Lists == current.Lists && previous.ListStyles == current.ListStyles && previous.NumberingStyles == current.NumberingStyles &&
+        previous.Notes == current.Notes &&
         previous.NoteSettings == current.NoteSettings && previous.PunctuationCompression == current.PunctuationCompression &&
         (previous.Paragraphs == current.Paragraphs || previous.Lists.IsEmpty && previous.Notes.IsEmpty ||
             previous.Paragraphs.Select(paragraph => (paragraph.Id, paragraph.Numbering))

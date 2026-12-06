@@ -19,6 +19,7 @@ internal static class LegacyDocumentModel
             EditableRanges = Empty(text.EditableRanges),
             ListStyles = Empty(text.ListStyles),
             Lists = Empty(text.Lists),
+            NumberingStyles = Empty(text.NumberingStyles),
             SectionBreaks = Empty(text.SectionBreaks),
             CustomXmlItems = Empty(text.CustomXmlItems)
         },

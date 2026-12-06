@@ -49,7 +49,7 @@ public static partial class WordSdk
     {
         var list = document.Lists.FirstOrDefault(item => item.Id == listId);
         if (list is null) return default;
-        var style = document.ListStyles.FirstOrDefault(item => item.Id == list.StyleId)?.Levels.FirstOrDefault(item => item.Level == level);
+        var style = level is >= 0 and < TextNumbering.LevelLimit ? new TextListDefinitions(document).ForStyle(list.StyleId)?[level] : null;
         return (list, style, list.Overrides.FirstOrDefault(item => item.Level == level));
     }
 

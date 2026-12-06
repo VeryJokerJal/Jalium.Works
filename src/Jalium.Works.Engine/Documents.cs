@@ -82,6 +82,8 @@ public sealed record TextParagraph(
     public ImmutableArray<TextField> Fields { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextListAssignment? Numbering { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SuppressStyleNumbering { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextTypography? Typography { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -174,6 +176,8 @@ public sealed record TextDocument(Guid Id, ImmutableArray<TextParagraph> Paragra
     public TextTableStyleSheet? TableStyles { get; init; }
     public ImmutableArray<TextListStyle> ListStyles { get; init; } = [];
     public ImmutableArray<TextListInstance> Lists { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<TextNamedNumberingStyle> NumberingStyles { get; init; } = [];
     public ImmutableDictionary<Guid, RasterAsset> Assets { get; init; } = ImmutableDictionary<Guid, RasterAsset>.Empty;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public PageHeaderFooter? HeaderFooter { get; init; }

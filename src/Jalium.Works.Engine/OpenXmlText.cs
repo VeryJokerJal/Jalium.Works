@@ -30,7 +30,8 @@ internal static partial class OpenXmlFormat
         var watermarkReader = new WordWatermarkReader(package, pictures, notices);
         var numbering = new WordNumberingReader(package, part, notices);
         var settings = package.Related(part, "settings") is { } path ? package.TryXml(path) : null;
-        var styles = ReadWordStyles(package, part, settings, notices, out var tableStyles);
+        var styles = ReadWordStyles(package, part, settings, notices, numbering, out var tableStyles);
+        if (styles is null && !numbering.NumberingStyles.IsEmpty) styles = new TextStyleSheet([]);
         var styleIds = styles?.ParagraphStyles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var tableStyleIds = tableStyles?.Styles.Select(style => style.Id).ToHashSet(StringComparer.Ordinal);
         var sectionEnds = new List<(Guid Paragraph, XElement Properties)>();
@@ -153,6 +154,7 @@ internal static partial class OpenXmlFormat
             TableStyles = tableStyles,
             ListStyles = numbering.Styles,
             Lists = numbering.Lists,
+            NumberingStyles = numbering.NumberingStyles,
             Assets = pictures.Assets,
             Figures = figures.Figures,
             HeaderFooter = firstLayout.HeaderFooter,
@@ -483,7 +485,9 @@ internal static partial class OpenXmlFormat
             (styleId is null && styledLevel >= 3 ? styledLevel : roleText == "SUBTITLE" ? 0 : null);
         var role = TextStyleResolver.RoleFor(nativeStyleId);
         var alignment = ReadWordAlignment(Attr(Child(properties, "jc"), "val"));
-        var list = numbering.Read(properties);
+        var list = numbering.Read(properties, out bool suppressStyleNumbering);
+        if (list is { FromParagraphStyle: true } && nativeStyleId is not null && styleId is null)
+            list = list with { FromParagraphStyle = false };
         bool unsupportedLayout = false;
         var layout = ReadWordParagraphLayout(properties, ref unsupportedLayout);
         if (unsupportedLayout || properties?.Elements().Any(item => item.Name.LocalName is not ("pStyle" or "jc" or "numPr" or "kinsoku" or "autoSpaceDE" or "autoSpaceDN" or "outlineLvl" or "snapToGrid" or "suppressLineNumbers")
@@ -645,6 +649,7 @@ internal static partial class OpenXmlFormat
             StyleId = styleId,
             ExplicitAlignment = alignment == ParagraphAlignment.Left,
             Numbering = list,
+            SuppressStyleNumbering = suppressStyleNumbering,
             Typography = typography == new TextTypography() ? null : typography,
             Pagination = ReadWordPagination(properties),
             Layout = layout,
@@ -664,9 +669,18 @@ internal static partial class OpenXmlFormat
         var relationships = new List<(string Id, string Type, string Target)> { ("rId1", "styles", "styles.xml") };
         if (format.AllowsWordVba() && document.VbaProject is { } project) WriteWordVba(package, project, relationships);
         var notes = new WordNoteWriter(package, document, relationships);
+        var knownHyperlinkStyle = TextStyleResolver.HyperlinkStyleId(document.Styles);
+        var hyperlinkStyleId = knownHyperlinkStyle ?? "Hyperlink";
+        if (knownHyperlinkStyle is null && !document.NumberingStyles.IsEmpty)
+        {
+            var reserved = document.NumberingStyles.Select(style => style.Id)
+                .Concat(document.Styles?.ParagraphStyles.Select(style => style.Id) ?? [])
+                .Concat(document.Styles?.CharacterStyles.Select(style => style.Id) ?? []).ToHashSet(StringComparer.Ordinal);
+            for (int index = 1; reserved.Contains(hyperlinkStyleId); index++)
+                hyperlinkStyleId = "Hyperlink" + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        }
         var navigation = new TextNavigationWriter(package, document, new WordCommentWriter(package, document, relationships),
-            new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document),
-            TextStyleResolver.HyperlinkStyleId(document.Styles) ?? "Hyperlink");
+            new WordRevisionWriter(package, document), notes, new WordPermissionWriter(package, document), hyperlinkStyleId);
         var pictures = new WordPictureWriter(package, document.Assets);
         var figureWriter = new WordFigureWriter(package, relationships);
         var figureGroups = document.Figures.ToLookup(figure => figure.AnchorParagraphId);
@@ -726,7 +740,8 @@ internal static partial class OpenXmlFormat
         relationships.AddRange(pictures.Relationships);
         package.Relationships(part, relationships, navigation.Relationships.Concat(pictures.ExternalRelationships).ToArray());
         if (document.Styles is not null) package.Identity(StyleSheetIdentityKey, StyleSheetMarker);
-        var styles = WriteTextStyles(navigation.HasLinks, numbering, document.Proofing, document.Styles);
+        var styles = WriteTextStyles(navigation.HasLinks && knownHyperlinkStyle is null ? hyperlinkStyleId : null,
+            numbering, document.Proofing, document.Styles);
         styles.Add(WriteWordTableStyles(document.TableStyles));
         var styleIds = Items(styles, "style").Select(style => Attr(style, "styleId")).ToHashSet(StringComparer.Ordinal);
         styles.Add(notes.Styles().Where(style => styleIds.Add(Attr(style, "styleId"))));
@@ -780,7 +795,7 @@ internal static partial class OpenXmlFormat
         WordNumberingWriter numbering, WordContentControlWriter controls)
     {
         var properties = WriteWordParagraphProperties(paragraph, numbering.WriteParagraphStyle(paragraph),
-            numbering.WriteNumbering(paragraph.Numbering));
+            numbering.WriteNumbering(paragraph));
         var result = new XElement(W + "p", properties.HasElements ? properties : null);
         int pictureIndex = 0, equationIndex = 0, controlIndex = 0;
         if (paragraph.Links.IsEmpty && paragraph.Bookmarks.IsEmpty && paragraph.Fields.IsEmpty && !navigation.HasAnnotations(paragraph.Id))
@@ -947,7 +962,7 @@ internal static partial class OpenXmlFormat
         return item;
     }
 
-    private static XElement WriteTextStyles(bool hasLinks, WordNumberingWriter numbering, TextProofingSettings? proofing, TextStyleSheet? sheet)
+    private static XElement WriteTextStyles(string? generatedHyperlinkStyle, WordNumberingWriter numbering, TextProofingSettings? proofing, TextStyleSheet? sheet)
     {
         var styles = new XElement(W + "styles", new XAttribute(XNamespace.Xmlns + "w", W));
         var defaultRun = WriteStyleRunFormat(sheet?.Defaults) ?? new XElement(W + "rPr");
@@ -958,7 +973,7 @@ internal static partial class OpenXmlFormat
             styles.Add(new XElement(W + "docDefaults", defaultRun.HasElements ? new XElement(W + "rPrDefault", defaultRun) : null,
                 defaultParagraph is not null ? new XElement(W + "pPrDefault", defaultParagraph) : null));
         if (sheet is not null)
-            styles.Add(WriteNamedWordStyles(sheet));
+            styles.Add(WriteNamedWordStyles(sheet, numbering));
         foreach (var role in sheet is null ? Enum.GetValues<ParagraphRole>() : [])
         {
             var name = RoleName(role);
@@ -987,8 +1002,8 @@ internal static partial class OpenXmlFormat
                         ParagraphRole.Caption => 20, _ => 23
                     })))));
         }
-        if (hasLinks && TextStyleResolver.HyperlinkStyleId(sheet) is null)
-            styles.Add(new XElement(W + "style", new XAttribute(W + "type", "character"), new XAttribute(W + "styleId", "Hyperlink"),
+        if (generatedHyperlinkStyle is not null)
+            styles.Add(new XElement(W + "style", new XAttribute(W + "type", "character"), new XAttribute(W + "styleId", generatedHyperlinkStyle),
                 new XElement(W + "name", new XAttribute(W + "val", "Hyperlink")),
                 new XElement(W + "rPr", new XElement(W + "color", new XAttribute(W + "val", "315F9D")),
                     new XElement(W + "u", new XAttribute(W + "val", "single")))));

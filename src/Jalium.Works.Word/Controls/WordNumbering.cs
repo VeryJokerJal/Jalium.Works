@@ -123,7 +123,7 @@ public partial class WordEditor
             ChangeList("Clear");
             return e.Handled = true;
         }
-        _pendingListSplit = (identity.Id, numbering with { ParagraphStyleId = null });
+        _pendingListSplit = (identity.Id, numbering with { ParagraphStyleId = null, FromParagraphStyle = false });
         return false;
     }
 
@@ -145,7 +145,7 @@ public partial class WordEditor
         TextListStyle? newStyle = null;
         TextListInstance? newInstance = null;
         var lists = document.Lists.ToDictionary(list => list.Id);
-        var styles = document.ListStyles.ToDictionary(style => style.Id);
+        var definitions = new TextListDefinitions(document);
         var active = paragraphs[start].Numbering;
         switch (operation)
         {
@@ -232,14 +232,7 @@ public partial class WordEditor
             return 0;
         }
 
-        IEnumerable<TextListLevel> EffectiveLevels(Guid id)
-        {
-            if (!lists.TryGetValue(id, out var list) || !styles.TryGetValue(list.StyleId, out var style))
-                return [];
-            var replacements = list.Overrides.Where(item => item.Definition is not null).Select(item => item.Definition!).ToArray();
-            return replacements.Concat(style.Levels.Where(level => replacements.All(replacement => replacement.Level != level.Level)))
-                .OrderBy(level => level.Level);
-        }
+        IEnumerable<TextListLevel> EffectiveLevels(Guid id) => definitions.ForList(id)?.OfType<TextListLevel>() ?? [];
 
         void RemapRun(Guid destination)
         {

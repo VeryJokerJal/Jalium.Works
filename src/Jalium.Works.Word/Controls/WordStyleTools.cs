@@ -51,6 +51,7 @@ public partial class WordEditor
         if (_styles is not { } panel) return;
         panel.Styles = null;
         panel.Paragraph = null;
+        panel.NumberingStyles = null;
         panel.HasTextSelection = false;
         panel.CanModify = false;
     }
@@ -74,6 +75,8 @@ public partial class WordEditor
     private void RefreshStyleInspector(TextDocument document)
     {
         if (_styles is not { } panel || StylesVisibility != Visibility.Visible) return;
+        if (panel.NumberingStyles is not ImmutableArray<TextNamedNumberingStyle> names || names != document.NumberingStyles)
+            panel.NumberingStyles = document.NumberingStyles;
         panel.Styles = document.Styles ?? TextStyleResolver.BuiltIn;
         panel.CanModify = CanEdit && document.EditingProtection?.IsActive != true;
         panel.Paragraph = ReadNavigationRange(document) is { } range

@@ -36,6 +36,10 @@ public sealed record TextParagraphStyle(string Id, string Name, string? BasedOn 
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public string? LinkedCharacterStyleId { get; init; }
+
+    /// <summary>Inherits when null. An empty ID explicitly disables the base style's numbering.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Guid? NumberingListId { get; init; }
 }
 
 public sealed record TextCharacterStyle(string Id, string Name, string? BasedOn = null, TextStyleProperties? Properties = null);
@@ -57,7 +61,9 @@ public sealed record SetTextParagraphStyle(TextParagraphStyle Style) : DocumentE
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         if (document is not TextDocument text) throw new InvalidOperationException("仅文字文档支持段落样式。");
-        if (Style is null) throw new InvalidDataException("段落样式无效。");
+        if (Style is null || text.NumberingStyles.Any(style => style.Id == Style.Id) ||
+            Style.NumberingListId is { } list && list != Guid.Empty && !text.Lists.Any(item => item.Id == list))
+            throw new InvalidDataException("段落样式或编号绑定无效。");
         var sheet = text.Styles ?? TextStyleResolver.BuiltIn;
         int index = DocumentValidation.FindIndex(sheet.ParagraphStyles, item => item.Id == Style.Id);
         if (index >= 0 && sheet.ParagraphStyles[index] == Style) return text;
@@ -117,7 +123,7 @@ public sealed record SetTextCharacterStyle(TextCharacterStyle Style) : DocumentE
     internal override OfficeDocument Apply(OfficeDocument document)
     {
         if (document is not TextDocument text) throw new InvalidOperationException("仅文字文档支持字符样式。");
-        if (Style is null) throw new InvalidDataException("字符样式无效。");
+        if (Style is null || text.NumberingStyles.Any(style => style.Id == Style.Id)) throw new InvalidDataException("字符样式无效。");
         var sheet = text.Styles ?? TextStyleResolver.BuiltIn;
         int index = DocumentValidation.FindIndex(sheet.CharacterStyles, item => item.Id == Style.Id);
         if (index >= 0 && sheet.CharacterStyles[index] == Style) return text;

@@ -21,6 +21,8 @@ public sealed class WordStyleInspector : Control
         typeof(WordStyleInspector), new PropertyMetadata(null, (owner, _) => ((WordStyleInspector)owner)._state.ReadCatalog()));
     public static readonly DependencyProperty ParagraphProperty = DependencyProperty.Register(nameof(Paragraph), typeof(TextParagraph),
         typeof(WordStyleInspector), new PropertyMetadata(null, (owner, _) => ((WordStyleInspector)owner)._state.UpdateParagraph()));
+    public static readonly DependencyProperty NumberingStylesProperty = DependencyProperty.Register(nameof(NumberingStyles), typeof(IReadOnlyList<TextNamedNumberingStyle>),
+        typeof(WordStyleInspector), new PropertyMetadata(null, (owner, _) => ((WordStyleInspector)owner)._state.UpdateNumberingChoices()));
     public static readonly DependencyProperty CanModifyProperty = DependencyProperty.Register(nameof(CanModify), typeof(bool),
         typeof(WordStyleInspector), new PropertyMetadata(false, (owner, _) => ((WordStyleInspector)owner)._state.RefreshCommands()));
     public static readonly DependencyProperty HasTextSelectionProperty = DependencyProperty.Register(nameof(HasTextSelection), typeof(bool),
@@ -28,6 +30,11 @@ public sealed class WordStyleInspector : Control
 
     public TextStyleSheet? Styles { get => GetValue(StylesProperty) as TextStyleSheet; set => SetValue(StylesProperty, value); }
     public TextParagraph? Paragraph { get => GetValue(ParagraphProperty) as TextParagraph; set => SetValue(ParagraphProperty, value); }
+    public IReadOnlyList<TextNamedNumberingStyle>? NumberingStyles
+    {
+        get => GetValue(NumberingStylesProperty) as IReadOnlyList<TextNamedNumberingStyle>;
+        set => SetValue(NumberingStylesProperty, value);
+    }
     public bool CanModify { get => (bool)GetValue(CanModifyProperty)!; set => SetValue(CanModifyProperty, value); }
     public bool HasTextSelection { get => (bool)GetValue(HasTextSelectionProperty)!; set => SetValue(HasTextSelectionProperty, value); }
 
@@ -50,7 +57,8 @@ public sealed class WordStyleInspector : Control
     private sealed class StyleState : Bindable
     {
         private enum Catalog { Paragraph, Character, Theme }
-        private sealed record Entry(string Id, string Name, string? BasedOn, TextStyleProperties? Properties, string? Linked = null);
+        private sealed record Entry(string Id, string Name, string? BasedOn, TextStyleProperties? Properties,
+            string? Linked = null, Guid? NumberingListId = null);
 
         private static readonly (string Role, string Label)[] ThemeColors =
         [
@@ -62,6 +70,8 @@ public sealed class WordStyleInspector : Control
         private readonly WordStyleInspector _owner;
         private Entry[] _styles = [], _bases = [];
         private TextCharacterStyle[] _links = [];
+        private (Guid? ListId, string Name)[] _numberingChoices = [];
+        private int _numberingIndex;
         private Entry? _editing;
         private Catalog _catalog;
         private string? _saveId;
@@ -120,6 +130,12 @@ public sealed class WordStyleInspector : Control
         public string[] StyleNames { get; private set; } = [];
         public string[] BaseNames { get; private set; } = [];
         public string[] LinkNames { get; private set; } = [];
+        public string[] NumberingNames { get; private set; } = [];
+        public int NumberingIndex
+        {
+            get => _numberingIndex;
+            set { if ((uint)value < (uint)_numberingChoices.Length) Set(ref _numberingIndex, value); }
+        }
         public string[] FontOrigins { get; } = ["直接指定或继承", "主题标题字体", "主题正文字体"];
         public string[] ColorOrigins { get; } = ["直接指定或继承", .. ThemeColors.Select(item => item.Label)];
         public string[] PaletteSlots { get; } = ["深色 1", "浅色 1", "深色 2", "浅色 2", "强调色 1", "强调色 2", "强调色 3", "强调色 4",
@@ -205,7 +221,8 @@ public sealed class WordStyleInspector : Control
             string? selected = _saveId ?? _editing?.Id;
             _styles = _owner.Styles is not { } sheet ? [] : IsCharacter
                 ? sheet.CharacterStyles.Select(item => new Entry(item.Id, item.Name, item.BasedOn, item.Properties)).ToArray()
-                : sheet.ParagraphStyles.Select(item => new Entry(item.Id, item.Name, item.BasedOn, item.Properties, item.LinkedCharacterStyleId)).ToArray();
+                : sheet.ParagraphStyles.Select(item => new Entry(item.Id, item.Name, item.BasedOn, item.Properties,
+                    item.LinkedCharacterStyleId, item.NumberingListId)).ToArray();
             _loading = true;
             StyleNames = _styles.Select(style => style.Name).ToArray();
             Notify(nameof(StyleNames));
@@ -227,8 +244,36 @@ public sealed class WordStyleInspector : Control
         internal void UpdateParagraph()
         {
             Notify(nameof(CurrentParagraph));
+            UpdateNumberingChoices();
             Apply.Requery();
             ClearCharacter.Requery();
+        }
+
+        private Guid? SelectedNumbering => (uint)NumberingIndex < (uint)_numberingChoices.Length ? _numberingChoices[NumberingIndex].ListId : null;
+
+        internal void UpdateNumberingChoices() => LoadNumberingChoices(SelectedNumbering);
+
+        private void LoadNumberingChoices(Guid? selected)
+        {
+            if (!IsParagraph) return;
+            var choices = new List<(Guid? ListId, string Name)> { (null, "继承基样式"), (Guid.Empty, "不编号") };
+            var seen = new HashSet<Guid>();
+            foreach (var style in _owner.NumberingStyles ?? [])
+                if (seen.Add(style.ListId)) choices.Add((style.ListId, style.Name));
+            if (_owner.Paragraph?.Numbering is { } current && seen.Add(current.ListId))
+                choices.Add((current.ListId, "当前段落的编号序列"));
+            if (selected is { } list && list != Guid.Empty && seen.Add(list))
+                choices.Add((list, "本样式的编号序列"));
+            bool changed = !_numberingChoices.SequenceEqual(choices);
+            if (changed)
+            {
+                _numberingChoices = choices.ToArray();
+                NumberingNames = _numberingChoices.Select(item => item.Name).ToArray();
+                Notify(nameof(NumberingNames));
+            }
+            int index = Array.FindIndex(_numberingChoices, item => item.ListId == selected);
+            if (changed && index == NumberingIndex) Notify(nameof(NumberingIndex));
+            else NumberingIndex = index;
         }
 
         internal void RefreshCommands()
@@ -252,6 +297,7 @@ public sealed class WordStyleInspector : Control
             LinkNames = ["无关联字符样式", .. _links.Select(item => item.Name)];
             Notify(nameof(LinkNames));
             LinkedIndex = Array.FindIndex(_links, item => item.Id == style?.Linked) + 1;
+            LoadNumberingChoices(style?.NumberingListId);
             var format = style?.Properties;
             Name = style?.Name ?? "";
             Font = FontName(format) ?? "";
@@ -320,7 +366,10 @@ public sealed class WordStyleInspector : Control
             {
                 if (IsCharacter) _owner.CharacterSaveRequested?.Invoke(_owner, new(id, name, basedOn, properties));
                 else _owner.SaveRequested?.Invoke(_owner, new(id, name, basedOn, properties)
-                    { LinkedCharacterStyleId = LinkedIndex > 0 && LinkedIndex <= _links.Length ? _links[LinkedIndex - 1].Id : null });
+                    {
+                        LinkedCharacterStyleId = LinkedIndex > 0 && LinkedIndex <= _links.Length ? _links[LinkedIndex - 1].Id : null,
+                        NumberingListId = SelectedNumbering
+                    });
             }
             finally { _saveId = null; }
 

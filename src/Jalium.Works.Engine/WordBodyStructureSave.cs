@@ -56,8 +56,8 @@ internal sealed record WordBodyStructureSave(ImmutableArray<WordParagraphInserti
                 var paragraph = after.Paragraphs[edited++];
                 if (!paragraph.Links.IsEmpty || !paragraph.Bookmarks.IsEmpty || !paragraph.Fields.IsEmpty ||
                     !WordBodySave.CanWriteRuns(paragraph.Runs)) return false;
-                int? listId = null;
-                if (paragraph.Numbering is { } numbering)
+                int? listId = paragraph.SuppressStyleNumbering ? 0 : null;
+                if (paragraph.Numbering is { FromParagraphStyle: false } numbering)
                 {
                     if (!layout.ListIds.TryGetValue(numbering.ListId, out int number)) return false;
                     listId = number;

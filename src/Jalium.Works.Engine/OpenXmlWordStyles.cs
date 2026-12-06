@@ -9,14 +9,14 @@ internal static partial class OpenXmlFormat
     private static readonly Guid StyleSheetMarker = new("7f1e9d39-de7b-4a98-a49c-60f20dcbbaca");
 
     private static TextStyleSheet? ReadWordStyles(PackageReader package, string part, XElement? settings,
-        ImmutableArray<CompatibilityNotice>.Builder notices, out TextTableStyleSheet? tableStyles)
+        ImmutableArray<CompatibilityNotice>.Builder notices, WordNumberingReader numbering, out TextTableStyleSheet? tableStyles)
     {
         var theme = ReadWordTheme(package, part, settings, notices);
         tableStyles = null;
         if (package.Related(part, "styles") is not { } path || package.TryXml(path) is not { } root)
             return theme is null ? null : new TextStyleSheet([]) { Theme = theme };
         tableStyles = ReadWordTableStyles(package, root, path, notices);
-        if (package.UsesWorksIdentities && package.Identity(StyleSheetIdentityKey) != StyleSheetMarker)
+        if (package.UsesWorksIdentities && package.Identity(StyleSheetIdentityKey) != StyleSheetMarker && !numbering.HasParagraphStyleBindings)
             return null;
         bool unsupported = root.Elements().Any(child => child.Name.LocalName is not ("style" or "docDefaults" or "latentStyles"));
         var defaults = Child(root, "docDefaults");
@@ -30,7 +30,7 @@ internal static partial class OpenXmlFormat
             package.CheckCancellation();
             string? id = Attr(definition, "styleId");
             string? kind = Attr(definition, "type");
-            if (kind == "table") continue;
+            if (kind is "table" or "numbering") continue;
             if (kind is not ("paragraph" or "character"))
             {
                 unsupported = true;
@@ -45,7 +45,8 @@ internal static partial class OpenXmlFormat
             string? name = Attr(Child(definition, "name"), "val");
             if (!TextStyleResolver.ValidName(name)) name = id;
             var paragraph = Child(definition, "pPr");
-            var format = ReadWordStyleProperties(Child(definition, "rPr"), kind == "paragraph" ? paragraph : null, ref unsupported);
+            var format = ReadWordStyleProperties(Child(definition, "rPr"), kind == "paragraph" ? paragraph : null, ref unsupported,
+                allowNumbering: kind == "paragraph");
             if (definition.Elements().Any(child => child.Name.LocalName is not
                 ("name" or "basedOn" or "next" or "link" or "qFormat" or "uiPriority" or "semiHidden" or "unhideWhenUsed" or "pPr" or "rPr" or "rsid")) ||
                 kind == "character" && paragraph is not null)
@@ -55,7 +56,7 @@ internal static partial class OpenXmlFormat
             bool isDefault = Attr(definition, "default") is "1" or "true" or "on";
             if (kind == "paragraph")
             {
-                styles.Add(id!, new(id!, name!, basedOn, format));
+                styles.Add(id!, new(id!, name!, basedOn, format) { NumberingListId = numbering.ParagraphListId(id!) });
                 if (isDefault) defaultStyle = id;
                 if (link is not null) links.Add((id!, link));
             }
@@ -103,12 +104,13 @@ internal static partial class OpenXmlFormat
         }
     }
 
-    private static TextStyleProperties? ReadWordStyleProperties(XElement? run, XElement? paragraph, ref bool unsupported)
+    private static TextStyleProperties? ReadWordStyleProperties(XElement? run, XElement? paragraph, ref bool unsupported, bool allowNumbering = false)
     {
         if (UnsupportedWordRunFormat(run) || run?.Elements().Any(child => child.Name.LocalName is not
                 ("rFonts" or "sz" or "color" or "b" or "i" or "u" or "lang" or "noProof" or "highlight" or "spacing" or "vertAlign" or "vanish")) == true ||
             paragraph?.Elements().Any(child => child.Name.LocalName is not ("jc" or "outlineLvl") &&
-                !IsWordPaginationProperty(child.Name.LocalName) && !IsWordParagraphLayout(child.Name.LocalName)) == true)
+                !IsWordPaginationProperty(child.Name.LocalName) && !IsWordParagraphLayout(child.Name.LocalName) &&
+                !(allowNumbering && child.Name.LocalName == "numPr")) == true)
             unsupported = true;
         var format = ReadWordRunFormat(run);
         var layout = ReadWordParagraphLayout(paragraph, ref unsupported);
@@ -166,16 +168,16 @@ internal static partial class OpenXmlFormat
         });
     }
 
-    private static XElement? WriteStyleParagraphFormat(TextStyleProperties? format)
+    private static XElement? WriteStyleParagraphFormat(TextStyleProperties? format, XElement? numbering = null)
     {
-        if (format is null) return null;
-        var result = new XElement(W + "pPr", WriteWordPagination(format.Pagination), WriteWordTabs(format.ParagraphLayout),
+        if (format is null) return numbering is null ? null : new XElement(W + "pPr", numbering);
+        var result = new XElement(W + "pPr", WriteWordPagination(format.Pagination), numbering, WriteWordTabs(format.ParagraphLayout),
             WriteWordSpacing(format.ParagraphLayout, format.SpaceBefore, format.SpaceAfter), WriteWordParagraphIndent(format.ParagraphLayout),
             WriteWordStyleAlignment(format.Alignment), WriteWordStyleOutline(format.OutlineLevel));
         return result.HasElements ? result : null;
     }
 
-    private static IEnumerable<XElement> WriteNamedWordStyles(TextStyleSheet sheet)
+    private static IEnumerable<XElement> WriteNamedWordStyles(TextStyleSheet sheet, WordNumberingWriter numbering)
     {
         foreach (var style in sheet.ParagraphStyles)
         {
@@ -184,7 +186,7 @@ internal static partial class OpenXmlFormat
                 style.Id == sheet.DefaultStyleId ? new XAttribute(W + "default", 1) : null, StyleProperty("name", style.Name),
                 style.BasedOn is { } parent ? StyleProperty("basedOn", parent) : null,
                 style.LinkedCharacterStyleId is { } link ? StyleProperty("link", link) : null, new XElement(W + "qFormat"),
-                WriteStyleParagraphFormat(style.Properties), run?.HasElements == true ? run : null);
+                WriteStyleParagraphFormat(style.Properties, numbering.WriteStyleNumbering(style)), run?.HasElements == true ? run : null);
         }
         var links = sheet.ParagraphStyles.Where(style => style.LinkedCharacterStyleId is not null)
             .ToDictionary(style => style.LinkedCharacterStyleId!, style => style.Id, StringComparer.Ordinal);

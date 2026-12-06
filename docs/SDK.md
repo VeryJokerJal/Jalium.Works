@@ -1290,6 +1290,12 @@ if (WordSdk.GetTheme(session, revision) is { } theme)
 
 `ApplyCharacterStyle` 接收段落标识、UTF-16 起点和长度。范围须落在完整字素边界内，正文和表格中可编辑的普通文字均可使用。传入 `null` 清除字符样式引用。命令保留直接格式、书签与超链接，并遵循修订跟踪及文档保护。专用复杂文字格式和高级主题绘图效果仍有兼容限制。 [原生字符样式](https://learn.microsoft.com/en-us/office/open-xml/word/how-to-create-and-add-a-character-style-to-a-word-processing-document) · [字重与斜体规则](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/f7130225-2368-48f3-acae-a9d278d0fb25)
 
+### Word 编号样式
+
+`WordSdk.GetDocument(session)` 返回 `NumberingStyles`、`ListStyles` 和 `Lists`。命名样式通过 `ListId` 指向提供级别和覆盖的序列。`TextListStyle.NumberingStyleId` 可引用命名样式以共享其级别。多个实例可引用同一模板并独立计数。用 `SetTextList` 的 `Style`、`Instance` 和 `NamedStyle` 更新定义，也可在同一命令中修改段落的直接编号。
+
+`TextParagraphStyle.NumberingListId` 将段落样式绑定到一个编号序列。`null` 继承基样式，`Guid.Empty` 在此样式中取消继承来的编号。列表级别可通过 `TextListLevel.ParagraphStyleId` 与段落样式匹配。`WordSdk.ApplyParagraphStyle` 应用样式时会重新计算继承的编号。DOCX 保存命名编号引用和段落样式绑定，JWORK 保存相同的语义。RTF 和 ODT 导出使用解析后的可编辑列表。 [OOXML 编号样式引用](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.numberingstylelink?view=openxml-3.0.1) · [OOXML 段落编号属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.numberingproperties?view=openxml-3.0.1)
+
 ## Word 域与目录
 
 `WordSdk.GetFields(session, revision)` 读取段落及表格中的域代码、缓存结果和锁定状态。`WordSdk.UpdateFieldsAsync(session, calculationTime)` 用同一修订更新已支持的顶层域，包括 PAGE、NUMPAGES、DATE、TIME、REF、PAGEREF 和 TOC。更新使用实际分页和可选固定时间。未知域和锁定域保留原缓存与状态。

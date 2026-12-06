@@ -12,21 +12,22 @@ internal static partial class RichTextFormat
             var multilevel = _document.Lists.Where(list => list.Overrides.Any(level => level.Level != 0))
                 .Select(list => list.StyleId).ToHashSet();
             var sizes = new Dictionary<Guid, int>();
+            var templates = new TextListDefinitions(_document);
             _output.AppendLine(@"{\*\listtable");
             foreach (var style in _document.ListStyles)
             {
                 _token.ThrowIfCancellationRequested();
                 int id = _listStyles[style.Id];
-                int levels = style.Levels.Any(level => level.Level != 0) || multilevel.Contains(style.Id) ? TextNumbering.LevelLimit : 1;
+                var definitions = templates.ForStyle(style.Id)!;
+                int levels = definitions.Skip(1).Any(level => level is not null) || multilevel.Contains(style.Id) ? TextNumbering.LevelLimit : 1;
                 sizes.Add(style.Id, levels);
                 Identity("list-style:" + (id - 1), style.Id);
                 _output.Append(@"{\list ");
                 Word(_output, "listtemplateid", id + 10_000);
                 if (levels == 1) Word(_output, "listsimple", 1);
                 else Word(_output, "listhybrid");
-                var definitions = style.Levels.ToDictionary(level => level.Level);
                 for (int index = 0; index < levels; index++)
-                    WriteListLevel(definitions.GetValueOrDefault(index) ?? new(index, TextListFormat.None, ""));
+                    WriteListLevel(definitions[index] ?? new(index, TextListFormat.None, ""));
                 _output.Append(@"{\listname ");
                 if (style.Name is { } name) Text(_output, name);
                 _output.Append(";}");

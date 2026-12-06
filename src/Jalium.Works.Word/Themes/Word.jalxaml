@@ -832,6 +832,9 @@
                           IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="基样式" />
                 <TextBlock Text="{Binding BaseAppearance}" Style="{StaticResource Works.SecondaryText}" TextWrapping="Wrap" Margin="0,6,0,12" />
                 <StackPanel Visibility="{Binding ParagraphFields}" Margin="0,0,0,10">
+                  <TextBlock Text="编号序列" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
+                  <ComboBox ItemsSource="{Binding NumberingNames}" SelectedIndex="{Binding NumberingIndex, Mode=TwoWay}"
+                            Height="32" Margin="0,0,0,10" IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="段落样式编号序列" />
                   <TextBlock Text="关联字符样式" Style="{StaticResource Works.SecondaryText}" Margin="0,0,0,4" />
                   <ComboBox ItemsSource="{Binding LinkNames}" SelectedIndex="{Binding LinkedIndex, Mode=TwoWay}" Height="32"
                             IsEnabled="{Binding Editable}" automation:AutomationProperties.Name="关联字符样式" />

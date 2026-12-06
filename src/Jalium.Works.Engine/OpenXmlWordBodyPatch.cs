@@ -211,8 +211,7 @@ internal static partial class OpenXmlFormat
             token.ThrowIfCancellationRequested();
             var model = insertion.Paragraph;
             var style = insertion.Style is { } name ? StyleProperty("pStyle", name) : null;
-            var numbering = insertion.NativeListId is { } list
-                ? new XElement(W + "numPr", StyleProperty("ilvl", model.Numbering!.Level), StyleProperty("numId", list)) : null;
+            var numbering = insertion.NativeListId is { } list ? WordNumberingWriter.WriteNumbering(list, model.Numbering?.Level) : null;
             var properties = WriteWordParagraphProperties(model, style, numbering);
             var paragraph = InWordNamespace(new XElement(W + "p", properties.HasElements ? properties : null,
                 model.Runs.Select(run => WriteProofedRun(run, model.Proofing))), body.Name.Namespace);

@@ -181,6 +181,7 @@ public abstract record DocumentEdit
         if (document is TextDocument previous && result is TextDocument current &&
             this is not (EditBatch or ApplyTextProofingSuggestion or ReplaceTextRanges))
         {
+            if (this is not SetTextList) current = TextParagraphNumbering.Refresh(previous, current);
             if (current.Figures == previous.Figures && TextFigures.Reanchor(previous, current.Paragraphs) is { } figures && figures != current.Figures)
                 current = current with { Figures = figures };
             if (this is not (SetTextBookmark or SetParagraphNavigation or RefreshTextTableFormulas or ReviseText or
@@ -479,7 +480,8 @@ public sealed partial class DocumentSession
         }
         if (document is TextDocument text)
         {
-            var refreshed = source?.Format.IsWordPackage() == true ? TextTableFormulaCalculation.Refresh(text, cancellationToken) : text;
+            var numbered = TextParagraphNumbering.Refresh(null, text, cancellationToken: cancellationToken);
+            var refreshed = source?.Format.IsWordPackage() == true ? TextTableFormulaCalculation.Refresh(numbered, cancellationToken) : numbered;
             document = TextHeadingReferences.Refresh(refreshed, cancellationToken);
             if (source is not null && !ReferenceEquals(text, document)) source = source with { Original = document };
         }
@@ -604,8 +606,8 @@ public sealed partial class DocumentSession
                 after = TextTableFormulaCalculation.Refresh(newText);
             if (before is TextDocument priorText && after is TextDocument nextText &&
                 (priorText.Paragraphs != nextText.Paragraphs || priorText.Tables != nextText.Tables ||
-                    priorText.Lists != nextText.Lists || priorText.ListStyles != nextText.ListStyles ||
-                    priorText.Revisions != nextText.Revisions || priorText.EditingProtection != nextText.EditingProtection))
+                    priorText.Lists != nextText.Lists || priorText.ListStyles != nextText.ListStyles || priorText.NumberingStyles != nextText.NumberingStyles ||
+                    priorText.Styles != nextText.Styles || priorText.Revisions != nextText.Revisions || priorText.EditingProtection != nextText.EditingProtection))
                 after = TextHeadingReferences.Refresh(nextText);
             bool changed = !ReferenceEquals(before, after);
             var targets = changed ? command.Edit.Targets : [];
