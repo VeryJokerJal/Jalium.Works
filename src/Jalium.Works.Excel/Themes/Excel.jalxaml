@@ -608,7 +608,7 @@
           <Grid.RowDefinitions>
             <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="38" />
           </Grid.RowDefinitions>
-          <StackPanel Visibility="{Binding GridVisibility}">
+          <StackPanel x:Name="ExcelRibbon" Visibility="{Binding GridVisibility}">
             <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="0,0,0,1" Padding="14,5">
               <DockPanel LastChildFill="True">
@@ -4184,6 +4184,11 @@
             </DockPanel>
           </Border>
         </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsReadingView" Value="True">
+            <Setter TargetName="ExcelRibbon" Property="Visibility" Value="Collapsed" />
+          </Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
   </Style>

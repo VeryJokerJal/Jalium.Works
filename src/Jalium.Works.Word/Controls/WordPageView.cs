@@ -383,7 +383,11 @@ public sealed partial class WordPageView : Control, IDisposable
         switch (e.Key)
         {
             case Key.Escape:
-                if (!CancelSelectionMode()) Dismissed?.Invoke(this, EventArgs.Empty);
+                if (!CancelSelectionMode())
+                {
+                    if (EditingHost?.IsReadingView == true) return;
+                    Dismissed?.Invoke(this, EventArgs.Empty);
+                }
                 break;
             case Key.F2 when e.KeyboardModifiers == ModifierKeys.None && _selectionFocus is not null:
                 Dismissed?.Invoke(this, EventArgs.Empty); break;

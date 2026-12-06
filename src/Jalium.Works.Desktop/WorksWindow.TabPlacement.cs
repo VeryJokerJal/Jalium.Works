@@ -75,8 +75,12 @@ public partial class WorksWindow
 
     internal WorkspaceWindowPlacement? CaptureWorkspacePlacement()
     {
+        if (_readingWindowPlacement is { } previous && WindowState is (WindowState.FullScreen or WindowState.Minimized))
+            return previous;
         if (Handle == 0) return null;
         var bounds = WindowState == WindowState.Normal ? new Rect(Left, Top, ActualWidth, ActualHeight) : RestoreBounds;
+        if (WindowState == WindowState.Maximized && OperatingSystem.IsWindows() && TryGetWindowsRestoreBounds() is { } normal)
+            bounds = normal;
         if (bounds.IsEmpty || !double.IsFinite(bounds.Left) || !double.IsFinite(bounds.Top) ||
             !double.IsFinite(bounds.Width) || !double.IsFinite(bounds.Height) || bounds.Width <= 0 || bounds.Height <= 0)
             return null;
@@ -178,6 +182,22 @@ public partial class WorksWindow
         Top = Math.Clamp(anchor.Y / scale - offsetY, top, top + (availableHeight - Height));
     }
 
+    private Rect? TryGetWindowsRestoreBounds()
+    {
+        var placement = new WinWindowPlacement { Size = Marshal.SizeOf<WinWindowPlacement>() };
+        if (GetWindowPlacement(Handle, ref placement) == 0) return null;
+        var monitor = MonitorFromWindow(Handle, MonitorDefaultToNearest);
+        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+        if (monitor == 0 || GetMonitorInfo(monitor, ref info) == 0) return null;
+
+        var normal = placement.NormalPosition;
+        if (normal.Right <= normal.Left || normal.Bottom <= normal.Top) return null;
+        // Win32 reports the restored rectangle relative to the work area of a regular top-level window.
+        return new Rect((normal.Left + info.WorkArea.Left - info.Screen.Left) / DpiScale,
+            (normal.Top + info.WorkArea.Top - info.Screen.Top) / DpiScale,
+            (normal.Right - normal.Left) / DpiScale, (normal.Bottom - normal.Top) / DpiScale);
+    }
+
     private static Rect GetWindowsWorkArea(Point anchor, double scale)
     {
         var monitor = MonitorFromPoint(new ScreenPoint { X = (int)anchor.X, Y = (int)anchor.Y }, MonitorDefaultToNearest);
@@ -223,6 +243,12 @@ public partial class WorksWindow
 
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromPoint(ScreenPoint point, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint MonitorFromWindow(nint window, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int GetWindowPlacement(nint window, ref WinWindowPlacement placement);
 
     [LibraryImport("user32.dll")]
     private static partial int SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
@@ -271,6 +297,14 @@ public partial class WorksWindow
     [StructLayout(LayoutKind.Sequential)]
     private struct ScreenRect { internal int Left, Top, Right, Bottom; }
 
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinWindowPlacement
+    {
+        internal int Size;
+        internal uint Flags, ShowCommand;
+        internal ScreenPoint MinPosition, MaxPosition;
+        internal ScreenRect NormalPosition;
+    }
     [StructLayout(LayoutKind.Sequential)]
     private struct MonitorInfo
     {

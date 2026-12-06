@@ -95,6 +95,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
         }, () => ReviewPane is not null);
 
         HomeCommand = new(() => _workspace.GoHome());
+        ReadingFullScreenCommand = new(() => _workspace.Window.ToggleReadingFullScreen());
         SelectCommand = new(() => _workspace.SelectTab(this));
         CloseCommand = new(() => _ = _workspace.Run(() => _workspace.CloseTabAsync(this)), () => !Busy);
         SaveCommand = new(() => _ = _workspace.Run(() => _workspace.SaveAsync(this)),
@@ -201,6 +202,14 @@ internal sealed class DocumentTab : Bindable, IDisposable
     public Visibility NoticeVisibility => WorkspaceModel.Visible(!Session.Notices.IsDefaultOrEmpty);
     public string NoticeHeading => $"格式差异 · {Session.Notices.Length}";
     public bool IsCurrent { get => _current; set => Set(ref _current, value); }
+    public bool IsReadingView => Editor.IsReadingView;
+
+    internal void SetReadingView(bool reading)
+    {
+        if (IsReadingView == reading) return;
+        Editor.IsReadingView = reading;
+        Notify(nameof(IsReadingView));
+    }
     public bool Busy
     {
         get => Document.Busy;
@@ -208,6 +217,7 @@ internal sealed class DocumentTab : Bindable, IDisposable
     }
 
     public WorksCommand HomeCommand { get; }
+    public WorksCommand ReadingFullScreenCommand { get; }
     public WorksCommand SelectCommand { get; }
     public WorksCommand CloseCommand { get; }
     public WorksCommand SaveCommand { get; }

@@ -22,6 +22,7 @@ public abstract class DocumentPane : Control, IDisposable
     [DynamicDependency(nameof(DataGridHyperlinkColumn.DefaultEditingElementStyleKey), typeof(DataGridHyperlinkColumn))]
     [DynamicDependency(nameof(SdkSession), typeof(DocumentPane))]
     [DynamicDependency(nameof(TemplateState), typeof(DocumentPane))]
+    [DynamicDependency(nameof(IsReadingView), typeof(DocumentPane))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkButton))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkGlyph))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicConstructors | DynamicallyAccessedMemberTypes.PublicProperties, typeof(CellGrid))]
@@ -37,6 +38,8 @@ public abstract class DocumentPane : Control, IDisposable
             new PropertyMetadata(null, OnSdkSessionChanged, CoerceSdkSession));
     public static readonly DependencyProperty ZoomProperty =
         DependencyProperty.Register(nameof(Zoom), typeof(double), typeof(DocumentPane), new PropertyMetadata(1.0, OnZoomChanged));
+    public static readonly DependencyProperty IsReadingViewProperty =
+        DependencyProperty.Register(nameof(IsReadingView), typeof(bool), typeof(DocumentPane), new FrameworkPropertyMetadata(false));
     private static readonly DependencyPropertyKey TemplateStatePropertyKey =
         DependencyProperty.RegisterReadOnly(nameof(TemplateState), typeof(object), typeof(DocumentPane),
             new FrameworkPropertyMetadata(null));
@@ -65,6 +68,13 @@ public abstract class DocumentPane : Control, IDisposable
     {
         get => (double)GetValue(ZoomProperty)!;
         set => SetValue(ZoomProperty, double.IsFinite(value) ? Math.Clamp(value, 0.5, 2.0) : 1);
+    }
+
+    /// <summary>Uses the compact reading presentation for the editor's template.</summary>
+    public bool IsReadingView
+    {
+        get => (bool)GetValue(IsReadingViewProperty)!;
+        set => SetValue(IsReadingViewProperty, value);
     }
 
     public event EventHandler? ZoomChanged;

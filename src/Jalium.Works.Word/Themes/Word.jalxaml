@@ -965,14 +965,14 @@
                   BorderThickness="0,0,0,1" Padding="14,5" Visibility="{Binding EditingVisibility}">
             <DockPanel LastChildFill="True">
               <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                <sdk:WorkButton Content="查找" Icon="&#xE721;" IsCurrent="{Binding Search.IsOpen}" Command="{Binding SearchCommand}"
+                <sdk:WorkButton x:Name="WordRibbonSearch" Content="查找" Icon="&#xE721;" IsCurrent="{Binding Search.IsOpen}" Command="{Binding SearchCommand}"
                                 Height="32" Padding="10,0" AccessibleName="查找（Ctrl+F）" ToolTip="查找（Ctrl+F）" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8FD;" Command="{Binding ToggleOutlineCommand}"
                                 Height="32" AccessibleName="目录导航" ToolTip="目录导航" />
                 <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE8A5;" Command="{Binding OpenPageViewCommand}"
                                 Height="32" AccessibleName="页面视图" ToolTip="页面视图" />
               </StackPanel>
-              <WrapPanel ItemHeight="32" Orientation="Horizontal">
+              <WrapPanel x:Name="WordRibbonTabs" ItemHeight="32" Orientation="Horizontal">
                 <sdk:WorkButton Content="开始" Command="{Binding ToolbarTabCommand}" CommandParameter="Home"
                                 IsCurrent="{Binding HomeCurrent}" Width="60" Height="32" Margin="0,0,4,0" Padding="0" />
                 <sdk:WorkButton Content="插入" Command="{Binding ToolbarTabCommand}" CommandParameter="Insert"
@@ -984,7 +984,7 @@
               </WrapPanel>
             </DockPanel>
           </Border>
-          <Border Grid.Row="1" Grid.ColumnSpan="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+          <Border x:Name="WordRibbonTools" Grid.Row="1" Grid.ColumnSpan="3" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
                   BorderThickness="0,0,0,1" Padding="14,5" Visibility="{Binding EditingVisibility}">
             <DockPanel LastChildFill="True">
               <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding PaperLabel}"
@@ -2633,6 +2633,13 @@
             </ScrollViewer>
           </Border>
         </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsReadingView" Value="True">
+            <Setter TargetName="WordRibbonTabs" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="WordRibbonTools" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="WordRibbonSearch" Property="Visibility" Value="Collapsed" />
+          </Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
   </Style>

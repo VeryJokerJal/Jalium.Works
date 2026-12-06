@@ -36,6 +36,8 @@ public partial class WorksWindow : Window
             _model.Dispose();
         };
         PreviewKeyDown += RouteShortcut;
+        KeyDown += ExitReadingOnEscape;
+        StateChanged += ReadingWindowStateChanged;
         AllowDrop = true;
         DragOver += FileDragOver;
         Drop += FileDrop;
@@ -124,6 +126,11 @@ public partial class WorksWindow : Window
             return;
         }
         var modifiers = e.KeyboardModifiers;
+        if (e.Key == Key.F11 && modifiers == ModifierKeys.None && ToggleReadingFullScreen())
+        {
+            e.Handled = true;
+            return;
+        }
         if ((modifiers & ModifierKeys.Control) == 0)
             return;
         bool shift = (modifiers & ModifierKeys.Shift) != 0;

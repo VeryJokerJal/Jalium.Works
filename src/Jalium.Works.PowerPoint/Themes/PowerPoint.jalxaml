@@ -808,7 +808,7 @@
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="排练计时" Command="{Binding RehearseCommand}"
                                 Height="31" Margin="5,0,0,0" automation:AutomationProperties.Name="打开排练计时" />
               </StackPanel>
-              <WrapPanel ItemHeight="34">
+              <WrapPanel x:Name="PowerPointRibbon" ItemHeight="34">
                 <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                   <sdk:WorkButton Height="30" Content="+ 新建幻灯片" Command="{Binding NewCommand}" />
                   <sdk:WorkButton Height="30" Content="复制" Command="{Binding DuplicateCommand}" />
@@ -1332,6 +1332,11 @@
             </Border>
           </Grid>
         </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsReadingView" Value="True">
+            <Setter TargetName="PowerPointRibbon" Property="Visibility" Value="Collapsed" />
+          </Trigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
   </Style>

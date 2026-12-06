@@ -169,9 +169,10 @@
       <ControlTemplate TargetType="{x:Type works:EditorFrame}">
         <Grid Background="{DynamicResource Works.Paper}">
           <Grid.RowDefinitions>
-            <RowDefinition Height="54" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="36" />
+            <RowDefinition Height="Auto" /><RowDefinition Height="Auto" /><RowDefinition Height="*" /><RowDefinition Height="36" />
           </Grid.RowDefinitions>
-          <Border Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="14,0,14,0">
+          <Border x:Name="FileHeader" Height="54" Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="0,0,0,1" Padding="14,0,14,0">
             <Grid>
               <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
               <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -204,6 +205,8 @@
                 </StackPanel>
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding FindCommand}" ToolTip="查找（Ctrl+F）" automation:AutomationProperties.Name="查找" />
                 <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE749;" Command="{Binding PreviewCommand}" ToolTip="打印预览（Ctrl+P）" automation:AutomationProperties.Name="打印预览" />
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE740;" Command="{Binding ReadingFullScreenCommand}"
+                                    AccessibleName="全屏阅读" ToolTip="全屏阅读（F11）" />
                 <widgets:WorkButton Style="{StaticResource Works.Outline}" Height="33" Icon="&#xE716;" Content="{Binding Presence.Header}"
                                     Command="{Binding TogglePresence}" IsCurrent="{Binding PresenceIsOpen}"
                                     Visibility="{Binding PresenceActionVisibility}" AccessibleName="共享协作者" Margin="4,0" />
@@ -219,6 +222,24 @@
                                   Padding="15,0" Margin="5,0,0,0" ToolTip="{Binding SaveHint}" AccessibleName="{Binding SaveLabel}" />
               </StackPanel>
             </Grid>
+          </Border>
+          <Border x:Name="ReadingHeader" Height="44" Visibility="Collapsed" Padding="14,0,14,0"
+                  Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+              <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                <widgets:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE721;" Command="{Binding FindCommand}"
+                                    Height="32" Width="35" AccessibleName="查找" ToolTip="查找（Ctrl+F）" />
+                <widgets:WorkButton Style="{StaticResource Works.Outline}" Icon="&#xE73F;" Content="退出全屏" Height="32"
+                                    Command="{Binding ReadingFullScreenCommand}" Margin="6,0,0,0" Padding="10,0"
+                                    AccessibleName="退出全屏" ToolTip="退出全屏（Esc 或 F11）" />
+              </StackPanel>
+              <Border DockPanel.Dock="Left" Width="28" Height="28" CornerRadius="7" Margin="0,0,9,0"
+                      Background="{Binding Tint}" VerticalAlignment="Center">
+                <widgets:WorkGlyph Text="{Binding Icon}" Foreground="{Binding Accent}" FontSize="15" />
+              </Border>
+              <TextBlock Style="{StaticResource Works.BodyText}" FontSize="14" FontWeight="SemiBold" Text="{Binding ViewTitle}"
+                         VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </DockPanel>
           </Border>
           <Border Grid.Row="1" Visibility="{Binding NoticeVisibility}" Background="{DynamicResource Works.WarnTint}"
                   BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,0,0,1" Padding="18,3">
@@ -261,6 +282,12 @@
             </DockPanel>
           </Border>
         </Grid>
+        <ControlTemplate.Triggers>
+          <DataTrigger Binding="{Binding IsReadingView}" Value="True">
+            <Setter TargetName="FileHeader" Property="Visibility" Value="Collapsed" />
+            <Setter TargetName="ReadingHeader" Property="Visibility" Value="Visible" />
+          </DataTrigger>
+        </ControlTemplate.Triggers>
       </ControlTemplate>
     </Setter>
   </Style>

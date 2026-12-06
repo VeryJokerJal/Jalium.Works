@@ -238,7 +238,7 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     internal bool InProductWorkspace => _page is WorkspacePage.Notes or WorkspacePage.Mail or WorkspacePage.Calendar or WorkspacePage.Contacts or WorkspacePage.Tasks or WorkspacePage.RemoteFiles;
     public Visibility LibraryVisibility => Visible(_page != WorkspacePage.Editor && !InProductWorkspace);
     public Visibility ProductNavigationVisibility => Visible(InProductWorkspace);
-    public Visibility TabVisibility => Visible(Tabs.Count != 0);
+    public Visibility TabVisibility => Visible(Tabs.Count != 0 && !_window.IsReadingFullScreen);
     public Visibility TabMenuVisibility => Visible(_tabMenu is not null);
     public Visibility NewTabMenuVisibility => Visible(NewTabMenuOpen);
     public Visibility MoreTabMenuVisibility => Visible(MoreTabMenuOpen);
@@ -471,16 +471,25 @@ internal sealed partial class WorkspaceModel : Bindable, IDisposable
     {
         DismissTabMenu();
         foreach (var tab in Tabs) tab.IsCurrent = tab == ActiveTab;
+        if (ActiveTab is null) _window.ExitReadingFullScreen();
+        RefreshReadingView();
         foreach (var name in new[]
         {
             nameof(CurrentContent), nameof(LibraryVisibility), nameof(ProductNavigationVisibility),
-            nameof(TabVisibility), nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
+            nameof(WelcomeVisibility), nameof(CreateVisibility), nameof(HomeCurrent),
             nameof(FilesCurrent), nameof(TemplatesCurrent), nameof(SettingsCurrent), nameof(TextCurrent),
             nameof(SheetCurrent), nameof(DeckCurrent), nameof(PdfCurrent), nameof(NotesCurrent), nameof(MailCurrent),
             nameof(CalendarCurrent), nameof(ContactsCurrent), nameof(TasksCurrent), nameof(RemoteFilesCurrent), nameof(LibraryHeading)
         }) Notify(name);
         RefreshWindowTitle();
         DetachTabCommand.Requery();
+    }
+
+    internal void RefreshReadingView()
+    {
+        var readingTab = _window.IsReadingFullScreen ? ActiveTab : null;
+        foreach (var tab in Tabs) tab.SetReadingView(ReferenceEquals(tab, readingTab));
+        Notify(nameof(TabVisibility));
     }
 
     internal bool DismissTabMenu()
