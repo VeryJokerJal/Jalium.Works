@@ -329,14 +329,14 @@ internal sealed class DocumentTab : Bindable, IDisposable
 
     internal void Undo()
     {
-        if (!Busy && Document.TryCommitInput() && Session.CanUndo)
-            Session.Undo();
+        if (!Busy && Document.TryCommitInput() && Session.CanUndo && !Session.Undo())
+            Workspace.Inform("此操作涉及另一份工作簿。请保持两份工作簿打开，并先撤销另一份工作簿中较新的修改。");
     }
 
     internal void Redo()
     {
-        if (!Busy && Document.TryCommitInput() && Session.CanRedo)
-            Session.Redo();
+        if (!Busy && Document.TryCommitInput() && Session.CanRedo && !Session.Redo())
+            Workspace.Inform("此操作涉及另一份工作簿。请保持两份工作簿打开，并先完成另一份工作簿中更早的重做。");
     }
 
     private void Requery()

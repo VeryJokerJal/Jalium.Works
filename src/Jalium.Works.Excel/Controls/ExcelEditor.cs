@@ -740,7 +740,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         {
             var source = ExcelSdk.CopyCells(sheet, grid.Selection, calculation);
             CopyToSystemClipboard(source);
-            CancelCut();
+            CancelCut(anyOwner: true);
             _tools.PasteSpecial.Close();
             return true;
         }
@@ -761,6 +761,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         {
             if (!TryCommitPendingInput()) return;
             if (ActiveSheet is not { } sheet || Clipboard.GetDataObject() is not { } data) return;
+            if (await TryPasteCutAsync(data, grid, sheet, session)) return;
             if (HasSheetGroup)
             {
                 if (ReadWorksheetClipboard(data) is { } groupedCells)
@@ -770,7 +771,6 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
                 else RequireSingleWorksheet();
                 return;
             }
-            if (await TryPasteCutAsync(data, grid, sheet, session)) return;
             var destination = grid.Anchor;
             if (ReadWorksheetClipboard(data) is { } cells)
                 PasteWorksheetCells(grid, sheet, session.Snapshot, cells, default);
@@ -852,6 +852,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
 
     public override void Dispose()
     {
+        CancelCut();
         _tools.Cleanup.Dispose();
         _dimensionRequests.Dispose();
         UnbindFormulaBox();

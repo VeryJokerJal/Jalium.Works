@@ -594,6 +594,8 @@ public sealed partial class DocumentSession
                     throw new EditConflictException("同一命令标识不可用于不同操作。");
                 return previous.Result;
             }
+            if (_workbookMoves?.ContainsKey(command.CommandId) == true)
+                throw new EditConflictException("同一命令标识不可用于不同操作。");
             if (command.BaseRevision != _snapshot.Revision)
                 throw new EditConflictException("文档版本已变化，请基于当前版本重试。");
 
@@ -636,9 +638,7 @@ public sealed partial class DocumentSession
             updated = _snapshot;
             result = new EditResult(updated.Revision, changed, targets);
             _processed[command.CommandId] = (command, result);
-            _processedOrder.Enqueue(command.CommandId);
-            if (_processedOrder.Count > IdempotencyLimit)
-                _processed.Remove(_processedOrder.Dequeue());
+            RememberCommand(command.CommandId);
         }
         if (result.Changed)
             Changed?.Invoke(this, updated);
@@ -671,25 +671,42 @@ public sealed partial class DocumentSession
 
     private bool Traverse(List<HistoryEntry> from, List<HistoryEntry> to, bool forward)
     {
-        DocumentSnapshot updated;
+        DocumentSnapshot? updated = null;
+        PairedWorkbookHistory? pair;
         lock (_gate)
         {
             EnsureWritable();
             if (from.Count == 0)
                 return false;
-            var entry = from[^1];
-            from.RemoveAt(from.Count - 1);
-            to.Add(forward ? entry with { BeforeViews = _splitViewOverrides } : entry with { AfterViews = _splitViewOverrides });
-            _lastUndoGroup = null;
-            var document = forward ? entry.After : entry.Before;
-            if (!ReferenceEquals(document, _savedDocument) && document is WorkbookDocument restored &&
-                _snapshot.Document is WorkbookDocument current && current.Coordinates?.Revision != restored.Coordinates?.Revision)
-                document = WorkbookCoordinateHistory.Untracked(current, restored);
-            ReconcileWorksheetViews(_snapshot.Document, document, forward ? entry.AfterViews : entry.BeforeViews);
-            updated = _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, document);
+            pair = from[^1].Pair;
+            if (pair is null) updated = TraverseLocked(from, to, forward);
         }
-        Changed?.Invoke(this, updated);
+        if (pair is not null) return TraverseWorkbookMove(pair, forward);
+        NotifyChange(updated!, forward ? "Redo" : "Undo", []);
         return true;
+    }
+
+    private DocumentSnapshot TraverseLocked(List<HistoryEntry> from, List<HistoryEntry> to, bool forward)
+    {
+        var entry = from[^1];
+        from.RemoveAt(from.Count - 1);
+        to.Add(forward ? entry with { BeforeViews = _splitViewOverrides } : entry with { AfterViews = _splitViewOverrides });
+        _lastUndoGroup = null;
+        var document = forward ? entry.After : entry.Before;
+        if (!ReferenceEquals(document, _savedDocument) && document is WorkbookDocument restored &&
+            _snapshot.Document is WorkbookDocument current && current.Coordinates?.Revision != restored.Coordinates?.Revision)
+            document = WorkbookCoordinateHistory.Untracked(current, restored);
+        ReconcileWorksheetViews(_snapshot.Document, document, forward ? entry.AfterViews : entry.BeforeViews);
+        return _snapshot = new DocumentSnapshot(_snapshot.Revision + 1, document);
+    }
+
+    private void RememberCommand(Guid id)
+    {
+        _processedOrder.Enqueue(id);
+        if (_processedOrder.Count <= IdempotencyLimit) return;
+        var expired = _processedOrder.Dequeue();
+        _processed.Remove(expired);
+        _workbookMoves?.Remove(expired);
     }
 
     private void ReconcileWorksheetViews(OfficeDocument before, OfficeDocument after,
@@ -753,7 +770,8 @@ public sealed partial class DocumentSession
     }
 
     private sealed record HistoryEntry(OfficeDocument Before, OfficeDocument After,
-        ImmutableDictionary<Guid, WorksheetSplitView> BeforeViews, ImmutableDictionary<Guid, WorksheetSplitView>? AfterViews = null);
+        ImmutableDictionary<Guid, WorksheetSplitView> BeforeViews, ImmutableDictionary<Guid, WorksheetSplitView>? AfterViews = null,
+        PairedWorkbookHistory? Pair = null);
 }
 
 internal static class DocumentValidation

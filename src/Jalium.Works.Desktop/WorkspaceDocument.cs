@@ -48,6 +48,7 @@ internal sealed class WorkspaceDocument(DocumentSession session, string title, s
         if (tab.Editor is ExcelEditor editor) editor.WorkbookViewportScrolled -= ViewportScrolled;
         if (_views.Count == 0)
         {
+            Session.EndWorkbookMoves();
             SharedReview?.Dispose();
             if (SharedStorage is not null || SharedPreview is not null) _ = CloseSharedConnectionAsync(leavePresence);
         }

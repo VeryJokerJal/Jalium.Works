@@ -1487,7 +1487,7 @@ ExcelSdk.PasteCells(targetSession, preview);
 
 ### Excel 移动与填充
 
-在 Windows 桌面拖动选区边框可移动，按住 `Ctrl` 拖动可复制。用 `Ctrl+X` 剪切后，虚线轮廓标记来源，直到普通粘贴提交整次移动。剪切后可切换同一工作簿中的工作表。按 `Esc` 可取消剪切。移动前若目标已有内容或对象，编辑器会显示覆盖确认。跨工作簿和外部应用从剪贴板接收复制快照。
+在 Windows 桌面拖动选区边框可移动，按住 `Ctrl` 拖动可复制。用 `Ctrl+X` 剪切后，虚线轮廓标记来源，直到普通粘贴提交整次移动。剪切后可切换同一工作簿中的工作表。按 `Esc` 可取消剪切。移动前若目标已有内容或对象，编辑器会显示覆盖确认。同一进程中的另一个工作簿或窗口也可接收剪切区域。外部应用可从系统剪贴板读取复制快照。
 
 ```csharp
 long revision = session.GetSnapshot().Revision;
@@ -1499,6 +1499,19 @@ if (!preview.RequiresConfirmation)
 ```
 
 `MoveCells` 以一次事务移动源区域，包括重叠移动、直接样式、完整合并或数组、条件格式及备注。工作簿中对移动区域的相对与绝对引用均跟随目标，引用的 `$` 标记仍按原类型保存。移动到另一工作表时，留在源表的引用会加上源表名。数据验证范围留在原位置，规则公式随被移动的引用更新。区域不可切开合并或数组，结构化表格标题、汇总行、透视输出和受保护的工作表受编辑约束。 [参考用例](../tests/Jalium.Works.Tests/WorksheetRangeEditingTests.cs) · [Excel 移动公式](https://support.microsoft.com/en-us/excel/move-or-copy-a-formula-in-excel)
+
+跨工作簿使用 `MoveWorkbookRange` 和两份文档的当前修订。两份文档的公式可跟随移动区域，移动后仍指向源数据的公式使用工作簿链接。需要新建链接时，先保存被引用的工作簿。结果包含两份文档的提交修订，重试使用同一个移动标识及原修订。任一会话可以撤销和重做，两份工作簿须保持打开且其历史均处于本次操作。 [跨簿移动用例](../tests/Jalium.Works.Tests/WorkbookRangeMoveTests.cs) · [Excel 工作簿链接](https://support.microsoft.com/en-us/excel/create-workbook-links?WT.mc_id=M365-MVP-4000499)
+
+```csharp
+var from = source.GetSnapshot();
+var to = destination.GetSnapshot();
+var move = new MoveWorkbookRange(sourceSheet.Id, selection, destinationSheet.Id, anchor, Guid.NewGuid());
+var preview = ExcelSdk.PreviewMoveCells(source, destination, move, from.Revision, to.Revision);
+if (!preview.RequiresConfirmation || overwriteConfirmed)
+    ExcelSdk.MoveCells(source, destination, move with { AllowOverwrite = overwriteConfirmed }, from.Revision, to.Revision);
+```
+
+跨簿区域支持单元格内容、样式、备注、批注、完整合并及固定数组。格式迁移使用来源工作簿的主题，命名范围冲突时引入独立名称。移动或被覆盖的区域须避开表格、透视输出及迷你图单元格。需要打开另一文件读取更新值时使用外部链接管理器刷新。
 
 `AutoFill` 接受样本范围和包含样本的目标范围。沿单一轴延伸时，每一行或列独立识别模式。单个普通数字重复，数值样本形成线性趋势，日期样本和常见中英文星期或月份形成序列，带编号的文本保留前后缀和补零。公式样本循环，写入时重定位相对引用。拖动右下角填充手柄时按 `Ctrl` 可重复样本。工具栏「填充序列」支持指定样本数、方向和模式，包含增长序列、按天、工作日、月和年。`VisibleOnly` 跳过隐藏或筛除的行列。含样本的整个填充区域最多 20,000 个单元格。 [Excel 自动填充](https://support.microsoft.com/en-us/excel/get-started/fill-data-automatically-in-worksheet-cells)
 

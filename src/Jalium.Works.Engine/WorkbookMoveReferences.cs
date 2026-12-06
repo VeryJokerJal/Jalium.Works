@@ -4,9 +4,9 @@ using System.Text;
 namespace Jalium.Works.Engine;
 
 internal readonly record struct WorksheetRangeTranslation(Guid SourceId, string SourceName, CellRange Source,
-    Guid DestinationId, string DestinationName, CellRange Destination)
+    Guid DestinationId, string DestinationName, CellRange Destination, bool AcrossWorkbooks = false)
 {
-    internal bool SameSheet => SourceId == DestinationId;
+    internal bool SameSheet => !AcrossWorkbooks && SourceId == DestinationId;
     internal int RowOffset => Destination.Top - Source.Top;
     internal int ColumnOffset => Destination.Left - Source.Left;
     internal bool IsIdentity => SameSheet && RowOffset == 0 && ColumnOffset == 0;

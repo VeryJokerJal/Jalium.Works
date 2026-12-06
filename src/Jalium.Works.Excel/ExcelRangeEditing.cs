@@ -21,6 +21,35 @@ public static partial class ExcelSdk
         return move.Preview(GetDocument(session, revision));
     }
 
+    /// <summary>Checks both workbook revisions and reports the cells and objects that would be replaced.</summary>
+    public static WorksheetRangeMovePreview PreviewMoveCells(WorksSession source, WorksSession destination, MoveWorkbookRange move,
+        long sourceRevision, long destinationRevision)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(move);
+        return WorksSession.WithEditSessions(source, destination,
+            (from, to) => move.Preview(from, to, sourceRevision, destinationRevision));
+    }
+
+    /// <summary>Moves a range between two workbooks as one undoable operation at the supplied revisions.</summary>
+    public static WorkbookRangeMoveResult MoveCells(WorksSession source, WorksSession destination, MoveWorkbookRange move,
+        long sourceRevision, long destinationRevision)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(destination);
+        ArgumentNullException.ThrowIfNull(move);
+        try
+        {
+            return WorksSession.WithEditSessions(source, destination,
+                (from, to) => move.Apply(from, to, sourceRevision, destinationRevision));
+        }
+        catch (Exception error) when (error is not (WorksSdkException or OutOfMemoryException))
+        {
+            throw WorksSdk.Fault(error, "excel.range.move");
+        }
+    }
+
     /// <summary>Moves one range with its references in a single undoable, revision-checked edit.</summary>
     public static EditResult MoveCells(WorksSession session, MoveWorksheetRange move, long? expectedRevision = null)
     {

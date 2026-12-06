@@ -7,26 +7,26 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private const string CutMarkerFormat = "Jalium Works Worksheet Cut 1";
-    private CutTicket? _pendingCut;
-    private Guid? _lastMovedCut;
+    private const string CutMarkerFormat = "Jalium Works Worksheet Cut 2";
+    private static readonly Guid CutProcess = Guid.NewGuid();
+    private static CutTicket? _clipboardCut;
 
     private void Cut(object? sender, EventArgs e)
     {
         if (!CanPasteCells || !RequireSingleWorksheet() || !RequireSingleArea() || _grid is not { } grid || Session is not { } session) return;
         try
         {
-            CommitPendingInput();
-            if (ActiveSheet is not { } sheet || _calculation is not { } calculation) return;
+            if (!TryCommitPendingInput() || ActiveSheet is not { } sheet || _calculation is not { } calculation) return;
             if (sheet.Protection is not null) throw new SpreadsheetProtectionException("取消工作表保护后才能剪切单元格。", sheet.Id);
             var selection = grid.Selection;
             var packet = ExcelSdk.CopyCells(sheet, selection, calculation, visibleOnly: !SelectsWholeTable(sheet, selection));
             if (packet.Rows.Length != selection.Bottom - selection.Top + 1 || packet.Columns.Length != selection.Right - selection.Left + 1)
                 throw new InvalidOperationException("剪切需要连续的可见区域。请调整选区，或取消隐藏的行列。");
             var snapshot = session.Snapshot;
-            var ticket = new CutTicket(Guid.NewGuid(), snapshot.Document.Id, snapshot.Revision, sheet.Id, selection);
+            var ticket = new CutTicket(Guid.NewGuid(), new(this), new(session), snapshot.Revision, sheet.Id, selection);
             CopyToSystemClipboard(packet, ticket.Token);
-            _pendingCut = ticket;
+            var previous = Interlocked.Exchange(ref _clipboardCut, ticket);
+            previous?.RefreshOwner();
             _tools.PasteSpecial.Close();
             RefreshCutOutline(snapshot);
             SetStatus($"已剪切 {selection} · 选择目标后粘贴");
@@ -34,43 +34,91 @@ public partial class ExcelEditor
         catch (Exception error) when (error is not OutOfMemoryException) { ImagePasteError(error); }
     }
 
-    private bool CancelCut(bool announce = false)
+    private bool CancelCut(bool announce = false, bool anyOwner = false)
     {
-        if (_pendingCut is null) return false;
-        _pendingCut = null;
-        RefreshCutOutline(null);
+        var cut = Volatile.Read(ref _clipboardCut);
+        if (cut is null || !anyOwner && (!cut.Owner.TryGetTarget(out var owner) || !ReferenceEquals(owner, this)) ||
+            !ClearCut(cut)) return false;
         if (announce) SetStatus("已取消剪切");
+        return true;
+    }
+
+    private static bool ClearCut(CutTicket cut)
+    {
+        if (!ReferenceEquals(Interlocked.CompareExchange(ref _clipboardCut, null, cut), cut)) return false;
+        cut.RefreshOwner();
         return true;
     }
 
     private void RefreshCutOutline(DocumentSnapshot? snapshot)
     {
-        CellRange? range = _pendingCut is { } pending && snapshot is not null && snapshot.Document.Id == pending.DocumentId &&
+        CellRange? range = Volatile.Read(ref _clipboardCut) is { } pending && snapshot is not null &&
+            pending.Owner.TryGetTarget(out var owner) && ReferenceEquals(owner, this) &&
             snapshot.Revision == pending.Revision && ActiveSheet?.Id == pending.SourceSheetId ? pending.Source : null;
         foreach (var pane in _panes)
             if (pane.Visible) pane.Grid.ShowCutRange(range);
     }
 
+    private static byte[] WriteCutMarker(Guid token)
+    {
+        var bytes = new byte[32];
+        CutProcess.TryWriteBytes(bytes);
+        token.TryWriteBytes(bytes.AsSpan(16));
+        return bytes;
+    }
+
     private static Guid? ReadCutMarker(IDataObject clipboard) => clipboard.GetDataPresent(CutMarkerFormat, autoConvert: false) &&
-        clipboard.GetData(CutMarkerFormat, autoConvert: false) is byte[] { Length: >= 16 } bytes &&
-        bytes.AsSpan(16).IndexOfAnyExcept((byte)0) < 0 ? new Guid(bytes.AsSpan(0, 16)) : null;
+        clipboard.GetData(CutMarkerFormat, autoConvert: false) is byte[] { Length: >= 32 } bytes &&
+        bytes.AsSpan(32).IndexOfAnyExcept((byte)0) < 0 && new Guid(bytes.AsSpan(0, 16)) == CutProcess
+            ? new Guid(bytes.AsSpan(16, 16)) : null;
 
     private async Task<bool> TryPasteCutAsync(IDataObject clipboard, CellGrid grid, Worksheet target, DocumentSession session)
     {
         var marker = ReadCutMarker(clipboard);
-        if (marker is null) { CancelCut(); return false; }
-        if (marker == _lastMovedCut) return true;
-        if (_pendingCut is not { } cut || cut.Token != marker) { CancelCut(); return false; }
-        var snapshot = session.Snapshot;
-        if (snapshot.Document.Id != cut.DocumentId || snapshot.Revision != cut.Revision)
+        if (marker is null) { CancelCut(anyOwner: true); return false; }
+        if (!RequireSingleWorksheet()) return true;
+        if (Volatile.Read(ref _clipboardCut) is not { } cut || cut.Token != marker)
         {
-            _lastMovedCut = cut.Token;
-            CancelCut();
-            throw new EditConflictException("剪切后工作簿已更改。请重新选择来源并剪切。");
+            SetStatus("此剪切区域已移动或失效。请重新剪切。");
+            return true;
         }
+        if (!cut.SourceSession.TryGetTarget(out var source) || source.Snapshot.Revision != cut.Revision)
+        {
+            ClearCut(cut);
+            throw new EditConflictException("剪切后来源工作簿已关闭或更改。请重新选择来源并剪切。");
+        }
+
+        var snapshot = session.Snapshot;
         var destination = grid.Anchor;
-        await MoveGridRangeAsync(grid, session, snapshot, new(cut.SourceSheetId, cut.Source, target.Id, destination, cut.Token), cut);
+        if (ReferenceEquals(source, session))
+            await MoveGridRangeAsync(grid, session, snapshot, new(cut.SourceSheetId, cut.Source, target.Id, destination, cut.Token), cut);
+        else
+            await MoveBetweenWorkbooksAsync(grid, source, session, snapshot, new(cut.SourceSheetId, cut.Source, target.Id, destination, cut.Token), cut);
         return true;
+    }
+
+    private async Task MoveBetweenWorkbooksAsync(CellGrid grid, DocumentSession source, DocumentSession destination,
+        DocumentSnapshot snapshot, MoveWorkbookRange move, CutTicket cut)
+    {
+        var preview = move.Preview(source, destination, cut.Revision, snapshot.Revision);
+        if (preview.RequiresConfirmation)
+        {
+            string name = destination.Path is { } path ? Path.GetFileName(path) : destination.DisplayName ?? "目标工作簿";
+            string sheet = ((WorkbookDocument)snapshot.Document).Sheets.First(item => item.Id == move.DestinationSheetId).Name;
+            if (!await ConfirmMoveAsync(preview, $"「{name}」中的「{sheet}」")) return;
+            move = move with { AllowOverwrite = true };
+        }
+        EnsureCutDestination(cut, destination, grid, move.DestinationSheetId, move.Destination);
+        move.Apply(source, destination, cut.Revision, snapshot.Revision);
+        ClearCut(cut);
+        SelectEditedRange(grid, preview.Destination, "已从另一工作簿移动");
+    }
+
+    private void EnsureCutDestination(CutTicket cut, DocumentSession session, CellGrid grid, Guid sheet, CellAddress address)
+    {
+        if (!ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) || ActiveSheet?.Id != sheet || grid.Anchor != address ||
+            !ReferenceEquals(Volatile.Read(ref _clipboardCut), cut) || Clipboard.GetDataObject() is not { } data || ReadCutMarker(data) != cut.Token)
+            throw new EditConflictException("移动目标或剪切来源已更改。请重新选择后重试。");
     }
 
     private async void GridRangeDragged(CellRangeDrag drag)
@@ -115,40 +163,45 @@ public partial class ExcelEditor
         if (snapshot.Document is not WorkbookDocument book) return;
         if (move.SourceSheetId == move.DestinationSheetId && move.Source.Top == move.Destination.Row && move.Source.Left == move.Destination.Column)
         {
-            if (cut is not null) { _lastMovedCut = cut.Token; CancelCut(); }
+            if (cut is not null) ClearCut(cut);
             return;
         }
         var preview = move.Preview(book);
         if (preview.RequiresConfirmation)
         {
-            _reviewingClipboard = true;
-            try
-            {
-                string target = book.Sheets.First(sheet => sheet.Id == move.DestinationSheetId).Name;
-                var choice = await new ContentDialog
-                {
-                    Title = "确认移动单元格",
-                    Content = new WorksPasteReview
-                    {
-                        Summary = $"移动到「{target}」的 {preview.Destination}。",
-                        Details = $"将替换 {preview.OverwrittenCells} 个已有内容的单元格和 {preview.OverwrittenObjects} 个备注、合并区域或其他对象。",
-                        DetailsVisibility = Visibility.Visible
-                    },
-                    PrimaryButtonText = "移动并覆盖", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
-                }.ShowAsync();
-                if (choice != ContentDialogResult.Primary) return;
-            }
-            finally { _reviewingClipboard = false; }
-            if (!ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) || ActiveSheet?.Id != move.DestinationSheetId ||
-                cut is not null && (grid.Anchor != move.Destination || cut != _pendingCut))
-                throw new EditConflictException("移动目标或剪切来源已更改。请重新选择后重试。");
+            string target = book.Sheets.First(sheet => sheet.Id == move.DestinationSheetId).Name;
+            if (!await ConfirmMoveAsync(preview, $"「{target}」")) return;
+            if (cut is not null) EnsureCutDestination(cut, session, grid, move.DestinationSheetId, move.Destination);
+            else if (!ReferenceEquals(Session, session) || !ReferenceEquals(_grid, grid) || ActiveSheet?.Id != move.DestinationSheetId)
+                throw new EditConflictException("移动目标已更改。请重新选择后重试。");
             move = move with { AllowOverwrite = true };
         }
         SubmitValidatedInput(move, () =>
         {
-            if (cut is not null) { _lastMovedCut = cut.Token; CancelCut(); }
+            if (cut is not null) ClearCut(cut);
             SelectEditedRange(grid, preview.Destination, "已移动");
         }, snapshot);
+    }
+
+    private async Task<bool> ConfirmMoveAsync(WorksheetRangeMovePreview preview, string target)
+    {
+        _reviewingClipboard = true;
+        try
+        {
+            var choice = await new ContentDialog
+            {
+                Title = "确认移动单元格",
+                Content = new WorksPasteReview
+                {
+                    Summary = $"移动到{target}的 {preview.Destination}。",
+                    Details = $"将替换 {preview.OverwrittenCells} 个已使用的单元格和 {preview.OverwrittenObjects} 个备注、合并区域或其他对象。",
+                    DetailsVisibility = Visibility.Visible
+                },
+                PrimaryButtonText = "移动并覆盖", CloseButtonText = "取消", DefaultButton = ContentDialogButton.Close
+            }.ShowAsync();
+            return choice == ContentDialogResult.Primary;
+        }
+        finally { _reviewingClipboard = false; }
     }
 
     private void FillGridRange(CellGrid grid, Worksheet sheet, CellRange sample, CellRange area, WorksheetFillMode mode, bool visibleOnly)
@@ -178,7 +231,17 @@ public partial class ExcelEditor
         SetStatus($"{action} · {range}");
     }
 
-    private sealed record CutTicket(Guid Token, Guid DocumentId, long Revision, Guid SourceSheetId, CellRange Source);
+    private sealed record CutTicket(Guid Token, WeakReference<ExcelEditor> Owner, WeakReference<DocumentSession> SourceSession,
+        long Revision, Guid SourceSheetId, CellRange Source)
+    {
+        internal void RefreshOwner()
+        {
+            if (!Owner.TryGetTarget(out var editor)) return;
+            void Refresh() => editor.RefreshCutOutline(editor.Session?.Snapshot);
+            if (editor.Dispatcher.CheckAccess()) Refresh();
+            else editor.Dispatcher.BeginInvoke(Refresh);
+        }
+    }
 
     private sealed class RangeFillTools : Bindable
     {

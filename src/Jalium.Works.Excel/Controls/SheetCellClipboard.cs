@@ -12,7 +12,7 @@ public partial class ExcelEditor
 {
     private void ClipboardShortcut(object sender, KeyEventArgs e)
     {
-        if (e.Key == Key.Escape && CancelCut(announce: true)) { e.Handled = true; return; }
+        if (e.Key == Key.Escape && CancelCut(announce: true, anyOwner: true)) { e.Handled = true; return; }
         const ModifierKeys shortcut = ModifierKeys.Control | ModifierKeys.Alt;
         if (e.Key != Key.V || (e.KeyboardModifiers & shortcut) != shortcut || !_tools.PasteSpecial.Toggle.CanExecute(null)) return;
         _tools.PasteSpecial.Toggle.Execute(null);
@@ -32,7 +32,7 @@ public partial class ExcelEditor
     {
         var data = new DataObject();
         data.SetData(WorksheetCellClipboard.ClipboardFormat, source.Encode(), autoConvert: false);
-        if (cutMarker is { } marker) data.SetData(CutMarkerFormat, marker.ToByteArray(), autoConvert: false);
+        if (cutMarker is { } marker) data.SetData(CutMarkerFormat, WriteCutMarker(marker), autoConvert: false);
         data.SetData(DataFormats.UnicodeText, source.ToDelimitedText());
         if (InterchangeTable(source) is { } table)
         {
@@ -195,7 +195,7 @@ public partial class ExcelEditor
                 if (Clipboard.GetDataObject() is { } data)
                 {
                     var marker = ReadCutMarker(data);
-                    if (marker is not null && (marker == _owner._pendingCut?.Token || marker == _owner._lastMovedCut))
+                    if (marker is not null)
                         Message = "请用普通粘贴移动剪切区域。";
                     else
                     {

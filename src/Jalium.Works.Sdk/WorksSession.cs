@@ -172,20 +172,25 @@ public sealed class WorksSession : IAsyncDisposable
         }
     }
 
-    public bool Undo() => TraverseHistory("Undo", session => session.Undo());
-    public bool Redo() => TraverseHistory("Redo", session => session.Redo());
+    public bool Undo() => TraverseHistory(forward: false);
+    public bool Redo() => TraverseHistory(forward: true);
 
-    private bool TraverseHistory(string operation, Func<DocumentSession, bool> apply)
+    private bool TraverseHistory(bool forward)
     {
-        lock (_gate)
-        {
-            EnsureOpen();
-            if (Engine.IsReadOnly)
-                throw WorksSdk.Error("PERMISSION_DENIED", "commands", "会话为只读。", "使用允许编辑的文档。");
-            _origin = operation;
-            try { return apply(Engine); }
-            finally { _origin = "Host"; }
-        }
+        using var lease = Enter(default);
+        if (Engine.IsReadOnly)
+            throw WorksSdk.Error("PERMISSION_DENIED", "commands", "会话为只读。", "使用允许编辑的文档。");
+        return forward ? Engine.Redo() : Engine.Undo();
+    }
+
+    internal static T WithEditSessions<T>(WorksSession source, WorksSession destination,
+        Func<DocumentSession, DocumentSession, T> edit)
+    {
+        using var sourceLease = source.Enter(default);
+        using var destinationLease = destination.Enter(default);
+        sourceLease.Token.ThrowIfCancellationRequested();
+        destinationLease.Token.ThrowIfCancellationRequested();
+        return edit(source.Engine, destination.Engine);
     }
 
     public Task<CalculationResult> CalculateAsync(Guid sheetId, CellRange range, long? revision = null,
@@ -421,7 +426,8 @@ public sealed class WorksSession : IAsyncDisposable
             if (_closing)
                 return;
             _snapshots[snapshot.Revision] = snapshot;
-            _changes[snapshot.Revision] = new WorksChange(snapshot.Revision, _targets, _origin, DateTimeOffset.UtcNow);
+            var (origin, targets) = DocumentSession.GetNotification(snapshot) ?? (_origin, _targets);
+            _changes[snapshot.Revision] = new WorksChange(snapshot.Revision, targets, origin, DateTimeOffset.UtcNow);
             while (_snapshots.Count > HistoryWindow + 1)
             {
                 long first = _snapshots.Keys.First();
@@ -464,6 +470,7 @@ public sealed class WorksSession : IAsyncDisposable
 
     private void FinishClose()
     {
+        Engine.EndWorkbookMoves();
         _session = null;
         _calculation = null;
         _lifetime.Dispose();

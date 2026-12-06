@@ -9,13 +9,34 @@ public sealed partial class WorkbookCalculation
     private uint _externalLinksSeen;
     private const int ExternalDependencyBudget = 200_000;
 
+    // Used only while computing a new cache for two snapshots involved in one transfer.
+    internal Func<int, WorkbookCalculation?>? ResolveTransferPeer { get; init; }
+
     private WorkbookExternalSheetCache? ExternalSheet(string? qualifier, bool track)
+        => ExternalSheet(qualifier, track, out _, out _);
+
+    private WorkbookExternalSheetCache? ExternalSheet(string? qualifier, bool track, out WorkbookCalculation? peer, out Worksheet? liveSheet)
     {
+        peer = null;
+        liveSheet = null;
         if (!WorkbookExternalLinks.TryQualifier(qualifier, out var source, out var sheet)) return null;
         int index = WorkbookExternalLinks.LinkIndex(SourceWorkbook.ExternalLinks, source);
         if (index < 0) return null;
         if (track) RememberExternal(1u << index);
+        peer = ResolveTransferPeer?.Invoke(index);
+        if (peer is not null && peer._names.TryGetValue(sheet, out liveSheet))
+            return new(liveSheet.Name, ImmutableDictionary<CellAddress, FormulaValue>.Empty);
         return SourceWorkbook.ExternalLinks[index].Sheets.FirstOrDefault(item => string.Equals(item.Name, sheet, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private FormulaValue TransferValue(Worksheet sheet, CellAddress address)
+    {
+        if (_evaluating.Count == 0 && _evaluatingNames.Count == 0 && !_planningSpills)
+        {
+            EnsureSpillPlan();
+            _remaining = EvaluationBudget;
+        }
+        return EvaluateCell(sheet, address);
     }
 
     private void RememberExternal(uint flags)
@@ -27,13 +48,14 @@ public sealed partial class WorkbookCalculation
     private FormulaValue ExternalCell(string? qualifier, CellAddress address)
     {
         if (--_remaining < 0) return FormulaValue.Error("#LIMIT!");
-        return ExternalSheet(qualifier, track: true) is { } sheet
-            ? ExternalValue(sheet, address) : FormulaValue.Error("#REF!");
+        var sheet = ExternalSheet(qualifier, track: true, out var peer, out var liveSheet);
+        if (liveSheet is not null) return peer!.TransferValue(liveSheet, address);
+        return sheet is not null ? ExternalValue(sheet, address) : FormulaValue.Error("#REF!");
     }
 
     private IEnumerable<FormulaValue> ExternalRange(string? qualifier, CellRange range)
     {
-        if (ExternalSheet(qualifier, track: true) is not { } source)
+        if (ExternalSheet(qualifier, track: true, out var peer, out var liveSheet) is not { } source)
         {
             yield return FormulaValue.Error("#REF!");
             yield break;
@@ -59,7 +81,8 @@ public sealed partial class WorkbookCalculation
                 yield return FormulaValue.Error("#LIMIT!");
                 yield break;
             }
-            yield return ExternalValue(source, new(row, column));
+            var address = new CellAddress(row, column);
+            yield return liveSheet is not null ? peer!.TransferValue(liveSheet, address) : ExternalValue(source, address);
         }
     }
 
