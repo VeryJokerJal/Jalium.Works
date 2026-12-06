@@ -25,7 +25,11 @@ public sealed record WordSearchSelection(TextRangePoint Start, TextRangePoint En
 
 public sealed record WordSearchOptions(string Query = "", WordSearchPattern Pattern = WordSearchPattern.Text,
     WordSearchScope Scope = WordSearchScope.All, bool MatchCase = false, bool MatchWholeWord = false,
-    bool IgnoreWidth = false, WordSearchFormat? Format = null, WordSearchSelection? Selection = null);
+    bool IgnoreWidth = false, WordSearchFormat? Format = null, WordSearchSelection? Selection = null)
+{
+    /// <summary>Limits the search to the union of this revision's page selection ranges.</summary>
+    public WordPageTextSelection? PageSelection { get; init; }
+}
 
 /// <summary>Identifies one text fragment. Offsets are UTF-16 indices in that fragment.</summary>
 public sealed record WordSearchLocation(WordSearchStory Story, string Label, Guid? ParagraphId = null, Guid? TableId = null,
@@ -41,10 +45,13 @@ public sealed record WordReplacement(WordSearchMatch Match, string Replacement, 
 
 public sealed class WordReplacePreview
 {
-    internal WordReplacePreview(Guid documentId, long revision, ImmutableArray<WordReplacement> replacements, DocumentEdit? edit)
+    private readonly DocumentSnapshot _snapshot;
+
+    internal WordReplacePreview(DocumentSnapshot snapshot, ImmutableArray<WordReplacement> replacements, DocumentEdit? edit)
     {
-        DocumentId = documentId;
-        Revision = revision;
+        _snapshot = snapshot;
+        DocumentId = snapshot.Document.Id;
+        Revision = snapshot.Revision;
         Replacements = replacements;
         ChangeCount = replacements.Count(item => item.WillChange);
         Edit = edit;
@@ -58,7 +65,7 @@ public sealed class WordReplacePreview
 
     internal void RequireCurrent(DocumentSnapshot snapshot)
     {
-        if (snapshot.Document.Id != DocumentId || snapshot.Revision != Revision)
+        if (!ReferenceEquals(snapshot.Document, _snapshot.Document) || snapshot.Revision != Revision)
             throw new EditConflictException("文档已更新，请重新预览替换。");
     }
 }
@@ -70,7 +77,8 @@ public static partial class WordSdk
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return Find(session.GetSnapshot(revision), options, cancellationToken);
+        ArgumentNullException.ThrowIfNull(options);
+        return Find(session.GetSnapshot(revision ?? options.PageSelection?.Revision), options, cancellationToken);
     }
 
     /// <summary>Previews a literal replacement for every match. An empty replacement removes the matched text.</summary>
@@ -78,7 +86,8 @@ public static partial class WordSdk
         long? revision = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(session);
-        return PreviewReplace(session.GetSnapshot(revision), options, replacement, "SDK", cancellationToken);
+        ArgumentNullException.ThrowIfNull(options);
+        return PreviewReplace(session.GetSnapshot(revision ?? options.PageSelection?.Revision), options, replacement, "SDK", cancellationToken);
     }
 
     /// <summary>Applies a preview to its original revision as a single undoable operation.</summary>
@@ -154,7 +163,7 @@ public static partial class WordSdk
         token.ThrowIfCancellationRequested();
         var edit = edits.Count == 0 ? null : new EditBatch(edits.ToImmutable());
         if (edit is not null) DocumentValidation.Validate(edit.ApplyChecked(document));
-        return new(document.Id, snapshot.Revision, replacements.MoveToImmutable(), edit);
+        return new(snapshot, replacements.MoveToImmutable(), edit);
     }
 
     private static ImmutableArray<SearchHit> FindWordText(DocumentSnapshot snapshot, WordSearchOptions options, CancellationToken token)
@@ -164,66 +173,96 @@ public static partial class WordSdk
         if (options.Query is null || options.Query.Length > 1024 || !Enum.IsDefined(options.Pattern) ||
             (options.Scope & ~WordSearchScope.All) != 0 || options.Scope == 0)
             throw new ArgumentException("查找文字长度、方式或范围无效。", nameof(options));
+        if (options is { Selection: not null, PageSelection: not null })
+            throw new ArgumentException("请选择一种文字范围。", nameof(options));
+        options.PageSelection?.RequireSnapshot(snapshot);
         if (options.Query.Length == 0 && options.Format is null) return [];
 
         var regex = options.Query.Length == 0 ? null : CreateSearchPattern(options);
-        var selection = options.Selection is { } range ? SelectionRanges(document, range) : null;
+        Dictionary<Guid, List<WordParagraphSpan>>? selection = options.PageSelection is { } page
+            ? WordSelectionSpans.Project(new WordPageTextLayout.TextSource(document, token), page, token)
+            : options.Selection is { } range ? SelectionRanges(document, range) : null;
         var results = ImmutableArray.CreateBuilder<SearchHit>();
         var startTime = Stopwatch.GetTimestamp();
         foreach (var source in SearchSources(document, options.Scope))
         {
             token.ThrowIfCancellationRequested();
-            if (regex is not null && options.Pattern != WordSearchPattern.Text && Stopwatch.GetElapsedTime(startTime).TotalSeconds > 4)
-                throw new InvalidOperationException("查找用时过长，请缩小查找范围或简化表达式。");
-            int lower = 0, upper = source.Text.Length;
-            if (selection is not null)
-            {
-                if (source.Paragraph is not { } paragraph || !selection.TryGetValue(paragraph.Id, out var span)) continue;
-                (lower, upper) = span;
-            }
-            if (lower == upper || options.Format is not null && source.Paragraph is null) continue;
-            var formatted = options.Format is { } filter ? FormatRanges(source, filter) : null;
-            int formatIndex = 0;
-            int[]? elements = null;
-            if (regex is null)
-            {
-                foreach (var (start, end) in formatted!)
-                {
-                    int first = Math.Max(start, lower), last = Math.Min(end, upper);
-                    if (last > first && Boundary(source.Text, first, ref elements) && Boundary(source.Text, last, ref elements))
-                        Add(first, last);
-                }
+            CheckDuration();
+            if (source.Text.Length == 0 || options.Format is not null && source.Paragraph is null) continue;
+            List<WordParagraphSpan>? scopes = null;
+            if (selection is not null && (source.Paragraph is not { } paragraph || !selection.TryGetValue(paragraph.Id, out scopes)))
                 continue;
-            }
-            var (scan, map) = options.IgnoreWidth ? FoldSearchWidth(source.Text) : (source.Text, null);
-            try
+
+            var formatted = options.Format is { } filter ? FormatRanges(source, filter) : null;
+            var (scan, map) = regex is not null && options.IgnoreWidth ? FoldSearchWidth(source.Text) : (source.Text, null);
+            int[]? elements = null;
+            int formatIndex = 0, mapIndex = 0;
+            if (scopes is null) Scan(new(0, source.Text.Length));
+            else foreach (var span in scopes) Scan(span);
+
+            void Scan(WordParagraphSpan span)
             {
-                foreach (Match match in regex.Matches(scan))
+                if (span.Start == span.End) return;
+                if (regex is null)
                 {
-                    token.ThrowIfCancellationRequested();
-                    if (match.Length == 0) continue;
-                    int first = map is null ? match.Index : map[match.Index];
-                    int last = map is null ? match.Index + match.Length : map[match.Index + match.Length];
-                    if (first < lower || last > upper || last <= first || !Boundary(source.Text, first, ref elements) ||
-                        !Boundary(source.Text, last, ref elements)) continue;
-                    if (formatted is not null)
+                    while (formatIndex < formatted!.Count && formatted[formatIndex].Start < span.End)
                     {
-                        while (formatIndex < formatted.Count && formatted[formatIndex].End <= first) formatIndex++;
-                        if (formatIndex == formatted.Count) break;
-                        var span = formatted[formatIndex];
-                        if (first < span.Start || last > span.End) continue;
+                        var (start, end) = formatted[formatIndex];
+                        int first = Math.Max(start, span.Start), last = Math.Min(end, span.End);
+                        if (last > first && Boundary(source.Text, first, ref elements) && Boundary(source.Text, last, ref elements))
+                            Add(first, last);
+                        if (end > span.End) break;
+                        formatIndex++;
                     }
-                    Add(first, last);
+                    return;
+                }
+                int lower = FoldedOffset(span.Start), upper = FoldedOffset(span.End);
+                // Keep whole-word checks relative to the original text when a selection cuts through a word.
+                if (options.MatchWholeWord)
+                {
+                    while (lower > 0 && lower < upper && WordCharacter(scan[lower - 1]) && WordCharacter(scan[lower])) lower++;
+                    while (upper < scan.Length && upper > lower && WordCharacter(scan[upper - 1]) && WordCharacter(scan[upper])) upper--;
+                }
+                if (lower >= upper) return;
+
+                try
+                {
+                    for (var match = regex.Match(scan, lower, upper - lower); match.Success; match = match.NextMatch())
+                    {
+                        token.ThrowIfCancellationRequested();
+                        CheckDuration();
+                        if (match.Length == 0) continue;
+                        int first = map is null ? match.Index : map[match.Index];
+                        int last = map is null ? match.Index + match.Length : map[match.Index + match.Length];
+                        if (first < span.Start || last > span.End || last <= first || !Boundary(source.Text, first, ref elements) ||
+                            !Boundary(source.Text, last, ref elements)) continue;
+                        if (formatted is not null)
+                        {
+                            while (formatIndex < formatted.Count && formatted[formatIndex].End <= first) formatIndex++;
+                            if (formatIndex == formatted.Count) break;
+                            var format = formatted[formatIndex];
+                            if (first < format.Start || last > format.End) continue;
+                        }
+                        Add(first, last);
+                    }
+                }
+                catch (RegexMatchTimeoutException)
+                {
+                    throw new InvalidOperationException("此表达式的匹配超时，请缩小查找范围或简化表达式。");
                 }
             }
-            catch (RegexMatchTimeoutException)
+
+            int FoldedOffset(int offset)
             {
-                throw new InvalidOperationException("此表达式的匹配超时，请缩小查找范围或简化表达式。");
+                if (map is null) return offset;
+                if (offset == source.Text.Length) return map.Length - 1;
+                while (mapIndex < map.Length && map[mapIndex] != offset) mapIndex++;
+                return mapIndex;
             }
 
             void Add(int first, int last)
             {
-                if (last <= first) return;
+                token.ThrowIfCancellationRequested();
                 if (results.Count == ReplaceTextRanges.MaximumRanges)
                     throw new InvalidOperationException("结果超过 20,000 处，请缩小查找范围。");
                 string before = Context(source.Text, Math.Max(0, first - 24), first, leading: true);
@@ -232,6 +271,17 @@ public static partial class WordSdk
             }
         }
         return results.ToImmutable();
+
+        void CheckDuration()
+        {
+            if (regex is not null && options.Pattern != WordSearchPattern.Text && Stopwatch.GetElapsedTime(startTime).TotalSeconds > 4)
+                throw new InvalidOperationException("查找用时过长，请缩小查找范围或简化表达式。");
+        }
+
+        static bool WordCharacter(char value) => char.GetUnicodeCategory(value) is UnicodeCategory.UppercaseLetter or
+            UnicodeCategory.LowercaseLetter or UnicodeCategory.TitlecaseLetter or UnicodeCategory.ModifierLetter or UnicodeCategory.OtherLetter or
+            UnicodeCategory.DecimalDigitNumber or UnicodeCategory.LetterNumber or UnicodeCategory.OtherNumber or
+            UnicodeCategory.NonSpacingMark or UnicodeCategory.SpacingCombiningMark or UnicodeCategory.EnclosingMark || value == '_';
     }
 
     private static string Context(string text, int start, int end, bool leading)
@@ -327,11 +377,11 @@ public static partial class WordSdk
         return Array.BinarySearch(elements, offset) >= 0;
     }
 
-    private static Dictionary<Guid, (int Start, int End)> SelectionRanges(TextDocument document, WordSearchSelection range)
+    private static Dictionary<Guid, List<WordParagraphSpan>> SelectionRanges(TextDocument document, WordSearchSelection range)
     {
         ArgumentNullException.ThrowIfNull(range.Start);
         ArgumentNullException.ThrowIfNull(range.End);
-        var results = new Dictionary<Guid, (int, int)>();
+        var results = new Dictionary<Guid, List<WordParagraphSpan>>();
         bool inside = false;
         foreach (var paragraph in ParagraphsInReadingOrder(document))
         {
@@ -343,7 +393,7 @@ public static partial class WordSdk
             if (first < 0 || last < first || last > text.Length) break;
             int[]? elements = null;
             if (!Boundary(text, first, ref elements) || !Boundary(text, last, ref elements)) break;
-            results[paragraph.Id] = (first, last);
+            results[paragraph.Id] = [new(first, last)];
             if (paragraph.Id == range.End.ParagraphId) return results;
         }
         throw new ArgumentException("所选文字范围无效。", nameof(range));

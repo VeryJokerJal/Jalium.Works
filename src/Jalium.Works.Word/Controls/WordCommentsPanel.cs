@@ -46,6 +46,12 @@ public sealed class WordCommentsPanel : Control
 
     internal void Select(Guid id) => _model.Selected = _model.Items.FirstOrDefault(item => item.Thread.Id == id);
 
+    internal void RevealSearchThread(Guid id)
+    {
+        if (_model.Selected?.Thread.Id == id || _model.Draft.Length == 0) Select(id);
+        else Message = "请先提交当前批注草稿，再定位匹配。";
+    }
+
     internal void ClearDraft() => _model.Draft = "";
 
     internal string Message { set => _model.Status = value; }

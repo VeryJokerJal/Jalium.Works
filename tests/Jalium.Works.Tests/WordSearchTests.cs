@@ -157,4 +157,104 @@ public sealed class WordSearchTests
     }
 
     private static WorksSession Open(TextParagraph paragraph) => WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+
+    [Theory]
+    [InlineData("aa", WordSearchPattern.Text)]
+    [InlineData("a*", WordSearchPattern.Wildcard)]
+    [InlineData("a+", WordSearchPattern.RegularExpression)]
+    public async Task DisjointScopesStartEachPatternInsideTheSelectedText(string query, WordSearchPattern pattern)
+    {
+        var paragraph = TextParagraph.Create("aaaaa ignored aaaaa");
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var selection = page.SelectText([
+            new(new(paragraph.Id, 1), new(paragraph.Id, 3)),
+            new(new(paragraph.Id, 15), new(paragraph.Id, 17))
+        ]);
+        var options = new WordSearchOptions(query, pattern) { PageSelection = selection };
+        var found = WordSdk.Find(word, options);
+        Assert.Equal(new[] { 1, 15 }, found.Matches.Select(match => match.Start));
+        Assert.All(found.Matches, hit => Assert.Equal("aa", hit.Text));
+
+        var preview = WordSdk.PreviewReplace(word, options, "Z");
+        Assert.Equal(2, preview.ChangeCount);
+        Assert.Equal(found.Matches, preview.Replacements.Select(row => row.Match));
+        Assert.True(WordSdk.ApplyReplace(word, preview).Changed);
+        Assert.Equal("aZaa ignored aZaa", WordSdk.GetDocument(word).Paragraphs.Single().Text);
+        Assert.True(word.Undo());
+        Assert.Equal(paragraph.Text, WordSdk.GetDocument(word).Paragraphs.Single().Text);
+        Assert.False(word.Undo());
+    }
+
+    [Fact]
+    public async Task FoldedMatchesAtSelectionBoundariesRespectWholeWordRules()
+    {
+        const string source = "XＡＡ ＡＡＹ ＡＡ";
+        var paragraph = TextParagraph.Create(source);
+        await using var word = WordSdk.FromDocument(new(Guid.NewGuid(), [paragraph], new()));
+        var layout = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var selection = layout.SelectText([
+            new(new(paragraph.Id, 1), new(paragraph.Id, 3)),
+            new(new(paragraph.Id, 4), new(paragraph.Id, 6)),
+            new(new(paragraph.Id, 8), new(paragraph.Id, 10))
+        ]);
+        var options = new WordSearchOptions("AA", MatchWholeWord: true, IgnoreWidth: true) { PageSelection = selection };
+        var hit = Assert.Single(WordSdk.Find(word, options).Matches);
+        Assert.Equal(8, hit.Start);
+        Assert.Equal("ＡＡ", hit.Text);
+        Assert.Equal(3, WordSdk.Find(word, options with { MatchWholeWord = false }).Matches.Length);
+    }
+
+    [Fact]
+    public async Task PageRangesReplaceExactBodyAndTableMatchesAcrossMultiplePagesInOneEdit()
+    {
+        var start = TextParagraph.Create("tag");
+        var skipped = TextParagraph.Create("tag") with { Pagination = new(PageBreakBefore: true) };
+        var last = TextParagraph.Create("tag") with { Pagination = new(PageBreakBefore: true) };
+        var left = TextParagraph.Create("tag one");
+        var right = TextParagraph.Create("tag two");
+        var firstTable = new TextTable(Guid.NewGuid(), start.Id, [120], [new(Guid.NewGuid(), [new(Guid.NewGuid(), [left])])]);
+        var nextTable = new TextTable(Guid.NewGuid(), last.Id, [120], [new(Guid.NewGuid(), [new(Guid.NewGuid(), [right])])]);
+        var original = new TextDocument(Guid.NewGuid(), [start, skipped, last], new()) { Tables = [firstTable, nextTable] };
+        await using var word = WordSdk.FromDocument(original);
+        var layout = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var selection = layout.SelectText([
+            new(new(start.Id, 0), new(left.Id, 3)),
+            new(new(last.Id, 0), new(right.Id, 3))
+        ]);
+        var preview = WordSdk.PreviewReplace(word, new("tag") { PageSelection = selection }, "Done");
+        Assert.Equal(new[] { start.Id, left.Id, last.Id, right.Id }, preview.Replacements.Select(row => row.Match.Location.ParagraphId!.Value));
+        Assert.Equal(4, preview.ChangeCount);
+        Assert.True(WordSdk.ApplyReplace(word, preview).Changed);
+
+        var changed = WordSdk.GetDocument(word);
+        Assert.Equal(new[] { "Done", "tag", "Done" }, changed.Paragraphs.Select(para => para.Text));
+        Assert.Equal("Done one", changed.Tables[0].Rows[0].Cells[0].Paragraphs[0].Text);
+        Assert.Equal("Done two", changed.Tables[1].Rows[0].Cells[0].Paragraphs[0].Text);
+        Assert.True(word.Undo());
+        var restored = WordSdk.GetDocument(word);
+        Assert.Equal(original.Paragraphs, restored.Paragraphs);
+        Assert.Equal(original.Tables, restored.Tables);
+        Assert.False(word.Undo());
+    }
+
+    [Fact]
+    public async Task AReplacementPreviewAndPageSelectionRejectUnrelatedSnapshotsWithTheSameIdentity()
+    {
+        var first = TextParagraph.Create("replace me");
+        var document = new TextDocument(Guid.NewGuid(), [first], new());
+        await using var word = WordSdk.FromDocument(document);
+        await using var other = WordSdk.FromDocument(document with { Page = new(450, 550, 36, 36, 36, 36) });
+        Assert.Equal(word.DocumentId, other.DocumentId);
+        Assert.Equal(word.GetSnapshot().Revision, other.GetSnapshot().Revision);
+
+        var layout = await WordSdk.GetPageTextLayoutAsync(word, 1);
+        var selection = layout.SelectText([new(new(first.Id, 0), new(first.Id, 7))]);
+        var options = new WordSearchOptions("replace") { PageSelection = selection };
+        var preview = WordSdk.PreviewReplace(word, options, "changed");
+        Assert.Throws<EditConflictException>(() => WordSdk.Find(other, options));
+        Assert.Throws<EditConflictException>(() => WordSdk.ApplyReplace(other, preview));
+        Assert.Equal(first.Text, WordSdk.GetDocument(other).Paragraphs.Single().Text);
+        Assert.False(other.Undo());
+    }
 }

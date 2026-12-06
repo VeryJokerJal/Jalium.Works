@@ -197,6 +197,18 @@ WordSdk.ApplyReplace(session, preview);
 
 普通文字、`*` 与 `?` 通配符和 .NET 正则表达式都使用字面替换。开启全半角匹配时，正则针对已折叠的英文字符、空格和片假名编写，返回的匹配仍是源文本。每个匹配位于一个段落或附属内容的文字片段内。批量操作可同时更新多处段落和多个表格。域、结构化对象和受限制的文字会在预览中标明原因。文档修订变化会使预览失效，成功的批量替换对应一个撤销步骤。
 
+在 Word 的连续编辑和页面视图中，可用 `Ctrl+F` 查找或用 `Ctrl+H` 打开替换。页面视图也提供「查找」按钮。结果将命中文字与前后文分开显示。点击正文或单元格结果可定位具体文字，位于表格中的命中使用固定页面显示。选择「当前选区」后，搜索以打开查找时的选区为准，支持跨页、矩形和多段选区。修订变化后可重新选择范围。
+
+在 SDK 中，可把 `WordPageTextLayout` 创建的选区交给 `PageSelection`。相邻或重叠的范围按并集计算，分开的范围独立匹配。全字匹配同时核对源文本边界，返回原文中的 UTF-16 偏移。
+
+```csharp
+var page = await WordSdk.GetPageTextLayoutAsync(session, 1);
+var selection = page.SelectRectangle(new LayoutRect(72, 96, 180, 56));
+var options = new WordSearchOptions("草稿") { PageSelection = selection };
+var preview = WordSdk.PreviewReplace(session, options, "终稿");
+WordSdk.ApplyReplace(session, preview);
+```
+
 ## JWORK 保留原件的模式升级
 
 `WorksSdk.PreviewNativeMigrationAsync` 返回文件的包模式、模型模式和输入摘要。`UpgradeNativeAsync` 复核原件后在新的目标路径原子生成升级副本。旧包可正常读取。保存编辑过的旧包时，用 `WorksSession.PreviewSave(path).RequiresNewDestination` 判断是否需要新路径。未知包版本、未知模型字段和重复 JSON 成员会返回诊断，保护原内容。

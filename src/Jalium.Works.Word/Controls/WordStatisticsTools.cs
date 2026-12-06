@@ -17,7 +17,14 @@ public partial class WordEditor
     protected override void OnPreviewKeyDown(KeyEventArgs e)
     {
         base.OnPreviewKeyDown(e);
-        if (e.Handled || !CanShowStatistics) return;
+        if (e.Handled) return;
+        if (!HasInputComposition && e.KeyboardModifiers == ModifierKeys.Control && e.Key is Key.F or Key.H)
+        {
+            OpenSearch(replace: e.Key == Key.H);
+            e.Handled = true;
+            return;
+        }
+        if (!CanShowStatistics) return;
         if (e.Key == Key.G && e.KeyboardModifiers == (ModifierKeys.Control | ModifierKeys.Shift))
         {
             ToggleStatistics();
@@ -38,7 +45,7 @@ public partial class WordEditor
 
     private WordPageTextSelection? CaptureStatisticsSelection(DocumentSnapshot snapshot)
     {
-        if (IsPageViewOpen) return _pageView?.StatisticsSelection(snapshot);
+        if (IsPageViewOpen) return _pageView?.CurrentTextSelection(snapshot);
         return CaptureSearchSelection((TextDocument)snapshot.Document) is { Start: var start, End: var end }
             ? new(snapshot, [new(start, end)])
             : null;

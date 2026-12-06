@@ -344,14 +344,20 @@ public partial class WordEditor : DocumentPane
         QueueRestoredView();
     }
 
-    public override void Find()
+    public override void Find() => OpenSearch(replace: false);
+
+    /// <summary>Opens the Word find-and-replace pane in the current editing or page view.</summary>
+    public void FindAndReplace() => OpenSearch(replace: true);
+
+    private void OpenSearch(bool replace)
     {
-        if (Session?.Snapshot.Document is not TextDocument document) return;
-        var selection = CaptureSearchSelection(document);
-        if (!TryCommitPendingInput()) return;
-        ClosePageView(restoreFocus: false);
+        if (Session?.Snapshot is not { Document: TextDocument document } snapshot || _searchPane is null) return;
+        var selection = IsPageViewOpen ? null : CaptureSearchSelection(document);
+        var pageSelection = IsPageViewOpen && !_showingMergePreview ? _pageView?.CurrentTextSelection(snapshot) : null;
+        if (!TryCommitPendingInput() || Session?.Snapshot is not { } current) return;
+        if (_showingMergePreview) ClosePageView(restoreFocus: false);
         CloseOutline();
-        _tools.Search.Open(selection, Session.Snapshot.Revision);
+        _tools.Search.Open(selection, pageSelection, current.Revision, replace);
         _searchBox?.Focus();
         _searchBox?.SelectAll();
     }
@@ -370,15 +376,17 @@ public partial class WordEditor : DocumentPane
         return _tools.PageBands.Commit() && _tools.Pictures.Commit();
     }
 
-    private void OpenPageView()
+    private void OpenPageView() => ShowPageView(focus: true);
+
+    private bool ShowPageView(bool focus)
     {
-        if (_pageView is not { } pageView || Session is not { } session || IsPageViewOpen) return;
-        if (!TryCommitPendingInput()) return;
+        if (_pageView is not { } pageView || Session is not { } session || IsPageViewOpen || !TryCommitPendingInput()) return false;
         CloseProofing();
         SetPageViewOpen(true);
         pageView.SetSnapshot(session.Snapshot);
-        pageView.Focus();
+        if (focus) pageView.Focus();
         _tools.Refresh();
+        return true;
     }
 
     private void DismissPageView(object? sender, EventArgs args)
@@ -958,6 +966,7 @@ public partial class WordEditor : DocumentPane
         _tools.MailMerge.Dispose();
         _tools.Figures.Dispose();
         _tools.Search.Dispose();
+        _searchLocation.Dispose();
         _tools.Statistics.Dispose();
         _statisticsPane = null;
         if (_pageView is not null)

@@ -13,9 +13,11 @@ public sealed record WordNoteAction(WordNoteActionKind Kind, TextNoteKind NoteKi
     string? Body = null, TextNoteSettings? Settings = null);
 
 /// <summary>A lookless editor and navigator for Word footnotes and endnotes.</summary>
+[TemplatePart(Name = "PART_NoteBody", Type = typeof(TextBox))]
 public sealed class WordNotesPanel : Control
 {
     private readonly NoteModel _model;
+    private TextBox? _noteBody;
 
     static WordNotesPanel() => DefaultStyleKeyProperty.OverrideMetadata(typeof(WordNotesPanel), new FrameworkPropertyMetadata(typeof(WordNotesPanel)));
 
@@ -37,10 +39,29 @@ public sealed class WordNotesPanel : Control
     {
         base.OnApplyTemplate();
         if (GetTemplateChild("PART_NotesSurface") is FrameworkElement surface) surface.DataContext = _model;
+        _noteBody = GetTemplateChild("PART_NoteBody") as TextBox;
     }
 
     internal string Status { set => _model.Status = value; }
     internal void Select(Guid id) => _model.Selected = _model.Rows.FirstOrDefault(row => row.Entry.Note.Id == id);
+
+    internal void RevealSearchNote(Guid id, TextNoteKind kind, int start, int length)
+    {
+        if (_model.HasDraft)
+        {
+            Status = "请先保存当前注释草稿，再定位匹配。";
+            return;
+        }
+        if ((_model.Footnotes ? TextNoteKind.Footnote : TextNoteKind.Endnote) != kind) _model.Switch.Execute(kind.ToString());
+        Select(id);
+        if (_model.Selected?.Entry.Note is not { } note || _model.Draft != note.Body) return;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            if (_model.Selected?.Entry.Note != note || _noteBody is not { } body || body.Text != note.Body ||
+                start < 0 || length <= 0 || start > body.Text.Length - length) return;
+            body.Select(start, length);
+        });
+    }
 
     private sealed record NoteRow(TextNoteEntry Entry, string Snippet)
     {
@@ -105,7 +126,9 @@ public sealed class WordNotesPanel : Control
         public int Restart { get => _restart; set => Set(ref _restart, value); }
         public string Start { get => _start; set => Set(ref _start, value); }
         public bool Separator { get => _separator; set => Set(ref _separator, value); }
+        internal bool HasDraft => Selected is { } row ? Draft != row.Entry.Note.Body : _draftNew && Draft.Length != 0;
         public bool CanModify => _owner.CanModify;
+        public bool IsReadOnly => !CanModify;
         public bool ShowSettings => _showSettings;
         public bool Footnotes => _kind == TextNoteKind.Footnote;
         public bool Endnotes => !Footnotes;
@@ -160,6 +183,7 @@ public sealed class WordNotesPanel : Control
 
         internal void Requery()
         {
+            Notify(nameof(IsReadOnly));
             New.Requery(); Save.Requery(); Delete.Requery(); LocateReference.Requery(); LocateBody.Requery(); ApplySettings.Requery();
             Notify(nameof(CanModify)); Notify(nameof(SaveText)); Notify(nameof(DraftTitle)); Notify(nameof(SelectedVisible)); Notify(nameof(DraftVisible));
         }

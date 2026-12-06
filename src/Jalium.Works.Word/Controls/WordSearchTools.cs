@@ -2,6 +2,7 @@ using Jalium.UI;
 using Jalium.UI.Controls;
 using Jalium.UI.Input;
 using Jalium.Works.Engine;
+using Jalium.Works.Output;
 using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
@@ -17,6 +18,7 @@ public partial class WordEditor
         _searchResults = GetTemplateChild("PART_SearchResults") as ListBox;
     }
 
+    private readonly LatestUiRequest _searchLocation = new();
     private FrameworkElement? _searchPane;
     private ListBox? _searchResults;
 
@@ -48,28 +50,89 @@ public partial class WordEditor
         }
     }
 
+    private void ClearSearchLocation()
+    {
+        _searchLocation.Cancel();
+        _pageView?.ClearSearchRange();
+    }
+
     private void RevealSearchMatch(WordSearchMatch match)
     {
+        ClearSearchLocation();
+        if (Session?.Snapshot is not { Document: TextDocument } snapshot) return;
         var location = match.Location;
-        if (location.Story == WordSearchStory.Body && location.ParagraphId is { } id)
+        var story = location.Story;
+        if (story is WordSearchStory.Body or WordSearchStory.TableCell && location.ParagraphId is { } id)
         {
-            NavigateTo(id, match.Start, match.Text.Length, keepSearch: true);
+            var range = new WordTextRange(new(id, match.Start), new(id, match.Start + match.Text.Length));
+            if (!IsPageViewOpen && story == WordSearchStory.Body &&
+                NavigateTo(range.Start, range.End, keepSearch: true)) return;
+            // The inline table view is drawn as a retained scene. The fixed page has exact text geometry.
+            if (!IsPageViewOpen && !ShowPageView(focus: false)) return;
+            if (_pageView is not { } view || !ReferenceEquals(Session?.Snapshot, snapshot)) return;
+            if (!view.TryShowSearchRange(snapshot, range))
+                _ = RevealSearchPageAsync(snapshot, view, match, range, new(id, match.Start));
             return;
         }
-        if (location.Story == WordSearchStory.TableCell && location.TableId is { } table && location.CellId is { } cell &&
-            _editor is WordTextCanvas canvas && canvas.LocateInlineCell(table, cell) is { } placement && TryCommitInlineCell())
+
+        if (story is WordSearchStory.Footnote or WordSearchStory.Endnote && location.ItemId is { } note)
         {
-            SelectBodyCell(placement.Cell);
-            canvas.BringIntoView(placement.Bounds);
+            if (NotesVisibility != Visibility.Visible) ToggleNotes();
+            _notes?.RevealSearchNote(note, story == WordSearchStory.Footnote ? TextNoteKind.Footnote : TextNoteKind.Endnote,
+                match.Start, match.Text.Length);
+            if (IsPageViewOpen && _pageView is { } view)
+                _ = RevealSearchPageAsync(snapshot, view, match, null, new(note, 0, WordAnchorKind.NoteContent));
             return;
         }
-        if (location.ParagraphId is { } anchor) NavigateTo(anchor, location.AnchorOffset, 0, keepSearch: true);
+
+        if (story == WordSearchStory.Comment && location.ContainerId is { } thread)
+        {
+            if (CommentVisibility != Visibility.Visible) ToggleComments();
+            _comments?.RevealSearchThread(thread);
+        }
+
+        if (location.ParagraphId is not { } anchor) return;
+        if (!IsPageViewOpen) NavigateTo(anchor, location.AnchorOffset, 0, keepSearch: true);
+        else if (_pageView is { } view)
+            _ = RevealSearchPageAsync(snapshot, view, match, null, new(anchor, location.AnchorOffset));
+    }
+
+    private async Task RevealSearchPageAsync(DocumentSnapshot snapshot, WordPageView view, WordSearchMatch match,
+        WordTextRange? range, WordLayoutAnchor anchor)
+    {
+        using var request = _searchLocation.Begin();
+        if (request is null) return;
+        bool showHidden = view.ShowsHiddenText;
+        try
+        {
+            var layout = await DocumentOutput.LocateWordAnchorsAsync(snapshot, [anchor], request.Token, showHidden).ConfigureAwait(false);
+            await UiState.PublishAsync(Dispatcher, request, () =>
+            {
+                if (!IsPageViewOpen || !ReferenceEquals(_pageView, view) || !ReferenceEquals(Session?.Snapshot, snapshot) ||
+                    _tools.Search.Selected?.Match != match) return;
+                if (view.ShowsHiddenText != showHidden)
+                {
+                    RevealSearchMatch(match);
+                    return;
+                }
+                if (!layout.Locations.TryGetValue(anchor, out var page)) return;
+                if (range is null) view.NavigateOutlinePage(page.Page);
+                else view.ShowSearchRange(snapshot, range, page.Page);
+            }).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (request.Token.IsCancellationRequested) { }
+        catch (Exception error) when (error is not OutOfMemoryException)
+        {
+            await UiState.PublishAsync(Dispatcher, request, () => _tools.Search.LocationError(error.Message)).ConfigureAwait(false);
+        }
     }
 
     private sealed record SearchRow(WordSearchMatch Match, WordReplacement? Replacement)
     {
         public string Label => Match.Location.Label;
-        public string Excerpt => Display(Match.Before + Match.Text + Match.After);
+        public string Before => Display(Match.Before);
+        public string Found => Display(Match.Text);
+        public string After => Display(Match.After);
         public Visibility PreviewVisibility => UiState.Visible(Replacement is not null);
         public string Outcome => Replacement is not { } item ? "" : item.BlockedReason ??
             (item.WillChange ? item.Replacement.Length == 0 ? "移除这段文字" : $"换成  {Display(item.Replacement)}" : "文字相同");
@@ -89,6 +152,7 @@ public partial class WordEditor
         private WordSearchPattern _pattern;
         private WordSearchScope _scope = WordSearchScope.All;
         private WordSearchSelection? _selection;
+        private WordPageTextSelection? _pageSelection;
         private long _selectionRevision = -1, _revision = -1;
         private bool _open, _showOptions, _showReplace, _busy, _matchCase, _wholeWord, _ignoreWidth, _selectionOnly, _bold, _italic, _underline;
         private bool _updatingRows, _applying;
@@ -102,7 +166,7 @@ public partial class WordEditor
             _owner = owner;
             Dismiss = new(() => Close());
             ShowFind = new(() => SetReplace(false));
-            ShowReplace = new(() => SetReplace(true), () => owner.CanEdit);
+            ShowReplace = new(() => SetReplace(true), () => CanReplace);
             ToggleOptions = new(() => ShowOptions(!_showOptions));
             Previous = new(() => Step(-1), () => Rows.Length > 0);
             Next = new(() => Step(1), () => Rows.Length > 0);
@@ -113,10 +177,10 @@ public partial class WordEditor
                 Notify(nameof(TextPattern)); Notify(nameof(WildcardPattern)); Notify(nameof(RegexPattern)); Notify(nameof(QueryHint));
                 Changed();
             });
-            Preview = new(() => { ShowOptions(false); _ = SearchAsync(preview: true); }, () => owner.CanEdit && HasQuery && !_busy);
-            Confirm = new(() => { if (_preview is { } preview) Apply(preview); }, () => owner.CanEdit && _preview?.ChangeCount > 0 && !_busy);
+            Preview = new(() => { ShowOptions(false); _ = SearchAsync(preview: true); }, () => CanReplace && HasQuery && !_busy);
+            Confirm = new(() => { if (_preview is { } preview) Apply(preview); }, () => CanReplace && _preview?.ChangeCount > 0 && !_busy);
             ConfirmSelected = new(() => _ = SearchAsync(preview: true, only: Selected?.Match),
-                () => owner.CanEdit && !_busy && Selected?.Replacement is { WillChange: true });
+                () => CanReplace && !_busy && Selected?.Replacement is { WillChange: true });
             Clear = new(() => { Query = ""; owner._searchBox?.Focus(); }, () => Query.Length > 0);
         }
 
@@ -169,7 +233,7 @@ public partial class WordEditor
         public bool FindCurrent => !_showReplace;
         public bool ReplaceCurrent => _showReplace;
         public bool IsOpen => _open;
-        public Visibility Visibility => UiState.Visible(_open && !_owner.IsPageViewOpen);
+        public Visibility Visibility => UiState.Visible(_open);
         public Visibility OptionsVisibility => UiState.Visible(_showOptions);
         public Visibility ReplacementVisibility => UiState.Visible(_showReplace);
         public Visibility ConfirmVisibility => UiState.Visible(_preview is not null);
@@ -183,6 +247,7 @@ public partial class WordEditor
         public string EmptyDetail => HasQuery ? "可以调整关键词或查找范围。" : "输入关键词，或在查找选项中指定文字格式。";
         public string ConfirmLabel => $"替换 {_preview?.ChangeCount ?? 0:N0} 处";
         private bool HasQuery => Query.Length > 0 || Bold || Italic || Underline;
+        private bool CanReplace => _owner.Session is { IsReadOnly: false } && !_owner._showingMergePreview;
 
         public SearchRow? Selected
         {
@@ -191,15 +256,18 @@ public partial class WordEditor
             {
                 if (!Set(ref _selected, value)) return;
                 ConfirmSelected.Requery();
+                if (value is null) _owner.ClearSearchLocation();
                 if (_updatingRows || value is null || _owner.Session?.Snapshot.Revision != _revision) return;
                 _owner.RevealSearchMatch(value.Match);
             }
         }
 
-        internal void Open(WordSearchSelection? selection, long revision)
+        internal void Open(WordSearchSelection? selection, WordPageTextSelection? pageSelection, long revision, bool replace)
         {
             _selection = selection;
+            _pageSelection = pageSelection;
             _selectionRevision = revision;
+            if (replace && CanReplace) SetReplace(true);
             if (!_open)
             {
                 _open = true;
@@ -215,18 +283,17 @@ public partial class WordEditor
             if (!_open) return;
             _open = false;
             _latest.Cancel();
+            _selection = null;
+            _pageSelection = null;
             ClearResults();
             Notify(nameof(IsOpen));
             Notify(nameof(Visibility));
             if (restoreFocus) _owner.Activate();
         }
 
-        internal void RefreshMode()
-        {
-            Notify(nameof(Visibility));
-            if (_owner.IsPageViewOpen) _latest.Cancel();
-            else if (_open) Changed();
-        }
+        internal void RefreshMode() => _owner.ClearSearchLocation();
+
+        internal void LocationError(string message) => Status = $"无法定位当前匹配。{message}";
 
         internal void Refresh(long revision)
         {
@@ -276,22 +343,24 @@ public partial class WordEditor
             _latest.Cancel();
             ClearResults();
             Status = "";
-            if (_open && !_owner.IsPageViewOpen && HasQuery) _ = SearchAsync(preview: false, delay: true);
+            if (_open && HasQuery) _ = SearchAsync(preview: false, delay: true);
         }
 
         private async Task SearchAsync(bool preview, bool delay = false, WordSearchMatch? only = null, string? completed = null)
         {
             if (_owner.Session is not { } session || !HasQuery) return;
-            if (_selectionOnly && (_selection is null || session.Snapshot.Revision != _selectionRevision))
+            if (_selectionOnly && (_selection is null && _pageSelection is null || session.Snapshot.Revision != _selectionRevision ||
+                _pageSelection is { } pinned && pinned.Revision != _selectionRevision))
             {
-                Status = "请先在正文或表格中选择文字，再按 Ctrl+F。";
+                Status = "请先在正文、表格或页面视图中选择文字，再打开查找。";
                 return;
             }
             var snapshot = session.Snapshot;
             _revision = snapshot.Revision;
             var options = new WordSearchOptions(Query, _pattern, _scope, MatchCase, WholeWord, IgnoreWidth,
                 Bold || Italic || Underline ? new(Bold ? true : null, Italic ? true : null, Underline ? true : null) : null,
-                _selectionOnly ? _selection : null);
+                _selectionOnly ? _selection : null)
+            { PageSelection = _selectionOnly ? _pageSelection : null };
             string replacement = Replacement;
             using var request = _latest.Begin();
             if (request is null) return;
@@ -350,7 +419,7 @@ public partial class WordEditor
 
         private void Apply(WordReplacePreview preview)
         {
-            if (preview.Edit is not { } edit || _owner.Session is not { } session || !_owner.TryCommitPendingInput()) return;
+            if (!CanReplace || preview.Edit is not { } edit || _owner.Session is not { } session || !_owner.TryCommitPendingInput()) return;
             try
             {
                 var snapshot = session.Snapshot;

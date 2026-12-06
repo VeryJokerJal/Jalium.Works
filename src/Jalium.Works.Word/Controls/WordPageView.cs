@@ -360,6 +360,7 @@ public sealed partial class WordPageView : Control, IDisposable
         ResetTextPage();
         _showHiddenText = false;
         _restoreFormattingSelection = [];
+        ClearSearchRange();
         _tools.Character.NotifyHiddenVisibility();
         _pages = null;
         _printJob = null;
@@ -394,7 +395,7 @@ public sealed partial class WordPageView : Control, IDisposable
     {
         private string _pageNumber = "", _pageCount = "", _pageLabel = "分页页面", _paperSize = "", _message = "";
         private BitmapImage? _image;
-        private Geometry? _selectionGeometry, _caretGeometry, _rectangleGeometry;
+        private Geometry? _selectionGeometry, _caretGeometry, _rectangleGeometry, _searchGeometry;
         private double _width, _height;
         private string _sideDetails = "";
         private bool _showCopy = true;
@@ -410,6 +411,7 @@ public sealed partial class WordPageView : Control, IDisposable
             Next = new(() => owner.BrowsePage(owner._page + 1), () => owner._page + 1 < owner.PageCount);
             Dismiss = new(() => owner.Dismissed?.Invoke(owner, EventArgs.Empty));
             ShowStatistics = new(() => owner.EditingHost?.ToggleStatistics(), () => StatisticsVisibility == Visibility.Visible);
+            FindText = new(() => owner.EditingHost?.Find(), () => FindVisibility == Visibility.Visible);
             CopySelection = new(owner.CopySelection, () => owner.CanCopySelection);
             ToggleRectangle = new(owner.ToggleRectangleSelection, () => owner._textLayout is not null && PageImage is not null);
         }
@@ -431,6 +433,8 @@ public sealed partial class WordPageView : Control, IDisposable
         public WorksCommand Next { get; }
         public WorksCommand Dismiss { get; }
         public WorksCommand ShowStatistics { get; }
+        public WorksCommand FindText { get; }
+        public Visibility FindVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost is not null && _owner._snapshot is not null);
         public Visibility StatisticsVisibility => UiState.Visible(_owner._printJob is null && _owner.EditingHost?.CanShowStatistics == true);
         public WorksCommand CopySelection { get; }
         public WorksCommand ToggleRectangle { get; }
@@ -439,6 +443,7 @@ public sealed partial class WordPageView : Control, IDisposable
         public string CopyHint => _owner._multipleSelection is { IsEmpty: false } selection
             ? $"复制 {selection.Ranges.Length:N0} 段选区（Ctrl+C）" : "复制页面选区（Ctrl+C）";
         public Geometry? SelectionGeometry { get => _selectionGeometry; set => Set(ref _selectionGeometry, value); }
+        public Geometry? SearchGeometry { get => _searchGeometry; set => Set(ref _searchGeometry, value); }
         public Geometry? CaretGeometry { get => _caretGeometry; set => Set(ref _caretGeometry, value); }
         public Geometry? RectangleGeometry { get => _rectangleGeometry; set => Set(ref _rectangleGeometry, value); }
         public string PageNumber { get => _pageNumber; set => Set(ref _pageNumber, value); }
@@ -493,6 +498,8 @@ public sealed partial class WordPageView : Control, IDisposable
             ToggleEdit.Requery();
             Notify(nameof(StatisticsVisibility));
             ShowStatistics.Requery();
+            Notify(nameof(FindVisibility));
+            FindText.Requery();
             Character.EditingChanged();
         }
     }

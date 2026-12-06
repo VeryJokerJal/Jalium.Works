@@ -12,14 +12,14 @@ internal sealed record WordAnchorLayout(int PageCount, ImmutableDictionary<WordL
 public static partial class DocumentOutput
 {
     internal static async Task<WordAnchorLayout> LocateWordAnchorsAsync(DocumentSnapshot snapshot,
-        IEnumerable<WordLayoutAnchor> anchors, CancellationToken cancellationToken)
+        IEnumerable<WordLayoutAnchor> anchors, CancellationToken cancellationToken, bool showHiddenText = false)
     {
         if (snapshot.Document is not TextDocument document)
             throw new ArgumentException("仅文字文档支持段落导航。", nameof(snapshot));
         var locator = new WordAnchorLocator(anchors);
         return await Task.Run(() =>
         {
-            using var renderer = new PageRenderer(snapshot, cancellationToken);
+            using var renderer = new PageRenderer(snapshot, cancellationToken) { ShowHiddenWordText = showHiddenText };
             int pages = renderer.LocateWordAnchors(document, locator);
             return new WordAnchorLayout(pages, locator.Complete());
         }, cancellationToken).ConfigureAwait(false);

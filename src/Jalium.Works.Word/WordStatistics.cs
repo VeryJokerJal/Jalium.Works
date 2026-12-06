@@ -51,7 +51,7 @@ internal static class WordStatisticsCalculator
         WordPageTextSelection? selection, CultureInfo culture, CancellationToken token)
     {
         var source = selection is null ? null : new WordPageTextLayout.TextSource(document, token);
-        var ranges = source is null ? null : SelectedSpans(source, selection!, token);
+        var ranges = source is null ? null : WordSelectionSpans.Project(source, selection!, token);
         var paragraphs = source?.Paragraphs ?? new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs);
         var text = CountText(document, paragraphs, options, ranges, token);
         int pages = 0;
@@ -75,7 +75,7 @@ internal static class WordStatisticsCalculator
         CountText(document, new TextTableHierarchy(document.Tables).BodyParagraphs(document.Paragraphs), new(), null, token);
 
     private static TextTotals CountText(TextDocument document, IEnumerable<TextParagraph> paragraphs, WordStatisticsOptions options,
-        Dictionary<Guid, List<Span>>? selection, CancellationToken token)
+        Dictionary<Guid, List<WordParagraphSpan>>? selection, CancellationToken token)
     {
         var counter = new Counter(options.CountHanAsWords, token);
         var notes = options.IncludeFootnotes || options.IncludeEndnotes
@@ -88,7 +88,7 @@ internal static class WordStatisticsCalculator
         foreach (var paragraph in paragraphs)
         {
             token.ThrowIfCancellationRequested();
-            List<Span>? spans = null;
+            List<WordParagraphSpan>? spans = null;
             if (selection is not null && !selection.TryGetValue(paragraph.Id, out spans)) continue;
 
             var inherited = styles?.ForParagraph(paragraph, cellStyles?.GetValueOrDefault(paragraph.Id));
@@ -103,7 +103,7 @@ internal static class WordStatisticsCalculator
             if (notes is null) continue;
             foreach (var note in notes[paragraph.Id])
             {
-                if (spans is not null && !spans.Any(span => span.ContainsAnchor(note.Offset, length))) continue;
+                if (spans is not null && !spans.Any(span => ContainsAnchor(span, note.Offset, length))) continue;
                 ReadOnlySpan<char> body = note.Body;
                 while (true)
                 {
@@ -120,7 +120,7 @@ internal static class WordStatisticsCalculator
                 }
             }
 
-            void CountSpan(Span span)
+            void CountSpan(WordParagraphSpan span)
             {
                 projected.Clear();
                 while (runIndex < paragraph.Runs.Length && runStart < span.End)
@@ -178,51 +178,11 @@ internal static class WordStatisticsCalculator
         return byParagraph;
     }
 
-    private static Dictionary<Guid, List<Span>> SelectedSpans(WordPageTextLayout.TextSource source, WordPageTextSelection selection,
-        CancellationToken token)
-    {
-        var byParagraph = new Dictionary<Guid, List<Span>>();
-        foreach (var range in selection.Ranges)
-        {
-            if (!source.Indices.TryGetValue(range.Start.ParagraphId, out int first) ||
-                !source.Indices.TryGetValue(range.End.ParagraphId, out int last)) continue;
-            var (startPoint, endPoint) = (range.Start, range.End);
-            if (first > last || first == last && startPoint.Offset > endPoint.Offset)
-                (first, last, startPoint, endPoint) = (last, first, endPoint, startPoint);
-            for (int index = first; index <= last; index++)
-            {
-                token.ThrowIfCancellationRequested();
-                var paragraph = source.Paragraphs[index];
-                int length = TextLength(paragraph);
-                int start = index == first ? Math.Clamp(startPoint.Offset, 0, length) : 0;
-                int end = index == last ? Math.Clamp(endPoint.Offset, 0, length) : length;
-                if (start == end && (length != 0 || index == last)) continue;
-                if (!byParagraph.TryGetValue(paragraph.Id, out var spans)) byParagraph.Add(paragraph.Id, spans = []);
-                spans.Add(new(start, end));
-            }
-        }
-        foreach (var spans in byParagraph.Values)
-        {
-            if (spans.Count < 2) continue;
-            spans.Sort(static (left, right) => left.Start.CompareTo(right.Start));
-            int count = 1;
-            for (int index = 1; index < spans.Count; index++)
-            {
-                var next = spans[index];
-                var previous = spans[count - 1];
-                if (next.Start <= previous.End) spans[count - 1] = previous with { End = Math.Max(previous.End, next.End) };
-                else spans[count++] = next;
-            }
-            spans.RemoveRange(count, spans.Count - count);
-        }
-        return byParagraph;
-    }
-
     private static int TextLength(TextParagraph paragraph) => paragraph.Runs.Sum(run => run.Text.Length);
 
-    private static bool Intersects(List<Span> spans, int start, int end)
+    private static bool Intersects(List<WordParagraphSpan> spans, int start, int end)
     {
-        if (start == end) return spans.Count == 1 && spans[0] == new Span(start, end);
+        if (start == end) return spans.Count == 1 && spans[0] == new WordParagraphSpan(start, end);
         int left = 0, right = spans.Count;
         while (left < right)
         {
@@ -233,11 +193,8 @@ internal static class WordStatisticsCalculator
         return left < spans.Count && spans[left].Start < end;
     }
 
-    private readonly record struct Span(int Start, int End)
-    {
-        internal bool ContainsAnchor(int offset, int length) =>
-            offset >= Start && (offset < End || offset == End && End == length);
-    }
+    private static bool ContainsAnchor(WordParagraphSpan span, int offset, int length) =>
+        offset >= span.Start && (offset < span.End || offset == span.End && span.End == length);
 
     internal readonly record struct TextTotals(long Paragraphs, long Words, long HanCharacters, long Characters, long CharactersWithoutWhitespace);
 
