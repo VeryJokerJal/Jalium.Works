@@ -13,6 +13,7 @@ public partial class WorkspaceControl : Control
     public override void OnApplyTemplate()
     {
         CancelTabDrag();
+        HideTabDragPreview();
         base.OnApplyTemplate();
         _tabItems = GetTemplateChild("PART_OpenTabs") as WorkItemsControl;
         BindTabDragParts();

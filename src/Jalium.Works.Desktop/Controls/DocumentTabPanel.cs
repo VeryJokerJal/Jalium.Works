@@ -3,19 +3,23 @@ using Jalium.UI.Controls;
 
 namespace Jalium.Works.Desktop;
 
-/// <summary>Arranges the document strip and projects a provisional order during a drag.</summary>
+/// <summary>Arranges document tabs and makes room for a tab during a drag.</summary>
 public sealed class DocumentTabPanel : Panel
 {
     private readonly Dictionary<UIElement, double> _originalPositions = new();
     private int _source = -1;
     private int _destination = -1;
+    private double _incomingWidth;
 
-    internal void PreviewOrder(int source, int destination)
+    internal void PreviewOrder(int source, int destination, double incomingWidth = 0)
     {
-        if (_source == source && _destination == destination) return;
+        if (_source == source && _destination == destination && _incomingWidth == incomingWidth) return;
+        bool widthChanged = _incomingWidth != incomingWidth;
         _source = source;
         _destination = destination;
-        InvalidateArrange();
+        _incomingWidth = incomingWidth;
+        if (widthChanged) InvalidateMeasure();
+        else InvalidateArrange();
     }
 
     // Slot detection stays in the original order, even before a pending arrange pass completes.
@@ -27,7 +31,7 @@ public sealed class DocumentTabPanel : Panel
     protected override Size MeasureOverride(Size availableSize)
     {
         var constraints = new Size(double.PositiveInfinity, availableSize.Height);
-        double width = 0, height = 0;
+        double width = _incomingWidth, height = 0;
         foreach (UIElement child in Children)
         {
             child.Measure(constraints);
@@ -54,7 +58,9 @@ public sealed class DocumentTabPanel : Panel
         {
             var child = Children[index];
             double width = child.DesiredSize.Width;
-            double shift = index != _source && index >= first && index <= last ? offset : 0;
+            double shift = 0;
+            if (_incomingWidth > 0 && index >= _destination) shift = _incomingWidth;
+            else if (index != _source && index >= first && index <= last) shift = offset;
             _originalPositions.Add(child, x);
             child.Arrange(new Rect(x + shift, 0, width, finalSize.Height));
             x += width;

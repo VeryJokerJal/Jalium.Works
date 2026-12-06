@@ -145,7 +145,8 @@
                 <widgets:WorkButton Style="{StaticResource Works.TabAction}" Icon="&#xE712;" Command="{Binding TabMenuCommand}" CommandParameter="More"
                                     IsCurrent="{Binding MoreTabMenuOpen}" AccessibleName="更多文档操作" ToolTip="更多文档操作" />
               </StackPanel>
-              <ScrollViewer x:Name="PART_TabScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+              <ScrollViewer x:Name="PART_TabScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
+                            IsOverlayScrollBarEnabled="True">
                 <widgets:WorkItemsControl x:Name="PART_OpenTabs" ItemsSource="{Binding Tabs}" ItemTemplate="{StaticResource Works.EditorTab}"
                                           automation:AutomationProperties.Name="已打开文档">
                   <ItemsControl.ItemsPanel><ItemsPanelTemplate><works:DocumentTabPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
@@ -283,7 +284,8 @@
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
             <StackPanel x:Name="PART_TabDragPreview" Visibility="Collapsed">
               <widgets:WorkButton Style="{StaticResource Works.DocumentTabButton}" Height="43" HorizontalAlignment="Left"
-                                  Icon="{Binding Icon}" Content="{Binding ViewTitle}" IsCurrent="True" Focusable="False" IsTabStop="False" />
+                                  Icon="{Binding Icon}" Content="{Binding ViewTitle}" IsCurrent="{Binding IsCurrent}"
+                                  Focusable="False" IsTabStop="False" />
               <Border x:Name="PART_TabDetachHint" HorizontalAlignment="Left" Margin="7,4,0,0" Padding="9,4"
                       Visibility="Collapsed" CornerRadius="7" BorderThickness="1"
                       BorderBrush="{DynamicResource Works.TabEdge}" Background="{DynamicResource Works.TabRail}">

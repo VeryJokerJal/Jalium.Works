@@ -29,6 +29,7 @@ public partial class WorkspaceControl
     private FrameworkElement? _tabDragPreview;
     private FrameworkElement? _tabDetachHint;
     private FrameworkElement? _emptyTabDropArea;
+    private DocumentTabPanel? _incomingTabPanel;
     private TabDrag? _tabDrag;
 
     public WorkspaceControl()
@@ -82,9 +83,8 @@ public partial class WorkspaceControl
                 CancelTabDrag();
                 return;
             }
-            var container = _tabItems!.ItemContainerGenerator.ContainerFromItem(drag.Tab);
-            var panel = container is Visual visual ? VisualTreeHelper.GetParent(visual) as DocumentTabPanel : null;
-            drag.Start(panel);
+            var container = TabContainer(drag.Tab);
+            drag.Start(PanelOf(container), container?.DesiredSize.Width ?? drag.Header.ActualWidth);
             drag.Model.Tabs.CollectionChanged += CancelDragOnTabsChanged;
             drag.Model.DismissTabMenu();
         }
@@ -105,6 +105,13 @@ public partial class WorkspaceControl
 
         // The release can arrive at a new position before a corresponding move event.
         var target = FindTabDropTarget(drag, position);
+        int index = -1;
+        if (target is { } receiver && receiver.CanDrop(drag.Tab))
+        {
+            // Clear the projection after resolving the slot so removing its width cannot scroll the rail first.
+            receiver.Workspace._tabItems!.UpdateLayout();
+            index = receiver.Workspace.FindTabSlot(receiver, drag.Tab).Index;
+        }
         CancelTabDrag();
         e.Handled = true;
         if (target is not { } drop)
@@ -117,11 +124,8 @@ public partial class WorkspaceControl
             var grabOffset = new Point(viewportOrigin.X + drag.Grab.X, headerOrigin.Y + drag.Grab.Y);
             _ = drag.Model.Run(() => drag.Model.DetachTabAsync(drag.Tab, windowPosition, grabOffset));
         }
-        else if (drop.CanDrop(drag.Tab))
+        else if (index >= 0)
         {
-            // An edge-scroll tick can leave the tab containers waiting for their next arrange pass.
-            drop.Workspace._tabItems!.UpdateLayout();
-            int index = drop.Workspace.FindTabSlot(drop, drag.Tab).Index;
             _ = drag.Model.Run(() => ReferenceEquals(drop.Workspace, this)
                 ? drag.Model.ReorderTabAsync(drag.Tab, index)
                 : drag.Model.MoveTabToWindowAsync(drag.Tab, drop.Model, index));
@@ -169,6 +173,7 @@ public partial class WorkspaceControl
 
     private void HideTabDragPreview()
     {
+        SetIncomingTabGap(null, -1, 0);
         if (_tabDragPreview is { } preview)
         {
             preview.Visibility = Visibility.Collapsed;
@@ -189,6 +194,12 @@ public partial class WorkspaceControl
         }
         return null;
     }
+
+    private FrameworkElement? TabContainer(DocumentTab tab) =>
+        _tabItems?.ItemContainerGenerator.ContainerFromItem(tab) as FrameworkElement;
+
+    private static DocumentTabPanel? PanelOf(FrameworkElement? container) =>
+        container is not null ? VisualTreeHelper.GetParent(container) as DocumentTabPanel : null;
 
     private Rect TabViewport() => BoundsInWorkspace(_tabScroll!);
 
@@ -252,9 +263,8 @@ public partial class WorkspaceControl
         int destination = ReferenceEquals(drag.Target?.Workspace, this) && slot.Index >= 0
             ? slot.Index : drag.SourceIndex;
         drag.ProjectReorder(destination);
-        if (destination > drag.SourceIndex && drag.Panel is not null &&
-            _tabItems!.ItemContainerGenerator.ContainerFromItem(drag.Tab) is FrameworkElement container)
-            slot.Marker -= container.DesiredSize.Width;
+        if (destination > drag.SourceIndex && drag.Panel is not null)
+            slot.Marker -= drag.SlotWidth;
 
         if (drag.PreviewWorkspace != workspace) drag.PreviewWorkspace?.HideTabDragPreview();
         drag.PreviewWorkspace = workspace;
@@ -274,10 +284,16 @@ public partial class WorkspaceControl
     {
         bool detach = drag.Target is null;
         bool canInsert = slot.Index >= 0;
-        double rowHeight = drag.Target?.Model.Tabs.Count == 0 ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
+        bool emptyRail = drag.Target?.Model.Tabs.Count == 0;
+        var incomingPanel = canInsert && drag.Target is { } target && !ReferenceEquals(target.Model, drag.Model) && !emptyRail
+            ? PanelOf(TabContainer(target.Model.Tabs[0]))
+            : null;
+        SetIncomingTabGap(incomingPanel, slot.Index, drag.SlotWidth);
+
+        double rowHeight = emptyRail ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
         if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(detach);
         if (_emptyTabDropArea is { } empty)
-            empty.Opacity = canInsert && drag.Target?.Model.Tabs.Count == 0 ? 1 : 0;
+            empty.Opacity = canInsert && emptyRail ? 1 : 0;
         if (_tabDragPreview is { } preview)
         {
             if (!ReferenceEquals(preview.DataContext, drag.Tab)) preview.DataContext = drag.Tab;
@@ -286,8 +302,8 @@ public partial class WorkspaceControl
             preview.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             double minLeft = detach ? 4 : viewport.Left;
             double maxRight = detach ? ActualWidth - 4 : viewport.Right;
-            double left = Math.Clamp(position.X - Math.Clamp(drag.Grab.X, 0, preview.DesiredSize.Width), minLeft,
-                Math.Max(minLeft, maxRight - preview.DesiredSize.Width));
+            double left = incomingPanel is not null ? slot.Marker : position.X - Math.Clamp(drag.Grab.X, 0, preview.DesiredSize.Width);
+            left = Math.Clamp(left, minLeft, Math.Max(minLeft, maxRight - preview.DesiredSize.Width));
             double previewHeight = preview.DesiredSize.Height;
             double bottom = Math.Max(4, ActualHeight - previewHeight - 4);
             double top = detach ? position.Y + 12 : viewport.Top + Math.Max(0, (rowHeight - previewHeight) / 2);
@@ -309,6 +325,16 @@ public partial class WorkspaceControl
         Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
     }
 
+    private void SetIncomingTabGap(DocumentTabPanel? panel, int index, double width)
+    {
+        if (!ReferenceEquals(_incomingTabPanel, panel))
+        {
+            _incomingTabPanel?.PreviewOrder(-1, -1);
+            _incomingTabPanel = panel;
+        }
+        panel?.PreviewOrder(-1, index, width);
+    }
+
     private (int Index, double Marker) FindTabSlot(TabDropTarget target, DocumentTab tab)
     {
         int index = 0;
@@ -316,9 +342,9 @@ public partial class WorkspaceControl
         foreach (var item in target.Model.Tabs)
         {
             if (ReferenceEquals(item, tab)) continue;
-            if (_tabItems!.ItemContainerGenerator.ContainerFromItem(item) is FrameworkElement container)
+            if (TabContainer(item) is { } container)
             {
-                double left = VisualTreeHelper.GetParent(container) is DocumentTabPanel panel
+                double left = PanelOf(container) is { } panel
                     ? panel.OriginalLeft(container, this)
                     : container.TranslatePoint(default, this).X;
                 if (target.Position.X < left + container.ActualWidth * .5) return (index, left);
@@ -373,12 +399,14 @@ public partial class WorkspaceControl
         internal long ScrollTimestamp { get; set; }
         internal DocumentTabPanel? Panel { get; private set; }
         internal int SourceIndex { get; private set; }
+        internal double SlotWidth { get; private set; }
         internal bool Started { get; private set; }
 
-        internal void Start(DocumentTabPanel? panel)
+        internal void Start(DocumentTabPanel? panel, double slotWidth)
         {
             Panel = panel;
             SourceIndex = Model.Tabs.IndexOf(Tab);
+            SlotWidth = slotWidth;
             Started = true;
             Tab.IsDragging = true;
         }
