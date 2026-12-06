@@ -104,7 +104,19 @@ public partial class WorksWindow
         {
             PlaceWithin(workArea, anchor, preferred, minimum, scale, offsetX: 0, offsetY: 0);
             if (Handle == 0) SourceInitialized += CompletePlacement;
-            else if (DpiScale != scale) PlaceWithin(workArea, anchor, preferred, minimum, DpiScale, offsetX: 0, offsetY: 0);
+            else
+            {
+                double windowScale = DpiScale;
+                if (windowScale != scale)
+                    PlaceWithin(workArea, anchor, preferred, minimum, windowScale, offsetX: 0, offsetY: 0);
+                // The first workspace already has a Win32 window when its saved layout loads.
+                // Setting Width and Height updates Jalium layout without resizing that native window.
+                if (OperatingSystem.IsWindows())
+                    _ = SetWindowPos(Handle, 0,
+                        (int)Math.Round(Left * windowScale), (int)Math.Round(Top * windowScale),
+                        (int)Math.Round(Width * windowScale), (int)Math.Round(Height * windowScale),
+                        NoZOrder | NoActivate);
+            }
         }
         if (saved.Maximized) WindowState = WindowState.Maximized;
 
@@ -199,6 +211,8 @@ public partial class WorksWindow
     }
 
     private const uint MonitorDefaultToNearest = 2;
+    private const uint NoZOrder = 0x0004;
+    private const uint NoActivate = 0x0010;
     private const int LinuxX11 = 2;
     private const int X11UserPosition = 1;
     private const string PlatformLibrary = "jalium.native.platform";
@@ -209,6 +223,9 @@ public partial class WorksWindow
 
     [LibraryImport("user32.dll")]
     private static partial nint MonitorFromPoint(ScreenPoint point, uint flags);
+
+    [LibraryImport("user32.dll")]
+    private static partial int SetWindowPos(nint window, nint insertAfter, int x, int y, int width, int height, uint flags);
 
     [LibraryImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     private static partial int GetMonitorInfo(nint monitor, ref MonitorInfo info);
