@@ -107,7 +107,11 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(cache);
         ValidateAreas();
-        var updated = definition with { RowFields = Rows, ColumnFields = Columns, Measures = Values, Filters = Filters };
+        var updated = definition with
+        {
+            RowFields = Rows, ColumnFields = Columns, Measures = Values, Filters = Filters,
+            ReportLayout = WorkbookPivots.RetainReportLayout(definition.ReportLayout, Rows)
+        };
         return updated with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(updated, cache) };
     }
 

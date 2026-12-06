@@ -21,6 +21,8 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
     public bool RowTotals { get; init; } = true;
     public bool ColumnTotals { get; init; } = true;
     public ImmutableArray<WorkbookPivotMember> CollapsedMembers { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookPivotReportLayout? ReportLayout { get; init; }
 }
 
 public sealed record WorkbookPivotSourceRecord(int Row, ImmutableArray<FormulaValue> Values);
@@ -126,7 +128,7 @@ public static partial class WorkbookPivots
         if (!state.Coordinates.TryGetValue(cell, out var point))
             throw new WorksheetPivotException("请选择透视表中的汇总值以查看明细。", cell);
         var records = table.Cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters) &&
-            (point.Row == -1 || Members.Equals(state.RowGroups[point.Row].Key, record, definition.RowFields)) &&
+            (point.Row == -1 || Members.Equals(state.RowLines[point.Row].Key, record, definition.RowFields)) &&
             (point.Column == -1 || Members.Equals(state.ColumnGroups[point.Column].Key, record, definition.ColumnFields)));
         return new(definition.Source.SheetId, definition.Source.Range, table.Cache.Fields, [.. records]);
     }
@@ -167,16 +169,32 @@ public static partial class WorkbookPivots
         var calculation = new WorkbookCalculation(workbook);
         if (calculation.Spills(sheetId).Any(spill => !spill.IsBlocked && spill.Range is { } area && area.Intersects(projected.Range)))
             throw new WorksheetPivotException("透视表输出与公式溢出范围重叠。", projected.Range.Start);
+        bool compact = definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact;
+        ProjectionState? oldCompact = null;
+        Dictionary<PivotValuePosition, CellStyle?>? valueStyles = null;
+        if (prior is not null && (prior.Definition.ReportLayout is not null || definition.ReportLayout is not null))
+        {
+            var previous = Project(prior.Definition, prior.Cache, prior.NativeView);
+            if (prior.Definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact) oldCompact = previous;
+            valueStyles = ReadReportValueStyles(sheet, prior.Definition, definition, previous);
+        }
+
         var generated = new Dictionary<CellAddress, Cell?>();
         if (prior is not null)
             foreach (var address in Addresses(prior.Output))
-                generated[address] = EmptyCell(sheet.Cells.GetValueOrDefault(address)?.Style);
+                generated[address] = EmptyCell(ClearReportIndent(sheet.Cells.GetValueOrDefault(address)?.Style, oldCompact, address));
         foreach (var address in Addresses(projected.Range))
         {
             var stored = sheet.Cells.GetValueOrDefault(address);
             if (prior?.Output.Contains(address) != true && stored is { Input.Length: > 0 })
                 throw new WorksheetPivotException($"透视表输出 {projected.Range} 受阻于已有单元格 {address}。", address);
-            generated[address] = Materialize(projected.ValueAt(address), stored?.Style);
+            var style = ClearReportIndent(stored?.Style, oldCompact, address);
+            if (valueStyles is not null && state.Coordinates.TryGetValue(address, out var point) &&
+                valueStyles.TryGetValue(ValuePosition(state, point), out var previousStyle) &&
+                (previousStyle is not null || prior?.Output.Contains(address) == true))
+                style = previousStyle;
+            if (compact) style = ApplyReportIndent(style, state, address);
+            generated[address] = Materialize(projected.ValueAt(address), style);
         }
         var next = new WorkbookPivotTable(definition, cache, projected.Range)
         {
@@ -374,7 +392,7 @@ public static partial class WorkbookPivots
             }
             previousRow = record.Row;
         }
-        return ContainsValidCollapseState(definition, cache);
+        return ContainsValidCollapseState(definition, cache) && ValidReportLayout(definition);
     }
 
     internal static string Caption(WorkbookPivotMeasure measure, ImmutableArray<string> fields) =>
@@ -424,7 +442,8 @@ public static partial class WorkbookPivots
         left.Id == right.Id && left.Name == right.Name && left.Source == right.Source && left.Anchor == right.Anchor &&
         left.RowTotals == right.RowTotals && left.ColumnTotals == right.ColumnTotals && left.RowFields.SequenceEqual(right.RowFields) &&
         left.ColumnFields.SequenceEqual(right.ColumnFields) && left.Measures.SequenceEqual(right.Measures) &&
-        left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers);
+        left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers) &&
+        EqualReportLayout(left.ReportLayout, right.ReportLayout);
 
     internal static CellStyle? DisplayStyle(Worksheet sheet, CellAddress address, CellStyle? original)
     {

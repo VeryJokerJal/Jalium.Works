@@ -172,13 +172,8 @@ public partial class ExcelEditor
             _boardCache = _cache;
             if (_fieldSelection == selection) UpdateFieldOptions();
             else FieldSelection = selection;
-            _details = null;
-            DetailIndex = -1;
-            PreviewRows.Clear();
-            DetailRows.Clear();
+            ClearPivotPreview();
             Notify(nameof(FieldBoardVisibility));
-            Notify(nameof(PreviewVisibility));
-            Notify(nameof(DetailVisibility));
             Requery();
         }
 

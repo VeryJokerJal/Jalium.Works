@@ -4054,6 +4054,9 @@
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9" LastChildFill="True">
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
                                   Command="{Binding Pivots.Toggle}" AccessibleName="关闭数据透视表" />
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="30"
+                                  Padding="9,0" Margin="0,0,6,0" Content="报表布局" IsCurrent="{Binding Pivots.ReportOptionsOpen}"
+                                  Command="{Binding Pivots.ReportOptions}" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据透视表" FontSize="17" VerticalAlignment="Center" />
                 </DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
@@ -4081,6 +4084,31 @@
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
+                    <Border Visibility="{Binding Pivots.ReportOptionsVisibility}" Background="{DynamicResource Works.Paper}"
+                            BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,0,0,10">
+                      <StackPanel>
+                        <Grid Margin="0,0,0,7">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <StackPanel>
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="显示形式" Margin="0,0,0,4" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.ReportLayouts}"
+                                      SelectedIndex="{Binding Pivots.ReportFormIndex, Mode=TwoWay}" Height="33"
+                                      automation:AutomationProperties.Name="透视表显示形式" />
+                          </StackPanel>
+                          <StackPanel Grid.Column="2">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分类汇总" Margin="0,0,0,4" />
+                            <ComboBox Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Pivots.ReportSubtotalIndex, Mode=TwoWay}"
+                                      PlaceholderText="按字段" Height="33" automation:AutomationProperties.Name="透视表分类汇总位置">
+                              <ComboBoxItem Content="不显示" />
+                              <ComboBoxItem Content="在组上方" IsEnabled="{Binding Pivots.CanPlaceSubtotalAbove}" />
+                              <ComboBoxItem Content="在组下方" />
+                            </ComboBox>
+                          </StackPanel>
+                        </Grid>
+                        <CheckBox Content="重复项目标签" IsThreeState="True" IsChecked="{Binding Pivots.RepeatReportLabels, Mode=TwoWay}"
+                                  IsEnabled="{Binding Pivots.CanRepeatReportLabels}" />
+                      </StackPanel>
+                    </Border>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" Margin="0,0,0,5" />
                     <Grid Margin="0,0,0,9">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>

@@ -68,6 +68,10 @@ internal static partial class OpenXmlFormat
                 if (metadata.Length != cache.Fields.Length ||
                     metadata.Any(field => Attr(field, "multipleItemSelectionAllowed") is "1" or "true")) return null;
                 var rowFields = ReadAxis("rowFields");
+                if (ReadPivotReportLayout(table, rowFields, metadata) is not { } layout) return null;
+                // Keep the original materialization rules for packages written by earlier Works releases.
+                bool legacy = layout.Form == WorkbookPivotReportForm.Tabular && layout.RowFields.IsEmpty &&
+                    Integer(Attr(table, "updatedVersion"), 0) <= 3;
                 var colFields = ReadAxis("colFields");
                 if (!colFields.IsEmpty && colFields[^1] == -2) colFields = colFields.RemoveAt(colFields.Length - 1);
                 var data = ImmutableArray.CreateBuilder<WorkbookPivotMeasure>();
@@ -112,7 +116,8 @@ internal static partial class OpenXmlFormat
                     rowFields, colFields, data.ToImmutable())
                 {
                     Filters = filters.ToImmutable(), RowTotals = Attr(table, "rowGrandTotals") is not ("0" or "false"),
-                    ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false")
+                    ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false"),
+                    ReportLayout = legacy ? null : layout
                 };
                 if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed) return null;
                 definition = definition with { CollapsedMembers = collapsed };
@@ -122,10 +127,10 @@ internal static partial class OpenXmlFormat
                 {
                     var state = WorkbookPivots.Project(definition, cache);
                     if (Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false)) return new(definition, cache, summary);
-                    if (ReadTabularPivotView(table, definition, metadata, members) is not { } nativeView) return null;
-                    state = WorkbookPivots.Project(definition, cache, nativeView);
-                    return Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: true)
-                        ? new WorkbookPivotTable(definition, cache, summary) { NativeView = nativeView } : null;
+                    if (ReadPivotNativeView(table, definition, metadata, members) is not { } native) return null;
+                    state = WorkbookPivots.Project(definition, cache, native.View);
+                    return Matches(state) && PivotRowsMatch(state, native.Rows) && PivotValuesMatch(sheet, state, nativeOrder: true)
+                        ? new WorkbookPivotTable(definition, cache, summary) { NativeView = native.View } : null;
                 }
                 catch (WorksheetPivotException) { return null; }
 

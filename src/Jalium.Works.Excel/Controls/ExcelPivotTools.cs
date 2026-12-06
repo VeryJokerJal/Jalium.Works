@@ -31,6 +31,7 @@ public partial class ExcelEditor
             _owner = owner;
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
             Load = new(LoadSource, () => owner.ActiveSheet is not null);
+            ReportOptions = new(() => ReportOptionsOpen = !ReportOptionsOpen);
             Drop = new(ReceiveFieldDrop, CanReceiveFieldDrop);
             Assign = new(AssignField, CanAssignField);
             Remove = new(RemoveField, () => PlacedSelection is not null);
@@ -180,6 +181,7 @@ public partial class ExcelEditor
             _current = pivot;
             _draftId = pivot?.Definition.Id ?? Guid.NewGuid();
             _fieldLayout = pivot is null ? PivotFieldLayout.Empty : PivotFieldLayout.From(pivot.Definition);
+            ResetReportOptions(pivot?.Definition.ReportLayout);
             Status = "";
             if (_owner._workbook is not { } workbook) return;
             _sheetIds = [.. workbook.Sheets.Select(item => item.Id)];
@@ -249,7 +251,7 @@ public partial class ExcelEditor
             if (!CellAddress.TryParse(Destination, out var anchor)) throw new WorksheetPivotException("请输入当前工作表中的目标单元格。");
             var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor, [], [], [])
             {
-                RowTotals = RowTotals, ColumnTotals = ColumnTotals,
+                RowTotals = RowTotals, ColumnTotals = ColumnTotals, ReportLayout = DraftReportLayout(),
                 CollapsedMembers = _current is { } pivot && pivot.Definition.Source == source ? pivot.Definition.CollapsedMembers : []
             };
             return _fieldLayout.ApplyTo(definition, _cache);
@@ -259,11 +261,15 @@ public partial class ExcelEditor
         {
             try
             {
-                var result = WorkbookPivots.Preview(Draft(), _cache!, _current);
+                var definition = Draft();
+                var result = WorkbookPivots.Preview(definition, _cache!, _current);
                 _details = null;
                 DetailRows.Clear();
                 Notify(nameof(DetailVisibility));
-                Replace(PreviewRows, result.Rows.Take(10).Select(row => FormatRow(row)));
+                int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
+                Replace(PreviewRows, result.Rows.Skip(filterRows)
+                    .Where(row => row.Any(value => value.Kind != FormulaValueKind.Blank))
+                    .Take(10).Select(row => FormatRow([.. row.Where(value => value.Kind != FormulaValueKind.Blank)])));
                 Notify(nameof(PreviewVisibility));
                 Status = $"输出 {result.Range} · {result.Rows.Length} 行 · {result.Rows[0].Length} 列";
             }
@@ -279,7 +285,7 @@ public partial class ExcelEditor
                 _ = WorkbookPivots.Preview(definition, _cache!, _current);
                 if (!_owner.Execute(new SetWorksheetPivot(_sheetId, definition))) return;
                 _owner._grid?.Select(definition.Anchor, definition.Anchor, scroll: true);
-                Status = "已应用字段布局。选择汇总值可查看源记录。";
+                Status = "已应用透视表布局。选择汇总值可查看源记录。";
             }
             catch (WorksheetPivotException error) { Status = error.Message; }
         }

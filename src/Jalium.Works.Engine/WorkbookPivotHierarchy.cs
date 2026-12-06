@@ -11,7 +11,7 @@ public sealed record WorkbookPivotMember(int Field, FormulaValue Value);
 public sealed record WorkbookPivotBranch(WorkbookPivotAxis Axis, CellAddress Address, WorkbookPivotMember Member,
     ImmutableArray<FormulaValue> Path, bool IsExpanded);
 
-/// <summary>The saved display order and header positions of an imported tabular pivot.</summary>
+/// <summary>The saved display order and header positions of an imported worksheet pivot.</summary>
 public sealed record WorkbookPivotNativeView(int FirstHeaderRow, int HeaderRows,
     ImmutableArray<ImmutableArray<FormulaValue>> Rows, ImmutableArray<ImmutableArray<FormulaValue>> Columns);
 
@@ -34,32 +34,37 @@ public static partial class WorkbookPivots
         var state = Project(definition, table.Cache, table.NativeView);
         var collapsed = CollapsedByField(definition.CollapsedMembers);
         var result = ImmutableArray.CreateBuilder<WorkbookPivotBranch>();
-        Add(WorkbookPivotAxis.Row, definition.RowFields, state.RowGroups);
-        Add(WorkbookPivotAxis.Column, definition.ColumnFields, state.ColumnGroups);
+        bool compact = definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact;
+        bool stacked = definition.ReportLayout?.Form is WorkbookPivotReportForm.Compact or WorkbookPivotReportForm.Outline;
+        ImmutableArray<FormulaValue> previous = [];
+        for (int row = 0; row < state.RowLines.Length; row++)
+        {
+            var line = state.RowLines[row];
+            if (line.Kind == PivotRowKind.Subtotal) continue;
+            var key = line.Key;
+            int start = stacked ? Math.Max(0, key.Length - 1) : CommonPrefix(previous, key);
+            for (int level = start; level < key.Length && level < definition.RowFields.Length - 1; level++)
+                Add(WorkbookPivotAxis.Row, new(table.Output.Top + state.FilterRows + state.HeaderRows + row,
+                    table.Output.Left + (compact ? 0 : level)), definition.RowFields[level], key, level);
+            previous = key;
+        }
+        previous = [];
+        for (int column = 0; column < state.ColumnGroups.Length; column++)
+        {
+            var key = state.ColumnGroups[column].Key;
+            for (int level = CommonPrefix(previous, key); level < key.Length && level < definition.ColumnFields.Length - 1; level++)
+                Add(WorkbookPivotAxis.Column, new(table.Output.Top + state.FilterRows + state.FirstHeaderRow + level,
+                    table.Output.Left + state.LabelColumns + column * definition.Measures.Length),
+                    definition.ColumnFields[level], key, level);
+            previous = key;
+        }
         return result.ToImmutable();
 
-        void Add(WorkbookPivotAxis axis, ImmutableArray<int> fields, ImmutableArray<Group> groups)
+        void Add(WorkbookPivotAxis axis, CellAddress address, int field, ImmutableArray<FormulaValue> key, int level)
         {
-            ImmutableArray<FormulaValue> previous = [];
-            for (int index = 0; index < groups.Length; index++)
-            {
-                var key = groups[index].Key;
-                bool beginsGroup = false;
-                for (int level = 0; level < key.Length && level < fields.Length - 1; level++)
-                {
-                    beginsGroup |= level >= previous.Length || !Members.Equals(key[level], previous[level]);
-                    if (!beginsGroup) continue;
-                    int field = fields[level];
-                    var member = key[level];
-                    bool expanded = !collapsed.TryGetValue(field, out var values) || !values.Contains(member);
-                    var address = axis == WorkbookPivotAxis.Row
-                        ? new CellAddress(table.Output.Top + state.FilterRows + state.HeaderRows + index, table.Output.Left + level)
-                        : new CellAddress(table.Output.Top + state.FilterRows + (table.NativeView?.FirstHeaderRow ?? 0) + level,
-                            table.Output.Left + state.LabelColumns + index * definition.Measures.Length);
-                    result.Add(new(axis, address, new(field, member), key[..(level + 1)], expanded));
-                }
-                previous = key;
-            }
+            var member = key[level];
+            bool expanded = !collapsed.TryGetValue(field, out var values) || !values.Contains(member);
+            result.Add(new(axis, address, new(field, member), key[..(level + 1)], expanded));
         }
     }
 
@@ -126,26 +131,25 @@ public static partial class WorkbookPivots
             byField.All(field => field.Value.IsSubsetOf(MembersFor(cache, field.Key)));
     }
 
-    private static WorkbookPivotNativeView? CompatibleNativeView(WorkbookPivotTable? pivot, WorkbookPivotDefinition definition) =>
-        pivot?.NativeView is { } view && pivot.Definition.RowFields.SequenceEqual(definition.RowFields) &&
-        pivot.Definition.ColumnFields.SequenceEqual(definition.ColumnFields) &&
-        pivot.Definition.Measures.Length == definition.Measures.Length ? view : null;
+    private static WorkbookPivotNativeView? CompatibleNativeView(WorkbookPivotTable? pivot, WorkbookPivotDefinition definition)
+    {
+        if (pivot?.NativeView is not { } view || !pivot.Definition.RowFields.SequenceEqual(definition.RowFields) ||
+            !pivot.Definition.ColumnFields.SequenceEqual(definition.ColumnFields) ||
+            pivot.Definition.Measures.Length != definition.Measures.Length)
+            return null;
+        return (pivot.Definition.ReportLayout is null) == (definition.ReportLayout is null) ? view :
+            view with { FirstHeaderRow = FirstHeaderRowFor(definition), HeaderRows = HeaderRowsFor(definition) };
+    }
 
     private static bool ValidNativeView(WorkbookPivotTable pivot)
     {
         if (pivot.NativeView is not { } view) return true;
         var definition = pivot.Definition;
         if (view.FirstHeaderRow < 0 || view.HeaderRows is < 1 or > MaximumFields + 2 ||
-            view.FirstHeaderRow > view.HeaderRows - Math.Max(1, definition.ColumnFields.Length) ||
+            view.FirstHeaderRow > view.HeaderRows - definition.ColumnFields.Length ||
             view.Rows.IsDefault || view.Columns.IsDefault ||
             view.Rows.Length > MaximumOutputCells || view.Columns.Length > MaximumOutputCells) return false;
-        bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
-        bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
-        int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
-        if (pivot.Output.Bottom - pivot.Output.Top + 1 != filterRows + view.HeaderRows + view.Rows.Length + (totalDown ? 1 : 0) ||
-            pivot.Output.Right - pivot.Output.Left + 1 != Math.Max(filterRows == 0 ? 1 : 2, Math.Max(1, definition.RowFields.Length) +
-                (view.Columns.Length + (totalAcross ? 1 : 0)) * definition.Measures.Length) ||
-            !ValidKeys(view.Rows, definition.RowFields.Length) || !ValidKeys(view.Columns, definition.ColumnFields.Length)) return false;
+        if (!ValidKeys(view.Rows, definition.RowFields.Length) || !ValidKeys(view.Columns, definition.ColumnFields.Length)) return false;
         try { return Project(definition, pivot.Cache, view).Projection.Range == pivot.Output; }
         catch (WorksheetPivotException) { return false; }
 

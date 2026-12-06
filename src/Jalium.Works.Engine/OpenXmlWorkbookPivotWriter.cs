@@ -60,35 +60,51 @@ internal static partial class OpenXmlFormat
     {
         var definition = table.Definition;
         bool multiMeasure = definition.Measures.Length > 1;
+        var report = definition.ReportLayout;
+        var reportRows = report?.RowFields.ToDictionary(field => field.Field);
+        bool compact = report?.Form == WorkbookPivotReportForm.Compact;
+        bool outline = report?.Form is WorkbookPivotReportForm.Compact or WorkbookPivotReportForm.Outline;
+        bool repeatDefault = reportRows is not null && !definition.RowFields.IsEmpty &&
+            definition.RowFields.All(field => reportRows.GetValueOrDefault(field)?.RepeatLabel == true);
         var collapsed = WorkbookPivots.CollapsedByField(definition.CollapsedMembers);
         var location = new CellRange(new(table.Output.Top + state.FilterRows, table.Output.Left), table.Output.End);
         return new XElement(S + "pivotTableDefinition",
             new XAttribute("name", definition.Name), new XAttribute("cacheId", cacheId), new XAttribute("dataCaption", "Values"),
-            new XAttribute("createdVersion", 3), new XAttribute("updatedVersion", 3), new XAttribute("minRefreshableVersion", 3),
-            new XAttribute("compact", 0), new XAttribute("compactData", 0), new XAttribute("outline", 0), new XAttribute("outlineData", 0),
+            new XAttribute("createdVersion", 3), new XAttribute("updatedVersion", report is null ? 3 : 8), new XAttribute("minRefreshableVersion", 3),
+            new XAttribute("compact", compact ? 1 : 0), new XAttribute("compactData", compact ? 1 : 0),
+            new XAttribute("outline", outline ? 1 : 0), new XAttribute("outlineData", outline ? 1 : 0),
+            compact ? new XAttribute("indent", 0) : null,
             new XAttribute("rowGrandTotals", definition.RowTotals ? 1 : 0), new XAttribute("colGrandTotals", definition.ColumnTotals ? 1 : 0),
             new XAttribute("useAutoFormatting", 1), new XAttribute("showDrill", 1),
             new XElement(S + "location", new XAttribute("ref", location.ToString()),
-                new XAttribute("firstHeaderRow", table.NativeView?.FirstHeaderRow ?? 0),
+                new XAttribute("firstHeaderRow", state.FirstHeaderRow),
                 new XAttribute("firstDataRow", state.HeaderRows), new XAttribute("firstDataCol", state.LabelColumns),
                 state.FilterRows == 0 ? null : new object[] { new XAttribute("rowPageCount", definition.Filters.Length), new XAttribute("colPageCount", 1) }),
             CountedPivotElement("pivotFields", memberIndices.Select((members, field) =>
             {
                 string? axis = definition.RowFields.Contains(field) ? "axisRow" : definition.ColumnFields.Contains(field) ? "axisCol"
                     : definition.Filters.Any(filter => filter.Field == field) ? "axisPage" : null;
+                bool row = axis == "axisRow";
+                var display = reportRows?.GetValueOrDefault(field);
+                bool subtotal = display is not null && display.Subtotal != WorkbookPivotSubtotalPosition.None;
                 return new XElement(S + "pivotField", axis is null ? null : new XAttribute("axis", axis),
                     definition.Measures.Any(measure => measure.Field == field) ? new XAttribute("dataField", 1) : null,
-                    new XAttribute("showAll", 0), new XAttribute("defaultSubtotal", 0), new XAttribute("compact", 0),
-                    axis is null || members.Count == 0 ? null : CountedPivotElement("items", members.Select(pair =>
-                        new XElement(S + "item", new XAttribute("x", pair.Value),
-                            collapsed.TryGetValue(field, out var hidden) && hidden.Contains(pair.Key) ? new XAttribute("sd", "0") : null))));
+                    new XAttribute("compact", row && compact ? 1 : 0), report is null ? null : new XAttribute("outline", row && outline ? 1 : 0),
+                    new XAttribute("showAll", 0), new XAttribute("defaultSubtotal", subtotal ? 1 : 0),
+                    display?.Subtotal == WorkbookPivotSubtotalPosition.Bottom ? new XAttribute("subtotalTop", 0) : null,
+                    axis is null || members.Count == 0 ? null : CountedPivotElement("items",
+                        members.Select(pair => new XElement(S + "item", new XAttribute("x", pair.Value),
+                            collapsed.TryGetValue(field, out var hidden) && hidden.Contains(pair.Key) ? new XAttribute("sd", "0") : null))
+                        .Concat(subtotal ? [new XElement(S + "item", new XAttribute("t", "default"))] : [])),
+                    display?.RepeatLabel == true ? LabelsExtension(PivotLabelsFieldExtension, "pivotField", "fillDownLabels") : null);
             })),
             AxisFields("rowFields", definition.RowFields),
-            definition.RowFields.IsEmpty ? null :
+            definition.RowFields.IsEmpty ? null : report is not null ? ReportRowItems() :
                 AxisItems("rowItems", definition.RowFields, state.RowGroups, definition.ColumnTotals, dataAxis: false),
             AxisFields("colFields", multiMeasure ? definition.ColumnFields.Add(-2) : definition.ColumnFields),
-            definition.ColumnFields.IsEmpty && !multiMeasure ? null :
-                AxisItems("colItems", definition.ColumnFields, state.ColumnGroups,
+            definition.ColumnFields.IsEmpty && !multiMeasure
+                ? report is null ? null : CountedPivotElement("colItems", [new XElement(S + "i")])
+                : AxisItems("colItems", definition.ColumnFields, state.ColumnGroups,
                     definition.RowTotals && !definition.ColumnFields.IsEmpty, multiMeasure),
             definition.Filters.IsEmpty ? null : CountedPivotElement("pageFields", definition.Filters.Select(filter =>
                 new XElement(S + "pageField", new XAttribute("fld", filter.Field),
@@ -102,7 +118,35 @@ internal static partial class OpenXmlFormat
                 })))),
             new XElement(S + "pivotTableStyleInfo", new XAttribute("name", "PivotStyleMedium9"),
                 new XAttribute("showRowHeaders", 1), new XAttribute("showColHeaders", 1),
-                new XAttribute("showRowStripes", 0), new XAttribute("showColStripes", 0), new XAttribute("showLastColumn", 1)));
+                new XAttribute("showRowStripes", 0), new XAttribute("showColStripes", 0), new XAttribute("showLastColumn", 1)),
+            repeatDefault ? LabelsExtension(PivotLabelsTableExtension, "pivotTableDefinition", "fillDownLabelsDefault") : null);
+
+        static XElement LabelsExtension(string uri, string name, string attribute) => new(S + "extLst",
+            new XElement(S + "ext", new XAttribute("uri", uri), new XAttribute(XNamespace.Xmlns + "x14", PivotLabels2010),
+                new XElement(PivotLabels2010 + name, new XAttribute(attribute, 1))));
+
+        XElement? ReportRowItems()
+        {
+            var rows = new List<XElement>();
+            var comparer = new WorkbookPivots.MemberComparer();
+            ImmutableArray<FormulaValue> previous = [];
+            foreach (var line in state.RowLines)
+            {
+                var path = line.Key;
+                int shared = 0;
+                int limit = Math.Min(previous.Length, path.Length - 1);
+                while (shared < limit && comparer.Equals(previous[shared], path[shared])) shared++;
+                rows.Add(new XElement(S + "i",
+                    line.Kind == WorkbookPivots.PivotRowKind.Subtotal ? new XAttribute("t", "default") : null,
+                    shared == 0 ? null : new XAttribute("r", shared),
+                    path.Skip(shared).Select((value, offset) =>
+                        new XElement(S + "x", new XAttribute("v", memberIndices[definition.RowFields[shared + offset]][value])))));
+                previous = path;
+            }
+            if (definition.ColumnTotals)
+                rows.Add(new XElement(S + "i", new XAttribute("t", "grand"), new XElement(S + "x")));
+            return rows.Count > 0 ? CountedPivotElement("rowItems", rows) : null;
+        }
 
         static XElement? AxisFields(string name, ImmutableArray<int> fields) => fields.IsEmpty ? null :
             CountedPivotElement(name, fields.Select(field => new XElement(S + "field", new XAttribute("x", field))));

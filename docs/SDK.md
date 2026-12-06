@@ -729,6 +729,21 @@ ExcelSdk.SetPivotFieldLayout(workbook, reportSheetId, pivot.Definition.Id, layou
 
 新放入值区的数值字段默认求和，文本或混合字段默认计数。新放入筛选区的字段使用 `AllMembers = true`。选中空白成员使用 `Member = FormulaValue.Blank` 和 `AllMembers = false`。XLSX 和 JWORK 保留两种筛选状态。调序沿用缓存，`RefreshPivot` 从源区域更新缓存。
 
+#### Excel 数据透视表报表布局
+
+`WorkbookPivotReportLayout` 指定紧凑、大纲或表格形式。按源字段索引设置 `WorkbookPivotRowFieldLayout`，可为每级字段保留独立的重复标签和分类汇总位置。`Uniform` 为当前行字段生成常用统一配置。表格形式的分类汇总位于组下方。
+
+```csharp
+long revision = workbook.GetSnapshot().Revision;
+var pivot = ExcelSdk.GetPivotTables(workbook, reportSheetId, revision).Single();
+var report = WorkbookPivotReportLayout.Uniform(
+    WorkbookPivotReportForm.Outline, pivot.Definition.RowFields,
+    repeatLabels: true, subtotals: WorkbookPivotSubtotalPosition.Top);
+ExcelSdk.SetPivotReportLayout(workbook, reportSheetId, pivot.Definition.Id, report, revision);
+```
+
+设置报表布局会复用当前缓存并重新计算报表位置，应用前检查输出区。父级分类汇总用原始记录计算，下钻返回参与该组汇总的源行。行字段、列字段与度量保持相同时，布局变化会按组和度量转移已有汇总格式。XLSX 和 JWORK 保存版式、标签、分类汇总及总计。原生 Excel 互通覆盖三种统一行版式及按字段设置的自动行分类汇总。 [Excel 报表形式](https://learn.microsoft.com/en-us/office/vba/api/excel.pivottable.rowaxislayout) · [Excel 重复项目标签](https://learn.microsoft.com/en-us/office/vba/api/excel.pivottable.repeatalllabels)
+
 #### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。
