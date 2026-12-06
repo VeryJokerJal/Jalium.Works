@@ -6,6 +6,7 @@ using Jalium.UI.Documents;
 using Jalium.UI.Media.Imaging;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
+using Jalium.UI.Styling;
 using Jalium.Works.Engine;
 
 namespace Jalium.Works.Word;
@@ -350,9 +351,12 @@ public partial class WordEditor
             Jalium.UI.Automation.AutomationProperties.SetName(image, picture.AlternateText);
         var slot = new InlineUIContainer(new Border
         {
-            Child = image, Padding = new Thickness(0, 0, gap * DipsPerPoint, 0),
-            Margin = new Thickness(-shift * DipsPerPoint, 0, 0, 0), IsHitTestVisible = false
+            Child = image, Width = (picture.Width + gap) * DipsPerPoint, Height = picture.Height * DipsPerPoint,
+            Padding = new Thickness(0, 0, gap * DipsPerPoint, 0),
+            IsHitTestVisible = false
         });
+        Css.SetStyle(slot, FormattableString.Invariant(
+            $"display: inline-block; margin-left: {-shift * DipsPerPoint}px"));
         slot.SetValue(MarkerTextProperty, marker.Text);
         paragraph.Inlines.Insert(0, slot);
     }
