@@ -920,6 +920,7 @@ internal static class DocumentValidation
                     if (run?.Text is null || run.Format is null || (run.Format.ExplicitOverrides &
                         ~(TextFormatOverride.Bold | TextFormatOverride.Italic | TextFormatOverride.Underline)) != 0 ||
                         run.Format.Fonts?.IsValid == false || run.Format.ThemeColor?.IsValid == false ||
+                        !TextCharacterEffects.Valid(run.Format.Highlight, run.Format.CharacterSpacing, run.Format.Baseline) ||
                         run.Format.PointSize is { } size && (!double.IsFinite(size) || size is < 1 or > 400))
                         throw new InvalidDataException("字符格式无效。");
                     if (run.Picture is { } picture && (run.Text.Length != 0 || !ValidPicture(picture)

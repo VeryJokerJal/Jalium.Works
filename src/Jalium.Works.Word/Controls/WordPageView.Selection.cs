@@ -43,6 +43,7 @@ public sealed partial class WordPageView
             return false;
         }
 
+        _typingFormat = null;
         _dragBase = append ? ActiveSelection(page.Layout) : null;
         _multipleSelection = _dragBase;
         _rectangleOrigin = rectangular ? page.Point : null;
@@ -107,6 +108,7 @@ public sealed partial class WordPageView
         _dragRectangle = null;
         _tools.RectangleGeometry = null;
         if (release && wasTracking) ReleaseMouseCapture();
+        if (wasTracking) RefreshCharacterFormatting();
     }
 
     private (WordPageTextLayout Layout, LayoutPoint Point)? PageTextPoint(MouseEventArgs args)
@@ -225,5 +227,6 @@ public sealed partial class WordPageView
         _tools.CaretGeometry = caret;
         _tools.RectangleGeometry = rectangle;
         UpdateEditInput();
+        RefreshCharacterFormatting();
     }
 }

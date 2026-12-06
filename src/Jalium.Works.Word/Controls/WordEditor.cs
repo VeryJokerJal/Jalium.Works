@@ -737,6 +737,14 @@ public partial class WordEditor : DocumentPane
         if (format.Font is { } font) run.FontFamily = new FontFamily(font);
         if (format.PointSize is { } size) run.FontSize = size * DipsPerPoint;
         if (format.Color is { } color) run.Foreground = UiState.Brush(color);
+        if (TextCharacterEffects.Color(format.Highlight) is { } highlight) run.Background = UiState.Brush(highlight);
+        if (format.Baseline is { } baseline)
+            run.BaselineAlignment = baseline switch
+            {
+                TextBaseline.Superscript => BaselineAlignment.Superscript,
+                TextBaseline.Subscript => BaselineAlignment.Subscript,
+                _ => BaselineAlignment.Baseline
+            };
         if (format.Bold) run.FontWeight = FontWeights.Bold;
         else if (effective is not null || format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold)) run.FontWeight = FontWeights.Normal;
         if (format.Italic) run.FontStyle = FontStyles.Italic;
@@ -744,7 +752,9 @@ public partial class WordEditor : DocumentPane
         if (format.Underline) run.TextDecorations = TextDecorations.Underline;
         else if (effective is not null || format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline)) run.TextDecorations = new TextDecorationCollection();
         if (format.SnapToGrid is { } snap) run.SetValue(RunSnapToGridProperty, snap);
-        if (effective is not null) run.SetValue(RunStyleProjectionProperty, new RunStyleProjection(model.Format, ReadLocalRunFormat(run)));
+        if (effective is not null || model.Format is { Highlight: not null } or { Baseline: not null } or
+            { CharacterSpacing: not null } or { Hidden: not null })
+            run.SetValue(RunStyleProjectionProperty, new RunStyleProjection(model.Format, ReadLocalRunFormat(run)));
         return run;
     }
 

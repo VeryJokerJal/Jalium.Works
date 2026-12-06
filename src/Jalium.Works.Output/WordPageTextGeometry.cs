@@ -50,7 +50,7 @@ public static partial class DocumentOutput
                 : throw new ArgumentOutOfRangeException(nameof(PageNumber), "页面在当前版式中不存在。");
 
             internal void AddLine(ParagraphLine line, float x, float y, float width, float ascent, FixedPageRect clip,
-                Func<int, int>? sourceOffset = null)
+                Func<int, bool, int>? sourceOffset = null)
             {
                 if (line.ClipLineBox)
                     clip = clip with { Top = Math.Max(clip.Top, y + line.Before), Bottom = Math.Min(clip.Bottom, y + line.Before + line.LineHeight) };
@@ -97,8 +97,8 @@ public static partial class DocumentOutput
                 void Add(int start, int end, float from, float to, bool rightToLeft)
                 {
                     if (from > clip.Right || to < clip.Left) return;
-                    int absoluteStart = sourceOffset?.Invoke(start) ?? start;
-                    int absoluteEnd = sourceOffset?.Invoke(end) ?? end;
+                    int absoluteStart = sourceOffset?.Invoke(start, true) ?? start;
+                    int absoluteEnd = sourceOffset?.Invoke(end, false) ?? end;
                     if (absoluteStart >= 0 && absoluteEnd > absoluteStart)
                         clusters.Add(new(absoluteStart, absoluteEnd, Math.Max(from, clip.Left), Math.Min(to, clip.Right), rightToLeft));
                 }

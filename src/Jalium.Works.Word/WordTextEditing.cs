@@ -49,7 +49,7 @@ internal static class WordTextEditing
     }
 
     internal static Plan Prepare(TextDocument document, TextRangePoint start, TextRangePoint end, string text,
-        string author, bool softLine = false)
+        string author, bool softLine = false, WordCharacterFormatChange? typingFormat = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(end);
@@ -67,7 +67,8 @@ internal static class WordTextEditing
         var tail = story.Paragraphs[last];
         RequireBoundary(head.Text, start.Offset);
         RequireBoundary(tail.Text, end.Offset);
-        var format = FormatAt(head, start.Offset);
+        var inherited = FormatAt(head, start.Offset);
+        var format = typingFormat?.Apply(inherited) ?? inherited;
 
         if (first == last && (softLine || !text.Contains('\n')))
         {
@@ -260,7 +261,7 @@ internal static class WordTextEditing
     private static int Index(Story story, Guid paragraph) =>
         DocumentValidation.FindIndex(story.Paragraphs, item => item.Id == paragraph);
 
-    private static TextFormat FormatAt(TextParagraph paragraph, int offset)
+    internal static TextFormat FormatAt(TextParagraph paragraph, int offset)
     {
         var pieces = TextRevisions.Partition(paragraph.Runs, offset, offset);
         return pieces.Before.LastOrDefault(run => run is { Picture: null, Equation: null, ContentControl: null })?.Format ??

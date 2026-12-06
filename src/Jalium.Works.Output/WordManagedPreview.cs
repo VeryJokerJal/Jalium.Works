@@ -13,9 +13,10 @@ public static partial class DocumentOutput
         MeasureWordPreviewPages(snapshot, culture, token, null, showRevisionMarks).Bounds;
 
     internal static (ImmutableArray<LogicalBounds> Bounds, int? FocusPage) MeasureWordPreviewPages(DocumentSnapshot snapshot,
-        CultureInfo culture, CancellationToken token, WordLayoutAnchor? focus, bool showRevisionMarks = false)
+        CultureInfo culture, CancellationToken token, WordLayoutAnchor? focus, bool showRevisionMarks = false, bool showHiddenText = false)
     {
-        using var renderer = new PageRenderer(snapshot, token, culture: culture) { MarkWordRevisions = showRevisionMarks };
+        using var renderer = new PageRenderer(snapshot, token, culture: culture)
+        { MarkWordRevisions = showRevisionMarks, ShowHiddenWordText = showHiddenText };
         var locator = focus is { } target ? new WordAnchorLocator([target]) : null;
         var bounds = renderer.GetWordPreviewPageBounds((TextDocument)snapshot.Document, locator);
         int? page = focus is { } key && locator!.Complete().TryGetValue(key, out var found) ? found.Page : null;
@@ -23,16 +24,16 @@ public static partial class DocumentOutput
     }
 
     internal static PdfArtifact RenderWordPreviewPdf(DocumentSnapshot snapshot, CultureInfo culture,
-        int pageCount, string title, CancellationToken token)
+        int pageCount, string title, CancellationToken token, bool showHiddenText = false)
     {
-        using var renderer = new PageRenderer(snapshot, token, culture: culture);
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { ShowHiddenWordText = showHiddenText };
         return renderer.CreateFixedPagePdf(title, archival: false, wordPageCount: pageCount);
     }
 
     internal static (WordPreviewScene Scene, WordTextPageGeometry Text) RecordWordPreviewPage(DocumentSnapshot snapshot,
-        int pageNumber, int pageCount, CultureInfo culture, CancellationToken token)
+        int pageNumber, int pageCount, CultureInfo culture, CancellationToken token, bool showHiddenText = false)
     {
-        using var renderer = new PageRenderer(snapshot, token, culture: culture);
+        using var renderer = new PageRenderer(snapshot, token, culture: culture) { ShowHiddenWordText = showHiddenText };
         return renderer.RecordWordPreviewPage((TextDocument)snapshot.Document, pageNumber, pageCount);
     }
 

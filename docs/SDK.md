@@ -405,6 +405,22 @@ var preview = await WordSdk.OpenPagePreviewAsync(word, result.Change.Revision);
 
 `ReplaceText` 使用段落 ID 和 UTF-16 位置，端点必须落在字素边界，返回编辑结果与新的逻辑光标。先于或晚于同一段内的字素都可以作为选区端点，反向选区会按文档顺序解释。可在正文或一个单元格内跨段替换。分页编辑中的粘贴使用纯文本。`ReplaceSelection(word, selection, text)` 在一次编辑中替换当前修订的多段选区，允许分属正文与不同单元格。首段替换后返回新的光标，撤销一次恢复所有范围，直接相邻的源范围一起替换。跨段替换仍遵循每段范围所在正文流或单元格的结构限制。任何范围受保护或已经过期时，整次编辑保留原有内容。结构变更涉及分节、受保护的注释锚点或追踪修订时报告编辑限制。阅读和打印可继续使用冻结修订，`WordPageTextLayout.GetCaret` 在对应页解析已知位置与亲和性。
 
+### Word 字符格式
+
+分页编辑工具栏的「字符格式」应用于正文、表格单元格和跨页多段选区。可分别设置字体、字号、粗体、斜体、下划线、颜色、高亮、字距、上下标与隐藏属性。文字字段按 Enter 应用。在光标处调整格式后，新输入沿用所选属性。切换「显示隐藏文字」可在分页编辑中查看和重新选取隐文，标准打印与导出按照文档的隐藏属性排版。
+
+```csharp
+var page = await WordSdk.GetPageTextLayoutAsync(word, 1);
+var selection = page.SelectRectangle(new LayoutRect(72, 96, 180, 56));
+var current = WordSdk.InspectCharacterFormat(selection);
+var change = new WordCharacterFormatChange(
+    PointSize: 14, Bold: true, Color: "#226349",
+    Highlight: TextHighlightColor.Yellow, CharacterSpacing: 0.5);
+var edited = WordSdk.ApplyCharacterFormat(word, selection, change);
+```
+
+`ApplyCharacterFormat` 使用当前文档修订，一次提交所有已选范围。空的变更字段保留现有属性。检查结果中混合的属性返回空值。字体和颜色输入使用直接值，`TextHighlightColor.None` 清除高亮，`TextBaseline.Normal` 恢复基线，`Hidden: false` 显示选中的隐文。DOCX 和 JWORK 保存字符属性及支持的样式继承。追踪修订时格式修改保留原先格式供审阅。 [WordprocessingML 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.runproperties?view=openxml-3.0.1) · [上下标](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.wordprocessing.verticaltextalignment?view=openxml-3.0.1)
+
 ### Word 打印版式
 
 `WordSdk.OpenPrintJobAsync(session, options, revision)` 准备一份冻结的打印任务。已有 `WordPagePreview` 可调用 `CreatePrintJob(options)` 复用原文页幅和页数。`WordPrintOptions.Ranges` 使用从 1 开始的版式物理页码，支持多个闭区间。重叠的范围会合并，所选页保持文档顺序。`SourcePageCount` 返回应用选区和拼版前的页数。

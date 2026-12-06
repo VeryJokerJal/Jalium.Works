@@ -670,7 +670,7 @@ public static partial class DocumentOutput
                 if (fragment.BreakAfter != WordFlowBreak.None && fragment.Pieces.IsEmpty) return true;
                 var cursor = new WordColumnCursor(fragment.Pieces);
                 int nextPicture = 0;
-                Func<int, int>? sourceOffset = textPage is not null || navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
+                Func<int, bool, int>? sourceOffset = textPage is not null || navigation?.NeedsOffsets(flow.Paragraph.Id) == true ||
                     WordTags?.HasInlineTags(flow.Paragraph.Id) == true ? cursor.SourceOffset : null;
                 bool started = false, anchorsPending = true;
                 bool sameWidth = columns.All(column => column.Width == columns[0].Width);
@@ -863,7 +863,7 @@ public static partial class DocumentOutput
                     new(first, MeasureWordTableGroup(paragraphLayout, table, grid, edges, first, bottom - top, headers));
             }
 
-            void DrawBodyLine(ParagraphLine line, float x, float available, float y, float ascent, Func<int, int>? sourceOffset)
+            void DrawBodyLine(ParagraphLine line, float x, float available, float y, float ascent, Func<int, bool, int>? sourceOffset)
             {
                 LocateLine(line, y);
                 float clipLeft = Math.Max(0, x + Math.Min(0, line.Indent));
@@ -1991,7 +1991,7 @@ public static partial class DocumentOutput
             canvas.DrawCroppedImage(image, bounds, crop, opacity);
         }
 
-        private static IEnumerable<TextPiece> ParagraphPieces(TextParagraph paragraph, ImmutableDictionary<Guid, RasterAsset> assets,
+        private IEnumerable<TextPiece> ParagraphPieces(TextParagraph paragraph, ImmutableDictionary<Guid, RasterAsset> assets,
             float defaultSize, bool bold, TextStyleProperties style, TextStyleResolver styles,
             bool measureFloating = false, IEnumerable<TextNoteEntry>? notes = null, WordParagraphMarks? marks = null)
         {
@@ -2055,13 +2055,23 @@ public static partial class DocumentOutput
             IEnumerable<TextPiece> Pieces(TextRun run, ParagraphLink? link, int offset)
             {
                 var format = styles.EffectiveRun(run.Format, baseline, linked: link is not null);
+                if (format.Hidden == true && !ShowHiddenWordText) yield break;
+                float points = (float?)format.PointSize ?? defaultSize;
+                float shift = format.Baseline switch
+                {
+                    TextBaseline.Superscript => -.34f * points,
+                    TextBaseline.Subscript => .18f * points,
+                    _ => 0
+                };
+                if (shift != 0) points *= .65f;
                 var picture = run.Picture ?? run.ContentControl?.Picture;
                 var image = picture is null ? null : new InlinePicture(picture, assets.GetValueOrDefault(picture.AssetId));
                 foreach (var range in TextScriptFontLayout.Split(run.Text, format))
-                    yield return new TextPiece(range.Text, range.Family, (float?)format.PointSize ?? defaultSize,
+                    yield return new TextPiece(range.Text, range.Family, points,
                         FixedPageColor.Parse(format.Color, 0xff1b2823), format.Bold, format.Italic, format.Underline, image,
                         offset + range.Offset, SnapToGrid: format.SnapToGrid, Equation: run.Equation, ContentControl: run.ContentControl,
-                        Link: link);
+                        Link: link, Highlight: FixedPageColor.Parse(TextCharacterEffects.Color(format.Highlight), 0),
+                        CharacterSpacing: (float?)format.CharacterSpacing ?? 0, BaselineShift: shift);
             }
         }
 
@@ -2086,6 +2096,7 @@ public static partial class DocumentOutput
             Action<GlyphPiece>? beginSpan = null)
         {
             (x, float baseline, float expansion) = LineOrigin(line, x, y, width, alignment);
+            foreach (var mark in WordHighlights(line, x, baseline, expansion)) Fill(canvas, mark.Bounds, mark.Color);
             if (line.Complex is { } complex)
             {
                 DrawComplexLine(canvas, complex, x, baseline, expansion, beginSpan);
@@ -2103,9 +2114,9 @@ public static partial class DocumentOutput
                 {
                     SetPaint(span.Color);
                     if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, x, baseline);
-                    else canvas.DrawText(span.Text, span.Font!, x, baseline, span.Color);
+                    else canvas.DrawText(span.Text, span.Font!, x, baseline + span.BaselineShift, span.Color);
                     if (span.Underline)
-                        canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, _paint);
+                        canvas.DrawLine(x, baseline + span.BaselineShift + 1.5f, x + span.Width, baseline + span.BaselineShift + 1.5f, _paint);
                 }
                 DrawRevisionMark(canvas, span, x, baseline);
                 x += span.Advance(expansion);
@@ -2189,7 +2200,10 @@ public static partial class DocumentOutput
                     var font = Font(piece, element);
                     var next = ApplyCharacterGrid(new GlyphPiece(element, font.MeasureText(element), font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
-                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat), characterGrid);
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat,
+                        Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift,
+                        SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), characterGrid);
+                    next = ApplyCharacterSpacing(next, 1);
                     while (width + next.Advance(0) > limit && line.Count > 0)
                     {
                         int cutoff = breakIndex > 0 ? breakIndex : line.Count;
@@ -2254,6 +2268,8 @@ public static partial class DocumentOutput
                 if (previous is { } old && (old.Font != glyph.Font || old.Color != glyph.Color || old.Underline != glyph.Underline || old.NoteId != glyph.NoteId ||
                     !ReferenceEquals(old.Link, glyph.Link) || !ReferenceEquals(old.RevisionMark, glyph.RevisionMark) ||
                     old.PrintAnnotation != glyph.PrintAnnotation || old.WorksheetFormat != glyph.WorksheetFormat ||
+                    old.Highlight != glyph.Highlight || old.BaselineShift != glyph.BaselineShift ||
+                    glyph.SourceDiscontinuity || old.SourceEnd >= 0 && glyph.SourceStart >= 0 && old.SourceEnd != glyph.SourceStart ||
                     old.GapAfter != 0 || old.JustifyAfter || !wordTypography && glyph.Text == " "))
                     Flush();
                 if (buffer.Length == 0) spanStart = glyph.SourceStart;
@@ -2273,8 +2289,8 @@ public static partial class DocumentOutput
                 spans.Add(span with { Text = text, Width = measured, SourceStart = spanStart });
                 width += measured + span.GapAfter;
                 var metrics = font.Metrics;
-                ascent = Math.Max(ascent, -metrics.Ascent);
-                descent = Math.Max(descent, metrics.Descent + Math.Max(0, metrics.Leading));
+                ascent = Math.Max(ascent, -metrics.Ascent - span.BaselineShift);
+                descent = Math.Max(descent, metrics.Descent + Math.Max(0, metrics.Leading) + span.BaselineShift);
                 buffer.Clear();
             }
         }
@@ -2287,11 +2303,13 @@ public static partial class DocumentOutput
         private record TextPiece(string Text, string? Family, float Points, uint Color, bool Bold = false, bool Italic = false, bool Underline = false,
             InlinePicture? Picture = null, int SourceStart = -1, Guid? NoteId = null, bool? SnapToGrid = null, TextEquation? Equation = null,
             TextContentControl? ContentControl = null, ParagraphLink? Link = null, WordRevisionMark? RevisionMark = null, int AnnotationAt = -1,
-            CellStyle? WorksheetFormat = null);
+            CellStyle? WorksheetFormat = null, uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0,
+            bool SourceDiscontinuity = false);
         private record GlyphPiece(string Text, float Width, PageTextFont? Font, uint Color, bool Underline, InlinePicture? Picture = null,
             float GapAfter = 0, bool JustifyAfter = false, int SourceEnd = -1, Guid? NoteId = null, bool? SnapToGrid = null,
             InlineEquation? Equation = null, TextTabLeader TabLeader = TextTabLeader.None, int SourceStart = -1, ParagraphLink? Link = null,
-            WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false, CellStyle? WorksheetFormat = null)
+            WordRevisionMark? RevisionMark = null, bool PrintAnnotation = false, CellStyle? WorksheetFormat = null,
+            uint Highlight = 0, float CharacterSpacing = 0, float BaselineShift = 0, bool SourceDiscontinuity = false)
         {
             public float Advance(float expansion) => Width + GapAfter + (JustifyAfter ? expansion : 0);
         }

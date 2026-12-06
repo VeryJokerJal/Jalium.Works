@@ -575,8 +575,7 @@ internal static partial class OpenXmlFormat
             }
             var leaf = Child(run, "rPr");
             var format = ReadWordRunFormat(leaf);
-            bool noteReference = run.Elements().Any(node => node.Name.LocalName is "footnoteReference" or "endnoteReference");
-            if (UnsupportedWordRunFormat(leaf, noteReference)
+            if (UnsupportedWordRunFormat(leaf)
                 || run.Elements().Any(item => FigureChoice(item) is null && !IsWordObject(item) && item.Name.LocalName is not ("rPr" or "t" or "tab" or "br" or "cr" or "noBreakHyphen" or "drawing" or "fldChar" or "instrText" or "commentReference" or "footnoteReference" or "endnoteReference" or "lastRenderedPageBreak")))
                 notices.Add(Loss("DOC-RUN", part, "部分嵌入对象或高级字符格式无法在编辑副本中保留。"));
             var buffer = new StringBuilder();

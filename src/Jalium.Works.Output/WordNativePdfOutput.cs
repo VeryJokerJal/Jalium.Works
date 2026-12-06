@@ -262,6 +262,7 @@ public static partial class DocumentOutput
                     return;
                 }
                 (float left, float baseline, float expansion) = LineOrigin(line, x, y, width, alignment);
+                float origin = left;
                 var offsets = complex?.Offsets(expansion);
                 var clip = new GlyphClip(clipLeft, clipTop, clipLeft + clipWidth, clipBottom);
                 var spans = new List<PositionedSpan>(line.Spans.Count);
@@ -279,7 +280,7 @@ public static partial class DocumentOutput
                         spans.Add(new(span, null, 0, spanLeft, [], false, false, null));
                     else if (span.Text.Length != 0)
                     {
-                        if (PlaceSpan(span, spanLeft, baseline, clip, complex?.Clusters[index].Glyphs) is not { } positioned)
+                        if (PlaceSpan(span, spanLeft, baseline + span.BaselineShift, clip, complex?.Clusters[index].Glyphs) is not { } positioned)
                         {
                             Failed = true;
                             return;
@@ -294,6 +295,8 @@ public static partial class DocumentOutput
                 {
                     page.Clip(new NativePdfPath().MoveTo(clip.Left, clip.Top).LineTo(clip.Right, clip.Top)
                         .LineTo(clip.Right, clip.Bottom).LineTo(clip.Left, clip.Bottom).Close());
+                    foreach (var mark in WordHighlights(line, origin, baseline, expansion))
+                        page.FillRectangle(new(mark.Bounds.Left, mark.Bounds.Top, mark.Bounds.Width, mark.Bounds.Height), FixedPageColor.Pdf(mark.Color));
                     bool includeSpaces = hasVisibleInk || baseline >= clip.Top && baseline <= clip.Bottom;
                     foreach (var span in spans)
                     {
@@ -302,7 +305,7 @@ public static partial class DocumentOutput
                         else if (span.Span.Text == "\t")
                             foreach (var mark in WordTabMarks(span.Span, span.Left, baseline))
                                 page.FillRectangle(new(mark.Left, mark.Top, mark.Width, mark.Height), FixedPageColor.Pdf(span.Span.Color));
-                        else DrawSpan(page, span, baseline, includeSpaces);
+                        else DrawSpan(page, span, baseline + span.Span.BaselineShift, includeSpaces);
                     }
                 }
                 finally { page.Restore(); }

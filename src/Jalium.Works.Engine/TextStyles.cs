@@ -17,6 +17,15 @@ public sealed record TextStyleProperties(string? Font = null, double? PointSize 
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextThemeColor? ThemeColor { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextHighlightColor? Highlight { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public double? CharacterSpacing { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TextBaseline? Baseline { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? Hidden { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public TextParagraphPagination? Pagination { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -205,6 +214,10 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
             properties.OutlineLevel ?? parent.OutlineLevel)
         {
             ThemeColor = properties.ThemeColor ?? (properties.Color is null ? parent.ThemeColor : null),
+            Highlight = properties.Highlight ?? parent.Highlight,
+            CharacterSpacing = properties.CharacterSpacing ?? parent.CharacterSpacing,
+            Baseline = properties.Baseline ?? parent.Baseline,
+            Hidden = Flag(parent.Hidden, properties.Hidden),
             Fonts = properties.Font is not null ? properties.Fonts : properties.Fonts?.Overlay(parent.Fonts) ?? parent.Fonts,
             Pagination = properties.Pagination?.Overlay(parent.Pagination) ?? parent.Pagination,
             ParagraphLayout = layout is not null ? layout with { SpaceBefore = null, SpaceAfter = null } : null
@@ -254,6 +267,10 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
         {
             Font = properties.Font, Fonts = properties.Fonts, Color = properties.Color, ThemeColor = null,
             PointSize = properties.PointSize,
+            Highlight = direct.Highlight ?? inherited.Highlight,
+            CharacterSpacing = direct.CharacterSpacing ?? inherited.CharacterSpacing,
+            Baseline = direct.Baseline ?? inherited.Baseline,
+            Hidden = direct.Hidden ?? inherited.Hidden,
             Bold = Flag(direct.Bold, direct, TextFormatOverride.Bold, inherited.Bold == true),
             Italic = Flag(direct.Italic, direct, TextFormatOverride.Italic, inherited.Italic == true),
             Underline = Flag(direct.Underline, direct, TextFormatOverride.Underline, inherited.Underline == true)
@@ -377,6 +394,7 @@ internal sealed class TextStyleResolver(TextStyleSheet? sheet)
     internal static bool ValidProperties(TextStyleProperties? format) => format is null ||
         (format.Font is null || ValidName(format.Font)) &&
         (format.PointSize is not { } size || double.IsFinite(size) && size is >= 1 and <= 400) &&
+        TextCharacterEffects.Valid(format.Highlight, format.CharacterSpacing, format.Baseline) &&
         (format.Color is null || ValidColor(format.Color)) && format.Fonts?.IsValid != false && format.ThemeColor?.IsValid != false &&
         (format.Alignment is not { } alignment || Enum.IsDefined(alignment)) &&
         Spacing(format.SpaceBefore) && Spacing(format.SpaceAfter) && format.ParagraphLayout?.IsValid != false &&

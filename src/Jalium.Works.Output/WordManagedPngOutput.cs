@@ -173,6 +173,12 @@ public static partial class DocumentOutput
                 var complex = line.Complex;
                 var offsets = complex?.Offsets(expansion);
                 var marks = new List<RasterMark>();
+                foreach (var mark in WordHighlights(line, left, baseline, expansion))
+                    if (!RecordRectangle(mark.Bounds, mark.Color, clip, marks))
+                    {
+                        Failed = true;
+                        return;
+                    }
                 for (int index = 0; index < line.Spans.Count; index++)
                 {
                     var span = line.Spans[index];
@@ -184,7 +190,7 @@ public static partial class DocumentOutput
                     else
                         recorded = span.Picture is { } picture
                             ? RecordPicture(picture, spanLeft, baseline - (float)picture.Frame.Height, clip, marks)
-                            : span.Text.Length == 0 || RecordSpan(span, spanLeft, baseline, clip, marks, shaped);
+                            : span.Text.Length == 0 || RecordSpan(span, spanLeft, baseline + span.BaselineShift, clip, marks, shaped);
                     if (!recorded)
                     {
                         Failed = true;

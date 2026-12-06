@@ -67,6 +67,7 @@ public sealed partial class WordPageView
         _editing = false;
         _editPoint = _committingCaret = null;
         _selectPageEdge = false;
+        _typingFormat = null;
         ResetInput();
         EndTyping();
         _tools.Message = "";
@@ -132,6 +133,8 @@ public sealed partial class WordPageView
             EditingHost?.CanEditFixedPage(snapshot) != true)
             return false;
         _editPoint = _committingCaret ?? (_editPoint is { } point ? WordTextEditing.RetainCaret(previous, current, point) : null);
+        _restoreFormattingSelection = _formattingSelection?.Ranges ?? [];
+        if (_committingCaret is null) _typingFormat = null;
         FinishTextDrag();
         _multipleSelection = null;
         _selectionAnchor = _editPoint;
@@ -156,6 +159,7 @@ public sealed partial class WordPageView
         var caret = _selectPageEdge ? layout.PageEdge(_trailingEdge, _preferredX) :
             _editPoint is { } point ? layout.GetCaret(point) : layout.PageEdge(trailing: false);
         _selectPageEdge = false;
+        caret ??= layout.PageEdge(trailing: false);
         if (caret is null) return;
         _selectionAnchor ??= caret.Position;
         _editPoint = caret.Position;
@@ -178,7 +182,7 @@ public sealed partial class WordPageView
                 anchor = other;
             }
             var plan = selection is null
-                ? WordTextEditing.Prepare(doc, anchor, focus, text, host.PageRevisionAuthor, softBreak)
+                ? WordTextEditing.Prepare(doc, anchor, focus, text, host.PageRevisionAuthor, softBreak, _typingFormat)
                 : WordTextEditing.PrepareSelection(snapshot, selection, text, host.PageRevisionAuthor, softBreak);
             if (plan.Edit is null)
             {
@@ -227,6 +231,15 @@ public sealed partial class WordPageView
                         _selectionAnchor = edges.First;
                         MoveEditCaret(edges.Last, extend: true);
                     }
+                    return true;
+                case Key.B:
+                    _tools.Character.Bold.Execute(null);
+                    return true;
+                case Key.I:
+                    _tools.Character.Italic.Execute(null);
+                    return true;
+                case Key.U:
+                    _tools.Character.Underline.Execute(null);
                     return true;
                 case Key.X:
                     if (CanCopySelection && CopySelectionToClipboard()) ApplyText("");
@@ -339,6 +352,7 @@ public sealed partial class WordPageView
         else if (_multipleSelection is { IsEmpty: false }) _selectionAnchor = _editPoint ?? point;
         else _selectionAnchor ??= _editPoint ?? point;
         _multipleSelection = null;
+        _typingFormat = null;
         _editPoint = point;
         _typingGroup = Guid.Empty;
         if (!keepX) _preferredX = null;
@@ -354,6 +368,7 @@ public sealed partial class WordPageView
     {
         if (page < 0 || page >= PageCount || page == _page) return;
         _multipleSelection = preserveSelection && _textLayout is { } layout ? ActiveSelection(layout) : null;
+        _typingFormat = null;
         if (!extend) _selectionAnchor = null;
         _editPoint = null;
         _selectionFocus = null;

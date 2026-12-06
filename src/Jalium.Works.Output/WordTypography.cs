@@ -168,8 +168,10 @@ public static partial class DocumentOutput
                     float width = compressible ? font.MeasureText(element, out ink) : font.MeasureText(element);
                     var glyph = ApplyCharacterGrid(new GlyphPiece(element, width, font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
-                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0), characterGrid);
-                    yield return new(glyph,
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0,
+                        Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift,
+                        SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), characterGrid);
+                    yield return new(ApplyCharacterSpacing(glyph, 1),
                         ClassifyWordCharacter(rune, isChinese, pairContinuation), isChinese, compressible, ink);
                 }
             }

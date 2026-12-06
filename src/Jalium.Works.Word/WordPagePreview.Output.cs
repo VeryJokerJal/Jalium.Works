@@ -9,7 +9,7 @@ public sealed partial class WordPagePreview
     public Task<PdfArtifact> RenderPdfAsync(string title, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(title);
-        return Task.Run(() => DocumentOutput.RenderWordPreviewPdf(_snapshot, _culture, PageCount, title, cancellationToken),
+        return Task.Run(() => DocumentOutput.RenderWordPreviewPdf(_snapshot, _culture, PageCount, title, cancellationToken, _showHiddenText),
             cancellationToken);
     }
 

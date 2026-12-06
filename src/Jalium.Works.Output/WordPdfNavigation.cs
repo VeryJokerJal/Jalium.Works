@@ -57,7 +57,7 @@ public static partial class DocumentOutput
             internal bool NeedsOffsets(Guid paragraph) => _paragraphs.ContainsKey(paragraph);
 
             internal void AddLine(int page, ParagraphLine line, float x, float y, float width, float ascent, FixedPageRect clip,
-                bool repeated = false, Func<int, int>? sourceOffset = null)
+                bool repeated = false, Func<int, bool, int>? sourceOffset = null)
             {
                 var book = repeated ? null : _paragraphs.GetValueOrDefault(line.ParagraphId);
                 var text = line.Body;
@@ -75,14 +75,14 @@ public static partial class DocumentOutput
             }
 
             private void LocateBookmarks(ParagraphBookmarks book, TextLine text, int page, float left, float top,
-                float expansion, FixedPageRect clip, Func<int, int>? sourceOffset)
+                float expansion, FixedPageRect clip, Func<int, bool, int>? sourceOffset)
             {
                 if (book.Next == book.Starts.Length) return;
                 top = Math.Clamp(top, clip.Top, clip.Bottom);
                 var trailing = new Location(page, Math.Clamp(left + text.Width + text.JustificationSlots * expansion, clip.Left, clip.Right), top);
                 bool firstLine = book.Last is null;
                 book.Last = trailing;
-                int end = sourceOffset?.Invoke(text.SourceEnd) ?? text.SourceEnd;
+                int end = sourceOffset?.Invoke(text.SourceEnd, false) ?? text.SourceEnd;
                 bool lastText = book.Length == 0 || end >= book.Length;
                 if (!Due(book.Starts[book.Next])) return;
                 var offsets = text.Complex?.Offsets(expansion);
@@ -104,8 +104,8 @@ public static partial class DocumentOutput
                         float at = offsets is null ? next : left + offsets[index];
                         next += span.Advance(expansion);
                         if (span.SourceStart < 0 || span.NoteId.HasValue || span.PrintAnnotation) continue;
-                        int startAt = sourceOffset?.Invoke(span.SourceStart) ?? span.SourceStart;
-                        int endAt = sourceOffset?.Invoke(span.SourceEnd) ?? span.SourceEnd;
+                        int startAt = sourceOffset?.Invoke(span.SourceStart, true) ?? span.SourceStart;
+                        int endAt = sourceOffset?.Invoke(span.SourceEnd, false) ?? span.SourceEnd;
                         if (offset <= startAt) return at;
                         if (offset >= endAt) continue;
                         if (offsets is null && span.Font is { } font && span.Text.Length == endAt - startAt)

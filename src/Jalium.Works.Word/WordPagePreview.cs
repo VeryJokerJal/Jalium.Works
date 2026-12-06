@@ -42,16 +42,19 @@ public sealed partial class WordPagePreview
 
     private readonly DocumentSnapshot _snapshot;
     private readonly CultureInfo _culture;
+    private readonly bool _showHiddenText;
     private readonly ImmutableArray<LogicalBounds> _pageBounds;
     private readonly WordPageTextLayout.TextSource _textSource;
     private readonly SemaphoreSlim _renderGate = new(1);
     private readonly LinkedList<CachedPage> _recent = new();
     private long _cachedBytes;
 
-    internal WordPagePreview(DocumentSnapshot snapshot, CultureInfo culture, CancellationToken token, TextRangePoint? focus = null)
+    internal WordPagePreview(DocumentSnapshot snapshot, CultureInfo culture, CancellationToken token, TextRangePoint? focus = null,
+        bool showHiddenText = false)
     {
         _snapshot = snapshot;
         _culture = culture;
+        _showHiddenText = showHiddenText;
         _textSource = new((TextDocument)snapshot.Document, token);
         WordLayoutAnchor? anchor = null;
         if (focus is { } point && _textSource.Indices.TryGetValue(point.ParagraphId, out int index))
@@ -60,7 +63,7 @@ public sealed partial class WordPagePreview
             // Probe just after an insertion boundary so a wrapped caret follows the next line.
             anchor = new(point.ParagraphId, point.Offset < length ? point.Offset + 1 : point.Offset);
         }
-        (_pageBounds, FocusPage) = DocumentOutput.MeasureWordPreviewPages(snapshot, culture, token, anchor);
+        (_pageBounds, FocusPage) = DocumentOutput.MeasureWordPreviewPages(snapshot, culture, token, anchor, showHiddenText: showHiddenText);
     }
 
     internal int? FocusPage { get; }
@@ -87,6 +90,8 @@ public sealed partial class WordPagePreview
 
     private WordPrintJob PreparePrintJob(WordPrintOptions options, CancellationToken token)
     {
+        if (_showHiddenText)
+            return new WordPagePreview(_snapshot, _culture, token).PreparePrintJob(options, token);
         bool marked = options.IncludeRevisionMarks && HasPendingRevisions;
         var paper = marked ? DocumentOutput.GetWordPreviewPageBounds(_snapshot, _culture, token, showRevisionMarks: true) : _pageBounds;
         token.ThrowIfCancellationRequested();
@@ -154,7 +159,7 @@ public sealed partial class WordPagePreview
             return node.Value;
         }
 
-        var (scene, geometry) = DocumentOutput.RecordWordPreviewPage(_snapshot, pageNumber, PageCount, _culture, token);
+        var (scene, geometry) = DocumentOutput.RecordWordPreviewPage(_snapshot, pageNumber, PageCount, _culture, token, _showHiddenText);
         var layout = new WordPageTextLayout(_snapshot, pageNumber, geometry, token, _textSource);
         long bytes = scene.Drawing.EstimatedBytes + scene.Drawing.ImageBytes + layout.EstimatedGeometryBytes;
         var page = new CachedPage(scene, layout, bytes);
@@ -183,11 +188,12 @@ public static partial class WordSdk
         return BuildPagePreviewAsync(session.GetSnapshot(revision), cancellationToken);
     }
 
-    internal static Task<WordPagePreview> BuildPagePreviewAsync(DocumentSnapshot snapshot, CancellationToken token, TextRangePoint? focus = null)
+    internal static Task<WordPagePreview> BuildPagePreviewAsync(DocumentSnapshot snapshot, CancellationToken token, TextRangePoint? focus = null,
+        bool showHiddenText = false)
     {
         if (snapshot.Document is not TextDocument)
             throw new ArgumentException("仅文字文档支持 Word 页面视图。", nameof(snapshot));
         var culture = CultureInfo.CurrentCulture;
-        return Task.Run(() => new WordPagePreview(snapshot, culture, token, focus), token);
+        return Task.Run(() => new WordPagePreview(snapshot, culture, token, focus, showHiddenText), token);
     }
 }

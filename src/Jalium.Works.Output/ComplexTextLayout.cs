@@ -41,6 +41,12 @@ public static partial class DocumentOutput
                 if (characterGrid is { Mode: not TextDocumentGridMode.Lines })
                     for (int index = 0; index < clusters.Count; index++)
                         clusters[index] = clusters[index] with { Span = ApplyCharacterGrid(clusters[index].Span, characterGrid) };
+                for (int index = 0; index < clusters.Count; index++)
+                {
+                    var span = clusters[index].Span;
+                    if (span.CharacterSpacing != 0 && span.Text != "\t")
+                        clusters[index] = clusters[index] with { Span = ApplyCharacterSpacing(span, new StringInfo(span.Text).LengthInTextElements) };
+                }
                 var spacing = chineseLayout ? ClusterSpacing(clusters, typography, compression, characterGrid) : null;
                 for (int start = 0; start < clusters.Count;)
                 {
@@ -137,7 +143,9 @@ public static partial class DocumentOutput
                     var font = Font(piece, element == "\t" ? " " : element, shaping: true);
                     inputs.Add(new(text.Length, element.Length, new GlyphPiece(element, 0, font, piece.Color, piece.Underline,
                         SourceEnd: sourceEnd, NoteId: piece.NoteId, SnapToGrid: piece.SnapToGrid, SourceStart: sourceStart, Link: piece.Link,
-                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat), ScriptGroup(element)));
+                        RevisionMark: piece.RevisionMark, PrintAnnotation: piece.AnnotationAt >= 0, WorksheetFormat: piece.WorksheetFormat,
+                        Highlight: piece.Highlight, CharacterSpacing: piece.CharacterSpacing, BaselineShift: piece.BaselineShift,
+                        SourceDiscontinuity: piece.SourceDiscontinuity && sourceStart == piece.SourceStart), ScriptGroup(element)));
                     text.Append(element);
                 }
             }
@@ -163,9 +171,13 @@ public static partial class DocumentOutput
                 while (finish < parts.Count)
                 {
                     var next = parts[finish];
-                    if (next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color ||
+                    var previous = parts[finish - 1].Span;
+                    if (next.Span.SourceDiscontinuity ||
+                        previous.SourceEnd >= 0 && next.Span.SourceStart >= 0 && previous.SourceEnd != next.Span.SourceStart ||
+                        next.Span.Text == "\t" || next.Span.NoteId.HasValue || next.Span.Font != font || next.Span.Color != source.Span.Color ||
                         next.Span.Underline != source.Span.Underline || next.Span.WorksheetFormat != source.Span.WorksheetFormat ||
-                        next.Span.SnapToGrid != source.Span.SnapToGrid || !ReferenceEquals(next.Span.Link, source.Span.Link) ||
+                        next.Span.Highlight != source.Span.Highlight || next.Span.CharacterSpacing != source.Span.CharacterSpacing ||
+                        next.Span.BaselineShift != source.Span.BaselineShift || next.Span.SnapToGrid != source.Span.SnapToGrid || !ReferenceEquals(next.Span.Link, source.Span.Link) ||
                         !ReferenceEquals(next.Span.RevisionMark, source.Span.RevisionMark) || next.Span.PrintAnnotation != source.Span.PrintAnnotation ||
                         (levels?[next.Start] ?? 0) != level || script != 0 && next.Script != 0 && next.Script != script)
                         break;
@@ -465,8 +477,8 @@ public static partial class DocumentOutput
                 }
                 if (span.Font is not { } font) continue;
                 var metrics = font.Metrics;
-                ascent = Math.Max(ascent, -metrics.Ascent);
-                descent = Math.Max(descent, metrics.Descent + Math.Max(0, metrics.Leading));
+                ascent = Math.Max(ascent, -metrics.Ascent - span.BaselineShift);
+                descent = Math.Max(descent, metrics.Descent + Math.Max(0, metrics.Leading) + span.BaselineShift);
             }
             var last = clusters[^1];
             var visual = bidi?.LineRuns(clusters[0].Start, last.Start + last.Length);
@@ -533,18 +545,19 @@ public static partial class DocumentOutput
                     DrawEquation(canvas, equation, x, baseline);
                     continue;
                 }
+                float textBaseline = baseline + span.BaselineShift;
                 if (cluster.Glyphs is { Length: > 0 } shaped && span.Font?.Managed is { } font)
                 {
-                    var glyphs = NativeTextPdfSink.PlaceShaped(shaped, span.Text, x, baseline);
-                    canvas.DrawGlyphs(font, glyphs, span.Color, glyphs.Length > 1 || glyphs[0].Y != baseline ? span.Text : null, baseline);
+                    var glyphs = NativeTextPdfSink.PlaceShaped(shaped, span.Text, x, textBaseline);
+                    canvas.DrawGlyphs(font, glyphs, span.Color, glyphs.Length > 1 || glyphs[0].Y != textBaseline ? span.Text : null, textBaseline);
                 }
                 else if (cluster.Glyphs is null)
                 {
                     if (span.NoteId is { } note) DrawNoteReference(canvas, note, span, x, baseline);
-                    else canvas.DrawText(span.Text, span.Font!, x, baseline, span.Color);
+                    else canvas.DrawText(span.Text, span.Font!, x, textBaseline, span.Color);
                 }
                 if (span.Underline)
-                    canvas.DrawLine(x, baseline + 1.5f, x + span.Width, baseline + 1.5f, new(span.Color));
+                    canvas.DrawLine(x, textBaseline + 1.5f, x + span.Width, textBaseline + 1.5f, new(span.Color));
                 DrawRevisionMark(canvas, span, x, baseline);
             }
         }

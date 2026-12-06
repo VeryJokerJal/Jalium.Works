@@ -50,16 +50,23 @@ public static partial class DocumentOutput
                     else
                     {
                         int start = Math.Max(_position, segment.Start);
-                        yield return segment.Piece with { Text = segment.Piece.Text[(start - segment.Start)..], SourceStart = start };
+                        bool gap = index > 0 && start == segment.Start && segment.Piece.SourceStart >= 0 &&
+                            _segments[index - 1].Piece is { SourceStart: >= 0 } preceding &&
+                            segment.Piece.SourceStart > preceding.SourceStart + preceding.Text.Length;
+                        yield return segment.Piece with
+                        {
+                            Text = segment.Piece.Text[(start - segment.Start)..], SourceStart = start, SourceDiscontinuity = gap
+                        };
                     }
                 }
             }
 
-            internal int SourceOffset(int position)
+            internal int SourceOffset(int position, bool leading = false)
             {
                 if (position < 0 || _segments.Count == 0) return -1;
                 int index = _segment;
-                while (index < _segments.Count - 1 && _segments[index].End < position) index++;
+                while (index < _segments.Count - 1 && (_segments[index].End < position ||
+                    leading && _segments[index].End == position)) index++;
                 var segment = _segments[index];
                 // Printed author labels and removed text only occupy positions in the layout cursor.
                 if (segment.Piece.AnnotationAt >= 0) return segment.Piece.AnnotationAt;

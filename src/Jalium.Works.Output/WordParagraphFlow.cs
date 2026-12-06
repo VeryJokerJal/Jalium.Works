@@ -51,7 +51,7 @@ public static partial class DocumentOutput
             }
         }
 
-        private static WordParagraphFlow PrepareWordParagraph(WordParagraphContext context, TextParagraph paragraph)
+        private WordParagraphFlow PrepareWordParagraph(WordParagraphContext context, TextParagraph paragraph)
         {
             (float Points, bool Bold, float Above, float Below) appearance = paragraph.Role switch
             {

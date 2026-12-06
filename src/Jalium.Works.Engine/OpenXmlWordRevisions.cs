@@ -21,6 +21,10 @@ internal static partial class OpenXmlFormat
             CharacterStyleId = Attr(Child(properties, "rStyle"), "val"),
             Fonts = fonts,
             ThemeColor = ReadWordThemeColor(color),
+            Highlight = ReadWordHighlight(Attr(Child(properties, "highlight"), "val")),
+            CharacterSpacing = OptionalInt(Attr(Child(properties, "spacing"), "val")) / 20d,
+            Baseline = ReadWordBaseline(Attr(Child(properties, "vertAlign"), "val")),
+            Hidden = StyleFlag(properties, "vanish"),
             SnapToGrid = StyleFlag(properties, "snapToGrid"),
             ExplicitOverrides = (bold == false ? TextFormatOverride.Bold : TextFormatOverride.None) |
                 (italic == false ? TextFormatOverride.Italic : TextFormatOverride.None) |
@@ -28,9 +32,33 @@ internal static partial class OpenXmlFormat
         };
     }
 
-    private static bool UnsupportedWordRunFormat(XElement? properties, bool noteReference = false) => properties?.Elements().Any(item => item.Name.LocalName is not
-        ("rStyle" or "rFonts" or "sz" or "szCs" or "color" or "b" or "bCs" or "i" or "iCs" or "u" or "lang" or "noProof" or "rPrChange" or "snapToGrid") &&
-        !(noteReference && item.Name.LocalName == "vertAlign" && Attr(item, "val") == "superscript")) == true;
+    private static bool UnsupportedWordRunFormat(XElement? properties) => properties?.Elements().Any(item => item.Name.LocalName switch
+    {
+        "rStyle" or "rFonts" or "sz" or "szCs" or "color" or "b" or "bCs" or "i" or "iCs" or "u" or
+            "lang" or "noProof" or "rPrChange" or "snapToGrid" or "vanish" => false,
+        "highlight" => ReadWordHighlight(Attr(item, "val")) is null,
+        "spacing" => OptionalInt(Attr(item, "val")) is null,
+        "vertAlign" => ReadWordBaseline(Attr(item, "val")) is null,
+        _ => true
+    }) == true;
+
+    private static TextHighlightColor? ReadWordHighlight(string? value) =>
+        value is { Length: > 0 } && char.IsAsciiLetter(value[0]) &&
+        Enum.TryParse<TextHighlightColor>(value, ignoreCase: true, out var color) && Enum.IsDefined(color) ? color : null;
+
+    private static TextBaseline? ReadWordBaseline(string? value) => value switch
+    {
+        "baseline" => TextBaseline.Normal,
+        "superscript" => TextBaseline.Superscript,
+        "subscript" => TextBaseline.Subscript,
+        _ => null
+    };
+
+    private static XElement WriteWordHighlight(TextHighlightColor highlight)
+    {
+        string name = highlight.ToString();
+        return StyleProperty("highlight", char.ToLowerInvariant(name[0]) + name[1..]);
+    }
 
     private static XElement WriteWordRunFormat(TextFormat format) => new(W + "rPr",
         format.CharacterStyleId is { } style ? StyleProperty("rStyle", style) : null,
@@ -38,10 +66,19 @@ internal static partial class OpenXmlFormat
         format.Bold ? new XElement(W + "b") : format.ExplicitOverrides.HasFlag(TextFormatOverride.Bold) ? StyleProperty("b", "0") : null,
         format.Italic ? new XElement(W + "i") : format.ExplicitOverrides.HasFlag(TextFormatOverride.Italic) ? StyleProperty("i", "0") : null,
         format.SnapToGrid is { } snap ? new XElement(W + "snapToGrid", new XAttribute(W + "val", snap ? "1" : "0")) : null,
+        format.Hidden is { } hidden ? StyleProperty("vanish", hidden ? "1" : "0") : null,
         WriteWordColor(format),
+        format.CharacterSpacing is { } spacing ? StyleProperty("spacing", (int)Math.Round(spacing * 20, MidpointRounding.AwayFromZero)) : null,
         format.PointSize is { } size ? new XElement(W + "sz", new XAttribute(W + "val", (int)Math.Round(size * 2))) : null,
+        format.Highlight is { } highlight ? WriteWordHighlight(highlight) : null,
         format.Underline ? StyleProperty("u", "single") :
-            format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline) ? StyleProperty("u", "none") : null);
+            format.ExplicitOverrides.HasFlag(TextFormatOverride.Underline) ? StyleProperty("u", "none") : null,
+        format.Baseline is { } baseline ? StyleProperty("vertAlign", baseline switch
+        {
+            TextBaseline.Superscript => "superscript",
+            TextBaseline.Subscript => "subscript",
+            _ => "baseline"
+        }) : null);
 
     private sealed class WordRevisionReader(PackageReader package, string part, ImmutableArray<CompatibilityNotice>.Builder notices)
     {

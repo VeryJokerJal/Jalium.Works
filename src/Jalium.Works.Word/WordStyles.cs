@@ -99,7 +99,7 @@ public static partial class WordSdk
             throw new ArgumentException("样式操作需要正文会话。", nameof(session));
     }
 
-    private static TextStyleProperties ResolveParagraphStyle(TextDocument document, TextParagraph paragraph, TextStyleResolver styles)
+    internal static TextStyleProperties ResolveParagraphStyle(TextDocument document, TextParagraph paragraph, TextStyleResolver styles)
     {
         if (document.Paragraphs.Contains(paragraph)) return styles.ForParagraph(paragraph);
         var tableStyles = new TextTableStyleResolver(document.TableStyles);

@@ -18,7 +18,7 @@ public static partial class DocumentOutput
             void BeginClip(float left, float top, float right, float bottom);
             void EndClip();
             void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null,
-                Func<int, int>? sourceOffset = null);
+                Func<int, bool, int>? sourceOffset = null);
             void DrawTextLine(TextLine line, float x, float y, float width, ParagraphAlignment alignment);
             void DrawColumnRule(float x, float top, float bottom);
             void BeginTableCell(WordTableCellPaint paint);
@@ -37,7 +37,7 @@ public static partial class DocumentOutput
             => DrawNoteBody(null, anchors, note, x, top, width, page, label);
 
         private void DrawWordParagraphFragment(FixedPageCanvas canvas, ParagraphLine line, float x, float y, float width,
-            float baselineOffset, PdfWordTagPlan? tags = null, Func<int, int>? sourceOffset = null)
+            float baselineOffset, PdfWordTagPlan? tags = null, Func<int, bool, int>? sourceOffset = null)
         {
             if (line.ClipLineBox)
             {
@@ -76,7 +76,7 @@ public static partial class DocumentOutput
 
                     void BeginSpan(GlyphPiece span)
                     {
-                        int offset = sourceOffset?.Invoke(span.SourceStart) ?? span.SourceStart;
+                        int offset = sourceOffset?.Invoke(span.SourceStart, true) ?? span.SourceStart;
                         var node = tags.ResolveInline(line.ParagraphId, offset);
                         if (ReferenceEquals(current, node)) return;
                         if (current is not null) canvas.EndTag();
@@ -161,7 +161,7 @@ public static partial class DocumentOutput
             public void EndClip() => _body?.Restore();
 
             public void DrawParagraphLine(ParagraphLine line, float x, float y, float width, float? ascent = null,
-                Func<int, int>? sourceOffset = null)
+                Func<int, bool, int>? sourceOffset = null)
             {
                 if (_body is { } canvas) renderer.DrawWordParagraphFragment(canvas, line, x, y, width, ascent ?? line.Ascent,
                     _repeatedHeader ? null : renderer.WordTags, sourceOffset);
