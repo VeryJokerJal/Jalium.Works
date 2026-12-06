@@ -708,6 +708,12 @@ PowerPointSdk.UngroupObject(deck, slideId, groupId);
 
 `ExcelSdk.ReadPivotSource` 和 `PreviewPivot` 读取源字段及当前聚合预览。`SetPivot`、`RefreshPivot` 和 `DeletePivot` 按修订提交修改。`DrillDownPivot` 返回参与指定汇总单元格的源行。`GetPivotTables` 可读取指定修订保存的透视表。[透视表示例](../samples/Jalium.Works.Sdk.Headless/WorksheetPivotExample.cs)
 
+#### Excel 数据透视表层级
+
+`ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。
+
+XLSX 使用字段项的原生展开标志和行列项序列。匹配已保存缓存的原生 Excel 表格布局可读取并保留标题行与分组顺序。当前范围是普通工作表数据源、关闭分类汇总的表格布局和受支持的聚合。工作簿保存计划会提示原包中的额外内容是否需要使用编辑副本。 [Excel 字段项规范](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oe376/1fadc77a-fd9f-4a6a-b970-6c9ea7651903)
+
 `ExcelSdk.PreviewGoalSeekAsync` 根据指定修订、公式格、目标值和可变输入地址求解。可用 `WorkbookGoalSeekOptions` 指定输入区间、误差容限和试算次数。预览不写入原工作簿。调用 `ExcelGoalSeekPreview.Cancel()` 关闭结果，或通过 `ExcelSdk.ApplyGoalSeek` 在相同会话和修订上提交有效解。[单变量求解示例](../samples/Jalium.Works.Sdk.Headless/WorksheetGoalSeekExample.cs)
 
 支持 `SUMIF`、`SUMIFS`、`COUNTIF`、`COUNTIFS`、`AVERAGEIF` 和 `AVERAGEIFS` 的本地连续范围、比较运算及通配符。多条件版本检查范围形状。[SUMIF 参考](https://support.microsoft.com/en-us/excel/functions/sumif-function) · [SUMIFS 参考](https://support.microsoft.com/en-gb/excel/functions/sumifs-function)

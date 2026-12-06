@@ -258,7 +258,11 @@ public partial class ExcelEditor
 
     private void PanePointerDown(object sender, MouseButtonEventArgs e)
     {
-        if (sender is CellGrid grid && (!ActivatePane(grid) || _tools.PageBreaks.PointerDown(grid, e))) e.Handled = true;
+        if (sender is not CellGrid grid) return;
+        if (!ActivatePane(grid) || _tools.PageBreaks.PointerDown(grid, e) ||
+            e.ClickCount == 2 && e.KeyboardModifiers == ModifierKeys.None && grid.CellAtPointer(e) is { } address &&
+            _tools.Pivots.ToggleGridBranch(grid, address))
+            e.Handled = true;
     }
 
     private void PaneReceivingFocus(object sender, KeyboardFocusChangedEventArgs e)

@@ -3899,6 +3899,20 @@
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="8" Padding="10,8" Margin="0,0,0,11" Visibility="{Binding Pivots.HierarchyVisibility}">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分组层级" Margin="0,0,0,3" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pivots.BranchLabel}"
+                                   TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+                        <WrapPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="30" Padding="8,0" Margin="0,0,5,0"
+                                          Content="{Binding Pivots.BranchAction}" Command="{Binding Pivots.ToggleDetails}" />
+                          <sdk:WorkButton Height="30" Padding="7,0" Content="展开整级" Command="{Binding Pivots.ExpandField}" />
+                          <sdk:WorkButton Height="30" Padding="7,0" Content="折叠整级" Command="{Binding Pivots.CollapseField}" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </Border>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" Margin="0,0,0,5" />
                     <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.SourceSheets}"
                               SelectedIndex="{Binding Pivots.SourceIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"

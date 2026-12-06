@@ -299,13 +299,15 @@ public partial class CellGrid : Control
     public void Select(CellAddress anchor, CellAddress edge, bool scroll) =>
         SetSelection(anchor, edge, GridSelectionAxis.Cells, [], scroll);
 
-    internal CellAddress? CellAtDrop(DragEventArgs e)
-    {
-        if (_surface is not { } surface || _visibleRowCount == 0 || _visibleColumnCount == 0) return null;
-        var point = WorksClipboardHost.DropPoint(e, surface);
-        return point.X >= RowHeaderWidth && point.X < surface.ActualWidth && point.Y >= HeaderHeight && point.Y < surface.ActualHeight
-            ? MergeAnchor(AddressAt(point)) : null;
-    }
+    internal CellAddress? CellAtDrop(DragEventArgs e) => _surface is { } surface
+        ? DataCellAt(WorksClipboardHost.DropPoint(e, surface), surface) : null;
+
+    internal CellAddress? CellAtPointer(MouseEventArgs e) => _surface is { } surface
+        ? DataCellAt(e.GetPosition(surface), surface) : null;
+
+    private CellAddress? DataCellAt(Point point, FrameworkElement surface) =>
+        _visibleRowCount > 0 && _visibleColumnCount > 0 && point.X >= RowHeaderWidth && point.X < surface.ActualWidth &&
+        point.Y >= HeaderHeight && point.Y < surface.ActualHeight ? MergeAnchor(AddressAt(point)) : null;
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)
     {

@@ -14,7 +14,7 @@ internal static partial class OpenXmlFormat
             var pivot = sheet.PivotTables[slot];
             var definition = pivot.Definition;
             var cache = pivot.Cache;
-            var state = WorkbookPivots.Project(definition, cache);
+            var state = WorkbookPivots.Project(definition, cache, pivot.NativeView);
             int cacheId = cacheLinks.Count + 1;
             string pivotName = $"pivotTable{cacheId}.xml";
             string cacheName = $"pivotCacheDefinition{cacheId}.xml";
@@ -59,14 +59,16 @@ internal static partial class OpenXmlFormat
     {
         var definition = table.Definition;
         bool multiMeasure = definition.Measures.Length > 1;
+        var collapsed = WorkbookPivots.CollapsedByField(definition.CollapsedMembers);
         var location = new CellRange(new(table.Output.Top + state.FilterRows, table.Output.Left), table.Output.End);
         return new XElement(S + "pivotTableDefinition",
             new XAttribute("name", definition.Name), new XAttribute("cacheId", cacheId), new XAttribute("dataCaption", "Values"),
             new XAttribute("createdVersion", 3), new XAttribute("updatedVersion", 3), new XAttribute("minRefreshableVersion", 3),
             new XAttribute("compact", 0), new XAttribute("compactData", 0), new XAttribute("outline", 0), new XAttribute("outlineData", 0),
             new XAttribute("rowGrandTotals", definition.RowTotals ? 1 : 0), new XAttribute("colGrandTotals", definition.ColumnTotals ? 1 : 0),
-            new XAttribute("useAutoFormatting", 1),
-            new XElement(S + "location", new XAttribute("ref", location.ToString()), new XAttribute("firstHeaderRow", 0),
+            new XAttribute("useAutoFormatting", 1), new XAttribute("showDrill", 1),
+            new XElement(S + "location", new XAttribute("ref", location.ToString()),
+                new XAttribute("firstHeaderRow", table.NativeView?.FirstHeaderRow ?? 0),
                 new XAttribute("firstDataRow", state.HeaderRows), new XAttribute("firstDataCol", state.LabelColumns),
                 state.FilterRows == 0 ? null : new object[] { new XAttribute("rowPageCount", definition.Filters.Length), new XAttribute("colPageCount", 1) }),
             CountedPivotElement("pivotFields", memberIndices.Select((members, field) =>
@@ -76,8 +78,9 @@ internal static partial class OpenXmlFormat
                 return new XElement(S + "pivotField", axis is null ? null : new XAttribute("axis", axis),
                     definition.Measures.Any(measure => measure.Field == field) ? new XAttribute("dataField", 1) : null,
                     new XAttribute("showAll", 0), new XAttribute("defaultSubtotal", 0), new XAttribute("compact", 0),
-                    axis is null || members.Count == 0 ? null : CountedPivotElement("items", Enumerable.Range(0, members.Count)
-                        .Select(index => new XElement(S + "item", new XAttribute("x", index)))));
+                    axis is null || members.Count == 0 ? null : CountedPivotElement("items", members.Select(pair =>
+                        new XElement(S + "item", new XAttribute("x", pair.Value),
+                            collapsed.TryGetValue(field, out var hidden) && hidden.Contains(pair.Key) ? new XAttribute("sd", "0") : null))));
             })),
             AxisFields("rowFields", definition.RowFields),
             definition.RowFields.IsEmpty ? null :
@@ -109,6 +112,8 @@ internal static partial class OpenXmlFormat
                 for (int measure = 0; measure < (dataAxis ? definition.Measures.Length : 1); measure++)
                     items.Add(new XElement(S + "i", dataAxis && measure > 0 ? new XAttribute("i", measure) : null,
                         group.Key.Select((value, field) => new XElement(S + "x", new XAttribute("v", memberIndices[fields[field]][value]))),
+                        dataAxis ? Enumerable.Range(group.Key.Length, fields.Length - group.Key.Length)
+                            .Select(_ => new XElement(S + "x", new XAttribute("v", MissingPivotItemIndex))) : null,
                         dataAxis ? new XElement(S + "x", new XAttribute("v", measure)) : null));
             if (totals)
                 for (int measure = 0; measure < (dataAxis ? definition.Measures.Length : 1); measure++)

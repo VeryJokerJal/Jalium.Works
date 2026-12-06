@@ -146,6 +146,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
 [JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
 [JsonDerivedType(typeof(RefreshWorksheetPivot), "refreshWorksheetPivot")]
+[JsonDerivedType(typeof(SetWorksheetPivotDetails), "setWorksheetPivotDetails")]
 [JsonDerivedType(typeof(DeleteWorksheetPivot), "deleteWorksheetPivot")]
 [JsonDerivedType(typeof(ConvertWorkbookTableToRange), "convertWorkbookTableToRange")]
 [JsonDerivedType(typeof(SetSlides), "setSlides")]

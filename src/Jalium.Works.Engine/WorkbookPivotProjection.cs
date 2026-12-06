@@ -9,11 +9,16 @@ public static partial class WorkbookPivots
     internal sealed record ProjectionState(WorkbookPivotProjection Projection, ImmutableArray<Group> RowGroups,
         ImmutableArray<Group> ColumnGroups, int FilterRows, int HeaderRows, int LabelColumns, Dictionary<CellAddress, Coordinate> Coordinates);
 
-    internal static ProjectionState Project(WorkbookPivotDefinition definition, WorkbookPivotCache cache)
+    private static int HeaderRowsFor(WorkbookPivotDefinition definition) =>
+        Math.Max(1, definition.ColumnFields.Length + (definition.Measures.Length > 1 ? 1 : 0));
+
+    internal static ProjectionState Project(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
+        WorkbookPivotNativeView? view = null, bool rebuildOrder = false)
     {
         if (!IsDefinitionValid(definition, cache)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
-        var rows = new GroupAxis(definition.RowFields);
-        var columns = new GroupAxis(definition.ColumnFields);
+        var collapsed = CollapsedByField(definition.CollapsedMembers);
+        var rows = new GroupAxis(definition.RowFields, collapsed);
+        var columns = new GroupAxis(definition.ColumnFields, collapsed);
         var summaries = new Dictionary<Coordinate, Summary>();
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
@@ -33,7 +38,8 @@ public static partial class WorkbookPivots
 
         int labels = Math.Max(1, definition.RowFields.Length);
         int measureCount = definition.Measures.Length;
-        int headerRows = Math.Max(1, definition.ColumnFields.Length + (measureCount > 1 ? 1 : 0));
+        int headerRows = view?.HeaderRows ?? HeaderRowsFor(definition);
+        int firstHeader = view?.FirstHeaderRow ?? 0;
         int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
         int outputRows = filterRows + headerRows + rows.Count + (totalDown ? 1 : 0);
         int outputColumns = Math.Max(filterRows == 0 ? 1 : 2, labels + (columns.Count + (totalAcross ? 1 : 0)) * measureCount);
@@ -45,6 +51,10 @@ public static partial class WorkbookPivots
         var range = new CellRange(definition.Anchor, new(definition.Anchor.Row + outputRows - 1, definition.Anchor.Column + outputColumns - 1));
         var data = new FormulaValue[outputRows][];
         for (int index = 0; index < data.Length; index++) data[index] = new FormulaValue[outputColumns];
+        var rowOrder = rows.InDisplayOrder(view?.Rows, rebuildOrder);
+        var columnOrder = columns.InDisplayOrder(view?.Columns, rebuildOrder);
+        var rowGroups = rowOrder.Select(index => rows.Groups[index]).ToImmutableArray();
+        var columnGroups = columnOrder.Select(index => columns.Groups[index]).ToImmutableArray();
         var points = new Dictionary<CellAddress, Coordinate>();
         for (int index = 0; index < definition.Filters.Length; index++)
         {
@@ -52,6 +62,9 @@ public static partial class WorkbookPivots
             data[index][0] = FormulaValue.String(cache.Fields[filter.Field]);
             data[index][1] = Label(filter.Member);
         }
+        if (firstHeader > 0)
+            for (int field = 0; field < definition.ColumnFields.Length && labels + field < outputColumns; field++)
+                data[filterRows + firstHeader - 1][labels + field] = FormulaValue.String(cache.Fields[definition.ColumnFields[field]]);
         var heading = data[filterRows + headerRows - 1];
         for (int label = 0; label < definition.RowFields.Length; label++) heading[label] = FormulaValue.String(cache.Fields[definition.RowFields[label]]);
         if (definition.RowFields.IsEmpty) heading[0] = FormulaValue.String("Total");
@@ -61,9 +74,13 @@ public static partial class WorkbookPivots
             for (int measure = 0; measure < measureCount; measure++)
             {
                 int offset = labels + column * measureCount + measure;
-                if (grand) data[filterRows][offset] = FormulaValue.String("Grand Total");
-                else for (int field = 0; field < definition.ColumnFields.Length; field++)
-                    data[filterRows + field][offset] = Label(columns.Groups[column].Key[field]);
+                if (grand) data[filterRows + firstHeader][offset] = FormulaValue.String("Grand Total");
+                else
+                {
+                    var key = columnGroups[column].Key;
+                    for (int field = 0; field < key.Length; field++)
+                        data[filterRows + firstHeader + field][offset] = Label(key[field]);
+                }
                 if (definition.ColumnFields.IsEmpty || measureCount > 1)
                     heading[offset] = FormulaValue.String(Caption(definition.Measures[measure], cache.Fields));
             }
@@ -73,22 +90,27 @@ public static partial class WorkbookPivots
             bool grand = row == rows.Count;
             var line = data[filterRows + headerRows + row];
             if (grand) line[0] = FormulaValue.String("Grand Total");
-            else for (int field = 0; field < definition.RowFields.Length; field++)
-                line[field] = Label(rows.Groups[row].Key[field]);
+            else
+            {
+                var key = rowGroups[row].Key;
+                for (int field = 0; field < key.Length; field++) line[field] = Label(key[field]);
+            }
             for (int column = 0; column < columns.Count + (totalAcross ? 1 : 0); column++)
             {
                 for (int measure = 0; measure < measureCount; measure++)
                 {
                     int outputColumn = labels + column * measureCount + measure;
-                    var position = new Coordinate(grand ? -1 : row, column == columns.Count ? -1 : column, measure);
-                    if (summaries.TryGetValue(position, out var summary))
+                    bool lastColumn = column == columns.Count;
+                    var summaryKey = new Coordinate(grand ? -1 : rowOrder[row], lastColumn ? -1 : columnOrder[column], measure);
+                    if (summaries.TryGetValue(summaryKey, out var summary))
                         line[outputColumn] = summary.Result(definition.Measures[measure].Aggregate);
-                    points.Add(new(range.Top + filterRows + headerRows + row, range.Left + outputColumn), position);
+                    points.Add(new(range.Top + filterRows + headerRows + row, range.Left + outputColumn),
+                        new(grand ? -1 : row, lastColumn ? -1 : column, measure));
                 }
             }
         }
 
-        return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), [.. rows.Groups], [.. columns.Groups],
+        return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups,
             filterRows, headerRows, labels, points);
 
         void Add(Coordinate position, FormulaValue value)
@@ -144,12 +166,18 @@ public static partial class WorkbookPivots
     private sealed class GroupAxis
     {
         private readonly ImmutableArray<int> _fields;
+        private readonly Dictionary<int, HashSet<FormulaValue>> _collapsed;
         private readonly Dictionary<ImmutableArray<FormulaValue>, int> _indices = new(Members);
 
-        internal GroupAxis(ImmutableArray<int> fields)
+        internal GroupAxis(ImmutableArray<int> fields, Dictionary<int, HashSet<FormulaValue>> collapsed)
         {
             _fields = fields;
-            if (fields.IsEmpty) Groups.Add(new([]));
+            _collapsed = collapsed;
+            if (fields.IsEmpty)
+            {
+                Groups.Add(new([]));
+                _indices.Add([], 0);
+            }
         }
 
         internal List<Group> Groups { get; } = [];
@@ -158,12 +186,59 @@ public static partial class WorkbookPivots
         internal int Index(WorkbookPivotSourceRecord record)
         {
             if (_fields.IsEmpty) return 0;
-            var key = _fields.Select(field => record.Values[field]).ToImmutableArray();
+            var values = ImmutableArray.CreateBuilder<FormulaValue>(_fields.Length);
+            foreach (int field in _fields)
+            {
+                var value = record.Values[field];
+                values.Add(value);
+                if (_collapsed.TryGetValue(field, out var members) && members.Contains(value)) break;
+            }
+            var key = values.ToImmutable();
             if (_indices.TryGetValue(key, out int index)) return index;
             index = Groups.Count;
             Groups.Add(new(key));
             _indices.Add(key, index);
             return index;
+        }
+
+        internal int[] InDisplayOrder(ImmutableArray<ImmutableArray<FormulaValue>>? saved, bool rebuild)
+        {
+            if (saved is not { } order) return Enumerable.Range(0, Count).ToArray();
+            if (rebuild) return PreserveParentOrder(order);
+            if (order.Length != Count) throw new WorksheetPivotException("源透视表的显示分组与缓存不一致。");
+            var seen = new HashSet<int>();
+            var result = new int[Count];
+            for (int position = 0; position < result.Length; position++)
+            {
+                if (!_indices.TryGetValue(order[position], out int index) || !seen.Add(index))
+                    throw new WorksheetPivotException("源透视表的显示分组与缓存不一致。");
+                result[position] = index;
+            }
+            return result;
+        }
+
+        private int[] PreserveParentOrder(ImmutableArray<ImmutableArray<FormulaValue>> order)
+        {
+            var ranks = new Dictionary<ImmutableArray<FormulaValue>, int>(Members);
+            foreach (var key in order)
+                for (int length = 1; length <= key.Length; length++)
+                    ranks.TryAdd(key[..length], ranks.Count);
+            var priorities = new int[Count][];
+            for (int index = 0; index < priorities.Length; index++)
+            {
+                var key = Groups[index].Key;
+                var path = new int[key.Length];
+                for (int child = 0; child < path.Length; child++)
+                {
+                    var prefix = key[..(child + 1)];
+                    if (!ranks.TryGetValue(prefix, out int rank)) ranks.Add(prefix, rank = ranks.Count);
+                    path[child] = rank;
+                }
+                priorities[index] = path;
+            }
+            var result = Enumerable.Range(0, Count).ToArray();
+            Array.Sort(result, (left, right) => priorities[left].AsSpan().SequenceCompareTo(priorities[right]));
+            return result;
         }
     }
 

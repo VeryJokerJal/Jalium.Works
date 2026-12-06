@@ -17,7 +17,7 @@ public static partial class ExcelSdk
         var workbook = GetDocument(session, revision);
         var existing = SheetForOutline(workbook, sheetId).PivotTables.FirstOrDefault(item => item.Definition.Id == definition.Id);
         var source = existing?.Definition.Source == definition.Source ? existing.Cache : WorkbookPivots.ReadSource(workbook, definition.Source);
-        return WorkbookPivots.Preview(definition, source);
+        return WorkbookPivots.Preview(definition, source, existing);
     }
 
     public static EditResult SetPivot(WorksSession session, Guid sheetId, WorkbookPivotDefinition definition, long? expectedRevision = null) =>
@@ -25,6 +25,17 @@ public static partial class ExcelSdk
 
     public static EditResult RefreshPivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new RefreshWorksheetPivot(sheetId, pivotId), expectedRevision);
+
+    public static ImmutableArray<WorkbookPivotBranch> GetPivotBranches(WorksSession session, Guid sheetId, Guid pivotId, long? revision = null) =>
+        WorkbookPivots.Branches(WorkbookPivots.Find(GetDocument(session, revision), sheetId, pivotId));
+
+    public static EditResult SetPivotMemberDetails(WorksSession session, Guid sheetId, Guid pivotId, int field, FormulaValue member,
+        bool expanded, long? expectedRevision = null) =>
+        ApplyPivotEdit(session, new SetWorksheetPivotDetails(sheetId, pivotId, field, member, expanded), expectedRevision);
+
+    public static EditResult SetPivotFieldDetails(WorksSession session, Guid sheetId, Guid pivotId, int field, bool expanded,
+        long? expectedRevision = null) =>
+        ApplyPivotEdit(session, new SetWorksheetPivotDetails(sheetId, pivotId, field, null, expanded), expectedRevision);
 
     public static EditResult DeletePivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new DeleteWorksheetPivot(sheetId, pivotId), expectedRevision);

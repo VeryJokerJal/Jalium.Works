@@ -55,7 +55,7 @@ internal static partial class OpenXmlFormat
                     Attr(table, "dataOnRows") is "1" or "true" ||
                     table.Elements().Any(element => element.Name.LocalName is not
                         ("location" or "pivotFields" or "rowFields" or "rowItems" or "colFields" or "colItems" or "pageFields" or
-                         "dataFields" or "pivotTableStyleInfo")) ||
+                         "dataFields" or "pivotTableStyleInfo") && !IsPivotLayoutExtension(element)) ||
                     !TryPivotRange(Attr(Child(table, "location"), "ref"), out var location) ||
                     Integer(Attr(table, "cacheId"), -1) is not (>= 0 and var cacheId) || !links.TryGetValue(cacheId, out var cachePart) ||
                     !string.Equals(package.Related(part, "pivotCacheDefinition"), cachePart, StringComparison.OrdinalIgnoreCase))
@@ -108,23 +108,24 @@ internal static partial class OpenXmlFormat
                     Filters = filters.ToImmutable(), RowTotals = Attr(table, "rowGrandTotals") is not ("0" or "false"),
                     ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false")
                 };
+                if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed) return null;
+                definition = definition with { CollapsedMembers = collapsed };
+                definition = definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, cache) };
+                var summary = new CellRange(anchor, location.End);
                 try
                 {
                     var state = WorkbookPivots.Project(definition, cache);
-                    var summary = new CellRange(anchor, location.End);
-                    if (state.Projection.Range != summary || state.FilterRows != filterRows ||
-                        Integer(Attr(Child(table, "location"), "firstDataRow"), -1) != state.HeaderRows ||
-                        Integer(Attr(Child(table, "location"), "firstDataCol"), -1) != state.LabelColumns)
-                        return null;
-                    foreach (var address in WorkbookPivots.Addresses(summary))
-                    {
-                        var cell = sheet.Cells.GetValueOrDefault(address);
-                        if (cell?.IsFormula == true || (cell is null ? FormulaValue.Blank : FormulaValue.FromCell(cell)) != state.Projection.ValueAt(address))
-                            return null;
-                    }
-                    return new(definition, cache, summary);
+                    if (Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false)) return new(definition, cache, summary);
+                    if (ReadTabularPivotView(table, definition, metadata, members) is not { } nativeView) return null;
+                    state = WorkbookPivots.Project(definition, cache, nativeView);
+                    return Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: true)
+                        ? new WorkbookPivotTable(definition, cache, summary) { NativeView = nativeView } : null;
                 }
                 catch (WorksheetPivotException) { return null; }
+
+                bool Matches(WorkbookPivots.ProjectionState state) => state.Projection.Range == summary && state.FilterRows == filterRows &&
+                    Integer(Attr(Child(table, "location"), "firstDataRow"), -1) == state.HeaderRows &&
+                    Integer(Attr(Child(table, "location"), "firstDataCol"), -1) == state.LabelColumns;
 
                 ImmutableArray<int> ReadAxis(string tag) =>
                     [.. Items(Child(table, tag), "field").Select(item => Integer(Attr(item, "x"), -1))];

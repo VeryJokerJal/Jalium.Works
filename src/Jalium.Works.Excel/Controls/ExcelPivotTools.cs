@@ -3,6 +3,7 @@ using System.Collections.ObjectModel;
 using System.Globalization;
 using Jalium.UI;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk.UI;
 
 namespace Jalium.Works.Excel;
 
@@ -20,6 +21,10 @@ public partial class ExcelEditor
         private ImmutableArray<FormulaValue> _members = [];
         private WorkbookPivotDrilldown? _details;
         private WorkbookPivotTable? _current;
+        private WorkbookPivotTable? _branchTable;
+        private ImmutableArray<WorkbookPivotBranch> _branches = [];
+        private WorkbookPivotBranch? _activeBranch;
+        private static readonly WorkbookPivots.MemberComparer BranchMembers = new();
         private WorkbookPivotSource? _loadedSource;
         private WorkbookPivotCache? _cache;
         private Guid _sheetId, _draftId;
@@ -42,6 +47,9 @@ public partial class ExcelEditor
             Refresh = new(RefreshPivot, () => owner.CanEdit && _current is not null);
             Delete = new(DeletePivot, () => owner.CanEdit && _current is not null);
             Drill = new(DrillDown, () => _current is not null && owner._grid is not null);
+            ToggleDetails = new(() => ChangeSelectionDetails(null), CanChangeDetails);
+            ExpandField = new(() => ChangeSelectionDetails(true), CanChangeDetails);
+            CollapseField = new(() => ChangeSelectionDetails(false), CanChangeDetails);
             Locate = new(LocateSource, () => _details is { } details && _detailIndex >= 0 && _detailIndex < Math.Min(30, details.Records.Length));
         }
 
@@ -56,6 +64,9 @@ public partial class ExcelEditor
         public WorksCommand Refresh { get; }
         public WorksCommand Delete { get; }
         public WorksCommand Drill { get; }
+        public WorksCommand ToggleDetails { get; }
+        public WorksCommand ExpandField { get; }
+        public WorksCommand CollapseField { get; }
         public WorksCommand Locate { get; }
         public ObservableCollection<string> SourceSheets { get; } = [];
         public ObservableCollection<string> Fields { get; } = [];
@@ -66,6 +77,12 @@ public partial class ExcelEditor
         public bool IsOpen { get => _open; private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); } }
         public Visibility Visibility => UiState.Visible(_open);
         public Visibility ExistingVisibility => UiState.Visible(_current is not null);
+        public Visibility HierarchyVisibility => UiState.Visible(_current is { } pivot &&
+            (pivot.Definition.RowFields.Length > 1 || pivot.Definition.ColumnFields.Length > 1));
+        public string BranchLabel => _current is { } pivot && _activeBranch is { } branch
+            ? $"{(branch.Axis == WorkbookPivotAxis.Row ? "行" : "列")} · {pivot.Cache.Fields[branch.Member.Field]} · {Display(branch.Member.Value)}"
+            : "在网格选择父级标签";
+        public string BranchAction => _activeBranch is { IsExpanded: false } ? "展开分组" : "折叠分组";
         public Visibility FilterVisibility => UiState.Visible(_area == (int)Area.Filter);
         public Visibility AggregateVisibility => UiState.Visible(_area == (int)Area.Value);
         public Visibility PreviewVisibility => UiState.Visible(PreviewRows.Count > 0);
@@ -100,15 +117,76 @@ public partial class ExcelEditor
         {
             if (!IsOpen) return;
             var pivot = sheet.PivotAt(address);
+            if (_current is { } previous && pivot is { } next && !ReferenceEquals(previous, next) &&
+                ReferenceEquals(previous.Cache, next.Cache) &&
+                next.Definition with { CollapsedMembers = previous.Definition.CollapsedMembers } == previous.Definition)
+                _current = next;
             if (_sheetId != sheet.Id || pivot is not null && !ReferenceEquals(pivot, _current) ||
                 _current is not null && !sheet.PivotTables.Any(item => item.Definition.Id == _current.Definition.Id))
+            {
                 Reset(sheet, selection, pivot);
+                return;
+            }
+            SyncBranch(pivot, address);
+        }
+
+        internal bool ToggleGridBranch(CellGrid grid, CellAddress address)
+        {
+            if (!_owner.CanEdit || _owner.ActiveSheet is not { } sheet || sheet.PivotAt(address) is not { } pivot ||
+                Branches(pivot).FirstOrDefault(item => item.Address == address) is not { } branch) return false;
+            grid.Select(address, address, scroll: false);
+            ChangeDetails(sheet, pivot, branch, !branch.IsExpanded, wholeField: false);
+            return true;
+        }
+
+        private ImmutableArray<WorkbookPivotBranch> Branches(WorkbookPivotTable pivot)
+        {
+            if (ReferenceEquals(_branchTable, pivot)) return _branches;
+            _branches = WorkbookPivots.Branches(pivot);
+            _branchTable = pivot;
+            return _branches;
+        }
+
+        private void SyncBranch(WorkbookPivotTable? pivot, CellAddress address)
+        {
+            _activeBranch = pivot is not null && ReferenceEquals(_current, pivot)
+                ? Branches(pivot).FirstOrDefault(item => item.Address == address) : null;
+            Notify(nameof(BranchLabel));
+            Notify(nameof(BranchAction));
+            ToggleDetails.Requery();
+            ExpandField.Requery();
+            CollapseField.Requery();
+        }
+
+        private bool CanChangeDetails() => _owner.CanEdit && _activeBranch is not null && _current is not null;
+
+        private void ChangeSelectionDetails(bool? fieldExpanded)
+        {
+            if (_owner.ActiveSheet is not { } sheet || _current is not { } pivot || _activeBranch is not { } branch) return;
+            ChangeDetails(sheet, pivot, branch, fieldExpanded ?? !branch.IsExpanded, fieldExpanded.HasValue);
+        }
+
+        private void ChangeDetails(Worksheet sheet, WorkbookPivotTable pivot, WorkbookPivotBranch branch, bool expanded, bool wholeField)
+        {
+            if (!_owner.TryCommitPendingInput()) return;
+            var member = branch.Member;
+            var edit = new SetWorksheetPivotDetails(sheet.Id, pivot.Definition.Id, member.Field, wholeField ? null : member.Value, expanded);
+            if (!_owner.Execute(edit)) return;
+            if (_owner.ActiveSheet?.PivotTables.FirstOrDefault(item => item.Definition.Id == pivot.Definition.Id) is { } next)
+            {
+                var matching = Branches(next).FirstOrDefault(item => item.Axis == branch.Axis && BranchMembers.Equals(item.Path, branch.Path));
+                var selected = matching?.Address ?? next.Output.Start;
+                _owner._grid?.Select(selected, selected, scroll: true);
+            }
+            Status = expanded ? "已展开下级分组。" : "已折叠下级分组，保留汇总值。";
+            _owner.Activate();
         }
 
         internal void Requery()
         {
             Toggle.Requery(); Load.Requery(); Assign.Requery(); Remove.Requery(); MoveUp.Requery(); MoveDown.Requery();
             Preview.Requery(); Apply.Requery(); Refresh.Requery(); Delete.Requery(); Drill.Requery(); Locate.Requery();
+            ToggleDetails.Requery(); ExpandField.Requery(); CollapseField.Requery();
         }
 
         private void TogglePanel()
@@ -167,6 +245,8 @@ public partial class ExcelEditor
             UpdateMembers();
             UpdateLayout();
             Notify(nameof(ExistingVisibility));
+            Notify(nameof(HierarchyVisibility));
+            SyncBranch(pivot, _owner._grid?.Anchor ?? selection.Start);
             Requery();
         }
 
@@ -249,21 +329,23 @@ public partial class ExcelEditor
             var source = ReadSourceAddress();
             if (source != _loadedSource || _cache is null) throw new WorksheetPivotException("请先读取此源区域的字段。");
             if (!CellAddress.TryParse(Destination, out var anchor)) throw new WorksheetPivotException("请输入当前工作表中的目标单元格。");
-            return new(_draftId, Name.Trim(), source, anchor,
+            var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor,
                 [.. _placements.Where(item => item.Area == Area.Row).Select(item => item.Field)],
                 [.. _placements.Where(item => item.Area == Area.Column).Select(item => item.Field)],
                 [.. _placements.Where(item => item.Area == Area.Value).Select(item => new WorkbookPivotMeasure(item.Field, item.Aggregate, item.Caption))])
             {
                 Filters = [.. _placements.Where(item => item.Area == Area.Filter).Select(item => new WorkbookPivotFilter(item.Field, item.Member))],
-                RowTotals = RowTotals, ColumnTotals = ColumnTotals
+                RowTotals = RowTotals, ColumnTotals = ColumnTotals,
+                CollapsedMembers = _current is { } pivot && pivot.Definition.Source == source ? pivot.Definition.CollapsedMembers : []
             };
+            return definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, _cache) };
         }
 
         private void PreviewLayout()
         {
             try
             {
-                var result = WorkbookPivots.Preview(Draft(), _cache!);
+                var result = WorkbookPivots.Preview(Draft(), _cache!, _current);
                 _details = null;
                 DetailRows.Clear();
                 Notify(nameof(DetailVisibility));
@@ -279,7 +361,7 @@ public partial class ExcelEditor
             try
             {
                 var definition = Draft();
-                _ = WorkbookPivots.Preview(definition, _cache!);
+                _ = WorkbookPivots.Preview(definition, _cache!, _current);
                 if (!_owner.Execute(new SetWorksheetPivot(_sheetId, definition))) return;
                 _owner._grid?.Select(definition.Anchor, definition.Anchor, scroll: true);
                 Status = "已保存布局。选择汇总值可查看源记录。";

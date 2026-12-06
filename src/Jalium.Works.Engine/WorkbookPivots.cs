@@ -1,5 +1,6 @@
 using System.Collections.Immutable;
 using System.Globalization;
+using System.Text.Json.Serialization;
 
 namespace Jalium.Works.Engine;
 
@@ -14,11 +15,16 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
     public ImmutableArray<WorkbookPivotFilter> Filters { get; init; } = [];
     public bool RowTotals { get; init; } = true;
     public bool ColumnTotals { get; init; } = true;
+    public ImmutableArray<WorkbookPivotMember> CollapsedMembers { get; init; } = [];
 }
 
 public sealed record WorkbookPivotSourceRecord(int Row, ImmutableArray<FormulaValue> Values);
 public sealed record WorkbookPivotCache(ImmutableArray<string> Fields, ImmutableArray<WorkbookPivotSourceRecord> Records);
-public sealed record WorkbookPivotTable(WorkbookPivotDefinition Definition, WorkbookPivotCache Cache, CellRange Output);
+public sealed record WorkbookPivotTable(WorkbookPivotDefinition Definition, WorkbookPivotCache Cache, CellRange Output)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorkbookPivotNativeView? NativeView { get; init; }
+}
 public sealed record WorkbookPivotProjection(CellRange Range, ImmutableArray<ImmutableArray<FormulaValue>> Rows)
 {
     public FormulaValue ValueAt(CellAddress address) => Range.Contains(address)
@@ -103,11 +109,14 @@ public static partial class WorkbookPivots
     public static WorkbookPivotProjection Preview(WorkbookPivotDefinition definition, WorkbookPivotCache cache)
         => Project(definition, cache).Projection;
 
+    internal static WorkbookPivotProjection Preview(WorkbookPivotDefinition definition, WorkbookPivotCache cache, WorkbookPivotTable? prior) =>
+        Project(definition, cache, CompatibleNativeView(prior, definition), rebuildOrder: true).Projection;
+
     public static WorkbookPivotDrilldown DrillDown(WorkbookDocument workbook, Guid sheetId, Guid pivotId, CellAddress cell)
     {
         var table = Find(workbook, sheetId, pivotId);
         var definition = table.Definition;
-        var state = Project(definition, table.Cache);
+        var state = Project(definition, table.Cache, table.NativeView);
         if (!state.Coordinates.TryGetValue(cell, out var point))
             throw new WorksheetPivotException("请选择透视表中的汇总值以查看明细。", cell);
         var records = table.Cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters) &&
@@ -136,7 +145,13 @@ public static partial class WorkbookPivots
             ? prior.Cache : ReadSource(workbook, definition.Source);
         if (refresh && prior is not null && !cache.Fields.SequenceEqual(prior.Cache.Fields, StringComparer.OrdinalIgnoreCase))
             throw new WorksheetPivotException("源表头已更改。请重新选择源区域和字段后再刷新。");
-        var projected = Project(definition, cache).Projection;
+        if (refresh)
+            definition = definition with { CollapsedMembers = RetainCollapsedMembers(definition, cache) };
+        if (prior?.NativeView is not null && EqualDefinition(prior.Definition, definition) && EqualCache(prior.Cache, cache))
+            return workbook;
+        var view = CompatibleNativeView(prior, definition);
+        var state = Project(definition, cache, view, rebuildOrder: true);
+        var projected = state.Projection;
         if (definition.Source.SheetId == sheetId && definition.Source.Range.Intersects(projected.Range))
             throw new WorksheetPivotException("透视表输出不能覆盖其源区域。", projected.Range.Start);
         if (sheet.Merges.Any(item => item.Range.Intersects(projected.Range)) || sheet.Tables.Any(item => item.Range.Intersects(projected.Range)))
@@ -157,7 +172,14 @@ public static partial class WorkbookPivots
                 throw new WorksheetPivotException($"透视表输出 {projected.Range} 受阻于已有单元格 {address}。", address);
             generated[address] = Materialize(projected.ValueAt(address), stored?.Style);
         }
-        var next = new WorkbookPivotTable(definition, cache, projected.Range);
+        var next = new WorkbookPivotTable(definition, cache, projected.Range)
+        {
+            NativeView = view is null ? null : view with
+            {
+                Rows = [.. state.RowGroups.Select(group => group.Key)],
+                Columns = [.. state.ColumnGroups.Select(group => group.Key)]
+            }
+        };
         if (prior is not null && EqualDefinition(prior.Definition, definition) && prior.Output == next.Output && EqualCache(prior.Cache, cache) &&
             generated.All(pair => sheet.Cells.GetValueOrDefault(pair.Key) == pair.Value))
             return workbook;
@@ -223,7 +245,7 @@ public static partial class WorkbookPivots
                     Records = [.. pivot.Cache.Records.Select(record => record with { Row = record.Row + delta })]
                 };
                 var revised = definition with { Source = definition.Source with { Range = source }, Anchor = output.Start };
-                values = values.SetItem(slot, new(revised, cache, output));
+                values = values.SetItem(slot, pivot with { Definition = revised, Cache = cache, Output = output });
             }
             if (values != sheet.PivotTables) sheets = sheets.SetItem(index, sheet with { PivotTables = values });
         }
@@ -254,13 +276,18 @@ public static partial class WorkbookPivots
                     RowFields = [.. definition.RowFields.Select(Destination)],
                     ColumnFields = [.. definition.ColumnFields.Select(Destination)],
                     Measures = [.. definition.Measures.Select(measure => measure with { Field = Destination(measure.Field) })],
-                    Filters = [.. definition.Filters.Select(filter => filter with { Field = Destination(filter.Field) })]
+                    Filters = [.. definition.Filters.Select(filter => filter with { Field = Destination(filter.Field) })],
+                    CollapsedMembers = [.. definition.CollapsedMembers.Select(item => item with { Field = Destination(item.Field) })]
                 };
 
                 int Destination(int field) => move.Map(range.Left + field) - source.Left;
                 ImmutableArray<T> SelectFields<T>(ImmutableArray<T> original) => [.. order.Select(field => original[field])];
             }
-            return new(definition with { Source = definition.Source with { Range = source }, Anchor = output.Start }, cache, output);
+            return pivot with
+            {
+                Definition = definition with { Source = definition.Source with { Range = source }, Anchor = output.Start },
+                Cache = cache, Output = output
+            };
         }
 
         CellRange MoveWhole(CellRange range)
@@ -288,7 +315,7 @@ public static partial class WorkbookPivots
             {
                 var pivot = sheet.PivotTables[index];
                 if (pivot is null || !IsDefinitionValid(pivot.Definition, pivot.Cache) || !Canonical(pivot.Output) ||
-                    pivot.Output.Start != pivot.Definition.Anchor || pivot.Output.Count > MaximumOutputCells ||
+                    pivot.Output.Start != pivot.Definition.Anchor || pivot.Output.Count > MaximumOutputCells || !ValidNativeView(pivot) ||
                     !sheetIds.Contains(pivot.Definition.Source.SheetId) || !objects.Add(pivot.Definition.Id) ||
                     !names.Add(pivot.Definition.Name) || names.Count > MaximumTables ||
                     pivot.Definition.Source.SheetId == sheet.Id && pivot.Definition.Source.Range.Intersects(pivot.Output) ||
@@ -340,7 +367,7 @@ public static partial class WorkbookPivots
             }
             previousRow = record.Row;
         }
-        return true;
+        return ContainsValidCollapseState(definition, cache);
     }
 
     internal static string Caption(WorkbookPivotMeasure measure, ImmutableArray<string> fields) =>
@@ -390,14 +417,14 @@ public static partial class WorkbookPivots
         left.Id == right.Id && left.Name == right.Name && left.Source == right.Source && left.Anchor == right.Anchor &&
         left.RowTotals == right.RowTotals && left.ColumnTotals == right.ColumnTotals && left.RowFields.SequenceEqual(right.RowFields) &&
         left.ColumnFields.SequenceEqual(right.ColumnFields) && left.Measures.SequenceEqual(right.Measures) &&
-        left.Filters.SequenceEqual(right.Filters);
+        left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers);
 
     internal static CellStyle? DisplayStyle(Worksheet sheet, CellAddress address, CellStyle? original)
     {
         if (sheet.PivotAt(address) is not { } pivot) return original;
         var definition = pivot.Definition;
         int filterRows = definition.Filters.IsEmpty ? 0 : definition.Filters.Length + 1;
-        int headerRows = Math.Max(1, definition.ColumnFields.Length + (definition.Measures.Length > 1 ? 1 : 0));
+        int headerRows = pivot.NativeView?.HeaderRows ?? HeaderRowsFor(definition);
         int row = address.Row - pivot.Output.Top;
         bool header = row >= filterRows && row < filterRows + headerRows;
         bool total = definition.ColumnTotals && !definition.RowFields.IsEmpty && address.Row == pivot.Output.Bottom ||
