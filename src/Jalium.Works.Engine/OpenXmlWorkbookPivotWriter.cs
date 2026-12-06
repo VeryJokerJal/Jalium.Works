@@ -9,10 +9,11 @@ internal static partial class OpenXmlFormat
         List<(string Id, string Type, string Target)> worksheet, List<(string Id, string Type, string Target)> main,
         List<XElement> cacheLinks, Dictionary<string, int> numberFormats)
     {
-        for (int slot = 0; slot < sheet.PivotTables.Length; slot++)
+        int slot = 0;
+        foreach (var pivot in sheet.PivotTables)
         {
-            var pivot = sheet.PivotTables[slot];
             var definition = pivot.Definition;
+            if (HasGroupedCalculatedItems(definition)) continue;
             var cache = pivot.Cache;
             var dates = WorkbookPivots.PrepareDates(definition.DateGroups, cache);
             var state = WorkbookPivots.Project(definition, cache, pivot.NativeView, dates: dates);
@@ -22,13 +23,15 @@ internal static partial class OpenXmlFormat
             string dataName = $"pivotCacheRecords{cacheId}.xml";
             string pivotPart = "xl/pivotTables/" + pivotName, cachePart = "xl/pivotCache/" + cacheName;
             string workbookEdge = $"rIdPivotCache{cacheId}";
-            package.Identity($"pivot:{sheetIndex}:{slot}", definition.Id);
+            package.Identity($"pivot:{sheetIndex}:{slot++}", definition.Id);
             worksheet.Add(($"rIdPivot{cacheId}", "pivotTable", "../pivotTables/" + pivotName));
             main.Add((workbookEdge, "pivotCacheDefinition", "pivotCache/" + cacheName));
             cacheLinks.Add(new XElement(S + "pivotCache", new XAttribute("cacheId", cacheId), new XAttribute(R + "id", workbookEdge)));
 
+            var calculations = state.LayoutCache.CalculatedItems.GroupBy(item => item.Field)
+                .ToDictionary(group => group.Key, group => group.Select(item => FormulaValue.String(item.Name)).ToHashSet());
             var indexedFields = definition.RowFields.Concat(definition.ColumnFields)
-                .Concat(definition.Filters.Select(filter => filter.Field)).ToHashSet();
+                .Concat(definition.Filters.Select(filter => filter.Field)).Concat(calculations.Keys).ToHashSet();
             var dateSources = cache.DateFields.Concat(dates.Fields.Select(field => field.Group.SourceField)).ToHashSet();
             var dateGroups = dates.Fields.ToDictionary(field => field.Index);
             var parents = dates.Fields.GroupBy(field => field.Group.SourceField)
@@ -37,6 +40,8 @@ internal static partial class OpenXmlFormat
             foreach (var record in cache.Records)
                 for (int field = 0; field < rawMembers.Length; field++)
                     rawMembers[field].TryAdd(record.Values[field], rawMembers[field].Count);
+            foreach (var (field, items) in calculations)
+                foreach (var item in items) rawMembers[field].TryAdd(item, rawMembers[field].Count);
             var fields = state.LayoutCache.Fields.Select((_, index) => dateGroups.TryGetValue(index, out var grouped)
                 ? grouped.Members.Labels.Select((label, item) => (Key: FormulaValue.String(label), Index: item))
                     .ToDictionary(item => item.Key, item => item.Index)
@@ -62,7 +67,7 @@ internal static partial class OpenXmlFormat
             }
 
             var origin = workbook.Sheets.First(item => item.Id == definition.Source.SheetId);
-            int cacheVersion = dates.Fields.IsEmpty && definition.CalculatedFields.IsEmpty &&
+            int cacheVersion = dates.Fields.IsEmpty && definition.CalculatedFields.IsEmpty && definition.CalculatedItems.IsEmpty &&
                 !definition.Measures.Any(UsesPivotValueExtension) ? 3 : 6;
             package.Add(cachePart, new XElement(S + "pivotCacheDefinition", new XAttribute(XNamespace.Xmlns + "r", R),
                 new XAttribute(R + "id", "rId1"), new XAttribute("recordCount", cache.Records.Length), new XAttribute("saveData", 1),
@@ -81,11 +86,11 @@ internal static partial class OpenXmlFormat
                         sourceField ? null : new XAttribute("databaseField", 0),
                         calculated >= 0 ? new XAttribute("formula", definition.CalculatedFields[calculated].Formula[1..]) : null,
                         isDate ? new XAttribute("numFmtId", StyleNumberFormatId(new(NumberFormat: CellNumberFormat.DateTime), numberFormats)) : null,
-                        !sourceField ? null : isDate ? WritePivotDateItems(rawMembers[index].Keys, cache.DateSystem) :
-                            WriteSharedItems(rawMembers[index].Keys, indexedFields.Contains(index)),
+                        !sourceField ? null : MarkCalculatedCacheItems(isDate ? WritePivotDateItems(rawMembers[index].Keys, cache.DateSystem) :
+                            WriteSharedItems(rawMembers[index].Keys, indexedFields.Contains(index)), calculations.GetValueOrDefault(index)),
                         dateGroups.TryGetValue(index, out var group) ? WritePivotDateRange(group, parent) :
                             parent is { } id ? new XElement(S + "fieldGroup", new XAttribute("par", id)) : null);
-                }))),
+                })), WritePivotCalculatedItems(state.LayoutCache.CalculatedItems, rawMembers)),
                 SheetMime + "pivotCacheDefinition+xml");
             package.Add("xl/pivotCache/" + dataName,
                 CountedPivotElement("pivotCacheRecords", cache.Records.Select(record =>
@@ -95,13 +100,14 @@ internal static partial class OpenXmlFormat
                             : WriteCacheValue(value))))),
                 SheetMime + "pivotCacheRecords+xml");
             package.Relationships(cachePart, ("rId1", "pivotCacheRecords", dataName));
-            package.Add(pivotPart, WritePivotDefinition(pivot, state, cacheId, fields, cacheVersion, numberFormats), SheetMime + "pivotTable+xml");
+            package.Add(pivotPart, WritePivotDefinition(pivot, state, cacheId, fields, calculations, cacheVersion, numberFormats), SheetMime + "pivotTable+xml");
             package.Relationships(pivotPart, ("rId1", "pivotCacheDefinition", "../pivotCache/" + cacheName));
         }
     }
 
     private static XElement WritePivotDefinition(WorkbookPivotTable table, WorkbookPivots.ProjectionState state, int cacheId,
-        Dictionary<FormulaValue, int>[] memberIndices, int cacheVersion, Dictionary<string, int> numberFormats)
+        Dictionary<FormulaValue, int>[] memberIndices, Dictionary<int, HashSet<FormulaValue>> calculated,
+        int cacheVersion, Dictionary<string, int> numberFormats)
     {
         var definition = table.Definition;
         bool multiMeasure = definition.Measures.Length > 1;
@@ -159,6 +165,7 @@ internal static partial class OpenXmlFormat
                     display?.Subtotal == WorkbookPivotSubtotalPosition.Bottom ? new XAttribute("subtotalTop", 0) : null,
                     axis is null || members.Count == 0 ? null : CountedPivotElement("items",
                         itemPositions[field].Keys.Select(value => new XElement(S + "item", new XAttribute("x", members[value]),
+                            calculated.TryGetValue(field, out var formulaMembers) && formulaMembers.Contains(value) ? new XAttribute("f", 1) : null,
                             collapsed.TryGetValue(field, out var closed) && closed.Contains(value) ? new XAttribute("sd", "0") : null,
                             hidden.TryGetValue(field, out var removed) && removed.Contains(value) ? new XAttribute("h", 1) : null))
                         .Concat(subtotal ? [new XElement(S + "item", new XAttribute("t", "default"))] : [])),

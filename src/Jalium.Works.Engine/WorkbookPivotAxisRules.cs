@@ -10,13 +10,16 @@ public static partial class WorkbookPivots
         ImmutableArray<WorkbookPivotSourceRecord> Columns, ImmutableArray<WorkbookPivotSourceRecord> Values);
 
     private static FilteredPivotRecords ApplyPivotFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
-        PivotCalculatedFields calculations)
+        PivotCalculatedFields calculations, ImmutableArray<PivotItemFormula> items, WorkbookPivotNativeView? view)
     {
         var options = definition.AxisOptions;
         var labels = options?.LabelFilters.Select(filter => (filter.Field, Match: LabelMatcher(filter))).ToArray();
         var hidden = options?.HiddenMembers.GroupBy(item => item.Field)
             .ToDictionary(group => group.Key, group => group.Select(item => item.Value).ToHashSet(Members));
-        var initial = cache.Records.Where(MatchesLabels).ToImmutableArray();
+        var source = cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters));
+        var initial = source.Where(MatchesLabels).ToImmutableArray();
+        if (!items.IsEmpty)
+            initial = initial.AddRange(ProjectCalculatedItemRecords(definition, cache, [.. source], items, calculations, view, Visible));
         var filtered = new FilteredPivotRecords(initial, initial, initial);
         if (options is null || options.ValueFilters.IsEmpty) return filtered;
 
@@ -40,11 +43,15 @@ public static partial class WorkbookPivots
 
         bool MatchesLabels(WorkbookPivotSourceRecord record)
         {
-            if (!record.Values.AsSpan().ContainsAnyValue() || !PassesFilters(record, definition.Filters)) return false;
             if (hidden is not null && hidden.Any(item => item.Value.Contains(record.Values[item.Key]))) return false;
             if (labels is not null && labels.Any(item => !item.Match(record.Values[item.Field]))) return false;
             return options is null || options.DateFilters.All(filter => DateMatches(record.Values[filter.Field], filter, cache.DateSystem));
         }
+
+        bool Visible(int field, FormulaValue member) =>
+            (hidden is null || !hidden.TryGetValue(field, out var removed) || !removed.Contains(member)) &&
+            (labels is null || labels.All(item => item.Field != field || item.Match(member))) &&
+            (options is null || options.DateFilters.All(filter => filter.Field != field || DateMatches(member, filter, cache.DateSystem)));
     }
 
     private static HashSet<ImmutableArray<FormulaValue>> AcceptedPivotItems(

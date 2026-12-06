@@ -76,6 +76,7 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
     public ImmutableArray<WorkbookPivotFilter> Filters { get; init; } = [];
     public ImmutableArray<WorkbookPivotDateGroup> DateGroups { get; init; } = [];
     public ImmutableArray<WorkbookPivotCalculatedField> CalculatedFields { get; init; } = [];
+    public ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookPivotAxisOptions? AxisOptions { get; init; }
     public bool RowTotals { get; init; } = true;
@@ -85,7 +86,11 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
     public WorkbookPivotReportLayout? ReportLayout { get; init; }
 }
 
-public sealed record WorkbookPivotSourceRecord(int Row, ImmutableArray<FormulaValue> Values);
+public sealed record WorkbookPivotSourceRecord(int Row, ImmutableArray<FormulaValue> Values)
+{
+    [JsonIgnore]
+    internal PivotItemValues? ItemValues { get; init; }
+}
 public sealed record WorkbookPivotCache(ImmutableArray<string> Fields, ImmutableArray<WorkbookPivotSourceRecord> Records)
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
@@ -98,6 +103,8 @@ public sealed record WorkbookPivotCache(ImmutableArray<string> Fields, Immutable
     [JsonIgnore]
     internal ImmutableHashSet<int> GroupedFields { get; init; } = ImmutableHashSet<int>.Empty;
     internal int FirstCalculatedField { get; init; } = int.MaxValue;
+    [JsonIgnore]
+    internal ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems { get; init; } = [];
 }
 public sealed record WorkbookPivotTable(WorkbookPivotDefinition Definition, WorkbookPivotCache Cache, CellRange Output)
 {
@@ -212,17 +219,25 @@ public static partial class WorkbookPivots
         var state = Project(definition, table.Cache, table.NativeView);
         if (!state.Coordinates.TryGetValue(cell, out var point))
             throw new WorksheetPivotException("请选择透视表中的汇总值以查看明细。", cell);
-        var records = state.SelectedRecords.Where(record =>
+        bool calculated = point.Row >= 0 && ContainsItem(state.RowLines[point.Row].Key, definition.RowFields) ||
+            point.Column >= 0 && ContainsItem(state.ColumnGroups[point.Column].Key, definition.ColumnFields);
+        if (calculated) throw new WorksheetPivotException("计算项由其他项目的汇总值生成。请选择源项目或总计查看明细。", cell);
+        var records = state.SelectedRecords.Where(record => record.ItemValues is null &&
             (point.Row == -1 || Members.Equals(state.RowLines[point.Row].Key, record, definition.RowFields)) &&
             (point.Column == -1 || Members.Equals(state.ColumnGroups[point.Column].Key, record, definition.ColumnFields)));
         return new(definition.Source.SheetId, definition.Source.Range, table.Cache.Fields,
             [.. records.Select(record => table.Cache.Records[record.Row - definition.Source.Range.Top - 1])]);
+
+        bool ContainsItem(ImmutableArray<FormulaValue> key, ImmutableArray<int> axis) =>
+            definition.CalculatedItems.Any(item => axis.IndexOf(item.Field) is >= 0 and var index && index < key.Length &&
+                Members.Equals(key[index], FormulaValue.String(item.Name)));
     }
 
     public static ImmutableArray<FormulaValue> MembersFor(WorkbookPivotCache cache, int field)
     {
         if (field < 0 || field >= cache.Fields.Length) throw new ArgumentOutOfRangeException(nameof(field));
-        return [.. cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue()).Select(record => record.Values[field]).Distinct(Members)];
+        return [.. cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue()).Select(record => record.Values[field])
+            .Concat(cache.CalculatedItems.Where(item => item.Field == field).Select(item => FormulaValue.String(item.Name))).Distinct(Members)];
     }
 
     internal static WorkbookPivotTable Find(WorkbookDocument workbook, Guid sheetId, Guid pivotId) =>
@@ -435,6 +450,7 @@ public static partial class WorkbookPivots
                     Filters = [.. definition.Filters.Select(filter => filter with { Field = Destination(filter.Field) })],
                     CollapsedMembers = [.. definition.CollapsedMembers.Select(item => item with { Field = Destination(item.Field) })],
                     DateGroups = [.. definition.DateGroups.Select(group => group with { SourceField = Destination(group.SourceField) })],
+                    CalculatedItems = [.. definition.CalculatedItems.Select(item => item with { Field = Destination(item.Field) })],
                     ReportLayout = definition.ReportLayout is { } layout
                         ? layout with { RowFields = [.. layout.RowFields.Select(field => field with { Field = Destination(field.Field) })] }
                         : null
@@ -506,13 +522,15 @@ public static partial class WorkbookPivots
             cache.Fields.IsDefaultOrEmpty || cache.Fields.Length != range.Right - range.Left + 1 || cache.Records.IsDefault ||
             cache.Records.Length != range.Bottom - range.Top || !Enum.IsDefined(cache.DateSystem) ||
             cache.DateFields.IsDefault || cache.DateFields.Any(field => (uint)field >= (uint)cache.Fields.Length) ||
-            cache.DateFields.Distinct().Count() != cache.DateFields.Length || !cache.GroupedFields.IsEmpty || cache.FirstCalculatedField != int.MaxValue)
+            cache.DateFields.Distinct().Count() != cache.DateFields.Length || !cache.GroupedFields.IsEmpty ||
+            cache.FirstCalculatedField != int.MaxValue || !cache.CalculatedItems.IsEmpty || definition.CalculatedItems.IsDefault)
             return false;
 
         var headings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var header in cache.Fields)
             if (string.IsNullOrWhiteSpace(header) || header.Length > 255 || header.Any(char.IsControl) || !headings.Add(header)) return false;
 
+        bool validateItemFormulas = layout is null;
         try
         {
             dates ??= PrepareDates(definition.DateGroups, cache);
@@ -520,6 +538,7 @@ public static partial class WorkbookPivots
             {
                 layout = IncludeCalculatedFields(definition, dates.Values);
                 _ = PrepareCalculatedFields(definition, cache, layout);
+
             }
         }
         catch (WorksheetPivotException) { return false; }
@@ -544,7 +563,8 @@ public static partial class WorkbookPivots
         int previousRow = range.Top, text = 0;
         foreach (var record in cache.Records)
         {
-            if (record is null || record.Row != previousRow + 1 || record.Values.IsDefault || record.Values.Length != cache.Fields.Length)
+            if (record is null || record.Row != previousRow + 1 || record.Values.IsDefault ||
+                record.Values.Length != cache.Fields.Length || record.ItemValues is not null)
                 return false;
             foreach (var value in record.Values)
             {
@@ -554,7 +574,12 @@ public static partial class WorkbookPivots
             }
             previousRow = record.Row;
         }
-        return ContainsValidCollapseState(definition, dates.Values) && ValidReportLayout(definition) &&
+        if (validateItemFormulas && !definition.CalculatedItems.IsEmpty)
+        {
+            try { _ = PrepareCalculatedItems(definition, cache, layout); }
+            catch (WorksheetPivotException) { return false; }
+        }
+        return ContainsValidCollapseState(definition, layout) && ValidReportLayout(definition) &&
             ValidAxisOptions(definition, dates with { Values = layout });
     }
 
@@ -608,7 +633,8 @@ public static partial class WorkbookPivots
         left.ColumnFields.SequenceEqual(right.ColumnFields) && left.Measures.SequenceEqual(right.Measures) &&
         left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers) &&
         EqualReportLayout(left.ReportLayout, right.ReportLayout) && EqualDateGroups(left.DateGroups, right.DateGroups) &&
-        left.CalculatedFields.SequenceEqual(right.CalculatedFields) && EqualAxisOptions(left.AxisOptions, right.AxisOptions);
+        left.CalculatedFields.SequenceEqual(right.CalculatedFields) && left.CalculatedItems.SequenceEqual(right.CalculatedItems) &&
+        EqualAxisOptions(left.AxisOptions, right.AxisOptions);
 
     internal static CellStyle? DisplayStyle(Worksheet sheet, CellAddress address, CellStyle? original)
     {

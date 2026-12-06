@@ -47,6 +47,8 @@ public partial class ExcelEditor
             SaveCalculation = new(() => ChangeCalculation(remove: false), CanSaveCalculation);
             DeleteCalculation = new(() => ChangeCalculation(remove: true), () => _cache is not null && EditingCalculation);
             InsertCalculationReference = new(AppendCalculationReference, CanInsertCalculationReference);
+            SolveEarlier = new(() => MoveCalculation(-1), () => CanMoveCalculation(-1));
+            SolveLater = new(() => MoveCalculation(1), () => CanMoveCalculation(1));
             Drop = new(ReceiveFieldDrop, CanReceiveFieldDrop);
             Assign = new(AssignField, CanAssignField);
             Remove = new(RemoveField, () => PlacedSelection is not null);
@@ -261,7 +263,7 @@ public partial class ExcelEditor
                     ResetDateDraft(null);
                     ResetAxisDraft(null);
                 }
-                else if (_dateGroups.IsEmpty && _calculatedFields.IsEmpty) _fieldCache = cache;
+                else if (_dateGroups.IsEmpty && _calculatedFields.IsEmpty && _calculatedItems.IsEmpty) _fieldCache = cache;
                 PublishFieldLayout(sameSource ? FieldSelection ?? FirstSourceField : FirstSourceField);
                 Status = $"已读取 {cache.Fields.Length} 个字段。";
             }
@@ -288,7 +290,7 @@ public partial class ExcelEditor
             {
                 RowTotals = RowTotals, ColumnTotals = ColumnTotals, ReportLayout = DraftReportLayout(),
                 CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups, AxisOptions = _axisOptions,
-                CalculatedFields = _calculatedFields
+                CalculatedFields = _calculatedFields, CalculatedItems = _calculatedItems
             };
             return _fieldLayout.ApplyTo(definition, _fieldCache!);
         }

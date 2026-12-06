@@ -65,7 +65,7 @@ public static partial class WorkbookPivots
         var calculations = definition.CalculatedFields;
         if (calculations.IsDefault || calculations.Length + cache.Fields.Length > MaximumLayoutFields)
             throw new WorksheetPivotException("计算字段超出透视表的字段预算。");
-        if (calculations.IsEmpty) return cache;
+        if (calculations.IsEmpty) return definition.CalculatedItems.IsEmpty ? cache : cache with { CalculatedItems = definition.CalculatedItems };
         var names = cache.Fields.ToHashSet(StringComparer.OrdinalIgnoreCase);
         foreach (var field in calculations)
             if (field is null || !ValidCalculatedName(field.Name) || !names.Add(field.Name) || field.Formula is null)
@@ -77,7 +77,7 @@ public static partial class WorkbookPivots
         var blanks = ImmutableArray.CreateRange(new FormulaValue[calculations.Length]);
         return cache with
         {
-            Fields = fields, FirstCalculatedField = cache.Fields.Length,
+            Fields = fields, FirstCalculatedField = cache.Fields.Length, CalculatedItems = definition.CalculatedItems,
             Records = [.. cache.Records.Select(row => row with { Values = row.Values.AddRange(blanks) })]
         };
     }
@@ -142,6 +142,21 @@ public static partial class WorkbookPivots
     {
         internal MeasurePlan Measure(WorkbookPivotMeasure measure) => new(this, measure);
 
+        internal ImmutableArray<PivotAggregateInput> ItemInputs(ImmutableArray<WorkbookPivotMeasure> measures)
+        {
+            var values = new HashSet<PivotAggregateInput>();
+            foreach (var measure in measures)
+            {
+                int position = measure.Field - First;
+                if (position < 0) values.Add(new(measure.Field, measure.Aggregate));
+                else foreach (int field in Inputs[position].Source) values.Add(new(field, WorkbookPivotAggregate.Sum));
+            }
+            return [.. values];
+        }
+
+        internal ImmutableArray<FormulaValue> RawValues(WorkbookPivotSourceRecord record) =>
+            Source.Records[record.Row - Source.Records[0].Row].Values;
+
         internal sealed class MeasurePlan(PivotCalculatedFields owner, WorkbookPivotMeasure measure)
         {
             internal bool IsCalculated => measure.Field >= owner.First;
@@ -150,27 +165,57 @@ public static partial class WorkbookPivots
             {
                 int index = measure.Field - owner.First;
                 if (index < 0)
-                    summary.Direct.Add(record.Values[measure.Field]);
+                {
+                    if (record.ItemValues is not { } item) summary.Direct.Add(record.Values[measure.Field]);
+                    else
+                    {
+                        var value = item.Get(measure.Field, measure.Aggregate);
+                        if (measure.Aggregate == WorkbookPivotAggregate.Count)
+                        {
+                            if (summary.ItemCount.Kind != FormulaValueKind.Error)
+                                summary.ItemCount = value.Kind == FormulaValueKind.Error ? value :
+                                    FormulaValue.Numeric(summary.ItemCount.Number + value.Number);
+                        }
+                        else summary.Direct.Add(value);
+                    }
+                }
                 else
                 {
                     var operands = owner.Inputs[index].Source;
                     if (operands.Length == 0) return;
                     var sums = summary.Inputs ??= new Summary[operands.Length];
-                    var raw = owner.Source.Records[record.Row - owner.Source.Records[0].Row].Values;
-                    for (int operand = 0; operand < operands.Length; operand++) sums[operand].Add(raw[operands[operand]]);
+                    if (record.ItemValues is { } item)
+                    {
+                        for (int operand = 0; operand < operands.Length; operand++)
+                            sums[operand].Add(item.Get(operands[operand], WorkbookPivotAggregate.Sum));
+                    }
+                    else
+                    {
+                        var raw = owner.RawValues(record);
+                        for (int operand = 0; operand < operands.Length; operand++) sums[operand].Add(raw[operands[operand]]);
+                    }
                 }
             }
 
             internal FormulaValue Result(MeasureSummary summary)
             {
                 int index = measure.Field - owner.First;
-                if (index < 0) return summary.Direct.Result(measure.Aggregate);
+                if (index < 0)
+                {
+                    var total = summary.Direct.Result(measure.Aggregate);
+                    return summary.ItemCount.Kind switch
+                    {
+                        FormulaValueKind.Blank => total,
+                        FormulaValueKind.Error => summary.ItemCount,
+                        _ => FormulaValue.Numeric(total.Number + summary.ItemCount.Number)
+                    };
+                }
                 if (summary.AcrossError is { } error) return error;
                 var inputs = owner.Inputs[index];
                 var results = inputs.Calculated.Length == 0 ? [] : new FormulaValue[owner.Formulas.Length];
                 foreach (int field in inputs.Calculated)
-                    results[field] = NumericResult(owner.Formulas[field].Evaluate(Read));
-                return NumericResult(owner.Formulas[index].Evaluate(Read));
+                    results[field] = PivotNumericResult(owner.Formulas[field].Evaluate(Read));
+                return PivotNumericResult(owner.Formulas[index].Evaluate(Read));
 
                 FormulaValue Read(int field)
                 {
@@ -183,22 +228,23 @@ public static partial class WorkbookPivots
             }
         }
 
-        private static FormulaValue NumericResult(FormulaValue result) => result.Kind switch
-        {
-            FormulaValueKind.Boolean => FormulaValue.Numeric(result.Number),
-            FormulaValueKind.Text => FormulaValue.Error("#VALUE!"),
-            _ => result
-        };
-
         private int First => layout.FirstCalculatedField;
         private WorkbookPivotCache Source => source;
         private PivotFieldFormula[] Formulas => formulas;
         private PivotFieldInputs[] Inputs => inputs;
     }
 
+    private static FormulaValue PivotNumericResult(FormulaValue result) => result.Kind switch
+    {
+        FormulaValueKind.Boolean => FormulaValue.Numeric(result.Number),
+        FormulaValueKind.Text => FormulaValue.Error("#VALUE!"),
+        _ => result
+    };
+
     private struct MeasureSummary
     {
         internal Summary Direct;
+        internal FormulaValue ItemCount;
         internal Summary[]? Inputs;
         internal FormulaValue? AcrossError;
     }

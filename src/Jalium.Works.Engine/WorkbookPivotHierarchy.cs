@@ -98,6 +98,7 @@ public static partial class WorkbookPivots
     internal static ImmutableArray<WorkbookPivotMember> RetainCollapsedMembers(WorkbookPivotDefinition definition, WorkbookPivotCache cache)
     {
         if (definition.CollapsedMembers.IsDefaultOrEmpty) return [];
+        cache = cache with { CalculatedItems = definition.CalculatedItems };
         var fields = BranchFields(definition).ToHashSet();
         var available = new Dictionary<int, HashSet<FormulaValue>>();
         return [.. definition.CollapsedMembers.Where(item => fields.Contains(item.Field) && Available(item.Field).Contains(item.Value))];

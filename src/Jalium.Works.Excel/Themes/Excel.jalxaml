@@ -4177,7 +4177,7 @@
                     </Border>
                     <DockPanel Margin="0,0,0,5" LastChildFill="True">
                       <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29" Padding="9,0"
-                                      Icon="&#xE8EF;" Content="计算字段" Command="{Binding Pivots.CalculationOptions}"
+                                      Icon="&#xE8EF;" Content="透视计算" Command="{Binding Pivots.CalculationOptions}"
                                       IsCurrent="{Binding Pivots.CalculationOpen}" Visibility="{Binding Pivots.CalculationButtonVisibility}" />
                       <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" VerticalAlignment="Center" />
                     </DockPanel>
@@ -4196,30 +4196,51 @@
                             Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
                             CornerRadius="8" Padding="10,9" Margin="0,0,0,9">
                       <StackPanel>
-                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.CalculationChoices}"
-                                  SelectedIndex="{Binding Pivots.CalculationIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,8"
-                                  automation:AutomationProperties.Name="选择计算字段" />
+                        <Grid Margin="0,0,0,8">
+                          <Grid.ColumnDefinitions><ColumnDefinition Width="114" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                          <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33"
+                                    SelectedIndex="{Binding Pivots.CalculationMode, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="透视计算类型">
+                            <ComboBoxItem Content="计算字段" />
+                            <ComboBoxItem Content="计算项" />
+                          </ComboBox>
+                          <ComboBox Grid.Column="2" Style="{StaticResource Works.ValidationSelect}" Height="33"
+                                    ItemsSource="{Binding Pivots.CalculationChoices}" SelectedIndex="{Binding Pivots.CalculationIndex, Mode=TwoWay}"
+                                    automation:AutomationProperties.Name="选择透视公式" />
+                        </Grid>
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" Margin="0,0,0,8"
+                                  Visibility="{Binding Pivots.ItemOwnerVisibility}" ItemsSource="{Binding Pivots.CalculationOwners}"
+                                  SelectedIndex="{Binding Pivots.CalculationOwnerIndex, Mode=TwoWay}" PlaceholderText="先将源字段放入行区或列区"
+                                  automation:AutomationProperties.Name="计算项所属字段" />
                         <TextBox Style="{StaticResource Works.Field}" Height="33" MaxLength="255" Margin="0,0,0,6"
                                  Text="{Binding Pivots.CalculationName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 IsReadOnly="{Binding Pivots.EditingCalculation}" PlaceholderText="字段名称"
-                                 automation:AutomationProperties.Name="计算字段名称" />
+                                 IsReadOnly="{Binding Pivots.EditingCalculation}" PlaceholderText="{Binding Pivots.CalculationNameHint}"
+                                 automation:AutomationProperties.Name="透视公式名称" />
                         <TextBox Style="{StaticResource Works.Field}" MinHeight="52" MaxLength="8192"
                                  Padding="8,6" TextWrapping="Wrap" FontFamily="Consolas" VerticalContentAlignment="Top"
                                  Text="{Binding Pivots.CalculationExpression, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
-                                 automation:AutomationProperties.Name="计算字段公式" />
+                                 automation:AutomationProperties.Name="透视表公式" />
                         <DockPanel Margin="0,7,0,8" LastChildFill="True">
                           <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="插入引用"
                                           Height="32" Padding="8,0" Margin="6,0,0,0"
                                           Command="{Binding Pivots.InsertCalculationReference}" />
                           <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.CalculationReferences}"
                                     SelectedIndex="{Binding Pivots.CalculationReferenceIndex, Mode=TwoWay}" Height="32"
-                                    automation:AutomationProperties.Name="公式引用字段" />
+                                    automation:AutomationProperties.Name="透视公式引用" />
                         </DockPanel>
                         <DockPanel LastChildFill="True">
                           <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Padding="8,0"
                                           Content="{Binding Pivots.SaveCalculationLabel}" Command="{Binding Pivots.SaveCalculation}" />
-                          <sdk:WorkButton HorizontalAlignment="Left" Height="32" Padding="8,0" Content="删除字段"
+                          <sdk:WorkButton HorizontalAlignment="Left" Height="32" Padding="8,0" Content="删除公式"
                                           Visibility="{Binding Pivots.DeleteCalculationVisibility}" Command="{Binding Pivots.DeleteCalculation}" />
+                        </DockPanel>
+                        <DockPanel Visibility="{Binding Pivots.SolveOrderVisibility}" Margin="0,8,0,0" LastChildFill="True">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29" Padding="7,0"
+                                          Content="后移" Command="{Binding Pivots.SolveLater}" AccessibleName="延后计算项求解" />
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="29" Padding="7,0"
+                                          Content="前移" Command="{Binding Pivots.SolveEarlier}" Margin="0,0,5,0" AccessibleName="提前计算项求解" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pivots.SolveOrderText}"
+                                     VerticalAlignment="Center" />
                         </DockPanel>
                       </StackPanel>
                     </Border>

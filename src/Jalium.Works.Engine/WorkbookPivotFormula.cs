@@ -4,19 +4,25 @@ public sealed partial class WorkbookCalculation
 {
     /// <summary>Compiles a scalar expression whose operands are supplied by a pivot aggregation.</summary>
     internal static Func<Func<int, FormulaValue>, FormulaValue> CompilePivotFormula(string formula, Func<string, int> resolve)
+        => CompilePivotFormula(formula, operand => resolve(operand.Name), itemReferences: false);
+
+    internal readonly record struct PivotFormulaOperand(string Name, string? Member, int Start, int Length);
+
+    internal static Func<Func<int, FormulaValue>, FormulaValue> CompilePivotFormula(string formula,
+        Func<PivotFormulaOperand, int> resolve, bool itemReferences)
     {
         if (formula.Length is < 2 or > 8192 || formula[0] != '=' || formula.Any(char.IsControl))
             throw new WorksheetPivotException("请输入以等号开头的透视表公式。");
         try
         {
-            var expression = new FormulaParser(formula[1..], pivotOperand: resolve).Parse();
+            var expression = new FormulaParser(formula[1..], pivotOperand: resolve, pivotItems: itemReferences).Parse();
             if (!IsPivotExpression(expression, 0)) throw new FormulaSyntaxException();
             return values => expression.Evaluate(new Evaluation(PivotFormulaContext.Book, PivotFormulaContext.Sheet,
                 pivotValue: values));
         }
         catch (FormulaSyntaxException)
         {
-            throw new WorksheetPivotException("透视表公式需要使用字段名称、常量、运算符或受支持的标量函数。");
+            throw new WorksheetPivotException("透视表公式需要使用字段或项目名称、常量、运算符或受支持的标量函数。");
         }
     }
 

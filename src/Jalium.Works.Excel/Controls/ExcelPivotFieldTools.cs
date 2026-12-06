@@ -120,6 +120,7 @@ public partial class ExcelEditor
         private bool CanPlaceIn(PivotFieldLocation from, PivotFieldArea area)
         {
             int field = _fieldLayout.FieldAt(from);
+            if (area == PivotFieldArea.Filter && _calculatedItems.Any(item => item.Field == field)) return false;
             return area == PivotFieldArea.Value ? !_dateSlots.ContainsKey(field) :
                 area == PivotFieldArea.Source || field < _fieldCache!.FirstCalculatedField;
         }
@@ -186,6 +187,7 @@ public partial class ExcelEditor
             }
             else Set(ref _boardItems, PivotFieldBoardItems.Empty, nameof(BoardItems));
             _boardCache = _fieldCache;
+            UpdateCalculationOwners();
             if (_fieldSelection == selection) UpdateFieldOptions();
             else FieldSelection = selection;
             ClearPivotPreview();

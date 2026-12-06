@@ -859,15 +859,18 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
     {
         private readonly FormulaLexer _lexer;
         private readonly bool _definedName;
-        private readonly Func<string, int>? _pivotOperand;
+        private readonly Func<PivotFormulaOperand, int>? _pivotOperand;
+        private readonly bool _pivotItems;
         private int _consumedEnd;
         private Token _current;
 
-        internal FormulaParser(string source, bool german = false, bool definedName = false, Func<string, int>? pivotOperand = null)
+        internal FormulaParser(string source, bool german = false, bool definedName = false,
+            Func<PivotFormulaOperand, int>? pivotOperand = null, bool pivotItems = false)
         {
-            _lexer = new FormulaLexer(source, german);
+            _lexer = new FormulaLexer(source, german, pivotItems);
             _definedName = definedName;
             _pivotOperand = pivotOperand;
+            _pivotItems = pivotItems;
             _current = _lexer.Next();
         }
 
@@ -965,12 +968,17 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                 return ReadFunction(token.Text, nameStart, depth);
             if (_pivotOperand is not null)
             {
-                if (token.Kind == TokenKind.Word && bool.TryParse(token.Text, out var boolean))
-                    return new Literal(FormulaValue.Boolean(boolean)) { TokenStart = nameStart };
-                if (token.Kind is not (TokenKind.Word or TokenKind.SheetName) || Is("!") || Is(":") ||
-                    _current.Kind == TokenKind.TableSpecifier)
+                if (token.Kind is not (TokenKind.Word or TokenKind.SheetName) || Is("!") || Is(":"))
                     throw new FormulaSyntaxException();
-                return new PivotOperand(_pivotOperand(token.Text));
+                string? member = null;
+                if (_current.Kind == TokenKind.TableSpecifier)
+                {
+                    if (!_pivotItems) throw new FormulaSyntaxException();
+                    member = Consume().Text[1..^1];
+                }
+                if (member is null && token.Kind == TokenKind.Word && bool.TryParse(token.Text, out var boolean))
+                    return new Literal(FormulaValue.Boolean(boolean)) { TokenStart = nameStart };
+                return new PivotOperand(_pivotOperand(new(token.Text, member, nameStart + 1, _consumedEnd - nameStart)));
             }
             if (token.Kind == TokenKind.Word && _current.Kind == TokenKind.TableSpecifier)
                 return TableReference(token.Text, Consume());

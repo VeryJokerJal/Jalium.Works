@@ -104,15 +104,16 @@ internal static partial class OpenXmlFormat
         foreach (int field in definition.RowFields.Concat(definition.ColumnFields).Concat(definition.Filters.Select(filter => filter.Field)))
         {
             if ((uint)field >= (uint)metadata.Length || items.ContainsKey(field)) return null;
-            bool grouping = definition.RowFields.Contains(field) || definition.ColumnFields.Contains(field);
+            var calculated = definition.CalculatedItems.Where(item => item.Field == field)
+                .Select(item => FormulaValue.String(item.Name)).ToHashSet();
             var index = new List<FormulaValue?>();
             foreach (var item in Items(Child(metadata[field], "items"), "item"))
             {
-                if (index.Count >= WorkbookPivots.MaximumCacheCells ||
-                    grouping && PivotFlag(Attr(item, "f"))) return null;
+                if (index.Count >= WorkbookPivots.MaximumCacheCells) return null;
                 int shared = Integer(Attr(item, "x"), -1);
                 if (Attr(item, "t") is not (null or "data")) index.Add(null);
-                else if ((uint)shared >= (uint)members[field].Length) return null;
+                else if ((uint)shared >= (uint)members[field].Length ||
+                    PivotFlag(Attr(item, "f")) && !calculated.Contains(members[field][shared])) return null;
                 else index.Add(members[field][shared]);
             }
             items.Add(field, index.ToArray());

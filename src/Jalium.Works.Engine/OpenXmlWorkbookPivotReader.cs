@@ -64,7 +64,7 @@ internal static partial class OpenXmlFormat
                 if (!caches.TryGetValue(cacheId, out var stored))
                     caches[cacheId] = stored = ReadPivotCache(package, cachePart, scope, dateSystem);
                 if (stored is null) return null;
-                var (source, cache, members, dateGroups, calculations, fieldOrder) = stored;
+                var (source, cache, members, dateGroups, calculations, calculatedItems, fieldOrder) = stored;
                 var normalized = NormalizePivotFields(table, fieldOrder);
                 if (normalized is null) return null;
                 table = normalized;
@@ -122,7 +122,8 @@ internal static partial class OpenXmlFormat
                     rowFields, colFields, data.ToImmutable())
                 {
                     Filters = filters.ToImmutable(), RowTotals = across, ColumnTotals = down,
-                    ReportLayout = legacy ? null : layout, DateGroups = dateGroups, CalculatedFields = calculations
+                    ReportLayout = legacy ? null : layout, DateGroups = dateGroups, CalculatedFields = calculations,
+                    CalculatedItems = calculatedItems
                 };
                 if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed ||
                     ReadPivotAxisOptions(table, definition, cache with { Fields = names }, metadata, members) is not { } options) return null;
@@ -133,7 +134,8 @@ internal static partial class OpenXmlFormat
                     var dates = WorkbookPivots.PrepareDates(dateGroups, cache);
                     definition = definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, dates.Values) };
                     var state = WorkbookPivots.Project(definition, cache, dates: dates);
-                    if (dateGroups.IsEmpty && options.IsEmpty && Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false))
+                    if (dateGroups.IsEmpty && calculatedItems.IsEmpty && options.IsEmpty && Matches(state) &&
+                        PivotValuesMatch(sheet, state, nativeOrder: false))
                         return new(definition, cache, summary);
                     if (ReadPivotNativeView(table, definition, metadata, members) is not { } native) return null;
                     state = WorkbookPivots.Project(definition, cache, native.View, dates: dates);
@@ -172,13 +174,13 @@ internal static partial class OpenXmlFormat
 
     private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members,
         ImmutableArray<WorkbookPivotDateGroup> DateGroups, ImmutableArray<WorkbookPivotCalculatedField> CalculatedFields,
-        int[] FieldOrder);
+        ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems, int[] FieldOrder);
 
     private static NativePivotCache? ReadPivotCache(PackageReader package, string part, IReadOnlyDictionary<string, Worksheet> sheets,
         WorkbookDateSystem dateSystem)
     {
         if (package.TryXml(part) is not { } root || root.Name.LocalName != "pivotCacheDefinition" ||
-            Child(root, "calculatedItems") is { HasElements: true } || Child(root, "calculatedMembers") is { HasElements: true } ||
+            Child(root, "calculatedMembers") is { HasElements: true } ||
             Child(root, "cacheSource") is not { } cacheSource || Attr(cacheSource, "type") != "worksheet" ||
             Child(cacheSource, "worksheetSource") is not { } worksheet || Attr(worksheet, "sheet") is not { } name ||
             RelationshipId(worksheet) is not null || !sheets.TryGetValue(name, out var source) ||
@@ -219,6 +221,7 @@ internal static partial class OpenXmlFormat
         int cachedMembers = 0, cacheText = 0;
         var dateFields = dateGroups.Select(group => group.SourceField).ToHashSet();
         var members = new FormulaValue[fields.Length][];
+        var marked = new HashSet<(int Field, int Member)>();
         for (int field = 0; field < sourceCount; field++)
         {
             var group = new List<FormulaValue>();
@@ -227,7 +230,12 @@ internal static partial class OpenXmlFormat
                 foreach (var entry in shared.Elements())
                 {
                     if (++cachedMembers > WorkbookPivots.MaximumCacheCells + WorkbookPivots.MaximumFields ||
-                        PivotFlag(Attr(entry, "f")) || ParsePivotValue(entry, dateSystem) is not { } item) return null;
+                        ParsePivotValue(entry, dateSystem) is not { } item) return null;
+                    if (PivotFlag(Attr(entry, "f")))
+                    {
+                        if (entry.Name != S + "s") return null;
+                        marked.Add((field, group.Count));
+                    }
                     if (entry.Name.LocalName == "d") dateFields.Add(field);
                     cacheText += item.Text?.Length ?? 0;
                     if (cacheText > WorkbookPivots.MaximumCacheText) return null;
@@ -250,10 +258,10 @@ internal static partial class OpenXmlFormat
                 if (entry.Name.LocalName == "x")
                 {
                     int member = Integer(Attr(entry, "v"), -1);
-                    if (member < 0 || member >= members[field].Length) return null;
+                    if (member < 0 || member >= members[field].Length || marked.Contains((field, member))) return null;
                     values.Add(members[field][member]);
                 }
-                else if (ParsePivotValue(entry, dateSystem) is { } value)
+                else if (!PivotFlag(Attr(entry, "f")) && ParsePivotValue(entry, dateSystem) is { } value)
                 {
                     if (entry.Name.LocalName == "d") dateFields.Add(field);
                     cacheText += value.Text?.Length ?? 0;
@@ -265,7 +273,7 @@ internal static partial class OpenXmlFormat
             if (values.Count != sourceCount) return null;
             data.Add(new(row, values.MoveToImmutable()));
         }
-        if (row != range.Bottom) return null;
+        if (row != range.Bottom || ReadPivotCalculatedItems(root, members, marked) is not { } calculatedItems) return null;
         int virtualField = sourceCount;
         foreach (var group in dateGroups)
         {
@@ -283,7 +291,7 @@ internal static partial class OpenXmlFormat
         {
             DateSystem = dateSystem, DateFields = [.. dateFields.Order()]
         };
-        return new(new(source.Id, range), snapshot, members, dateGroups, calculations.ToImmutable(), mapping);
+        return new(new(source.Id, range), snapshot, members, dateGroups, calculations.ToImmutable(), calculatedItems, mapping);
     }
 
     private static XElement? NormalizePivotFields(XElement table, int[] mapping)

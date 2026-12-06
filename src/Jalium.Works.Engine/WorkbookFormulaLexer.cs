@@ -2,7 +2,7 @@ namespace Jalium.Works.Engine;
 
 public sealed partial class WorkbookCalculation
 {
-    private sealed class FormulaLexer(string source, bool german = false)
+    private sealed class FormulaLexer(string source, bool german = false, bool pivotItems = false)
     {
         private readonly string _source = source;
         private readonly char _decimalSeparator = german ? ',' : '.';
@@ -24,6 +24,7 @@ public sealed partial class WorkbookCalculation
                 return new(TokenKind.End, "");
             int start = _cursor;
             char first = _source[_cursor++];
+            if (first == '[' && pivotItems) return PivotItemBracket(start);
             if (first == '[' && StructuredTableSelection.TryReadBracket(_source, start, out int bracketEnd))
             {
                 _cursor = bracketEnd;
@@ -77,6 +78,23 @@ public sealed partial class WorkbookCalculation
             if (_cursor < _source.Length && (first is '<' or '>' && _source[_cursor] == '=' || first == '<' && _source[_cursor] == '>'))
                 _cursor++;
             return new(TokenKind.Symbol, _source[start.._cursor]);
+        }
+
+        private Token PivotItemBracket(int start)
+        {
+            bool quoted = false;
+            while (_cursor < _source.Length)
+            {
+                char next = _source[_cursor++];
+                if (next == '\'')
+                {
+                    if (quoted && _cursor < _source.Length && _source[_cursor] == '\'') _cursor++;
+                    else quoted = !quoted;
+                }
+                else if (!quoted && next == ']')
+                    return new(TokenKind.TableSpecifier, _source[start.._cursor]);
+            }
+            throw new FormulaSyntaxException();
         }
 
         private bool IsErrorLetter(char value) => german ? char.IsLetter(value) : char.IsAsciiLetter(value);

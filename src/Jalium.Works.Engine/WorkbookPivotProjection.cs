@@ -22,7 +22,11 @@ public static partial class WorkbookPivots
         var layout = IncludeCalculatedFields(definition, dates.Values);
         if (!IsDefinitionValid(definition, cache, dates, layout)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
         var calculations = PrepareCalculatedFields(definition, cache, layout);
-        cache = layout;
+        var items = PrepareCalculatedItems(definition, cache, layout);
+        cache = items.IsEmpty ? layout : layout with
+        {
+            CalculatedItems = [.. items.Select(item => item.Definition with { Formula = item.Canonical })]
+        };
         var ordinalDates = DateOrder(dates, view);
         var collapsed = CollapsedByField(definition.CollapsedMembers);
         var rows = new GroupAxis(definition.RowFields, collapsed, ordinalDates);
@@ -30,7 +34,7 @@ public static partial class WorkbookPivots
         var columns = new GroupAxis(definition.ColumnFields, collapsed, ordinalDates);
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
-        var filtered = ApplyPivotFilters(definition, cache, calculations);
+        var filtered = ApplyPivotFilters(definition, cache, calculations, items, view);
         if (filtered.Rows != filtered.Values)
             foreach (var record in filtered.Rows) rows.Index(record);
         if (filtered.Columns != filtered.Values)

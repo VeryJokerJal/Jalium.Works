@@ -598,9 +598,17 @@ public static partial class DocumentStore
         }
         if (format.IsWorkbookPackage() && source is { FromExternal: true, Original: WorkbookDocument sourceWorkbook, WorkbookLayout: { } layout })
             notices.AddRange(WorkbookPackageEdit.RebuildNotices(layout, sourceWorkbook));
-        if (format.IsWorkbookPackage() && document is WorkbookDocument printed &&
-            printed.Sheets.Any(sheet => sheet.PrintSettings?.CustomPaper is not null))
-            notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
+        if (format.IsWorkbookPackage() && document is WorkbookDocument workbookPackage)
+        {
+            if (workbookPackage.Sheets.Any(sheet => sheet.PrintSettings?.CustomPaper is not null))
+                notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
+            foreach (var sheet in workbookPackage.Sheets)
+                foreach (var pivot in sheet.PivotTables)
+                    if (OpenXmlFormat.HasGroupedCalculatedItems(pivot.Definition))
+                        notices.Add(new("XLS-PIVOT-GROUPED-CALCULATED-ITEM", $"{sheet.Name} · {pivot.Definition.Name}",
+                            CompatibilityImpact.PotentialLoss,
+                            "此 Excel 副本将保留透视表的单元格结果。JWORK 可继续编辑同一报表中的日期分组与计算项。"));
+        }
         if (document is TextDocument { VbaProject: not null } && !format.AllowsWordVba() && format != DocumentFormat.Works)
             notices.Add(new("EXPORT-DOC-VBA", "VBA 项目", CompatibilityImpact.PotentialLoss,
                 $"{Extension(format)[1..].ToUpperInvariant()} 将省略 VBA 项目和补充数据。"));

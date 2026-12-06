@@ -790,6 +790,17 @@ var fields = ExcelSdk.GetPivotFieldCache(session, reportId, pivotId);
 
 公式支持字段名、算术、百分号、比较、常用标量函数与对其他计算字段的引用。名称含空格或符号时用单引号包住，例如 `='Unit Cost'/Sales`。每个分组和总计先对引用源字段求和，再求公式值。横向总计继承当前显示层级的明细公式错误。排序和数值筛选使用公式的原始结果，百分比显示在此结果上继续计算。刷新沿用公式重新汇总源数据，下钻返回参与汇总的源记录。XLSX 使用原生缓存计算字段，JWORK 保存相同的定义。 [Excel 计算字段公式](https://support.microsoft.com/en-us/excel/calculate-values-in-a-pivottable)
 
+#### Excel 数据透视表计算项
+
+`SetPivotCalculatedItem` 为源区域的零起始列索引创建或更新一个项目公式。传入 `null` 删除该项目。使用 `MovePivotCalculatedItem` 可在整张透视表的公式列表中改变求解顺序。两个计算项相交时，后求解的公式使用前面公式产生的交叉值。
+
+```csharp
+ExcelSdk.SetPivotCalculatedItem(session, reportId, pivotId, field: 1, "线上合计",
+    "='官网'+'小程序'", expectedRevision: revision);
+```
+
+计算项可引用同字段的其他项目或计算项。带空格的名称用单引号包住，可用 `渠道[官网]` 明确所属字段。隐藏的源项目仍可供公式引用。项目公式在最细的行列交叉点求值，结果计入分类汇总和总计，支持求和、计数和百分比显示。预览用 `WorkbookPivots.ConfigureCalculatedItem` 更新草稿。XLSX 与 JWORK 保留公式、项目及求解顺序，源缓存保留原始行。同一报表同时使用日期分组与计算项时，JWORK 保留可编辑定义，Excel 副本可在确认后保存报表单元格结果。 [Excel 透视表公式](https://support.microsoft.com/en-us/excel/calculate-values-in-a-pivottable)
+
 #### Excel 数据透视表排序与筛选
 
 `WorkbookPivotAxisOptions` 设置行列字段的 `Sorts`、`LabelFilters`、`DateFilters`、`ValueFilters` 和 `HiddenMembers`。字段使用 `GetPivotFieldCache` 中的零起始索引。值字段使用其唯一的显示名称。名称与值在布局中一起移动。预览时把选项赋给透视表定义的 `AxisOptions`。提交时可调用 `SetPivotAxisOptions`，传 `null` 可清除整份透视表的行列规则。

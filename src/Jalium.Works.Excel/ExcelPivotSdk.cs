@@ -88,6 +88,33 @@ public static partial class ExcelSdk
         return SetPivot(session, sheetId, definition, snapshot.Revision);
     }
 
+    /// <summary>Creates, edits or removes an item formula for a source field in one revision.</summary>
+    public static EditResult SetPivotCalculatedItem(WorksSession session, Guid sheetId, Guid pivotId, int field, string name,
+        string? formula, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        var definition = WorkbookPivots.ConfigureCalculatedItem(pivot.Definition, pivot.Cache, field, name, formula);
+        return SetPivot(session, sheetId, definition, snapshot.Revision);
+    }
+
+    /// <summary>Moves a calculated item to a zero-based solve position across the entire pivot.</summary>
+    public static EditResult MovePivotCalculatedItem(WorksSession session, Guid sheetId, Guid pivotId,
+        int index, int destination, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        var items = pivot.Definition.CalculatedItems;
+        if ((uint)index >= (uint)items.Length || (uint)destination >= (uint)items.Length)
+            throw new WorksheetPivotException("请选择有效的计算项求解顺序。");
+        var moved = index == destination ? items : items.RemoveAt(index).Insert(destination, items[index]);
+        return SetPivot(session, sheetId, pivot.Definition with { CalculatedItems = moved }, snapshot.Revision);
+    }
+
     /// <summary>Replaces the row and column sort and filter settings in one revision. Pass null to clear those settings.</summary>
     public static EditResult SetPivotAxisOptions(WorksSession session, Guid sheetId, Guid pivotId, WorkbookPivotAxisOptions? options,
         long? expectedRevision = null)
