@@ -32,6 +32,9 @@ public partial class ExcelEditor
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
             Load = new(LoadSource, () => owner.ActiveSheet is not null);
             ReportOptions = new(() => ReportOptionsOpen = !ReportOptionsOpen);
+            DateOptions = new(ToggleDateOptions, () => _dateField >= 0);
+            GroupDates = new(() => ChangeDateGroups(clear: false), () => _dateField >= 0 && _dateUnits != 0);
+            UngroupDates = new(() => ChangeDateGroups(clear: true), HasDateGroups);
             Drop = new(ReceiveFieldDrop, CanReceiveFieldDrop);
             Assign = new(AssignField, CanAssignField);
             Remove = new(RemoveField, () => PlacedSelection is not null);
@@ -69,7 +72,7 @@ public partial class ExcelEditor
         public Visibility HierarchyVisibility => UiState.Visible(_current is { } pivot &&
             (pivot.Definition.RowFields.Length > 1 || pivot.Definition.ColumnFields.Length > 1));
         public string BranchLabel => _current is { } pivot && _activeBranch is { } branch
-            ? $"{(branch.Axis == WorkbookPivotAxis.Row ? "行" : "列")} · {pivot.Cache.Fields[branch.Member.Field]} · {Display(branch.Member.Value)}"
+            ? $"{(branch.Axis == WorkbookPivotAxis.Row ? "行" : "列")} · {BranchFieldName(pivot, branch.Member.Field)} · {Display(branch.Member.Value)}"
             : "在网格选择父级标签";
         public string BranchAction => _activeBranch is { IsExpanded: false } ? "展开分组" : "折叠分组";
         public Visibility PreviewVisibility => UiState.Visible(PreviewRows.Count > 0);
@@ -92,7 +95,11 @@ public partial class ExcelEditor
             if (_current is { } previous && pivot is { } next && !ReferenceEquals(previous, next) &&
                 ReferenceEquals(previous.Cache, next.Cache) &&
                 next.Definition with { CollapsedMembers = previous.Definition.CollapsedMembers } == previous.Definition)
+            {
                 _current = next;
+                if (_dateGroups.SequenceEqual(previous.Definition.DateGroups))
+                    _draftCollapsed = next.Definition.CollapsedMembers;
+            }
             if (_sheetId != sheet.Id || pivot is not null && !ReferenceEquals(pivot, _current) ||
                 _current is not null && !sheet.PivotTables.Any(item => item.Definition.Id == _current.Definition.Id))
             {
@@ -118,6 +125,10 @@ public partial class ExcelEditor
             _branchTable = pivot;
             return _branches;
         }
+
+        private static string BranchFieldName(WorkbookPivotTable pivot, int index) =>
+            WorkbookPivots.DateFieldSlots(pivot.Definition.DateGroups, pivot.Cache.Fields.Length).GetValueOrDefault(index)?.Name
+            ?? pivot.Cache.Fields[index];
 
         private void SyncBranch(WorkbookPivotTable? pivot, CellAddress address)
         {
@@ -156,7 +167,7 @@ public partial class ExcelEditor
 
         internal void Requery()
         {
-            Toggle.Requery(); Load.Requery(); RequeryFieldCommands();
+            Toggle.Requery(); Load.Requery(); RequeryFieldCommands(); RequeryDateOptions();
             Preview.Requery(); Apply.Requery(); Refresh.Requery(); Delete.Requery(); Drill.Requery(); Locate.Requery();
             ToggleDetails.Requery(); ExpandField.Requery(); CollapseField.Requery();
         }
@@ -209,6 +220,7 @@ public partial class ExcelEditor
                 _cache = pivot.Cache;
                 _loadedSource = definition.Source;
             }
+            ResetDateDraft(pivot?.Definition);
             PublishFieldLayout(FirstSourceField);
             Notify(nameof(ExistingVisibility));
             Notify(nameof(HierarchyVisibility));
@@ -229,6 +241,8 @@ public partial class ExcelEditor
                 if (!sameSource) _fieldLayout = PivotFieldLayout.Empty;
                 _cache = cache;
                 _loadedSource = source;
+                if (!sameSource) ResetDateDraft(null);
+                else if (_dateGroups.IsEmpty) _fieldCache = cache;
                 PublishFieldLayout(sameSource ? FieldSelection ?? FirstSourceField : FirstSourceField);
                 Status = $"已读取 {cache.Fields.Length} 个字段。";
             }
@@ -253,9 +267,9 @@ public partial class ExcelEditor
             var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor, [], [], [])
             {
                 RowTotals = RowTotals, ColumnTotals = ColumnTotals, ReportLayout = DraftReportLayout(),
-                CollapsedMembers = _current is { } pivot && pivot.Definition.Source == source ? pivot.Definition.CollapsedMembers : []
+                CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups
             };
-            return _fieldLayout.ApplyTo(definition, _cache);
+            return _fieldLayout.ApplyTo(definition, _fieldCache!);
         }
 
         private void PreviewLayout()

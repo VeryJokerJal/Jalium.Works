@@ -287,7 +287,7 @@ internal static partial class OpenXmlFormat
         if (sheets.Count == 0)
             throw new NotSupportedException("工作簿没有可读取的工作表。");
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
-        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById);
+        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById, dateSystem);
         WorkbookVbaProject? project = bindsVba
             ? new(macroBytes, Attr(Child(main, "workbookPr"), "codeName"), vbaBindings.ToImmutable()) : null;
         if (project is not null)

@@ -45,13 +45,44 @@ public static partial class WorkbookPivots
         left.BuiltInNumberFormatId == right.BuiltInNumberFormatId;
 
     private static CellStyle? ApplyValueNumberFormat(CellStyle? style, WorkbookPivotMeasure? measure)
+        => ApplyPivotNumberStyle(style, measure?.ValueNumberStyle() ?? new CellStyle());
+
+    private static CellStyle? ApplyPivotNumberStyle(CellStyle? style, CellStyle number)
     {
         var before = style ?? new CellStyle();
-        var formatted = WorksheetNamedStyles.Overlay(before, measure?.ValueNumberStyle() ?? new CellStyle(), WorksheetStyleParts.Number);
+        var formatted = WorksheetNamedStyles.Overlay(before, number, WorksheetStyleParts.Number);
         if (formatted == before) return style;
         if (formatted.NamedStyle is { } named)
             formatted = formatted with { NamedStyle = named with { Inherited = named.Inherited & ~WorksheetStyleParts.Number } };
         return formatted == new CellStyle() ? null : formatted;
+    }
+
+    internal static CellNumberFormat? DateLabelFormat(ProjectionState state, WorkbookPivotDefinition definition,
+        CellAddress address, FormulaValue value)
+    {
+        if (value.Kind != FormulaValueKind.Number || state.LayoutCache.DateFields.IsEmpty) return null;
+        int row = address.Row - definition.Anchor.Row, column = address.Column - definition.Anchor.Column;
+        int field = -1;
+        if (row < state.FilterRows && column == 1 && (uint)row < (uint)definition.Filters.Length)
+            field = definition.Filters[row].Field;
+        else if (row >= state.FilterRows && column >= state.LabelColumns)
+        {
+            int level = row - state.FilterRows - state.FirstHeaderRow;
+            if (row < state.FilterRows + state.HeaderRows && (uint)level < (uint)definition.ColumnFields.Length)
+                field = definition.ColumnFields[level];
+        }
+        else if (column >= 0 && column < state.LabelColumns && row >= state.FilterRows + state.HeaderRows)
+        {
+            int index = row - state.FilterRows - state.HeaderRows;
+            if ((uint)index < (uint)state.RowLines.Length)
+            {
+                var key = state.RowLines[index].Key;
+                int level = definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact ? key.Length - 1 : column;
+                if ((uint)level < (uint)key.Length) field = definition.RowFields[level];
+            }
+        }
+        return state.LayoutCache.DateFields.Contains(field) && !state.LayoutCache.GroupedFields.Contains(field)
+            ? value.Number == Math.Truncate(value.Number) ? CellNumberFormat.Date : CellNumberFormat.DateTime : null;
     }
 
     private static int CompactLabelIndent(ProjectionState state, CellAddress address)

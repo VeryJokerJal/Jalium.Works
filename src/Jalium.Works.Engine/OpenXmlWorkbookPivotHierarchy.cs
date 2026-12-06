@@ -98,7 +98,7 @@ internal static partial class OpenXmlFormat
         var location = Child(xml, "location");
         int first = Integer(Attr(location, "firstHeaderRow"), 0);
         int height = Integer(Attr(location, "firstDataRow"), -1);
-        if (first < 0 || height is < 1 or > WorkbookPivots.MaximumFields + 2 ||
+        if (first < 0 || height is < 1 or > WorkbookPivots.MaximumLayoutFields + 2 ||
             first > height - definition.ColumnFields.Length) return null;
         var items = new Dictionary<int, FormulaValue?[]>();
         foreach (int field in definition.RowFields.Concat(definition.ColumnFields).Concat(definition.Filters.Select(filter => filter.Field)))

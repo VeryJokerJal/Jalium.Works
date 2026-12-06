@@ -4057,6 +4057,10 @@
                   <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="30"
                                   Padding="9,0" Margin="0,0,6,0" Content="报表布局" IsCurrent="{Binding Pivots.ReportOptionsOpen}"
                                   Command="{Binding Pivots.ReportOptions}" />
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="30"
+                                  Padding="9,0" Margin="0,0,6,0" Content="日期分组" Icon="&#xE787;"
+                                  Command="{Binding Pivots.DateOptions}" IsCurrent="{Binding Pivots.DateOptionsOpen}"
+                                  Visibility="{Binding Pivots.DateGroupVisibility}" />
                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="数据透视表" FontSize="17" VerticalAlignment="Center" />
                 </DockPanel>
                 <StackPanel DockPanel.Dock="Bottom" Margin="0,8,0,0">
@@ -4131,6 +4135,54 @@
                                   SelectedIndex="{Binding Pivots.DestinationAreaIndex, Mode=TwoWay}" Height="33"
                                   automation:AutomationProperties.Name="透视表字段目标区域" />
                       </DockPanel>
+                      <Border x:Name="PART_PivotDateOptions" Visibility="{Binding Pivots.DateOptionsVisibility}"
+                              Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                              BorderThickness="1" CornerRadius="8" Padding="11,9" Margin="0,0,0,6">
+                        <StackPanel>
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Pivots.DateFieldName}"
+                                     FontSize="13" TextTrimming="CharacterEllipsis" Margin="0,0,0,5" />
+                          <UniformGrid Columns="4" Margin="0,0,0,7">
+                            <CheckBox Content="年" IsChecked="{Binding Pivots.GroupYears, Mode=TwoWay}" />
+                            <CheckBox Content="季度" IsChecked="{Binding Pivots.GroupQuarters, Mode=TwoWay}" />
+                            <CheckBox Content="月" IsChecked="{Binding Pivots.GroupMonths, Mode=TwoWay}" />
+                            <CheckBox Content="日" IsChecked="{Binding Pivots.GroupDays, Mode=TwoWay}" />
+                            <CheckBox Content="时" IsChecked="{Binding Pivots.GroupHours, Mode=TwoWay}" />
+                            <CheckBox Content="分" IsChecked="{Binding Pivots.GroupMinutes, Mode=TwoWay}" />
+                            <CheckBox Content="秒" IsChecked="{Binding Pivots.GroupSeconds, Mode=TwoWay}" />
+                          </UniformGrid>
+                          <Grid Margin="0,0,0,6">
+                            <Grid.ColumnDefinitions>
+                              <ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <StackPanel>
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="起始时间" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="27" PlaceholderText="自动"
+                                       ToolTip="YYYY-MM-DD 或 YYYY-MM-DD HH:mm:ss"
+                                       Text="{Binding Pivots.DateStart, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="日期分组起始时间" />
+                            </StackPanel>
+                            <StackPanel Grid.Column="2">
+                              <TextBlock Style="{StaticResource Works.GroupLabel}" Text="结束时间" Margin="0,0,0,3" />
+                              <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="27" PlaceholderText="自动"
+                                       ToolTip="YYYY-MM-DD 或 YYYY-MM-DD HH:mm:ss"
+                                       Text="{Binding Pivots.DateEnd, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="日期分组结束时间" />
+                            </StackPanel>
+                          </Grid>
+                          <DockPanel Visibility="{Binding Pivots.DayIntervalVisibility}" Margin="0,0,0,6">
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="间隔天数" VerticalAlignment="Center" Margin="0,0,8,0" />
+                            <TextBox Style="{StaticResource Works.Field}" Height="32" MaxLength="5" Width="74" HorizontalAlignment="Left"
+                                     Text="{Binding Pivots.DayInterval, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                     automation:AutomationProperties.Name="日期分组间隔天数" />
+                          </DockPanel>
+                          <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                            <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="设置分组"
+                                            Height="31" Padding="9,0" Margin="0,0,6,0" Command="{Binding Pivots.GroupDates}" />
+                            <sdk:WorkButton Content="取消分组" Height="31" Padding="8,0" Command="{Binding Pivots.UngroupDates}"
+                                            Visibility="{Binding Pivots.UngroupVisibility}" />
+                          </StackPanel>
+                        </StackPanel>
+                      </Border>
                       <Border x:Name="PART_PivotValueOptions" Visibility="{Binding Pivots.AggregateVisibility}"
                               Background="{DynamicResource Works.Paper}"
                               BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="8" Padding="9,8" Margin="0,2,0,6">

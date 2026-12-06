@@ -73,7 +73,7 @@ public partial class ExcelEditor
         {
             WorkbookPivotMeasure? measure = PlacedSelection is { Area: PivotFieldArea.Value } selected ? _fieldLayout.Values[selected.Index] : null;
             _baseFields = _fieldLayout.Rows.AddRange(_fieldLayout.Columns);
-            ImmutableArray<string> labels = _cache is { } cache
+            ImmutableArray<string> labels = _fieldCache is { } cache
                 ? [.. _baseFields.Select(field => (_fieldLayout.Rows.Contains(field) ? "行 · " : "列 · ") + cache.Fields[field])]
                 : [];
             bool listChanged = !_baseLabels.SequenceEqual(labels) && Set(ref _baseLabels, labels, nameof(BaseFields));
@@ -84,12 +84,12 @@ public partial class ExcelEditor
             Notify(nameof(BaseFieldVisibility));
         }
 
-        private bool CanDuplicateValue() => _cache is not null && PlacedSelection is { Area: PivotFieldArea.Value } &&
+        private bool CanDuplicateValue() => _fieldCache is not null && PlacedSelection is { Area: PivotFieldArea.Value } &&
             _fieldLayout.Values.Length < WorkbookPivots.MaximumMeasures;
 
         private void DuplicateSelectedValue()
         {
-            if (_cache is not { } cache || PlacedSelection is not { Area: PivotFieldArea.Value } selected || !CanDuplicateValue()) return;
+            if (_fieldCache is not { } cache || PlacedSelection is not { Area: PivotFieldArea.Value } selected || !CanDuplicateValue()) return;
             _fieldLayout = _fieldLayout.DuplicateValue(cache, selected.Index);
             PublishFieldLayout(selected with { Index = selected.Index + 1 });
             Status = "";
@@ -117,6 +117,10 @@ public partial class ExcelEditor
                         WorksheetNumberFormatting.TryPresentCode(value, WorksheetNumberFormatting.GetCode(measure.ValueNumberStyle()),
                             CultureInfo.CurrentCulture, dateSystem, out var formatted))
                         labels.Add(formatted.Text);
+                    else if (WorkbookPivots.DateLabelFormat(state, definition, address, value) is { } format &&
+                        WorksheetNumberFormatting.TryPresentCode(value, WorksheetNumberFormatting.GetCode(new(NumberFormat: format)),
+                            CultureInfo.CurrentCulture, dateSystem, out var date))
+                        labels.Add(date.Text);
                     else labels.Add(Display(value));
                 }
                 if (labels.Count == 0) continue;

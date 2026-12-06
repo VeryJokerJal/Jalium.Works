@@ -57,6 +57,25 @@ public static partial class ExcelSdk
         return SetPivot(session, sheetId, pivot.Definition with { Measures = values }, snapshot.Revision);
     }
 
+    /// <summary>Returns the draft field indices and members for date groups and original source fields.</summary>
+    public static WorkbookPivotCache GetPivotFieldCache(WorksSession session, Guid sheetId, Guid pivotId, long? revision = null)
+    {
+        var pivot = WorkbookPivots.Find(GetDocument(session, revision), sheetId, pivotId);
+        return WorkbookPivots.LayoutCache(pivot.Definition, pivot.Cache);
+    }
+
+    /// <summary>Changes date grouping in one undoable edit of a pivot. Pass null to ungroup the source column.</summary>
+    public static EditResult SetPivotDateGrouping(WorksSession session, Guid sheetId, Guid pivotId, int sourceField,
+        WorkbookPivotDateGrouping? grouping, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        var definition = WorkbookPivots.ConfigureDateGrouping(pivot.Definition, pivot.Cache, sourceField, grouping);
+        return SetPivot(session, sheetId, definition, snapshot.Revision);
+    }
+
     public static EditResult RefreshPivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new RefreshWorksheetPivot(sheetId, pivotId), expectedRevision);
 

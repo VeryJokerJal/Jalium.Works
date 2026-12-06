@@ -8,20 +8,23 @@ public static partial class WorkbookPivots
     internal readonly record struct Coordinate(int Row, int Column, int Measure);
     internal sealed record ProjectionState(WorkbookPivotProjection Projection, ImmutableArray<Group> RowGroups,
         ImmutableArray<Group> ColumnGroups, ImmutableArray<PivotRow> RowLines, int FilterRows, int FirstHeaderRow,
-        int HeaderRows, int LabelColumns, Dictionary<CellAddress, Coordinate> Coordinates);
+        int HeaderRows, int LabelColumns, Dictionary<CellAddress, Coordinate> Coordinates, WorkbookPivotCache LayoutCache);
 
     private static int HeaderRowsFor(WorkbookPivotDefinition definition) =>
         (definition.ColumnFields.IsEmpty ? 0 : FirstHeaderRowFor(definition)) +
         Math.Max(1, definition.ColumnFields.Length + (definition.Measures.Length > 1 ? 1 : 0));
 
     internal static ProjectionState Project(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
-        WorkbookPivotNativeView? view = null, bool rebuildOrder = false)
+        WorkbookPivotNativeView? view = null, bool rebuildOrder = false, PivotDateLayout? dates = null)
     {
-        if (!IsDefinitionValid(definition, cache)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
+        dates ??= PrepareDates(definition.DateGroups, cache);
+        if (!IsDefinitionValid(definition, cache, dates)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
+        cache = dates.Values;
+        var ordinalDates = DateOrder(dates, view);
         var collapsed = CollapsedByField(definition.CollapsedMembers);
-        var rows = new GroupAxis(definition.RowFields, collapsed);
+        var rows = new GroupAxis(definition.RowFields, collapsed, ordinalDates);
         var rowLayout = new PivotRows(definition, rows);
-        var columns = new GroupAxis(definition.ColumnFields, collapsed);
+        var columns = new GroupAxis(definition.ColumnFields, collapsed, ordinalDates);
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
         var records = new List<(WorkbookPivotSourceRecord Source, int Row, int Column)>();
@@ -142,7 +145,7 @@ public static partial class WorkbookPivots
         }
 
         return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups, rowLines,
-            filterRows, firstHeader, headerRows, labels, points);
+            filterRows, firstHeader, headerRows, labels, points, cache);
 
         void Add(Coordinate position, FormulaValue value)
         {
@@ -198,13 +201,16 @@ public static partial class WorkbookPivots
     {
         private readonly ImmutableArray<int> _fields;
         private readonly Dictionary<int, HashSet<FormulaValue>> _collapsed;
+        private readonly IReadOnlyDictionary<int, Dictionary<FormulaValue, int>>? _dateOrder;
         private readonly Dictionary<ImmutableArray<FormulaValue>, int> _indices = new(Members);
         private readonly Dictionary<ImmutableArray<FormulaValue>, int> _prefixes = new(Members);
 
-        internal GroupAxis(ImmutableArray<int> fields, Dictionary<int, HashSet<FormulaValue>> collapsed)
+        internal GroupAxis(ImmutableArray<int> fields, Dictionary<int, HashSet<FormulaValue>> collapsed,
+            IReadOnlyDictionary<int, Dictionary<FormulaValue, int>>? dateOrder)
         {
             _fields = fields;
             _collapsed = collapsed;
+            _dateOrder = dateOrder;
             if (fields.IsEmpty)
             {
                 Groups.Add(new([]));
@@ -247,7 +253,9 @@ public static partial class WorkbookPivots
 
         internal int[] InDisplayOrder(ImmutableArray<ImmutableArray<FormulaValue>>? saved, bool rebuild)
         {
-            if (saved is not { } order) return Enumerable.Range(0, Count).ToArray();
+            if (saved is not { } order)
+                return _dateOrder is not null && _fields.Any(_dateOrder.ContainsKey)
+                    ? PreserveParentOrder([]) : Enumerable.Range(0, Count).ToArray();
             if (rebuild) return PreserveParentOrder(order);
             if (order.Length != Count) throw new WorksheetPivotException("源透视表的显示分组与缓存不一致。");
             var seen = new HashSet<int>();
@@ -276,6 +284,8 @@ public static partial class WorkbookPivots
                 {
                     var prefix = key[..(child + 1)];
                     if (!ranks.TryGetValue(prefix, out int rank)) ranks.Add(prefix, rank = ranks.Count);
+                    if (_dateOrder?.TryGetValue(_fields[child], out var dates) == true)
+                        rank = dates.TryGetValue(key[child], out int chronological) ? chronological : dates.Count + rank;
                     path[child] = rank;
                 }
                 priorities[index] = path;

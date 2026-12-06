@@ -80,7 +80,7 @@ public static partial class WorkbookPivots
         var definition = table.Definition;
         if (!BranchFields(definition).Contains(edit.Field))
             throw new WorksheetPivotException("请选择有下级字段的行或列分组。");
-        var available = MembersFor(table.Cache, edit.Field);
+        var available = MembersFor(LayoutCache(definition, table.Cache), edit.Field);
         if (edit.Member is { } single && !available.Contains(single, Members))
             throw new WorksheetPivotException("找不到要展开或折叠的透视表成员。");
         var prior = definition.CollapsedMembers;
@@ -141,7 +141,8 @@ public static partial class WorkbookPivots
     {
         if (pivot?.NativeView is not { } view || pivot.Definition.Source != definition.Source ||
             !pivot.Definition.RowFields.SequenceEqual(definition.RowFields) ||
-            !pivot.Definition.ColumnFields.SequenceEqual(definition.ColumnFields)) return null;
+            !pivot.Definition.ColumnFields.SequenceEqual(definition.ColumnFields) ||
+            !EqualDateGroups(pivot.Definition.DateGroups, definition.DateGroups, compareMembers: false)) return null;
         bool sameHeaders = (pivot.Definition.ReportLayout is null) == (definition.ReportLayout is null) &&
             pivot.Definition.Measures.Length == definition.Measures.Length;
         return sameHeaders ? view :
@@ -152,12 +153,12 @@ public static partial class WorkbookPivots
     {
         if (pivot.NativeView is not { } view) return true;
         var definition = pivot.Definition;
-        if (view.FirstHeaderRow < 0 || view.HeaderRows is < 1 or > MaximumFields + 2 ||
+        if (view.FirstHeaderRow < 0 || view.HeaderRows is < 1 or > MaximumLayoutFields + 2 ||
             view.FirstHeaderRow > view.HeaderRows - definition.ColumnFields.Length ||
             view.Rows.IsDefault || view.Columns.IsDefault ||
             view.Rows.Length > MaximumOutputCells || view.Columns.Length > MaximumOutputCells) return false;
         if (!ValidKeys(view.Rows, definition.RowFields.Length) || !ValidKeys(view.Columns, definition.ColumnFields.Length)) return false;
-        if (!view.FieldMembers.IsDefault && (view.FieldMembers.Length != pivot.Cache.Fields.Length ||
+        if (!view.FieldMembers.IsDefault && (view.FieldMembers.Length != pivot.Cache.Fields.Length + definition.DateGroups.Count(group => !group.InSourceField) ||
             view.FieldMembers.Any(items => items.IsDefault || items.Length > MaximumCacheCells ||
                 !items.All(ValidValue) || items.Distinct().Count() != items.Length) ||
             view.FieldMembers.Sum(items => items.Length) > MaximumCacheCells)) return false;

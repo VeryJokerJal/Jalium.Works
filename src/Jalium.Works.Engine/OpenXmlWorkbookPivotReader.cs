@@ -8,7 +8,7 @@ internal static partial class OpenXmlFormat
 {
     private static ImmutableArray<Worksheet> ReadPivotTables(PackageReader package, string workbookPart, XElement workbook,
         ImmutableArray<Worksheet> sheets, IReadOnlyList<string> sheetParts, ImmutableArray<CompatibilityNotice>.Builder notices,
-        IReadOnlyDictionary<int, string> numberFormats)
+        IReadOnlyDictionary<int, string> numberFormats, WorkbookDateSystem dateSystem)
     {
         var links = new Dictionary<int, string>();
         foreach (var pivotCache in Items(Child(workbook, "pivotCaches"), "pivotCache"))
@@ -62,11 +62,11 @@ internal static partial class OpenXmlFormat
                     !string.Equals(package.Related(part, "pivotCacheDefinition"), cachePart, StringComparison.OrdinalIgnoreCase))
                     return null;
                 if (!caches.TryGetValue(cacheId, out var stored))
-                    caches[cacheId] = stored = ReadPivotCache(package, cachePart, scope);
+                    caches[cacheId] = stored = ReadPivotCache(package, cachePart, scope, dateSystem);
                 if (stored is null) return null;
-                var (source, cache, members) = stored;
+                var (source, cache, members, dateGroups) = stored;
                 var metadata = Items(Child(table, "pivotFields"), "pivotField").ToArray();
-                if (metadata.Length != cache.Fields.Length ||
+                if (metadata.Length != members.Length ||
                     metadata.Any(field => Attr(field, "multipleItemSelectionAllowed") is "1" or "true")) return null;
                 var rowFields = ReadAxis("rowFields");
                 if (ReadPivotReportLayout(table, rowFields, metadata) is not { } layout) return null;
@@ -117,18 +117,20 @@ internal static partial class OpenXmlFormat
                 {
                     Filters = filters.ToImmutable(), RowTotals = Attr(table, "rowGrandTotals") is not ("0" or "false"),
                     ColumnTotals = Attr(table, "colGrandTotals") is not ("0" or "false"),
-                    ReportLayout = legacy ? null : layout
+                    ReportLayout = legacy ? null : layout, DateGroups = dateGroups
                 };
                 if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed) return null;
                 definition = definition with { CollapsedMembers = collapsed };
-                definition = definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, cache) };
                 var summary = new CellRange(anchor, location.End);
                 try
                 {
-                    var state = WorkbookPivots.Project(definition, cache);
-                    if (Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false)) return new(definition, cache, summary);
+                    var dates = WorkbookPivots.PrepareDates(dateGroups, cache);
+                    definition = definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, dates.Values) };
+                    var state = WorkbookPivots.Project(definition, cache, dates: dates);
+                    if (dateGroups.IsEmpty && Matches(state) && PivotValuesMatch(sheet, state, nativeOrder: false))
+                        return new(definition, cache, summary);
                     if (ReadPivotNativeView(table, definition, metadata, members) is not { } native) return null;
-                    state = WorkbookPivots.Project(definition, cache, native.View);
+                    state = WorkbookPivots.Project(definition, cache, native.View, dates: dates);
                     return Matches(state) && PivotRowsMatch(state, native.Rows) && PivotValuesMatch(sheet, state, nativeOrder: true)
                         ? new WorkbookPivotTable(definition, cache, summary) { NativeView = native.View } : null;
                 }
@@ -145,9 +147,11 @@ internal static partial class OpenXmlFormat
         return updated;
     }
 
-    private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members);
+    private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members,
+        ImmutableArray<WorkbookPivotDateGroup> DateGroups);
 
-    private static NativePivotCache? ReadPivotCache(PackageReader package, string part, IReadOnlyDictionary<string, Worksheet> sheets)
+    private static NativePivotCache? ReadPivotCache(PackageReader package, string part, IReadOnlyDictionary<string, Worksheet> sheets,
+        WorkbookDateSystem dateSystem)
     {
         if (package.TryXml(part) is not { } root || root.Name.LocalName != "pivotCacheDefinition" ||
             Child(root, "cacheSource") is not { } cacheSource || Attr(cacheSource, "type") != "worksheet" ||
@@ -158,12 +162,14 @@ internal static partial class OpenXmlFormat
             package.TryXml(recordPart) is not { } records || records.Name.LocalName != "pivotCacheRecords")
             return null;
 
-        var fields = Items(Child(root, "cacheFields"), "cacheField").Take(WorkbookPivots.MaximumFields + 1).ToArray();
-        if (fields.Length != range.Right - range.Left + 1 || fields.Any(field => Attr(field, "formula") is not null ||
-                field.Elements().Any(element => element.Name.LocalName != "sharedItems"))) return null;
+        int sourceCount = range.Right - range.Left + 1;
+        var fields = Items(Child(root, "cacheFields"), "cacheField").Take(WorkbookPivots.MaximumLayoutFields + 1).ToArray();
+        if (fields.Length < sourceCount || fields.Length > WorkbookPivots.MaximumLayoutFields ||
+            ReadPivotDateGroups(fields, sourceCount) is not { } dateGroups) return null;
         int cachedMembers = 0, cacheText = 0;
+        var dateFields = dateGroups.Select(group => group.SourceField).ToHashSet();
         var members = new FormulaValue[fields.Length][];
-        for (int field = 0; field < fields.Length; field++)
+        for (int field = 0; field < sourceCount; field++)
         {
             var group = new List<FormulaValue>();
             var shared = Child(fields[field], "sharedItems");
@@ -171,7 +177,8 @@ internal static partial class OpenXmlFormat
                 foreach (var entry in shared.Elements())
                 {
                     if (++cachedMembers > WorkbookPivots.MaximumCacheCells + WorkbookPivots.MaximumFields ||
-                        ParsePivotValue(entry) is not { } item) return null;
+                        ParsePivotValue(entry, dateSystem) is not { } item) return null;
+                    if (entry.Name.LocalName == "d") dateFields.Add(field);
                     cacheText += item.Text?.Length ?? 0;
                     if (cacheText > WorkbookPivots.MaximumCacheText) return null;
                     group.Add(item);
@@ -185,33 +192,50 @@ internal static partial class OpenXmlFormat
         {
             package.CheckCancellation();
             if (++row > range.Bottom) return null;
-            var values = ImmutableArray.CreateBuilder<FormulaValue>(fields.Length);
+            var values = ImmutableArray.CreateBuilder<FormulaValue>(sourceCount);
             foreach (var entry in record.Elements())
             {
                 int field = values.Count;
-                if (field >= fields.Length) return null;
+                if (field >= sourceCount) return null;
                 if (entry.Name.LocalName == "x")
                 {
                     int member = Integer(Attr(entry, "v"), -1);
                     if (member < 0 || member >= members[field].Length) return null;
                     values.Add(members[field][member]);
                 }
-                else if (ParsePivotValue(entry) is { } value)
+                else if (ParsePivotValue(entry, dateSystem) is { } value)
                 {
+                    if (entry.Name.LocalName == "d") dateFields.Add(field);
                     cacheText += value.Text?.Length ?? 0;
                     if (cacheText > WorkbookPivots.MaximumCacheText) return null;
                     values.Add(value);
                 }
                 else return null;
             }
-            if (values.Count != fields.Length) return null;
+            if (values.Count != sourceCount) return null;
             data.Add(new(row, values.MoveToImmutable()));
         }
         if (row != range.Bottom) return null;
-        return new(new(source.Id, range), new([.. fields.Select(field => Attr(field, "name") ?? "")], data.ToImmutable()), members);
+        int virtualField = sourceCount;
+        foreach (var group in dateGroups)
+        {
+            int index = group.InSourceField ? group.SourceField : virtualField++;
+            var labels = group.SavedMembers!.Labels;
+            cachedMembers += labels.Length;
+            cacheText += labels.Sum(label => label.Length);
+            if (cachedMembers > WorkbookPivots.MaximumCacheCells + WorkbookPivots.MaximumLayoutFields ||
+                cacheText > WorkbookPivots.MaximumCacheText) return null;
+            members[index] = [.. labels.Select(FormulaValue.String)];
+        }
+
+        var snapshot = new WorkbookPivotCache([.. fields.Take(sourceCount).Select(field => Attr(field, "name") ?? "")], data.ToImmutable())
+        {
+            DateSystem = dateSystem, DateFields = [.. dateFields.Order()]
+        };
+        return new(new(source.Id, range), snapshot, members, dateGroups);
     }
 
-    private static FormulaValue? ParsePivotValue(XElement entry)
+    private static FormulaValue? ParsePivotValue(XElement entry, WorkbookDateSystem dateSystem)
     {
         var value = Attr(entry, "v");
         return entry.Name.LocalName switch
@@ -220,6 +244,9 @@ internal static partial class OpenXmlFormat
             "n" when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out double number) && double.IsFinite(number)
                 => FormulaValue.Numeric(number),
             "s" when value is not null => FormulaValue.String(value),
+            "d" when TryPivotDateTime(value, out var date) &&
+                WorkbookCalendar.TryGetSerial(DateOnly.FromDateTime(date), TimeOnly.FromDateTime(date), dateSystem, out double serial)
+                => FormulaValue.Numeric(serial),
             "b" when value is "0" or "false" => FormulaValue.Boolean(false),
             "b" when value is "1" or "true" => FormulaValue.Boolean(true),
             "e" when value is { Length: > 0 and < 32 } => FormulaValue.Error(value),

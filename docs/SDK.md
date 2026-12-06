@@ -761,6 +761,23 @@ ExcelSdk.SetPivotFieldLayout(session, reportId, pivotId, draft);
 
 按完成筛选后的原始记录计算分子和分母，平均值保留记录权重。关闭行或列总计仍可计算对应百分比。布局草案中的 `ShowValuesAs` 可先用于预览，提交后可以撤销，并可继续下钻到源行。基准字段在行列之间移动时随该字段保留，移出行列区域时相关值字段恢复为原始汇总。可通过值字段的 `NumberFormatCode` 或 `BuiltInNumberFormatId` 指定格式。XLSX 和 JWORK 保存值显示方式、基准字段和数字格式。 [Excel 的值显示方式](https://support.microsoft.com/en-us/excel/show-different-calculations-in-pivottable-value-fields)
 
+#### Excel 数据透视表日期分组
+
+`SetPivotDateGrouping` 用源区域的零起始列索引指定日期字段，并将设置作为一次可撤销编辑提交。传入 `null` 取消该列的日期分组。`GetPivotFieldCache` 返回包含分组字段的布局视图，可传给 `PivotFieldLayout.Move` 与 `DuplicateValue`。原始缓存和下钻仍按源区域的列顺序返回日期序列值。
+
+```csharp
+ExcelSdk.SetPivotDateGrouping(session, reportId, pivotId, sourceField: 0,
+    new WorkbookPivotDateGrouping([WorkbookPivotDateUnit.Years,
+        WorkbookPivotDateUnit.Quarters, WorkbookPivotDateUnit.Months]),
+    expectedRevision: revision);
+
+var fields = ExcelSdk.GetPivotFieldCache(session, reportId, pivotId);
+var pivot = ExcelSdk.GetPivotTables(session, reportId).Single(item => item.Definition.Id == pivotId);
+var draft = PivotFieldLayout.From(pivot.Definition);
+```
+
+可给 `Start` 和 `End` 提供不含时区的日期时间。留空的边界在刷新时随日期范围更新。早于起点、晚于终点的记录分别归入边界组，源日期为空的记录进入起点之前一组。小于等于结束时间的记录包含在区间内。单独按日使用 `DayInterval` 可建立多天分段。一天的分组按月日循环，加入年份可逐年区分。XLSX 和 JWORK 保存分组、日期系统、区间和项目标签。 [Excel 日期分组](https://support.microsoft.com/en-us/excel/get-started/group-or-ungroup-data-in-a-pivottable)
+
 ### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。
