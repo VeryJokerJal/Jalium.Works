@@ -23,6 +23,17 @@ public static partial class ExcelSdk
     public static EditResult SetPivot(WorksSession session, Guid sheetId, WorkbookPivotDefinition definition, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new SetWorksheetPivot(sheetId, definition), expectedRevision);
 
+    public static EditResult SetPivotFieldLayout(WorksSession session, Guid sheetId, Guid pivotId, PivotFieldLayout layout,
+        long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(layout);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        return SetPivot(session, sheetId, layout.ApplyTo(pivot.Definition, pivot.Cache), snapshot.Revision);
+    }
+
     public static EditResult RefreshPivot(WorksSession session, Guid sheetId, Guid pivotId, long? expectedRevision = null) =>
         ApplyPivotEdit(session, new RefreshWorksheetPivot(sheetId, pivotId), expectedRevision);
 

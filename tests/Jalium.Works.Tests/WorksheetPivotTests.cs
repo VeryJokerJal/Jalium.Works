@@ -140,6 +140,134 @@ public sealed class WorksheetPivotTests
         }
     }
 
+    [Fact]
+    public void FieldMovesPreserveConfigurationAndKeepMeasurementsIndependentOfGroupAreas()
+    {
+        var (book, _, _, definition) = Fixture();
+        var cache = WorkbookPivots.ReadSource(book, definition.Source);
+        var configured = new WorkbookPivotMeasure(2, WorkbookPivotAggregate.Sum, "Sales");
+        var page = new WorkbookPivotFilter(3, FormulaValue.String("Red"));
+        var original = new PivotFieldLayout([0, 1], [], [configured, new(2, WorkbookPivotAggregate.Average)], [page]);
+        var layout = original.Move(cache, Move(PivotFieldArea.Row, 0, PivotFieldArea.Row, 1), out var unchanged);
+        Assert.Same(original, layout);
+        Assert.Equal(new(PivotFieldArea.Row, 0), unchanged);
+
+        layout = layout.Move(cache, Move(PivotFieldArea.Row, 0, PivotFieldArea.Row, 2), out var row);
+        Assert.Equal(new[] { 1, 0 }, layout.Rows);
+        Assert.Equal(new(PivotFieldArea.Row, 1), row);
+        layout = layout.Move(cache, Move(PivotFieldArea.Value, 0, PivotFieldArea.Value, 2), out var value);
+        Assert.Equal(new(PivotFieldArea.Value, 1), value);
+        Assert.Same(configured, layout.Values[1]);
+
+        layout = layout.Move(cache, Move(PivotFieldArea.Source, 3, PivotFieldArea.Filter, 1), out _);
+        Assert.Same(page, Assert.Single(layout.Filters));
+        layout = layout.Move(cache, Move(PivotFieldArea.Source, 1, PivotFieldArea.Column, 0), out _);
+        Assert.Equal(0, Assert.Single(layout.Rows));
+        Assert.Equal(1, Assert.Single(layout.Columns));
+        layout = layout.Move(cache, Move(PivotFieldArea.Source, 2, PivotFieldArea.Value, 0), out _);
+        Assert.Equal(new WorkbookPivotMeasure(2, WorkbookPivotAggregate.Count), layout.Values[0]);
+        layout = layout.Move(cache, Move(PivotFieldArea.Source, 2, PivotFieldArea.Column, 1), out _);
+        Assert.Equal(new[] { 1, 2 }, layout.Columns);
+        Assert.Equal(3, layout.Values.Length);
+
+        layout = layout.Move(cache, Move(PivotFieldArea.Filter, 0, PivotFieldArea.Source, 0), out var removed);
+        Assert.Null(removed);
+        Assert.Empty(layout.Filters);
+        layout = layout.Move(cache, Move(PivotFieldArea.Source, 3, PivotFieldArea.Filter, 0), out _);
+        Assert.Equal(new WorkbookPivotFilter(3, FormulaValue.Blank) { AllMembers = true }, Assert.Single(layout.Filters));
+        Assert.Equal(new[] { 0, 1 }, original.Rows);
+        Assert.Same(page, Assert.Single(original.Filters));
+    }
+
+    [Fact]
+    public async Task FieldLayoutPublicationChecksTheDestinationAndRevisionInOneUndoableEdit()
+    {
+        var (book, source, report, draft) = Fixture();
+        var definition = draft with { ColumnFields = [], Measures = [new(2, WorkbookPivotAggregate.Sum)] };
+        await using var session = ExcelSdk.FromDocument(book);
+        ExcelSdk.SetPivot(session, report.Id, definition);
+        var prior = Assert.Single(ExcelSdk.GetPivotTables(session, report.Id));
+        var layout = PivotFieldLayout.From(definition).Move(prior.Cache, Move(PivotFieldArea.Source, 1, PivotFieldArea.Column, 0), out _);
+        var preview = ExcelSdk.PreviewPivot(session, report.Id, layout.ApplyTo(definition, prior.Cache));
+        Assert.False(prior.Output.Contains(preview.Range.End));
+        Assert.Same(prior, Assert.Single(ExcelSdk.GetPivotTables(session, report.Id)));
+
+        Edit(session, new SetCells(report.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(preview.Range.End, new("reserved"))));
+        long before = session.GetSnapshot().Revision;
+        Assert.Equal("REVISION_CONFLICT", Assert.Throws<WorksSdkException>(() =>
+            ExcelSdk.SetPivotFieldLayout(session, report.Id, definition.Id, layout, before - 1)).Diagnostic.Code);
+        Assert.Equal("PIVOT_EDIT_CONFLICT", Assert.Throws<WorksSdkException>(() =>
+            ExcelSdk.SetPivotFieldLayout(session, report.Id, definition.Id, layout, before)).Diagnostic.Code);
+        Assert.Equal(before, session.GetSnapshot().Revision);
+        Assert.Same(prior, Assert.Single(ExcelSdk.GetPivotTables(session, report.Id)));
+        Assert.Equal("reserved", Report(session, report, preview.Range.End.ToString()).Text);
+
+        Edit(session, new SetCells(report.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(preview.Range.End, null)));
+        Assert.True(ExcelSdk.SetPivotFieldLayout(session, report.Id, definition.Id, layout).Changed);
+        var committed = Assert.Single(ExcelSdk.GetPivotTables(session, report.Id));
+        Assert.Same(source, ExcelSdk.GetDocument(session).Sheets[0]);
+        Assert.Same(prior.Cache, committed.Cache);
+        Assert.Equal(preview.Range, committed.Output);
+        Assert.Equal(65, Report(session, report, committed.Output.End.ToString()).Number);
+        Assert.True(session.Undo());
+        Assert.Equal(prior.Output, Assert.Single(ExcelSdk.GetPivotTables(session, report.Id)).Output);
+        Assert.True(session.Redo());
+        Assert.Equal(new[] { 1 }, Assert.Single(ExcelSdk.GetPivotTables(session, report.Id)).Definition.ColumnFields);
+    }
+
+    [Theory]
+    [InlineData(true, 65)]
+    [InlineData(false, 5)]
+    public async Task AllPageMembersAndAnExplicitBlankRemainDistinctInXlsxAndJwork(bool allMembers, double total)
+    {
+        var (book, source, report, draft) = Fixture();
+        source = source with { Cells = source.Cells.Remove(A("D6")) };
+        book = book with { Sheets = book.Sheets.SetItem(0, source) };
+        var definition = draft with { Measures = [new(2, WorkbookPivotAggregate.Sum)] };
+        await using var session = ExcelSdk.FromDocument(book);
+        ExcelSdk.SetPivot(session, report.Id, definition);
+        var filter = new WorkbookPivotFilter(3, FormulaValue.Blank) { AllMembers = allMembers };
+        var layout = PivotFieldLayout.From(definition) with { Filters = [filter] };
+        ExcelSdk.SetPivotFieldLayout(session, report.Id, definition.Id, layout);
+        var table = Assert.Single(ExcelSdk.GetPivotTables(session, report.Id));
+        Assert.Equal(allMembers ? "(All)" : "(blank)", Report(session, report, "F3").Text);
+        Assert.Equal(total, Report(session, report, table.Output.End.ToString()).Number);
+        Assert.Equal(allMembers ? new[] { 1, 2, 3, 4, 5, 6 } : new[] { 5 },
+            ExcelSdk.DrillDownPivot(session, report.Id, definition.Id, table.Output.End).Records.Select(row => row.Row));
+
+        foreach (var format in new[] { Format.Xlsx, Format.Works })
+        {
+            using var bytes = new MemoryStream();
+            await session.SaveCopyAsync(bytes, format);
+            if (format == Format.Xlsx)
+            {
+                using var native = SpreadsheetDocument.Open(new MemoryStream(bytes.ToArray()), false);
+                Assert.Empty(new OpenXmlValidator(Version.Microsoft365).Validate(native));
+                var pivot = Assert.Single(native.WorkbookPart!.WorksheetParts.SelectMany(part => part.PivotTableParts));
+                var page = Assert.Single(pivot.PivotTableDefinition!.PageFields!.Elements<DocumentFormat.OpenXml.Spreadsheet.PageField>());
+                Assert.Equal(allMembers, page.Item is null);
+            }
+            bytes.Position = 0;
+            await using var reopened = await ExcelSdk.OpenAsync(bytes, new WorksOpenOptions("Pivot" + DocumentStore.Extension(format)));
+            var restored = Assert.Single(ExcelSdk.GetPivotTables(reopened, report.Id));
+            Assert.Equal(filter, Assert.Single(restored.Definition.Filters));
+            Assert.Equal(total, Report(reopened, report, restored.Output.End.ToString()).Number);
+        }
+
+        Edit(session, new SetCells(source.Id, new Dictionary<CellAddress, Cell?>
+        {
+            [A("A8")] = new("West"), [A("B8")] = new("Retail"), [A("C8")] = new("7")
+        }.ToImmutableDictionary()));
+        Assert.Equal(total, Report(session, report, table.Output.End.ToString()).Number);
+        Assert.True(ExcelSdk.RefreshPivot(session, report.Id, definition.Id).Changed);
+        var refreshed = Assert.Single(ExcelSdk.GetPivotTables(session, report.Id));
+        Assert.Equal(filter, Assert.Single(refreshed.Definition.Filters));
+        Assert.Equal(total + 7, Report(session, report, refreshed.Output.End.ToString()).Number);
+    }
+
+    private static PivotFieldMove Move(PivotFieldArea from, int index, PivotFieldArea to, int gap) =>
+        new(new(from, index), new(to, gap));
+
     private static (WorkbookDocument Book, Worksheet Source, Worksheet Report, WorkbookPivotDefinition Pivot) Fixture()
     {
         var data = new string[,]

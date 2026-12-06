@@ -9,16 +9,10 @@ namespace Jalium.Works.Excel;
 
 public partial class ExcelEditor
 {
-    private sealed class PivotTools : Bindable
+    private sealed partial class PivotTools : Bindable
     {
-        private enum Area { Row, Column, Value, Filter }
-        private sealed record Placement(int Field, Area Area, WorkbookPivotAggregate Aggregate, FormulaValue Member, string? Caption = null);
-        private static readonly string[] AreaNames = ["行", "列", "值", "筛选"];
-        private static readonly string[] AggregateNames = ["求和", "计数", "平均值"];
         private readonly ExcelEditor _owner;
-        private readonly List<Placement> _placements = [];
         private ImmutableArray<Guid> _sheetIds = [];
-        private ImmutableArray<FormulaValue> _members = [];
         private WorkbookPivotDrilldown? _details;
         private WorkbookPivotTable? _current;
         private WorkbookPivotTable? _branchTable;
@@ -28,8 +22,7 @@ public partial class ExcelEditor
         private WorkbookPivotSource? _loadedSource;
         private WorkbookPivotCache? _cache;
         private Guid _sheetId, _draftId;
-        private int _sourceIndex, _area, _aggregate;
-        private int _field = -1, _item = -1, _layoutIndex = -1, _detailIndex = -1;
+        private int _sourceIndex, _detailIndex = -1;
         private bool _open, _rowTotals = true, _columnTotals = true;
         private string _name = "", _sourceRange = "", _destination = "", _status = "";
 
@@ -38,10 +31,11 @@ public partial class ExcelEditor
             _owner = owner;
             Toggle = new(TogglePanel, () => owner.ActiveSheet is not null);
             Load = new(LoadSource, () => owner.ActiveSheet is not null);
-            Assign = new(AssignField, CanAssign);
-            Remove = new(RemoveField, HasSelection);
-            MoveUp = new(() => MoveField(-1), () => HasSelection() && Neighbor(-1) >= 0);
-            MoveDown = new(() => MoveField(1), () => HasSelection() && Neighbor(1) >= 0);
+            Drop = new(ReceiveFieldDrop, CanReceiveFieldDrop);
+            Assign = new(AssignField, CanAssignField);
+            Remove = new(RemoveField, () => PlacedSelection is not null);
+            MoveUp = new(() => MoveSelectedField(-1), () => CanMoveSelectedField(-1));
+            MoveDown = new(() => MoveSelectedField(1), () => CanMoveSelectedField(1));
             Preview = new(PreviewLayout, HasMeasures);
             Apply = new(ApplyLayout, () => owner.CanEdit && HasMeasures());
             Refresh = new(RefreshPivot, () => owner.CanEdit && _current is not null);
@@ -55,10 +49,6 @@ public partial class ExcelEditor
 
         public WorksCommand Toggle { get; }
         public WorksCommand Load { get; }
-        public WorksCommand Assign { get; }
-        public WorksCommand Remove { get; }
-        public WorksCommand MoveUp { get; }
-        public WorksCommand MoveDown { get; }
         public WorksCommand Preview { get; }
         public WorksCommand Apply { get; }
         public WorksCommand Refresh { get; }
@@ -69,9 +59,6 @@ public partial class ExcelEditor
         public WorksCommand CollapseField { get; }
         public WorksCommand Locate { get; }
         public ObservableCollection<string> SourceSheets { get; } = [];
-        public ObservableCollection<string> Fields { get; } = [];
-        public ObservableCollection<string> Members { get; } = [];
-        public ObservableCollection<string> Layout { get; } = [];
         public ObservableCollection<string> PreviewRows { get; } = [];
         public ObservableCollection<string> DetailRows { get; } = [];
         public bool IsOpen { get => _open; private set { if (Set(ref _open, value)) Notify(nameof(Visibility)); } }
@@ -83,8 +70,6 @@ public partial class ExcelEditor
             ? $"{(branch.Axis == WorkbookPivotAxis.Row ? "行" : "列")} · {pivot.Cache.Fields[branch.Member.Field]} · {Display(branch.Member.Value)}"
             : "在网格选择父级标签";
         public string BranchAction => _activeBranch is { IsExpanded: false } ? "展开分组" : "折叠分组";
-        public Visibility FilterVisibility => UiState.Visible(_area == (int)Area.Filter);
-        public Visibility AggregateVisibility => UiState.Visible(_area == (int)Area.Value);
         public Visibility PreviewVisibility => UiState.Visible(PreviewRows.Count > 0);
         public Visibility DetailVisibility => UiState.Visible(DetailRows.Count > 0);
         public string Name { get => _name; set => Set(ref _name, value); }
@@ -94,21 +79,6 @@ public partial class ExcelEditor
         public bool RowTotals { get => _rowTotals; set => Set(ref _rowTotals, value); }
         public bool ColumnTotals { get => _columnTotals; set => Set(ref _columnTotals, value); }
         public int SourceIndex { get => _sourceIndex; set => Set(ref _sourceIndex, value); }
-        public int FieldIndex { get => _field; set { if (Set(ref _field, value)) UpdateMembers(); } }
-        public int ItemIndex { get => _item; set { if (Set(ref _item, value)) Assign.Requery(); } }
-        public int AggregateIndex { get => _aggregate; set { if (Set(ref _aggregate, value)) Assign.Requery(); } }
-        public int AreaIndex
-        {
-            get => _area;
-            set
-            {
-                if (!Set(ref _area, value)) return;
-                Notify(nameof(FilterVisibility));
-                Notify(nameof(AggregateVisibility));
-                UpdateMembers();
-            }
-        }
-        public int LayoutIndex { get => _layoutIndex; set { if (Set(ref _layoutIndex, value)) Requery(); } }
         public int DetailIndex { get => _detailIndex; set { if (Set(ref _detailIndex, value)) Locate.Requery(); } }
 
         internal void Close() => IsOpen = false;
@@ -184,7 +154,7 @@ public partial class ExcelEditor
 
         internal void Requery()
         {
-            Toggle.Requery(); Load.Requery(); Assign.Requery(); Remove.Requery(); MoveUp.Requery(); MoveDown.Requery();
+            Toggle.Requery(); Load.Requery(); RequeryFieldCommands();
             Preview.Requery(); Apply.Requery(); Refresh.Requery(); Delete.Requery(); Drill.Requery(); Locate.Requery();
             ToggleDetails.Requery(); ExpandField.Requery(); CollapseField.Requery();
         }
@@ -209,7 +179,7 @@ public partial class ExcelEditor
             _sheetId = sheet.Id;
             _current = pivot;
             _draftId = pivot?.Definition.Id ?? Guid.NewGuid();
-            _placements.Clear();
+            _fieldLayout = pivot is null ? PivotFieldLayout.Empty : PivotFieldLayout.From(pivot.Definition);
             Status = "";
             if (_owner._workbook is not { } workbook) return;
             _sheetIds = [.. workbook.Sheets.Select(item => item.Id)];
@@ -235,15 +205,8 @@ public partial class ExcelEditor
                 ColumnTotals = definition.ColumnTotals;
                 _cache = pivot.Cache;
                 _loadedSource = definition.Source;
-                _placements.AddRange(definition.RowFields.Select(field => new Placement(field, Area.Row, default, default)));
-                _placements.AddRange(definition.ColumnFields.Select(field => new Placement(field, Area.Column, default, default)));
-                _placements.AddRange(definition.Measures.Select(item => new Placement(item.Field, Area.Value, item.Aggregate, default, item.Caption)));
-                _placements.AddRange(definition.Filters.Select(item => new Placement(item.Field, Area.Filter, default, item.Member)));
             }
-            Replace(Fields, _cache?.Fields ?? []);
-            FieldIndex = Fields.Count == 0 ? -1 : 0;
-            UpdateMembers();
-            UpdateLayout();
+            PublishFieldLayout(FirstSourceField);
             Notify(nameof(ExistingVisibility));
             Notify(nameof(HierarchyVisibility));
             SyncBranch(pivot, _owner._grid?.Anchor ?? selection.Start);
@@ -253,19 +216,18 @@ public partial class ExcelEditor
         private void LoadSource()
         {
             if (_owner._workbook is not { } workbook) return;
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
             try
             {
                 var source = ReadSourceAddress();
                 var cache = _current?.Definition.Source == source ? _current.Cache : WorkbookPivots.ReadSource(_owner._workbook ?? workbook, source);
-                if (_loadedSource != source || _cache is null) _placements.Clear();
+                bool sameSource = _loadedSource == source && _cache is not null &&
+                    cache.Fields.SequenceEqual(_cache.Fields, StringComparer.OrdinalIgnoreCase);
+                if (!sameSource) _fieldLayout = PivotFieldLayout.Empty;
                 _cache = cache;
                 _loadedSource = source;
-                Replace(Fields, cache.Fields);
-                FieldIndex = 0;
-                UpdateMembers();
-                UpdateLayout();
-                Status = $"已读取 {cache.Fields.Length} 个字段。选择字段和区域后添加。";
+                PublishFieldLayout(sameSource ? FieldSelection ?? FirstSourceField : FirstSourceField);
+                Status = $"已读取 {cache.Fields.Length} 个字段。";
             }
             catch (Exception error) when (error is WorksheetPivotException or InvalidDataException) { Status = error.Message; }
         }
@@ -280,65 +242,17 @@ public partial class ExcelEditor
             return new(_sheetIds[SourceIndex], new(new(range.Top, range.Left), new(range.Bottom, range.Right)));
         }
 
-        private void AssignField()
-        {
-            var area = (Area)AreaIndex;
-            var aggregate = (WorkbookPivotAggregate)AggregateIndex;
-            var member = area == Area.Filter ? _members[_item] : default;
-            int position = _placements.FindIndex(item => item.Field == _field &&
-                (area != Area.Value && item.Area != Area.Value || area == Area.Value && item.Area == Area.Value && item.Aggregate == aggregate));
-            var next = new Placement(_field, area, aggregate, member);
-            if (position >= 0 && _placements[position].Area == area)
-                _placements[position] = next with { Caption = _placements[position].Caption };
-            else
-            {
-                if (position >= 0) _placements.RemoveAt(position);
-                position = _placements.Count;
-                _placements.Add(next);
-            }
-            UpdateLayout(position);
-            Status = "";
-        }
-
-        private void RemoveField()
-        {
-            if (!HasSelection()) return;
-            _placements.RemoveAt(_layoutIndex);
-            UpdateLayout();
-        }
-
-        private void MoveField(int direction)
-        {
-            int neighbor = Neighbor(direction);
-            if (neighbor < 0) return;
-            (_placements[neighbor], _placements[_layoutIndex]) = (_placements[_layoutIndex], _placements[neighbor]);
-            UpdateLayout(neighbor);
-        }
-
-        private int Neighbor(int direction)
-        {
-            if (!HasSelection()) return -1;
-            var area = _placements[_layoutIndex].Area;
-            for (int index = _layoutIndex + direction; index >= 0 && index < _placements.Count; index += direction)
-                if (_placements[index].Area == area) return index;
-            return -1;
-        }
-
         private WorkbookPivotDefinition Draft()
         {
             var source = ReadSourceAddress();
             if (source != _loadedSource || _cache is null) throw new WorksheetPivotException("请先读取此源区域的字段。");
             if (!CellAddress.TryParse(Destination, out var anchor)) throw new WorksheetPivotException("请输入当前工作表中的目标单元格。");
-            var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor,
-                [.. _placements.Where(item => item.Area == Area.Row).Select(item => item.Field)],
-                [.. _placements.Where(item => item.Area == Area.Column).Select(item => item.Field)],
-                [.. _placements.Where(item => item.Area == Area.Value).Select(item => new WorkbookPivotMeasure(item.Field, item.Aggregate, item.Caption))])
+            var definition = new WorkbookPivotDefinition(_draftId, Name.Trim(), source, anchor, [], [], [])
             {
-                Filters = [.. _placements.Where(item => item.Area == Area.Filter).Select(item => new WorkbookPivotFilter(item.Field, item.Member))],
                 RowTotals = RowTotals, ColumnTotals = ColumnTotals,
                 CollapsedMembers = _current is { } pivot && pivot.Definition.Source == source ? pivot.Definition.CollapsedMembers : []
             };
-            return definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, _cache) };
+            return _fieldLayout.ApplyTo(definition, _cache);
         }
 
         private void PreviewLayout()
@@ -358,13 +272,14 @@ public partial class ExcelEditor
 
         private void ApplyLayout()
         {
+            if (!_owner.TryCommitPendingInput()) return;
             try
             {
                 var definition = Draft();
                 _ = WorkbookPivots.Preview(definition, _cache!, _current);
                 if (!_owner.Execute(new SetWorksheetPivot(_sheetId, definition))) return;
                 _owner._grid?.Select(definition.Anchor, definition.Anchor, scroll: true);
-                Status = "已保存布局。选择汇总值可查看源记录。";
+                Status = "已应用字段布局。选择汇总值可查看源记录。";
             }
             catch (WorksheetPivotException error) { Status = error.Message; }
         }
@@ -409,33 +324,7 @@ public partial class ExcelEditor
             _owner.Activate();
         }
 
-        private void UpdateMembers()
-        {
-            _members = _cache is { } cache && _field >= 0 && _field < cache.Fields.Length && _area == (int)Area.Filter
-                ? WorkbookPivots.MembersFor(cache, _field) : [];
-            Replace(Members, _members.Select(Display));
-            ItemIndex = Members.Count == 0 ? -1 : 0;
-            Assign.Requery();
-        }
-
-        private void UpdateLayout(int index = -1)
-        {
-            Replace(Layout, _placements.Select(item => $"{AreaNames[(int)item.Area]}  ·  {_cache!.Fields[item.Field]}" +
-                (item.Area == Area.Value ? $"  ·  {AggregateNames[(int)item.Aggregate]}" :
-                    item.Area == Area.Filter ? $"  ·  {Display(item.Member)}" : "")));
-            LayoutIndex = index;
-            PreviewRows.Clear();
-            DetailRows.Clear();
-            _details = null;
-            Notify(nameof(PreviewVisibility));
-            Notify(nameof(DetailVisibility));
-            Requery();
-        }
-
-        private bool CanAssign() => _cache is { } cache && _field >= 0 && _field < cache.Fields.Length && _area is >= 0 and < 4 &&
-            (_area != (int)Area.Value || _aggregate is >= 0 and < 3) && (_area != (int)Area.Filter || _item >= 0 && _item < _members.Length);
-        private bool HasSelection() => _layoutIndex >= 0 && _layoutIndex < _placements.Count;
-        private bool HasMeasures() => _cache is not null && _placements.Any(item => item.Area == Area.Value);
+        private bool HasMeasures() => _cache is not null && !_fieldLayout.Values.IsEmpty;
 
         private static CellAddress NextPosition(CellRange source) => source.Right + 2 < CellAddress.ColumnCount
             ? new(source.Top, source.Right + 2) : new(Math.Min(source.Bottom + 2, CellAddress.RowCount - 1), source.Left);

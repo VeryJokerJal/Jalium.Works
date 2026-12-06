@@ -8,7 +8,12 @@ public enum WorkbookPivotAggregate { Sum, Count, Average }
 
 public sealed record WorkbookPivotSource(Guid SheetId, CellRange Range);
 public sealed record WorkbookPivotMeasure(int Field, WorkbookPivotAggregate Aggregate, string? Caption = null);
-public sealed record WorkbookPivotFilter(int Field, FormulaValue Member);
+public sealed record WorkbookPivotFilter(int Field, FormulaValue Member)
+{
+    /// <summary>Includes every cached member. Member is blank while the page is unfiltered.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool AllMembers { get; init; }
+}
 public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivotSource Source, CellAddress Anchor,
     ImmutableArray<int> RowFields, ImmutableArray<int> ColumnFields, ImmutableArray<WorkbookPivotMeasure> Measures)
 {
@@ -71,6 +76,7 @@ public static partial class WorkbookPivots
 {
     internal const int MaximumTables = 64;
     internal const int MaximumFields = 128;
+    internal const int MaximumMeasures = 16;
     internal const int MaximumCacheCells = 50_000;
     internal const int MaximumOutputCells = 20_000;
     internal const int MaximumWorkbookCacheCells = 250_000;
@@ -334,7 +340,7 @@ public static partial class WorkbookPivots
         if (definition is null || cache is null || definition.Id == Guid.Empty || !WorkbookNames.ValidName(definition.Name) ||
             definition.Source is not { SheetId: var sourceId, Range: var range } || sourceId == Guid.Empty || !ValidSource(range) ||
             !definition.Anchor.IsValid || definition.RowFields.IsDefault || definition.ColumnFields.IsDefault ||
-            definition.Measures.IsDefaultOrEmpty || definition.Measures.Length > 16 || definition.Filters.IsDefault ||
+            definition.Measures.IsDefaultOrEmpty || definition.Measures.Length > MaximumMeasures || definition.Filters.IsDefault ||
             cache.Fields.IsDefaultOrEmpty || cache.Fields.Length != range.Right - range.Left + 1 || cache.Records.IsDefault ||
             cache.Records.Length != range.Bottom - range.Top)
             return false;
@@ -347,7 +353,8 @@ public static partial class WorkbookPivots
         foreach (var field in definition.RowFields.Concat(definition.ColumnFields))
             if (field < 0 || field >= fieldCount || !used.Add(field)) return false;
         foreach (var filter in definition.Filters)
-            if (filter is null || filter.Field < 0 || filter.Field >= fieldCount || !used.Add(filter.Field) || !ValidValue(filter.Member)) return false;
+            if (filter is null || filter.Field < 0 || filter.Field >= fieldCount || !used.Add(filter.Field) ||
+                !ValidValue(filter.Member) || filter.AllMembers && filter.Member != FormulaValue.Blank) return false;
         var captions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var measure in definition.Measures)
             if (measure is null || measure.Field < 0 || measure.Field >= fieldCount || !Enum.IsDefined(measure.Aggregate) ||

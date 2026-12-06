@@ -708,6 +708,27 @@ PowerPointSdk.UngroupObject(deck, slideId, groupId);
 
 `ExcelSdk.ReadPivotSource` 和 `PreviewPivot` 读取源字段及当前聚合预览。`SetPivot`、`RefreshPivot` 和 `DeletePivot` 按修订提交修改。`DrillDownPivot` 返回参与指定汇总单元格的源行。`GetPivotTables` 可读取指定修订保存的透视表。[透视表示例](../samples/Jalium.Works.Sdk.Headless/WorksheetPivotExample.cs)
 
+#### Excel 数据透视表字段布局
+
+`PivotFieldLayout.From` 从已有定义创建字段草稿。`Rows`、`Columns`、`Values` 和 `Filters` 保留各区顺序。`Move` 的起点是区内索引，源字段区使用缓存字段索引。目标索引表示移除源项前的插入位置，可以等于区域长度。把已放置的字段移回源字段区会把它从布局移除。值区域内排序保留汇总方式和标题，筛选区域内排序保留当前成员。
+
+下面将源字段 `Channel` 放到行区首位。读取和提交使用同一修订，布局与汇总结果作为一个可撤销编辑写入。移动字段只改变草稿。
+
+```csharp
+long revision = workbook.GetSnapshot().Revision;
+var pivot = ExcelSdk.GetPivotTables(workbook, reportSheetId, revision).Single();
+int channel = pivot.Cache.Fields.IndexOf("Channel");
+
+var layout = PivotFieldLayout.From(pivot.Definition);
+layout = layout.Move(pivot.Cache,
+    new PivotFieldMove(new(PivotFieldArea.Source, channel), new(PivotFieldArea.Row, 0)),
+    out _);
+
+ExcelSdk.SetPivotFieldLayout(workbook, reportSheetId, pivot.Definition.Id, layout, revision);
+```
+
+新放入值区的数值字段默认求和，文本或混合字段默认计数。新放入筛选区的字段使用 `AllMembers = true`。选中空白成员使用 `Member = FormulaValue.Blank` 和 `AllMembers = false`。XLSX 和 JWORK 保留两种筛选状态。调序沿用缓存，`RefreshPivot` 从源区域更新缓存。
+
 #### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。

@@ -30,7 +30,8 @@ internal static partial class OpenXmlFormat
             foreach (var record in cache.Records)
                 for (int field = 0; field < fields.Length; field++)
                     fields[field].TryAdd(record.Values[field], fields[field].Count);
-            foreach (var filter in definition.Filters) fields[filter.Field].TryAdd(filter.Member, fields[filter.Field].Count);
+            foreach (var filter in definition.Filters)
+                if (!filter.AllMembers) fields[filter.Field].TryAdd(filter.Member, fields[filter.Field].Count);
 
             var origin = workbook.Sheets.First(item => item.Id == definition.Source.SheetId);
             package.Add(cachePart, new XElement(S + "pivotCacheDefinition", new XAttribute(XNamespace.Xmlns + "r", R),
@@ -90,7 +91,8 @@ internal static partial class OpenXmlFormat
                 AxisItems("colItems", definition.ColumnFields, state.ColumnGroups,
                     definition.RowTotals && !definition.ColumnFields.IsEmpty, multiMeasure),
             definition.Filters.IsEmpty ? null : CountedPivotElement("pageFields", definition.Filters.Select(filter =>
-                new XElement(S + "pageField", new XAttribute("fld", filter.Field), new XAttribute("item", memberIndices[filter.Field][filter.Member]),
+                new XElement(S + "pageField", new XAttribute("fld", filter.Field),
+                    filter.AllMembers ? null : new XAttribute("item", memberIndices[filter.Field][filter.Member]),
                     new XAttribute("hier", -1)))),
             CountedPivotElement("dataFields", definition.Measures.Select(measure => new XElement(S + "dataField",
                 new XAttribute("name", WorkbookPivots.Caption(measure, table.Cache.Fields)), new XAttribute("fld", measure.Field),

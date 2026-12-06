@@ -60,7 +60,7 @@ public static partial class WorkbookPivots
         {
             var filter = definition.Filters[index];
             data[index][0] = FormulaValue.String(cache.Fields[filter.Field]);
-            data[index][1] = Label(filter.Member);
+            data[index][1] = filter.AllMembers ? FormulaValue.String("(All)") : Label(filter.Member);
         }
         if (firstHeader > 0)
             for (int field = 0; field < definition.ColumnFields.Length && labels + field < outputColumns; field++)
@@ -128,7 +128,7 @@ public static partial class WorkbookPivots
     private static bool PassesFilters(WorkbookPivotSourceRecord record, ImmutableArray<WorkbookPivotFilter> filters)
     {
         foreach (var filter in filters)
-            if (!Members.Equals(record.Values[filter.Field], filter.Member)) return false;
+            if (!filter.AllMembers && !Members.Equals(record.Values[filter.Field], filter.Member)) return false;
         return true;
     }
 

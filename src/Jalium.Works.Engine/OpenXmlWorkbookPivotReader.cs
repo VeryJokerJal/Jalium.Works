@@ -91,9 +91,15 @@ internal static partial class OpenXmlFormat
                 var filters = ImmutableArray.CreateBuilder<WorkbookPivotFilter>();
                 foreach (var page in Items(Child(table, "pageFields"), "pageField"))
                 {
-                    int field = Integer(Attr(page, "fld"), -1), item = Integer(Attr(page, "item"), -1);
-                    if (field < 0 || field >= members.Length || item < 0 ||
-                        Items(Child(metadata[field], "items"), "item").Skip(item).FirstOrDefault() is not { } selected)
+                    int field = Integer(Attr(page, "fld"), -1);
+                    if ((uint)field >= (uint)members.Length) return null;
+                    if (Attr(page, "item") is not { } index)
+                    {
+                        filters.Add(new(field, FormulaValue.Blank) { AllMembers = true });
+                        continue;
+                    }
+                    int item = Integer(index, -1);
+                    if (item < 0 || Items(Child(metadata[field], "items"), "item").Skip(item).FirstOrDefault() is not { } selected)
                         return null;
                     int member = Integer(Attr(selected, "x"), -1);
                     if (member < 0 || member >= members[field].Length) return null;

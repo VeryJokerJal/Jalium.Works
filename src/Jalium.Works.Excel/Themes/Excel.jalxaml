@@ -11,6 +11,188 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <DataTemplate x:Key="Works.PivotFieldTile">
+    <DockPanel LastChildFill="True" ClipToBounds="True">
+      <Path DockPanel.Dock="Left" Width="6" Height="11" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"
+            Data="M 1,1 H 2 M 5,1 H 6 M 1,5 H 2 M 5,5 H 6 M 1,9 H 2 M 5,9 H 6"
+            Stroke="{DynamicResource Works.Muted}" StrokeThickness="1.35" StrokeStartLineCap="Round" StrokeEndLineCap="Round" />
+      <Border x:Name="FieldDetail" DockPanel.Dock="Right" CornerRadius="4" Padding="4,1" Margin="5,0,0,0"
+              MaxWidth="55" VerticalAlignment="Center" Background="{DynamicResource Works.GreenTint}">
+        <TextBlock Text="{Binding Detail}" TextTrimming="CharacterEllipsis" FontSize="10" Foreground="{DynamicResource Works.Accent}" />
+      </Border>
+      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                 FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource Works.Ink}" />
+    </DockPanel>
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding HasDetail}" Value="False">
+        <Setter TargetName="FieldDetail" Property="Visibility" Value="Collapsed" />
+      </DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style x:Key="Works.PivotFieldItem" TargetType="{x:Type ListBoxItem}">
+    <Setter Property="automation:AutomationProperties.Name" Value="{Binding AccessibleName}" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type ListBoxItem}">
+        <Border x:Name="TilePlate" Height="27" Margin="1,1,3,1" CornerRadius="5" Padding="6,0"
+                Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1">
+          <ContentPresenter Content="{TemplateBinding Content}" ContentTemplate="{TemplateBinding ContentTemplate}"
+                            HorizontalAlignment="Stretch" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True">
+            <Setter TargetName="TilePlate" Property="Background" Value="{DynamicResource Works.Hover}" />
+          </Trigger>
+          <Trigger Property="IsSelected" Value="True">
+            <Setter TargetName="TilePlate" Property="Background" Value="{DynamicResource Works.Selection}" />
+            <Setter TargetName="TilePlate" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+          </Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True">
+            <Setter TargetName="TilePlate" Property="BorderBrush" Value="{DynamicResource Works.Focus}" />
+          </Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style x:Key="Works.PivotFieldList" TargetType="{x:Type ListBox}">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0" />
+    <Setter Property="ClipToBounds" Value="True" />
+    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled" />
+    <Setter Property="ScrollViewer.VerticalScrollBarVisibility" Value="Auto" />
+    <Setter Property="ItemTemplate" Value="{StaticResource Works.PivotFieldTile}" />
+    <Setter Property="ItemContainerStyle" Value="{StaticResource Works.PivotFieldItem}" />
+  </Style>
+  <Style x:Key="Works.PivotAreaCard" TargetType="{x:Type Border}">
+    <Setter Property="CornerRadius" Value="8" />
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource Works.Line}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style TargetType="{x:Type works:PivotFieldBoard}">
+    <Setter Property="Focusable" Value="True" />
+    <Setter Property="IsTabStop" Value="False" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type works:PivotFieldBoard}">
+        <Grid ClipToBounds="True">
+          <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+          <Border x:Name="PART_SourceZone" Style="{StaticResource Works.PivotAreaCard}" Margin="0,0,0,8">
+            <DockPanel LastChildFill="True">
+              <DockPanel DockPanel.Dock="Top" Margin="4,2,4,4" LastChildFill="True">
+                <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" FontSize="11" Text="拖入下方区域" />
+                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源字段" />
+              </DockPanel>
+              <ListBox x:Name="PART_Source" Style="{StaticResource Works.PivotFieldList}" MinHeight="30" MaxHeight="90"
+                       automation:AutomationProperties.Name="透视表源字段">
+                <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2" /></ItemsPanelTemplate></ListBox.ItemsPanel>
+              </ListBox>
+            </DockPanel>
+          </Border>
+          <Grid Grid.Row="1">
+            <Grid.RowDefinitions><RowDefinition Height="98" /><RowDefinition Height="8" /><RowDefinition Height="98" /></Grid.RowDefinitions>
+            <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="8" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+              <Border x:Name="PART_RowZone" Grid.Row="0" Grid.Column="0" Style="{StaticResource Works.PivotAreaCard}">
+                <DockPanel LastChildFill="True">
+                  <DockPanel DockPanel.Dock="Top" Margin="3,2,3,4" LastChildFill="True">
+                    <Border DockPanel.Dock="Left" Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Works.GreenTint}" Margin="0,0,6,0">
+                      <Path Data="M 2,3 H 12 M 2,7 H 12 M 2,11 H 12" Width="11" Height="11" Stretch="Uniform"
+                            Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="行" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Grid>
+                    <ListBox x:Name="PART_Rows" Style="{StaticResource Works.PivotFieldList}"
+                             automation:AutomationProperties.Name="透视表行字段" />
+                    <TextBlock x:Name="EmptyRows" Style="{StaticResource Works.SecondaryText}" Text="拖入字段"
+                               FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                  </Grid>
+                </DockPanel>
+              </Border>
+              <Border x:Name="PART_ColumnZone" Grid.Row="0" Grid.Column="2" Style="{StaticResource Works.PivotAreaCard}">
+                <DockPanel LastChildFill="True">
+                  <DockPanel DockPanel.Dock="Top" Margin="3,2,3,4" LastChildFill="True">
+                    <Border DockPanel.Dock="Left" Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Works.GreenTint}" Margin="0,0,6,0">
+                      <Path Data="M 3,2 V 12 M 7,2 V 12 M 11,2 V 12" Width="11" Height="11" Stretch="Uniform"
+                            Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="列" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Grid>
+                    <ListBox x:Name="PART_Columns" Style="{StaticResource Works.PivotFieldList}"
+                             automation:AutomationProperties.Name="透视表列字段" />
+                    <TextBlock x:Name="EmptyColumns" Style="{StaticResource Works.SecondaryText}" Text="拖入字段"
+                               FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                  </Grid>
+                </DockPanel>
+              </Border>
+              <Border x:Name="PART_ValueZone" Grid.Row="2" Grid.Column="0" Style="{StaticResource Works.PivotAreaCard}">
+                <DockPanel LastChildFill="True">
+                  <DockPanel DockPanel.Dock="Top" Margin="3,2,3,4" LastChildFill="True">
+                    <Border DockPanel.Dock="Left" Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Works.GreenTint}" Margin="0,0,6,0">
+                      <Path Data="M 11,2 H 3 L 7,7 3,12 H 11" Width="11" Height="11" Stretch="Uniform"
+                            Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="值" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Grid>
+                    <ListBox x:Name="PART_Values" Style="{StaticResource Works.PivotFieldList}"
+                             automation:AutomationProperties.Name="透视表值字段" />
+                    <TextBlock x:Name="EmptyValues" Style="{StaticResource Works.SecondaryText}" Text="拖入字段"
+                               FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                  </Grid>
+                </DockPanel>
+              </Border>
+              <Border x:Name="PART_FilterZone" Grid.Row="2" Grid.Column="2" Style="{StaticResource Works.PivotAreaCard}">
+                <DockPanel LastChildFill="True">
+                  <DockPanel DockPanel.Dock="Top" Margin="3,2,3,4" LastChildFill="True">
+                    <Border DockPanel.Dock="Left" Width="20" Height="20" CornerRadius="5" Background="{DynamicResource Works.GreenTint}" Margin="0,0,6,0">
+                      <Path Data="M 1,2 H 13 L 8,7 V 11 L 6,12 V 7 Z" Width="11" Height="11" Stretch="Uniform"
+                            Stroke="{DynamicResource Works.Accent}" StrokeThickness="1.5" StrokeStartLineCap="Round"
+                            StrokeEndLineCap="Round" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                    </Border>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="筛选" VerticalAlignment="Center" />
+                  </DockPanel>
+                  <Grid>
+                    <ListBox x:Name="PART_Filters" Style="{StaticResource Works.PivotFieldList}"
+                             automation:AutomationProperties.Name="透视表筛选字段" />
+                    <TextBlock x:Name="EmptyFilters" Style="{StaticResource Works.SecondaryText}" Text="拖入字段"
+                               FontSize="11" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" />
+                  </Grid>
+                </DockPanel>
+              </Border>
+          </Grid>
+          <Canvas Grid.RowSpan="2" IsHitTestVisible="False">
+            <Border x:Name="PART_DropMarker" Height="2" CornerRadius="1" Background="{DynamicResource Works.Accent}" Visibility="Collapsed" />
+            <Border x:Name="PART_DragPreview" Width="141" Height="28" Padding="6,0" CornerRadius="5" Visibility="Collapsed" Opacity="0.62"
+                    Background="{DynamicResource Works.Selection}" BorderBrush="{DynamicResource Works.Accent}" BorderThickness="1">
+              <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Works.PivotFieldTile}" VerticalAlignment="Center" />
+            </Border>
+          </Canvas>
+        </Grid>
+        <ControlTemplate.Triggers>
+          <Trigger Property="CanDropHere" Value="True">
+            <Setter TargetName="PART_DragPreview" Property="Opacity" Value="0.97" />
+          </Trigger>
+          <DataTrigger Binding="{Binding HasItems, ElementName=PART_Rows}" Value="True">
+            <Setter TargetName="EmptyRows" Property="Visibility" Value="Collapsed" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding HasItems, ElementName=PART_Columns}" Value="True">
+            <Setter TargetName="EmptyColumns" Property="Visibility" Value="Collapsed" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding HasItems, ElementName=PART_Values}" Value="True">
+            <Setter TargetName="EmptyValues" Property="Visibility" Value="Collapsed" />
+          </DataTrigger>
+          <DataTrigger Binding="{Binding HasItems, ElementName=PART_Filters}" Value="True">
+            <Setter TargetName="EmptyFilters" Property="Visibility" Value="Collapsed" />
+          </DataTrigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
   <Style x:Key="Works.PrintGuideAutomatic" TargetType="{x:Type Line}">
     <Setter Property="Stroke" Value="{DynamicResource Works.Muted}" />
     <Setter Property="StrokeThickness" Value="1.25" />
@@ -3866,7 +4048,7 @@
                 </ScrollViewer>
               </DockPanel>
             </Border>
-            <Border DockPanel.Dock="Right" Width="348" Visibility="{Binding Pivots.Visibility}"
+            <Border DockPanel.Dock="Right" Width="374" Visibility="{Binding Pivots.Visibility}"
                     Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
               <DockPanel Margin="15,13,15,12" LastChildFill="True">
                 <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9" LastChildFill="True">
@@ -3899,60 +4081,40 @@
                 </StackPanel>
                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                   <StackPanel>
-                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                            CornerRadius="8" Padding="10,8" Margin="0,0,0,11" Visibility="{Binding Pivots.HierarchyVisibility}">
-                      <StackPanel>
-                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分组层级" Margin="0,0,0,3" />
-                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pivots.BranchLabel}"
-                                   TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
-                        <WrapPanel>
-                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="30" Padding="8,0" Margin="0,0,5,0"
-                                          Content="{Binding Pivots.BranchAction}" Command="{Binding Pivots.ToggleDetails}" />
-                          <sdk:WorkButton Height="30" Padding="7,0" Content="展开整级" Command="{Binding Pivots.ExpandField}" />
-                          <sdk:WorkButton Height="30" Padding="7,0" Content="折叠整级" Command="{Binding Pivots.CollapseField}" />
-                        </WrapPanel>
-                      </StackPanel>
-                    </Border>
                     <TextBlock Style="{StaticResource Works.GroupLabel}" Text="源数据" Margin="0,0,0,5" />
-                    <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.SourceSheets}"
-                              SelectedIndex="{Binding Pivots.SourceIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
-                              automation:AutomationProperties.Name="透视表源工作表" />
-                    <DockPanel Margin="0,0,0,9" LastChildFill="True">
-                      <sdk:WorkButton DockPanel.Dock="Right" Height="33" Margin="5,0,0,0" Content="读取字段" Command="{Binding Pivots.Load}" />
-                      <TextBox Style="{StaticResource Works.Field}" Height="33" Text="{Binding Pivots.SourceRange, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                    <Grid Margin="0,0,0,9">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="3*" /><ColumnDefinition Width="2*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.SourceSheets}"
+                                SelectedIndex="{Binding Pivots.SourceIndex, Mode=TwoWay}" Height="33" Margin="0,0,6,0"
+                                automation:AutomationProperties.Name="透视表源工作表" />
+                      <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="33" Margin="0,0,6,0"
+                               Text="{Binding Pivots.SourceRange, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
                                PlaceholderText="A1:D20" automation:AutomationProperties.Name="透视表源区域" />
-                    </DockPanel>
-                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="字段布局" Margin="0,0,0,5" />
-                    <Grid Margin="0,0,0,5">
-                      <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
-                      <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.Fields}"
-                                SelectedIndex="{Binding Pivots.FieldIndex, Mode=TwoWay}" Height="33" Margin="0,0,5,0"
-                                automation:AutomationProperties.Name="透视表源字段" />
-                      <ComboBox Grid.Column="1" Style="{StaticResource Works.ValidationSelect}" SelectedIndex="{Binding Pivots.AreaIndex, Mode=TwoWay}"
-                                Height="33" automation:AutomationProperties.Name="透视表字段区域">
-                        <ComboBoxItem Content="行" /><ComboBoxItem Content="列" /><ComboBoxItem Content="值" /><ComboBoxItem Content="筛选" />
-                      </ComboBox>
+                      <sdk:WorkButton Grid.Column="2" Style="{StaticResource Works.Outline}" Height="33" Padding="9,0"
+                                      Content="读取字段" Command="{Binding Pivots.Load}" />
                     </Grid>
-                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.AggregateVisibility}"
-                              SelectedIndex="{Binding Pivots.AggregateIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
-                              automation:AutomationProperties.Name="透视表汇总方式">
-                      <ComboBoxItem Content="求和" /><ComboBoxItem Content="计数" /><ComboBoxItem Content="平均值" />
-                    </ComboBox>
-                    <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.FilterVisibility}"
-                              ItemsSource="{Binding Pivots.Members}" SelectedIndex="{Binding Pivots.ItemIndex, Mode=TwoWay}" Height="33" Margin="0,0,0,5"
-                              automation:AutomationProperties.Name="透视表筛选成员" />
-                    <StackPanel Orientation="Horizontal" Margin="0,0,0,5">
-                      <sdk:WorkButton Content="放入区域" Command="{Binding Pivots.Assign}" Height="31" />
-                      <sdk:WorkButton Content="上移" Command="{Binding Pivots.MoveUp}" Height="31" Margin="4,0,0,0" />
-                      <sdk:WorkButton Content="下移" Command="{Binding Pivots.MoveDown}" Height="31" />
-                      <sdk:WorkButton Content="移除" Command="{Binding Pivots.Remove}" Height="31" />
+                    <works:PivotFieldBoard Items="{Binding Pivots.BoardItems}" Selection="{Binding Pivots.FieldSelection, Mode=TwoWay}"
+                                           DropCommand="{Binding Pivots.Drop}" Visibility="{Binding Pivots.FieldBoardVisibility}" Margin="0,0,0,9" />
+                    <StackPanel Visibility="{Binding Pivots.FieldOptionsVisibility}" Margin="0,0,0,8">
+                      <DockPanel LastChildFill="True" Margin="0,0,0,5">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="33" Content="放入区域" Command="{Binding Pivots.Assign}"
+                                        Margin="6,0,0,0" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Pivots.FieldAreas}"
+                                  SelectedIndex="{Binding Pivots.DestinationAreaIndex, Mode=TwoWay}" Height="33"
+                                  automation:AutomationProperties.Name="透视表字段目标区域" />
+                      </DockPanel>
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.AggregateVisibility}"
+                                ItemsSource="{Binding Pivots.Aggregates}" SelectedIndex="{Binding Pivots.AggregateIndex, Mode=TwoWay}"
+                                Height="33" Margin="0,0,0,5" automation:AutomationProperties.Name="透视表汇总方式" />
+                      <ComboBox Style="{StaticResource Works.ValidationSelect}" Visibility="{Binding Pivots.FilterVisibility}"
+                                ItemsSource="{Binding Pivots.FilterMembers}" SelectedIndex="{Binding Pivots.FilterIndex, Mode=TwoWay}"
+                                Height="33" Margin="0,0,0,5" automation:AutomationProperties.Name="透视表筛选成员" />
+                      <StackPanel Visibility="{Binding Pivots.OrderVisibility}" Orientation="Horizontal">
+                        <sdk:WorkButton Content="上移" Command="{Binding Pivots.MoveUp}" Height="30" Margin="0,0,5,0" />
+                        <sdk:WorkButton Content="下移" Command="{Binding Pivots.MoveDown}" Height="30" Margin="0,0,5,0" />
+                        <sdk:WorkButton Content="移除" Command="{Binding Pivots.Remove}" Height="30" />
+                      </StackPanel>
                     </StackPanel>
-                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
-                            CornerRadius="6" Padding="2" Margin="0,0,0,8">
-                      <ListBox ItemsSource="{Binding Pivots.Layout}" SelectedIndex="{Binding Pivots.LayoutIndex, Mode=TwoWay}"
-                               ItemContainerStyle="{StaticResource Works.DefinedNameItem}" MinHeight="53" MaxHeight="123" BorderThickness="0"
-                               automation:AutomationProperties.Name="透视表字段布局" />
-                    </Border>
                     <Grid Margin="0,0,0,6">
                       <Grid.ColumnDefinitions><ColumnDefinition Width="2*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                       <StackPanel Margin="0,0,5,0">
@@ -3972,6 +4134,20 @@
                       <CheckBox Content="行总计" IsChecked="{Binding Pivots.RowTotals, Mode=TwoWay}" Margin="0,0,12,0" />
                       <CheckBox Content="列总计" IsChecked="{Binding Pivots.ColumnTotals, Mode=TwoWay}" />
                     </StackPanel>
+                    <Border Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1"
+                            CornerRadius="8" Padding="10,8" Margin="0,1,0,8" Visibility="{Binding Pivots.HierarchyVisibility}">
+                      <StackPanel>
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="分组层级" Margin="0,0,0,3" />
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Pivots.BranchLabel}"
+                                   TextTrimming="CharacterEllipsis" Margin="0,0,0,6" />
+                        <WrapPanel>
+                          <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="30" Padding="8,0" Margin="0,0,5,0"
+                                          Content="{Binding Pivots.BranchAction}" Command="{Binding Pivots.ToggleDetails}" />
+                          <sdk:WorkButton Height="30" Padding="7,0" Content="展开整级" Command="{Binding Pivots.ExpandField}" />
+                          <sdk:WorkButton Height="30" Padding="7,0" Content="折叠整级" Command="{Binding Pivots.CollapseField}" />
+                        </WrapPanel>
+                      </StackPanel>
+                    </Border>
                     <StackPanel Visibility="{Binding Pivots.ExistingVisibility}" Orientation="Horizontal">
                       <sdk:WorkButton Content="刷新数据" Command="{Binding Pivots.Refresh}" Height="32" />
                       <sdk:WorkButton Content="查看明细" Command="{Binding Pivots.Drill}" Height="32" Margin="5,0,0,0" />
