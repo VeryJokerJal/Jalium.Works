@@ -118,6 +118,15 @@ exit 1
         return
     }
 
+    $workerProject = 'src/Jalium.Works.Cli'
+    $serverProject = 'src/Jalium.Works.Server'
+    foreach ($project in $workerProject, $serverProject) {
+        $intermediate = Join-Path $work "build/$(Split-Path -Leaf $project)"
+        Invoke-CheckedDotNet @('restore', $project, '--locked-mode', '--disable-build-servers',
+            '-p:WorksNativeAot=true', '-p:Configuration=Release', '-p:ContinuousIntegrationBuild=true',
+            "-p:ArtifactsPath=$intermediate")
+    }
+
     $consumer = Join-Path $work 'consumer'
     $feed = Join-Path $consumer 'artifacts/nuget'
     [void][IO.Directory]::CreateDirectory($feed)
@@ -147,8 +156,8 @@ exit 1
         $null = Publish-NativeApplication $embeddedProject 'Jalium.Works.Sdk.Embedded'
     }
 
-    $worker = Publish-NativeApplication 'src/Jalium.Works.Cli' 'Jalium.Works.Cli'
-    $server = Publish-NativeApplication 'src/Jalium.Works.Server' 'Jalium.Works.Server'
+    $worker = Publish-NativeApplication $workerProject 'Jalium.Works.Cli'
+    $server = Publish-NativeApplication $serverProject 'Jalium.Works.Server'
     & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
     Write-Host 'Native AOT SDK and service verification passed.'
 } finally {
