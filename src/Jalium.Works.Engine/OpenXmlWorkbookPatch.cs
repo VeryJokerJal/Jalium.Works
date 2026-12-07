@@ -18,16 +18,11 @@ internal static partial class OpenXmlFormat
         var workbook = package.Xml(workbookPart, mainDocument: true);
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var binaryCopies = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var edit = edits?.Cells;
         var append = edits?.Append;
         var tabs = edits?.Tabs;
         string? identities = null;
-        if (append is not null)
-        {
-            identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
-            AppendWorkbookWorksheets(package, workbookPart, workbook, document, append, identities, parts);
-        }
-        if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, tabs, parts);
         if (rename is not null)
         {
             identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
@@ -41,6 +36,12 @@ internal static partial class OpenXmlFormat
             identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             PatchStructureTables(package, original, structure.Baseline, layout, parts, identities);
         }
+        if (append is not null)
+        {
+            identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            AppendWorkbookWorksheets(package, workbookPart, workbook, document, append, identities, parts, binaryCopies);
+        }
+        if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, tabs, parts);
         if (tabs is not null)
         {
             identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
@@ -93,7 +94,13 @@ internal static partial class OpenXmlFormat
             if (structure is not null && layout is not null)
                 PatchStructureTableVisibility(package, original, document, structure, layout, parts);
         }
-        bool recalculate = rename is not null || tabs?.OrderChanged == true ||
+        if (append?.Copies.IsEmpty == false)
+        {
+            RemoveSharedStringCounts(package, workbookPart, parts);
+            if (append.Copies.Values.Any(copy => copy.Source.Formulas > 0))
+                RemoveCalculationChain(package, workbookPart, parts, deleted);
+        }
+        bool recalculate = rename is not null || tabs?.OrderChanged == true || append?.Copies.IsEmpty == false ||
             edit is { NeedsRecalculation: true } && (edit.FormulaCount > 0 || edit.ChangeCalculationChain);
         if (recalculate && document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
             parts[workbookPart] = workbook;
@@ -109,7 +116,7 @@ internal static partial class OpenXmlFormat
             PatchWorkbookCalculationProperties(workbook, document, modeChanged);
             parts[workbookPart] = workbook;
         }
-        return WritePatchedPackage(bytes, parts, deleted, token);
+        return WritePatchedPackage(bytes, parts, deleted, token, binaryCopies);
     }
 
     private static XElement PackageXml(PackageReader package, Dictionary<string, XElement> parts, string path)
@@ -305,18 +312,25 @@ internal static partial class OpenXmlFormat
         string owner = ownerPart[..slash];
         string name = nameStem + ".xml";
         for (int suffix = 1; package.ContainsPart(owner + name) || parts.ContainsKey(owner + name); suffix++) name = $"{nameStem}-{suffix}.xml";
-        string relations = owner + "_rels/" + ownerPart[slash..] + ".rels";
-        if (!parts.TryGetValue(relations, out var relationships))
-            parts.Add(relations, relationships = package.ContainsPart(relations) ? package.Xml(relations) : new XElement(Relations + "Relationships"));
-        var ids = relationships.Elements(Relations + "Relationship").Select(item => Attr(item, "Id")).ToHashSet(StringComparer.Ordinal);
-        relationship = preferredId;
-        for (int suffix = 1; ids.Contains(relationship); suffix++) relationship = $"{preferredId}{suffix}";
-        relationships.Add(new XElement(Relations + "Relationship", new XAttribute("Id", relationship),
-            new XAttribute("Type", type), new XAttribute("Target", name)));
+        relationship = AddLocalPartRelationship(package, ownerPart, name, type, preferredId, parts);
         string path = owner + name;
         PackageXml(package, parts, "[Content_Types].xml").Add(new XElement(Types + "Override",
             new XAttribute("PartName", "/" + path), new XAttribute("ContentType", contentType)));
         return path;
+    }
+
+    private static string AddLocalPartRelationship(PackageReader package, string ownerPart, string target, string type,
+        string preferredId, Dictionary<string, XElement> parts)
+    {
+        string relationPath = WorksheetRelationshipsPath(ownerPart);
+        if (!parts.TryGetValue(relationPath, out var relationships))
+            parts.Add(relationPath, relationships = package.ContainsPart(relationPath) ? package.Xml(relationPath) : new XElement(Relations + "Relationships"));
+        var ids = relationships.Elements(Relations + "Relationship").Select(item => Attr(item, "Id")).ToHashSet(StringComparer.Ordinal);
+        string id = preferredId;
+        for (int suffix = 1; ids.Contains(id); suffix++) id = $"{preferredId}{suffix}";
+        relationships.Add(new XElement(Relations + "Relationship", new XAttribute("Id", id),
+            new XAttribute("Type", type), new XAttribute("Target", target)));
+        return id;
     }
 
     private static CellAddress NativeAddress(XElement cell) =>
@@ -495,7 +509,8 @@ internal static partial class OpenXmlFormat
         return name;
     }
 
-    private static byte[] WritePatchedPackage(byte[] source, Dictionary<string, XElement> parts, ISet<string> deleted, CancellationToken token)
+    private static byte[] WritePatchedPackage(byte[] source, Dictionary<string, XElement> parts, ISet<string> deleted, CancellationToken token,
+        IReadOnlyDictionary<string, string>? binaryCopies = null)
     {
         using var stream = new MemoryStream(source.Length);
         stream.Write(source);
@@ -515,6 +530,16 @@ internal static partial class OpenXmlFormat
                 if (output.Length > PackageReader.MaximumPatchedPartBytes)
                     throw new InvalidDataException("修改后的 Office 部件超出文件容量。");
             }
+            if (binaryCopies is not null)
+                foreach (var (name, original) in binaryCopies)
+                {
+                    token.ThrowIfCancellationRequested();
+                    if (!existing.TryGetValue(original, out var from) || existing.ContainsKey(name) || parts.ContainsKey(name))
+                        throw new InvalidDataException("无法复制工作表的嵌入部件。");
+                    using var input = from.Open();
+                    using var output = archive.CreateEntry(name, CompressionLevel.Fastest).Open();
+                    input.CopyTo(output);
+                }
         }
         if (stream.Length > DocumentStore.MaximumFileBytes) throw new InvalidDataException("输出超过文档文件容量。");
         return stream.ToArray();

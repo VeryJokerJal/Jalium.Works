@@ -53,7 +53,7 @@ internal static partial class OpenXmlFormat
                 package.Related(workbookPath, model.IsChartSheet ? "chartsheet" : "worksheet", id) is not { } path || !usedParts.Add(path))
                 throw new InvalidDataException("无法匹配源工作表视图。");
 
-            var sheet = package.Xml(path);
+            var sheet = parts.GetValueOrDefault(path) ?? package.Xml(path);
             var views = Child(sheet, "sheetViews");
             var native = Items(views, "sheetView").ToArray();
             var byIndex = native.ToLookup(element => Integer(Attr(element, "workbookViewId"), 0));

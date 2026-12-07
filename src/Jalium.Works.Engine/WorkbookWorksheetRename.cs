@@ -68,7 +68,7 @@ internal sealed record WorkbookWorksheetRename(
         return new(model, layout with { Worksheets = worksheets.ToImmutable() }, names, Rewrite);
     }
 
-    private static Worksheet MatchCollections(Worksheet source, Worksheet target)
+    internal static Worksheet MatchCollections(Worksheet source, Worksheet target)
     {
         if (source.ConditionalFormats != target.ConditionalFormats &&
             source.ConditionalFormats.Length == target.ConditionalFormats.Length &&

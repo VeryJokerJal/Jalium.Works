@@ -9,7 +9,11 @@ internal sealed record WorkbookPackageLayout(
     int FormulaCount, bool ManualCalculation, bool HostCalculation, bool CanChangeFormulas, bool CanPreserveIdentity,
     string? StylesPart, bool CanChangeStyles, bool UnmodeledStyles, CompatibilityNotice? StructureReferenceBlock,
     string WorkbookPart, ImmutableHashSet<string> ReservedWorksheetParts, bool CanAppendWorksheets,
-    bool CanReorderWorksheets, ImmutableDictionary<string, Guid> WorksheetIdentities);
+    bool CanReorderWorksheets, ImmutableDictionary<string, Guid> WorksheetIdentities)
+{
+    internal ImmutableDictionary<Guid, WorksheetCopySource> CopySources { get; init; } =
+        ImmutableDictionary<Guid, WorksheetCopySource>.Empty;
+}
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells, ImmutableHashSet<CellAddress> UnsupportedRichTextCells,
@@ -25,6 +29,8 @@ internal static partial class OpenXmlFormat
     {
         private readonly ImmutableDictionary<Guid, WorksheetPackageLayout>.Builder _sheets =
             ImmutableDictionary.CreateBuilder<Guid, WorksheetPackageLayout>();
+        private readonly ImmutableDictionary<Guid, WorksheetCopySource>.Builder _copySources =
+            ImmutableDictionary.CreateBuilder<Guid, WorksheetCopySource>();
         private bool _nativeFormulaGroups;
         private int _formulaCount;
         private string? _stylesPart;
@@ -73,11 +79,13 @@ internal static partial class OpenXmlFormat
                 canChangeFormulas, package.IdentityPart is null || package.IdentityIsReadable,
                 _stylesPart, _canChangeStyles, _unmodeledStyles,
                 _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart),
-                workbookPart, package.PartNames.Where(path => path.StartsWith(
-                    WorkbookWorksheetAppend.PartDirectory(workbookPart) + WorkbookWorksheetAppend.PartPrefix,
-                    StringComparison.OrdinalIgnoreCase)).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), canAppend,
-                canReorder, package.WorksheetIdentities);
+                workbookPart, package.PartNames.Where(path => WorkbookWorksheetAppend.PartName(path).StartsWith(
+                    WorkbookWorksheetAppend.PartPrefix, StringComparison.OrdinalIgnoreCase)).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), canAppend,
+                canReorder, package.WorksheetIdentities) { CopySources = _copySources.ToImmutable() };
         }
+
+        internal void ReadChartSheet(Guid id, string part) =>
+            _copySources.Add(id, ReadWorksheetCopySource(package, part, chart: true, formulas: 0));
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
             ImmutableHashSet<CellAddress> unsupportedRichText, IReadOnlySet<CellAddress> readableDynamicFormulas,
@@ -95,6 +103,7 @@ internal static partial class OpenXmlFormat
             var modeledDataTables = ImmutableHashSet.CreateBuilder<CellAddress>();
             bool unmodeledCells = false;
             int lastRow = -1, lastNativeColumn = -1;
+            int beforeFormulas = _formulaCount;
             foreach (var row in data.SelectMany(item => item.Elements()))
             {
                 package.CheckCancellation();
@@ -163,6 +172,7 @@ internal static partial class OpenXmlFormat
                 manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",
                 structure, sharedFormulas, canPatchPrintAreas, CanPatchWorksheetPaper(sheet),
                 CanPatchWorksheetBreaks(sheet, rows: true), CanPatchWorksheetBreaks(sheet, rows: false), canPatchScenarios));
+            _copySources.Add(id, ReadWorksheetCopySource(package, part, chart: false, _formulaCount - beforeFormulas));
         }
     }
 

@@ -99,6 +99,7 @@ internal static partial class OpenXmlFormat
             {
                 var chartSheet = ReadChartSheet(package, item, sheet, chartSheetPart, sheets.Count, drawingBudget, palette, notices, bindsVba, pivotCharts, out bool selected);
                 sheets.Add(chartSheet);
+                inspector?.ReadChartSheet(chartSheet.Id, sheetPart);
                 if (bindsVba) vbaBindings.Add(chartSheet.Id, new(chartSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
                 workbookWindows.ReadWorksheet(sheet, chartSheet, sheetPart, notices);
                 if (selected && chartSheet.IsVisible) selectedTabs.Add(chartSheet.Id);

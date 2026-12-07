@@ -40,7 +40,8 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
 
         blocked = source.StructureReferenceBlock;
         if (blocked is not null) return null;
-        if (!source.CanPreserveIdentity || !source.CanChangeFormulas || source.Worksheets.Count != original.Sheets.Length)
+        if (!source.CanPreserveIdentity || !source.CanChangeFormulas || source.Worksheets.Count != original.Sheets.Length ||
+            !baseline.Sheets.Select(sheet => sheet.Id).ToHashSet().SetEquals(source.Worksheets.Keys))
         {
             blocked = BlockReference("工作簿", "源文件的计算链或对象标识无法随结构编辑安全更新。");
             return null;

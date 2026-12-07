@@ -2020,6 +2020,8 @@ else
 
 ### Excel 原包保存
 
+复制已有的数据表或图表页时，`XLS-PACKAGE-WORKSHEET-COPY` 表示可在原包写入独立副本。副本沿用源样式、媒体和打印设置，同时分配独立的工作表、绘图、图表、表格和数据透视缓存部件。工作表复制预览列出表格名称冲突及作用域变化。原包中无法安全复制的关联部件会通过 `XLS-PACKAGE-WORKSHEET-COPY-DEPENDENCY` 提示。 [SpreadsheetML 工作簿部件](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/structure-of-a-spreadsheetml-document)
+
 追加常规数据工作表后，可在原包保存空白表、输入值和公式，以及支持的合并区域、显示状态、视图、列宽与样式。新增方案摘要使用同一保存路径。新表可先移动到目标位置再保存。原工作表的部件路径和工作表编号继续有效，源样式表只追加需要的样式。签名或源结构无法安全更新时，兼容性预览会列出差异。
 
 对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式、清空与单元格格式可跨多个工作表提交，也可同时保存窗格及视图。支持 Strict 和 Transitional 工作簿。直接保存检查源文件摘要，重开后可继续使用原有文档、工作表和图表标识。

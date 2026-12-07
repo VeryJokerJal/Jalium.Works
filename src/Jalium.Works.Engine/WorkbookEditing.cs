@@ -311,17 +311,23 @@ public static partial class WorkbookReferences
     internal static ImmutableArray<Worksheet> RewriteSheets(ImmutableArray<Worksheet> sheets, string from, string? to) =>
         [.. sheets.Select(sheet => RewriteWorksheetFormulas(sheet, formula => Rename(formula, from, to)))];
 
-    internal static Worksheet RewriteWorksheetFormulas(Worksheet sheet, Func<string, string> rewrite)
+    internal static ImmutableDictionary<CellAddress, Cell> RewriteCellFormulas(ImmutableDictionary<CellAddress, Cell> cells,
+        Func<string, string> rewrite)
     {
-        var cells = sheet.Cells.ToBuilder();
-        foreach (var (address, cell) in sheet.Cells)
+        var result = cells.ToBuilder();
+        foreach (var (address, cell) in cells)
         {
             if (!cell.IsFormula) continue;
             string next = rewrite(cell.Input);
             if (next != cell.Input)
-                cells[address] = cell with { Input = next, ImportedCache = null, ImportedCacheKind = null };
+                result[address] = cell with { Input = next, ImportedCache = null, ImportedCacheKind = null };
         }
-        var updated = cells.ToImmutable();
+        return result.ToImmutable();
+    }
+
+    internal static Worksheet RewriteWorksheetFormulas(Worksheet sheet, Func<string, string> rewrite)
+    {
+        var updated = RewriteCellFormulas(sheet.Cells, rewrite);
         var rules = sheet.ConditionalFormats.Select(rule =>
         {
             var condition = WorksheetConditionalFormats.RewriteFormulas(rule.Condition, rewrite);

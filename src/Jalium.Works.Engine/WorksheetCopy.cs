@@ -66,7 +66,7 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
                 Replies = [.. pair.Value.Replies.Select(CopyMessage)]
             })
         };
-        copy = WorkbookReferences.RewriteWorksheetFormulas(copy, plan.References);
+        copy = WorkbookReferences.RewriteWorksheetFormulas(copy, plan.References.Rewrite);
         var result = workbook with
         {
             Sheets = workbook.Sheets.Insert(plan.Preview.Position, copy),
@@ -74,10 +74,14 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
             DataConnections = workbook.DataConnections.AddRange(plan.Connections)
         };
         DocumentValidation.Validate(result);
+        WorkbookCellEdits.KeepStructuralBase(workbook, result);
+        WorkbookWorksheetCopies.Record(workbook, result, new(source, copy,
+            workbook.Sheets.ToImmutableDictionary(sheet => sheet.Id, sheet => sheet.Name),
+            plan.DefinedNames, plan.Preview.NameChanges, plan.References));
         return result;
     }
 
-    private sealed record CopyPlan(Worksheet Source, WorksheetCopyPreview Preview, Func<string, string> References,
+    private sealed record CopyPlan(Worksheet Source, WorksheetCopyPreview Preview, WorksheetCopyReferences References,
         ImmutableArray<WorkbookTable> Tables, ImmutableArray<WorkbookPivotTable> Pivots,
         ImmutableArray<WorkbookDefinedName> DefinedNames, ImmutableArray<WorkbookDataConnection> Connections);
 
@@ -168,7 +172,8 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
         {
             NativeDrawingCount = source.DrawingPassthrough.Length
         };
-        return new(source, preview, Rewrite, tables, pivots, copiedNames.ToImmutable(), connections);
+        return new(source, preview, new(source.Name, name, renamed, localNames),
+            tables, pivots, copiedNames.ToImmutable(), connections);
 
         string Rewrite(string formula) => RewriteInScope(formula, localNames);
         string RewriteInScope(string formula, IReadOnlySet<string> definitionsInScope) =>
@@ -177,7 +182,9 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
             definition with { Id = Identity("name", definition.Id), WorksheetId = NewSheetId, Formula = formula };
     }
 
-    private Guid Identity(string kind, Guid id) => StableIds.From(NewSheetId.ToString("N"), kind + ":" + id.ToString("N"));
+    private Guid Identity(string kind, Guid id) => CopyIdentity(NewSheetId, kind, id);
+    internal static Guid CopyIdentity(Guid sheet, string kind, Guid id) =>
+        StableIds.From(sheet.ToString("N"), kind + ":" + id.ToString("N"));
     private Guid Redirect(Guid id) => id == SourceSheetId ? NewSheetId : id;
     private WorksheetRangeAddress? RedirectRange(WorksheetRangeAddress? area) =>
         area is { } address ? address with { SheetId = Redirect(address.SheetId) } : null;

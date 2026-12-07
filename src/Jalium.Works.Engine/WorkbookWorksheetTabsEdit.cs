@@ -57,10 +57,16 @@ internal sealed record WorkbookWorksheetTabsEdit(WorkbookDocument Baseline, Work
     {
         if (!TryOrdinal(key, out int start, out int end, out int index) ||
             index >= destinations.Length || destinations[index] == index) return key;
-        return string.Concat(key.AsSpan(0, start), destinations[index].ToString(CultureInfo.InvariantCulture), key.AsSpan(end));
+        return ReplaceOrdinal(key, start, end, destinations[index]);
     }
 
-    private static bool TryOrdinal(string key, out int start, out int end, out int index)
+    internal static string ReindexKey(string key, int from, int to) =>
+        TryOrdinal(key, out int start, out int end, out int index) && index == from ? ReplaceOrdinal(key, start, end, to) : key;
+
+    private static string ReplaceOrdinal(string key, int start, int end, int index) =>
+        string.Concat(key.AsSpan(0, start), index.ToString(CultureInfo.InvariantCulture), key.AsSpan(end));
+
+    internal static bool TryOrdinal(string key, out int start, out int end, out int index)
     {
         index = -1;
         start = key.IndexOf(':') + 1;

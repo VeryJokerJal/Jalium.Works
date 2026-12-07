@@ -61,9 +61,27 @@ internal static class ExcelChartExample
         Check(renamed, 71);
         Console.WriteLine("Reopened a native XLSX chart after editing and renaming its source worksheet.");
 
-        void Check(WorksSession current, double expected)
+        var copy = ExcelSdk.PreviewCopyWorksheet(renamed, sheet.Id, requestedName: "Orders archive");
+        ExcelSdk.ApplyWorksheetCopy(renamed, copy);
+        Apply(renamed, new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(firstValue, new Cell("83"))));
+        var copySave = renamed.PreviewSave(DocumentFormat.Xlsx);
+        if (copySave.RequiresConfirmation || !copySave.Notices.Any(notice => notice.Code == "XLS-PACKAGE-WORKSHEET-COPY"))
+            throw new InvalidDataException("The duplicate worksheet did not use the native package copy.");
+        using var copiedBytes = new MemoryStream();
+        await renamed.SaveCopyAsync(copiedBytes, DocumentFormat.Xlsx, cancellationToken: token);
+        copiedBytes.Position = 0;
+        await using var copied = await ExcelSdk.OpenAsync(copiedBytes, new WorksOpenOptions("orders-copied.xlsx"), token);
+        var archive = ExcelSdk.GetDocument(copied).Sheets.Single(item => item.Id == copy.Result.SheetId);
+        var archiveChart = archive.Charts.Single();
+        if (archive.Name != "Orders archive" || archiveChart.Id == chart.Id)
+            throw new InvalidDataException("The duplicate worksheet or chart lost its independent identity.");
+        Check(copied, 83);
+        Check(copied, 71, archive.Id, archiveChart.Id);
+        Console.WriteLine("Reopened an independent native XLSX worksheet copy with a live chart.");
+
+        void Check(WorksSession current, double expected, Guid? worksheetId = null, Guid? chartId = null)
         {
-            var projection = ExcelSdk.CalculateChart(current, sheet.Id, chart.Id);
+            var projection = ExcelSdk.CalculateChart(current, worksheetId ?? sheet.Id, chartId ?? chart.Id);
             if (projection.HasWarnings || projection.Series[0].Values.UsesCache ||
                 projection.Series[0].Values.Points[0].Value.Number != expected)
                 throw new InvalidDataException("The chart did not read its live worksheet values.");

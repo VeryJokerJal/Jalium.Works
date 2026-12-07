@@ -4,6 +4,7 @@ internal static class WorkbookCalculationEdits
 {
     internal static WorkbookDocument AfterEdit(WorkbookDocument before, WorkbookDocument after)
     {
+        WorkbookWorksheetCopies.CarryForward(before, after);
         if (ReferenceEquals(before, after) || (after.CalculationMode != WorkbookCalculationMode.Manual &&
             (after.CalculationMode != WorkbookCalculationMode.AutomaticExceptDataTables ||
              !after.Sheets.Any(sheet => !sheet.DataTables.IsEmpty))) ||
@@ -11,6 +12,7 @@ internal static class WorkbookCalculationEdits
         var updated = after with { CalculationRevision = checked(before.CalculationRevision + 1) };
         WorkbookCellEdits.CarryForward(after, updated);
         WorkbookStructureEdits.CarryForward(after, updated);
+        WorkbookWorksheetCopies.CarryForward(after, updated);
         return updated;
     }
 

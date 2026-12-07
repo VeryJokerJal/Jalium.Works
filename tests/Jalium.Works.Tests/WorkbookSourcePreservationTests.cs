@@ -22,6 +22,184 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task CopyOfNativeWorksheetKeepsPrintSettingsAndRebindsTablesNamesAndChartParts()
+    {
+        const string sheetName = "Plan";
+        var plan = Worksheet.Create(sheetName);
+        var rates = Worksheet.Create("Rates");
+        var area = new CellRange(At("A1"), At("B3"));
+        var table = new WorkbookTable(Guid.NewGuid(), "Orders", area, [new("Region"), new("Units")]);
+        var chart = new WorksheetChart(Guid.NewGuid(), "Units", WorksheetChartKind.Column, new(new(At("D8"))),
+            [new(Guid.NewGuid(), "Units", new("=Plan!$B$2:$B$3"), new("=Plan!$A$2:$A$3", WorksheetChartDataKind.Labels))]);
+        var printing = new WorksheetPrintSettings
+        {
+            PrintArea = new(At("A1"), At("H20")), RepeatRows = new(0, 0), Orientation = WorksheetPageOrientation.Landscape
+        };
+        plan = plan with
+        {
+            Cells = new Dictionary<CellAddress, Cell>
+            {
+                [At("A1")] = new("Region"), [At("B1")] = new("Units"), [At("A2")] = new("North"), [At("B2")] = new("30"),
+                [At("A3")] = new("South"), [At("B3")] = new("7"), [At("D1")] = new("=SUM(Orders[Units])+LocalUnits"),
+                [At("D2")] = new("=GlobalUnits")
+            }.ToImmutableDictionary(),
+            Tables = [table], Charts = [chart], PrintSettings = printing
+        };
+        var names = new WorkbookDefinedName[]
+        {
+            new(Guid.NewGuid(), "LocalUnits", plan.Id, "=Plan!$B$2"),
+            new(Guid.NewGuid(), "GlobalUnits", null, "=Plan!$B$3"),
+            new(Guid.NewGuid(), "Orders_2", null, "=1")
+        };
+        await using var authored = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [plan, rates]) { DefinedNames = [.. names] });
+        XNamespace chartNs = "http://schemas.openxmlformats.org/drawingml/2006/chart";
+        using var source = Rewrite(await Save(authored), archive =>
+        {
+            Mutate(archive, "xl/charts/chart1.xml", xml => xml.Add(new XElement(chartNs + "extLst",
+                new XElement(chartNs + "ext", new XAttribute("uri", Extension.NamespaceName), new XElement(Extension + "payload", "preserve chart")))));
+            Mutate(archive, Inputs, xml => xml.Element(Sheet + "pageSetup")!.SetAttributeValue(
+                XName.Get("id", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"), "rIdDevice"));
+            Mutate(archive, "xl/worksheets/_rels/sheet1.xml.rels", xml => xml.Add(Relation("rIdDevice",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/printerSettings", "../printerSettings/printer.bin")));
+            Mutate(archive, "[Content_Types].xml", xml => xml.Add(new XElement(xml.Name.Namespace + "Override",
+                new XAttribute("PartName", "/xl/printerSettings/printer.bin"),
+                new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.printerSettings"))));
+            using var printer = archive.CreateEntry("xl/printerSettings/printer.bin").Open();
+            printer.Write(OpaqueBytes);
+        });
+
+        string path = Path.Combine(Path.GetTempPath(), $"native-copy-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            var original = Entries(source.ToArray());
+            await File.WriteAllBytesAsync(path, source.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(path);
+            Set(work, new SetCells(plan.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B2"), new("41"))));
+            ExcelSdk.SetWorksheetTabColor(work, plan.Id, "#627AD1");
+            var preview = ExcelSdk.PreviewCopyWorksheet(work, plan.Id, sheetName, beforeSheetId: plan.Id);
+            var copyId = preview.Result.SheetId;
+            Assert.Equal("Orders_3", Assert.Single(preview.Result.NameChanges, item => item.Kind == WorksheetCopyNameKind.Table).Copy);
+            ExcelSdk.ApplyWorksheetCopy(work, preview);
+            Set(work, new SetCells(plan.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B2"), new("90"))));
+            ExcelSdk.SetWorksheetTabColor(work, plan.Id, "#C05F69");
+            var decision = work.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(decision.RequiresConfirmation, string.Join("; ", decision.Notices));
+            Assert.Contains(decision.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-COPY");
+            await work.SaveAsync(path);
+
+            var parts = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(original["xl/charts/chart1.xml"], parts["xl/charts/chart1.xml"]);
+            Assert.Equal(original["xl/tables/table1.xml"], parts["xl/tables/table1.xml"]);
+            Assert.Equal(original["xl/styles.xml"], parts["xl/styles.xml"]);
+            var workbook = Xml(parts["xl/workbook.xml"]);
+            var copiedDefinition = workbook.Descendants(Sheet + "sheet").First();
+            Assert.Equal("Plan (2)", Attr(copiedDefinition, "name"));
+            string copyEdge = copiedDefinition.Attributes().Single(attribute => attribute.Name.LocalName == "id").Value;
+            string copyPart = RelatedPart(parts, "xl/workbook.xml", "worksheet", copyEdge);
+            string drawingPart = RelatedPart(parts, copyPart, "drawing");
+            string chartPart = RelatedPart(parts, drawingPart, "chart");
+            string tablePart = RelatedPart(parts, copyPart, "table");
+            string printerPart = RelatedPart(parts, copyPart, "printerSettings");
+            Assert.NotEqual("xl/charts/chart1.xml", chartPart);
+            Assert.NotEqual("xl/tables/table1.xml", tablePart);
+            Assert.NotEqual("xl/printerSettings/printer.bin", printerPart);
+            Assert.Equal(OpaqueBytes, parts[printerPart]);
+            Assert.Equal("preserve chart", Xml(parts[chartPart]).Descendants(Extension + "payload").Single().Value);
+            Assert.Contains(Xml(parts[chartPart]).Descendants(chartNs + "f"), f => f.Value == "'Plan (2)'!$B$2:$B$3");
+            var copiedTable = Xml(parts[tablePart]);
+            Assert.Equal("Orders_3", Attr(copiedTable, "displayName"));
+            Assert.NotEqual(Attr(Xml(parts["xl/tables/table1.xml"]), "id"), Attr(copiedTable, "id"));
+            Assert.Contains(workbook.Descendants(Sheet + "definedName"),
+                name => Attr(name, "localSheetId") == "0" && Attr(name, "name") == "_xlnm.Print_Area" &&
+                        name.Value == "'Plan (2)'!$A$1:$H$20");
+
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var restored = ExcelSdk.GetDocument(reopened);
+            var copy = restored.Sheets[0];
+            Assert.Equal(copyId, copy.Id);
+            Assert.Equal("#627AD1", copy.TabColor);
+            Assert.Equal("#C05F69", restored.Sheets.Single(sheet => sheet.Id == plan.Id).TabColor);
+            Assert.NotEqual(chart.Id, copy.Charts[0].Id);
+            Assert.Equal(41, ExcelSdk.CalculateChart(reopened, copy.Id, copy.Charts[0].Id).Series[0].Values.Points[0].Value.Number);
+            Assert.Equal(90, ExcelSdk.CalculateChart(reopened, plan.Id, chart.Id).Series[0].Values.Points[0].Value.Number);
+            Assert.Equal(89, new WorkbookCalculation(restored).Value(copy.Id, At("D1")).Number);
+            Assert.Equal(7, new WorkbookCalculation(restored).Value(copy.Id, At("D2")).Number);
+            Assert.Equal(printing.PrintArea, copy.PrintSettings?.PrintArea);
+            Assert.Equal(printing.RepeatRows, copy.PrintSettings?.RepeatRows);
+            Assert.Equal(printing.Orientation, copy.PrintSettings?.Orientation);
+
+            var second = ExcelSdk.PreviewCopyWorksheet(work, copyId, "Second copy");
+            ExcelSdk.ApplyWorksheetCopy(work, second);
+            var secondSave = work.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(secondSave.RequiresConfirmation, string.Join(Environment.NewLine, secondSave.Notices));
+            await work.SaveAsync(path);
+            await using var afterSecond = await ExcelSdk.OpenAsync(path);
+            var savedAgain = ExcelSdk.GetDocument(afterSecond).Sheets.Single(sheet => sheet.Id == second.Result.SheetId);
+            Assert.Equal(41, ExcelSdk.CalculateChart(afterSecond, savedAgain.Id, savedAgain.Charts[0].Id).Series[0].Values.Points[0].Value.Number);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task NativeCopiesKeepIndependentChartSheetsAndPivotCaches()
+    {
+        var data = Worksheet.Create("Data") with
+        {
+            Cells = new Dictionary<CellAddress, Cell>
+            {
+                [At("A1")] = new("Region"), [At("B1")] = new("Sales"),
+                [At("A2")] = new("West"), [At("B2")] = new("11")
+            }.ToImmutableDictionary()
+        };
+        await using var authored = ExcelSdk.FromDocument(new(Guid.NewGuid(), [data]));
+        var pivot = new WorkbookPivotDefinition(Guid.NewGuid(), "SalesPivot", new(data.Id, new(At("A1"), At("B2"))), At("E3"),
+            [0], [], [new(1, WorkbookPivotAggregate.Sum)]);
+        ExcelSdk.SetPivot(authored, data.Id, pivot);
+        var chart = ExcelSdk.CreateChart(authored, data.Id, new(At("A1"), At("B2")), WorksheetChartKind.Column, "Sales");
+        Guid chartSheet = Guid.NewGuid();
+        ExcelSdk.AddChartSheet(authored, chartSheet, "Sales chart", chart);
+        byte[] native = await Save(authored);
+        await using var work = await Open(native);
+        var duplicate = ExcelSdk.PreviewCopyWorksheet(work, data.Id, "Data copy");
+        ExcelSdk.ApplyWorksheetCopy(work, duplicate);
+        var chartCopy = ExcelSdk.PreviewCopyWorksheet(work, chartSheet, "Chart copy");
+        ExcelSdk.ApplyWorksheetCopy(work, chartCopy);
+        Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+        byte[] saved = await Save(work);
+        var parts = Entries(saved);
+        var original = Entries(native);
+        Assert.Equal(original["xl/pivotCache/pivotCacheDefinition1.xml"], parts["xl/pivotCache/pivotCacheDefinition1.xml"]);
+        Assert.Equal(original["xl/charts/chart1.xml"], parts["xl/charts/chart1.xml"]);
+        Assert.Equal(2, Xml(parts["xl/workbook.xml"]).Descendants(Sheet + "pivotCache").Select(item => Attr(item, "cacheId")).Distinct().Count());
+        await using var reopened = await Open(saved);
+        var model = ExcelSdk.GetDocument(reopened);
+        var report = Assert.Single(model.Sheets.Single(sheet => sheet.Id == duplicate.Result.SheetId).PivotTables);
+        Assert.Equal(duplicate.Result.SheetId, report.Definition.Source.SheetId);
+        Assert.Equal("SalesPivot_2", report.Definition.Name);
+        Assert.NotEqual(pivot.Id, report.Definition.Id);
+        var alternate = model.Sheets.Single(sheet => sheet.Id == chartCopy.Result.SheetId);
+        Assert.True(alternate.IsChartSheet);
+        var alternateChart = Assert.Single(alternate.Charts);
+        Assert.NotEqual(chart.Id, alternateChart.Id);
+        Assert.Equal(11, ExcelSdk.CalculateChart(reopened, alternate.Id, alternateChart.Id).Series[0].Values.Points[0].Value.Number);
+    }
+
+    [Fact]
+    public async Task CopyOfAnUnmappedOwnedPartUsesTheExistingCompatibilityConfirmation()
+    {
+        byte[] original = await Source();
+        await using var work = await Open(original);
+        var totals = ExcelSdk.GetDocument(work).Sheets[1];
+        var duplicate = ExcelSdk.PreviewCopyWorksheet(work, totals.Id, "Copy");
+        ExcelSdk.ApplyWorksheetCopy(work, duplicate);
+        Assert.Contains(work.PreviewSave(WorksFormat.Xlsx).Notices,
+            notice => notice.Code == "XLS-PACKAGE-WORKSHEET-COPY-DEPENDENCY" && notice.Impact == CompatibilityImpact.PotentialLoss);
+        using var result = new MemoryStream();
+        await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(result, WorksFormat.Xlsx));
+        Assert.Equal(0, result.Length);
+    }
+
+    [Fact]
     public async Task NativeWorksheetRenameKeepsSharedFormulasScopesHyperlinksAndUnrelatedParts()
     {
         const string renamed = "Sales Q'1";
@@ -1337,6 +1515,15 @@ public sealed class WorkbookSourcePreservationTests
             stream.CopyTo(contents);
             return contents.ToArray();
         });
+    }
+
+    private static string RelatedPart(Dictionary<string, byte[]> parts, string from, string type, string? id = null)
+    {
+        int split = from.LastIndexOf('/') + 1;
+        string relationships = from[..split] + "_rels/" + from[split..] + ".rels";
+        var edge = Assert.Single(Xml(parts[relationships]).Elements(Relationships + "Relationship"), item =>
+            Attr(item, "Type")!.EndsWith("/" + type, StringComparison.Ordinal) && (id is null || Attr(item, "Id") == id));
+        return Uri.UnescapeDataString(new Uri(new Uri("https://package.example/" + from), Attr(edge, "Target")!).AbsolutePath.TrimStart('/'));
     }
 
     private static XElement Xml(byte[] bytes) => XElement.Load(new MemoryStream(bytes));
