@@ -22,6 +22,184 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task NativeWorksheetRenameKeepsSharedFormulasScopesHyperlinksAndUnrelatedParts()
+    {
+        const string renamed = "Sales Q'1";
+        const string qualifier = "'Sales Q''1'";
+        const string totalsRelationships = "xl/worksheets/_rels/sheet2.xml.rels";
+        using var source = Rewrite(await Source(shared: true), archive =>
+        {
+            Mutate(archive, "xl/workbook.xml", book => book.Element(Sheet + "sheets")!.AddAfterSelf(
+                new XElement(Sheet + "definedNames",
+                    new XElement(Sheet + "definedName", new XAttribute("name", "LocalValue"),
+                        new XAttribute("localSheetId", 0), "Inputs!$A$1"),
+                    new XElement(Sheet + "definedName", new XAttribute("name", "_xlnm.Print_Area"),
+                        new XAttribute("localSheetId", 0), "Inputs!$A$1:$B$2"),
+                    new XElement(Sheet + "definedName", new XAttribute("name", "AcrossSheets"), "SUM(Inputs:Totals!$A$1)"))));
+            Mutate(archive, Inputs, sheet => sheet.Descendants(Sheet + "f").First().Value = "Inputs!A1*3");
+            Mutate(archive, Totals, sheet => sheet.Element(Sheet + "sheetData")!.AddAfterSelf(
+                new XElement(Sheet + "conditionalFormatting", new XAttribute("sqref", "D2"),
+                    new XElement(Sheet + "cfRule", new XAttribute("type", "expression"), new XAttribute("priority", 1),
+                        new XElement(Sheet + "formula", "Inputs!A1>0"))),
+                new XElement(Sheet + "conditionalFormatting", new XAttribute("sqref", "G2:G5"),
+                    new XElement(Sheet + "cfRule", new XAttribute("type", "colorScale"), new XAttribute("priority", 2),
+                        new XElement(Sheet + "colorScale",
+                            new XElement(Sheet + "cfvo", new XAttribute("type", "formula"), new XAttribute("val", "Inputs!$A$1")),
+                            new XElement(Sheet + "cfvo", new XAttribute("type", "max")),
+                            new XElement(Sheet + "color", new XAttribute("rgb", "FFE2A6A6")),
+                            new XElement(Sheet + "color", new XAttribute("rgb", "FF86CAAC"))))),
+                new XElement(Sheet + "dataValidations", new XAttribute("count", 1),
+                    new XElement(Sheet + "dataValidation", new XAttribute("type", "custom"), new XAttribute("sqref", "E2"),
+                        new XElement(Sheet + "formula1", "Inputs!A1>0"))),
+                new XElement(Sheet + "hyperlinks",
+                    new XElement(Sheet + "hyperlink", new XAttribute("ref", "A1"), new XAttribute("location", "Inputs!A1")),
+                    new XElement(Sheet + "hyperlink", new XAttribute("ref", "B1"), new XAttribute("location", "Inputs!A1"),
+                        new XAttribute(XName.Get("id", "http://schemas.openxmlformats.org/officeDocument/2006/relationships"), "rIdExternal"))),
+                new XElement(Sheet + "extLst", new XElement(Sheet + "ext", new XAttribute("uri", Extension.NamespaceName),
+                    new XElement(Extension + "caption", "Inputs!A1")))));
+            Mutate(archive, totalsRelationships, root =>
+            {
+                var link = Relation("rIdExternal",
+                    "http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", "https://example.com/other.xlsx");
+                link.SetAttributeValue("TargetMode", "External");
+                root.Add(link);
+            });
+        });
+        var original = Entries(source.ToArray());
+        await using var work = await Open(source.ToArray());
+        var originalBook = ExcelSdk.GetDocument(work);
+        Guid inputId = originalBook.Sheets[0].Id, totalsId = originalBook.Sheets[1].Id;
+        Assert.True(ExcelSdk.RenameWorksheet(work, inputId, renamed).Changed);
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-RENAME");
+        byte[] contents = await Save(work);
+        var saved = Entries(contents);
+        Assert.Equal(original[Chain], saved[Chain]);
+        Assert.Equal(original[ExtensionPart], saved[ExtensionPart]);
+        Assert.Equal(original[totalsRelationships], saved[totalsRelationships]);
+        Assert.Equal(original["xl/styles.xml"], saved["xl/styles.xml"]);
+
+        var input = Xml(saved[Inputs]);
+        var shared = input.Descendants(Sheet + "f").ToArray();
+        Assert.Equal(2, shared.Length);
+        Assert.All(shared, formula => Assert.Equal("shared", Attr(formula, "t")));
+        Assert.Equal(qualifier + "!A1*3", shared[0].Value);
+        Assert.Equal("", shared[1].Value);
+
+        var book = Xml(saved["xl/workbook.xml"]);
+        Assert.Equal(renamed, Attr(book.Descendants(Sheet + "sheet").First(), "name"));
+        var names = book.Descendants(Sheet + "definedName").ToDictionary(name => Attr(name, "name")!);
+        Assert.Equal("0", Attr(names["LocalValue"], "localSheetId"));
+        Assert.Equal(qualifier + "!$A$1", names["LocalValue"].Value);
+        Assert.Equal(qualifier + "!$A$1:$B$2", names["_xlnm.Print_Area"].Value);
+        Assert.Equal("SUM('Sales Q''1:Totals'!$A$1)", names["AcrossSheets"].Value);
+        var totals = Xml(saved[Totals]);
+        Assert.Equal(qualifier + "!B1+1", totals.Descendants(Sheet + "f").Single().Value);
+        Assert.Equal(qualifier + "!A1>0", totals.Descendants(Sheet + "formula").Single().Value);
+        Assert.Equal(qualifier + "!$A$1", Attr(Assert.Single(totals.Descendants(Sheet + "cfvo"), node => Attr(node, "type") == "formula"), "val"));
+        Assert.Equal(qualifier + "!A1>0", totals.Descendants(Sheet + "formula1").Single().Value);
+        Assert.Equal([qualifier + "!A1", "Inputs!A1"], totals.Descendants(Sheet + "hyperlink").Select(link => Attr(link, "location")));
+        Assert.Equal("Inputs!A1", totals.Descendants(Extension + "caption").Single().Value);
+
+        await using var reopened = await Open(contents);
+        var result = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(new[] { inputId, totalsId }, result.Sheets.Select(sheet => sheet.Id));
+        Assert.Equal(inputId, result.DefinedNames.Single(name => name.Name == "LocalValue").WorksheetId);
+        Assert.Equal(FormulaValue.Numeric(13), new WorkbookCalculation(result).Value(totalsId, At("A1")));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RenamingAndMovingRowsCanShareANativeSave(bool renameFirst)
+    {
+        var first = Worksheet.Create("Inputs") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A2"), new("8")).Add(At("B2"), new("=Inputs!A2*2"))
+        };
+        var summary = Worksheet.Create("Overview") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("=Inputs!B2+1"))
+        };
+        await using var seed = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [first, summary]));
+        await using var work = await Open(await Save(seed));
+        if (renameFirst) Assert.True(ExcelSdk.RenameWorksheet(work, first.Id, "Sales plan").Changed);
+        Set(work, new DeleteWorksheetAxis(first.Id, WorksheetAxis.Row, 0, 1));
+        if (!renameFirst) Assert.True(ExcelSdk.RenameWorksheet(work, first.Id, "Sales plan").Changed);
+        Set(work, new SetCells(summary.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B3"), new("Edited"))));
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-PRESERVED");
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-RENAME");
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await work.SaveAsync(path);
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var result = ExcelSdk.GetDocument(reopened);
+            Assert.Equal("Sales plan", result.Sheets[0].Name);
+            Assert.Equal("='Sales plan'!A1*2", result.Sheets[0].Cells[At("B1")].Input);
+            Assert.Equal("='Sales plan'!B1+1", result.Sheets[1].Cells[At("A1")].Input);
+            Assert.Equal("Edited", result.Sheets[1].Cells[At("B3")].Input);
+            Assert.Equal(FormulaValue.Numeric(17), new WorkbookCalculation(result).Value(summary.Id, At("A1")));
+
+            Assert.True(ExcelSdk.RenameWorksheet(work, first.Id, "Budget").Changed);
+            Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+            await work.SaveAsync(path);
+            await using var renamed = await ExcelSdk.OpenAsync(path);
+            Assert.Equal("='Budget'!B1+1", ExcelSdk.GetDocument(renamed).Sheets[1].Cells[At("A1")].Input);
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task ADataSheetRenameUpdatesAChartSheetSourceAndKeepsItsCache()
+    {
+        var input = Worksheet.Create("Inputs") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("15", CellValueKind.Number))
+        };
+        var chart = new WorksheetChart(Guid.NewGuid(), "Sales", WorksheetChartKind.Column, new(new(At("A1"))),
+            [new(Guid.NewGuid(), "Total", new("=Inputs!$A$1"))]);
+        var chartSheet = Guid.NewGuid();
+        await using var seed = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [input]));
+        ExcelSdk.AddChartSheet(seed, chartSheet, "Revenue", chart);
+        byte[] initial = await Save(seed);
+        var original = Entries(initial);
+        await using var work = await Open(initial);
+        Assert.True(ExcelSdk.RenameWorksheet(work, input.Id, "Revenue source").Changed);
+        Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+
+        byte[] exported = await Save(work);
+        var saved = Entries(exported);
+        var chartPart = Assert.Single(original.Keys, name =>
+            name.StartsWith("xl/charts/", StringComparison.Ordinal) && name.EndsWith(".xml", StringComparison.Ordinal));
+        var native = Xml(saved[chartPart]);
+        var ns = native.Name.Namespace;
+        Assert.Equal("'Revenue source'!$A$1", Assert.Single(native.Descendants(ns + "f")).Value);
+        Assert.True(XNode.DeepEquals(Assert.Single(Xml(original[chartPart]).Descendants(ns + "numCache")),
+            Assert.Single(native.Descendants(ns + "numCache"))));
+        foreach (var part in original.Keys.Where(name => name.StartsWith("xl/drawings/", StringComparison.Ordinal)))
+            Assert.Equal(original[part], saved[part]);
+
+        await using var reopened = await Open(exported);
+        var result = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(new[] { input.Id, chartSheet }, result.Sheets.Select(sheet => sheet.Id));
+        Assert.Equal(chart.Id, Assert.Single(result.Sheets[1].Charts).Id);
+        Assert.Equal("='Revenue source'!$A$1", Assert.Single(result.Sheets[1].Charts[0].Series).Values.Formula);
+    }
+
+    [Fact]
+    public void RenamingQualifiersPreservesExternalLinksAndStringLiterals()
+    {
+        const string formula = "=SUM(123:Other!A1,'[0]123:Other'!B1,[1]123:Other!C1,'[report.xlsx]123'!D1)+123!A2+N(\"123!A1\")";
+        const string expected = "=SUM('Quarter Q''1:Other'!A1,'[0]Quarter Q''1:Other'!B1,[1]123:Other!C1,'[report.xlsx]123'!D1)+'Quarter Q''1'!A2+N(\"123!A1\")";
+        Assert.Equal(expected, WorkbookReferences.Rename(formula, "123", "Quarter Q'1"));
+        Assert.Equal("=SUM(Inputs!A1:'Report'!A1)", WorkbookReferences.Rename("=SUM(Inputs!A1:Totals!A1)", "Totals", "Report"));
+    }
+
+    [Fact]
     public async Task NativeWorksheetTabsKeepLocalScopesStableIdsAndOpaquePartsAcrossSuccessiveSaves()
     {
         using var source = new MemoryStream();
@@ -139,6 +317,7 @@ public sealed class WorkbookSourcePreservationTests
             Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("B2"), new("=Inputs!A1*2", Style: new(Bold: true)))
         };
         ExcelSdk.AddWorksheet(work, appended);
+        Assert.True(ExcelSdk.RenameWorksheet(work, chartSheet, "Revenue report").Changed);
         ExcelSdk.MoveWorksheet(work, appended.Id, input.Id);
         ExcelSdk.MoveWorksheet(work, chartSheet, input.Id);
         ExcelSdk.SetWorksheetTabColor(work, chartSheet, "#17935E");
@@ -158,6 +337,7 @@ public sealed class WorkbookSourcePreservationTests
         var actual = ExcelSdk.GetDocument(reopened);
         Assert.Equal(new[] { appended.Id, chartSheet, input.Id }, actual.Sheets.Select(sheet => sheet.Id));
         Assert.True(actual.Sheets[1].IsChartSheet);
+        Assert.Equal("Revenue report", actual.Sheets[1].Name);
         Assert.Equal("#17935E", actual.Sheets[1].TabColor);
         Assert.Equal(chart.Id, Assert.Single(actual.Sheets[1].Charts).Id);
         Assert.Equal(chart.Series[0].Id, Assert.Single(actual.Sheets[1].Charts[0].Series).Id);

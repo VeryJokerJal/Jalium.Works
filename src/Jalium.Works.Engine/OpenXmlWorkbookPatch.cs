@@ -8,7 +8,8 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
-        WorkbookWorksheetSave? edits, WorkbookStructureSave? structure, WorkbookPackageLayout? layout, CancellationToken token)
+        WorkbookWorksheetSave? edits, WorkbookStructureSave? structure, WorkbookWorksheetRename? rename, WorkbookPackageLayout? layout,
+        CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures)
@@ -27,6 +28,13 @@ internal static partial class OpenXmlFormat
             AppendWorkbookWorksheets(package, workbookPart, workbook, document, append, identities, parts);
         }
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, tabs, parts);
+        if (rename is not null)
+        {
+            identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            PatchWorkbookRenames(package, workbookPart, workbook, rename, parts);
+            original = rename.Baseline;
+            layout = rename.Layout;
+        }
         if (structure is not null && layout is not null)
         {
             PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
@@ -85,7 +93,7 @@ internal static partial class OpenXmlFormat
             if (structure is not null && layout is not null)
                 PatchStructureTableVisibility(package, original, document, structure, layout, parts);
         }
-        bool recalculate = tabs?.OrderChanged == true ||
+        bool recalculate = rename is not null || tabs?.OrderChanged == true ||
             edit is { NeedsRecalculation: true } && (edit.FormulaCount > 0 || edit.ChangeCalculationChain);
         if (recalculate && document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
             parts[workbookPart] = workbook;

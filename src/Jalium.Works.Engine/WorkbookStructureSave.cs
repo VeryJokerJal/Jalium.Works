@@ -9,20 +9,35 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
     WorkbookPackageLayout Layout, bool UpdateCaches, ImmutableDictionary<Guid, WorkbookStructuralSharedPatch> SharedFormulas)
 {
     internal static WorkbookStructureSave? ForChanges(WorkbookDocument original, WorkbookDocument current, WorkbookPackageLayout source,
-        out WorkbookWorksheetSave? tail, out CompatibilityNotice? blocked)
+        WorkbookWorksheetRename? rename, out WorkbookWorksheetSave? tail, out CompatibilityNotice? blocked)
     {
         tail = null;
         blocked = null;
         var baseline = WorkbookCellEdits.StructuralBase(current) ?? current;
-        var operations = WorkbookStructureEdits.Between(original, baseline);
+        var lineage = WorkbookStructureEdits.Between(original, baseline);
+        var operations = lineage.Where(operation => operation is not WorkbookSheetRename).ToImmutableArray();
         if (operations.IsEmpty)
         {
+            if (!lineage.IsEmpty) return null;
             var savedBase = WorkbookCellEdits.StructuralBase(original) ?? original;
-            if (!ReferenceEquals(baseline, savedBase) && WorkbookStructureEdits.HasEdits(baseline) ||
-                !WorkbookStructureEdits.Between(current, savedBase).IsEmpty)
+            if (!ReferenceEquals(baseline, savedBase) && WorkbookStructureEdits.HasCoordinateEdits(baseline) ||
+                WorkbookStructureEdits.Between(current, savedBase).Any(operation => operation is not WorkbookSheetRename))
                 blocked = BlockGrid("工作簿", "无法从当前源文件连续重放结构编辑。");
             return null;
         }
+        if (rename is not null)
+        {
+            original = rename.Baseline;
+            source = rename.Layout;
+            var names = original.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
+            operations = operations.Select(operation => operation is WorkbookRegionEdit region
+                ? new WorkbookRegionEdit(region.Map with
+                {
+                    SourceName = names.GetValueOrDefault(region.Map.SourceId, region.Map.SourceName),
+                    DestinationName = names.GetValueOrDefault(region.Map.DestinationId, region.Map.DestinationName)
+                }) : operation).ToImmutableArray();
+        }
+
         blocked = source.StructureReferenceBlock;
         if (blocked is not null) return null;
         if (!source.CanPreserveIdentity || !source.CanChangeFormulas || source.Worksheets.Count != original.Sheets.Length)

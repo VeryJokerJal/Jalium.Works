@@ -2124,6 +2124,8 @@ ExcelSdk.SetWorksheetTabColor(session, preview.Result.SheetId, "#7761B2");
 
 `PreviewSave` 返回 `XLS-PACKAGE-WORKSHEET-TABS` 时，移动常规工作表或图表工作表、更改可见性和标签颜色可直接保存到原包。局部名称和打印区域跟随所属工作表移动，工作表编号和对象标识继续有效。工作簿视图跟随原来的工作表，隐藏活动表时选取其余可见标签。`XLS-PACKAGE-WORKSHEET-TAB-DEPENDENCY` 标明需要另存副本的源标识或作用域。 [SpreadsheetML 局部名称作用域](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.definedname.localsheetid)
 
+`RenameWorksheet` 可重命名数据工作表或图表工作表。`PreviewSave` 返回 `XLS-PACKAGE-WORKSHEET-RENAME` 时，保存会在原包同步更新工作表名称、跨表公式及三维引用、局部名称、打印区域、图表系列、数据透视缓存来源和工作簿内部链接。共享公式保持原有分组，工作表编号和部件关系继续有效。符合原包条件时，改名可与行列编辑、标签移动和单元格编辑一起提交。 [SpreadsheetML 工作表引用](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-oi29500/3c420ebb-6ef1-4b0d-959d-76e88c841c3e)
+
 ### 工作表编组与跨表编辑
 
 `GetWorksheetTabSelection` 读取当前工作表和选中的可见工作表。`SelectWorksheetTabs` 设置该视图，且保留内容修订和撤销记录。XLSX 使用工作簿的 `activeTab` 和各工作表的 `tabSelected`。视图是唯一变化时，符合条件的 XLSX 可直接更新原包里的标签视图，保留其他部件。JWORK 和恢复副本也保存该视图。 [SpreadsheetML 工作表视图](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.sheetview)

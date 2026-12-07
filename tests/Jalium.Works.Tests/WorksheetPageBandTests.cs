@@ -166,15 +166,18 @@ public sealed class WorksheetPageBandTests
         await read.SaveCopyAsync(untouched, Format.Xlsx);
         Assert.Equal(original, untouched.ToArray());
         read.ApplyCommands(new(read.DocumentId, 0, Guid.NewGuid(), "pagebands", [new RenameWorksheet(sheet.Id, "Renamed")]));
+        Assert.False(read.PreviewSave(Format.Xlsx).RequiresConfirmation);
         using var edited = new MemoryStream();
-        await Assert.ThrowsAsync<WorksSdkException>(() => read.SaveCopyAsync(edited, Format.Xlsx));
-        await read.SaveCopyAsync(edited, Format.Xlsx, allowLoss: true);
+        await read.SaveCopyAsync(edited, Format.Xlsx);
         edited.Position = 0;
-        using var zip = new ZipArchive(edited, ZipArchiveMode.Read);
-        using var xml = zip.GetEntry("xl/worksheets/sheet1.xml")!.Open();
-        string native = XElement.Load(xml).Descendants().Single(item => item.Name.LocalName == "oddHeader").Value;
-        Assert.Contains("&SStrike&S", native);
-        Assert.Contains("&K02+055Theme", native);
+        using var sourcePackage = new ZipArchive(new MemoryStream(original), ZipArchiveMode.Read);
+        using var renamedPackage = new ZipArchive(edited, ZipArchiveMode.Read);
+        using var sourceSheet = sourcePackage.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        using var renamedSheet = renamedPackage.GetEntry("xl/worksheets/sheet1.xml")!.Open();
+        var sourceHeader = XElement.Load(sourceSheet).Descendants().Single(item => item.Name.LocalName == "oddHeader");
+        var renamedHeader = XElement.Load(renamedSheet).Descendants().Single(item => item.Name.LocalName == "oddHeader");
+        Assert.True(XNode.DeepEquals(sourceHeader, renamedHeader));
+        Assert.Contains("&G", renamedHeader.Value);
     }
 
     [Fact]

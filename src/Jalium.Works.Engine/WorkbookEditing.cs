@@ -70,10 +70,13 @@ public sealed record RenameWorksheet(Guid SheetId, string Name) : DocumentEdit
             return workbook;
         var sheets = workbook.Sheets.SetItem(index, source with { Name = Name });
         DocumentValidation.Sheets(sheets);
-        return workbook with {
+        var renamed = workbook with
+        {
             Sheets = WorkbookReferences.RewriteSheets(sheets, source.Name, Name),
             DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, source, Name)
         };
+        WorkbookStructureEdits.Record(workbook, renamed, new WorkbookSheetRename(SheetId, source.Name, Name));
+        return renamed;
     }
 }
 
@@ -369,6 +372,8 @@ public static partial class WorkbookReferences
 
     internal static string Rename(string formula, string from, string? to)
     {
+        if (to is not null)
+            return RenameSheetQualifiers(formula, name => string.Equals(name, from, StringComparison.OrdinalIgnoreCase) ? to : null);
         if (!formula.Contains('!')) return formula;
         var tokens = Scan(formula);
         var result = new StringBuilder(formula.Length);
@@ -384,39 +389,29 @@ public static partial class WorkbookReferences
             if (!string.Equals(decoded, from, StringComparison.OrdinalIgnoreCase))
                 continue;
             result.Append(formula.AsSpan(position, token.Start - position));
-            if (to is not null)
+            result.Append("#REF!");
+            index++;
+            if (TryWholeAxisRange(tokens, index + 1, out _, out _)) index += 3;
+            else if (index + 1 < tokens.Count && tokens[index + 1].Kind == ReferenceTokenKind.Word)
             {
-                result.Append('\'');
-                result.Append(to.Replace("'", "''", StringComparison.Ordinal));
-                result.Append('\'');
-                position = token.End;
-            }
-            else
-            {
-                result.Append("#REF!");
                 index++;
-                if (TryWholeAxisRange(tokens, index + 1, out _, out _)) index += 3;
-                else if (index + 1 < tokens.Count && tokens[index + 1].Kind == ReferenceTokenKind.Word)
+                if (index + 2 < tokens.Count && tokens[index + 1].Text == ":" && IsAddress(tokens, index + 2, out _))
+                    index += 2;
+                while (index + 1 < tokens.Count && tokens[index + 1].Text == "(")
                 {
-                    index++;
-                    if (index + 2 < tokens.Count && tokens[index + 1].Text == ":" && IsAddress(tokens, index + 2, out _))
-                        index += 2;
-                    while (index + 1 < tokens.Count && tokens[index + 1].Text == "(")
+                    int callDepth = 1;
+                    int end = index + 2;
+                    while (end < tokens.Count && callDepth > 0)
                     {
-                        int callDepth = 1;
-                        int end = index + 2;
-                        while (end < tokens.Count && callDepth > 0)
-                        {
-                            if (tokens[end].Text == "(") callDepth++;
-                            else if (tokens[end].Text == ")") callDepth--;
-                            end++;
-                        }
-                        if (callDepth != 0) break;
-                        index = end - 1;
+                        if (tokens[end].Text == "(") callDepth++;
+                        else if (tokens[end].Text == ")") callDepth--;
+                        end++;
                     }
+                    if (callDepth != 0) break;
+                    index = end - 1;
                 }
-                position = tokens[index].End;
             }
+            position = tokens[index].End;
         }
         if (position == 0)
             return formula;

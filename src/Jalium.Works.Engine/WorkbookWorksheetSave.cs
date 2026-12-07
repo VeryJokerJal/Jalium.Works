@@ -11,7 +11,7 @@ internal sealed record WorkbookWorksheetSave(WorkbookPackageEdit? Cells, Workboo
          .. (Tabs is null ? [] : new[] { WorkbookWorksheetTabsEdit.Notice }), .. Cells?.Notices ?? []];
 
     internal static WorkbookWorksheetSave? ForChanges(WorkbookDocument before, WorkbookDocument after, WorkbookPackageLayout native,
-        out CompatibilityNotice? blocked)
+        out CompatibilityNotice? blocked, bool keepEmpty = false)
     {
         blocked = null;
         var append = WorkbookWorksheetAppend.Create(before, after, native);
@@ -24,7 +24,7 @@ internal sealed record WorkbookWorksheetSave(WorkbookPackageEdit? Cells, Workboo
         var tabs = WorkbookWorksheetTabsEdit.Create(baseline, after, layout, out blocked);
         if (blocked is not null) return null;
         var projected = tabs?.Baseline ?? baseline;
-        var cells = WorkbookPackageEdit.ForChanges(projected, after, tabs?.Layout ?? layout, out blocked);
+        var cells = WorkbookPackageEdit.ForChanges(projected, after, tabs?.Layout ?? layout, out blocked, keepEmpty);
         if (cells is null && (blocked is not null || append is null && tabs is null ||
             !DocumentStore.HasOnlyWorksheetViewChanges(after, projected)))
             return null;

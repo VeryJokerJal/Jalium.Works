@@ -10,6 +10,9 @@ internal static class WorkbookStructureEdits
 
     internal static bool HasEdits(WorkbookDocument document) => History.TryGetValue(document, out _);
 
+    internal static bool HasCoordinateEdits(WorkbookDocument document) => History.TryGetValue(document, out var trail) &&
+        trail.Entries.Any(entry => entry.Edit is not WorkbookSheetRename);
+
     internal static void CarryForward(WorkbookDocument current, WorkbookDocument updated)
     {
         if (History.TryGetValue(current, out var trail)) History.Add(updated, trail);
@@ -44,3 +47,4 @@ internal static class WorkbookStructureEdits
 internal abstract record WorkbookStructureOperation;
 internal sealed record WorkbookAxisEdit(Guid Sheet, WorksheetStructureChange Change) : WorkbookStructureOperation;
 internal sealed record WorkbookRegionEdit(WorksheetRangeTranslation Map) : WorkbookStructureOperation;
+internal sealed record WorkbookSheetRename(Guid Sheet, string From, string To) : WorkbookStructureOperation;

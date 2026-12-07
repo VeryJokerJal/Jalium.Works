@@ -68,7 +68,7 @@ internal sealed record WorkbookPackageEdit(
     }
 
     internal static WorkbookPackageEdit? ForChanges(WorkbookDocument previous, WorkbookDocument current, WorkbookPackageLayout source,
-        out CompatibilityNotice? blocked)
+        out CompatibilityNotice? blocked, bool keepEmpty = false)
     {
         blocked = null;
         if (!source.CanPreserveIdentity) return null;
@@ -272,7 +272,7 @@ internal sealed record WorkbookPackageEdit(
                 shared.Add(sheet.Id, sharedPatch);
             changed.Add(sheet.Id, cellPatches);
         }
-        if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
+        if ((!keepEmpty && changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
             printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
             !policyChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
