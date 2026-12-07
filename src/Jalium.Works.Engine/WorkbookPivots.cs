@@ -77,6 +77,9 @@ public sealed record WorkbookPivotDefinition(Guid Id, string Name, WorkbookPivot
     public ImmutableArray<WorkbookPivotDateGroup> DateGroups { get; init; } = [];
     public ImmutableArray<WorkbookPivotCalculatedField> CalculatedFields { get; init; } = [];
     public ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems { get; init; } = [];
+    /// <summary>History entries kept per source field on refresh. Null uses automatic retention.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? MissingItemsLimit { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookPivotAxisOptions? AxisOptions { get; init; }
     public bool RowTotals { get; init; } = true;
@@ -99,9 +102,13 @@ public sealed record WorkbookPivotCache(ImmutableArray<string> Fields, Immutable
     /// <summary>Source columns containing calendar dates, as identified by cell formats or native cache types.</summary>
     public ImmutableArray<int> DateFields { get; init; } = [];
 
+    /// <summary>Cached source members that no longer have a corresponding record.</summary>
+    public ImmutableArray<WorkbookPivotMember> RetainedMembers { get; init; } = [];
+
     // Only a layout projection carries synthetic fields. The stored cache keeps the original source records.
     [JsonIgnore]
-    internal ImmutableHashSet<int> GroupedFields { get; init; } = ImmutableHashSet<int>.Empty;
+    internal ImmutableDictionary<int, ImmutableArray<FormulaValue>> GroupedMembers { get; init; } =
+        ImmutableDictionary<int, ImmutableArray<FormulaValue>>.Empty;
     internal int FirstCalculatedField { get; init; } = int.MaxValue;
     [JsonIgnore]
     internal ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems { get; init; } = [];
@@ -233,10 +240,16 @@ public static partial class WorkbookPivots
                 Members.Equals(key[index], FormulaValue.String(item.Name)));
     }
 
-    public static ImmutableArray<FormulaValue> MembersFor(WorkbookPivotCache cache, int field)
+    public static ImmutableArray<FormulaValue> MembersFor(WorkbookPivotCache cache, int field) =>
+        MembersFor(cache, field, includeMissing: false);
+
+    /// <summary>Optionally includes cached members without records and empty calendar buckets.</summary>
+    public static ImmutableArray<FormulaValue> MembersFor(WorkbookPivotCache cache, int field, bool includeMissing)
     {
         if (field < 0 || field >= cache.Fields.Length) throw new ArgumentOutOfRangeException(nameof(field));
+        if (includeMissing && cache.GroupedMembers.TryGetValue(field, out var members)) return members;
         return [.. cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue()).Select(record => record.Values[field])
+            .Concat(includeMissing ? cache.RetainedMembers.Where(item => item.Field == field).Select(item => item.Value) : [])
             .Concat(cache.CalculatedItems.Where(item => item.Field == field).Select(item => FormulaValue.String(item.Name))).Distinct(Members)];
     }
 
@@ -254,6 +267,14 @@ public static partial class WorkbookPivots
             ? prior.Cache : ReadSource(workbook, definition.Source);
         if (refresh && prior is not null && !cache.Fields.SequenceEqual(prior.Cache.Fields, StringComparer.OrdinalIgnoreCase))
             throw new WorksheetPivotException("源表头已更改。请重新选择源区域和字段后再刷新。");
+        if (refresh && prior is not null)
+        {
+            int otherCells = workbook.Sheets.SelectMany(item => item.PivotTables)
+                .Where(item => item.Definition.Id != definition.Id).Sum(item => CacheCellCount(item.Cache));
+            int historyBudget = MaximumWorkbookCacheCells - otherCells - CacheCellCount(cache);
+            cache = RetainMissingMembers(cache, prior.Cache, definition.MissingItemsLimit, historyBudget);
+            definition = ReconcileRefreshedMembers(definition, prior.Cache, cache);
+        }
         var dates = PrepareDates(definition.DateGroups, cache, refresh);
         if (!dates.Fields.IsEmpty)
         {
@@ -435,7 +456,8 @@ public static partial class WorkbookPivots
                 {
                     Fields = SelectFields(cache.Fields),
                     Records = [.. cache.Records.Select(record => record with { Values = SelectFields(record.Values) })],
-                    DateFields = [.. cache.DateFields.Select(Destination).Order()]
+                    DateFields = [.. cache.DateFields.Select(Destination).Order()],
+                    RetainedMembers = [.. cache.RetainedMembers.Select(item => item with { Field = Destination(item.Field) }).OrderBy(item => item.Field)]
                 };
                 var oldDefinition = definition;
                 definition = definition with
@@ -506,7 +528,7 @@ public static partial class WorkbookPivots
                     sheet.Tables.Any(item => item.Range.Intersects(pivot.Output)) ||
                     sheet.PivotTables.Take(index).Any(item => item.Output.Intersects(pivot.Output)))
                     throw new InvalidDataException("透视表的源、字段、名称或输出范围无效。");
-                total += pivot.Cache.Records.Length * pivot.Cache.Fields.Length;
+                total += CacheCellCount(pivot.Cache);
                 if (total > MaximumWorkbookCacheCells) throw new InvalidDataException("工作簿超出透视表缓存预算。");
             }
         }
@@ -522,8 +544,9 @@ public static partial class WorkbookPivots
             cache.Fields.IsDefaultOrEmpty || cache.Fields.Length != range.Right - range.Left + 1 || cache.Records.IsDefault ||
             cache.Records.Length != range.Bottom - range.Top || !Enum.IsDefined(cache.DateSystem) ||
             cache.DateFields.IsDefault || cache.DateFields.Any(field => (uint)field >= (uint)cache.Fields.Length) ||
-            cache.DateFields.Distinct().Count() != cache.DateFields.Length || !cache.GroupedFields.IsEmpty ||
-            cache.FirstCalculatedField != int.MaxValue || !cache.CalculatedItems.IsEmpty || definition.CalculatedItems.IsDefault)
+            cache.DateFields.Distinct().Count() != cache.DateFields.Length || !cache.GroupedMembers.IsEmpty ||
+            cache.FirstCalculatedField != int.MaxValue || !cache.CalculatedItems.IsEmpty || definition.CalculatedItems.IsDefault ||
+            definition.MissingItemsLimit is < 0 or > MaximumMissingItemsPerField)
             return false;
 
         var headings = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -553,7 +576,7 @@ public static partial class WorkbookPivots
                 !ValidValue(filter.Member) || filter.AllMembers && filter.Member != FormulaValue.Blank) return false;
         var captions = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var measure in definition.Measures)
-            if (measure is null || measure.Field < 0 || measure.Field >= fieldCount || layout.GroupedFields.Contains(measure.Field) ||
+            if (measure is null || measure.Field < 0 || measure.Field >= fieldCount || layout.GroupedMembers.ContainsKey(measure.Field) ||
                 !Enum.IsDefined(measure.Aggregate) ||
                 measure.Field >= layout.FirstCalculatedField && measure.Aggregate != WorkbookPivotAggregate.Sum ||
                 !ValidPivotValueDisplay(definition, measure) ||
@@ -574,6 +597,7 @@ public static partial class WorkbookPivots
             }
             previousRow = record.Row;
         }
+        if (!ValidRetainedMembers(cache, text)) return false;
         if (validateItemFormulas && !definition.CalculatedItems.IsEmpty)
         {
             try { _ = PrepareCalculatedItems(definition, cache, layout); }
@@ -620,7 +644,8 @@ public static partial class WorkbookPivots
     private static bool EqualCache(WorkbookPivotCache left, WorkbookPivotCache right)
     {
         if (!left.Fields.SequenceEqual(right.Fields) || left.Records.Length != right.Records.Length ||
-            left.DateSystem != right.DateSystem || !left.DateFields.SequenceEqual(right.DateFields)) return false;
+            left.DateSystem != right.DateSystem || !left.DateFields.SequenceEqual(right.DateFields) ||
+            !left.RetainedMembers.SequenceEqual(right.RetainedMembers)) return false;
         for (int index = 0; index < left.Records.Length; index++)
             if (left.Records[index].Row != right.Records[index].Row ||
                 !left.Records[index].Values.AsSpan().SequenceEqual(right.Records[index].Values.AsSpan())) return false;
@@ -634,6 +659,7 @@ public static partial class WorkbookPivots
         left.Filters.SequenceEqual(right.Filters) && left.CollapsedMembers.SequenceEqual(right.CollapsedMembers) &&
         EqualReportLayout(left.ReportLayout, right.ReportLayout) && EqualDateGroups(left.DateGroups, right.DateGroups) &&
         left.CalculatedFields.SequenceEqual(right.CalculatedFields) && left.CalculatedItems.SequenceEqual(right.CalculatedItems) &&
+        left.MissingItemsLimit == right.MissingItemsLimit &&
         EqualAxisOptions(left.AxisOptions, right.AxisOptions);
 
     internal static CellStyle? DisplayStyle(Worksheet sheet, CellAddress address, CellStyle? original)

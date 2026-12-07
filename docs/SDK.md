@@ -790,6 +790,19 @@ var fields = ExcelSdk.GetPivotFieldCache(session, reportId, pivotId);
 
 公式支持字段名、算术、百分号、比较、常用标量函数与对其他计算字段的引用。名称含空格或符号时用单引号包住，例如 `='Unit Cost'/Sales`。每个分组和总计先对引用源字段求和，再求公式值。横向总计继承当前显示层级的明细公式错误。排序和数值筛选使用公式的原始结果，百分比显示在此结果上继续计算。刷新沿用公式重新汇总源数据，下钻返回参与汇总的源记录。XLSX 使用原生缓存计算字段，JWORK 保存相同的定义。 [Excel 计算字段公式](https://support.microsoft.com/en-us/excel/calculate-values-in-a-pivottable)
 
+#### Excel 数据透视表无数据项目
+
+`ExcelSdk.SetPivotMissingItems` 在一次可撤销的修订中设置刷新保留数量及需要显示空项的行列字段。保留数量传入 `null` 表示自动，传入 `0` 表示刷新时清除历史。整数上限由 `WorkbookPivots.MaximumMissingItemsPerField` 提供，工作簿的缓存预算同时生效。显示设置可直接预览和应用，缓存保留规则在下一次 `RefreshPivot` 时生效。 [Excel 透视缓存](https://learn.microsoft.com/en-us/office/vba/api/excel.pivotcache.missingitemslimit) · [Excel 字段显示](https://learn.microsoft.com/en-us/office/vba/api/excel.pivotfield.showallitems)
+
+```csharp
+var pivot = ExcelSdk.GetPivotTables(session, reportId).Single();
+ExcelSdk.SetPivotMissingItems(session, reportId, pivot.Definition.Id,
+    retainPerField: 25, showItemsWithoutData: [pivot.Definition.RowFields[0]]);
+ExcelSdk.RefreshPivot(session, reportId, pivot.Definition.Id);
+```
+
+`WorkbookPivots.ConfigureMissingItems` 可设置草稿。传入空字段数组时恢复仅显示有数据的项目。通过 `WorkbookPivots.MembersFor(cache, field, includeMissing: true)` 可读取包含历史项和空日期区间的选择列表。缓存的 `RetainedMembers` 记录当前已无对应源行的字段项目，`Records` 仍是源记录快照。XLSX 与 JWORK 保留两者。空白交叉点可参与值筛选的比较，显示仍为空白，且下钻结果没有额外源行。
+
 #### Excel 数据透视表计算项
 
 `SetPivotCalculatedItem` 为源区域的零起始列索引创建或更新一个项目公式。传入 `null` 删除该项目。使用 `MovePivotCalculatedItem` 可在整张透视表的公式列表中改变求解顺序。两个计算项相交时，后求解的公式使用前面公式产生的交叉值。

@@ -38,13 +38,13 @@ internal static partial class OpenXmlFormat
                     sheet.ArrayFormulas.Any(array => array.Range.Intersects(result.Output)) ||
                     sheet.Merges.Any(merge => merge.Range.Intersects(result.Output)) ||
                     result.Definition.Source.SheetId == sheet.Id && result.Definition.Source.Range.Intersects(result.Output) ||
-                    totalCells + result.Cache.Records.Length * result.Cache.Fields.Length > WorkbookPivots.MaximumWorkbookCacheCells)
+                    totalCells + WorkbookPivots.CacheCellCount(result.Cache) > WorkbookPivots.MaximumWorkbookCacheCells)
                 {
                     if (!notices.Any(notice => notice.Code == "XLS-PIVOT-LIMITED" && notice.Location == sheetPart))
                         notices.Add(Loss("XLS-PIVOT-LIMITED", sheetPart, "不支持的透视表布局、数据源或缓存保留为原文件中的内容；可继续查看工作表中的汇总值。"));
                     continue;
                 }
-                totalCells += result.Cache.Records.Length * result.Cache.Fields.Length;
+                totalCells += WorkbookPivots.CacheCellCount(result.Cache);
                 names.Add(result.Definition.Name);
                 instances.Add(result);
             }
@@ -64,7 +64,7 @@ internal static partial class OpenXmlFormat
                 if (!caches.TryGetValue(cacheId, out var stored))
                     caches[cacheId] = stored = ReadPivotCache(package, cachePart, scope, dateSystem);
                 if (stored is null) return null;
-                var (source, cache, members, dateGroups, calculations, calculatedItems, fieldOrder) = stored;
+                var (source, cache, members, dateGroups, calculations, calculatedItems, fieldOrder, missingItemsLimit) = stored;
                 var normalized = NormalizePivotFields(table, fieldOrder);
                 if (normalized is null) return null;
                 table = normalized;
@@ -123,7 +123,7 @@ internal static partial class OpenXmlFormat
                 {
                     Filters = filters.ToImmutable(), RowTotals = across, ColumnTotals = down,
                     ReportLayout = legacy ? null : layout, DateGroups = dateGroups, CalculatedFields = calculations,
-                    CalculatedItems = calculatedItems
+                    CalculatedItems = calculatedItems, MissingItemsLimit = missingItemsLimit
                 };
                 if (ReadCollapsedPivotMembers(definition, metadata, members) is not { } collapsed ||
                     ReadPivotAxisOptions(table, definition, cache with { Fields = names }, metadata, members) is not { } options) return null;
@@ -174,7 +174,7 @@ internal static partial class OpenXmlFormat
 
     private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members,
         ImmutableArray<WorkbookPivotDateGroup> DateGroups, ImmutableArray<WorkbookPivotCalculatedField> CalculatedFields,
-        ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems, int[] FieldOrder);
+        ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems, int[] FieldOrder, int? MissingItemsLimit);
 
     private static NativePivotCache? ReadPivotCache(PackageReader package, string part, IReadOnlyDictionary<string, Worksheet> sheets,
         WorkbookDateSystem dateSystem)
@@ -188,6 +188,9 @@ internal static partial class OpenXmlFormat
             (RelationshipId(root) is { } id ? package.Related(part, "pivotCacheRecords", id) : package.Related(part, "pivotCacheRecords")) is not { } recordPart ||
             package.TryXml(recordPart) is not { } records || records.Name.LocalName != "pivotCacheRecords")
             return null;
+
+        int? missingItemsLimit = Attr(root, "missingItemsLimit") is { } limit ? Integer(limit, -1) : null;
+        if (missingItemsLimit is < 0 or > WorkbookPivots.MaximumMissingItemsPerField) return null;
 
         int sourceCount = range.Right - range.Left + 1;
         var fields = Items(Child(root, "cacheFields"), "cacheField").Take(WorkbookPivots.MaximumLayoutFields + 1).ToArray();
@@ -229,7 +232,7 @@ internal static partial class OpenXmlFormat
             if (shared is not null)
                 foreach (var entry in shared.Elements())
                 {
-                    if (++cachedMembers > WorkbookPivots.MaximumCacheCells + WorkbookPivots.MaximumFields ||
+                    if (++cachedMembers > WorkbookPivots.MaximumCacheCells * 2 + WorkbookPivots.MaximumFields ||
                         ParsePivotValue(entry, dateSystem) is not { } item) return null;
                     if (PivotFlag(Attr(entry, "f")))
                     {
@@ -274,6 +277,21 @@ internal static partial class OpenXmlFormat
             data.Add(new(row, values.MoveToImmutable()));
         }
         if (row != range.Bottom || ReadPivotCalculatedItems(root, members, marked) is not { } calculatedItems) return null;
+        var comparer = new WorkbookPivots.MemberComparer();
+        var retained = ImmutableArray.CreateBuilder<WorkbookPivotMember>();
+        for (int field = 0; field < sourceCount; field++)
+        {
+            if (members[field].Length == 0) continue;
+            var known = data.Select(record => record.Values[field]).ToHashSet(comparer);
+            known.UnionWith(calculatedItems.Where(item => item.Field == field).Select(item => FormulaValue.String(item.Name)));
+            foreach (var value in members[field])
+                if (known.Add(value))
+                {
+                    if (retained.Count == WorkbookPivots.MaximumCacheCells) return null;
+                    retained.Add(new(field, value));
+                }
+        }
+
         int virtualField = sourceCount;
         foreach (var group in dateGroups)
         {
@@ -281,7 +299,7 @@ internal static partial class OpenXmlFormat
             var labels = group.SavedMembers!.Labels;
             cachedMembers += labels.Length;
             cacheText += labels.Sum(label => label.Length);
-            if (cachedMembers > WorkbookPivots.MaximumCacheCells + WorkbookPivots.MaximumLayoutFields ||
+            if (cachedMembers > WorkbookPivots.MaximumCacheCells * 2 + WorkbookPivots.MaximumLayoutFields ||
                 cacheText > WorkbookPivots.MaximumCacheText) return null;
             members[index] = [.. labels.Select(FormulaValue.String)];
         }
@@ -289,9 +307,9 @@ internal static partial class OpenXmlFormat
         for (int field = calendars.Length; field < members.Length; field++) members[field] = [];
         var snapshot = new WorkbookPivotCache([.. fields.Take(sourceCount).Select(field => Attr(field, "name") ?? "")], data.ToImmutable())
         {
-            DateSystem = dateSystem, DateFields = [.. dateFields.Order()]
+            DateSystem = dateSystem, DateFields = [.. dateFields.Order()], RetainedMembers = retained.ToImmutable()
         };
-        return new(new(source.Id, range), snapshot, members, dateGroups, calculations.ToImmutable(), calculatedItems, mapping);
+        return new(new(source.Id, range), snapshot, members, dateGroups, calculations.ToImmutable(), calculatedItems, mapping, missingItemsLimit);
     }
 
     private static XElement? NormalizePivotFields(XElement table, int[] mapping)

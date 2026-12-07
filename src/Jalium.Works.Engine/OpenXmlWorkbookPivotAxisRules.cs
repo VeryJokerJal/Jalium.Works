@@ -26,10 +26,12 @@ internal static partial class OpenXmlFormat
         var axis = definition.RowFields.Concat(definition.ColumnFields).ToHashSet();
         var sorts = ImmutableArray.CreateBuilder<WorkbookPivotSort>();
         var hidden = ImmutableArray.CreateBuilder<WorkbookPivotMember>();
+        var showAll = ImmutableArray.CreateBuilder<int>();
         for (int field = 0; field < metadata.Length; field++)
         {
             var pivotField = metadata[field];
             if (!axis.Contains(field)) continue;
+            if (PivotDefaultOn(Attr(pivotField, "showAll"))) showAll.Add(field);
             foreach (var item in Items(Child(pivotField, "items"), "item"))
             {
                 if (!PivotFlag(Attr(item, "h")) || Attr(item, "t") is not (null or "data")) continue;
@@ -136,7 +138,7 @@ internal static partial class OpenXmlFormat
         {
             Sorts = sorts.ToImmutable(), LabelFilters = labels.ToImmutable(), DateFilters = dates.ToImmutable(),
             ValueFilters = [.. values.OrderBy(item => item.Order < 0 ? int.MaxValue : item.Order).Select(item => item.Rule)],
-            HiddenMembers = hidden.ToImmutable()
+            HiddenMembers = hidden.ToImmutable(), ShowItemsWithoutData = showAll.ToImmutable()
         };
     }
 

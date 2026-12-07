@@ -7,7 +7,8 @@ namespace Jalium.Works.Engine;
 public static partial class WorkbookPivots
 {
     private sealed record FilteredPivotRecords(ImmutableArray<WorkbookPivotSourceRecord> Rows,
-        ImmutableArray<WorkbookPivotSourceRecord> Columns, ImmutableArray<WorkbookPivotSourceRecord> Values);
+        ImmutableArray<WorkbookPivotSourceRecord> Columns, ImmutableArray<WorkbookPivotSourceRecord> Values,
+        PivotMissingAxis? RowDomain, PivotMissingAxis? ColumnDomain);
 
     private static FilteredPivotRecords ApplyPivotFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
         PivotCalculatedFields calculations, ImmutableArray<PivotItemFormula> items, WorkbookPivotNativeView? view)
@@ -20,7 +21,8 @@ public static partial class WorkbookPivots
         var initial = source.Where(MatchesLabels).ToImmutableArray();
         if (!items.IsEmpty)
             initial = initial.AddRange(ProjectCalculatedItemRecords(definition, cache, [.. source], items, calculations, view, Visible));
-        var filtered = new FilteredPivotRecords(initial, initial, initial);
+        var filtered = new FilteredPivotRecords(initial, initial, initial,
+            MissingAxis(definition.RowFields), MissingAxis(definition.ColumnFields));
         if (options is null || options.ValueFilters.IsEmpty) return filtered;
 
         var measures = definition.Measures.ToDictionary(measure => Caption(measure, cache.Fields), StringComparer.OrdinalIgnoreCase);
@@ -31,15 +33,27 @@ public static partial class WorkbookPivots
             var fields = axis[..(axis.IndexOf(rule.Field) + 1)];
             var scores = PivotScores(filtered.Values, fields, calculations.Measure(measures[rule.Measure]));
             var domain = row ? filtered.Rows : filtered.Columns;
-            if (domain != filtered.Values)
+            var missing = row ? filtered.RowDomain : filtered.ColumnDomain;
+            if (missing is not null)
+                foreach (var key in missing.Paths(fields.Length)) scores.TryAdd(key, FormulaValue.Blank);
+            else if (domain != filtered.Values)
                 foreach (var record in domain) scores.TryAdd(PivotKey(record, fields), FormulaValue.Blank);
             var accepted = AcceptedPivotItems(scores, rule);
+            missing?.Restrict(fields.Length, accepted);
             bool Allowed(WorkbookPivotSourceRecord record) => accepted.Contains(PivotKey(record, fields));
             // Axis items surviving their own rules can have no contributing records on the opposite axis.
-            filtered = new(row ? [.. filtered.Rows.Where(Allowed)] : filtered.Rows,
-                row ? filtered.Columns : [.. filtered.Columns.Where(Allowed)], [.. filtered.Values.Where(Allowed)]);
+            filtered = filtered with
+            {
+                Rows = row && missing is null ? [.. filtered.Rows.Where(Allowed)] : filtered.Rows,
+                Columns = !row && missing is null ? [.. filtered.Columns.Where(Allowed)] : filtered.Columns,
+                Values = [.. filtered.Values.Where(Allowed)]
+            };
         }
         return filtered;
+
+        PivotMissingAxis? MissingAxis(ImmutableArray<int> fields) =>
+            options is not null && fields.Any(options.ShowItemsWithoutData.Contains)
+                ? new(fields, options.ShowItemsWithoutData, cache, initial, Visible) : null;
 
         bool MatchesLabels(WorkbookPivotSourceRecord record)
         {

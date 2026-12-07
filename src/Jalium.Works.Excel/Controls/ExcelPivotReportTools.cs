@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Globalization;
 using Jalium.UI;
 using Jalium.Works.Engine;
 
@@ -9,6 +10,9 @@ public partial class ExcelEditor
     private sealed partial class PivotTools
     {
         private static readonly string[] ReportForms = ["紧凑形式", "大纲形式", "表格形式"];
+        private static readonly string[] RetentionModes = ["自动", "不保留", "最大", "自定义"];
+        private int _retentionIndex;
+        private string _retentionCount = "";
         private WorkbookPivotReportLayout? _savedReportLayout;
         private int _reportFormIndex = (int)WorkbookPivotReportForm.Tabular;
         private int _reportSubtotalIndex;
@@ -28,6 +32,49 @@ public partial class ExcelEditor
         public IReadOnlyList<string> ReportLayouts => ReportForms;
         public bool CanRepeatReportLabels => ReportFormIndex != (int)WorkbookPivotReportForm.Compact;
         public bool CanPlaceSubtotalAbove => ReportFormIndex != (int)WorkbookPivotReportForm.Tabular;
+
+        public IReadOnlyList<string> CacheRetentionModes => RetentionModes;
+        public Visibility CacheRetentionCountVisibility => UiState.Visible(CacheRetentionIndex == 3);
+        public int CacheRetentionIndex
+        {
+            get => _retentionIndex;
+            set
+            {
+                if ((uint)value >= RetentionModes.Length || !Set(ref _retentionIndex, value)) return;
+                Notify(nameof(CacheRetentionCountVisibility));
+                ClearPivotPreview();
+                Status = "";
+            }
+        }
+
+        public string CacheRetentionCount
+        {
+            get => _retentionCount;
+            set
+            {
+                if (!Set(ref _retentionCount, value)) return;
+                ClearPivotPreview();
+                Status = "";
+            }
+        }
+
+        private void ResetMissingItems(int? limit)
+        {
+            Set(ref _retentionIndex, limit switch { null => 0, 0 => 1, WorkbookPivots.MaximumMissingItemsPerField => 2, _ => 3 },
+                nameof(CacheRetentionIndex));
+            Set(ref _retentionCount, _retentionIndex == 3 ? limit!.Value.ToString(CultureInfo.InvariantCulture) : "", nameof(CacheRetentionCount));
+            Notify(nameof(CacheRetentionCountVisibility));
+        }
+
+        private int? DraftMissingItemsLimit() => CacheRetentionIndex switch
+        {
+            0 => null,
+            1 => 0,
+            2 => WorkbookPivots.MaximumMissingItemsPerField,
+            _ => int.TryParse(CacheRetentionCount.Trim(), NumberStyles.None, CultureInfo.InvariantCulture, out int count) &&
+                count is >= 0 and <= WorkbookPivots.MaximumMissingItemsPerField
+                ? count : throw new WorksheetPivotException("请输入 0 到 1,048,576 之间的每字段保留项目数。")
+        };
 
         public int ReportFormIndex
         {

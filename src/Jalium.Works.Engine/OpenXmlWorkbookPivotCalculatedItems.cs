@@ -43,12 +43,11 @@ internal static partial class OpenXmlFormat
                             new XElement(S + "x", new XAttribute("v", members[item.Field][FormulaValue.String(item.Name)])))
                     ])))));
 
-    private static XElement MarkCalculatedCacheItems(XElement shared, HashSet<FormulaValue>? items)
+    private static void MarkCalculatedCacheItems(XElement shared, HashSet<FormulaValue>? items)
     {
-        if (items is null) return shared;
+        if (items is null) return;
         foreach (var member in shared.Elements(S + "s"))
             if (Attr(member, "v") is { } label && items.Contains(FormulaValue.String(label)))
                 member.SetAttributeValue("f", 1);
-        return shared;
     }
 }

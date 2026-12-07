@@ -4148,6 +4148,9 @@
                           <sdk:WorkButton Height="31" Padding="8,0" Margin="6,0,0,0" Content="恢复隐藏项目"
                                           Visibility="{Binding Pivots.RestoreItemsVisibility}" Command="{Binding Pivots.RestorePivotItems}" />
                         </StackPanel>
+                        <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,9,0,0" Padding="0,8,0,0">
+                          <CheckBox Content="显示无数据的项目" IsChecked="{Binding Pivots.ShowItemsWithoutData, Mode=TwoWay}" />
+                        </Border>
                       </StackPanel>
                     </Border>
                     <Border Visibility="{Binding Pivots.ReportOptionsVisibility}" Background="{DynamicResource Works.Paper}"
@@ -4173,6 +4176,22 @@
                         </Grid>
                         <CheckBox Content="重复项目标签" IsThreeState="True" IsChecked="{Binding Pivots.RepeatReportLabels, Mode=TwoWay}"
                                   IsEnabled="{Binding Pivots.CanRepeatReportLabels}" />
+                        <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Margin="0,9,0,0" Padding="0,8,0,0">
+                          <StackPanel>
+                            <TextBlock Style="{StaticResource Works.GroupLabel}" Text="刷新时保留的项目数" Margin="0,0,0,4" />
+                            <Grid>
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33"
+                                        ItemsSource="{Binding Pivots.CacheRetentionModes}" SelectedIndex="{Binding Pivots.CacheRetentionIndex, Mode=TwoWay}"
+                                        ToolTip="保留源区域中已删除的项目。应用设置后，下次刷新时生效。"
+                                        automation:AutomationProperties.Name="透视表每字段保留的项目数" />
+                              <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="33" Width="116" Margin="7,0,0,0"
+                                       MaxLength="7" PlaceholderText="每字段数量" Visibility="{Binding Pivots.CacheRetentionCountVisibility}"
+                                       Text="{Binding Pivots.CacheRetentionCount, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                       automation:AutomationProperties.Name="自定义每字段保留项目数" />
+                            </Grid>
+                          </StackPanel>
+                        </Border>
                       </StackPanel>
                     </Border>
                     <DockPanel Margin="0,0,0,5" LastChildFill="True">

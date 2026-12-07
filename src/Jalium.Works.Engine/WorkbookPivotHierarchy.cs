@@ -80,7 +80,7 @@ public static partial class WorkbookPivots
         var definition = table.Definition;
         if (!BranchFields(definition).Contains(edit.Field))
             throw new WorksheetPivotException("请选择有下级字段的行或列分组。");
-        var available = MembersFor(LayoutCache(definition, table.Cache), edit.Field);
+        var available = MembersFor(LayoutCache(definition, table.Cache), edit.Field, ShowsMissingMembers(definition, edit.Field));
         if (edit.Member is { } single && !available.Contains(single, Members))
             throw new WorksheetPivotException("找不到要展开或折叠的透视表成员。");
         var prior = definition.CollapsedMembers;
@@ -106,7 +106,7 @@ public static partial class WorkbookPivots
         HashSet<FormulaValue> Available(int field)
         {
             if (!available.TryGetValue(field, out var values))
-                available.Add(field, values = MembersFor(cache, field).ToHashSet(Members));
+                available.Add(field, values = MembersFor(cache, field, ShowsMissingMembers(definition, field)).ToHashSet(Members));
             return values;
         }
     }
@@ -135,7 +135,7 @@ public static partial class WorkbookPivots
         if (collapsed.Any(item => item is null || !fields.Contains(item.Field) || !ValidValue(item.Value))) return false;
         var byField = CollapsedByField(collapsed);
         return byField.Sum(field => field.Value.Count) == collapsed.Length &&
-            byField.All(field => field.Value.IsSubsetOf(MembersFor(cache, field.Key)));
+            byField.All(field => field.Value.IsSubsetOf(MembersFor(cache, field.Key, ShowsMissingMembers(definition, field.Key))));
     }
 
     private static WorkbookPivotNativeView? CompatibleNativeView(WorkbookPivotTable? pivot, WorkbookPivotDefinition definition)

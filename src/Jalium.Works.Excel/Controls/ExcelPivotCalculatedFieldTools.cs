@@ -133,7 +133,7 @@ public partial class ExcelEditor
             int preferred = preferSelection && FieldSelection is { } selected && HasField(selected) ? _fieldLayout.FieldAt(selected) : current;
             var fields = _cache is { } source ? _fieldLayout.Rows.Concat(_fieldLayout.Columns)
                 .Concat(_calculatedItems.Select(item => item.Field)).Where(field => (uint)field < (uint)source.Fields.Length &&
-                    _fieldCache?.GroupedFields.Contains(field) != true && _fieldLayout.Filters.All(filter => filter.Field != field))
+                    _fieldCache?.GroupedMembers.ContainsKey(field) != true && _fieldLayout.Filters.All(filter => filter.Field != field))
                 .Distinct().ToImmutableArray() : [];
             var labels = fields.Select(field => (_fieldLayout.Rows.Contains(field) ? "行 · " :
                 _fieldLayout.Columns.Contains(field) ? "列 · " : "") + _cache!.Fields[field]).ToImmutableArray();
@@ -179,7 +179,7 @@ public partial class ExcelEditor
         private ImmutableArray<string> OwnerReferences(WorkbookPivotCalculatedItem? selected)
         {
             if (_fieldCache is not { } cache || OwnerField < 0) return [];
-            return [.. WorkbookPivots.MembersFor(cache, OwnerField).Select(WorkbookPivots.ItemOperandName)
+            return [.. WorkbookPivots.MembersFor(cache, OwnerField, includeMissing: true).Select(WorkbookPivots.ItemOperandName)
                 .Where(name => !string.Equals(name, selected?.Name, StringComparison.OrdinalIgnoreCase))];
         }
 

@@ -81,7 +81,7 @@ public static partial class WorkbookPivots
                 if ((uint)level < (uint)key.Length) field = definition.RowFields[level];
             }
         }
-        return state.LayoutCache.DateFields.Contains(field) && !state.LayoutCache.GroupedFields.Contains(field)
+        return state.LayoutCache.DateFields.Contains(field) && !state.LayoutCache.GroupedMembers.ContainsKey(field)
             ? value.Number == Math.Truncate(value.Number) ? CellNumberFormat.Date : CellNumberFormat.DateTime : null;
     }
 

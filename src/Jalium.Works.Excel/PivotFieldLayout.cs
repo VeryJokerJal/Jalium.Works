@@ -68,7 +68,7 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
 
         if (to.Area == PivotFieldArea.Value)
         {
-            if (cache.GroupedFields.Contains(field)) throw new WorksheetPivotException("日期分组可放入行、列或筛选区域。");
+            if (cache.GroupedMembers.ContainsKey(field)) throw new WorksheetPivotException("日期分组可放入行、列或筛选区域。");
             var measure = value ?? new WorkbookPivotMeasure(field, DefaultAggregate(cache, field));
             int duplicate = value is null
                 ? Find(layout.Values, candidate => candidate.Field == field && candidate.Aggregate == measure.Aggregate) : -1;
@@ -176,7 +176,7 @@ public sealed record PivotFieldLayout(ImmutableArray<int> Rows, ImmutableArray<i
             RowFields = Rows, ColumnFields = Columns, Measures = Values, Filters = Filters,
             ReportLayout = WorkbookPivots.RetainReportLayout(definition.ReportLayout, Rows)
         };
-        var fields = cache.GroupedFields.IsEmpty && cache.FirstCalculatedField == int.MaxValue
+        var fields = cache.GroupedMembers.IsEmpty && cache.FirstCalculatedField == int.MaxValue
             ? WorkbookPivots.LayoutCache(updated, cache) : cache;
         return updated with
         {

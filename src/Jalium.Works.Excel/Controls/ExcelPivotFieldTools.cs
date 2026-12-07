@@ -227,7 +227,7 @@ public partial class ExcelEditor
             {
                 _memberCache = cache;
                 _memberField = filter.Field;
-                _memberValues = WorkbookPivots.MembersFor(cache, filter.Field);
+                _memberValues = WorkbookPivots.MembersFor(cache, filter.Field, includeMissing: true);
             }
             int index = -1;
             if (!filter.AllMembers)

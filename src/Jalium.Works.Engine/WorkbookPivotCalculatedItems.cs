@@ -88,7 +88,7 @@ public static partial class WorkbookPivots
         if (items.IsEmpty) return [];
         if (definition.Measures.Any(measure => measure.Aggregate == WorkbookPivotAggregate.Average))
             throw new WorksheetPivotException("包含计算项的透视表支持求和与计数。请先更改平均值字段的汇总方式。");
-        if (items.Any(item => item is null || (uint)item.Field >= (uint)raw.Fields.Length || layout.GroupedFields.Contains(item.Field) ||
+        if (items.Any(item => item is null || (uint)item.Field >= (uint)raw.Fields.Length || layout.GroupedMembers.ContainsKey(item.Field) ||
             !ValidCalculatedName(item.Name) || item.Formula is null))
             throw new WorksheetPivotException("计算项需要一个有效的未分组源字段、唯一名称和公式。");
         if (definition.Filters.Any(filter => items.Any(item => item.Field == filter.Field)))
@@ -100,7 +100,7 @@ public static partial class WorkbookPivots
         foreach (int field in items.Select(item => item.Field).Distinct())
         {
             var domain = new Dictionary<string, FormulaValue>(StringComparer.OrdinalIgnoreCase);
-            foreach (var value in MembersFor(raw, field)) domain.TryAdd(ItemOperandName(value), value);
+            foreach (var value in MembersFor(raw, field, includeMissing: true)) domain.TryAdd(ItemOperandName(value), value);
             domains.Add(field, domain);
         }
 

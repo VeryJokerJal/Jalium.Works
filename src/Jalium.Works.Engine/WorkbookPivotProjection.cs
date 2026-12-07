@@ -35,10 +35,8 @@ public static partial class WorkbookPivots
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
         var filtered = ApplyPivotFilters(definition, cache, calculations, items, view);
-        if (filtered.Rows != filtered.Values)
-            foreach (var record in filtered.Rows) rows.Index(record);
-        if (filtered.Columns != filtered.Values)
-            foreach (var record in filtered.Columns) columns.Index(record);
+        PopulateAxis(rows, filtered.Rows, filtered.RowDomain, definition.RowFields.Length);
+        PopulateAxis(columns, filtered.Columns, filtered.ColumnDomain, definition.ColumnFields.Length);
         var records = filtered.Values.Select(record => (Source: record, Row: rows.Index(record), Column: columns.Index(record))).ToArray();
 
         int labels = LabelColumnsFor(definition);
@@ -167,6 +165,14 @@ public static partial class WorkbookPivots
         return new(new(range, [.. data.Select(row => row.ToImmutableArray())]), rowGroups, columnGroups, rowLines,
             filterRows, firstHeader, headerRows, labels, points, cache, filtered.Values);
 
+        void PopulateAxis(GroupAxis axis, ImmutableArray<WorkbookPivotSourceRecord> source, PivotMissingAxis? missing, int depth)
+        {
+            if (missing is not null)
+                foreach (var key in missing.Paths(depth, collapsed)) axis.Index(key);
+            else if (source != filtered.Values)
+                foreach (var record in source) axis.Index(record);
+        }
+
         void RetainAcrossErrors(int measure, PivotAxisRollups rollups, PivotCalculatedFields.MeasurePlan evaluator)
         {
             // Excel carries errors in a displayed row's across-column total into its parent totals.
@@ -276,7 +282,11 @@ public static partial class WorkbookPivots
                 values.Add(value);
                 if (_collapsed.TryGetValue(field, out var members) && members.Contains(value)) break;
             }
-            var key = values.ToImmutable();
+            return Index(values.ToImmutable());
+        }
+
+        internal int Index(ImmutableArray<FormulaValue> key)
+        {
             if (_indices.TryGetValue(key, out int index)) return index;
             index = Groups.Count;
             Groups.Add(new(key));

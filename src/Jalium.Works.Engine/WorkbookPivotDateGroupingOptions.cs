@@ -18,7 +18,7 @@ public static partial class WorkbookPivots
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(cache);
-        if ((uint)sourceField >= (uint)cache.Fields.Length || !cache.GroupedFields.IsEmpty || definition.DateGroups.IsDefault)
+        if ((uint)sourceField >= (uint)cache.Fields.Length || !cache.GroupedMembers.IsEmpty || definition.DateGroups.IsDefault)
             throw new WorksheetPivotException("请选择有效的透视表日期源字段。");
         if (grouping is { } choice && (choice.Units.IsDefaultOrEmpty || choice.Units.Any(unit => !Enum.IsDefined(unit)) ||
             choice.Units.Distinct().Count() != choice.Units.Length || choice.DayInterval is < 1 or > 32767 ||

@@ -36,8 +36,11 @@ public sealed record WorkbookPivotAxisOptions
     public ImmutableArray<WorkbookPivotDateFilter> DateFilters { get; init; } = [];
     public ImmutableArray<WorkbookPivotValueFilter> ValueFilters { get; init; } = [];
     public ImmutableArray<WorkbookPivotMember> HiddenMembers { get; init; } = [];
+    /// <summary>Row and column fields that display members without matching records.</summary>
+    public ImmutableArray<int> ShowItemsWithoutData { get; init; } = [];
 
-    internal bool IsEmpty => Sorts.IsEmpty && LabelFilters.IsEmpty && DateFilters.IsEmpty && ValueFilters.IsEmpty && HiddenMembers.IsEmpty;
+    internal bool IsEmpty => Sorts.IsEmpty && LabelFilters.IsEmpty && DateFilters.IsEmpty && ValueFilters.IsEmpty &&
+        HiddenMembers.IsEmpty && ShowItemsWithoutData.IsEmpty;
 }
 
 public static partial class WorkbookPivots
@@ -51,6 +54,9 @@ public static partial class WorkbookPivots
             options.HiddenMembers.IsDefault || options.HiddenMembers.Length > MaximumCacheCells) return false;
 
         var axis = definition.RowFields.Concat(definition.ColumnFields).ToHashSet();
+        if (options.ShowItemsWithoutData.IsDefault || options.ShowItemsWithoutData.Length > axis.Count ||
+            options.ShowItemsWithoutData.Distinct().Count() != options.ShowItemsWithoutData.Length ||
+            options.ShowItemsWithoutData.Any(field => !axis.Contains(field))) return false;
         var names = definition.Measures.Select(measure => Caption(measure, cache.Fields)).ToHashSet(StringComparer.OrdinalIgnoreCase);
         var fields = new HashSet<int>();
         foreach (var sort in options.Sorts)
@@ -72,7 +78,7 @@ public static partial class WorkbookPivots
                 return false;
         foreach (var filter in options.DateFilters)
             if (filter is null || !axis.Contains(filter.Field) || !cache.DateFields.Contains(filter.Field) ||
-                cache.GroupedFields.Contains(filter.Field) || !fields.Add(filter.Field) || !IsComparisonOperator(filter.Operator) ||
+                cache.GroupedMembers.ContainsKey(filter.Field) || !fields.Add(filter.Field) || !IsComparisonOperator(filter.Operator) ||
                 !ValidDateBound(filter.Value, cache.DateSystem) || IsRangeOperator(filter.Operator) != (filter.Upper is not null) ||
                 filter.Upper is { } upper && (!ValidDateBound(upper, cache.DateSystem) || upper < filter.Value) ||
                 filter.WholeDays && (filter.Value.TimeOfDay != TimeSpan.Zero || filter.Upper?.TimeOfDay > TimeSpan.Zero))
@@ -130,7 +136,8 @@ public static partial class WorkbookPivots
                 !a.OppositeAxisPath.SequenceEqual(b.OppositeAxisPath, Members)) return false;
         }
         return left.LabelFilters.SequenceEqual(right.LabelFilters) && left.DateFilters.SequenceEqual(right.DateFilters) &&
-            left.ValueFilters.SequenceEqual(right.ValueFilters) && left.HiddenMembers.SequenceEqual(right.HiddenMembers);
+            left.ValueFilters.SequenceEqual(right.ValueFilters) && left.HiddenMembers.SequenceEqual(right.HiddenMembers) &&
+            left.ShowItemsWithoutData.SequenceEqual(right.ShowItemsWithoutData);
     }
 
     private static WorkbookPivotAxisOptions? RetainGroupedAxisMembers(WorkbookPivotDefinition definition, PivotDateLayout dates)
@@ -172,11 +179,12 @@ public static partial class WorkbookPivots
             LabelFilters = [.. settings.LabelFilters.Where(filter => Placed(filter.Field))
                 .Select(filter => filter with { Field = destination(filter.Field) })],
             DateFilters = [.. settings.DateFilters.Where(filter => Placed(filter.Field) && cache.DateFields.Contains(destination(filter.Field)) &&
-                !cache.GroupedFields.Contains(destination(filter.Field))).Select(filter => filter with { Field = destination(filter.Field) })],
+                !cache.GroupedMembers.ContainsKey(destination(filter.Field))).Select(filter => filter with { Field = destination(filter.Field) })],
             ValueFilters = [.. settings.ValueFilters.Where(filter => Placed(filter.Field) && names.Contains(filter.Measure))
                 .Select(filter => filter with { Field = destination(filter.Field) })],
             HiddenMembers = [.. settings.HiddenMembers.Where(item => Placed(item.Field))
-                .Select(item => item with { Field = destination(item.Field) })]
+                .Select(item => item with { Field = destination(item.Field) })],
+            ShowItemsWithoutData = [.. settings.ShowItemsWithoutData.Where(Placed).Select(destination)]
         };
         return retained.IsEmpty ? null : retained;
 

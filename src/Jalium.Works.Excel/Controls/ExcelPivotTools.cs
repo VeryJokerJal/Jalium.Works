@@ -290,7 +290,7 @@ public partial class ExcelEditor
             {
                 RowTotals = RowTotals, ColumnTotals = ColumnTotals, ReportLayout = DraftReportLayout(),
                 CollapsedMembers = _draftCollapsed, DateGroups = _dateGroups, AxisOptions = _axisOptions,
-                CalculatedFields = _calculatedFields, CalculatedItems = _calculatedItems
+                CalculatedFields = _calculatedFields, CalculatedItems = _calculatedItems, MissingItemsLimit = DraftMissingItemsLimit()
             };
             return _fieldLayout.ApplyTo(definition, _fieldCache!);
         }

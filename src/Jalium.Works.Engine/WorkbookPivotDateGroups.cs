@@ -53,7 +53,7 @@ public static partial class WorkbookPivots
         if (groups.IsEmpty) return new(cache, []);
         if (cache.Fields.IsDefaultOrEmpty || cache.Records.IsDefault ||
             groups.Length > MaximumFields || cache.Fields.Length + groups.Count(item => item is { InSourceField: false }) > MaximumLayoutFields ||
-            !cache.GroupedFields.IsEmpty || !Enum.IsDefined(cache.DateSystem))
+            !cache.GroupedMembers.IsEmpty || !Enum.IsDefined(cache.DateSystem))
             throw new WorksheetPivotException("透视表日期分组超出字段范围。");
 
         var fieldNames = cache.Fields.ToBuilder();
@@ -111,7 +111,8 @@ public static partial class WorkbookPivots
         return new(cache with
         {
             Fields = fieldNames.ToImmutable(), Records = values.MoveToImmutable(),
-            GroupedFields = effective.Select(field => field.Index).ToImmutableHashSet()
+            GroupedMembers = effective.ToImmutableDictionary(field => field.Index,
+                field => field.Members.Labels.Select(FormulaValue.String).ToImmutableArray())
         }, effective);
     }
 

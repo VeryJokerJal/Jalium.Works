@@ -49,6 +49,26 @@ public partial class ExcelEditor
             private set { if (Set(ref _rulesOpen, value)) Notify(nameof(AxisRuleCardVisibility)); }
         }
 
+        public bool? ShowItemsWithoutData
+        {
+            get => _axisOptions?.ShowItemsWithoutData.Contains(_ruleField) == true;
+            set
+            {
+                if (value is not { } show || _ruleField < 0 || show == ShowItemsWithoutData) return;
+                var options = _axisOptions ?? new();
+                try
+                {
+                    var fields = show ? options.ShowItemsWithoutData.Add(_ruleField) : options.ShowItemsWithoutData.Remove(_ruleField);
+                    PublishAxisDraft(options with { ShowItemsWithoutData = fields }, "应用布局以更新无数据的项目。");
+                }
+                catch (WorksheetPivotException error)
+                {
+                    Notify(nameof(ShowItemsWithoutData));
+                    Status = error.Message;
+                }
+            }
+        }
+
         public bool SortRuleMode => _ruleMode == 0;
         public bool LabelRuleMode => _ruleMode == 1;
         public bool ValueRuleMode => _ruleMode == 2;
@@ -119,6 +139,7 @@ public partial class ExcelEditor
         private void ResetAxisDraft(WorkbookPivotDefinition? definition)
         {
             _axisOptions = definition?.AxisOptions;
+            ResetMissingItems(definition?.MissingItemsLimit);
             _rulesLayout = _fieldLayout;
             _ruleField = -1;
             AxisRulesOpen = false;
@@ -156,7 +177,7 @@ public partial class ExcelEditor
                 ReadAxisRule();
             }
             Notify(nameof(RuleContext)); Notify(nameof(AxisRuleContextVisibility)); Notify(nameof(AxisRuleCardVisibility));
-            Notify(nameof(HasRuleMeasures)); Notify(nameof(RestoreItemsVisibility));
+            Notify(nameof(HasRuleMeasures)); Notify(nameof(RestoreItemsVisibility)); Notify(nameof(ShowItemsWithoutData));
             AxisRules.Requery(); SetAxisRule.Requery(); RestorePivotItems.Requery();
         }
 
@@ -188,7 +209,7 @@ public partial class ExcelEditor
                 var date = _axisOptions?.DateFilters.FirstOrDefault(item => item.Field == _ruleField);
                 var value = _axisOptions?.ValueFilters.FirstOrDefault(item => item.Field == _ruleField);
                 _isDateRule = _ruleField >= 0 && label is null && _fieldCache is { } cache &&
-                    cache.DateFields.Contains(_ruleField) && !cache.GroupedFields.Contains(_ruleField);
+                    cache.DateFields.Contains(_ruleField) && !cache.GroupedMembers.ContainsKey(_ruleField);
 
                 Notify(nameof(SortRuleMode)); Notify(nameof(LabelRuleMode)); Notify(nameof(ValueRuleMode));
                 Notify(nameof(LabelRuleTitle)); Notify(nameof(RuleConditions));

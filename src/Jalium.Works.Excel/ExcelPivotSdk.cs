@@ -115,7 +115,19 @@ public static partial class ExcelSdk
         return SetPivot(session, sheetId, pivot.Definition with { CalculatedItems = moved }, snapshot.Revision);
     }
 
-    /// <summary>Replaces the row and column sort and filter settings in one revision. Pass null to clear those settings.</summary>
+    /// <summary>Sets member retention for the next refresh and the row or column fields that display missing entries.</summary>
+    public static EditResult SetPivotMissingItems(WorksSession session, Guid sheetId, Guid pivotId, int? retainPerField,
+        ImmutableArray<int> showItemsWithoutData, long? expectedRevision = null)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var snapshot = session.GetSnapshot(expectedRevision);
+        if (snapshot.Document is not WorkbookDocument workbook) throw new ArgumentException("当前文档不是工作簿。", nameof(session));
+        var pivot = WorkbookPivots.Find(workbook, sheetId, pivotId);
+        var revised = WorkbookPivots.ConfigureMissingItems(pivot.Definition, retainPerField, showItemsWithoutData);
+        return SetPivot(session, sheetId, revised, snapshot.Revision);
+    }
+
+    /// <summary>Replaces the row and column sort, filter and item display settings in one revision.</summary>
     public static EditResult SetPivotAxisOptions(WorksSession session, Guid sheetId, Guid pivotId, WorkbookPivotAxisOptions? options,
         long? expectedRevision = null)
     {
