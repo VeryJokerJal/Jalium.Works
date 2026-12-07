@@ -567,10 +567,13 @@ public partial class PowerPointEditor : DocumentPane
             ChangeSlide(slide with { Background = value });
     }
 
-    /// <summary>Starts the presentation in the editor's audience view.</summary>
+    /// <summary>Starts a full-screen presentation at the current slide.</summary>
     public void StartSlideShow() => Present(split: false);
 
-    private void Present(bool split, bool rehearse = false)
+    /// <summary>Starts the presentation at the current slide in a resizable audience window.</summary>
+    public void StartSlideShowInWindow() => Present(split: false, windowed: true);
+
+    private void Present(bool split, bool rehearse = false, bool windowed = false)
     {
         if (_show is { } existing)
         {
@@ -589,7 +592,7 @@ public partial class PowerPointEditor : DocumentPane
         {
             _tools.Media.Close();
             var baseline = session.Snapshot;
-            var show = new SlideShowSession(owner, deck, _index, split, Report, rehearse ? ApplyRehearsal : null);
+            var show = new SlideShowSession(owner, deck, _index, split, windowed, Report, rehearse ? ApplyRehearsal : null);
             _show = show;
             show.Closed += ShowClosed;
             show.Show();
@@ -751,7 +754,8 @@ public partial class PowerPointEditor : DocumentPane
             CopyPictureCommand = new(owner.CopyPicture, () => owner.RasterPicture is not null);
             ToggleReadingOrderCommand = new(owner.ToggleReadingOrder, () => owner._accessibilityPane is not null && owner.CurrentSlide is not null);
             DeleteObjectCommand = new(() => owner.DeleteObject(null, EventArgs.Empty), () => owner.CanEdit && owner.SelectedObject is not null);
-            PlayCommand = new(() => owner.Present(split: false));
+            PlayCommand = new(owner.StartSlideShow);
+            PlayWindowCommand = new(owner.StartSlideShowInWindow);
             PresenterCommand = new(() => owner.Present(split: true));
             RehearseCommand = new(() => owner.Present(split: true, rehearse: true), () => owner.CanEdit);
         }
@@ -801,6 +805,7 @@ public partial class PowerPointEditor : DocumentPane
         public WorksCommand ToggleReadingOrderCommand { get; }
         public WorksCommand DeleteObjectCommand { get; }
         public WorksCommand PlayCommand { get; }
+        public WorksCommand PlayWindowCommand { get; }
         public WorksCommand PresenterCommand { get; }
         public WorksCommand RehearseCommand { get; }
         public SearchTools Search { get; }

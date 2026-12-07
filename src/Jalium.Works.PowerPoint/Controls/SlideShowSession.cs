@@ -10,14 +10,21 @@ using Jalium.Works.Engine;
 
 namespace Jalium.Works.PowerPoint;
 
+[TemplatePart(Name = "PART_ShowMarkup", Type = typeof(SlideShowMarkupLayer))]
+[TemplatePart(Name = "PART_ShowControls", Type = typeof(FrameworkElement))]
 public sealed class SlidePlayer : Control
 {
     private SlideArtwork? _artwork;
     private SlideMediaPlayback? _media;
+    private SlideShowMarkupLayer? _marks;
+    private FrameworkElement? _controls;
     private SlideMotion? _motion;
     private SlideObjectFrame? _objects;
+    private bool _windowed, _toolsPinned, _nearControls;
 
     static SlidePlayer() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePlayer), new FrameworkPropertyMetadata(typeof(SlidePlayer)));
+    internal SlideShowInteraction? Interaction { get; init; }
+    internal bool AllowControls { get; init; }
     internal event EventHandler<SlideAction>? ActionRequested;
     internal event EventHandler<SlideMedia>? MediaRequested;
     internal event EventHandler? AdvanceRequested;
@@ -28,6 +35,8 @@ public sealed class SlidePlayer : Control
         base.OnApplyTemplate();
         _artwork = GetTemplateChild("PART_AudienceArtwork") as SlideArtwork;
         _media = GetTemplateChild("PART_AudienceMedia") as SlideMediaPlayback;
+        _marks = GetTemplateChild("PART_ShowMarkup") as SlideShowMarkupLayer;
+        _controls = GetTemplateChild("PART_ShowControls") as FrameworkElement;
         if (_artwork is not null)
         {
             _artwork.ActionInvoked += ForwardAction;
@@ -35,13 +44,18 @@ public sealed class SlidePlayer : Control
             _artwork.AdvanceInvoked += ForwardAdvance;
             _artwork.ShowMotion(_motion);
             _artwork.ShowObjects(_objects);
+            if (Interaction is { } interaction) _marks?.Attach(_artwork, interaction);
         }
+        UpdateControls();
     }
 
     internal void DetachArtwork()
     {
         _media?.Select(null, null);
         _media = null;
+        _marks?.Detach();
+        _marks = null;
+        _controls = null;
         if (_artwork is null) return;
         _artwork.CancelActionPress();
         _artwork.ActionInvoked -= ForwardAction;
@@ -60,20 +74,69 @@ public sealed class SlidePlayer : Control
         _artwork?.ShowObjects(objects);
     }
 
+    internal void SetWindowed(bool windowed)
+    {
+        _windowed = windowed;
+        _toolsPinned = _nearControls = false;
+        UpdateControls();
+    }
+
+    internal void ToggleControls()
+    {
+        _toolsPinned = !_toolsPinned;
+        _nearControls = false;
+        UpdateControls();
+    }
+
+    internal void UpdateControls()
+    {
+        if (_controls is { } controls)
+            controls.Visibility = UiState.Visible(AllowControls && Interaction?.Screen == SlideShowScreen.Slide &&
+                (_windowed || _toolsPinned || _nearControls));
+    }
+
+    protected override void OnPreviewMouseMove(MouseEventArgs args)
+    {
+        base.OnPreviewMouseMove(args);
+        if (!AllowControls || _windowed || _toolsPinned || args.LeftButton == MouseButtonState.Pressed) return;
+        var position = args.GetPosition(this);
+        double reveal = _controls is { IsVisible: true } controls ? controls.ActualHeight + 28 : 28;
+        bool near = position.Y >= ActualHeight - reveal && position.Y <= ActualHeight;
+        if (_nearControls == near) return;
+        _nearControls = near;
+        UpdateControls();
+    }
+
+    protected override void OnMouseLeave(MouseEventArgs args)
+    {
+        base.OnMouseLeave(args);
+        _nearControls = false;
+        UpdateControls();
+    }
+
+    protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs args)
+    {
+        base.OnPreviewMouseLeftButtonDown(args);
+        if (!args.Handled && Interaction?.Resume() == true) args.Handled = true;
+    }
+
     private void ForwardAction(object? sender, SlideAction action) => ActionRequested?.Invoke(this, action);
     private void ForwardMedia(object? sender, SlideMedia media) => MediaRequested?.Invoke(this, media);
     private void ForwardAdvance(object? sender, EventArgs args) => AdvanceRequested?.Invoke(this, EventArgs.Empty);
 }
 
+[TemplatePart(Name = "PART_ShowMarkup", Type = typeof(SlideShowMarkupLayer))]
 public sealed class SlidePresenter : Control
 {
     private TextBox? _number;
     private SlideArtwork? _artwork;
     private SlideMediaPlayback? _media;
+    private SlideShowMarkupLayer? _marks;
     private SlideMotion? _motion;
     private SlideObjectFrame? _objects;
 
     static SlidePresenter() => DefaultStyleKeyProperty.OverrideMetadata(typeof(SlidePresenter), new FrameworkPropertyMetadata(typeof(SlidePresenter)));
+    internal SlideShowInteraction? Interaction { get; init; }
     internal event EventHandler<SlideAction>? ActionRequested;
     internal event EventHandler<SlideMedia>? MediaRequested;
     internal event EventHandler? AdvanceRequested;
@@ -86,6 +149,7 @@ public sealed class SlidePresenter : Control
         if (_number is not null) _number.KeyDown += ReadNumber;
         _artwork = GetTemplateChild("PART_CurrentPreview") as SlideArtwork;
         _media = GetTemplateChild("PART_PresenterMedia") as SlideMediaPlayback;
+        _marks = GetTemplateChild("PART_ShowMarkup") as SlideShowMarkupLayer;
         if (_artwork is not null)
         {
             _artwork.ActionInvoked += ForwardAction;
@@ -93,6 +157,7 @@ public sealed class SlidePresenter : Control
             _artwork.AdvanceInvoked += ForwardAdvance;
             _artwork.ShowMotion(_motion);
             _artwork.ShowObjects(_objects);
+            if (Interaction is { } interaction) _marks?.Attach(_artwork, interaction);
         }
     }
 
@@ -100,6 +165,8 @@ public sealed class SlidePresenter : Control
     {
         _media?.Select(null, null);
         _media = null;
+        _marks?.Detach();
+        _marks = null;
         if (_number is not null) _number.KeyDown -= ReadNumber;
         _number = null;
         if (_artwork is null) return;
@@ -138,6 +205,7 @@ internal sealed partial class SlideShowSession : IDisposable
     private readonly ImmutableArray<ShowSlide> _slides;
     private readonly SlideShowTimeline _timeline;
     private readonly SlideShowNavigation _navigation;
+    private readonly SlideShowInteraction _interaction = new();
     private readonly Window _owner;
     private readonly Window _audience;
     private readonly Window? _presenter;
@@ -153,11 +221,13 @@ internal sealed partial class SlideShowSession : IDisposable
     private Slide? _outgoing;
     private SlideMorphPlan? _morph;
     private bool _closed;
+    private bool _resumeAfterBlank;
 
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(AudienceModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresenterModel))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PresenterThumbnail))]
-    internal SlideShowSession(Window owner, PresentationDocument deck, int selected, bool split, Action<string>? report,
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlideShowInteraction))]
+    internal SlideShowSession(Window owner, PresentationDocument deck, int selected, bool split, bool windowed, Action<string>? report,
         Func<ImmutableArray<SlideRehearsalUpdate>, string?>? commitRehearsal = null)
     {
         _owner = owner;
@@ -175,8 +245,9 @@ internal sealed partial class SlideShowSession : IDisposable
         Back = new(Previous, () => !_closed && _navigation.CanBack);
         Next = new(() => Navigate(_navigation.Next), () => !_closed && _navigation.Next >= 0);
         Exit = new(Dispose, () => !_closed);
-        _audienceModel = new(deck.Width, deck.Height, Images, VisualAssets, Back, Next, Exit, new WorksCommand(PlayFirstMedia), !split);
-        _player = new SlidePlayer { DataContext = _audienceModel };
+        _audienceModel = new(deck.Width, deck.Height, Images, VisualAssets, Back, Next, Exit, new WorksCommand(PlayFirstMedia),
+            _interaction, new WorksCommand(ToggleAudienceWindow));
+        _player = new SlidePlayer { DataContext = _audienceModel, Interaction = _interaction, AllowControls = !split };
         _player.ActionRequested += Follow;
         _player.MediaRequested += PlayMedia;
         _player.AdvanceRequested += Click;
@@ -184,23 +255,28 @@ internal sealed partial class SlideShowSession : IDisposable
         {
             Owner = owner,
             Title = split ? "Jalium Works · 观众放映" : "Jalium Works 放映",
-            WindowStyle = split ? WindowStyle.SingleBorderWindow : WindowStyle.None,
+            WindowStyle = WindowStyle.SingleBorderWindow,
             TitleBarStyle = WindowTitleBarStyle.Native,
-            IsShowTitleBar = split,
-            WindowState = split ? WindowState.Normal : WindowState.FullScreen,
+            IsShowTitleBar = true,
+            WindowState = split || windowed ? WindowState.Normal : WindowState.FullScreen,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
             ShowActivated = !split,
             Width = 760,
             Height = 500,
+            MinWidth = 570,
+            MinHeight = 330,
             Content = _player
         };
         _audience.PreviewKeyDown += AudienceKey;
         _audience.Activated += AudienceActivated;
+        _audience.StateChanged += AudienceStateChanged;
         _audience.Closed += WindowClosed;
+        _interaction.ScreenChanged += ScreenChanged;
+        AudienceStateChanged(this, EventArgs.Empty);
         if (split)
         {
             _presenterModel = new PresenterModel(this, deck.Width, deck.Height, owner.Dispatcher);
-            _speaker = new SlidePresenter { DataContext = _presenterModel };
+            _speaker = new SlidePresenter { DataContext = _presenterModel, Interaction = Rehearsing ? null : _interaction };
             _speaker.ActionRequested += Follow;
             _speaker.MediaRequested += PlayMedia;
             _speaker.AdvanceRequested += Click;
@@ -377,6 +453,7 @@ internal sealed partial class SlideShowSession : IDisposable
         _morph = _outgoing is { } previous && _timeline.Settings.Kind == SlideTransitionKind.Morph ? new(previous, Current.Slide) : null;
         _audienceModel.Update(Current.Slide with { Notes = "" }, Position);
         _presenterModel?.Update();
+        _interaction.Visit(Current.Slide.Id);
         Back.Requery();
         Next.Requery();
     }
@@ -396,14 +473,73 @@ internal sealed partial class SlideShowSession : IDisposable
         else _player.PlayMedia(media, asset);
     }
 
-    private void AudienceKey(object sender, KeyEventArgs args)
+    private void ScreenChanged(SlideShowScreen previous, SlideShowScreen next)
     {
+        if (previous == SlideShowScreen.Slide)
+        {
+            _resumeAfterBlank = _playbackClock.IsRunning;
+            _playbackClock.Stop();
+        }
+        else if (next == SlideShowScreen.Slide && _resumeAfterBlank)
+        {
+            _playbackClock.Start();
+        }
+        _player.UpdateControls();
+        _presenterModel?.PauseAnimations.Requery();
+        UpdatePlayback(_playbackClock.ElapsedMilliseconds);
+    }
+
+    private bool HandleShowToolKey(KeyEventArgs args)
+    {
+        if (Rehearsing || args.OriginalSource is TextBox) return false;
+        if (args.KeyboardModifiers == ModifierKeys.Control)
+        {
+            switch (args.Key)
+            {
+                case Key.A: _interaction.Arrow.Execute(null); return true;
+                case Key.L: _interaction.Laser.Execute(null); return true;
+                case Key.P: _interaction.Pen.Execute(null); return true;
+                case Key.E: _interaction.Eraser.Execute(null); return true;
+                case Key.Z: _interaction.UndoStroke.Execute(null); return true;
+            }
+        }
+        if (args.KeyboardModifiers != ModifierKeys.None) return false;
         switch (args.Key)
         {
-            case Key.Right or Key.Down or Key.Space: Step(); break;
+            case Key.B: _interaction.BlackScreen.Execute(null); return true;
+            case Key.W: _interaction.WhiteScreen.Execute(null); return true;
+            case Key.E: _interaction.ClearInk.Execute(null); return true;
+            default: return false;
+        }
+    }
+
+    private void AudienceKey(object sender, KeyEventArgs args)
+    {
+        if (args.Handled) return;
+        if (HandleShowToolKey(args))
+        {
+            args.Handled = true;
+            return;
+        }
+        if (args.KeyboardModifiers != ModifierKeys.None) return;
+        bool navigation = args.Key is Key.Right or Key.Down or Key.Space or Key.Enter or Key.PageDown or Key.N or
+            Key.Left or Key.Up or Key.PageUp or Key.P or Key.Back or Key.Home or Key.End;
+        if (navigation && _interaction.Resume())
+        {
+            args.Handled = true;
+            return;
+        }
+        switch (args.Key)
+        {
+            case Key.Right or Key.Down or Key.N: Step(); break;
+            case Key.Space or Key.Enter when args.OriginalSource is not Button: Step(); break;
             case Key.PageDown: Next.Execute(null); break;
             case Key.M: PlayFirstMedia(); break;
-            case Key.Left or Key.Up or Key.PageUp: Back.Execute(null); break;
+            case Key.Left or Key.Up or Key.PageUp or Key.P or Key.Back: Back.Execute(null); break;
+            case Key.Home: Navigate(_navigation.Visible[0]); break;
+            case Key.End: Navigate(_navigation.Visible[^1]); break;
+            case Key.F2 when _presenter is null: _player.ToggleControls(); break;
+            case Key.F11 when _presenter is null: ToggleAudienceWindow(); break;
             case Key.F11 when _presenter is not null:
                 _presenterModel!.DisplayIndex = 0;
                 ApplyDisplay(0);
@@ -415,6 +551,20 @@ internal sealed partial class SlideShowSession : IDisposable
         args.Handled = true;
     }
 
+    private void ToggleAudienceWindow()
+    {
+        if (_closed || _presenter is not null) return;
+        _audience.WindowState = _audience.WindowState == WindowState.FullScreen ? WindowState.Normal : WindowState.FullScreen;
+        _player.Focus();
+    }
+
+    private void AudienceStateChanged(object? sender, EventArgs args)
+    {
+        bool windowed = _audience.WindowState != WindowState.FullScreen;
+        _player.SetWindowed(windowed);
+        _audienceModel.UpdateWindowMode(windowed);
+    }
+
     private void AudienceActivated(object? sender, EventArgs args)
     {
         if (_audience.Content is SlidePlayer player) player.Focus();
@@ -422,6 +572,13 @@ internal sealed partial class SlideShowSession : IDisposable
 
     private void PresenterKey(object sender, KeyEventArgs args)
     {
+        if (args.Handled) return;
+        if (HandleShowToolKey(args))
+        {
+            args.Handled = true;
+            return;
+        }
+        if (args.KeyboardModifiers != ModifierKeys.None) return;
         switch (args.Key)
         {
             case Key.PageDown: Next.Execute(null); break;
@@ -502,7 +659,9 @@ internal sealed partial class SlideShowSession : IDisposable
         _presenterModel?.Dispose();
         _audience.Closed -= WindowClosed;
         _audience.Activated -= AudienceActivated;
+        _audience.StateChanged -= AudienceStateChanged;
         _audience.PreviewKeyDown -= AudienceKey;
+        _interaction.ScreenChanged -= ScreenChanged;
         _player.ActionRequested -= Follow;
         _player.MediaRequested -= PlayMedia;
         _player.AdvanceRequested -= Click;
@@ -528,10 +687,11 @@ internal sealed partial class SlideShowSession : IDisposable
     private readonly record struct ShowSlide(int Number, Slide Slide);
 
     private sealed class AudienceModel(double width, double height, RasterImageStore images, IReadOnlyDictionary<Guid, SlideVisualAsset> assets, WorksCommand back,
-        WorksCommand next, WorksCommand exit, WorksCommand media, bool controls) : Bindable
+        WorksCommand next, WorksCommand exit, WorksCommand media, SlideShowInteraction tools, WorksCommand toggleWindow) : Bindable
     {
         private Slide? _slide;
         private string _position = "";
+        private bool _windowed;
         public Slide? Slide => _slide;
         public string Position => _position;
         public double Width { get; } = width;
@@ -542,9 +702,12 @@ internal sealed partial class SlideShowSession : IDisposable
         public WorksCommand Next { get; } = next;
         public WorksCommand Exit { get; } = exit;
         public WorksCommand Media { get; } = media;
+        public SlideShowInteraction Tools { get; } = tools;
+        public WorksCommand ToggleWindow { get; } = toggleWindow;
+        public string WindowModeLabel => _windowed ? "全屏" : "窗口";
         public Visibility MediaVisibility => UiState.Visible(_slide?.Objects.Any(item => item.Media is not null) == true);
-        public Visibility ControlsVisibility => UiState.Visible(controls);
-        public double Inset => controls ? 22 : 0;
+
+        internal void UpdateWindowMode(bool windowed) => Set(ref _windowed, windowed, nameof(WindowModeLabel));
 
         internal void Update(Slide slide, string position)
         {
@@ -578,7 +741,7 @@ internal sealed partial class SlideShowSession : IDisposable
             ApplyDisplay = new(() => Notice = _show.ApplyDisplay(DisplayIndex));
             AnimationStep = new(_show.Step, () => _animationRunning && _remainingAnimationClicks > 0);
             ReplayAnimations = new(_show.ReplayAnimations);
-            PauseAnimations = new(_show.ToggleAnimationClock);
+            PauseAnimations = new(_show.ToggleAnimationClock, () => _show._interaction.Screen == SlideShowScreen.Slide);
             StartTake = new(_show.StartTake, () => _show.Rehearsing);
             PauseTake = new(_show.PauseTake, () => _show._capturingTake);
             FinishTake = new(() => _show.FinishTake(), () => _show._capturingTake);
@@ -603,6 +766,7 @@ internal sealed partial class SlideShowSession : IDisposable
         public WorksCommand Back => _show.Back;
         public WorksCommand Next => _show.Next;
         public WorksCommand Exit => _show.Exit;
+        public SlideShowInteraction Tools => _show._interaction;
         public WorksCommand PauseTimer { get; }
         public WorksCommand ResetTimer { get; }
         public WorksCommand ApplyDisplay { get; }

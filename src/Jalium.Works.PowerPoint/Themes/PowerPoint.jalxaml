@@ -843,6 +843,8 @@
                   <ComboBoxItem Content="原色" /><ComboBoxItem Content="暗色" /><ComboBoxItem Content="高对比" />
                 </ComboBox>
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="▷  放映" Command="{Binding PlayCommand}" Height="31" />
+                <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="窗口放映" Command="{Binding PlayWindowCommand}"
+                                Height="31" Margin="5,0,0,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="演讲者视图" Command="{Binding PresenterCommand}"
                                 Height="31" Margin="5,0,0,0" />
                 <sdk:WorkButton Style="{StaticResource Works.Outline}" Content="排练计时" Command="{Binding RehearseCommand}"
@@ -2363,29 +2365,94 @@
     </Setter>
   </Style>
 
+  <Style x:Key="Works.SlideShowTool" TargetType="{x:Type sdk:WorkButton}">
+    <Setter Property="Height" Value="32" />
+    <Setter Property="MinWidth" Value="32" />
+    <Setter Property="Padding" Value="8,0" />
+    <Setter Property="Foreground" Value="#F1F7F3" />
+    <Setter Property="FontSize" Value="13" />
+    <Setter Property="FontWeight" Value="SemiBold" />
+    <Setter Property="Template">
+      <ControlTemplate TargetType="{x:Type sdk:WorkButton}">
+        <Border x:Name="ShowToolPlate" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" CornerRadius="7"
+                Padding="{TemplateBinding Padding}">
+          <ContentPresenter Content="{TemplateBinding Content}" HorizontalAlignment="Center" VerticalAlignment="Center" />
+        </Border>
+        <ControlTemplate.Triggers>
+          <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ShowToolPlate" Property="Background" Value="#425A50" /></Trigger>
+          <Trigger Property="IsCurrent" Value="True"><Setter TargetName="ShowToolPlate" Property="Background" Value="#366C56" /></Trigger>
+          <Trigger Property="IsPressed" Value="True"><Setter TargetName="ShowToolPlate" Property="Background" Value="#23533E" /></Trigger>
+          <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ShowToolPlate" Property="BorderBrush" Value="#B7F5D2" /></Trigger>
+          <Trigger Property="IsEnabled" Value="False"><Setter TargetName="ShowToolPlate" Property="Opacity" Value="0.38" /></Trigger>
+        </ControlTemplate.Triggers>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
+  <Style x:Key="Works.SlideShowControlSurface" TargetType="{x:Type Border}">
+    <Setter Property="Background" Value="#F51C2824" />
+    <Setter Property="BorderBrush" Value="#647D716A" />
+    <Setter Property="BorderThickness" Value="1" />
+    <Setter Property="CornerRadius" Value="11" />
+    <Setter Property="Padding" Value="6" />
+  </Style>
+
+  <DataTemplate x:Key="Works.SlideShowTools">
+    <StackPanel Orientation="Horizontal">
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="指针" Command="{Binding Arrow}" IsCurrent="{Binding ArrowActive}"
+                      AccessibleName="放映指针" ToolTip="指针（Ctrl+A）" />
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="激光笔" Command="{Binding Laser}" IsCurrent="{Binding LaserActive}"
+                      AccessibleName="放映激光笔" ToolTip="激光笔（Ctrl+L）" />
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="画笔" Command="{Binding Pen}" IsCurrent="{Binding PenActive}"
+                      AccessibleName="放映画笔" ToolTip="画笔（Ctrl+P）" />
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="橡皮" Command="{Binding Eraser}" IsCurrent="{Binding EraserActive}"
+                      AccessibleName="放映橡皮" ToolTip="橡皮（Ctrl+E）" />
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="清除" Command="{Binding ClearInk}"
+                      AccessibleName="清除本页墨迹" ToolTip="清除本页墨迹（E）" />
+      <Border Width="1" Height="18" Margin="5,0" Background="#7E968D" Opacity="0.45" VerticalAlignment="Center" />
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="黑屏" Command="{Binding BlackScreen}" IsCurrent="{Binding BlackActive}"
+                      AccessibleName="黑屏或恢复放映" ToolTip="黑屏或恢复放映（B）" />
+      <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="白屏" Command="{Binding WhiteScreen}" IsCurrent="{Binding WhiteActive}"
+                      AccessibleName="白屏或恢复放映" ToolTip="白屏或恢复放映（W）" />
+    </StackPanel>
+  </DataTemplate>
+
   <Style TargetType="{x:Type works:SlidePlayer}">
     <Setter Property="Focusable" Value="True" />
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlidePlayer}">
-        <DockPanel Background="#101913" LastChildFill="True">
-          <Border DockPanel.Dock="Bottom" Background="#162A21" Height="45" Padding="10,0" Visibility="{Binding ControlsVisibility}">
-            <DockPanel LastChildFill="True">
-              <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Primary}" Content="退出（Esc）" Command="{Binding Exit}" />
-              <sdk:WorkButton DockPanel.Dock="Left" Style="{StaticResource Works.Outline}" Content="播放媒体（M）" Command="{Binding Media}"
-                              Visibility="{Binding MediaVisibility}" />
-              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
-                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76B;" Accent="White" Command="{Binding Back}" automation:AutomationProperties.Name="上一张" />
-                <TextBlock Text="{Binding Position}" Foreground="#D7E7DD" FontSize="13" Margin="10,0" VerticalAlignment="Center" />
-                <sdk:WorkButton Style="{StaticResource Works.IconButton}" Icon="&#xE76C;" Accent="White" Command="{Binding Next}" automation:AutomationProperties.Name="下一张" />
-              </StackPanel>
-            </DockPanel>
-          </Border>
-          <Grid>
-            <works:SlideArtwork x:Name="PART_AudienceArtwork" Scene="{Binding Slide}" SceneWidth="{Binding Width}" SceneHeight="{Binding Height}" Images="{Binding Images}" VisualAssets="{Binding VisualAssets}"
-                                Inset="{Binding Inset}" automation:AutomationProperties.Name="观众幻灯片" />
-            <works:SlideMediaPlayback x:Name="PART_AudienceMedia" Width="325" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12" />
+        <Grid Background="#101714" ClipToBounds="True">
+          <Grid Visibility="{Binding Tools.SceneVisibility}">
+            <works:SlideArtwork x:Name="PART_AudienceArtwork" Scene="{Binding Slide}" SceneWidth="{Binding Width}" SceneHeight="{Binding Height}"
+                                Images="{Binding Images}" VisualAssets="{Binding VisualAssets}" automation:AutomationProperties.Name="观众幻灯片" />
+            <works:SlideShowMarkupLayer x:Name="PART_ShowMarkup" />
+            <works:SlideMediaPlayback x:Name="PART_AudienceMedia" Width="325" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="12,12,12,65" />
           </Grid>
-        </DockPanel>
+          <Border x:Name="PART_ShowControls" Style="{StaticResource Works.SlideShowControlSurface}" HorizontalAlignment="Center"
+                  VerticalAlignment="Bottom" Margin="12,0,12,12" Visibility="Collapsed" automation:AutomationProperties.Name="放映控制">
+            <WrapPanel HorizontalAlignment="Center" VerticalAlignment="Center">
+              <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="‹" FontSize="21" Command="{Binding Back}"
+                                AccessibleName="上一张" ToolTip="上一张（Page Up）" />
+                <TextBlock Text="{Binding Position}" Foreground="#DFEBE3" FontSize="12" Margin="4,0" VerticalAlignment="Center" />
+                <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="›" FontSize="21" Command="{Binding Next}"
+                                AccessibleName="下一张" ToolTip="下一张（Page Down）" />
+              </StackPanel>
+              <Border Width="1" Height="18" Margin="5,0" Background="#7E968D" Opacity="0.45" VerticalAlignment="Center" />
+              <ContentPresenter Content="{Binding Tools}" ContentTemplate="{StaticResource Works.SlideShowTools}" />
+              <Border Width="1" Height="18" Margin="5,0" Background="#7E968D" Opacity="0.45" VerticalAlignment="Center" />
+              <StackPanel Orientation="Horizontal">
+                <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="媒体" Command="{Binding Media}"
+                                Visibility="{Binding MediaVisibility}" AccessibleName="播放幻灯片媒体" ToolTip="播放媒体（M）" />
+                <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="{Binding WindowModeLabel}" Command="{Binding ToggleWindow}"
+                                AccessibleName="切换全屏或窗口放映" ToolTip="全屏或窗口（F11）" />
+                <sdk:WorkButton Style="{StaticResource Works.SlideShowTool}" Content="结束" Command="{Binding Exit}"
+                                AccessibleName="结束放映" ToolTip="结束放映（Esc）" />
+              </StackPanel>
+            </WrapPanel>
+          </Border>
+          <Border Background="{Binding Tools.BlankBrush}" Visibility="{Binding Tools.BlankVisibility}" automation:AutomationProperties.Name="放映遮屏" />
+        </Grid>
       </ControlTemplate>
     </Setter>
   </Style>
@@ -2457,6 +2524,10 @@
             </DockPanel>
           </Border>
           <StackPanel Grid.Row="1">
+            <Border Style="{StaticResource Works.SlideShowControlSurface}" Visibility="{Binding NormalShowVisibility}"
+                    HorizontalAlignment="Left" Margin="14,8,14,0" automation:AutomationProperties.Name="演讲者标注工具">
+              <ContentPresenter Content="{Binding Tools}" ContentTemplate="{StaticResource Works.SlideShowTools}" />
+            </Border>
             <Border Visibility="{Binding RehearsalVisibility}" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
                     BorderThickness="1" CornerRadius="8" Padding="11,8" Margin="14,10,14,0">
               <DockPanel LastChildFill="True">
@@ -2500,7 +2571,10 @@
                 <Grid>
                   <works:SlideArtwork x:Name="PART_CurrentPreview" Scene="{Binding CurrentSlide}" SceneWidth="{Binding Width}" SceneHeight="{Binding Height}"
                                       Images="{Binding Images}" VisualAssets="{Binding VisualAssets}" Inset="4" automation:AutomationProperties.Name="当前幻灯片预览" />
-                  <works:SlideMediaPlayback x:Name="PART_PresenterMedia" Width="310" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8" />
+                  <works:SlideShowMarkupLayer x:Name="PART_ShowMarkup" />
+                  <works:SlideMediaPlayback x:Name="PART_PresenterMedia" Width="310" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                                            Margin="8" Visibility="{Binding Tools.SceneVisibility}" />
+                  <Border Background="{Binding Tools.BlankBrush}" Visibility="{Binding Tools.BlankVisibility}" automation:AutomationProperties.Name="当前观众遮屏" />
                 </Grid>
               </DockPanel>
             </Border>

@@ -1709,7 +1709,13 @@ Windows 上，符合条件的文本框也可用托管路径导出 PDF 和 PNG，
 
 Linux 上，系统字体目录和受控静态字体目录可用于托管 PowerPoint PDF 和 PNG。已验证文字、形状及图片的混排。Excel 和 PowerPoint 的托管固定页面可复用 Word 的复杂文字整形，已验证带附标的阿拉伯文可搜索 PDF 和分块 PNG。SDK 会在同一文档修订的 PDF 与 PNG 输出之间复用已验证的幻灯片绘制数据。
 
-PowerPoint 编辑器的演讲者视图打开独立观众窗口。观众窗口接收无备注的放映画面，演讲者窗口显示备注、下一页、缩略图、计时和显示器选择。两窗共享可见页的播放进度。
+## 演示放映控件
+
+`PowerPointEditor.StartSlideShow()` 从当前页开启全屏放映，`StartSlideShowInWindow()` 开启可调整大小的观众窗口。嵌入时请将编辑器放在 Jalium 窗口中。单窗放映用 `F11` 切换模式，全屏时把鼠标移至底边或按 `F2` 显示控制条。方向键、空格、Page Up、Page Down、Home 和 End 用于播放或导航，`Esc` 结束放映。
+
+`Ctrl+L` 启用激光笔，`Ctrl+P` 切换画笔，`Ctrl+E` 使用橡皮擦，`Ctrl+A` 恢复指针。`Ctrl+Z` 撤销本页最后一笔，`E` 清除本页墨迹。`B` 和 `W` 分别切换黑屏和白屏，遮屏时幻灯片动画及自动推进暂停。放映墨迹以幻灯片坐标保留至本次放映结束，跟随画面缩放和切换。 [放映快捷键参考](https://support.microsoft.com/en-us/accessibility/powerpoint/use-keyboard-shortcuts-to-deliver-powerpoint-presentations)
+
+`SlidePlayer` 的 `PART_ShowControls` 承载观众窗口控制条，`SlidePlayer` 与 `SlidePresenter` 的 `PART_ShowMarkup` 可使用 `SlideShowMarkupLayer` 处理笔迹。可从模板设置 `InkBrush` 和 `LaserBrush`。演讲者视图打开独立观众窗口，两窗共享放映进度和标注。讲稿备注、下一页、缩略图和计时保留在演讲者窗口。
 
 图形、图片和表格可通过 `SlideObject.ClickAction` 保存原生 PPTX 点击动作。使用 `SlideActionKind.Slide` 和幻灯片 ID 建立稳定的内部链接，或使用播放顺序、上次访问页及结束放映动作。放映时，用户可主动打开 HTTP、HTTPS 和 mailto 外部链接。顺序翻页跳过隐藏页，直接链接仍可访问指定隐藏页。
 
