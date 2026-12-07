@@ -8,7 +8,8 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
-        WorkbookWorksheetSave? edits, WorkbookStructureSave? structure, WorkbookWorksheetRename? rename, WorkbookPackageLayout? layout,
+        WorkbookWorksheetSave? edits, WorkbookStructureSave? structure, WorkbookWorksheetRename? rename, WorkbookWorksheetRemoval? removal,
+        WorkbookPackageLayout? layout,
         CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);
@@ -23,6 +24,13 @@ internal static partial class OpenXmlFormat
         var append = edits?.Append;
         var tabs = edits?.Tabs;
         string? identities = null;
+        if (removal is not null && layout is not null)
+        {
+            identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            PatchWorkbookRemovals(package, workbookPart, workbook, original, removal, layout, PackageXml(package, parts, identities), parts, deleted);
+            original = removal.Baseline;
+            layout = removal.Layout;
+        }
         if (rename is not null)
         {
             identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
@@ -100,7 +108,7 @@ internal static partial class OpenXmlFormat
             if (append.Copies.Values.Any(copy => copy.Source.Formulas > 0))
                 RemoveCalculationChain(package, workbookPart, parts, deleted);
         }
-        bool recalculate = rename is not null || tabs?.OrderChanged == true || append?.Copies.IsEmpty == false ||
+        bool recalculate = removal is not null || rename is not null || tabs?.OrderChanged == true || append?.Copies.IsEmpty == false ||
             edit is { NeedsRecalculation: true } && (edit.FormulaCount > 0 || edit.ChangeCalculationChain);
         if (recalculate && document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
             parts[workbookPart] = workbook;
@@ -523,6 +531,7 @@ internal static partial class OpenXmlFormat
             foreach (var (name, content) in parts)
             {
                 token.ThrowIfCancellationRequested();
+                if (deleted.Contains(name)) continue;
                 var entry = existing.GetValueOrDefault(name) ?? archive.CreateEntry(name, CompressionLevel.Fastest);
                 using var output = entry.Open();
                 output.SetLength(0);

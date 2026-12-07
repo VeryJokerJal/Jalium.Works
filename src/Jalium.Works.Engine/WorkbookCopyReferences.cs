@@ -4,7 +4,7 @@ namespace Jalium.Works.Engine;
 
 public static partial class WorkbookReferences
 {
-    internal static string RemapCopiedTables(string formula, IReadOnlyDictionary<string, string> renamed,
+    internal static string RemapTableTokens(string formula, IReadOnlyDictionary<string, string> renamed,
         IReadOnlySet<string> scopedNames)
     {
         if (renamed.Count == 0) return formula;
@@ -24,7 +24,8 @@ public static partial class WorkbookReferences
             if (!structured && (scopedNames.Contains(token.Text) ||
                 bindings?.Any(binding => binding.Shadows(token.Text, index)) == true)) continue;
             (rewritten ??= new StringBuilder(formula.Length)).Append(formula.AsSpan(start, token.Start - start)).Append(name);
-            start = token.End;
+            if (structured && name == "#REF!") index++;
+            start = tokens[index].End;
         }
         return rewritten is null ? formula : rewritten.Append(formula.AsSpan(start)).ToString();
     }

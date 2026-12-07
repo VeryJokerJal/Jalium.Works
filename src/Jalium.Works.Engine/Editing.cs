@@ -203,7 +203,7 @@ public abstract record DocumentEdit
             return TextEditingProtectionPolicy.AfterEdit(previous, current, this);
         }
         if (document is not WorkbookDocument before || result is not WorkbookDocument after) return result;
-        WorkbookWorksheetCopies.CarryForward(before, after);
+        WorkbookWorksheetChanges.CarryForward(before, after);
         if (this is ApplyWorkbookCalculation) return after;
         if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
             DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
@@ -213,7 +213,9 @@ public abstract record DocumentEdit
         after = WorkbookCoordinateHistory.AfterCommand(before, after, this);
         if (this is not (EditBatch or SetCells or SetWorkbookCells))
             WorkbookDataTables.ValidateEdit(before, after);
-        WorkbookWorksheetCopies.CarryForward((WorkbookDocument)result, after);
+        WorkbookWorksheetChanges.CarryForward((WorkbookDocument)result, after);
+        if (this is DeleteWorksheet && !ReferenceEquals(result, after))
+            WorkbookCellEdits.CarryForward((WorkbookDocument)result, after);
         return this is EditBatch ? after : WorkbookCalculationEdits.AfterEdit(before, after);
     }
 }

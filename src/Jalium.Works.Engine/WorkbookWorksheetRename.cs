@@ -82,9 +82,19 @@ internal sealed record WorkbookWorksheetRename(
             pair.First with { Columns = pair.Second.Columns } == pair.Second && pair.First.Columns.SequenceEqual(pair.Second.Columns)))
             source = source with { Tables = target.Tables };
         if (source.Charts != target.Charts && source.Charts.Length == target.Charts.Length && source.Charts.Zip(target.Charts).All(pair =>
-            pair.First with { Series = pair.Second.Series } == pair.Second && pair.First.Series.SequenceEqual(pair.Second.Series)))
+            pair.First with { Series = pair.Second.Series } == pair.Second && pair.First.Series.Length == pair.Second.Series.Length &&
+            pair.First.Series.Zip(pair.Second.Series).All(items => SeriesEqual(items.First, items.Second))))
             source = source with { Charts = target.Charts };
         return source;
+
+        static bool SeriesEqual(WorksheetChartSeries first, WorksheetChartSeries second) =>
+            first with { Values = second.Values, Categories = second.Categories, NameSource = second.NameSource } == second &&
+            EqualSource(first.Values, second.Values) && EqualSource(first.Categories, second.Categories) &&
+            EqualSource(first.NameSource, second.NameSource);
+
+        static bool EqualSource(WorksheetChartSource? first, WorksheetChartSource? second) =>
+            first == second || first is not null && second is not null && first with { Cache = second.Cache } == second &&
+            first.Cache.SequenceEqual(second.Cache);
 
         static bool EqualConditions(WorksheetCondition expected, WorksheetCondition current) => (expected, current) switch
         {

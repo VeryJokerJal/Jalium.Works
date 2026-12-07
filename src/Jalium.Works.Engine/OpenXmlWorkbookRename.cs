@@ -110,38 +110,62 @@ internal static partial class OpenXmlFormat
         return true;
     }
 
-    private static bool PatchWorkbookSheetTitles(XElement properties, WorkbookWorksheetRename rename)
+    private static bool PatchWorkbookSheetTitles(XElement properties, WorkbookWorksheetRename rename) =>
+        PatchWorkbookPartTitles(properties, (category, title) => category switch
+        {
+            "Worksheets" or "Charts" => rename.Names.GetValueOrDefault(title, title),
+            "Named Ranges" => rename.Rewrite(title),
+            _ => title
+        });
+
+    private static bool PatchWorkbookPartTitles(XElement properties, Func<string?, string, string?> rewrite)
     {
         XNamespace ns = properties.Name.Namespace;
         XNamespace variants = "http://schemas.openxmlformats.org/officeDocument/2006/docPropsVTypes";
         var headings = properties.Element(ns + "HeadingPairs")?.Element(variants + "vector")?.Elements(variants + "variant").ToArray();
-        var titles = properties.Element(ns + "TitlesOfParts")?.Element(variants + "vector")?.Elements().ToArray();
-        if (headings is null || titles is null || headings.Length % 2 != 0) return false;
-
-        int offset = 0;
-        bool changed = false;
-        for (int index = 0; index < headings.Length; index += 2)
+        var vector = properties.Element(ns + "TitlesOfParts")?.Element(variants + "vector");
+        if (headings is null || vector is null || headings.Length % 2 != 0) return false;
+        var titles = vector.Elements().ToArray();
+        var counts = new int[headings.Length / 2];
+        int total = 0;
+        for (int group = 0; group < counts.Length; group++)
         {
-            string? category = headings[index].Element(variants + "lpstr")?.Value;
-            if (!int.TryParse(headings[index + 1].Element(variants + "i4")?.Value, NumberStyles.None,
-                    CultureInfo.InvariantCulture, out int count) || count > titles.Length - offset)
-                break;
-            for (int i = offset; i < offset + count; i++)
+            if (!int.TryParse(headings[group * 2 + 1].Element(variants + "i4")?.Value, NumberStyles.None,
+                    CultureInfo.InvariantCulture, out int count) || count > titles.Length - total)
+                return false;
+            counts[group] = count;
+            total += count;
+        }
+        if (total != titles.Length) return false;
+
+        bool changed = false;
+        int offset = 0;
+        for (int group = 0; group < counts.Length; group++)
+        {
+            string? category = headings[group * 2].Element(variants + "lpstr")?.Value;
+            int removed = 0, count = counts[group];
+            for (int index = offset; index < offset + count; index++)
             {
-                var title = titles[i];
-                if (title.Name != variants + "lpstr" && title.Name != variants + "lpwstr") continue;
-                var next = category switch
-                {
-                    "Worksheets" or "Charts" => rename.Names.GetValueOrDefault(title.Value, title.Value),
-                    "Named Ranges" => rename.Rewrite(title.Value),
-                    _ => title.Value
-                };
-                if (next == title.Value) continue;
-                title.Value = next;
+                var item = titles[index];
+                if (item.Name != variants + "lpstr" && item.Name != variants + "lpwstr") continue;
+                var next = rewrite(category, item.Value);
+                if (next == item.Value) continue;
                 changed = true;
+                if (next is null)
+                {
+                    item.Remove();
+                    removed++;
+                }
+                else item.Value = next;
+            }
+            if (removed != 0)
+            {
+                headings[group * 2 + 1].Element(variants + "i4")!.Value = (count - removed).ToString(CultureInfo.InvariantCulture);
+                total -= removed;
             }
             offset += count;
         }
+        if (total != titles.Length) vector.SetAttributeValue("size", total);
         return changed;
     }
 }

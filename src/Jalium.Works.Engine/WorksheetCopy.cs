@@ -75,7 +75,7 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
         };
         DocumentValidation.Validate(result);
         WorkbookCellEdits.KeepStructuralBase(workbook, result);
-        WorkbookWorksheetCopies.Record(workbook, result, new(source, copy,
+        WorkbookWorksheetChanges.RecordCopy(workbook, result, new(source, copy,
             workbook.Sheets.ToImmutableDictionary(sheet => sheet.Id, sheet => sheet.Name),
             plan.DefinedNames, plan.Preview.NameChanges, plan.References));
         return result;
@@ -177,7 +177,7 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
 
         string Rewrite(string formula) => RewriteInScope(formula, localNames);
         string RewriteInScope(string formula, IReadOnlySet<string> definitionsInScope) =>
-            WorkbookReferences.RemapCopiedTables(WorkbookReferences.Rename(formula, source.Name, name), renamed, definitionsInScope);
+            WorkbookReferences.RemapTableTokens(WorkbookReferences.Rename(formula, source.Name, name), renamed, definitionsInScope);
         WorkbookDefinedName CopyName(WorkbookDefinedName definition, string formula) =>
             definition with { Id = Identity("name", definition.Id), WorksheetId = NewSheetId, Formula = formula };
     }

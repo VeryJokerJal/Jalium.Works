@@ -13,6 +13,24 @@ public sealed partial class WorkbookCalculation
         internal int TokenStart { get; private set; }
         internal int Cursor => _cursor;
 
+        internal bool HasSheetEndpoint()
+        {
+            int cursor = _cursor, tokens = _tokens, arrayDepth = _arrayDepth, start = TokenStart;
+            try
+            {
+                var endpoint = Next();
+                return endpoint.Kind is (TokenKind.Word or TokenKind.SheetName or TokenKind.Number) &&
+                    Next() is { Kind: TokenKind.Symbol, Text: "!" };
+            }
+            finally
+            {
+                _cursor = cursor;
+                _tokens = tokens;
+                _arrayDepth = arrayDepth;
+                TokenStart = start;
+            }
+        }
+
         internal Token Next()
         {
             if (++_tokens > 1024)

@@ -22,6 +22,181 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task NativeWorksheetDeletionRewritesReferencesAndRemovesExclusivePartsAcrossSaves()
+    {
+        var left = Worksheet.Create("Left") with { Cells = Values(("B2", "10")) };
+        var obsolete = Worksheet.Create("Old Q'4");
+        var right = Worksheet.Create("Right") with
+        {
+            Cells = Values(("B2", "15")),
+            PrintSettings = new WorksheetPrintSettings { PrintArea = new(At("A1"), At("D12")), RepeatRows = new(0, 0) }
+        };
+        var summary = Worksheet.Create("Summary");
+        var data = new CellRange(At("A1"), At("B3"));
+        var table = new WorkbookTable(Guid.NewGuid(), "OldOrders", data, [new("Team"), new("Amount")]);
+        obsolete = obsolete with
+        {
+            Cells = Values(("A1", "Team"), ("B1", "Amount"), ("A2", "North"), ("B2", "42"), ("A3", "South"), ("B3", "18")),
+            Tables = [table]
+        };
+        var chart = new WorksheetChart(Guid.NewGuid(), "Snapshot", WorksheetChartKind.Line, new(new(At("H5"))),
+            [new(Guid.NewGuid(), "Amount", new("='Old Q''4'!$B$2:$B$3"))]);
+        summary = summary with
+        {
+            Cells = Values(("A1", "=SUM('Old Q''4'!B2:B3)"), ("A2", "=SUM('Old Q''4:Right'!B2)"),
+                ("A3", "=SUM('Left:Old Q''4'!B2)"), ("A4", "=SUM(Left:Right!B2)"),
+                ("A5", "=SUM(OldOrders[Amount])"), ("A6", "=\"Old Q'4!B2\""), ("A7", "=LET(OldOrders,3,OldOrders)")),
+            Charts = [chart]
+        };
+        var obsoleteName = new WorkbookDefinedName(Guid.NewGuid(), "ObsoleteValue", obsolete.Id, "='Old Q''4'!$B$2");
+        var retainedName = new WorkbookDefinedName(Guid.NewGuid(), "RetainedValue", right.Id, "=Right!$B$2");
+        var global = new WorkbookDefinedName(Guid.NewGuid(), "ReportValue", null, "='Old Q''4'!$B$2");
+        await using var authored = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [left, obsolete, right, summary])
+        {
+            DefinedNames = [obsoleteName, retainedName, global]
+        });
+        ExcelSdk.SetPivot(authored, obsolete.Id, new WorkbookPivotDefinition(Guid.NewGuid(), "ObsoletePivot", new(obsolete.Id, data),
+            At("F7"), [0], [], [new(1, WorkbookPivotAggregate.Sum)]));
+        ExcelSdk.SelectWorksheetTabs(authored, obsolete.Id, [obsolete.Id]);
+
+        const string sharedPart = "customXml/shared.bin", ownedPart = "customXml/owned.bin";
+        const string removedSheet = "xl/worksheets/sheet2.xml", survivingSheet = "xl/worksheets/sheet3.xml";
+        const string removedRelationships = "xl/worksheets/_rels/sheet2.xml.rels", survivingRelationships = "xl/worksheets/_rels/sheet3.xml.rels";
+        using var source = Rewrite(await Save(authored), archive =>
+        {
+            Mutate(archive, removedRelationships, xml => xml.Add(
+                Relation("rIdPrivate", "urn:example:custom", "../../" + ownedPart),
+                Relation("rIdShared", "urn:example:custom", "../../" + sharedPart)));
+            Add(archive, survivingRelationships, new XElement(Relationships + "Relationships",
+                Relation("rIdShared", "urn:example:custom", "../../" + sharedPart)));
+            Mutate(archive, WorkbookRelationships, xml => xml.Add(Relation("rIdChain",
+                "http://schemas.openxmlformats.org/officeDocument/2006/relationships/calcChain", "calcChain.xml")));
+            Mutate(archive, "[Content_Types].xml", xml => xml.Add(
+                new XElement(xml.Name.Namespace + "Override", new XAttribute("PartName", "/" + ownedPart),
+                    new XAttribute("ContentType", "application/octet-stream")),
+                new XElement(xml.Name.Namespace + "Override", new XAttribute("PartName", "/" + sharedPart),
+                    new XAttribute("ContentType", "application/octet-stream")),
+                new XElement(xml.Name.Namespace + "Override", new XAttribute("PartName", "/" + Chain),
+                    new XAttribute("ContentType", "application/vnd.openxmlformats-officedocument.spreadsheetml.calcChain+xml"))));
+            Add(archive, Chain, new XElement(Sheet + "calcChain", new XElement(Sheet + "c", new XAttribute("r", "A1"), new XAttribute("i", 4))));
+            using (var stream = archive.CreateEntry(ownedPart).Open()) stream.Write(OpaqueBytes);
+            using (var stream = archive.CreateEntry(sharedPart).Open()) stream.Write(OpaqueBytes);
+            Mutate(archive, survivingSheet, xml => xml.Element(Sheet + "sheetData")!.AddAfterSelf(
+                new XElement(Sheet + "hyperlinks", new XElement(Sheet + "hyperlink", new XAttribute("ref", "D3"),
+                    new XAttribute("location", "'Old Q''4'!B2")))));
+        });
+        string path = Path.Combine(Path.GetTempPath(), $"native-delete-{Guid.NewGuid():N}.xlsx");
+        try
+        {
+            var first = Entries(source.ToArray());
+            await File.WriteAllBytesAsync(path, source.ToArray());
+            await using var session = await ExcelSdk.OpenAsync(path);
+            ExcelSdk.DeleteWorksheet(session, obsolete.Id);
+            Set(session, new SetCells(right.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(At("B2"), new("19"))));
+            ExcelSdk.MoveWorksheet(session, summary.Id, beforeSheetId: left.Id);
+            var preview = session.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(preview.RequiresConfirmation, string.Join(Environment.NewLine, preview.Notices));
+            Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-DELETE");
+            await session.SaveAsync(path);
+            var parts = Entries(await File.ReadAllBytesAsync(path));
+            Assert.DoesNotContain(removedSheet, parts.Keys);
+            Assert.DoesNotContain(removedRelationships, parts.Keys);
+            Assert.DoesNotContain(ownedPart, parts.Keys);
+            Assert.DoesNotContain(Chain, parts.Keys);
+            Assert.DoesNotContain(parts.Keys, key => key.StartsWith("xl/pivot", StringComparison.Ordinal) || key.StartsWith("xl/tables/", StringComparison.Ordinal));
+            Assert.Equal(first[sharedPart], parts[sharedPart]);
+            Assert.Equal(first[survivingRelationships], parts[survivingRelationships]);
+            Assert.Equal(first["xl/styles.xml"], parts["xl/styles.xml"]);
+            var book = Xml(parts["xl/workbook.xml"]);
+            Assert.Equal(new[] { "Summary", "Left", "Right" }, book.Descendants(Sheet + "sheet").Select(item => Attr(item, "name")));
+            Assert.Equal(new[] { "4", "1", "3" }, book.Descendants(Sheet + "sheet").Select(item => Attr(item, "sheetId")));
+            Assert.DoesNotContain(book.Descendants(Sheet + "definedName"), item => Attr(item, "name") == "ObsoleteValue");
+            Assert.Equal("2", Attr(Assert.Single(book.Descendants(Sheet + "definedName"), item => Attr(item, "name") == "RetainedValue"), "localSheetId"));
+            Assert.Equal("#REF!", Attr(Assert.Single(Xml(parts[survivingSheet]).Descendants(Sheet + "hyperlink")), "location"));
+
+            await using var reopened = await ExcelSdk.OpenAsync(path);
+            var restored = ExcelSdk.GetDocument(reopened);
+            Assert.Equal(new[] { summary.Id, left.Id, right.Id }, restored.Sheets.Select(sheet => sheet.Id));
+            var formula = restored.Sheets[0].Cells;
+            Assert.Equal("=SUM(#REF!)", formula[At("A1")].Input);
+            Assert.Equal("=SUM('Right'!B2)", formula[At("A2")].Input);
+            Assert.Equal("=SUM('Left'!B2)", formula[At("A3")].Input);
+            Assert.Equal("=SUM(Left:Right!B2)", formula[At("A4")].Input);
+            Assert.Equal("=SUM(#REF!)", formula[At("A5")].Input);
+            Assert.Equal("=\"Old Q'4!B2\"", formula[At("A6")].Input);
+            Assert.Equal("=LET(OldOrders,3,OldOrders)", formula[At("A7")].Input);
+            var calculation = new WorkbookCalculation(restored);
+            Assert.Equal(19, calculation.Value(summary.Id, At("A2")).Number);
+            Assert.Equal(29, calculation.Value(summary.Id, At("A4")).Number);
+            Assert.Equal(retainedName.Id, Assert.Single(restored.DefinedNames, item => item.WorksheetId == right.Id).Id);
+            Assert.Equal(global.Id, Assert.Single(restored.DefinedNames, item => item.Name == global.Name).Id);
+            Assert.Equal(right.PrintSettings.PrintArea, restored.Sheets[2].PrintSettings?.PrintArea);
+            var projection = ExcelSdk.CalculateChart(reopened, summary.Id, chart.Id);
+            Assert.True(projection.Series[0].Values.UsesCache);
+            Assert.Equal(new[] { 42d, 18d }, projection.Series[0].Values.Points.Select(point => point.Value.Number));
+
+            ExcelSdk.DeleteWorksheet(session, left.Id);
+            var again = session.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(again.RequiresConfirmation, string.Join(Environment.NewLine, again.Notices));
+            await session.SaveAsync(path);
+            await using var final = await ExcelSdk.OpenAsync(path);
+            Assert.Equal(new[] { summary.Id, right.Id }, ExcelSdk.GetDocument(final).Sheets.Select(sheet => sheet.Id));
+            Assert.Equal(19, new WorkbookCalculation(ExcelSdk.GetDocument(final)).Value(summary.Id, At("A4")).Number);
+        }
+        finally { File.Delete(path); }
+
+        static ImmutableDictionary<CellAddress, Cell> Values(params (string Address, string Value)[] cells) =>
+            cells.ToImmutableDictionary(item => At(item.Address), item => new Cell(item.Value));
+    }
+
+    [Fact]
+    public async Task RemovingAChartSheetComposesWithRenamingAndAppending()
+    {
+        var data = Worksheet.Create("Data") with { Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("10")) };
+        var notes = Worksheet.Create("Notes") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("=Data!A1"))
+        };
+        await using var authored = ExcelSdk.FromDocument(new(Guid.NewGuid(), [data, notes]));
+        var chart = ExcelSdk.CreateChart(authored, data.Id, new(At("A1"), At("A1")), WorksheetChartKind.Column, "Published",
+            firstRowIsHeader: false);
+        Guid removed = Guid.NewGuid();
+        ExcelSdk.AddChartSheet(authored, removed, "Review", chart);
+        await using var work = await Open(await Save(authored));
+        ExcelSdk.DeleteWorksheet(work, removed);
+        ExcelSdk.RenameWorksheet(work, data.Id, "Review");
+        var fresh = Worksheet.Create("Fresh");
+        ExcelSdk.AddWorksheet(work, fresh);
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation, string.Join(Environment.NewLine, preview.Notices));
+        Assert.Contains(preview.Notices, item => item.Code == "XLS-PACKAGE-WORKSHEET-DELETE");
+        Assert.Contains(preview.Notices, item => item.Code == "XLS-PACKAGE-WORKSHEET-RENAME");
+        byte[] bytes = await Save(work);
+        Assert.DoesNotContain(Entries(bytes).Keys, part => part.StartsWith("xl/charts", StringComparison.Ordinal));
+        await using var reopened = await Open(bytes);
+        var saved = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(new[] { data.Id, notes.Id, fresh.Id }, saved.Sheets.Select(sheet => sheet.Id));
+        Assert.Equal("Review", saved.Sheets[0].Name);
+        Assert.Equal("='Review'!A1", saved.Sheets[1].Cells[At("A1")].Input);
+    }
+
+    [Fact]
+    public async Task NativeDeletionReportsADependencyFromASurvivingPart()
+    {
+        const string relations = "xl/worksheets/_rels/sheet2.xml.rels";
+        using var source = Rewrite(await Source(), archive => Mutate(archive, relations, xml =>
+            xml.Add(Relation("rIdSampleDependency", "urn:example:worksheetSource", "sheet1.xml"))));
+        await using var work = await Open(source.ToArray());
+        ExcelSdk.DeleteWorksheet(work, ExcelSdk.GetDocument(work).Sheets[0].Id);
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.True(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, item => item.Code == "XLS-PACKAGE-WORKSHEET-DELETE-DEPENDENCY" && item.Location == Totals);
+        using var output = new MemoryStream();
+        await Assert.ThrowsAsync<WorksSdkException>(() => work.SaveCopyAsync(output, WorksFormat.Xlsx));
+        Assert.Equal(0, output.Length);
+    }
+
+    [Fact]
     public async Task CopyOfNativeWorksheetKeepsPrintSettingsAndRebindsTablesNamesAndChartParts()
     {
         const string sheetName = "Plan";

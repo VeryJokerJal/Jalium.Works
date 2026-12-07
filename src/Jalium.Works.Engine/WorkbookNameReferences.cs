@@ -75,6 +75,7 @@ public sealed partial class WorkbookCalculation
         {
             if (expression is NameReference named) return context.ResolveName(named.Name, named.Sheet);
             if (expression is ReferenceUnion union) return union.Resolve(context);
+            if (expression is SheetSpanReference span) return span.Resolve(context);
             var resolved = ResolveArea(expression, context);
             return new(resolved.Area, resolved.Error);
         }

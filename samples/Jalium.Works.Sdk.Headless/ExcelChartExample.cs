@@ -80,6 +80,23 @@ internal static class ExcelChartExample
         Check(copied, 71, archive.Id, archiveChart.Id);
         Console.WriteLine("Reopened an independent native XLSX worksheet copy with a live chart.");
 
+        var dependent = new CellAddress(0, 4);
+        Apply(copied, new SetCells(archive.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(dependent, new Cell("='Monthly orders'!B2"))));
+        ExcelSdk.DeleteWorksheet(copied, sheet.Id);
+        var deleteSave = copied.PreviewSave(DocumentFormat.Xlsx);
+        if (deleteSave.RequiresConfirmation || !deleteSave.Notices.Any(notice => notice.Code == "XLS-PACKAGE-WORKSHEET-DELETE"))
+            throw new InvalidDataException("The worksheet deletion did not use the native package." +
+                Environment.NewLine + string.Join(Environment.NewLine, deleteSave.Notices));
+        using var deletedBytes = new MemoryStream();
+        await copied.SaveCopyAsync(deletedBytes, DocumentFormat.Xlsx, cancellationToken: token);
+        deletedBytes.Position = 0;
+        await using var deleted = await ExcelSdk.OpenAsync(deletedBytes, new WorksOpenOptions("orders-deleted.xlsx"), token);
+        var remaining = ExcelSdk.GetDocument(deleted).Sheets.Single();
+        if (remaining.Id != archive.Id || remaining.Cells[dependent].Input != "=#REF!")
+            throw new InvalidDataException("The survivor or its invalidated reference changed when reopening the workbook.");
+        Check(deleted, 71, archive.Id, archiveChart.Id);
+        Console.WriteLine("Deleted an XLSX worksheet in its original package and verified surviving formulas and charts.");
+
         void Check(WorksSession current, double expected, Guid? worksheetId = null, Guid? chartId = null)
         {
             var projection = ExcelSdk.CalculateChart(current, worksheetId ?? sheet.Id, chartId ?? chart.Id);

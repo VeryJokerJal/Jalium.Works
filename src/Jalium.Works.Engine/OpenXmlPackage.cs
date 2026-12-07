@@ -279,6 +279,19 @@ internal static partial class OpenXmlFormat
             return relation is null ? null : Normalize(from, relation.Target);
         }
 
+        internal IEnumerable<PackageLocalRelationship> LocalRelationships()
+        {
+            foreach (var (owner, edges) in _relations)
+                foreach (var edge in edges)
+                {
+                    if (edge.External) continue;
+                    string target;
+                    try { target = Normalize(owner, edge.Target); }
+                    catch (InvalidDataException) { continue; }
+                    if (_parts.ContainsKey(target)) yield return new(owner, edge.Id, edge.Type, target);
+                }
+        }
+
         internal IReadOnlyList<string> RelationshipTypes(string from)
             => _relations.TryGetValue(from, out var values) ? values.Select(value => value.Type.Split('/')[^1]).ToArray() : [];
 

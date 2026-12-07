@@ -91,7 +91,6 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
         if (workbook.Sheets.Length == 1)
             throw new InvalidOperationException("工作簿必须保留至少一张工作表。");
         var index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == SheetId);
-        var removed = workbook.Sheets[index];
         var remaining = workbook.Sheets.RemoveAt(index);
         if (!remaining.Any(sheet => sheet.IsVisible))
             throw new InvalidOperationException("工作簿必须保留一张可见工作表。");
@@ -101,12 +100,11 @@ public sealed record DeleteWorksheet(Guid SheetId) : DocumentEdit
         if (workbook.Sheets.Any(sheet => sheet.Id != SheetId &&
             sheet.SparklineGroups.Any(group => group.Members.Any(member => member.SourceSheetId == SheetId))))
             throw new InvalidDataException("其他工作表的迷你图仍在使用此源工作表。请先删除或调整迷你图。");
-        return workbook with {
-            Sheets = WorkbookReferences.RewriteSheets(remaining, removed.Name, null)
-                .Select(sheet => WorksheetAdvancedFilters.WithoutSheet(sheet, SheetId)).ToImmutableArray(),
-            DefinedNames = WorkbookReferences.RewriteNameFormulas(workbook.DefinedNames, removed, null),
-            DataConnections = workbook.DataConnections.RemoveAll(item => item.Definition.WorksheetId == SheetId)
-        };
+        var references = new WorkbookDeletedReferences(workbook, new HashSet<Guid> { SheetId }, workbook.Sheets.Select(sheet => sheet.Name));
+        var result = references.Project(workbook);
+        WorkbookCellEdits.KeepStructuralBase(workbook, result);
+        WorkbookWorksheetChanges.RecordDeletion(workbook, result, new(SheetId, [.. workbook.Sheets.Select(sheet => sheet.Id)]));
+        return result;
     }
 }
 
@@ -288,6 +286,11 @@ public static partial class WorkbookReferences
         if (token.Kind != ReferenceTokenKind.Word || index + 1 < tokens.Count && (tokens[index + 1].Text is "!" or "(" || tokens[index + 1].Text.StartsWith('['))
             || index > 0 && (tokens[index - 1].Kind == ReferenceTokenKind.Bracket || tokens[index - 1].Text is "[" or "]"))
             return false;
+        // A worksheet at the start of a 3-D qualifier can also look like a cell address.
+        if (index + 3 < tokens.Count && tokens[index + 1].Text == ":" && tokens[index + 3].Text == "!" &&
+            tokens[index + 2].Kind is (ReferenceTokenKind.Word or ReferenceTokenKind.Sheet) &&
+            (index == 0 || tokens[index - 1].Text != "!"))
+            return false;
         return CellAddress.TryParse(token.Text, out address);
     }
 
@@ -380,49 +383,9 @@ public static partial class WorkbookReferences
     {
         if (to is not null)
             return RenameSheetQualifiers(formula, name => string.Equals(name, from, StringComparison.OrdinalIgnoreCase) ? to : null);
-        if (!formula.Contains('!')) return formula;
-        var tokens = Scan(formula);
-        var result = new StringBuilder(formula.Length);
-        int position = 0;
-        for (int index = 0; index + 1 < tokens.Count; index++)
-        {
-            var token = tokens[index];
-            if (token.Kind is not (ReferenceTokenKind.Word or ReferenceTokenKind.Sheet) || tokens[index + 1].Text != "!"
-                || index > 0 && (tokens[index - 1].Kind == ReferenceTokenKind.Bracket || tokens[index - 1].Text == "]"))
-                continue;
-            string decoded = token.Kind == ReferenceTokenKind.Sheet
-                ? token.Text[1..^1].Replace("''", "'", StringComparison.Ordinal) : token.Text;
-            if (!string.Equals(decoded, from, StringComparison.OrdinalIgnoreCase))
-                continue;
-            result.Append(formula.AsSpan(position, token.Start - position));
-            result.Append("#REF!");
-            index++;
-            if (TryWholeAxisRange(tokens, index + 1, out _, out _)) index += 3;
-            else if (index + 1 < tokens.Count && tokens[index + 1].Kind == ReferenceTokenKind.Word)
-            {
-                index++;
-                if (index + 2 < tokens.Count && tokens[index + 1].Text == ":" && IsAddress(tokens, index + 2, out _))
-                    index += 2;
-                while (index + 1 < tokens.Count && tokens[index + 1].Text == "(")
-                {
-                    int callDepth = 1;
-                    int end = index + 2;
-                    while (end < tokens.Count && callDepth > 0)
-                    {
-                        if (tokens[end].Text == "(") callDepth++;
-                        else if (tokens[end].Text == ")") callDepth--;
-                        end++;
-                    }
-                    if (callDepth != 0) break;
-                    index = end - 1;
-                }
-            }
-            position = tokens[index].End;
-        }
-        if (position == 0)
-            return formula;
-        result.Append(formula.AsSpan(position));
-        return result.ToString();
+        return RewriteSheetQualifiers(formula, (first, last) =>
+            string.Equals(first, from, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(last, from, StringComparison.OrdinalIgnoreCase) ? new SheetQualifierEdit(null) : null);
     }
 
     private enum ReferenceTokenKind { Word, Sheet, String, Bracket, Other }

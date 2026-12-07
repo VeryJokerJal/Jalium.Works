@@ -132,7 +132,8 @@ public sealed partial class WorkbookCalculation
         => workbook.Id == SourceWorkbook.Id && workbook.DateSystem == DateSystem &&
            workbook.DefinedNames.SequenceEqual(SourceWorkbook.DefinedNames) && workbook.Sheets.Length == _sheets.Count &&
            workbook.ExternalLinks == SourceWorkbook.ExternalLinks &&
-           workbook.Sheets.All(sheet => _sheets.TryGetValue(sheet.Id, out var old) && sheet.Name == old.Name &&
+           workbook.Sheets.Select(sheet => sheet.Id).SequenceEqual(SourceWorkbook.Sheets.Select(sheet => sheet.Id)) &&
+           workbook.Sheets.All(sheet => _sheets.TryGetValue(sheet.Id, out var old) && sheet.Name == old.Name && sheet.Kind == old.Kind &&
                sheet.Tables.SequenceEqual(old.Tables) && sheet.AutoFilter == old.AutoFilter && sheet.AdvancedFilter == old.AdvancedFilter &&
                sheet.ManuallyHiddenRows.SequenceEqual(old.ManuallyHiddenRows) && sheet.Outline == old.Outline &&
                sheet.ManuallyHiddenColumns.SequenceEqual(old.ManuallyHiddenColumns) &&

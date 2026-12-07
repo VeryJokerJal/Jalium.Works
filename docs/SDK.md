@@ -2020,6 +2020,8 @@ else
 
 ### Excel 原包保存
 
+`DeleteWorksheet` 支持原包删除数据工作表和图表页。`XLS-PACKAGE-WORKSHEET-DELETE` 表示保存会更新工作表列表、局部名称作用域、计算链和原生关系。直接引用及被删除表格的结构化引用写入 `#REF!`，三维引用的端点收缩到剩余工作表。`SUM`、`AVERAGE` 等聚合函数可读取这类引用，工作表顺序变化后会重算。副本和其他工作表仍在使用的媒体与关系随原包保留。保存预览用 `XLS-PACKAGE-WORKSHEET-DELETE-DEPENDENCY` 指出仍依赖待删除工作表的部件。 [Excel 三维引用](https://support.microsoft.com/en-au/excel/create-a-3-d-reference-to-the-same-cell-range-on-multiple-worksheets)
+
 复制已有的数据表或图表页时，`XLS-PACKAGE-WORKSHEET-COPY` 表示可在原包写入独立副本。副本沿用源样式、媒体和打印设置，同时分配独立的工作表、绘图、图表、表格和数据透视缓存部件。工作表复制预览列出表格名称冲突及作用域变化。原包中无法安全复制的关联部件会通过 `XLS-PACKAGE-WORKSHEET-COPY-DEPENDENCY` 提示。 [SpreadsheetML 工作簿部件](https://learn.microsoft.com/en-us/office/open-xml/spreadsheet/structure-of-a-spreadsheetml-document)
 
 追加常规数据工作表后，可在原包保存空白表、输入值和公式，以及支持的合并区域、显示状态、视图、列宽与样式。新增方案摘要使用同一保存路径。新表可先移动到目标位置再保存。原工作表的部件路径和工作表编号继续有效，源样式表只追加需要的样式。签名或源结构无法安全更新时，兼容性预览会列出差异。

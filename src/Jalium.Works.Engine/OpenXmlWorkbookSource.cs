@@ -13,6 +13,7 @@ internal sealed record WorkbookPackageLayout(
 {
     internal ImmutableDictionary<Guid, WorksheetCopySource> CopySources { get; init; } =
         ImmutableDictionary<Guid, WorksheetCopySource>.Empty;
+    internal ImmutableArray<WorksheetRemovalDependency> WorksheetRemovalDependencies { get; init; } = [];
 }
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
@@ -81,7 +82,11 @@ internal static partial class OpenXmlFormat
                 _structureReferenceBlock ?? WorkbookStructureReferenceBlock(workbook, workbookPart),
                 workbookPart, package.PartNames.Where(path => WorkbookWorksheetAppend.PartName(path).StartsWith(
                     WorkbookWorksheetAppend.PartPrefix, StringComparison.OrdinalIgnoreCase)).ToImmutableHashSet(StringComparer.OrdinalIgnoreCase), canAppend,
-                canReorder, package.WorksheetIdentities) { CopySources = _copySources.ToImmutable() };
+                canReorder, package.WorksheetIdentities)
+            {
+                CopySources = _copySources.ToImmutable(),
+                WorksheetRemovalDependencies = ReadWorksheetRemovalDependencies(package, workbookPart, workbook, _copySources.ToImmutable())
+            };
         }
 
         internal void ReadChartSheet(Guid id, string part) =>

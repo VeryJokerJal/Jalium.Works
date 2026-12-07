@@ -422,6 +422,8 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     return Resolve(range.AreaAt(address));
                 case ReferenceUnion union:
                     return union.Resolve(this);
+                case SheetSpanReference span:
+                    return span.Resolve(this);
                 case StructuredTableReference table:
                     var selected = table.Resolve(this);
                     return new NameResolution(selected.Area, selected.Error);
@@ -446,6 +448,25 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         internal NameResolution Resolve(CellArea area) => Sheet(area.Sheet) is { IsChartSheet: false } target
             ? new NameResolution(area with { Sheet = target.Name }, default)
             : book.ExternalSheet(area.Sheet, track: true) is not null ? new NameResolution(area, default) : NameResolution.Error("#REF!");
+
+        internal NameResolution ResolveSheetSpan(string first, string last, CellRange range)
+        {
+            if (Sheet(first) is not { IsChartSheet: false } firstSheet ||
+                Sheet(last) is not { IsChartSheet: false } lastSheet)
+                return NameResolution.Error("#REF!");
+
+            var ordered = book.SourceWorkbook.Sheets;
+            int start = ordered.IndexOf(firstSheet), end = ordered.IndexOf(lastSheet);
+            if (start > end) (start, end) = (end, start);
+            var areas = ImmutableArray.CreateBuilder<CellArea>(end - start + 1);
+            for (int index = start; index <= end; index++)
+            {
+                if (!Charge()) return NameResolution.Error("#LIMIT!");
+                var target = ordered[index];
+                if (!target.IsChartSheet) areas.Add(new CellArea(range, target.Name));
+            }
+            return new NameResolution(null, FormulaValue.Error("#VALUE!"), Union: areas.ToImmutable());
+        }
 
         internal IEnumerable<FormulaValue> Range(CellRange range, string? sheetName)
         {
@@ -534,6 +555,18 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         internal WorksheetAxis? WholeAxis { get; init; }
         internal CellArea AreaAt(CellAddress? anchor) => new(RelativeBounds?.At(anchor) ?? Range, Sheet);
         protected override FormulaValue EvaluateCore(Evaluation context) => context.ScalarReference(AreaAt(context.Address));
+    }
+
+    private sealed record SheetSpanReference(string First, string Last, Expression Target) : Expression
+    {
+        internal NameResolution Resolve(Evaluation context)
+        {
+            var range = Target is Reference cell ? cell.AreaAt(context.Address).Range
+                : ((RangeExpression)Target).AreaAt(context.Address).Range;
+            return context.ResolveSheetSpan(First, Last, range);
+        }
+
+        protected override FormulaValue EvaluateCore(Evaluation context) => Resolve(context).Value;
     }
 
     private sealed record StructuredTableReference(string? Name, StructuredTableSelection Selection) : Expression
@@ -754,7 +787,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
                     }
                     else yield return (reference.Error, true);
                 }
-                else if (argument is NameReference or ReferenceUnion)
+                else if (argument is NameReference or ReferenceUnion or SheetSpanReference)
                 {
                     var reference = ResolveReferences(argument, context);
                     if (reference.AreaCount != 0)
@@ -1029,16 +1062,36 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (token.Kind == TokenKind.Word && _current.Kind == TokenKind.TableSpecifier)
                 return TableReference(token.Text, Consume());
 
+            if (Is(":") && _lexer.HasSheetEndpoint())
+            {
+                Consume();
+                string last = Consume().Text;
+                Expect("!");
+                return ReadSheetSpan(token.Text, last);
+            }
+
             string? sheet = null;
             if (Take("!"))
             {
                 sheet = token.Text;
+                if (token.Kind == TokenKind.SheetName && !sheet.Contains('[') &&
+                    sheet.IndexOf(':') is int separator && separator >= 0)
+                    return ReadSheetSpan(sheet[..separator], sheet[(separator + 1)..]);
                 nameStart = _lexer.TokenStart;
                 token = Consume();
                 if (token.Kind == TokenKind.Error)
                     return new Literal(FormulaValue.Error(token.Text));
             }
             return QualifiedReference(token, sheet, nameStart);
+        }
+
+        private Expression ReadSheetSpan(string first, string last)
+        {
+            int start = _lexer.TokenStart;
+            var target = QualifiedReference(Consume(), first, start);
+            return target is Reference or RangeExpression
+                ? new SheetSpanReference(first, last, target)
+                : new Literal(FormulaValue.Error("#REF!"));
         }
 
         private Expression QualifiedReference(Token token, string? sheet, int nameStart)

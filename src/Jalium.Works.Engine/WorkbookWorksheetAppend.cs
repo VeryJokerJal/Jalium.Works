@@ -23,7 +23,7 @@ internal sealed record WorkbookWorksheetAppend(int FirstIndex, WorkbookDocument 
         var current = after.Sheets.ToDictionary(sheet => sheet.Id);
         if (!existing.IsSubsetOf(current.Keys)) return null;
 
-        var requestedCopies = WorkbookWorksheetCopies.For(after)
+        var requestedCopies = WorkbookWorksheetChanges.Copies(after)
             .Where(copy => !existing.Contains(copy.Copy.Id) && current.ContainsKey(copy.Copy.Id)).ToArray();
         var copyIds = requestedCopies.Select(copy => copy.Copy.Id).ToHashSet();
         var copies = ImmutableDictionary.CreateBuilder<Guid, WorkbookWorksheetCopySave>();

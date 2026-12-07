@@ -30,6 +30,31 @@ public sealed class WorkbookDependencyTests
     }
 
     [Fact]
+    public void SheetSpansFollowMemberEditsAndTabOrder()
+    {
+        var first = Sheet("January 2026", ("B2", "10"), ("B3", "20"));
+        var middle = Sheet("February 2026", ("B2", "30"));
+        var last = Sheet("March", ("B2", "50"));
+        var report = Sheet("Report", ("A1", "=SUM('January 2026:March'!B2:B3)"),
+            ("A2", "=AVERAGE(Quarter)"), ("A3", "=SUM(Missing:March!B2)"),
+            ("A4", "=MAX('March:January 2026'!B:B)"), ("A5", "=SUM('January 2026:March'!2:2)"));
+        var quarter = new WorkbookDefinedName(Guid.NewGuid(), "Quarter", null, "='January 2026:March'!$B$2");
+        var book = new WorkbookDocument(Guid.NewGuid(), [first, middle, last, report]) { DefinedNames = [quarter] };
+        var calculation = new WorkbookCalculation(book);
+        Assert.Equal([110d, 30d, 50d, 90d], Read(calculation, report, "A1", "A2", "A4", "A5"));
+        Assert.Equal("#REF!", calculation.Value(report.Id, Address("A3")).Text);
+
+        var changed = middle with { Cells = middle.Cells.SetItem(Address("B3"), new("40")) };
+        calculation = calculation.WithDocument(book with { Sheets = [first, changed, last, report] });
+        Assert.Equal(150d, calculation.Value(report.Id, Address("A1")).Number);
+        Assert.Equal(30d, calculation.Value(report.Id, Address("A2")).Number);
+
+        var reordered = calculation.WithDocument(book with { Sheets = [changed, first, last, report] });
+        Assert.Equal([80d, 30d, 50d, 60d], Read(reordered, report, "A1", "A2", "A4", "A5"));
+        Assert.Equal("=SUM(Q1:Q3!B3)", WorkbookReferences.Relocate("=SUM(Q1:Q3!B2)", 1, 0));
+    }
+
+    [Fact]
     public void DynamicRangesReplaceTheirPreviousDependenciesAfterRetargeting()
     {
         var data = Sheet("Data", ("A1", "Data!C1:C4"), ("B1", "0"), ("C1", "7"), ("D1", "11"));

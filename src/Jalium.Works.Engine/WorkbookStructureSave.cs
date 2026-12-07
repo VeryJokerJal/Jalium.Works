@@ -9,7 +9,8 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
     WorkbookPackageLayout Layout, bool UpdateCaches, ImmutableDictionary<Guid, WorkbookStructuralSharedPatch> SharedFormulas)
 {
     internal static WorkbookStructureSave? ForChanges(WorkbookDocument original, WorkbookDocument current, WorkbookPackageLayout source,
-        WorkbookWorksheetRename? rename, out WorkbookWorksheetSave? tail, out CompatibilityNotice? blocked)
+        WorkbookWorksheetRename? rename, WorkbookWorksheetRemoval? removal,
+        out WorkbookWorksheetSave? tail, out CompatibilityNotice? blocked)
     {
         tail = null;
         blocked = null;
@@ -24,6 +25,25 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
                 WorkbookStructureEdits.Between(current, savedBase).Any(operation => operation is not WorkbookSheetRename))
                 blocked = BlockGrid("工作簿", "无法从当前源文件连续重放结构编辑。");
             return null;
+        }
+        if (removal is not null)
+        {
+            if (operations.OfType<WorkbookRegionEdit>().Any(region =>
+                    removal.Removed.Contains(region.Map.SourceId) != removal.Removed.Contains(region.Map.DestinationId)))
+            {
+                blocked = WorkbookWorksheetRemoval.Blocked("工作簿", "区域移动跨越待删除的工作表，需要单独保留移动后的原生内容。");
+                return null;
+            }
+            operations = [.. operations.Where(operation => operation switch
+            {
+                WorkbookAxisEdit axis => !removal.Removed.Contains(axis.Sheet),
+                WorkbookRegionEdit region => !removal.Removed.Contains(region.Map.SourceId),
+                _ => true
+            })];
+            if (operations.IsEmpty) return null;
+            baseline = removal.Project(baseline);
+            original = removal.Baseline;
+            source = removal.Layout;
         }
         if (rename is not null)
         {
