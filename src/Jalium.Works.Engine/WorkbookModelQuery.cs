@@ -22,29 +22,10 @@ public static partial class WorkbookModels
         RequireValid(new(SchemaIssues(model, preparing: true, cancellationToken).ToImmutable()));
         var schema = new WorkbookModelSchema(model);
         var formulas = new WorkbookModelFormulas(schema);
-        var runtime = new WorkbookModelRuntime(schema, cancellationToken);
-        var evaluator = new WorkbookModelEvaluation(runtime, formulas, new(runtime));
-        foreach (var field in formulas.ColumnOrder)
-        {
-            var column = schema.Fields[field];
-            var builder = new WorkbookModelColumnBuilder(column.Type);
-            int rows = schema.Tables[field.TableId].RowCount;
-            for (int row = 0; row < rows; row++)
-            {
-                runtime.Check(row);
-                try
-                {
-                    var value = evaluator.Evaluate(formulas.Columns[field], new(field.TableId, row));
-                    builder.Add(ConvertColumnValue(value, column.Type));
-                }
-                catch (Exception error) when (error is ArgumentException or InvalidOperationException and not WorkbookModelException or ArithmeticException)
-                {
-                    throw new WorkbookModelException(new(WorkbookModelIssueCode.InvalidExpression,
-                        $"{schema.Label(field)} 的第 {row + 1} 行无法计算。{error.Message}", column.Id, row + 1));
-                }
-            }
-            schema.Fields[field] = builder.Build(column.Id, column.Name) with { Expression = column.Expression, IsKey = column.IsKey };
-        }
+        var runtime = new WorkbookModelRuntime(schema, cancellationToken, preparing: true);
+        var active = new HashSet<WorkbookModelField>();
+        runtime.MaterializeColumn = Materialize;
+        foreach (var field in formulas.ColumnOrder) Materialize(field);
         var issues = ImmutableArray.CreateBuilder<WorkbookModelIssue>();
         ValidateKeys(schema, issues, cancellationToken);
         RequireValid(new(issues.ToImmutable()));
@@ -56,6 +37,41 @@ public static partial class WorkbookModels
                 Columns = [.. table.Columns.Select(column => schema.Fields[new(table.Id, column.Id)])]
             } : table)]
         };
+
+        void Materialize(WorkbookModelField field)
+        {
+            if (!runtime.IsPending(field)) return;
+            if (active.Count >= 128)
+                throw new WorkbookModelException(new(WorkbookModelIssueCode.InvalidExpression,
+                    $"计算 {schema.Label(field)} 的关系依赖层次过深。", field.ColumnId));
+            if (!active.Add(field))
+                throw new WorkbookModelException(new(WorkbookModelIssueCode.CircularCalculation,
+                    $"计算 {schema.Label(field)} 通过筛选或关系引用自身。", field.ColumnId));
+            try
+            {
+                var evaluator = new WorkbookModelEvaluation(runtime, formulas, new(runtime));
+                var column = schema.Fields[field];
+                var builder = new WorkbookModelColumnBuilder(column.Type);
+                int rows = schema.Tables[field.TableId].RowCount;
+                for (int row = 0; row < rows; row++)
+                {
+                    runtime.Check(row);
+                    try
+                    {
+                        var value = evaluator.Evaluate(formulas.Columns[field], new(new(field.TableId), row));
+                        builder.Add(ConvertColumnValue(value, column.Type));
+                    }
+                    catch (Exception error) when (error is ArgumentException or InvalidOperationException and not WorkbookModelException or ArithmeticException)
+                    {
+                        throw new WorkbookModelException(new(WorkbookModelIssueCode.InvalidExpression,
+                            $"{schema.Label(field)} 的第 {row + 1} 行无法计算。{error.Message}", column.Id, row + 1));
+                    }
+                }
+                runtime.SetCalculatedColumn(field,
+                    builder.Build(column.Id, column.Name) with { Expression = column.Expression, IsKey = column.IsKey });
+            }
+            finally { active.Remove(field); }
+        }
     }
 
     internal static WorkbookModelValue ConvertColumnValue(WorkbookModelValue value, WorkbookModelType target)
@@ -150,7 +166,7 @@ public static partial class WorkbookModels
     private static List<WorkbookModelValue[]> GroupKeys(WorkbookModelFilterState filters, WorkbookModelQuery query,
         List<ImmutableArray<ModelLookupStep>> paths, WorkbookModelRuntime runtime, out int matches, out bool truncated)
     {
-        var keys = new HashSet<WorkbookModelValue[]>(ModelGroupComparer.Instance);
+        var keys = new HashSet<WorkbookModelValue[]>(ModelTupleComparer.Instance);
         var ordered = new List<WorkbookModelValue[]>();
         var candidate = new WorkbookModelValue[paths.Count];
         truncated = false;
@@ -172,21 +188,6 @@ public static partial class WorkbookModels
             ordered.Add(copy);
         }
         return ordered;
-    }
-
-    private sealed class ModelGroupComparer : IEqualityComparer<WorkbookModelValue[]>
-    {
-        internal static readonly ModelGroupComparer Instance = new();
-
-        public bool Equals(WorkbookModelValue[]? left, WorkbookModelValue[]? right) =>
-            left.AsSpan().SequenceEqual(right.AsSpan(), WorkbookModelValueComparer.Instance);
-
-        public int GetHashCode(WorkbookModelValue[] values)
-        {
-            var hash = new HashCode();
-            foreach (var value in values) hash.Add(value, WorkbookModelValueComparer.Instance);
-            return hash.ToHashCode();
-        }
     }
 }
 

@@ -1,174 +1,6 @@
-using System.Collections;
-using System.Collections.Immutable;
-
 namespace Jalium.Works.Engine;
 
-internal sealed class WorkbookModelRuntime(WorkbookModelSchema schema, CancellationToken token)
-{
-    private readonly Dictionary<WorkbookModelField, Dictionary<WorkbookModelValue, int>> _keys = [];
-    internal WorkbookModelSchema Schema { get; } = schema;
-    internal CancellationToken Token { get; } = token;
-
-    internal WorkbookModelValue Read(WorkbookModelField field, int row) =>
-        row < 0 ? default : Schema.Fields[field].GetValue(row);
-
-    internal WorkbookModelValue ReadRelated(WorkbookModelField field, ImmutableArray<ModelLookupStep> path, int row)
-    {
-        foreach (var step in path)
-        {
-            if (row < 0) return default;
-            var key = Read(step.Foreign, row);
-            row = Lookup(step.Unique).GetValueOrDefault(key, -1);
-        }
-        return Read(field, row);
-    }
-
-    internal Dictionary<WorkbookModelValue, int> Lookup(WorkbookModelField field)
-    {
-        if (_keys.TryGetValue(field, out var index)) return index;
-        index = new(WorkbookModelValueComparer.Instance);
-        var column = Schema.Fields[field];
-        for (int row = 0; row < column.Count; row++)
-        {
-            Check(row);
-            if (!index.TryAdd(column.GetValue(row), row))
-                throw new WorkbookModelException(new(WorkbookModelIssueCode.DuplicateKey,
-                    $"键列 {Schema.Label(field)} 的第 {row + 1} 行含重复值。", column.Id, row + 1));
-        }
-        _keys.Add(field, index);
-        return index;
-    }
-
-    internal void Check(int row)
-    {
-        if ((row & 4095) == 0) Token.ThrowIfCancellationRequested();
-    }
-}
-
-internal sealed class WorkbookModelFilterState(WorkbookModelRuntime runtime)
-{
-    private readonly Dictionary<Guid, ModelRowMask> _masks = [];
-
-    internal IEnumerable<int> Rows(Guid table)
-    {
-        var mask = _masks.GetValueOrDefault(table)?.Rows;
-        int count = runtime.Schema.Tables[table].RowCount;
-        for (int i = 0; i < count; i++)
-        {
-            runtime.Check(i);
-            if (mask is null || mask[i]) yield return i;
-        }
-    }
-
-    internal WorkbookModelFilterState WithRow(Guid table, int row)
-    {
-        var filtered = new WorkbookModelFilterState(runtime);
-        foreach (var (id, mask) in _masks) filtered._masks.Add(id, new(new BitArray(mask.Rows), mask.AllowUnknown));
-        var columns = runtime.Schema.Tables[table].Columns;
-        var values = columns.Select(column => column.GetValue(row)).ToArray();
-        if (filtered.Intersect(table, Match, values.All(value => value.IsBlank))) filtered.Propagate([table]);
-        return filtered;
-
-        bool Match(int other)
-        {
-            for (int i = 0; i < columns.Length; i++)
-                if (!WorkbookModelValueComparer.Instance.Equals(values[i], columns[i].GetValue(other))) return false;
-            return true;
-        }
-    }
-
-    internal void Apply(ImmutableArray<WorkbookModelFilter> filters)
-    {
-        var changed = new HashSet<Guid>();
-        foreach (var filter in filters)
-        {
-            if (!runtime.Schema.Fields.TryGetValue(filter.Field, out var column) || filter.Values.IsDefault ||
-                filter.Values.Any(value => !value.IsBlank && value.Type != column.Type))
-                throw new WorkbookModelException(new(WorkbookModelIssueCode.InvalidReference, "模型筛选的字段或值类型无效。"));
-            var values = filter.Values.ToHashSet(WorkbookModelValueComparer.Instance);
-            if (Intersect(filter.Field.TableId, row => values.Contains(column.GetValue(row)), values.Contains(default)))
-                changed.Add(filter.Field.TableId);
-        }
-        Propagate(changed);
-    }
-
-    private bool Intersect(Guid table, Func<int, bool> keep, bool keepUnknown)
-    {
-        if (!_masks.TryGetValue(table, out var state))
-        {
-            state = new(new BitArray(runtime.Schema.Tables[table].RowCount, true), true);
-            _masks.Add(table, state);
-        }
-        bool changed = state.AllowUnknown && !keepUnknown;
-        state.AllowUnknown &= keepUnknown;
-        for (int row = 0; row < state.Rows.Count; row++)
-        {
-            runtime.Check(row);
-            if (!state.Rows[row] || keep(row)) continue;
-            state.Rows[row] = false;
-            changed = true;
-        }
-        return changed;
-    }
-
-    private void Propagate(IEnumerable<Guid> changed)
-    {
-        var waiting = changed.ToHashSet();
-        var queue = new Queue<Guid>(waiting);
-        while (queue.TryDequeue(out Guid table))
-        {
-            waiting.Remove(table);
-            foreach (var relation in runtime.Schema.Model.Relationships)
-            {
-                if (!relation.Active) continue;
-                if (relation.From.TableId == table &&
-                    relation.Direction is WorkbookModelFilterDirection.FromTo or WorkbookModelFilterDirection.Both)
-                {
-                    if (Transfer(relation.From, relation.To, relation.Cardinality != WorkbookModelCardinality.ManyToOne,
-                        relation.Cardinality != WorkbookModelCardinality.OneToMany) && waiting.Add(relation.To.TableId))
-                        queue.Enqueue(relation.To.TableId);
-                }
-                else if (relation.To.TableId == table &&
-                         relation.Direction is WorkbookModelFilterDirection.ToFrom or WorkbookModelFilterDirection.Both)
-                {
-                    if (Transfer(relation.To, relation.From, relation.Cardinality != WorkbookModelCardinality.OneToMany,
-                        relation.Cardinality != WorkbookModelCardinality.ManyToOne) && waiting.Add(relation.From.TableId))
-                        queue.Enqueue(relation.From.TableId);
-                }
-            }
-        }
-    }
-
-    private bool Transfer(WorkbookModelField source, WorkbookModelField target, bool sourceUnique, bool targetUnique)
-    {
-        var sourceMask = _masks[source.TableId];
-        var allowed = new HashSet<WorkbookModelValue>(WorkbookModelValueComparer.Instance);
-        var targetIndex = targetUnique ? runtime.Lookup(target) : null;
-        var sourceIndex = sourceUnique && sourceMask.AllowUnknown ? runtime.Lookup(source) : null;
-        bool keepUnknown = sourceMask.AllowUnknown;
-        foreach (int row in Rows(source.TableId))
-        {
-            var key = runtime.Read(source, row);
-            if (targetIndex is not null && !targetIndex.ContainsKey(key)) keepUnknown = true;
-            allowed.Add(key);
-        }
-        return Intersect(target.TableId, row =>
-        {
-            var key = runtime.Read(target, row);
-            return allowed.Contains(key) || sourceIndex is not null && !sourceIndex.ContainsKey(key);
-        }, keepUnknown);
-    }
-
-    private sealed class ModelRowMask(BitArray rows, bool allowUnknown)
-    {
-        internal BitArray Rows { get; } = rows;
-        internal bool AllowUnknown { get; set; } = allowUnknown;
-    }
-}
-
-internal readonly record struct WorkbookModelRow(Guid Table, int Index);
-
-internal sealed class WorkbookModelEvaluation(WorkbookModelRuntime runtime, WorkbookModelFormulas formulas,
+internal sealed partial class WorkbookModelEvaluation(WorkbookModelRuntime runtime, WorkbookModelFormulas formulas,
     WorkbookModelFilterState filters)
 {
     private readonly Dictionary<Guid, WorkbookModelValue> _measures = [];
@@ -178,11 +10,7 @@ internal sealed class WorkbookModelEvaluation(WorkbookModelRuntime runtime, Work
     {
         if (row is { } current)
         {
-            var transitioned = new WorkbookModelEvaluation(runtime, formulas, filters.WithRow(current.Table, current.Index))
-            {
-                _measureDepth = _measureDepth
-            };
-            return transitioned.Measure(id);
+            return InContext([], current).Measure(id);
         }
         if (_measures.TryGetValue(id, out var existing)) return existing;
         if (++_measureDepth > 128) throw new InvalidOperationException("度量嵌套过深。");
@@ -198,12 +26,13 @@ internal sealed class WorkbookModelEvaluation(WorkbookModelRuntime runtime, Work
     internal WorkbookModelValue Evaluate(ModelExpression expression, WorkbookModelRow? row) => expression switch
     {
         ModelConstant constant => constant.Value,
-        ModelColumnReference column when row is { } current => runtime.Read(column.Field, current.Index),
-        ModelRelatedReference related when row is { } current => runtime.ReadRelated(related.Field, related.Path, current.Index),
+        ModelColumnReference column when row is { } current => runtime.Read(column.Field, current.Find(column.Field)),
+        ModelRelatedReference related when row is { } current => runtime.ReadRelated(related.Field, related.Path, current.Find(related.Path[0].Foreign)),
         ModelMeasureReference measure => Measure(measure.Measure, row),
         ModelUnary unary => EvaluateUnary(unary, row),
         ModelBinary binary => EvaluateBinary(binary, row),
         ModelFunction function => EvaluateFunction(function, row),
+        ModelScalarCalculation calculation => InContext(calculation.Filters, row).Evaluate(calculation.Result, null),
         _ => throw new InvalidOperationException("表达式需要行或筛选上下文。")
     };
 
@@ -249,11 +78,21 @@ internal sealed class WorkbookModelEvaluation(WorkbookModelRuntime runtime, Work
             case ModelFunctionKind.True: return WorkbookModelValue.FromBoolean(true);
             case ModelFunctionKind.False: return WorkbookModelValue.FromBoolean(false);
             case ModelFunctionKind.CountRows:
-                return Count(filters.Rows(((ModelTableReference)function.Arguments[0]).Table).Count());
+                return Count(EvaluateTable((ModelTableExpression)function.Arguments[0], row).Count());
             case ModelFunctionKind.SumX or ModelFunctionKind.AverageX:
-                Guid table = ((ModelTableReference)function.Arguments[0]).Table;
-                return AggregateNumbers(filters.Rows(table).Select(index =>
-                    Evaluate(function.Arguments[1], new(table, index))), function.Kind == ModelFunctionKind.AverageX);
+                var input = (ModelTableExpression)function.Arguments[0];
+                return AggregateNumbers(EvaluateTable(input, row).Select(index =>
+                    Evaluate(function.Arguments[1], new(input.Source, index, row))), function.Kind == ModelFunctionKind.AverageX);
+            case ModelFunctionKind.HasOneValue or ModelFunctionKind.SelectedValue:
+                var values = (ModelTableExpression)function.Arguments[0];
+                var members = EvaluateTable(values, row).Take(2).ToArray();
+                if (function.Kind == ModelFunctionKind.HasOneValue) return WorkbookModelValue.FromBoolean(members.Length == 1);
+                return members.Length == 1 ? runtime.Read(values.Source.Columns[0], members[0]) :
+                    function.Arguments.Length == 2 ? Arg(1) : default;
+            case ModelFunctionKind.IsFiltered or ModelFunctionKind.IsCrossFiltered:
+                var scope = ((ModelTableExpression)function.Arguments[0]).Source;
+                return WorkbookModelValue.FromBoolean(function.Kind == ModelFunctionKind.IsFiltered
+                    ? filters.IsFiltered(scope) : filters.IsCrossFiltered(scope.Table));
             case ModelFunctionKind.Sum or ModelFunctionKind.Average or ModelFunctionKind.Min or ModelFunctionKind.Max or
                 ModelFunctionKind.Count or ModelFunctionKind.CountA or ModelFunctionKind.DistinctCount:
                 return AggregateColumn(function.Kind, ((ModelColumnReference)function.Arguments[0]).Field);

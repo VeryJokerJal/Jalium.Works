@@ -12,14 +12,40 @@ internal sealed record ModelFunctionName(string Name, ImmutableArray<ModelExpres
 
 internal sealed record ModelColumnReference(WorkbookModelField Field) : ModelExpression;
 internal sealed record ModelMeasureReference(Guid Measure) : ModelExpression;
-internal sealed record ModelTableReference(Guid Table) : ModelExpression;
 internal sealed record ModelRelatedReference(WorkbookModelField Field, ImmutableArray<ModelLookupStep> Path) : ModelExpression;
 internal sealed record ModelFunction(ModelFunctionKind Kind, ImmutableArray<ModelExpression> Arguments) : ModelExpression;
+internal sealed record ModelScalarCalculation(ModelExpression Result, ImmutableArray<ModelFilterArgument> Filters) : ModelExpression;
+
+// Default columns represent an entire model row, including its many-to-one lookups when used as a filter.
+internal readonly record struct ModelRowSource(Guid Table, ImmutableArray<WorkbookModelField> Columns = default)
+{
+    internal bool WholeTable => Columns.IsDefault;
+    internal bool Exposes(WorkbookModelField field) => field.TableId == Table && (WholeTable || Columns.Contains(field));
+}
+
+internal abstract record ModelTableExpression(ModelRowSource Source) : ModelExpression;
+internal sealed record ModelTableScan(ModelRowSource Rows, ModelTableScanKind Kind) : ModelTableExpression(Rows);
+internal sealed record ModelTableSelection(ModelTableExpression Input, ModelExpression Predicate) : ModelTableExpression(Input.Source);
+internal sealed record ModelTableCalculation(ModelTableExpression Result, ImmutableArray<ModelFilterArgument> Filters)
+    : ModelTableExpression(Result.Source);
+internal sealed record ModelDateSelection(ModelRowSource Rows, ModelDateFunction Kind, ImmutableArray<ModelExpression> Arguments,
+    ModelDateInterval Interval = ModelDateInterval.Day) : ModelTableExpression(Rows);
+
+internal enum ModelTableScanKind { Table, Values, Distinct, All, AllNoBlankRow }
+internal enum ModelDateFunction { DatesBetween, DatesInPeriod, DateAdd, SamePeriodLastYear, DatesYtd, DatesQtd, DatesMtd }
+internal enum ModelDateInterval { Day, Month, Quarter, Year }
+
+internal abstract record ModelFilterArgument;
+internal sealed record ModelApplyFilter(ModelTableExpression Expression, bool Keep) : ModelFilterArgument;
+internal sealed record ModelClearFilter(ModelRowSource? Source, ImmutableArray<WorkbookModelField> Except = default) : ModelFilterArgument;
+internal sealed record ModelUseRelationship(WorkbookModelRelationship Relationship) : ModelFilterArgument;
+internal sealed record ModelCrossFilter(WorkbookModelRelationship Relationship, WorkbookModelFilterDirection? Direction) : ModelFilterArgument;
 
 internal enum ModelFunctionKind
 {
     Blank, True, False, Sum, Average, Min, Max, Count, CountA, DistinctCount, CountRows, SumX, AverageX,
-    Divide, If, Coalesce, Date, Year, Month, Day, Abs, Round, Len, Upper, Lower, IsBlank
+    Divide, If, Coalesce, Date, Year, Month, Day, Abs, Round, Len, Upper, Lower, IsBlank,
+    HasOneValue, SelectedValue, IsFiltered, IsCrossFiltered
 }
 
 internal enum ModelToken

@@ -112,7 +112,7 @@ public partial class ExcelEditor
         public string CalculationName { get => _calculationName; set { if (Set(ref _calculationName, value ?? "")) Requery(); } }
         public string Expression { get => _expression; set { if (Set(ref _expression, value ?? "")) Requery(); } }
         public string FilterValue { get => _filterValue; set { if (Set(ref _filterValue, value ?? "")) ResetAnalysis(); } }
-        public string ExpressionLabel => _calculationKind == 2 ? "层级列名（用逗号分隔）" : "模型表达式";
+        public string ExpressionLabel => _calculationKind == 2 ? "层级列名（用逗号分隔）" : "DAX 表达式";
         public string Status
         {
             get => _status;

@@ -9,7 +9,11 @@ internal static class WorkbookModelTopology
 {
     /// <summary>Finds an active path that resolves one lookup row from a source row.</summary>
     internal static bool TryLookupPath(WorkbookModelSchema schema, Guid from, Guid to, bool requireFilterToSource,
-        out ImmutableArray<ModelLookupStep> path)
+        out ImmutableArray<ModelLookupStep> path) =>
+        TryLookupPath(schema.Model.Relationships, from, to, requireFilterToSource, out path);
+
+    internal static bool TryLookupPath(ImmutableArray<WorkbookModelRelationship> relationships, Guid from, Guid to,
+        bool requireFilterToSource, out ImmutableArray<ModelLookupStep> path)
     {
         var pending = new Queue<Guid>();
         var steps = new Dictionary<Guid, ModelLookupStep>();
@@ -25,7 +29,7 @@ internal static class WorkbookModelTopology
                 path = [.. result];
                 return true;
             }
-            foreach (var relation in schema.Model.Relationships)
+            foreach (var relation in relationships)
             {
                 if (!relation.Active) continue;
                 bool fromIsForeign = relation.From.TableId == table &&
@@ -49,7 +53,7 @@ internal static class WorkbookModelTopology
     }
 }
 
-internal sealed class WorkbookModelFormulas
+internal sealed partial class WorkbookModelFormulas
 {
     private readonly WorkbookModelSchema _schema;
     private readonly Dictionary<string, WorkbookModelTable> _tables;
@@ -60,23 +64,23 @@ internal sealed class WorkbookModelFormulas
         _schema = schema;
         _tables = schema.Model.Tables.ToDictionary(table => table.Name, StringComparer.OrdinalIgnoreCase);
         _measures = schema.Model.Measures.ToDictionary(measure => measure.Name, StringComparer.OrdinalIgnoreCase);
-        var columnDependencies = new Dictionary<WorkbookModelField, HashSet<WorkbookModelField>>();
-        var measureDependencies = new Dictionary<Guid, HashSet<Guid>>();
+        var dependencies = new Dictionary<FormulaKey, HashSet<FormulaKey>>();
         foreach (var (field, column) in schema.Fields)
         {
             if (column.Expression is not { } expression) continue;
-            var context = new BindingContext(field.TableId, field.TableId, rowOnly: true);
+            var context = new BindingContext(field.TableId).ForRow(new(field.TableId));
             Columns.Add(field, Compile(expression, context, column.Id, schema.Label(field)));
-            columnDependencies.Add(field, context.Columns);
+            dependencies.Add(FormulaKey.ForColumn(field), context.Dependencies);
         }
         foreach (var measure in schema.Model.Measures)
         {
-            var context = new BindingContext(measure.TableId, null, rowOnly: false);
+            var context = new BindingContext(measure.TableId);
             Measures.Add(measure.Id, Compile(measure.Expression, context, measure.Id, measure.Name));
-            measureDependencies.Add(measure.Id, context.Measures);
+            dependencies.Add(FormulaKey.ForMeasure(measure.Id), context.Dependencies);
         }
-        ColumnOrder = SortDependencies(columnDependencies, field => (field.ColumnId, schema.Label(field)));
-        _ = SortDependencies(measureDependencies, id => (id, schema.Measures[id].Name));
+        var order = SortDependencies(dependencies, key => (key.Id, key.IsMeasure
+            ? schema.Measures[key.Id].Name : schema.Label(key.Column)));
+        ColumnOrder = [.. order.Where(key => !key.IsMeasure).Select(key => key.Column)];
     }
 
     internal Dictionary<WorkbookModelField, ModelExpression> Columns { get; } = [];
@@ -121,43 +125,60 @@ internal sealed class WorkbookModelFormulas
                 return new ModelConstant(WorkbookModelValue.FromBoolean(false));
             throw new FormatException($"标量字段或度量需要方括号。{name.Name} 无法解析。");
         }
-        if (context.RowTable is Guid table)
+        for (BindingContext? scope = context; scope?.Row is { } source; scope = scope.Outer)
         {
-            var column = ResolveField(name, table, required: false);
-            if (column is { } rowField)
-            {
-                if (rowField.TableId != table)
-                    throw new FormatException($"请用 RELATED 读取其他表中的当前行值 {Display(name)}。");
+            var column = ResolveField(name, source.Table, required: false);
+            if (column is { } rowField && source.Exposes(rowField))
                 return BindColumn(rowField, context);
-            }
         }
-        if (!context.RowOnly && _measures.TryGetValue(name.Name, out var measure) &&
+        if (_measures.TryGetValue(name.Name, out var measure) &&
             (name.Table is null || StringComparer.OrdinalIgnoreCase.Equals(name.Table, _schema.Tables[measure.TableId].Name)))
         {
-            context.Measures.Add(measure.Id);
+            if (context.BooleanFilter) throw new FormatException("CALCULATE 的布尔条件不能引用度量。可在 FILTER 中使用。");
+            context.Dependencies.Add(FormulaKey.ForMeasure(measure.Id));
             return new ModelMeasureReference(measure.Id);
         }
-        throw new FormatException(context.RowTable.HasValue
-            ? $"找不到字段 {Display(name)}。"
+        throw new FormatException(context.Row.HasValue
+            ? $"当前行未提供字段 {Display(name)}。读取活动查找表的列时可使用 RELATED。"
             : $"找不到度量 {Display(name)}。在度量表达式中请用汇总函数引用列。");
     }
 
     private ModelExpression BindFunction(ModelFunctionName function, BindingContext context, int depth)
     {
         var args = function.Arguments;
+        if (function.Name.Equals("CALCULATE", StringComparison.OrdinalIgnoreCase))
+        {
+            if (context.BooleanFilter) throw new FormatException("CALCULATE 的布尔条件不能嵌套 CALCULATE。");
+            CheckArgumentCount(function.Name, args.Length, 1, int.MaxValue);
+            return new ModelScalarCalculation(Bind(args[0], context.AfterTransition(), depth), BindFilters(args, context, depth));
+        }
+        var totalPeriod = function.Name.ToUpperInvariant() switch
+        {
+            "TOTALYTD" => (ModelDateFunction?)ModelDateFunction.DatesYtd,
+            "TOTALQTD" => ModelDateFunction.DatesQtd,
+            "TOTALMTD" => ModelDateFunction.DatesMtd,
+            _ => null
+        };
+        if (totalPeriod is { } period)
+        {
+            if (context.BooleanFilter) throw new FormatException("CALCULATE 的布尔条件不能嵌套上下文转换。");
+            return BindTotalPeriod(period, function, context, depth);
+        }
         if (function.Name.Equals("RELATED", StringComparison.OrdinalIgnoreCase))
         {
             CheckArgumentCount(function.Name, args.Length, 1, 1);
-            if (context.RowTable is not Guid rowTable)
+            if (context.BooleanFilter) throw new FormatException("跨表行查找应写在 FILTER 谓词中。");
+            if (context.Row is not { } row)
                 throw new FormatException("RELATED 需要计算列或迭代函数中的行上下文。");
-            var target = ResolveArgument(args[0], rowTable);
-            if (!WorkbookModelTopology.TryLookupPath(_schema, rowTable, target.TableId, false, out var path) || path.IsEmpty)
+            var target = ResolveArgument(args[0], row.Table);
+            if (!WorkbookModelTopology.TryLookupPath(_schema, row.Table, target.TableId, false, out var path) ||
+                path.IsEmpty || !row.Exposes(path[0].Foreign))
                 throw new FormatException($"到 {_schema.Label(target)} 没有当前行可以使用的活动查找路径。");
-            context.Columns.Add(target);
+            context.AddColumn(target);
             foreach (var step in path)
             {
-                context.Columns.Add(step.Foreign);
-                context.Columns.Add(step.Unique);
+                context.AddColumn(step.Foreign);
+                context.AddColumn(step.Unique);
             }
             return new ModelRelatedReference(target, path);
         }
@@ -171,7 +192,6 @@ internal sealed class WorkbookModelFormulas
                 break;
             case ModelFunctionKind.Sum or ModelFunctionKind.Average or ModelFunctionKind.Min or ModelFunctionKind.Max or
                 ModelFunctionKind.Count or ModelFunctionKind.CountA or ModelFunctionKind.DistinctCount:
-                RequireMeasureContext(context, function.Name);
                 CheckArgumentCount(function.Name, args.Length, 1, 1);
                 var field = ResolveArgument(args[0], context.HomeTable);
                 if (kind is ModelFunctionKind.Sum or ModelFunctionKind.Average &&
@@ -179,14 +199,21 @@ internal sealed class WorkbookModelFormulas
                     throw new FormatException($"{function.Name} 需要数值列。{_schema.Label(field)} 不是数值列。");
                 return new ModelFunction(kind, [BindColumn(field, context)]);
             case ModelFunctionKind.CountRows:
-                RequireMeasureContext(context, function.Name);
                 CheckArgumentCount(function.Name, args.Length, 1, 1);
-                return new ModelFunction(kind, [BindTable(args[0])]);
+                return new ModelFunction(kind, [BindTable(args[0], context, depth)]);
             case ModelFunctionKind.SumX or ModelFunctionKind.AverageX:
-                RequireMeasureContext(context, function.Name);
                 CheckArgumentCount(function.Name, args.Length, 2, 2);
-                var table = BindTable(args[0]);
-                return new ModelFunction(kind, [table, Bind(args[1], context.ForRow(table.Table), depth)]);
+                var table = BindTable(args[0], context, depth);
+                return new ModelFunction(kind, [table, Bind(args[1], context.ForRow(table.Source), depth)]);
+            case ModelFunctionKind.HasOneValue or ModelFunctionKind.SelectedValue:
+                CheckArgumentCount(function.Name, args.Length, 1, kind == ModelFunctionKind.SelectedValue ? 2 : 1);
+                var source = BindColumns(args.Take(1), context);
+                return new ModelFunction(kind, args.Length == 1
+                    ? [new ModelTableScan(source, ModelTableScanKind.Values)]
+                    : [new ModelTableScan(source, ModelTableScanKind.Values), Bind(args[1], context, depth)]);
+            case ModelFunctionKind.IsFiltered or ModelFunctionKind.IsCrossFiltered:
+                CheckArgumentCount(function.Name, args.Length, 1, 1);
+                return new ModelFunction(kind, [new ModelTableScan(BindScope(args, context), ModelTableScanKind.Table)]);
             case ModelFunctionKind.Divide or ModelFunctionKind.If:
                 CheckArgumentCount(function.Name, args.Length, 2, 3);
                 break;
@@ -206,20 +233,10 @@ internal sealed class WorkbookModelFormulas
         return new ModelFunction(kind, [.. args.Select(argument => Bind(argument, context, depth))]);
     }
 
-    private static void RequireMeasureContext(BindingContext context, string function)
-    {
-        if (context.RowOnly)
-            throw new FormatException($"计算列使用行表达式。{function} 汇总可以在度量中使用。");
-    }
-
     private static void CheckArgumentCount(string function, int count, int min, int max)
     {
         if (count < min || count > max) throw new FormatException($"{function} 的参数数量不正确。");
     }
-
-    private ModelTableReference BindTable(ModelExpression argument) =>
-        argument is ModelName { Bracketed: false } name && _tables.TryGetValue(name.Name, out var table)
-            ? new(table.Id) : throw new FormatException("参数需要模型表名。");
 
     private WorkbookModelField ResolveArgument(ModelExpression argument, Guid table) =>
         argument is ModelName { Bracketed: true } name ? ResolveField(name, table, required: true)!.Value :
@@ -238,7 +255,7 @@ internal sealed class WorkbookModelFormulas
 
     private static ModelColumnReference BindColumn(WorkbookModelField field, BindingContext context)
     {
-        context.Columns.Add(field);
+        context.AddColumn(field);
         return new(field);
     }
 
@@ -277,14 +294,30 @@ internal sealed class WorkbookModelFormulas
         return sorted.MoveToImmutable();
     }
 
-    private sealed class BindingContext(Guid homeTable, Guid? rowTable, bool rowOnly)
+    private readonly record struct FormulaKey(Guid TableId, Guid Id)
+    {
+        internal bool IsMeasure => TableId == Guid.Empty;
+        internal WorkbookModelField Column => new(TableId, Id);
+        internal static FormulaKey ForColumn(WorkbookModelField field) => new(field.TableId, field.ColumnId);
+        internal static FormulaKey ForMeasure(Guid id) => new(Guid.Empty, id);
+    }
+
+    private sealed class BindingContext(Guid homeTable)
     {
         internal Guid HomeTable { get; } = homeTable;
-        internal Guid? RowTable { get; } = rowTable;
-        internal bool RowOnly { get; } = rowOnly;
-        internal HashSet<WorkbookModelField> Columns { get; private init; } = [];
-        internal HashSet<Guid> Measures { get; private init; } = [];
+        internal ModelRowSource? Row { get; private init; }
+        internal BindingContext? Outer { get; private init; }
+        internal bool BooleanFilter { get; private init; }
+        internal HashSet<FormulaKey> Dependencies { get; private init; } = [];
+        internal Guid DefaultTable => Row?.Table ?? HomeTable;
 
-        internal BindingContext ForRow(Guid table) => new(HomeTable, table, RowOnly) { Columns = Columns, Measures = Measures };
+        internal void AddColumn(WorkbookModelField field) => Dependencies.Add(FormulaKey.ForColumn(field));
+
+        internal BindingContext ForRow(ModelRowSource source, bool booleanFilter = false) => new(HomeTable)
+        {
+            Row = source, Outer = this, BooleanFilter = booleanFilter || BooleanFilter, Dependencies = Dependencies
+        };
+
+        internal BindingContext AfterTransition() => new(HomeTable) { Dependencies = Dependencies, BooleanFilter = BooleanFilter };
     }
 }

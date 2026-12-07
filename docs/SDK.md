@@ -871,12 +871,20 @@ JWORK 保存完整的选择与连接。XLSX 使用原生表格切片器、同缓
 ```csharp
 var orders = WorkbookModels.ImportDelimited("Orders", "Channel,Amount\nStore,80\nWeb,120");
 var revenue = new WorkbookModelMeasure(Guid.NewGuid(), orders.Id, "Revenue", "SUM(Orders[Amount])");
+var web = new WorkbookModelMeasure(Guid.NewGuid(), orders.Id, "Web revenue",
+    "CALCULATE([Revenue], Orders[Channel] = \"Web\")");
 await using var workbook = ExcelSdk.Create();
-ExcelSdk.SetDataModel(workbook, new([orders], [], [revenue], []));
-var result = ExcelSdk.QueryDataModel(workbook, new(orders.Id, [orders.Field("Channel")], [revenue.Id]));
+ExcelSdk.SetDataModel(workbook, new([orders], [], [revenue, web], []));
+var result = ExcelSdk.QueryDataModel(workbook, new(orders.Id, [orders.Field("Channel")], [revenue.Id, web.Id]));
 ```
 
-`WorkbookModelQuery` 指定粒度表、分组字段、度量和类型化筛选值。`ExpandHierarchy` 按定义顺序展开层级。模型使用独立的表达式运行时。可在计算列使用行字段与 `RELATED`，在度量中使用列聚合、`SUMX`、`DIVIDE` 和其他度量。分组与总计各自重新求值。DAX 的 `CALCULATE`、完整表表达式、时间智能和原生 Power Pivot 模型编辑仍待覆盖。 [DAX 行与筛选上下文](https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-quickstart-learn-dax-basics)
+`WorkbookModelQuery` 指定粒度表、分组字段、度量和类型化筛选值。`ExpandHierarchy` 按定义顺序展开层级。模型使用独立 DAX 运行时，分组与总计各自求值。上例中 `Revenue` 随渠道分组，`Web revenue` 在每组都以 `Web` 替换当前渠道。计算列也可使用聚合与度量。直接聚合读取筛选上下文，`CALCULATE` 或度量引用将当前行转换为筛选，随后沿模型关系传播。计算列和度量共用依赖图，循环引用会在编辑提交时返回对应对象。 [DAX 行与筛选上下文](https://learn.microsoft.com/en-us/power-bi/transform-model/desktop-quickstart-learn-dax-basics) · [CALCULATE](https://learn.microsoft.com/en-us/dax/calculate-function-dax)
+
+`CALCULATE` 与 `CALCULATETABLE` 在原上下文中求值各筛选参数。默认替换涉及的列，`KEEPFILTERS` 取交集。`ALL`、`REMOVEFILTERS` 与 `ALLEXCEPT` 可清除指定筛选。同一表的多列筛选保留值的组合。`FILTER`、`VALUES`、`DISTINCT` 和 `ALL` 的表结果可继续传给 `COUNTROWS`、`SUMX` 和 `AVERAGEX`。用 `USERELATIONSHIP` 启用备用关系键，用 `CROSSFILTER` 在当前计算中修改方向。 [FILTER](https://learn.microsoft.com/en-us/dax/filter-function-dax) · [KEEPFILTERS](https://learn.microsoft.com/en-us/dax/keepfilters-function-dax) · [USERELATIONSHIP](https://learn.microsoft.com/en-us/dax/userelationship-function-dax) · [CROSSFILTER](https://learn.microsoft.com/en-us/dax/crossfilter-function-dax)
+
+用连续的日历日期作为 `DateTime` 列，设为键列或作为日期关系的唯一端。日期范围支持 `DATESBETWEEN`、`DATESINPERIOD`，日期平移支持 `DATEADD` 与 `SAMEPERIODLASTYEAR`。年、季、月累计可用 `TOTALYTD`、`TOTALQTD`、`TOTALMTD` 或相应的 `DATES*` 函数。`TOTALYTD` 和 `DATESYTD` 接受 `"6/30"` 之类的财年结束日期。`DATEADD` 和上一年同期需要连续的可见日期。 [日期与时间智能函数](https://learn.microsoft.com/en-us/dax/time-intelligence-functions-dax) · [DATEADD](https://learn.microsoft.com/en-us/dax/dateadd-function-dax)
+
+当前实现覆盖经典日期列和上述 DAX 函数。变量、查询语句及日历标记扩展仍待覆盖。模型准备过程中，整行转换从存储行值建立筛选，计算列可由显式列引用或关系键加入求值依赖。
 
 JWORK 将模型随文档序列化，XLSX 使用自定义 XML 部件保存相同的类型、关系与计算定义。Office 原生模型部件可随已支持的原包更新保留。 [Excel 原生模型部件](https://learn.microsoft.com/en-us/openspecs/office_standards/ms-xlsx/2e8ec4ac-000c-46e0-a1a7-8f7cb5b4e862)
 
