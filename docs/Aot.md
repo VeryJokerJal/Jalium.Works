@@ -2,6 +2,10 @@
 
 Jalium Works 使用 .NET 10 Native AOT 构建 Windows x64 和 Linux x64 的桌面端、CLI 与服务。桌面端使用 Jalium 的原生渲染组件。固定版式输出使用 Works 自有库和 .NET。双向文字顺序和受支持的复杂整形由 Works 托管代码计算，Windows 也可使用系统 DirectWrite。
 
+## 持续验证
+
+GitHub Actions 在 Windows x64 和 Ubuntu 24.04 x64 使用 `global.json` 指定的 SDK 和锁定的依赖执行回归测试及原生发布。Linux 桌面通过 X11 打开示例工作簿。独立 SDK 示例从本次构建的产品 NuGet 包还原，验证无窗口文档往返和服务调用。Windows 同时发布仅引用 Excel SDK 的嵌入示例。编译与验收文件写入运行器的临时目录，运行结束时清理。 [Native AOT 验证记录](https://github.com/VeryJokerJal/Jalium.Works/actions/workflows/native-aot.yml)
+
 ## 从解决方案发布
 
 安装 `global.json` 指定的 .NET 10 SDK、Visual Studio 的 C++ 桌面工具和 Windows SDK。在具备 x64 工具链的命令行发布。

@@ -362,6 +362,8 @@ dotnet run --project samples/Jalium.Works.Sdk.Headless --no-restore -- artifacts
 
 ## 发布与验证
 
+GitHub Actions 在 Windows 和 Ubuntu 的临时运行器上验证 Native AOT。验收覆盖桌面端、CLI、转换服务、产品 NuGet 包与独立 SDK 示例。运行器清理构建目录，验证日志可在 GitHub 查看。 [Native AOT 验证记录](https://github.com/VeryJokerJal/Jalium.Works/actions/workflows/native-aot.yml)
+
 完成还原后，可以运行自动化测试，并在安装 Visual Studio C++ 桌面工具与 Windows SDK 的 x64 环境发布原生桌面程序。
 
 ```powershell

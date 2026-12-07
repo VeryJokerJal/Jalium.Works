@@ -1,0 +1,150 @@
+[CmdletBinding()]
+param([string] $TemporaryRoot = [IO.Path]::GetTempPath())
+
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).ProviderPath
+$tempRoot = (Resolve-Path -LiteralPath $TemporaryRoot).ProviderPath
+$work = Join-Path $tempRoot ('jalium-works-aot-' + [Guid]::NewGuid().ToString('N'))
+[void][IO.Directory]::CreateDirectory($work)
+$previousPackages = $env:NUGET_PACKAGES
+$env:NUGET_PACKAGES = Join-Path $work 'packages'
+
+function Invoke-CheckedDotNet([string[]] $Arguments) {
+    & dotnet @Arguments | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw "dotnet $($Arguments[0]) failed with exit code $LASTEXITCODE." }
+}
+
+function Publish-NativeApplication([string] $Project, [string] $Name, [string[]] $Properties = @()) {
+    $publish = Join-Path $work "publish/$Name"
+    $intermediate = Join-Path $work "build/$Name"
+    Write-Host "Publishing $Name with Native AOT"
+    Invoke-CheckedDotNet (@('publish', $Project, '-c', 'Release', '--disable-build-servers',
+        '--artifacts-path', $intermediate, '-o', $publish, '-p:WorksNativeAot=true',
+        '-p:RestoreLockedMode=true', '-p:ContinuousIntegrationBuild=true') + $Properties)
+    $extension = if ($IsWindows) { '.exe' } else { '' }
+    $executable = Join-Path $publish "$Name$extension"
+    foreach ($managed in "$Name.dll", "$Name.runtimeconfig.json", 'coreclr.dll', 'libcoreclr.so') {
+        if (Test-Path -LiteralPath (Join-Path $publish $managed)) { throw "$Name has a managed runtime payload." }
+    }
+    if ($IsWindows) {
+        $reader = [Reflection.PortableExecutable.PEReader]::new([IO.File]::OpenRead($executable))
+        try {
+            if ($reader.PEHeaders.CorHeader -or $reader.PEHeaders.CoffHeader.Machine -ne 'Amd64') {
+                throw "$Name is not a native Windows x64 executable."
+            }
+        } finally { $reader.Dispose() }
+    } else {
+        $type = & file -b -- $executable
+        if ($LASTEXITCODE -ne 0 -or $type -notmatch 'ELF 64-bit.*x86-64') {
+            throw "$Name is not a native Linux x64 executable."
+        }
+    }
+    return $executable
+}
+
+function Set-LocalPackageHashes([string] $LockPath, [hashtable] $Hashes, [string] $Version) {
+    $lock = Get-Content -LiteralPath $LockPath -Raw | ConvertFrom-Json -AsHashtable
+    foreach ($group in $lock.dependencies.Values) {
+        foreach ($name in $group.Keys) {
+            if (!$name.StartsWith('Jalium.Works.', [StringComparison]::Ordinal)) { continue }
+            $package = $group[$name]
+            if ($package.resolved -ne $Version -or !$Hashes.ContainsKey($name)) {
+                throw "The sample lock file needs the current package version of $name."
+            }
+            $package.contentHash = $Hashes[$name]
+        }
+    }
+    $lock | ConvertTo-Json -Depth 40 | Set-Content -LiteralPath $LockPath -Encoding utf8
+}
+
+Push-Location -LiteralPath $root
+try {
+    $expectedSdk = (Get-Content -LiteralPath global.json -Raw | ConvertFrom-Json).sdk.version
+    $actualSdk = & dotnet --version
+    if ($LASTEXITCODE -ne 0 -or $actualSdk -ne $expectedSdk) {
+        throw "Expected .NET SDK $expectedSdk and found $actualSdk."
+    }
+    Add-Type -AssemblyName System.Reflection.Metadata
+
+    Invoke-CheckedDotNet @('test', 'tests/Jalium.Works.Tests/Jalium.Works.Tests.csproj', '-c', 'Release',
+        '--disable-build-servers', '--artifacts-path', (Join-Path $work 'build/tests'), '-p:RestoreLockedMode=true')
+
+    $desktopProperties = @()
+    if ($IsLinux) { $desktopProperties += '-p:WorksLinuxDesktop=true' }
+    $desktop = Publish-NativeApplication 'src/Jalium.Works.Desktop' 'Jalium.Works' $desktopProperties
+    if ($IsLinux) {
+        $profile = Join-Path $work 'desktop-profile'
+        [void][IO.Directory]::CreateDirectory($profile)
+        '{"initialized":true}' | Set-Content -LiteralPath (Join-Path $profile 'workspace.json') -Encoding utf8
+        $probe = '
+set -eu
+ulimit -c 0
+unset WAYLAND_DISPLAY WAYLAND_SOCKET DBUS_SESSION_BUS_ADDRESS
+export NO_AT_BRIDGE=1 XDG_SESSION_TYPE=x11 JALIUM_WORKS_DATA="$3"
+openbox --sm-disable >/dev/null 2>&1 &
+window_manager=$!
+"$1" "$2" &
+application=$!
+close_desktop() {
+    kill "$application" "$window_manager" 2>/dev/null || true
+    wait "$application" "$window_manager" 2>/dev/null || true
+}
+trap close_desktop EXIT
+for attempt in $(seq 1 100); do
+    kill -0 "$application"
+    if xdotool search --onlyvisible --name "^workbook-budget.*Jalium Works$" >/dev/null 2>&1; then
+        echo "Opened workbook-budget.xlsx in the native Linux desktop."
+        exit 0
+    fi
+    sleep .3
+done
+exit 1
+'
+        $fixture = Join-Path $root 'eng/compatibility/fixtures/workbook-budget.xlsx'
+        & xvfb-run --auto-servernum '--server-args=-screen 0 1440x900x24' bash -c $probe desktop-smoke $desktop $fixture $profile
+        if ($LASTEXITCODE -ne 0) { throw 'The native Linux desktop did not open the workbook.' }
+    }
+
+    $consumer = Join-Path $work 'consumer'
+    $feed = Join-Path $consumer 'artifacts/nuget'
+    [void][IO.Directory]::CreateDirectory($feed)
+    Copy-Item -LiteralPath global.json, Directory.Build.props, samples -Destination $consumer -Recurse
+    $version = [string]([xml](Get-Content -LiteralPath Directory.Build.props -Raw)).Project.PropertyGroup[0].Version
+    $hashes = @{}
+    foreach ($product in 'Engine', 'Output', 'Sdk', 'Word', 'Excel', 'PowerPoint', 'Pdf', 'Notes', 'Mail') {
+        $id = "Jalium.Works.$product"
+        Invoke-CheckedDotNet @('pack', "src/$id", '-c', 'Release', '--disable-build-servers', '-o', $feed,
+            '-p:RestoreLockedMode=true', '-p:ContinuousIntegrationBuild=true', "-p:ArtifactsPath=$work/build/pack")
+        $hash = (Get-FileHash -LiteralPath (Join-Path $feed "$id.$version.nupkg") -Algorithm SHA512).Hash
+        $hashes[$id] = [Convert]::ToBase64String([Convert]::FromHexString($hash))
+    }
+    & "$PSScriptRoot/Test-SdkPackageLayout.ps1" -ReleaseVersion $version -PackageDirectory $feed
+
+    $sampleProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Headless'
+    $sampleLock = if ($IsWindows) { 'packages.aot.lock.json' } else { 'packages.linux.aot.lock.json' }
+    Set-LocalPackageHashes (Join-Path $sampleProject $sampleLock) $hashes $version
+    $sample = Publish-NativeApplication $sampleProject 'Jalium.Works.Sdk.Headless'
+    $pdf = Join-Path $work 'sdk-calculation.pdf'
+    & $sample $pdf
+    if ($LASTEXITCODE -ne 0 -or !(Test-Path -LiteralPath $pdf -PathType Leaf)) { throw 'The headless SDK verification failed.' }
+
+    if ($IsWindows) {
+        $embeddedProject = Join-Path $consumer 'samples/Jalium.Works.Sdk.Embedded'
+        Set-LocalPackageHashes (Join-Path $embeddedProject 'packages.aot.lock.json') $hashes $version
+        $null = Publish-NativeApplication $embeddedProject 'Jalium.Works.Sdk.Embedded'
+    }
+
+    $worker = Publish-NativeApplication 'src/Jalium.Works.Cli' 'Jalium.Works.Cli'
+    $server = Publish-NativeApplication 'src/Jalium.Works.Server' 'Jalium.Works.Server'
+    & "$PSScriptRoot/Verify-Service.ps1" -ServerPath $server -WorkerPath $worker -SdkSamplePath $sample -OutputDirectory $work
+    Write-Host 'Native AOT application, SDK package, and service verification passed.'
+} finally {
+    Pop-Location
+    $env:NUGET_PACKAGES = $previousPackages
+    $output = Get-Item -LiteralPath $work -Force
+    if ($output.FullName -ne [IO.Path]::GetFullPath($work) -or $output.Parent.FullName -ne $tempRoot -or
+        $output.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint)) {
+        throw 'Unexpected Native AOT verification directory.'
+    }
+    Remove-Item -LiteralPath $output.FullName -Recurse -Force
+}

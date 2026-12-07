@@ -5,12 +5,14 @@ param(
     [string]$ServerPath,
     [string]$WorkerPath,
     [string]$SdkSamplePath,
-    [string]$CredentialSdkPath
+    [string]$CredentialSdkPath,
+    [string]$OutputDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
-$artifacts = New-Item -ItemType Directory -Path (Join-Path $root 'artifacts') -Force
+if (!$OutputDirectory) { $OutputDirectory = Join-Path $root 'artifacts' }
+$artifacts = New-Item -ItemType Directory -Path $OutputDirectory -Force
 $run = New-Item -ItemType Directory -Path (Join-Path $artifacts.FullName ('service-proof-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)))
 if (!$ServerPath) { $ServerPath = Join-Path $root "src/Jalium.Works.Server/bin/$Configuration/net10.0/Jalium.Works.Server.exe" }
 if (!$WorkerPath) { $WorkerPath = Join-Path $root "src/Jalium.Works.Cli/bin/$Configuration/net10.0/Jalium.Works.Cli.dll" }
@@ -59,11 +61,11 @@ function Start-WorksTestService([string] $attempt) {
         WorkingDirectory = (Split-Path $binary)
         ArgumentList = @('--urls', $address)
         Environment = $serviceEnvironment
-        WindowStyle = 'Hidden'
         PassThru = $true
         RedirectStandardOutput = (Join-Path $run.FullName "$attempt.out.txt")
         RedirectStandardError = (Join-Path $run.FullName "$attempt.err.txt")
     }
+    if ($IsWindows) { $arguments.WindowStyle = 'Hidden' }
     $process = Start-Process @arguments
     for ($try = 0; $try -lt 60; $try++) {
         $process.Refresh()
@@ -269,11 +271,11 @@ try {
             WorkingDirectory = (Split-Path $sample)
             ArgumentList = @('--remote', $address)
             Environment = @{ JALIUM_WORKS_SAMPLE_TOKEN = $ownerKey }
-            WindowStyle = 'Hidden'
             RedirectStandardOutput = (Join-Path $run.FullName 'sdk.out.txt')
             RedirectStandardError = (Join-Path $run.FullName 'sdk.err.txt')
             PassThru = $true
         }
+        if ($IsWindows) { $sampleArguments.WindowStyle = 'Hidden' }
         $credentials = $null
         try {
             if ($credentialSdk) {
