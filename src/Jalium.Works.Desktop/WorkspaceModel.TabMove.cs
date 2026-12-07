@@ -30,6 +30,7 @@ internal sealed partial class WorkspaceModel
         if (!CanMoveTab(tab) || !tab.Editor.TryCommitPendingInput())
             return Task.CompletedTask;
 
+        bool closeSource = IsLastTabInDetachedEditor(tab);
         var destination = new WorksWindow(_group);
         try
         {
@@ -41,6 +42,7 @@ internal sealed partial class WorkspaceModel
             destination.CloseApproved();
             throw;
         }
+        if (closeSource) _window.Close();
         return PersistAsync();
     }
 
@@ -50,11 +52,14 @@ internal sealed partial class WorkspaceModel
             !target.CanReceiveTab || index < 0 || index > target.Tabs.Count || !tab.Editor.TryCommitPendingInput())
             return Task.CompletedTask;
 
-        bool closesEmptyWindow = ReferenceEquals(ActiveTab, tab) && Tabs.Count == 1 && !ReferenceEquals(this, _group.Primary);
+        bool closeSource = IsLastTabInDetachedEditor(tab);
         TransferTab(tab, target, index, showWindow: false);
-        if (closesEmptyWindow) _window.Close();
+        if (closeSource) _window.Close();
         return PersistAsync();
     }
+
+    private bool IsLastTabInDetachedEditor(DocumentTab tab) =>
+        ReferenceEquals(ActiveTab, tab) && Tabs.Count == 1 && !ReferenceEquals(this, _group.Primary);
 
     private void TransferTab(DocumentTab tab, WorkspaceModel target, int index, bool showWindow)
     {

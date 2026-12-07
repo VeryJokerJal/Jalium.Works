@@ -116,7 +116,7 @@ public partial class WorkspaceControl
         {
             // Clear the projection after resolving the slot so removing its width cannot scroll the rail first.
             receiver.Workspace._tabItems!.UpdateLayout();
-            index = receiver.Workspace.FindTabSlot(receiver, drag.Tab).Index;
+            index = receiver.Workspace.FindTabSlot(receiver, drag).Index;
         }
         CancelTabDrag();
         e.Handled = true;
@@ -269,7 +269,7 @@ public partial class WorkspaceControl
         drag.Target = FindTabDropTarget(drag, position);
         var workspace = drag.Target?.Workspace ?? this;
         var slot = drag.Target is { } target && target.CanDrop(drag.Tab)
-            ? workspace.FindTabSlot(target, drag.Tab)
+            ? workspace.FindTabSlot(target, drag)
             : (Index: -1, Left: 0d);
         int destination = drag.SourceIndex;
         if (drag.Target is null || slot.Index >= 0 && !ReferenceEquals(workspace, this))
@@ -396,15 +396,17 @@ public partial class WorkspaceControl
         panel?.PreviewOrder(-1, index, width);
     }
 
-    private (int Index, double Left) FindTabSlot(TabDropTarget target, DocumentTab tab)
+    private (int Index, double Left) FindTabSlot(TabDropTarget target, TabDrag drag)
     {
+        // In the source rail, choose the nearest slot to the dragged tab's leading edge.
+        double dragLeft = ReferenceEquals(target.Model, drag.Model) ? target.Position.X - drag.Grab.X : target.Position.X;
         int index = 0;
         double slot = target.Viewport.Left;
         double sourceWidth = 0;
         foreach (var item in target.Model.Tabs)
         {
             var container = TabContainer(item);
-            if (ReferenceEquals(item, tab))
+            if (ReferenceEquals(item, drag.Tab))
             {
                 sourceWidth = container?.DesiredSize.Width ?? 0;
                 continue;
@@ -415,9 +417,11 @@ public partial class WorkspaceControl
                 double left = PanelOf(container) is { } panel
                     ? panel.OriginalLeft(container, this)
                     : container.TranslatePoint(default, this).X;
-                // Hit test the original positions, then locate the gap with the source slot removed.
-                if (target.Position.X < left + container.ActualWidth * .5) return (index, left - sourceWidth);
-                slot = left + container.DesiredSize.Width - sourceWidth;
+                // Use geometry before preview offsets, with the source width removed.
+                left -= sourceWidth;
+                double width = container.DesiredSize.Width;
+                if (dragLeft < left + width / 2) return (index, left);
+                slot = left + width;
             }
             index++;
         }
