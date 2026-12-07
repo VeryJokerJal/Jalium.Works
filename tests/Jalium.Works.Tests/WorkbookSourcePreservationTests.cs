@@ -191,6 +191,20 @@ public sealed class WorkbookSourcePreservationTests
     }
 
     [Fact]
+    public async Task LaterRenamesRetainTheImpactOfAnEarlierUnreplayableRowEdit()
+    {
+        await using var work = await Open(await Source());
+        var input = ExcelSdk.GetDocument(work).Sheets[0];
+        Set(work, new DeleteWorksheetAxis(input.Id, WorksheetAxis.Row, 1, 1));
+        for (int version = 0; version < 33; version++)
+            Assert.True(ExcelSdk.RenameWorksheet(work, input.Id, $"Sales {version + 1}").Changed);
+
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.True(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-GRID");
+    }
+
+    [Fact]
     public void RenamingQualifiersPreservesExternalLinksAndStringLiterals()
     {
         const string formula = "=SUM(123:Other!A1,'[0]123:Other'!B1,[1]123:Other!C1,'[report.xlsx]123'!D1)+123!A2+N(\"123!A1\")";

@@ -10,8 +10,8 @@ internal static class WorkbookStructureEdits
 
     internal static bool HasEdits(WorkbookDocument document) => History.TryGetValue(document, out _);
 
-    internal static bool HasCoordinateEdits(WorkbookDocument document) => History.TryGetValue(document, out var trail) &&
-        trail.Entries.Any(entry => entry.Edit is not WorkbookSheetRename);
+    internal static bool HasCoordinateEdits(WorkbookDocument document) =>
+        History.TryGetValue(document, out var trail) && trail.HasCoordinateEdits;
 
     internal static void CarryForward(WorkbookDocument current, WorkbookDocument updated)
     {
@@ -22,7 +22,8 @@ internal static class WorkbookStructureEdits
     {
         if (ReferenceEquals(before, after)) return;
         var previous = History.TryGetValue(before, out var trail) ? trail.Entries : [];
-        History.Add(after, new Trail([new(new(before), operation), .. previous.Take(MaximumRevisions - 1)]));
+        History.Add(after, new Trail([new(new(before), operation), .. previous.Take(MaximumRevisions - 1)],
+            operation is not WorkbookSheetRename || trail?.HasCoordinateEdits == true));
     }
 
     internal static ImmutableArray<WorkbookStructureOperation> Between(WorkbookDocument before, WorkbookDocument after)
@@ -40,7 +41,7 @@ internal static class WorkbookStructureEdits
         return [];
     }
 
-    private sealed record Trail(ImmutableArray<Entry> Entries);
+    private sealed record Trail(ImmutableArray<Entry> Entries, bool HasCoordinateEdits);
     private readonly record struct Entry(WeakReference<WorkbookDocument> Before, WorkbookStructureOperation Edit);
 }
 
