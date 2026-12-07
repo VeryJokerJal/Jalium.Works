@@ -233,9 +233,9 @@ public partial class WorkspaceControl
     {
         var source = drag.Model.Window;
         var window = drag.HitTest.FindWindow(source, TranslatePoint(position, source), out var windowPosition);
-        if (ReferenceEquals(window, source) || window is null && (position.X < 0 || position.X >= ActualWidth))
+        // A popup can obscure the native source window while the pointer stays in its tab rail.
+        if (window is null || ReferenceEquals(window, source))
             return TabTargetAt(position, isSourceRail: true);
-        if (window is null) return null;
 
         var workspace = window.WorkspaceView;
         return workspace.TabTargetAt(window.TranslatePoint(windowPosition, workspace));
