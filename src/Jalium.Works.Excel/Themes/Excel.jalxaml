@@ -1404,6 +1404,10 @@
                     <sdk:WorkButton Height="30" Padding="8,0" Content="数据连接" IsCurrent="{Binding DataConnections.IsOpen}"
                                     Command="{Binding DataConnections.Toggle}" AccessibleName="管理数据连接" />
                   </StackPanel>
+                  <StackPanel Style="{StaticResource Works.ToolbarGroup}">
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="模拟运算表" IsCurrent="{Binding DataTables.IsOpen}"
+                                    Command="{Binding DataTables.Toggle}" AccessibleName="打开模拟运算表" />
+                  </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding FormulaTools}">
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
@@ -3675,6 +3679,57 @@
                       </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding ArrayFormulas.Status}" TextWrapping="Wrap" Margin="0,11,0,0" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="320" Visibility="{Binding DataTables.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,16" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding DataTables.Toggle}" AccessibleName="关闭模拟运算表" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="模拟运算表" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="包含标题的工作表区域" Margin="0,0,0,6" />
+                    <DockPanel Margin="0,0,0,13" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="使用选区" Command="{Binding DataTables.UseSelection}" Height="35"
+                                      Margin="6,0,0,0" AccessibleName="使用当前选区作为模拟运算表区域" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="35" Text="{Binding DataTables.Range, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               PlaceholderText="D3:F7" MaxLength="31" automation:AutomationProperties.Name="模拟运算表区域" />
+                    </DockPanel>
+                    <Grid Margin="0,0,0,10">
+                      <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="10" />
+                        <ColumnDefinition Width="*" />
+                      </Grid.ColumnDefinitions>
+                      <StackPanel Grid.Column="0">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="行输入格" Margin="0,0,0,6" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="35" Text="{Binding DataTables.RowInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="如 B4" MaxLength="14" automation:AutomationProperties.Name="模拟运算表行输入格" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="2">
+                        <TextBlock Style="{StaticResource Works.GroupLabel}" Text="列输入格" Margin="0,0,0,6" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="35" Text="{Binding DataTables.ColumnInput, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="如 B5" MaxLength="14" automation:AutomationProperties.Name="模拟运算表列输入格" />
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="行输入使用顶行的值，列输入使用最左列的值。填写两个输入格时，把结果公式放在左上角。"
+                               TextWrapping="Wrap" Margin="0,0,0,12" />
+                    <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding DataTables.Output}" Visibility="{Binding DataTables.ExistingVisibility}"
+                               Margin="0,0,0,9" />
+                    <sdk:WorkButton Style="{StaticResource Works.Primary}" Content="保存运算表" Height="36" Margin="0,0,0,6"
+                                    Command="{Binding DataTables.Apply}" AccessibleName="保存模拟运算表" />
+                    <DockPanel Visibility="{Binding DataTables.ExistingVisibility}" LastChildFill="True">
+                      <sdk:WorkButton DockPanel.Dock="Right" Content="删除运算表" Height="32" Command="{Binding DataTables.Delete}"
+                                      AccessibleName="删除模拟运算表" />
+                      <sdk:WorkButton Content="重算当前表" Height="32" Command="{Binding Calculation.RecalculateSheet}"
+                                      AccessibleName="重算包含模拟运算表的工作表" />
+                    </DockPanel>
+                    <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataTables.Status}" TextWrapping="Wrap" Margin="0,10,0,0" />
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>

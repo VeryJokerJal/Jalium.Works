@@ -4,7 +4,9 @@ internal static class WorkbookCalculationEdits
 {
     internal static WorkbookDocument AfterEdit(WorkbookDocument before, WorkbookDocument after)
     {
-        if (ReferenceEquals(before, after) || after.CalculationMode != WorkbookCalculationMode.Manual ||
+        if (ReferenceEquals(before, after) || (after.CalculationMode != WorkbookCalculationMode.Manual &&
+            (after.CalculationMode != WorkbookCalculationMode.AutomaticExceptDataTables ||
+             !after.Sheets.Any(sheet => !sheet.DataTables.IsEmpty))) ||
             !InputsChanged(before, after)) return after;
         var updated = after with { CalculationRevision = checked(before.CalculationRevision + 1) };
         WorkbookCellEdits.CarryForward(after, updated);
@@ -26,7 +28,8 @@ internal static class WorkbookCalculationEdits
             if (ReferenceEquals(old, current)) continue;
             if (old.Id != current.Id || old.Name != current.Name ||
                 old.Tables != current.Tables || old.Merges != current.Merges || old.PivotTables != current.PivotTables ||
-                old.ArrayFormulas != current.ArrayFormulas || old.AutoFilter != current.AutoFilter || old.AdvancedFilter != current.AdvancedFilter ||
+                old.ArrayFormulas != current.ArrayFormulas || old.DataTables != current.DataTables ||
+                old.AutoFilter != current.AutoFilter || old.AdvancedFilter != current.AdvancedFilter ||
                 old.ManuallyHiddenRows != current.ManuallyHiddenRows || old.ManuallyHiddenColumns != current.ManuallyHiddenColumns ||
                 old.Outline != current.Outline || old.ConditionalFormats != current.ConditionalFormats && WorksheetFilters.UsesVisuals(current))
                 return true;

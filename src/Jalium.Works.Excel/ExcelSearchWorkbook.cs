@@ -126,7 +126,8 @@ public static partial class ExcelSdk
                 (!stored.IsFormula || WorksheetProtectionPolicy.CanShowFormula(sheet, address)) &&
                 Match(stored.IsFormula ? ExcelSearchTarget.Formulas : ExcelSearchTarget.Cells, PresentInput(sheet, stored)) is { } raw)
                 return raw;
-            if (cell is null && sheet.ArrayFormulaAt(address) is null && _calculation.SpillAt(sheet.Id, address) is not { IsBlocked: false }) return null;
+            if (cell is null && sheet.ArrayFormulaAt(address) is null && sheet.DataTableAt(address) is null &&
+                _calculation.SpillAt(sheet.Id, address) is not { IsBlocked: false }) return null;
             var value = _calculation.Inspect(sheet.Id, address).DisplayValue.Display(cell?.Style, _culture, book.DateSystem);
             return Match(ExcelSearchTarget.Values, value);
 
@@ -151,6 +152,7 @@ public static partial class ExcelSdk
             var address = match.Address;
             if (!WorksheetProtectionPolicy.CanWriteCell(sheet, address)) return "单元格已锁定。";
             if (sheet.ArrayFormulaAt(address) is { } array) return $"请在固定数组 {array.Range} 的编辑器修改公式。";
+            if (sheet.DataTableAt(address) is { } table) return $"请在模拟运算表 {table.Range} 的输入格或标题格修改内容。";
             if (sheet.PivotAt(address) is not null) return "数据透视表生成了此单元格。";
             if (sheet.MergeAt(address) is { } merge && merge.Anchor != address) return $"请在合并区域的 {merge.Anchor} 修改内容。";
             if (_calculation.SpillAt(sheet.Id, address) is { IsBlocked: false } spill && spill.Anchor != address)

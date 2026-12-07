@@ -11,7 +11,8 @@ internal sealed record WorkbookPackageLayout(
 
 internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinates,
     ImmutableHashSet<CellAddress> ProtectedCells, ImmutableHashSet<CellAddress> RichTextCells, ImmutableHashSet<CellAddress> UnsupportedRichTextCells,
-    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas, bool UnmodeledCells,
+    ImmutableArray<CellRange> ProtectedRanges, ImmutableHashSet<CellAddress> ModeledDynamicFormulas,
+    ImmutableHashSet<CellAddress> ModeledDataTables, bool UnmodeledCells,
     bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
     WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas, bool CanPatchPrintAreas, bool CanPatchPrintMedia,
     bool CanPatchRowBreaks, bool CanPatchColumnBreaks);
@@ -65,7 +66,8 @@ internal static partial class OpenXmlFormat
         }
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
-            ImmutableHashSet<CellAddress> unsupportedRichText, IReadOnlySet<CellAddress> readableDynamicFormulas, bool unmodeledRowFilters,
+            ImmutableHashSet<CellAddress> unsupportedRichText, IReadOnlySet<CellAddress> readableDynamicFormulas,
+            ImmutableArray<WorksheetDataTable> dataTables, bool unmodeledRowFilters,
             WorksheetSharedFormulas sharedFormulas,
             bool canPatchPrintAreas)
         {
@@ -75,6 +77,8 @@ internal static partial class OpenXmlFormat
             var richText = ImmutableHashSet.CreateBuilder<CellAddress>();
             var ranges = ImmutableArray.CreateBuilder<CellRange>();
             var modeledDynamic = ImmutableHashSet.CreateBuilder<CellAddress>();
+            var readableDataTables = dataTables.Select(table => table.Output.Start).ToHashSet();
+            var modeledDataTables = ImmutableHashSet.CreateBuilder<CellAddress>();
             bool unmodeledCells = false;
             int lastRow = -1, lastNativeColumn = -1;
             foreach (var row in data.SelectMany(item => item.Elements()))
@@ -103,7 +107,9 @@ internal static partial class OpenXmlFormat
                     if (protectedCell) protectedCells.Add(address);
                     if (formula is not null && !shared && !IsSimpleFormula(formula))
                     {
-                        _nativeFormulaGroups = true;
+                        if (readableDataTables.Contains(address) && IsNativeDataTableAnchor(cell, formula))
+                            modeledDataTables.Add(address);
+                        else _nativeFormulaGroups = true;
                         if (readableDynamicFormulas.Contains(address) && HasOnlyAttributes(cell, "r", "s", "t", "cm") &&
                             HasOnlyAttributes(formula, "t", "ref") && !formula.HasElements &&
                             cell.Elements().All(child => child == formula || child.Name == cell.Name.Namespace + "v" &&
@@ -115,13 +121,13 @@ internal static partial class OpenXmlFormat
                             else ordered = false;
                         }
                     }
-                    if (formula is not null && protectedCell) _nativeFormulaGroups = true;
+                    if (formula is not null && protectedCell && !modeledDataTables.Contains(address)) _nativeFormulaGroups = true;
                     if (_structureReferenceBlock is null && formula is not null &&
                         (protectedCell || (shared ? sharedFormulas.Groups[group].Anchor == address : true) &&
                             !WorkbookReferences.CanRemapNativeStructureFormula(formula.Value)))
                         _structureReferenceBlock = WorkbookStructureSave.BlockReference(part,
                             "源单元格包含无法解析的共享公式、数组公式、三维引用或其他需要保留坐标的公式。");
-                    if (protectedCell && !modeledDynamic.Contains(address) &&
+                    if (protectedCell && !modeledDynamic.Contains(address) && !modeledDataTables.Contains(address) &&
                         !(formula is not null && HasOnlyAttributes(cell, "r", "s", "t") && TryLegacyArray(cell, formula, address, out _)))
                         unmodeledCells = true;
                     if (type == "inlineStr" && Child(cell, "is") is { } text && HasRichString(text) ||
@@ -137,7 +143,7 @@ internal static partial class OpenXmlFormat
             var structure = ReadWorksheetStructure(package, part, sheet, tables, lastRow, lastNativeColumn, manualParts,
                 ref _structureReferenceBlock);
             _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), unsupportedRichText, ranges.ToImmutable(),
-                modeledDynamic.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
+                modeledDynamic.ToImmutable(), modeledDataTables.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
                 manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",

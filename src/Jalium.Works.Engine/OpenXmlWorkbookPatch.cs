@@ -46,7 +46,17 @@ internal static partial class OpenXmlFormat
             if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
                 document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
                 parts[workbookPart] = workbook;
-            if (structure is null) PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            if (structure is null)
+            {
+                string identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+                if (!edit.DataTables.IsEmpty)
+                {
+                    var map = PackageXml(package, parts, identities);
+                    for (int index = 0; index < document.Sheets.Length; index++)
+                        if (edit.DataTables.TryGetValue(document.Sheets[index].Id, out var dataTables))
+                            PatchDataTableIdentities(map, index, dataTables);
+                }
+            }
         }
         if (structure is not null || edit is not null)
         {
@@ -58,9 +68,10 @@ internal static partial class OpenXmlFormat
         if (document.DataModel != original.DataModel)
             PatchWorkbookDataModel(package, workbookPart, document, parts, deleted);
         bool modeChanged = document.CalculationMode != original.CalculationMode;
-        if (modeChanged || document.CalculationMode == WorkbookCalculationMode.Manual &&
+        if (modeChanged || document.CalculationMode != WorkbookCalculationMode.Automatic &&
             (document.CalculationRevision != original.CalculationRevision ||
              edit?.ManualCalculationStatusChanged == true ||
+             edit?.DataTables.IsEmpty == false ||
              edit?.Cells.Values.Any(cells => cells.Any(cell => cell.Cache)) == true))
         {
             PatchWorkbookCalculationProperties(workbook, document, modeChanged);
@@ -90,16 +101,22 @@ internal static partial class OpenXmlFormat
             var addresses = edit.Cells.GetValueOrDefault(sheet.Id);
             var grid = edit.Grids.GetValueOrDefault(sheet.Id);
             var cacheEntries = cache?.Cells.GetValueOrDefault(sheet.Id);
-            if (addresses.IsDefaultOrEmpty && cacheEntries is null && grid is null) continue;
+            var tableEdit = edit.DataTables.GetValueOrDefault(sheet.Id);
+            if (tableEdit is null && edit.UpdateFormulaCaches && document.CalculationMode == WorkbookCalculationMode.Automatic &&
+                !sheet.DataTables.IsEmpty)
+                tableEdit = new(original.Sheets[index].DataTables, sheet.DataTables);
+            if (addresses.IsDefaultOrEmpty && cacheEntries is null && grid is null && tableEdit is null) continue;
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
                 throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的原生单元格。");
             var part = PackageXml(package, parts, native.Part);
             var data = Child(part, "sheetData") ?? throw new InvalidDataException("工作表缺少单元格数据。");
             if (edit.SharedFormulas.TryGetValue(sheet.Id, out var shared))
                 PatchSharedAnchors(data, shared.Anchors, package.Cancellation);
-            if (!addresses.IsDefaultOrEmpty)
+            if (!addresses.IsDefaultOrEmpty || tableEdit is not null)
+            {
                 removeStringCounts |= PatchSheetCells(part, data, original.Sheets[index], sheet, addresses, document, styles,
-                    cache?.Calculation, package.Cancellation, native.SharedFormulas);
+                    cache?.Calculation, package.Cancellation, native.SharedFormulas, tableEdit);
+            }
             if (cacheEntries is not null)
                 PatchFormulaCaches(data, cacheEntries, shared?.Layout ?? native.SharedFormulas, package.Cancellation);
             if (grid is not null)
@@ -129,11 +146,22 @@ internal static partial class OpenXmlFormat
 
     private static bool PatchSheetCells(XElement part, XElement data, Worksheet previous, Worksheet sheet,
         ImmutableArray<WorkbookCellPatch> changes, WorkbookDocument workbook, WorkbookPackageStyleEditor? styles,
-        WorkbookCalculation? calculation, CancellationToken token, WorksheetSharedFormulas? shared = null)
+        WorkbookCalculation? calculation, CancellationToken token, WorksheetSharedFormulas? shared = null,
+        WorkbookDataTablePackageEdit? dataTableEdit = null)
     {
         bool stringCountsChanged = false;
         XNamespace ns = data.Name.Namespace;
         var nativeRows = data.Elements(ns + "row").ToArray();
+        var oldTableCells = dataTableEdit is null ? null : DataTableOutputCells(dataTableEdit.Before);
+        var newTableCells = dataTableEdit is null ? null : DataTableOutputCells(dataTableEdit.After);
+        var tableCalculation = dataTableEdit is null ? null : calculation ?? new WorkbookCalculation(workbook, token);
+        if (oldTableCells is not null && newTableCells is not null)
+        {
+            var patches = changes.IsDefault ? new Dictionary<CellAddress, WorkbookCellPatch>() : changes.ToDictionary(change => change.Address);
+            foreach (var address in oldTableCells.Keys.Concat(newTableCells.Keys))
+                patches.TryAdd(address, new(address, false, false));
+            changes = [.. patches.Values];
+        }
         var defaultColumnStyles = styles is not null && changes.Any(change => change.Style) ? ReadColumnStyleIndices(part) : null;
         int rowPosition = 0;
         foreach (var entries in changes.OrderBy(change => change.Address).GroupBy(change => change.Address.Row))
@@ -155,9 +183,14 @@ internal static partial class OpenXmlFormat
                 bool hasCell = cellPosition < nativeCells.Length && NativeAddress(nativeCells[cellPosition]) == address;
                 var model = sheet.Cells.GetValueOrDefault(address);
                 var cell = hasCell ? nativeCells[cellPosition] : new XElement(ns + "c", new XAttribute("r", address.ToString()));
-                if (change.Content && hasCell && !IsPatchablePackageCell(cell, address, shared))
+                var oldTable = oldTableCells?.GetValueOrDefault(address);
+                var newTable = newTableCells?.GetValueOrDefault(address);
+                if (oldTable is not null || newTable is not null)
+                    stringCountsChanged |= ClearNativeDataTableCell(cell, address, oldTable, newTable);
+                if (newTable is null && change.Content && hasCell && !IsPatchablePackageCell(cell, address, shared))
                     throw new InvalidDataException($"无法保存工作表「{sheet.Name}」中的原生单元格 {address}。");
-                if (model is null && (!hasCell || change.Content || !cell.HasElements && IsSimplePackageCell(cell)))
+                if (newTable is null && model is null && (!hasCell || change.Content ||
+                    !cell.HasElements && IsSimplePackageCell(cell) && (oldTable is null || cell.Attribute("s") is null)))
                 {
                     if (!hasCell) continue;
                     stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
@@ -165,7 +198,9 @@ internal static partial class OpenXmlFormat
                     row.SetAttributeValue("spans", null);
                     continue;
                 }
-                if (change.Content && model is not null)
+                if (newTable is not null)
+                    WriteDataTableCell(cell, tableCalculation!.Inspect(sheet.Id, address), newTable, address);
+                else if (change.Content && model is not null)
                 {
                     stringCountsChanged |= Attr(cell, "t") is "s" or "inlineStr" or "str";
                     ReplaceCellContent(cell, model, workbook, model.IsFormula ? calculation?.Value(sheet.Id, address) : null);
@@ -206,7 +241,8 @@ internal static partial class OpenXmlFormat
             if (rowPosition < nativeRows.Length) nativeRows[rowPosition].AddBeforeSelf(row);
             else data.Add(row);
         }
-        ExpandWorksheetDimension(part, changes.Select(change => change.Address).Where(address => sheet.Cells.ContainsKey(address)));
+        ExpandWorksheetDimension(part, changes.Select(change => change.Address)
+            .Where(address => sheet.Cells.ContainsKey(address) || newTableCells?.ContainsKey(address) == true));
         return stringCountsChanged;
     }
 
@@ -321,7 +357,7 @@ internal static partial class OpenXmlFormat
             token.ThrowIfCancellationRequested();
             previous.Add((sheet.Id, address), baseline.Value(sheet.Id, address));
         }
-        var current = baseline.WithDocument(document);
+        var current = document.Sheets.Any(sheet => !sheet.DataTables.IsEmpty) ? new WorkbookCalculation(document, token) : baseline.WithDocument(document);
         var changes = new Dictionary<Guid, Dictionary<CellAddress, FormulaValue>>();
         foreach (var sheet in document.Sheets)
         {

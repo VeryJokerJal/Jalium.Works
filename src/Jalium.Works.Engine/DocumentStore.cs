@@ -677,6 +677,8 @@ public static partial class DocumentStore
             RichTextFormat.Preview(rtf, notices);
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)
             OpenDocumentSpreadsheet.Preview(ods, notices);
+        if (document is WorkbookDocument simulations && format is (DocumentFormat.Ods or DocumentFormat.Csv or DocumentFormat.Tsv))
+            WorkbookDataTables.ReportMaterialization(simulations, notices);
         if (document is WorkbookDocument widths && widths.Sheets.Any(sheet => !sheet.ColumnWidths.IsEmpty) &&
             (source?.Format == DocumentFormat.Ods && format.IsWorkbookPackage() ||
                 format == DocumentFormat.Ods && source?.Format.IsWorkbookPackage() == true))
@@ -847,9 +849,10 @@ public static partial class DocumentStore
             DocumentFormat.Odp => OpenDocumentPresentation.Write((PresentationDocument)document, token),
             DocumentFormat.Odt => OpenDocumentText.Write((TextDocument)document, token,
                 metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
-            DocumentFormat.Ods => OpenDocumentSpreadsheet.Write((WorkbookDocument)document, token,
+            DocumentFormat.Ods => OpenDocumentSpreadsheet.Write(WorkbookDataTables.MaterializeResults((WorkbookDocument)document, token), token,
                 metadataSource is null ? null : OpenDocumentPackage.ReadMetadata(metadataSource)),
-            DocumentFormat.Xls or DocumentFormat.Xlt => BinaryWorkbook.Write((WorkbookDocument)document, format, token),
+            DocumentFormat.Xls or DocumentFormat.Xlt => BinaryWorkbook.Write(
+                WorkbookDataTables.MaterializeResults((WorkbookDocument)document, token), format, token),
             DocumentFormat.Rtf => RichTextFormat.Write((TextDocument)document, token, metadataSource),
             _ when format.IsWordPackage() || format.IsWorkbookPackage() || format.IsPresentationPackage() =>
                 OpenXmlFormat.Write(document, format, token),

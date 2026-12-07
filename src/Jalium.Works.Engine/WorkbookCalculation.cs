@@ -113,6 +113,9 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         _evaluationTime = timeProvider.GetLocalNow().DateTime;
     }
 
+    internal WorkbookCalculation(WorkbookDocument document, CancellationToken cancellationToken) : this(document)
+        => _calculationCancellation = cancellationToken;
+
     internal WorkbookCalculation(WorkbookDocument document, TimeProvider timeProvider, CancellationToken cancellationToken, DateTime sampledTime)
         : this(document)
     {
@@ -142,6 +145,7 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
             if (!_sheets.TryGetValue(sheetId, out var sheet) || !address.IsValid)
                 return new(FormulaValue.Error("#REF!"), null);
             EnsureSpillPlan();
+            if (sheet.DataTableAt(address) is { } table) return InspectDataTableCell(sheet, table, address);
             if (UseManualResults) return ReadManualResult(sheet, address);
             _remaining = EvaluationBudget;
             _externalLinksSeen = 0;
@@ -202,6 +206,12 @@ public sealed partial class WorkbookCalculation(WorkbookDocument document)
         {
             if (caller is not null) caller.Reusable = false;
             return FormulaValue.Error("#LIMIT!");
+        }
+        if (sheet.DataTableAt(address) is { } table)
+        {
+            var value = InspectDataTableCell(sheet, table, address).Value;
+            audit?.RecordError(sheet.Id, address, value);
+            return value;
         }
         if (UseManualResults)
         {

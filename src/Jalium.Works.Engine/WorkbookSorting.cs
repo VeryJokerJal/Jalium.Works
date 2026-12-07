@@ -52,6 +52,7 @@ public sealed record SortRows(Guid SheetId, CellRange Range, ImmutableArray<Shee
 
         int sheetIndex = DocumentValidation.IndexOf(workbook.Sheets, candidate => candidate.Id == SheetId);
         var sheet = workbook.Sheets[sheetIndex];
+        WorkbookDataTables.GuardRegion(sheet, data);
         if (sheet.Merges.FirstOrDefault(merge => merge.Range.Intersects(Range)) is { } merged)
             throw new WorksheetMergeException(merged.Range, "选区包含合并单元格。请先取消合并再排序。");
 

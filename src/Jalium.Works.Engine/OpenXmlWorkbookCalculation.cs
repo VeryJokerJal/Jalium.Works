@@ -13,8 +13,8 @@ internal static partial class OpenXmlFormat
             "autoNoTable" => WorkbookCalculationMode.AutomaticExceptDataTables,
             _ => WorkbookCalculationMode.Automatic
         };
-        bool pending = mode == WorkbookCalculationMode.Manual &&
-            (Attr(properties, "calcCompleted") is "0" or "false" || Attr(properties, "fullCalcOnLoad") is "1" or "true");
+        bool pending = mode != WorkbookCalculationMode.Automatic && Attr(properties, "calcCompleted") is "0" or "false" ||
+            mode == WorkbookCalculationMode.Manual && Attr(properties, "fullCalcOnLoad") is "1" or "true";
         return (mode, pending ? 1 : 0);
     }
 
@@ -27,7 +27,12 @@ internal static partial class OpenXmlFormat
             properties.SetAttributeValue("calcOnSave", 0);
             properties.SetAttributeValue("calcCompleted", ManualCalculationPending(book, calculation) ? 0 : 1);
         }
-        else properties.SetAttributeValue("fullCalcOnLoad", 1);
+        else
+        {
+            properties.SetAttributeValue("fullCalcOnLoad", 1);
+            if (book.CalculationMode == WorkbookCalculationMode.AutomaticExceptDataTables && DataTableCalculationPending(book, calculation))
+                properties.SetAttributeValue("calcCompleted", 0);
+        }
         return properties;
     }
 
@@ -40,7 +45,11 @@ internal static partial class OpenXmlFormat
 
     private static bool ManualCalculationPending(WorkbookDocument book, WorkbookCalculation calculation) =>
         book.Sheets.Any(sheet => sheet.Cells.Any(entry => entry.Value.IsFormula &&
-            calculation.Inspect(sheet.Id, entry.Key).NeedsRecalculation));
+            calculation.Inspect(sheet.Id, entry.Key).NeedsRecalculation)) || DataTableCalculationPending(book, calculation);
+
+    private static bool DataTableCalculationPending(WorkbookDocument book, WorkbookCalculation calculation) =>
+        book.Sheets.Any(sheet => sheet.DataTables.Any(table => WorkbookLegacyArrays.Addresses(table.Output)
+            .Any(address => calculation.Inspect(sheet.Id, address).NeedsRecalculation)));
 
     private static void PatchWorkbookCalculationProperties(XElement workbook, WorkbookDocument book, bool modeChanged)
     {
@@ -62,7 +71,8 @@ internal static partial class OpenXmlFormat
         }
         else
         {
-            properties.SetAttributeValue("calcCompleted", null);
+            properties.SetAttributeValue("calcCompleted", book.CalculationMode == WorkbookCalculationMode.AutomaticExceptDataTables &&
+                DataTableCalculationPending(book, new WorkbookCalculation(book)) ? "0" : null);
             properties.SetAttributeValue("fullCalcOnLoad", 1);
         }
     }

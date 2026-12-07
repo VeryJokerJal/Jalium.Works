@@ -415,6 +415,7 @@ public sealed record WorksheetChartSheetProtection(bool Content, bool Objects, S
 public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAddress, Cell> Cells)
 {
     private readonly ImmutableArray<WorksheetDrawing> _drawings = [];
+    private readonly ImmutableArray<WorksheetDataTable> _dataTables = [];
     private readonly ImmutableArray<WorksheetDrawingPassthrough> _drawingPassthrough = [];
     private readonly ImmutableDictionary<int, double> _columnWidths = ImmutableDictionary<int, double>.Empty;
     private readonly ImmutableDictionary<CellAddress, WorksheetCommentThread> _commentThreads = ImmutableDictionary<CellAddress, WorksheetCommentThread>.Empty;
@@ -452,6 +453,12 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     public ImmutableArray<WorkbookTable> Tables { get; init; } = [];
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<WorksheetArrayFormula> ArrayFormulas { get; init; } = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorksheetDataTable> DataTables
+    {
+        get => _dataTables;
+        init => _dataTables = value.IsDefault ? [] : value;
+    }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<WorkbookPivotTable> PivotTables { get; init; } = [];
     public ImmutableArray<WorksheetChart> Charts { get; init; } = [];
@@ -499,6 +506,7 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
     public WorksheetOutline? Outline { get; init; }
     public WorksheetMerge? MergeAt(CellAddress address) => Merges.FirstOrDefault(merge => merge.Range.Contains(address));
     public WorksheetArrayFormula? ArrayFormulaAt(CellAddress address) => ArrayFormulas.FirstOrDefault(item => item.Range.Contains(address));
+    public WorksheetDataTable? DataTableAt(CellAddress address) => DataTables.FirstOrDefault(item => item.Output.Contains(address));
     public WorkbookPivotTable? PivotAt(CellAddress address) => PivotTables.FirstOrDefault(item => item.Output.Contains(address));
     public CellRange ExpandMergedSelection(CellRange selection) => WorksheetMerges.Expand(Merges, selection);
 

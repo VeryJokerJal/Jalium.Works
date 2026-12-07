@@ -79,6 +79,7 @@ internal static partial class OpenXmlFormat
         var pivotCharts = new PivotChartImport();
         long sharedFormulaCharacters = PackageReader.MaximumPatchedPartBytes;
         int totalArrays = 0, totalArrayCells = 0;
+        int totalDataTables = 0, totalDataTableCells = 0;
         foreach (var item in Items(Child(main, "sheets"), "sheet"))
         {
             package.CheckCancellation();
@@ -131,6 +132,7 @@ internal static partial class OpenXmlFormat
                 dynamicCaches.Anchors.Count > 0 ? [] : null;
             var unsupportedRichText = ImmutableHashSet.CreateBuilder<CellAddress>();
             var legacyRanges = new List<CellRange>();
+            var dataTables = new List<WorksheetDataTable>();
             var hiddenRows = new SortedSet<int>();
             var rowHeights = ImmutableDictionary.CreateBuilder<int, double>();
             var automaticHeights = ImmutableDictionary.CreateBuilder<int, double>();
@@ -176,6 +178,16 @@ internal static partial class OpenXmlFormat
                         if (projectedValues is not null && ReadFormulaCache(value, type, strings) is ({ } projected, { } projectedKind))
                             projectedValues[address] = FormulaValue.FromCell(new(projected, projectedKind));
                         data = style is null ? null : new Cell("", Style: style);
+                    }
+                    else if (formula is not null && Attr(formula, "t") == "dataTable")
+                    {
+                        if (ReadDataTableDefinition(package, cell, formula, address, sheets.Count) is { } simulation &&
+                            dataTables.Count < WorkbookLegacyArrays.MaximumArrays)
+                            dataTables.Add(simulation);
+                        else notices.Add(Loss("XLS-DATA-TABLE", sheetPart, "部分模拟运算表仅显示源文件缓存，原始范围与输入保留在源文件中。"));
+                        var (cached, kind) = ReadFormulaCache(value, type, strings);
+                        data = cached is not null ? new Cell(cached, kind ?? CellValueKind.Auto, style) :
+                            style is not null ? new Cell("", Style: style) : null;
                     }
                     else if (formula is not null && formula.Value.Length != 0)
                     {
@@ -245,6 +257,8 @@ internal static partial class OpenXmlFormat
             var nativeTables = ReadTableParts(package, sheet, sheetPart, sheets.Count, merges, tableNames, filterContext, notices);
             var legacyArrays = ReadLegacyArrays(package, sheetPart, sheets.Count, cells, legacyRanges, merges, nativeTables,
                 ref totalArrays, ref totalArrayCells, notices);
+            var modeledDataTables = ReadDataTableResults(package, sheetPart, dataTables, cells, merges, nativeTables,
+                legacyArrays, dynamicCaches.Anchors.Values, ref totalDataTables, ref totalDataTableCells, notices);
             string sheetName = Attr(item, "name") ?? $"Sheet{sheets.Count + 1}";
             var worksheetDrawing = ReadWorksheetDrawing(package, sheet, sheetPart, sheets.Count, drawingBudget, notices, pivotCharts: pivotCharts);
             var nativeFilter = Child(sheet, "autoFilter");
@@ -278,6 +292,7 @@ internal static partial class OpenXmlFormat
                 Merges = merges,
                 Tables = nativeTables,
                 ArrayFormulas = legacyArrays,
+                DataTables = modeledDataTables,
                 Charts = worksheetDrawing.Charts,
                 Drawings = worksheetDrawing.Drawings,
                 DrawingPassthrough = worksheetDrawing.Passthrough,
@@ -296,6 +311,7 @@ internal static partial class OpenXmlFormat
             }
             sheets.Add(modeledSheet);
             inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors.Keys.ToHashSet(),
+                modeledDataTables,
                 notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas,
                 CanPatchWorksheetPrintAreas(main, printNames[scopes.Count], sheetName));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
@@ -539,8 +555,11 @@ internal static partial class OpenXmlFormat
             var legacyAnchors = sheet.ArrayFormulas.ToDictionary(array => array.Anchor);
             var legacyDestinations = calculation.LegacyArrayDestinations(sheet.Id).ToHashSet();
             foreach (var legacy in sheet.ArrayFormulas) package.Identity($"cse:{i}:{legacy.Anchor}", legacy.Id);
+            var dataTableCells = DataTableOutputCells(sheet.DataTables);
+            foreach (var table in sheet.DataTables) package.Identity($"dataTable:{i}:{table.Output.Start}", table.Id);
             writeDynamicMetadata |= spills.Count > 0;
-            var rows = WorksheetRowsForExport(sheet, visibility.HiddenRows, rowOutline, spillDestinations.Union(legacyDestinations).ToHashSet()).Select(row =>
+            var rows = WorksheetRowsForExport(sheet, visibility.HiddenRows, rowOutline,
+                spillDestinations.Union(legacyDestinations).Union(dataTableCells.Keys).ToHashSet()).Select(row =>
                 new XElement(S + "row", new XAttribute("r", row.Index + 1), row.Hidden ? new XAttribute("hidden", 1) : null,
                     rowOutline.Level(row.Index) is > 0 and var level ? new XAttribute("outlineLevel", level) : null,
                     rowOutline.IsSummary(row.Index) ? new XAttribute("collapsed", 1) : null,
@@ -565,7 +584,9 @@ internal static partial class OpenXmlFormat
                         if (index > 0)
                             el.Add(new XAttribute("s", index));
                     }
-                    if (cell.IsFormula)
+                    if (dataTableCells.TryGetValue(address, out var dataTable))
+                        WriteDataTableCell(el, calculation.Inspect(sheet.Id, address), dataTable, address);
+                    else if (cell.IsFormula)
                     {
                         bool cache = value.Text is not ("#PARSE!" or "#NAME?" or "#LIMIT!" or "#CYCLE!");
                         if (cache)

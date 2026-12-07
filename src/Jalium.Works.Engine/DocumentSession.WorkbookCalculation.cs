@@ -32,7 +32,9 @@ public sealed partial class DocumentSession
         if (worksheetId is { } sheet && !workbook.Sheets.Any(item => item.Id == sheet && !item.IsChartSheet))
             throw new ArgumentException("重算需要有效的工作表。", nameof(worksheetId));
 
-        var updated = mode is null or WorkbookCalculationMode.Manual
+        bool freezeTables = mode == WorkbookCalculationMode.AutomaticExceptDataTables &&
+            workbook.CalculationMode == WorkbookCalculationMode.Automatic && workbook.Sheets.Any(sheet => !sheet.DataTables.IsEmpty);
+        var updated = mode is null or WorkbookCalculationMode.Manual || freezeTables
             ? await Task.Run(() => CaptureCalculation(workbook, mode, worksheetId, progress, timeProvider, cancellationToken),
                 cancellationToken)
             : workbook with { CalculationMode = mode.Value };
@@ -54,14 +56,19 @@ public sealed partial class DocumentSession
         var targets = Enumerable.Range(0, sheets.Length)
             .Where(index => !sheets[index].IsChartSheet && (worksheetId is null || worksheetId == sheets[index].Id)).ToArray();
         int total = 0;
+        bool keepSavedTables = mode == WorkbookCalculationMode.Manual &&
+            workbook.CalculationMode == WorkbookCalculationMode.AutomaticExceptDataTables;
         foreach (int index in targets)
-        foreach (var cell in sheets[index].Cells.Values)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (cell.IsFormula) total++;
+            foreach (var cell in sheets[index].Cells.Values)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (cell.IsFormula) total++;
+            }
+            if (!keepSavedTables) total += sheets[index].DataTables.Sum(table => (int)table.Output.Count);
         }
 
-        long revision = mode == WorkbookCalculationMode.Manual ? checked(workbook.CalculationRevision + 1) : workbook.CalculationRevision;
+        long revision = workbook.CalculationRevision;
         int completed = 0, reported = 0;
         progress?.Report(new(0, total));
         DateTime sampledTime = timeProvider.GetLocalNow().DateTime;
@@ -90,12 +97,18 @@ public sealed partial class DocumentSession
             CalculationRevision = revision
         };
 
-        WorkbookCalculation CreateEvaluator() => new(workbook, timeProvider, cancellationToken, sampledTime);
+        WorkbookCalculation CreateEvaluator()
+        {
+            var calculation = new WorkbookCalculation(workbook, timeProvider, cancellationToken, sampledTime);
+            calculation.ScopeDataTableRecalculation(worksheetId, keepSavedTables);
+            return calculation;
+        }
 
         void CaptureSheet(int index, WorkbookCalculation calculation)
         {
             var sheet = sheets[index];
             var cells = sheet.Cells.ToBuilder();
+            var tables = sheet.DataTables;
             int projected = 0;
             foreach (var (address, cell) in sheet.Cells.OrderBy(item => item.Key))
             {
@@ -110,18 +123,32 @@ public sealed partial class DocumentSession
                     cells[address] = cell with { CalculatedCache = result, FormulaResultUnverified = false };
                 else if (mode == WorkbookCalculationMode.Manual || workbook.CalculationMode == WorkbookCalculationMode.Manual)
                     cells[address] = cell with { FormulaResultUnverified = true };
-                int count = Interlocked.Increment(ref completed);
-                if (progress is not null && (count == total || count % 64 == 0))
-                    lock (progressGate)
-                    {
-                        if (count <= reported) continue;
-                        reported = count;
-                        progress.Report(new(count, total));
-                    }
+                Report(1);
             }
+            if (!keepSavedTables)
+                for (int tableIndex = 0; tableIndex < tables.Length; tableIndex++)
+                {
+                    cancellationToken.ThrowIfCancellationRequested();
+                    var table = tables[tableIndex];
+                    var result = calculation.CaptureDataTable(sheet, table, revision);
+                    if (result != table) tables = tables.SetItem(tableIndex, result);
+                    Report((int)table.Output.Count);
+                }
             var captured = cells.ToImmutable();
-            if (!ReferenceEquals(captured, sheet.Cells))
-                sheets[index] = sheet with { Cells = captured };
+            if (!ReferenceEquals(captured, sheet.Cells) || tables != sheet.DataTables)
+                sheets[index] = sheet with { Cells = captured, DataTables = tables };
+        }
+
+        void Report(int count)
+        {
+            int current = Interlocked.Add(ref completed, count);
+            if (progress is not null && (current == total || current / 64 != (current - count) / 64))
+                lock (progressGate)
+                {
+                    if (current <= reported) return;
+                    reported = current;
+                    progress.Report(new(current, total));
+                }
         }
     }
 }

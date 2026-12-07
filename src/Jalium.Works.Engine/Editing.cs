@@ -88,6 +88,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetNamedStyle), "setWorksheetNamedStyle")]
 [JsonDerivedType(typeof(SetWorkbookFontTheme), "setWorkbookFontTheme")]
 [JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
+[JsonDerivedType(typeof(SetWorksheetDataTable), "setWorksheetDataTable")]
+[JsonDerivedType(typeof(DeleteWorksheetDataTable), "deleteWorksheetDataTable")]
 [JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
 [JsonDerivedType(typeof(ChangeWorkbookExternalLinkTarget), "changeWorkbookExternalLinkTarget")]
@@ -205,6 +207,8 @@ public abstract record DocumentEdit
         after = WorkbookSlicers.AfterCommand(before, after, this);
         after = WorkbookPivotCharts.AfterCommand(before, after);
         after = WorkbookCoordinateHistory.AfterCommand(before, after, this);
+        if (this is not (EditBatch or SetCells or SetWorkbookCells))
+            WorkbookDataTables.ValidateEdit(before, after);
         return this is EditBatch ? after : WorkbookCalculationEdits.AfterEdit(before, after);
     }
 }
@@ -336,6 +340,7 @@ public sealed record SetCells(Guid SheetId, ImmutableDictionary<CellAddress, Cel
                 throw new InvalidDataException("工作表超出单元格预算。");
             var effective = changes?.ToImmutable() ?? edit.Values;
             WorkbookLegacyArrays.CheckEdits(sheet, effective);
+            WorkbookDataTables.CheckEdits(sheet, effective);
             WorkbookPivots.CheckEdits(sheet, effective);
             WorkbookCalculation.CheckSpillEdits(workbook, edit.SheetId, effective);
             var updated = cells.ToImmutable();
@@ -1069,6 +1074,7 @@ internal static class DocumentValidation
                 throw new InvalidDataException("高级筛选的数据区域、条件或隐藏行无效。");
         WorkbookTables.Validate(sheets);
         WorkbookLegacyArrays.Validate(sheets);
+        WorkbookDataTables.Validate(sheets);
         WorkbookPivots.Validate(sheets);
         WorkbookCharts.Validate(sheets);
         WorksheetDrawings.Validate(sheets);

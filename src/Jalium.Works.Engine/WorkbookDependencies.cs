@@ -56,7 +56,8 @@ public sealed partial class WorkbookCalculation
         {
             bool trackConditional = _formatCache.Count != 0 || _formatStatistics.Count != 0 || _visualLimits.Count != 0;
             if (_cache.IsEmpty && !trackConditional) return next;
-            if (Candidates(SourceWorkbook).Length != 0 || Candidates(workbook).Length != 0 ||
+            if (SourceWorkbook.Sheets.Any(sheet => !sheet.DataTables.IsEmpty) || workbook.Sheets.Any(sheet => !sheet.DataTables.IsEmpty) ||
+                Candidates(SourceWorkbook).Length != 0 || Candidates(workbook).Length != 0 ||
                 SourceWorkbook.Sheets.Any(sheet => !sheet.ArrayFormulas.IsEmpty) || workbook.Sheets.Any(sheet => !sheet.ArrayFormulas.IsEmpty) ||
                 workbook.LegacyImplicitIntersection != SourceWorkbook.LegacyImplicitIntersection ||
                 workbook.CellPalette != SourceWorkbook.CellPalette || workbook.FontTheme != SourceWorkbook.FontTheme ||

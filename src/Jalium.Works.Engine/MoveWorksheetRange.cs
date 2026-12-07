@@ -180,6 +180,8 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
         var map = new WorksheetRangeTranslation(source.Id, source.Name, Source, target.Id, target.Name, destination);
         if (map.IsIdentity) return (map, new(destination, 0, 0), source);
         WorksheetProtectionPolicy.CheckCommand(workbook, this);
+        WorkbookDataTables.GuardRegion(source, Source);
+        WorkbookDataTables.GuardRegion(target, destination);
         var moving = source.Tables.Where(table => WorksheetRangeTranslation.Contains(Source, table.Range)).ToArray();
         GuardRegion(source, Source, moveOrigin: true);
         GuardRegion(target, destination, moveOrigin: false);

@@ -97,6 +97,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(GoalSeekTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkbookCalculationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ArrayFormulaTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataTableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SparklineTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingEntry))]
@@ -188,6 +189,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.GoalSeek.Refresh(snapshot);
         _tools.Calculation.Refresh();
         _tools.ArrayFormulas.Refresh();
+        _tools.DataTables.Refresh();
         _tools.Sparklines.Refresh();
         _tools.Charts.Refresh();
         _tools.Drawings.Refresh();
@@ -219,6 +221,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.GoalSeek.Close();
         _tools.Calculation.Close();
         _tools.ArrayFormulas.Close();
+        _tools.DataTables.Close();
         _tools.Sparklines.Close();
         _tools.Slicers.Close();
         _tools.Charts.ResetSheet();
@@ -514,12 +517,14 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         var spill = _calculation?.SpillAt(sheet.Id, grid.Anchor);
         var pivot = sheet.PivotAt(grid.Anchor);
         var fixedArray = sheet.ArrayFormulaAt(grid.Anchor);
+        var dataTable = sheet.DataTableAt(grid.Anchor);
         bool spillDestination = spill is not null && spill.Anchor != grid.Anchor;
         bool formulaHidden = (active?.IsFormula == true || fixedArray is not null) &&
             !WorksheetProtectionPolicy.CanShowFormula(sheet, fixedArray?.Anchor ?? grid.Anchor);
         bool cellUnlocked = WorksheetProtectionPolicy.CanWriteCell(sheet, grid.Anchor);
-        bool formulaReadOnly = !CanEdit || !cellUnlocked || formulaHidden || spillDestination || pivot is not null || fixedArray is not null;
-        var formula = spillDestination ? grid.Display(grid.Anchor) : formulaHidden ? "" :
+        bool formulaReadOnly = !CanEdit || !cellUnlocked || formulaHidden || spillDestination || pivot is not null ||
+            fixedArray is not null || dataTable is not null;
+        var formula = spillDestination || dataTable is not null ? grid.Display(grid.Anchor) : formulaHidden ? "" :
             fixedArray is not null ? "{" + PresentFormula(sheet.Cells[fixedArray.Anchor].Input) + "}" :
             active is { IsFormula: true } ? PresentFormula(active.Input) :
             active is { IsFormula: false, Style.NumberFormat: CellNumberFormat.Date or CellNumberFormat.Time or CellNumberFormat.DateTime }
@@ -537,7 +542,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.RichCells.Refresh();
         _tools.RefreshRowHeight(sheet, grid.Anchor.Row);
         _tools.RefreshColumnWidth(sheet, grid.Anchor.Column);
-        var reading = active?.ImportedCache is not null || fixedArray is not null || _workbook?.ExternalLinks.IsEmpty == false ||
+        var reading = active?.ImportedCache is not null || fixedArray is not null || dataTable is not null || _workbook?.ExternalLinks.IsEmpty == false ||
             _workbook?.CalculationMode == WorkbookCalculationMode.Manual && (active?.IsFormula == true || spillDestination)
             ? _calculation?.Inspect(sheet.Id, grid.Anchor) : null;
         bool stale = reading?.ImportedStaleValue is not null;
@@ -549,6 +554,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Pivots.Sync(sheet, grid.Anchor, selected);
         _tools.PivotCharts.Refresh();
         _tools.ArrayFormulas.Sync(sheet, grid.Anchor, selected);
+        _tools.DataTables.Sync(sheet, grid.Anchor, selected);
         _tools.Sparklines.Sync(sheet, grid.Anchor, selected);
         _tools.Protection.Refresh();
         _tools.Notes.Refresh(sheet, grid.Anchor);
@@ -563,6 +569,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             + (externalStale ? "  ·  外部链接缓存未验证" : "")
             + SpillStatus(spill, spillDestination)
             + (fixedArray is not null ? $"  ·  固定数组 {fixedArray.Range} · 整体编辑" : "")
+            + (dataTable is not null ? $"  ·  模拟运算表 {dataTable.Output} · 结果格" : "")
             + (pivot is not null ? $"  ·  透视表 {pivot.Definition.Name} · 只读汇总" : "")
             + (sheet.Notes.ContainsKey(grid.Anchor) ? "  ·  有备注" : ""));
     }
@@ -579,6 +586,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             WorksheetSpillBlockage.Table => "该处属于表格",
             WorksheetSpillBlockage.PivotTable => "该处属于数据透视表",
             WorksheetSpillBlockage.LegacyArray => "该处属于固定数组",
+            WorksheetSpillBlockage.DataTable => "该处属于模拟运算表",
             WorksheetSpillBlockage.OtherSpill => "该处已有溢出结果",
             _ => "超出工作表边界"
         };
@@ -955,6 +963,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             GoalSeek = new GoalSeekTools(owner);
             Calculation = new WorkbookCalculationTools(owner);
             ArrayFormulas = new ArrayFormulaTools(owner);
+            DataTables = new DataTableTools(owner);
             Sparklines = new SparklineTools(owner);
             Drawings = new DrawingTools(owner);
             NumberFormats = new NumberFormatTools(owner);
@@ -1026,6 +1035,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public GoalSeekTools GoalSeek { get; }
         public WorkbookCalculationTools Calculation { get; }
         public ArrayFormulaTools ArrayFormulas { get; }
+        public DataTableTools DataTables { get; }
         public SparklineTools Sparklines { get; }
         public DrawingTools Drawings { get; }
         public NumberFormatTools NumberFormats { get; }
@@ -1134,6 +1144,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Pivots.Requery();
             GoalSeek.Requery();
             Calculation.Refresh();
+            DataTables.Refresh();
             ArrayFormulas.Refresh();
             Sparklines.Refresh();
             Slicers.Toggle.Requery();

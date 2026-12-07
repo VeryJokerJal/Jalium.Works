@@ -9,6 +9,7 @@ internal static partial class BinaryWorkbook
 {
     internal static bool Preview(WorkbookDocument book, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
+        WorkbookDataTables.ReportMaterialization(book, notices);
         var styles = new BinaryWorkbookWriteStyles(book);
         var links = new BiffFormulaLinks(book);
         bool blocked = false;
@@ -43,6 +44,7 @@ internal static partial class BinaryWorkbook
                 Add("XLS-BIFF-EXPORT-CHART-SHEET", sheet.Name, "旧格式副本目前无法写入独立图表工作表。请选择较新的工作簿格式。", true);
             if (sheet.Cells.Keys.Any(address => !Fits(address)) ||
                 sheet.Merges.Any(merge => !Fits(merge.Range)) || sheet.ArrayFormulas.Any(array => !Fits(array.Range)) ||
+                sheet.DataTables.Any(table => !Fits(table.Output)) ||
                 sheet.ColumnWidths.Keys.Any(column => column >= ColumnLimit) || sheet.ManuallyHiddenColumns.Any(column => column >= ColumnLimit) ||
                 sheet.RowHeights.Keys.Any(row => row >= RowLimit) || sheet.ManuallyHiddenRows.Any(row => row >= RowLimit) ||
                 sheet.FrozenPane.Rows >= RowLimit || sheet.FrozenPane.Columns >= ColumnLimit)
@@ -89,6 +91,7 @@ internal static partial class BinaryWorkbook
             _ = styles.Color(sheet.TabColor, 127);
             estimatedBytes += (long)sheet.Merges.Length * 8 + (long)sheet.ColumnWidths.Count * 16 +
                 (long)sheet.ArrayFormulas.Sum(array => array.Range.Count) * 40 +
+                sheet.DataTables.Sum(table => table.Output.Count) * 40 +
                 (long)sheet.Cells.Keys.Select(address => address.Row).Concat(sheet.RowHeights.Keys).Concat(sheet.ManuallyHiddenRows).Distinct().Count() * 28;
             foreach (var (address, cell) in sheet.Cells)
             {

@@ -34,6 +34,7 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
             ConditionalFormats = [.. source.ConditionalFormats.Select(rule => rule with { Id = Identity("condition", rule.Id) })],
             Merges = [.. source.Merges.Select(merge => merge with { Id = Identity("merge", merge.Id) })],
             ArrayFormulas = [.. source.ArrayFormulas.Select(array => array with { Id = Identity("array", array.Id) })],
+            DataTables = [.. source.DataTables.Select(table => table with { Id = Identity("dataTable", table.Id) })],
             Charts = [.. source.Charts.Select(chart => chart with
             {
                 Id = Identity("chart", chart.Id),

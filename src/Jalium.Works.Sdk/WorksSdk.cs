@@ -83,6 +83,8 @@ public static partial class WorksSdk
             "修改或删除公式锚点。", error: error),
         WorksheetArrayEditException array => Error("FIXED_ARRAY_EDIT_CONFLICT", array.Range.ToString(), array.Message,
             "针对完整的固定数组范围操作。", error: error),
+        WorksheetDataTableEditException table => Error("DATA_TABLE_EDIT_CONFLICT", table.Range.ToString(), table.Message,
+            "在模拟运算表面板编辑或删除结果区域。", error: error),
         WorksheetPivotException pivot => Error("PIVOT_EDIT_CONFLICT", pivot.Address?.ToString() ?? location, pivot.Message,
             "检查数据透视表的源、字段和输出位置。", error: error),
         SpreadsheetProtectionException protection => Error("WORKSHEET_PROTECTED",

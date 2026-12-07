@@ -276,7 +276,21 @@ var results = await session.CalculateAsync(worksheetId, range, cancellationToken
 
 省略 `worksheetId` 会重算整本工作簿。指定工作表时，计算可以读取跨表依赖，并更新指定工作表的缓存。进度回调报告处理的公式数。取消和编辑冲突会丢弃尚未提交的计算结果。可以为重算传入 `TimeProvider`，固定 `NOW`、`RAND` 和 `RANDARRAY` 的采样时间及随机结果。大型独立工作表可并行计算。
 
-JWORK 保存每个结果的公式、来源和计算修订。XLSX 保存计算模式、公式缓存与工作簿级待重算标志。手动模式中，另存生成的 XLSX 由用户显式重算。除模拟运算表外自动模式会保留相应的 XLSX 设置。现有的模拟运算表可随兼容原包保存，模拟运算表的专用计算仍由 Excel 处理。
+JWORK 保存每个结果的公式、来源和计算修订。XLSX 保存计算模式、公式缓存与工作簿级待重算标志。手动模式中，另存生成的 XLSX 由用户显式重算。除模拟运算表外自动模式会重算普通公式，运算表保持上次结果，直到执行显式重算。
+
+### Excel 模拟运算表
+
+`ExcelSdk.SetDataTable` 接收带顶行和最左列的矩形区域。行输入格使用顶行的试算值，列输入格使用最左列的试算值。单变量表可用一排或一列公式比较同一输入的不同结果。双变量表把一条公式放在左上角，并为每一对输入生成结果。
+
+```csharp
+var range = new CellRange(new CellAddress(2, 3), new CellAddress(6, 5));
+ExcelSdk.SetDataTable(session, worksheetId, Guid.NewGuid(), range,
+    rowInput: new CellAddress(3, 1), columnInput: new CellAddress(4, 1));
+var table = ExcelSdk.GetDataTables(session, worksheetId)[0];
+var results = await session.CalculateAsync(worksheetId, table.Output, cancellationToken: cancellationToken);
+```
+
+模拟输入只用于隔离的计算快照。结果格支持格式编辑、查询和复制为值，输入与结果关系可通过桌面面板或命令修改。删除运算表会保留标题及单元格格式，操作可撤销。XLSX 使用原生 `dataTable` 公式区域，JWORK 另外保存缓存来源与修订。ODS、XLS 和分隔文本输出显示值，保存预览会列出差异。 [Excel 模拟运算表布局](https://support.microsoft.com/en-us/excel/calculate-multiple-results-by-using-a-data-table)
 
 ### Excel 命名区域与公式
 

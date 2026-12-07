@@ -27,10 +27,10 @@ public partial class ExcelEditor
         {
             _owner = owner;
             Toggle = new(TogglePane, () => _owner.Session is not null);
-            UseAutomatic = new(() => _ = RunAsync(WorkbookCalculationMode.Automatic), () => CanChange(WorkbookCalculationMode.Automatic));
-            UseManual = new(() => _ = RunAsync(WorkbookCalculationMode.Manual), () => CanChange(WorkbookCalculationMode.Manual));
+            UseAutomatic = new(() => _ = RunAsync(WorkbookCalculationMode.Automatic), CanRun);
+            UseManual = new(() => _ = RunAsync(WorkbookCalculationMode.Manual), CanRun);
             UseAutomaticExceptTables = new(() => _ = RunAsync(WorkbookCalculationMode.AutomaticExceptDataTables),
-                () => CanChange(WorkbookCalculationMode.AutomaticExceptDataTables));
+                CanRun);
             RecalculateWorkbook = new(() => _ = RunAsync(), CanRun);
             RecalculateSheet = new(() => _ = RunAsync(sheet: _owner.ActiveSheet?.Id), () => CanRun() && _owner.ActiveSheet is not null);
             Cancel = new(() => _active?.Cancel(), () => _active is not null);
@@ -70,7 +70,6 @@ public partial class ExcelEditor
         }
 
         private bool CanRun() => _active is null && _owner.CanEdit && _owner.Session is { IsReadOnly: false };
-        private bool CanChange(WorkbookCalculationMode mode) => CanRun() && Mode != mode;
 
         internal void Close()
         {
@@ -91,7 +90,7 @@ public partial class ExcelEditor
             tools.Names.Close(); tools.Validation.Close(); tools.Conditions.Close(); tools.Filters.Close();
             tools.Tables.Close(); tools.Pivots.Close(); tools.Print.Close(); tools.Cleanup.Close(); tools.Charts.Close();
             tools.CloseAnnotations(); tools.Audit.Close(); tools.Outline.Close(); tools.GoalSeek.Close();
-            tools.ArrayFormulas.Close(); tools.Sparklines.Close(); tools.ExternalLinks.Close();
+            tools.ArrayFormulas.Close(); tools.Sparklines.Close(); tools.ExternalLinks.Close(); tools.DataTables.Close();
             IsOpen = true;
         }
 
@@ -105,7 +104,7 @@ public partial class ExcelEditor
         private async Task RunAsync(WorkbookCalculationMode? mode = null, Guid? sheet = null,
             IReadOnlyList<DocumentSession>? workbooks = null)
         {
-            if (_owner.Session is not { } session || _active is not null || workbooks is null && !CanRun()) return;
+            if (_owner.Session is not { } session || _active is not null || mode == Mode || workbooks is null && !CanRun()) return;
             if (!_owner.TryCommitPendingInput()) return;
             using var request = _requests.Begin();
             if (request is null) return;

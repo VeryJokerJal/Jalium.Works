@@ -4,13 +4,16 @@ namespace Jalium.Works.Engine;
 
 internal readonly record struct WorkbookCellPatch(CellAddress Address, bool Content, bool Style, bool RichText = false, bool Cache = false);
 
+internal sealed record WorkbookDataTablePackageEdit(ImmutableArray<WorksheetDataTable> Before, ImmutableArray<WorksheetDataTable> After);
+
 internal sealed record WorkbookPackageEdit(
     ImmutableDictionary<Guid, ImmutableArray<WorkbookCellPatch>> Cells, ImmutableDictionary<Guid, WorkbookGridPatch> Grids,
     int FormulaCount, bool NeedsRecalculation,
     bool StylesChanged, bool ChangeCalculationChain, bool UpdateFormulaCaches, ImmutableArray<CompatibilityNotice> Notices,
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
     ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks,
-    WorkbookCalculationMode CalculationMode, bool ManualCalculationStatusChanged)
+    WorkbookCalculationMode CalculationMode, bool ManualCalculationStatusChanged,
+    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -42,6 +45,24 @@ internal sealed record WorkbookPackageEdit(
                 LastColumn = grid.Columns.IsEmpty ? sheet.Structure.LastColumn : Math.Max(sheet.Structure.LastColumn, grid.Columns.Max(col => col.Index))
             } };
         }
+        foreach (var (id, edit) in DataTables)
+        {
+            var sheet = sheets[id];
+            var oldAnchors = edit.Before.Select(table => table.Output.Start);
+            var anchors = edit.After.Select(table => table.Output.Start).ToImmutableHashSet();
+            var oldRanges = edit.Before.Select(table => table.Output).ToHashSet();
+            sheets[id] = sheet with
+            {
+                ProtectedCells = sheet.ProtectedCells.Except(oldAnchors).Union(anchors),
+                ModeledDataTables = anchors,
+                ProtectedRanges = [.. sheet.ProtectedRanges.Where(range => !oldRanges.Contains(range)), .. edit.After.Select(table => table.Output)],
+                Structure = sheet.Structure with
+                {
+                    LastRow = Math.Max(sheet.Structure.LastRow, edit.After.Select(table => table.Output.Bottom).DefaultIfEmpty(-1).Max()),
+                    LastColumn = Math.Max(sheet.Structure.LastColumn, edit.After.Select(table => table.Output.Right).DefaultIfEmpty(-1).Max())
+                }
+            };
+        }
         return source with { FormulaCount = FormulaCount, Worksheets = sheets.ToImmutable(),
             ManualCalculation = CalculationMode == WorkbookCalculationMode.Manual };
     }
@@ -66,6 +87,7 @@ internal sealed record WorkbookPackageEdit(
         var printAreas = ImmutableHashSet.CreateBuilder<Guid>();
         var printMedia = ImmutableHashSet.CreateBuilder<Guid>();
         var printBreaks = ImmutableHashSet.CreateBuilder<Guid>();
+        var dataTables = ImmutableDictionary.CreateBuilder<Guid, WorkbookDataTablePackageEdit>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
@@ -127,7 +149,7 @@ internal sealed record WorkbookPackageEdit(
                 Viewport = baseline.Viewport, AutomaticRowHeights = baseline.AutomaticRowHeights, RowHeights = baseline.RowHeights,
                 ColumnWidths = baseline.ColumnWidths, ManuallyHiddenRows = baseline.ManuallyHiddenRows,
                 ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = projected.Charts,
-                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough,
+                Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough, DataTables = baseline.DataTables,
                 PrintSettings = patchPrinting ? projected.PrintSettings : sheet.PrintSettings } != projected ||
                 WorkbookGridPatch.Create(projected, sheet) is not { } grid)
                 return null;
@@ -136,11 +158,27 @@ internal sealed record WorkbookPackageEdit(
                 ? ChangedCells(baseline.Cells, sheet.Cells).ToImmutableArray()
                 : [.. recorded[sheet.Id].SelectMany(item => item.Addresses).Distinct()
                     .Where(address => baseline.Cells.GetValueOrDefault(address) != sheet.Cells.GetValueOrDefault(address))];
-            if (addresses.IsEmpty && grid.IsEmpty) continue;
+            bool changedDataTables = !baseline.DataTables.AsSpan().SequenceEqual(sheet.DataTables.AsSpan());
+            if (addresses.IsEmpty && grid.IsEmpty && !changedDataTables) continue;
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
             {
                 blocked = Loss("XLS-PACKAGE-COORDINATES", sheet.Name, "工作表的源单元格定位需要重建。编辑副本将按当前可读取的工作表保存。");
                 return null;
+            }
+            if (changedDataTables)
+            {
+                var edit = new WorkbookDataTablePackageEdit(baseline.DataTables, sheet.DataTables);
+                if (!CanPatchDataTables(native, edit))
+                {
+                    blocked = Loss("XLS-PACKAGE-DATA-TABLE", sheet.Name, "模拟运算表与源文件中的特殊单元格重叠。可将变更另存为兼容副本。");
+                    return null;
+                }
+                dataTables.Add(sheet.Id, edit);
+                bool definitionsChanged = edit.Before.Length != edit.After.Length ||
+                    edit.Before.Zip(edit.After).Any(pair => !pair.First.HasSameDefinition(pair.Second));
+                formulasChanged |= definitionsChanged;
+                needsRecalculation |= definitionsChanged;
+                formulaCount += edit.After.Length - edit.Before.Length;
             }
             if (!grid.Columns.IsEmpty && !native.OrderedColumnRanges)
             {
@@ -196,7 +234,8 @@ internal sealed record WorkbookPackageEdit(
                 if (!content) continue;
                 string location = $"{sheet.Name}!{address}";
                 if (native.ModeledDynamicFormulas.Contains(address)) rebuildFormulas = true;
-                else if (native.ProtectedCells.Contains(address) || native.ProtectedRanges.Any(range => range.Contains(address)))
+                else if ((!changedDataTables || sheet.DataTableAt(address) is not null || baseline.DataTableAt(address) is null) &&
+                    (native.ProtectedCells.Contains(address) || native.ProtectedRanges.Any(range => range.Contains(address))))
                 {
                     blocked = Loss("XLS-PACKAGE-CELL-EXTENSION", location, "此单元格的共享公式、数组或扩展数据需要重建。相关源结构随原件保留。");
                     return null;
@@ -223,7 +262,7 @@ internal sealed record WorkbookPackageEdit(
         }
         if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
             printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
-            !policyChanged && !manualCalculationStatusChanged) || rebuildFormulas) return null;
+            !policyChanged && !manualCalculationStatusChanged && dataTables.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -237,7 +276,10 @@ internal sealed record WorkbookPackageEdit(
 
         bool hasFormulas = needsRecalculation && formulaCount > 0;
         bool updateCaches = hasFormulas && formulaCount <= MaximumCalculatedFormulas && !manual &&
-            !source.HostCalculation && current.ExternalLinks.IsEmpty && current.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty);
+            !source.HostCalculation && current.ExternalLinks.IsEmpty && current.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty) &&
+            (current.CalculationMode != WorkbookCalculationMode.Automatic || current.Sheets.All(sheet =>
+                sheet.DataTables.IsEmpty || source.Worksheets.TryGetValue(sheet.Id, out var layout) &&
+                CanPatchDataTables(layout, new(previous.Sheets.First(item => item.Id == sheet.Id).DataTables, sheet.DataTables))));
         if (hasFormulas)
         {
             string message = manual
@@ -254,7 +296,19 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
             updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable(),
-            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged);
+            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable());
+    }
+
+    private static bool CanPatchDataTables(WorksheetPackageLayout native, WorkbookDataTablePackageEdit edit)
+    {
+        if (edit.Before.Any(table => !native.ModeledDataTables.Contains(table.Output.Start))) return false;
+        var known = edit.Before.Select(table => table.Output).ToHashSet();
+        foreach (var table in edit.Before.Concat(edit.After))
+        {
+            if (native.ProtectedRanges.Any(range => range.Intersects(table.Output) && !known.Contains(range))) return false;
+            if (native.ProtectedCells.Any(cell => table.Output.Contains(cell) && !native.ModeledDataTables.Contains(cell))) return false;
+        }
+        return true;
     }
 
     internal static IEnumerable<CompatibilityNotice> RebuildNotices(WorkbookPackageLayout source, WorkbookDocument workbook)

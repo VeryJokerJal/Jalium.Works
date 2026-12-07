@@ -19,11 +19,13 @@ public sealed partial class WorkbookCalculation
     }
 
     public ImmutableArray<CellAddress> CalculatedDestinations(Guid sheetId) =>
-        [.. SpillDestinations(sheetId).Concat(LegacyArrayDestinations(sheetId)).Order()];
+        [.. SpillDestinations(sheetId).Concat(LegacyArrayDestinations(sheetId))
+            .Concat(_sheets.TryGetValue(sheetId, out var sheet)
+                ? sheet.DataTables.SelectMany(table => WorkbookLegacyArrays.Addresses(table.Output)) : []).Order()];
 
     public bool IsCalculatedDestination(Guid sheetId, CellAddress address) =>
         IsSpillDestination(sheetId, address) || _sheets.TryGetValue(sheetId, out var sheet) &&
-            sheet.ArrayFormulaAt(address) is { } legacy && address != legacy.Anchor;
+            (sheet.DataTableAt(address) is not null || sheet.ArrayFormulaAt(address) is { } legacy && address != legacy.Anchor);
 
     private Dictionary<CellAddress, WorksheetArrayFormula> LegacySlots(Worksheet sheet)
     {

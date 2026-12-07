@@ -56,6 +56,7 @@ public partial class CellGrid : Control
         WorksheetProtectionPolicy.CanWriteCell(sheet, MergeAnchor(address)) &&
         sheet.PivotAt(address) is null &&
         sheet.ArrayFormulaAt(address) is null &&
+        sheet.DataTableAt(address) is null &&
         _calculation?.IsSpillDestination(sheet.Id, address) != true;
     public CellAddress Anchor => _anchor;
     public CellRange Selection => _selection;

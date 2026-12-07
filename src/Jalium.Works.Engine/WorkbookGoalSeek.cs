@@ -58,7 +58,7 @@ public static class WorkbookGoalSeek
         var address = request.Input.Address;
         if (request.Target == request.Input || input is null || !address.IsValid ||
             !WorksheetProtectionPolicy.CanWriteCell(input, address) || input.MergeAt(address) is not null || input.PivotAt(address) is not null ||
-            input.ArrayFormulaAt(address) is not null ||
+            input.ArrayFormulaAt(address) is not null || input.DataTableAt(address) is not null ||
             input.Tables.Any(table => table.Range.Contains(address) &&
                 (address.Row == table.Range.Top || table.HasTotalsRow && address.Row == table.Range.Bottom)))
             return Invalid(WorkbookGoalSeekStatus.InvalidInput, "可变单元格必须可编辑，并且不能是目标、合并区域、固定数组、透视表结果或表头与总计。");

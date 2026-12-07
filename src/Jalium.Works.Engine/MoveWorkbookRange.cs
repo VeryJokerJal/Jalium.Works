@@ -43,6 +43,7 @@ public sealed record MoveWorkbookRange(Guid SourceSheetId, CellRange Source, Gui
         if (sheet.IsChartSheet) throw new InvalidOperationException("图表工作表不包含可移动的单元格。");
         if (sheet.Protection is not null)
             throw new SpreadsheetProtectionException("取消工作表保护后才能跨工作簿移动单元格。", sheet.Id);
+        WorkbookDataTables.GuardRegion(sheet, range);
         WorkbookPivots.GuardDestination(sheet, range);
         if (sheet.Tables.Any(table => table.Range.Intersects(range)) ||
             WorkbookSparklines.Destinations(sheet).Any(range.Contains))

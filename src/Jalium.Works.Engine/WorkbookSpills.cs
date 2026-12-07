@@ -5,7 +5,7 @@ using CellKey = (System.Guid Sheet, Jalium.Works.Engine.CellAddress Address);
 
 namespace Jalium.Works.Engine;
 
-public enum WorksheetSpillBlockage { None, OccupiedCell, MergedCell, Table, OtherSpill, WorksheetBoundary, PivotTable, LegacyArray }
+public enum WorksheetSpillBlockage { None, OccupiedCell, MergedCell, Table, OtherSpill, WorksheetBoundary, PivotTable, LegacyArray, DataTable }
 
 public sealed record WorksheetSpill(CellAddress Anchor, CellRange? Range, int Rows, int Columns,
     WorksheetSpillBlockage Blockage = WorksheetSpillBlockage.None, CellAddress? Obstruction = null)
@@ -64,7 +64,7 @@ public sealed partial class WorkbookCalculation
 
     internal static bool CanEvaluateWorksheetsInParallel(WorkbookDocument workbook) =>
         workbook.DefinedNames.IsEmpty && workbook.ExternalLinks.IsEmpty &&
-        workbook.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty && sheet.Tables.IsEmpty &&
+        workbook.Sheets.All(sheet => sheet.ArrayFormulas.IsEmpty && sheet.Tables.IsEmpty && sheet.DataTables.IsEmpty &&
             sheet.Cells.Values.All(cell => !cell.IsFormula ||
                 !cell.Input.Contains('!') && !cell.Input.Contains("INDIRECT", StringComparison.OrdinalIgnoreCase))) &&
         Candidates(workbook).Length == 0;
@@ -150,6 +150,7 @@ public sealed partial class WorkbookCalculation
             for (int pass = 0; pass < passLimit; pass++)
             {
                 _legacyArrayResults.Clear();
+                _calculatedDataTables?.Clear();
                 var previous = _spillPlan;
                 var next = new SpillPlan();
                 var changed = new HashSet<CellKey>();
@@ -197,7 +198,13 @@ public sealed partial class WorkbookCalculation
             }
             return _spillPlan;
         }
-        finally { _planningSpills = false; _legacyArrayResults.Clear(); _externalLinksSeen = externalBefore; }
+        finally
+        {
+            _planningSpills = false;
+            _legacyArrayResults.Clear();
+            _calculatedDataTables?.Clear();
+            _externalLinksSeen = externalBefore;
+        }
     }
 
     private static SpillOutcome ApplySpill(SpillPlan plan, Worksheet sheet, CellAddress anchor, ArrayResult array)
@@ -213,12 +220,14 @@ public sealed partial class WorkbookCalculation
         var tables = sheet.Tables.Where(item => item.Range.Intersects(range)).ToArray();
         var pivots = sheet.PivotTables.Where(item => item.Output.Intersects(range)).ToArray();
         var fixedArrays = sheet.ArrayFormulas.Where(item => item.Range.Intersects(range)).ToArray();
+        var dataTables = sheet.DataTables.Where(item => item.Output.Intersects(range)).ToArray();
         foreach (var address in SpillAddresses(range))
         {
             var blockage = merges.Any(merge => merge.Range.Contains(address)) ? WorksheetSpillBlockage.MergedCell
                 : tables.Any(table => table.Range.Contains(address)) ? WorksheetSpillBlockage.Table
                 : pivots.Any(pivot => pivot.Output.Contains(address)) ? WorksheetSpillBlockage.PivotTable
                 : fixedArrays.Any(legacy => legacy.Range.Contains(address)) ? WorksheetSpillBlockage.LegacyArray
+                : dataTables.Any(table => table.Output.Contains(address)) ? WorksheetSpillBlockage.DataTable
                 : address == anchor ? WorksheetSpillBlockage.None
                 : sheet.Cells.GetValueOrDefault(address) is { Input.Length: > 0 } ? WorksheetSpillBlockage.OccupiedCell
                 : plan.Projections.ContainsKey((sheet.Id, address)) ? WorksheetSpillBlockage.OtherSpill
