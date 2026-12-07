@@ -12,11 +12,22 @@ public sealed record SlideTextBodyFormatting(
     SlideTextAnchor? Anchor = null, bool? Wrap = null, SlideTextAutoFit? AutoFit = null,
     int? Columns = null, double? ColumnGap = null)
 {
+    /// <summary>Text direction declared at this level. Null follows the parent placeholder.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideTextDirection? Direction { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public bool? RightToLeftColumns { get; init; }
+
     internal static readonly SlideTextBodyFormatting Empty = new();
 
     internal SlideTextBodyFormatting Over(SlideTextBodyFormatting? parent) => parent is null ? this : new(
         LeftInset ?? parent.LeftInset, TopInset ?? parent.TopInset, RightInset ?? parent.RightInset, BottomInset ?? parent.BottomInset,
-        Anchor ?? parent.Anchor, Wrap ?? parent.Wrap, AutoFit ?? parent.AutoFit, Columns ?? parent.Columns, ColumnGap ?? parent.ColumnGap);
+        Anchor ?? parent.Anchor, Wrap ?? parent.Wrap, AutoFit ?? parent.AutoFit, Columns ?? parent.Columns, ColumnGap ?? parent.ColumnGap)
+    {
+        Direction = Direction ?? parent.Direction,
+        RightToLeftColumns = RightToLeftColumns ?? parent.RightToLeftColumns
+    };
 
     internal SlideTextBox Apply(SlideTextBox box) => box with
     {
@@ -25,7 +36,8 @@ public sealed record SlideTextBodyFormatting(
         Anchor = Anchor ?? box.Anchor, Wrap = Wrap ?? box.Wrap,
         Fit = AutoFit?.Mode ?? box.Fit, FontScale = AutoFit?.FontScale ?? box.FontScale,
         LineSpaceReduction = AutoFit?.LineSpaceReduction ?? box.LineSpaceReduction,
-        Columns = Columns ?? box.Columns, ColumnGap = ColumnGap ?? box.ColumnGap
+        Columns = Columns ?? box.Columns, ColumnGap = ColumnGap ?? box.ColumnGap,
+        Direction = Direction ?? box.Direction, RightToLeftColumns = RightToLeftColumns ?? box.RightToLeftColumns
     };
 
     internal SlideTextBodyFormatting Track(SlideTextBox current, SlideTextBox previous) => this with
@@ -38,6 +50,8 @@ public sealed record SlideTextBodyFormatting(
         Wrap = current.Wrap != previous.Wrap ? current.Wrap : Wrap,
         Columns = current.Columns != previous.Columns ? current.Columns : Columns,
         ColumnGap = current.ColumnGap != previous.ColumnGap ? current.ColumnGap : ColumnGap,
+        Direction = current.Direction != previous.Direction ? current.Direction : Direction,
+        RightToLeftColumns = current.RightToLeftColumns != previous.RightToLeftColumns ? current.RightToLeftColumns : RightToLeftColumns,
         AutoFit = (current.Fit, current.FontScale, current.LineSpaceReduction) ==
             (previous.Fit, previous.FontScale, previous.LineSpaceReduction) ? AutoFit :
             current.Fit == SlideTextFit.Default ? null : new(current.Fit, current.FontScale, current.LineSpaceReduction)

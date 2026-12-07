@@ -1799,6 +1799,9 @@
                               <StackPanel Visibility="{Binding PlaceholderLayout.ParagraphVisibility}">
                                 <StackPanel Visibility="{Binding PlaceholderLayout.BodyVisibility}" Margin="0,7,0,0">
                                   <TextBlock Style="{StaticResource Works.SectionTitle}" Text="文本框" FontSize="13" />
+                                  <ComboBox Height="32" Margin="0,4,0,4" ItemsSource="{Binding PlaceholderLayout.Directions}"
+                                            SelectedIndex="{Binding PlaceholderLayout.Direction, Mode=TwoWay}" IsEnabled="{Binding PlaceholderLayout.CanEdit}"
+                                            ToolTip="文字方向" automation:AutomationProperties.Name="占位符文字方向" />
                                   <Grid Margin="0,4,0,4">
                                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                     <TextBox Style="{StaticResource Works.SlideDesignField}" Height="32" Margin="0,0,5,0" PlaceholderText="左边距" Text="{Binding PlaceholderLayout.LeftInset, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符左边距" />
@@ -1817,6 +1820,9 @@
                                     <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="32" Margin="0,0,5,0" PlaceholderText="列数" Text="{Binding PlaceholderLayout.Columns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符列数" />
                                     <TextBox Grid.Column="2" Style="{StaticResource Works.SlideDesignField}" Height="32" PlaceholderText="栏距" Text="{Binding PlaceholderLayout.ColumnGap, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符栏间距" />
                                   </Grid>
+                                  <ComboBox Height="32" ItemsSource="{Binding PlaceholderLayout.ColumnOrders}"
+                                            SelectedIndex="{Binding PlaceholderLayout.ColumnOrder, Mode=TwoWay}" IsEnabled="{Binding PlaceholderLayout.CanEdit}"
+                                            ToolTip="分栏顺序" automation:AutomationProperties.Name="占位符分栏顺序" />
                                 </StackPanel>
                                 <TextBlock Style="{StaticResource Works.SectionTitle}" Text="段落" FontSize="13" Margin="0,8,0,0" />
                                 <ComboBox Height="32" Margin="0,4,0,4" ItemsSource="{Binding PlaceholderLayout.Alignments}" SelectedIndex="{Binding PlaceholderLayout.Alignment, Mode=TwoWay}" IsEnabled="{Binding PlaceholderLayout.CanEdit}" automation:AutomationProperties.Name="占位符段落对齐" />
@@ -2095,6 +2101,10 @@
                       Visibility="{Binding TextBoxOptions}">
                 <StackPanel>
                   <TextBlock Style="{StaticResource Works.GroupLabel}" Text="文本框" Margin="0,0,0,7" />
+                  <TextBlock Style="{StaticResource Works.SecondaryText}" Text="文字方向" />
+                  <ComboBox Height="31" Margin="0,2,0,7" ItemsSource="{Binding Directions}"
+                            SelectedIndex="{Binding Direction, Mode=TwoWay}" IsEnabled="{Binding CanEdit}"
+                            automation:AutomationProperties.Name="文本框文字方向" />
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="内边距（上、右、下、左）" />
                   <Grid Margin="0,0,0,3">
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
@@ -2109,6 +2119,9 @@
                     <TextBox Style="{StaticResource Works.SlideRichField}" Text="{Binding Columns, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="文本框列数" />
                     <TextBox Grid.Column="1" Style="{StaticResource Works.SlideRichField}" Text="{Binding Gap, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="文本框列间距" />
                   </Grid>
+                  <ComboBox Height="31" Margin="0,0,0,5" ItemsSource="{Binding ColumnOrders}"
+                            SelectedIndex="{Binding ColumnOrder, Mode=TwoWay}" IsEnabled="{Binding CanEdit}"
+                            ToolTip="分栏顺序" automation:AutomationProperties.Name="文本框分栏顺序" />
                   <DockPanel LastChildFill="True">
                     <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Content="自动换行" IsCurrent="{Binding Wrap}" Command="{Binding ToggleWrap}" Height="31" Margin="6,0,0,0" />
                     <ComboBox ItemsSource="{Binding Fits}" SelectedIndex="{Binding Fit, Mode=TwoWay}" IsEnabled="{Binding CanEdit}" Height="31" automation:AutomationProperties.Name="文本自适应" />

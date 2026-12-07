@@ -11,7 +11,7 @@ Jalium Works 源码采用 Apache-2.0。项目文件和 NuGet 锁文件记录实�
 | [PDFsharp](https://github.com/empira/PDFsharp) | `Jalium.Works.Pdf` 的兼容注释、表单、保护与签名操作 | MIT |
 | [PdfPig](https://github.com/UglyToad/PdfPig) | SDK 的兼容布局、PDF 编辑和 OCR 文字检查、回归测试的结果对照 | Apache-2.0 |
 | [Adobe AFM 字体度量数据](../NOTICE) | PDF 标准 Courier、Helvetica、Times、Symbol 和 Zapf Dingbats 的字形边界及适用字宽 | Adobe AFM 授权条款 |
-| [Unicode 18.0.0 字符属性数据](../NOTICE) | 双向字符类别、括号配对、连写属性、镜像和默认忽略字符 | Unicode-3.0 |
+| [Unicode 18.0.0 字符属性数据](../NOTICE) | 双向字符类别、括号配对、连写属性、镜像、默认忽略字符和竖排字形方向 | Unicode-3.0 |
 | [RFC 3454 Unicode 范围数据](../NOTICE) | PDF Unicode 口令的 SASLprep 范围 | RFC 附带的转载与实施条款 |
 | [ICC sRGB2014 色彩配置](../NOTICE) | PDF/A-2b 归档的 sRGB 输出色彩声明 | ICC 配置文件授权条款 |
 | [MimeKitLite](https://github.com/jstedfast/MimeKit) | 读取和写入邮件 | MIT |

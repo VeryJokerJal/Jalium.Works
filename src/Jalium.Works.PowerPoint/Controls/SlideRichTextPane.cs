@@ -50,6 +50,10 @@ public sealed class SlideRichTextPane : Control
 
 public partial class PowerPointEditor
 {
+    private static readonly string[] SlideTextDirections =
+        ["横排", "顺时针旋转 90°", "逆时针旋转 90°", "东亚竖排", "蒙古文竖排", "逐字竖排（从左到右）", "逐字竖排（从右到左）"];
+    private static readonly string[] SlideColumnOrders = ["正向分栏", "反向分栏"];
+
     private SlideRichTextPane? _richTextPane;
     private bool SelectedRichTextTarget => PowerPointSdk.CanEditRichText(SelectedObject) ||
         SelectedObject?.Table is not null && _tableFocus is not null;
@@ -77,7 +81,7 @@ public partial class PowerPointEditor
         private SlideTableRange? _cell;
         private SlideTableCell? _cellSource;
         private SlideRichText? _model;
-        private int _index, _alignment, _bullet, _fit;
+        private int _index, _alignment, _bullet, _fit, _direction, _columnOrder;
         private bool _loading, _wrap;
         private string _content = "", _left = "", _right = "", _indent = "", _before = "", _after = "", _spacing = "";
         private string _insetLeft = "", _insetTop = "", _insetRight = "", _insetBottom = "", _columns = "", _gap = "";
@@ -106,6 +110,8 @@ public partial class PowerPointEditor
         public string[] Alignments { get; } = ["默认对齐", "左对齐", "居中", "右对齐", "两端对齐"];
         public string[] Bullets { get; } = ["无项目符号", "圆点", "编号"];
         public string[] Fits { get; } = ["沿用默认排版", "固定尺寸", "缩小文字", "随文字扩大"];
+        public string[] Directions => SlideTextDirections;
+        public string[] ColumnOrders => SlideColumnOrders;
         public WorksCommand Dismiss { get; }
         public WorksCommand Apply { get; }
         public WorksCommand PreviewFit { get; }
@@ -151,6 +157,8 @@ public partial class PowerPointEditor
         public int Alignment { get => _alignment; set => Edit(ref _alignment, value); }
         public int Bullet { get => _bullet; set => Edit(ref _bullet, value); }
         public int Fit { get => _fit; set => Edit(ref _fit, value); }
+        public int Direction { get => _direction; set => Edit(ref _direction, value); }
+        public int ColumnOrder { get => _columnOrder; set => Edit(ref _columnOrder, value); }
         public bool Wrap { get => _wrap; set => Edit(ref _wrap, value); }
 
         internal void Open()
@@ -218,6 +226,7 @@ public partial class PowerPointEditor
             Before = Number(paragraph.SpaceBefore); After = Number(paragraph.SpaceAfter); Spacing = paragraph.LineSpacingPoints is { } row ? Number(row) : "";
             InsetLeft = Number(box.LeftInset); InsetTop = Number(box.TopInset); InsetRight = Number(box.RightInset); InsetBottom = Number(box.BottomInset);
             Columns = Number(box.Columns); Gap = Number(box.ColumnGap); Fit = (int)box.Fit; Wrap = box.Wrap;
+            Direction = (int)box.Direction; ColumnOrder = box.RightToLeftColumns ? 1 : 0;
             Size = Color = Font = Status = "";
             Dirty = _loading = false;
             Notify(nameof(CanEdit)); Notify(nameof(IsReadOnly)); Notify(nameof(ParagraphLabel));
@@ -327,7 +336,8 @@ public partial class PowerPointEditor
                 !Required(InsetLeft, -14_400, 14_400, out double insetLeft) || !Required(InsetTop, -14_400, 14_400, out double insetTop) ||
                 !Required(InsetRight, -14_400, 14_400, out double insetRight) || !Required(InsetBottom, -14_400, 14_400, out double insetBottom) ||
                 !int.TryParse(Columns, out int columns) || columns is < 1 or > 16 || !Required(Gap, 0, 4_032, out double gap) ||
-                Alignment is < 0 or > 4 || Bullet is < 0 or > 2 || Fit is < 0 or > 3)
+                Alignment is < 0 or > 4 || Bullet is < 0 or > 2 || Fit is < 0 or > 3 ||
+                (uint)Direction >= Directions.Length || (uint)ColumnOrder >= ColumnOrders.Length)
             { Status = "检查段落尺寸和边距，文本列数可填写 1–16。"; return false; }
             var source = _model.Paragraphs[_index];
             paragraph = source.EditText(Content) with
@@ -342,6 +352,7 @@ public partial class PowerPointEditor
             {
                 LeftInset = insetLeft, TopInset = insetTop, RightInset = insetRight, BottomInset = insetBottom,
                 Columns = columns, ColumnGap = gap, Wrap = Wrap, Fit = (SlideTextFit)Fit,
+                Direction = (SlideTextDirection)Direction, RightToLeftColumns = ColumnOrder == 1,
                 FontScale = Fit == (int)SlideTextFit.ShrinkText ? existing.FontScale : 1,
                 LineSpaceReduction = Fit == (int)SlideTextFit.ShrinkText ? existing.LineSpaceReduction : 0
             };

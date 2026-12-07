@@ -64,16 +64,23 @@ public static partial class DocumentOutput
             if (!ReserveManagedSlideText(item, sink.TryReserveText)) return false;
 
             var layout = LayoutSlideText(item);
-            var bounds = layout.Bounds;
-            if (bounds is { Width: > 0, Height: > 0 })
+            if (layout.Bounds is { Width: > 0, Height: > 0 })
             {
-                float left = (float)bounds.X, top = (float)bounds.Y;
-                float width = (float)bounds.Width, bottom = top + (float)bounds.Height;
                 foreach (var line in layout.Lines)
                 {
                     token.ThrowIfCancellationRequested();
+                    var bounds = layout.ClipFor(line);
+                    float left = (float)bounds.X, top = (float)bounds.Y;
+                    float width = (float)bounds.Width, bottom = top + (float)bounds.Height;
+                    var transform = layout.TransformFor(line);
+                    if (!transform.IsIdentity)
+                    {
+                        sink.Page.Save();
+                        sink.Page.Transform(transform);
+                    }
                     sink.DrawLine(line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
                         (float)line.Top, (float)line.AvailableWidth, line.Alignment, left, top, width, bottom);
+                    if (!transform.IsIdentity) sink.Page.Restore();
                     if (sink.Failed) return false;
                 }
             }

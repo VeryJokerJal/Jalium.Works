@@ -39,7 +39,10 @@ public sealed class PresentationPlaceholderLayoutTests
                 Formatting = parent.Formatting with
                 {
                     Bounds = new(55, 130, 750, 310),
-                    TextBody = new(LeftInset: 18, TopInset: 10, RightInset: 14, BottomInset: 8, AutoFit: fit, ColumnGap: 24),
+                    TextBody = new(LeftInset: 18, TopInset: 10, RightInset: 14, BottomInset: 8, AutoFit: fit, ColumnGap: 24)
+                    {
+                        Direction = SlideTextDirection.Rotate90, RightToLeftColumns = true
+                    },
                     Paragraphs = Styles((1, new(SpaceAfter: 11)))
                 }
             })
@@ -72,7 +75,13 @@ public sealed class PresentationPlaceholderLayoutTests
                 Placeholder = new(1, new(LeftIndent: 0, Bullet: new(SlideBulletKind.None)))
             }
         ]));
-        var other = shape with { Id = Guid.NewGuid(), Design = shape.Design! with { TextBody = new(RightInset: 0) } };
+        var other = shape with
+        {
+            Id = Guid.NewGuid(), Design = shape.Design! with
+            {
+                TextBody = new(RightInset: 0) { Direction = SlideTextDirection.Horizontal, RightToLeftColumns = false }
+            }
+        };
         Apply(source, new SetSlides([
             new Slide(Guid.NewGuid(), null, [shape]) { Design = new(layout.Id) },
             new Slide(Guid.NewGuid(), null, [other]) { Design = new(layout.Id) }
@@ -86,8 +95,11 @@ public sealed class PresentationPlaceholderLayoutTests
         await using var opened = await PowerPointSdk.OpenAsync(saved, new("placeholder-layout" + DocumentStore.Extension(format)));
         var deck = PowerPointSdk.GetDocument(opened);
         var before = Assert.Single(deck.Slides[0].Objects);
-        Assert.Equal(new(0, 10, 14, 8, SlideTextAnchor.Bottom, false, SlideTextFit.ShrinkText, .9, .04,
-            LatinFont: before.TextBox!.LatinFont, EastAsianFont: before.TextBox.EastAsianFont, Columns: 2, ColumnGap: 24), before.TextBox);
+        Assert.Equal(new SlideTextBox(0, 10, 14, 8, SlideTextAnchor.Bottom, false, SlideTextFit.ShrinkText, .9, .04,
+            LatinFont: before.TextBox!.LatinFont, EastAsianFont: before.TextBox.EastAsianFont, Columns: 2, ColumnGap: 24)
+        {
+            Direction = SlideTextDirection.Rotate90, RightToLeftColumns = true
+        }, before.TextBox);
         var second = before.RichText!.Paragraphs[1];
         Assert.Equal((64d, 17d, -18d, 9d, 11d), (second.LeftIndent, second.RightIndent, second.FirstLineIndent, second.SpaceBefore, second.SpaceAfter));
         Assert.Equal(ParagraphAlignment.Right, second.Alignment);
@@ -101,6 +113,10 @@ public sealed class PresentationPlaceholderLayoutTests
 
         var secondPage = deck.Slides[1];
         var local = Assert.Single(secondPage.Objects);
+        Assert.Equal(SlideTextDirection.Horizontal, local.TextBox!.Direction);
+        Assert.False(local.TextBox.RightToLeftColumns);
+        Assert.Equal(SlideTextDirection.Horizontal, local.Design!.TextBody!.Direction);
+        Assert.False(local.Design.TextBody.RightToLeftColumns);
         var localText = local.RichText! with
         {
             Paragraphs = local.RichText.Paragraphs.SetItem(1, local.RichText.Paragraphs[1] with { RightIndent = 0 })
@@ -119,7 +135,10 @@ public sealed class PresentationPlaceholderLayoutTests
             {
                 Formatting = loadedPlaceholder.Formatting with
                 {
-                    TextBody = loadedPlaceholder.Formatting.TextBody! with { BottomInset = 28, RightInset = 36 }
+                    TextBody = loadedPlaceholder.Formatting.TextBody! with
+                    {
+                        BottomInset = 28, RightInset = 36, Direction = SlideTextDirection.EastAsianVertical
+                    }
                 }
             }),
             BodyStyle = loadedMaster.BodyStyle! with
@@ -134,6 +153,10 @@ public sealed class PresentationPlaceholderLayoutTests
         var retained = after.Slides[1].Objects[0];
         Assert.Equal((0d, 36d, 28d), (inherited.TextBox!.LeftInset, inherited.TextBox.RightInset, inherited.TextBox.BottomInset));
         Assert.Equal((0d, 0d, 15d), (retained.TextBox!.LeftInset, retained.TextBox.RightInset, retained.TextBox.BottomInset));
+        Assert.Equal(SlideTextDirection.EastAsianVertical, inherited.TextBox.Direction);
+        Assert.True(inherited.TextBox.RightToLeftColumns);
+        Assert.Equal(SlideTextDirection.Horizontal, retained.TextBox.Direction);
+        Assert.False(retained.TextBox.RightToLeftColumns);
         Assert.Equal(82, retained.RichText!.Paragraphs[1].LeftIndent);
         Assert.Equal(0, retained.RichText.Paragraphs[1].RightIndent);
         Assert.Equal("–", retained.RichText.Paragraphs[1].BulletCharacter);
@@ -184,6 +207,8 @@ public sealed class PresentationPlaceholderLayoutTests
         Assert.Null(box.Attribute("lIns"));
         Assert.Null(box.Attribute("rIns"));
         Assert.Null(box.Attribute("numCol"));
+        Assert.Null(box.Attribute("vert"));
+        Assert.Null(box.Attribute("rtlCol"));
         Assert.Empty(box.Elements());
         var paragraphs = body.Elements(a + "p").Select(para => para.Element(a + "pPr")!).ToArray();
         Assert.Equal("1", (string?)paragraphs[1].Attribute("lvl"));
@@ -191,6 +216,10 @@ public sealed class PresentationPlaceholderLayoutTests
         Assert.Null(paragraphs[1].Element(a + "buAutoNum"));
         Assert.Equal("0", (string?)paragraphs[2].Attribute("marL"));
         Assert.NotNull(paragraphs[2].Element(a + "buNone"));
+        using var secondPage = zip.GetEntry("ppt/slides/slide2.xml")!.Open();
+        var reset = Assert.Single(XElement.Load(secondPage).Descendants(a + "bodyPr"));
+        Assert.Equal("horz", (string?)reset.Attribute("vert"));
+        Assert.Equal("0", (string?)reset.Attribute("rtlCol"));
     }
 
     private static ImmutableDictionary<int, SlideParagraphFormatting> Styles(params (int Level, SlideParagraphFormatting Format)[] styles) =>

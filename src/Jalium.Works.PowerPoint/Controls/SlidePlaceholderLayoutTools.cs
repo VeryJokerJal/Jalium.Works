@@ -15,7 +15,7 @@ public partial class PowerPointEditor
             private PresentationDesign? _presentation;
             private SlideMasterDesign? _master;
             private SlideLayoutDesign? _layout;
-            private int _target = -1, _level = 1, _anchor, _wrap, _fit, _alignment, _bullet, _spacingMode;
+            private int _target = -1, _level = 1, _anchor, _wrap, _fit, _direction, _columnOrder, _alignment, _bullet, _spacingMode;
             private bool _open, _useLayout, _characterPage;
             private int _bold, _italic, _underline;
             private string _pointSize = "", _latinFont = "", _eastAsianFont = "", _fontColor = "";
@@ -67,6 +67,8 @@ public partial class PowerPointEditor
             public string[] Anchors { get; } = ["继承垂直对齐", "顶部", "居中", "底部"];
             public string[] WrapModes { get; } = ["继承换行", "自动换行", "禁止换行"];
             public string[] Fits { get; } = ["继承自动调整", "固定尺寸", "缩小文字", "随文字扩大"];
+            public string[] Directions { get; } = ["继承文字方向", .. SlideTextDirections];
+            public string[] ColumnOrders { get; } = ["继承分栏顺序", .. SlideColumnOrders];
             public string[] Alignments { get; } = ["继承对齐", "左对齐", "居中", "右对齐", "两端对齐"];
             public string[] Bullets { get; } = ["继承项目符号", "无项目符号", "字符", "数字编号"];
             public string[] SpacingModes { get; } = ["继承行距", "固定磅值", "行高倍数"];
@@ -93,6 +95,8 @@ public partial class PowerPointEditor
             public int Anchor { get => _anchor; set => Set(ref _anchor, value); }
             public int Wrap { get => _wrap; set => Set(ref _wrap, value); }
             public int Fit { get => _fit; set => Set(ref _fit, value); }
+            public int Direction { get => _direction; set => Set(ref _direction, value); }
+            public int ColumnOrder { get => _columnOrder; set => Set(ref _columnOrder, value); }
             public int Alignment { get => _alignment; set => Set(ref _alignment, value); }
             public int SpacingMode { get => _spacingMode; set => Set(ref _spacingMode, value); }
             public int Bullet
@@ -197,6 +201,8 @@ public partial class PowerPointEditor
                 Anchor = body?.Anchor is { } anchor ? (int)anchor + 1 : 0;
                 Wrap = body?.Wrap is { } wrap ? wrap ? 1 : 2 : 0;
                 Fit = (int)(body?.AutoFit?.Mode ?? SlideTextFit.Default);
+                Direction = body?.Direction is { } direction ? (int)direction + 1 : 0;
+                ColumnOrder = body?.RightToLeftColumns is { } reversed ? reversed ? 2 : 1 : 0;
                 LoadParagraph();
                 Notify(nameof(BodyVisibility));
                 Notify(nameof(TargetVisibility));
@@ -269,7 +275,8 @@ public partial class PowerPointEditor
                 var body = previous.TextBody;
                 if (Definition is not null)
                 {
-                    if ((uint)Anchor >= Anchors.Length || (uint)Wrap >= WrapModes.Length || (uint)Fit >= Fits.Length)
+                    if ((uint)Anchor >= Anchors.Length || (uint)Wrap >= WrapModes.Length || (uint)Fit >= Fits.Length ||
+                        (uint)Direction >= Directions.Length || (uint)ColumnOrder >= ColumnOrders.Length)
                         throw new InvalidDataException("请选择有效的文本框设置。");
                     body = new(
                         Amount(LeftInset, body?.LeftInset, -14_400, 14_400, "左边距"),
@@ -278,7 +285,11 @@ public partial class PowerPointEditor
                         Amount(BottomInset, body?.BottomInset, -14_400, 14_400, "下边距"),
                         Anchor == 0 ? null : (SlideTextAnchor)(Anchor - 1), Wrap == 0 ? null : Wrap == 1,
                         Fit == 0 ? null : body?.AutoFit?.Mode == (SlideTextFit)Fit ? body.AutoFit : new((SlideTextFit)Fit),
-                        Whole(Columns, 16, "分栏数量"), Amount(ColumnGap, body?.ColumnGap, 0, 4_032, "栏间距"));
+                        Whole(Columns, 16, "分栏数量"), Amount(ColumnGap, body?.ColumnGap, 0, 4_032, "栏间距"))
+                    {
+                        Direction = Direction == 0 ? null : (SlideTextDirection)(Direction - 1),
+                        RightToLeftColumns = ColumnOrder == 0 ? null : ColumnOrder == 2
+                    };
                     if (body == SlideTextBodyFormatting.Empty) body = null;
                 }
 

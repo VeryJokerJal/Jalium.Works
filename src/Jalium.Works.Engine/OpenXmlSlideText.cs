@@ -25,7 +25,9 @@ internal static partial class OpenXmlFormat
             Child(Child(Items(inheritedBody, "p").FirstOrDefault(), "pPr"), "lnSpc"))).Distinct().Take(2).ToArray();
         bool rich = HasRichSlideText(body);
         var (points, ratio) = rich ? ReadSlideParagraphLineSpacing(Child(SlideTextDefaultParagraph(body), "lnSpc")) : spacing.FirstOrDefault();
-        limited = Setting("vert") is not (null or "horz") || Setting("rtlCol") is "1" or "true" ||
+        var direction = ReadSlideTextDirection(Setting("vert"));
+        var columnOrder = ReadSlideColumnOrder(Setting("rtlCol"));
+        limited = (Setting("vert") is not null && direction is null) || (Setting("rtlCol") is not null && columnOrder is null) ||
             Setting("anchor") is "just" or "dist" || Setting("rot") is not (null or "0") ||
             Setting("anchorCtr") is "1" or "true";
         bool major = Attr(placeholder, "type") is "title" or "ctrTitle";
@@ -35,7 +37,11 @@ internal static partial class OpenXmlFormat
             Math.Clamp(Ratio(Attr(autoFit, "fontScale"), 1), 0.01, 1),
             Math.Clamp(Ratio(Attr(autoFit, "lnSpcReduction"), 0), 0, 132), points, ratio,
             FontName("latin", SlideTextBox.DefaultLatinFont), FontName("ea", SlideTextBox.DefaultEastAsianFont),
-            (int)Math.Clamp(Number(Setting("numCol"), 1), 1, 16), Math.Clamp(Number(Setting("spcCol")) / EmuPerPoint, 0, 4_032));
+            (int)Math.Clamp(Number(Setting("numCol"), 1), 1, 16), Math.Clamp(Number(Setting("spcCol")) / EmuPerPoint, 0, 4_032))
+        {
+            Direction = direction ?? SlideTextDirection.Horizontal,
+            RightToLeftColumns = columnOrder ?? false
+        };
         return box == SlideTextBox.DefaultFor(kind) ? null : box;
 
         string? Setting(string name) => Attr(properties, name) ?? Attr(inherited, name);
@@ -64,7 +70,11 @@ internal static partial class OpenXmlFormat
         if (item.Design?.PlaceholderIndex is not null)
             return WriteTextBodyFormatting(new(box.LeftInset, box.TopInset, box.RightInset, box.BottomInset,
                 box.Anchor, box.Wrap, new(box.Fit == SlideTextFit.Default ? SlideTextFit.None : box.Fit,
-                    box.FontScale, box.LineSpaceReduction), box.Columns, box.ColumnGap));
+                    box.FontScale, box.LineSpaceReduction), box.Columns, box.ColumnGap)
+            {
+                Direction = box.Direction,
+                RightToLeftColumns = box.RightToLeftColumns
+            });
         return WriteSlideTextBox(box);
     }
 
@@ -73,6 +83,8 @@ internal static partial class OpenXmlFormat
         new XAttribute("tIns", Emu(box.TopInset)), new XAttribute("bIns", Emu(box.BottomInset)),
         box.Wrap ? null : new XAttribute("wrap", "none"),
         box.Anchor == SlideTextAnchor.Top ? null : new XAttribute("anchor", box.Anchor == SlideTextAnchor.Center ? "ctr" : "b"),
+        box.Direction == SlideTextDirection.Horizontal ? null : new XAttribute("vert", SlideTextDirectionToken(box.Direction)),
+        box.RightToLeftColumns ? new XAttribute("rtlCol", "1") : null,
         box.Columns != 1 ? new XAttribute("numCol", box.Columns) : null,
         box.ColumnGap != 0 ? new XAttribute("spcCol", Emu(box.ColumnGap)) : null,
         box.Fit switch
@@ -84,6 +96,37 @@ internal static partial class OpenXmlFormat
             SlideTextFit.GrowShape => new XElement(A + "spAutoFit"),
             _ => null
         });
+
+    private static SlideTextDirection? ReadSlideTextDirection(string? value) => value switch
+    {
+        "horz" => SlideTextDirection.Horizontal,
+        "vert" => SlideTextDirection.Rotate90,
+        "vert270" => SlideTextDirection.Rotate270,
+        "eaVert" => SlideTextDirection.EastAsianVertical,
+        "mongolianVert" => SlideTextDirection.MongolianVertical,
+        "wordArtVert" => SlideTextDirection.Stacked,
+        "wordArtVertRtl" => SlideTextDirection.StackedRightToLeft,
+        _ => null
+    };
+
+    private static string SlideTextDirectionToken(SlideTextDirection direction) => direction switch
+    {
+        SlideTextDirection.Horizontal => "horz",
+        SlideTextDirection.Rotate90 => "vert",
+        SlideTextDirection.Rotate270 => "vert270",
+        SlideTextDirection.EastAsianVertical => "eaVert",
+        SlideTextDirection.MongolianVertical => "mongolianVert",
+        SlideTextDirection.Stacked => "wordArtVert",
+        SlideTextDirection.StackedRightToLeft => "wordArtVertRtl",
+        _ => throw new ArgumentOutOfRangeException(nameof(direction))
+    };
+
+    private static bool? ReadSlideColumnOrder(string? raw) => raw switch
+    {
+        "1" or "true" => true,
+        "0" or "false" => false,
+        _ => null
+    };
 
     private static XElement? WriteSlideLineSpacing(SlideTextBox box) =>
         box.LineSpacingPoints is { } points ? new XElement(A + "lnSpc", new XElement(A + "spcPts", new XAttribute("val", (int)Math.Round(points * 100)))) :

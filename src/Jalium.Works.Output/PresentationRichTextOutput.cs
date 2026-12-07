@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Runtime.CompilerServices;
 using Jalium.Works.Engine;
 
@@ -43,8 +44,17 @@ public static partial class DocumentOutput
                 canvas.Save();
                 canvas.ClipRect(FixedPageRect.Create((float)bounds.X, (float)bounds.Y, (float)bounds.Width, (float)bounds.Height));
                 foreach (var line in layout.Lines)
+                {
+                    var transform = layout.TransformFor(line);
+                    if (!transform.IsIdentity)
+                    {
+                        canvas.Save();
+                        canvas.Transform(transform);
+                    }
                     DrawLine(canvas, line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
                         (float)line.Top, (float)line.AvailableWidth, line.Alignment);
+                    if (!transform.IsIdentity) canvas.Restore();
+                }
                 canvas.Restore();
             }
             if (showOverflow && layout.Overflow)
@@ -55,7 +65,7 @@ public static partial class DocumentOutput
 
         private static void DrawManagedRasterLine(ManagedPageRaster raster, TextLine line, float left, float top, float width,
             ParagraphAlignment alignment, float clipLeft, float clipTop, float clipWidth, float clipHeight,
-            Action<InlinePicture, float, float>? drawPicture = null)
+            Action<InlinePicture, float, float>? drawPicture = null, Matrix3x2? textTransform = null)
         {
             (float at, float baseline, float expansion) = LineOrigin(line, left, top, width, alignment);
             var complex = line.Complex;
@@ -63,6 +73,7 @@ public static partial class DocumentOutput
             raster.Save();
             try
             {
+                if (textTransform is { IsIdentity: false } transform) raster.Transform(transform);
                 if (!raster.Clip(clipLeft, clipTop, clipWidth, clipHeight)) return;
                 for (int index = 0; index < line.Spans.Count; index++)
                 {
@@ -135,7 +146,7 @@ public static partial class DocumentOutput
             var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
             if (box.Fit == SlideTextFit.GrowShape) box = box with { Fit = SlideTextFit.None };
             if (item.RichText is { } rich) return LayoutRichSlideText(item, box, rich, defaultItalic);
-            if (box.Columns > 1 || box.Fit != SlideTextFit.Default)
+            if (box.Columns > 1 || box.Fit != SlideTextFit.Default || box.Direction != SlideTextDirection.Horizontal)
                 return LayoutRichSlideText(item, box, SlideRichText.FromPlainText(item.Text), defaultItalic);
 
             var bounds = box.ContentBounds(item.Bounds);
@@ -189,6 +200,25 @@ public static partial class DocumentOutput
                         : SlideTextPieces(run.Text, piece, style?.EastAsianFont ?? eastAsian);
                 });
                 var line = Lines(pieces, float.PositiveInfinity, points).First();
+                if (box.Direction != SlideTextDirection.Horizontal && line.Complex is null)
+                {
+                    float ascent = 0, descent = 0;
+                    foreach (var span in line.Spans)
+                    {
+                        if (span.Font?.Metrics is { } metrics)
+                        {
+                            ascent = Math.Max(ascent, -metrics.Ascent);
+                            descent = Math.Max(descent, metrics.Descent + Math.Max(0, metrics.Leading));
+                        }
+                        else if (span.Equation is { } equation)
+                        {
+                            ascent = Math.Max(ascent, equation.Above);
+                            descent = Math.Max(descent, equation.Below);
+                        }
+                    }
+                    // Vertical spacing depends on the glyph's font metrics, including each stacked character.
+                    if (ascent > 0) line = line with { Ascent = ascent, Height = ascent + descent };
+                }
                 return new(line, line.Width, line.Ascent, line.Height);
             }
         }

@@ -43,8 +43,10 @@ internal static partial class OpenDocumentPresentation
             if (objects.Any(item => item.IsDecorative || item.MorphKey is not null))
                 Loss("EXPORT-ODP-OBJECT-METADATA", location, "装饰对象标记或平滑切换配对名称将省略。");
             if (objects.Any(item => item.TextBox is { } box && (box.FontScale != 1 || box.LineSpaceReduction != 0 ||
-                box.LeftInset < 0 || box.RightInset < 0 || box.TopInset < 0 || box.BottomInset < 0)))
-                Loss("EXPORT-ODP-TEXT", location, "精确的文本缩放、行距压缩或负边距会简化。");
+                box.LeftInset < 0 || box.RightInset < 0 || box.TopInset < 0 || box.BottomInset < 0 ||
+                box.Direction is not (SlideTextDirection.Horizontal or SlideTextDirection.EastAsianVertical or SlideTextDirection.MongolianVertical) ||
+                box.RightToLeftColumns)))
+                Loss("EXPORT-ODP-TEXT", location, "部分文字方向、反向分栏、精确缩放、行距压缩或负边距会简化。");
         }
 
         void Loss(string code, string location, string message) =>

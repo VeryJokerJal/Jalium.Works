@@ -7,7 +7,9 @@ internal static partial class OpenXmlFormat
 {
     private static SlideTextBodyFormatting ReadTextBodyFormatting(XElement? attributes, out bool limited)
     {
-        limited = Attr(attributes, "vert") is not (null or "horz") || Attr(attributes, "rtlCol") is "1" or "true" ||
+        var direction = ReadSlideTextDirection(Attr(attributes, "vert"));
+        var columnOrder = ReadSlideColumnOrder(Attr(attributes, "rtlCol"));
+        limited = (Attr(attributes, "vert") is not null && direction is null) || (Attr(attributes, "rtlCol") is not null && columnOrder is null) ||
             Attr(attributes, "anchor") is not (null or "t" or "ctr" or "b") || Attr(attributes, "rot") is not (null or "0") ||
             Attr(attributes, "anchorCtr") is "1" or "true" ||
             attributes?.Elements().Any(el => el.Name.LocalName is not ("noAutofit" or "normAutofit" or "spAutoFit")) == true;
@@ -24,7 +26,11 @@ internal static partial class OpenXmlFormat
                 _ => null
             },
             Attr(attributes, "numCol") is { } columns ? (int)Math.Clamp(Number(columns, 1), 1, 16) : null,
-            Attr(attributes, "spcCol") is { } gap ? Math.Clamp(Number(gap) / EmuPerPoint, 0, 4_032) : null);
+            Attr(attributes, "spcCol") is { } gap ? Math.Clamp(Number(gap) / EmuPerPoint, 0, 4_032) : null)
+        {
+            Direction = direction,
+            RightToLeftColumns = columnOrder
+        };
 
         double? Inset(string name) => Attr(attributes, name) is { } value
             ? Math.Clamp(Number(value), int.MinValue, int.MaxValue) / EmuPerPoint : null;
@@ -35,6 +41,8 @@ internal static partial class OpenXmlFormat
             Measure("lIns", body.LeftInset), Measure("tIns", body.TopInset), Measure("rIns", body.RightInset), Measure("bIns", body.BottomInset),
             body.Anchor is { } anchor ? new XAttribute("anchor", anchor switch { SlideTextAnchor.Center => "ctr", SlideTextAnchor.Bottom => "b", _ => "t" }) : null,
             body.Wrap is { } wrap ? new XAttribute("wrap", wrap ? "square" : "none") : null,
+            body.Direction is { } direction ? new XAttribute("vert", SlideTextDirectionToken(direction)) : null,
+            body.RightToLeftColumns is { } rtl ? new XAttribute("rtlCol", rtl ? "1" : "0") : null,
             body.Columns is { } columns ? new XAttribute("numCol", columns) : null,
             Measure("spcCol", body.ColumnGap),
             body.AutoFit switch

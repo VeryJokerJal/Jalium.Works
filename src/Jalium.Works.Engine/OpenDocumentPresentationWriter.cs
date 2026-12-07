@@ -171,11 +171,19 @@ internal static partial class OpenDocumentPresentation
             if (item.Kind is SlideObjectKind.Text or SlideObjectKind.Rectangle or SlideObjectKind.Ellipse)
             {
                 var box = item.TextBox ?? SlideTextBox.DefaultFor(item.Kind);
+                string? writingMode = box.Direction switch
+                {
+                    SlideTextDirection.EastAsianVertical => "tb-rl",
+                    SlideTextDirection.MongolianVertical => "tb-lr",
+                    _ => null
+                };
                 properties.Add(Inset("left", box.LeftInset), Inset("right", box.RightInset),
                     Inset("top", box.TopInset), Inset("bottom", box.BottomInset),
+                    writingMode is not null ? new XAttribute(Style + "writing-mode", writingMode) : null,
                     new XAttribute(Draw + "textarea-vertical-align", Anchor(box.Anchor)),
                     new XAttribute(Fo + "wrap-option", box.Wrap ? "wrap" : "no-wrap"),
-                    new XAttribute(Draw + "auto-grow-height", box.Fit == SlideTextFit.GrowShape ? "true" : "false"),
+                    new XAttribute(Draw + (writingMode is not null ? "auto-grow-width" : "auto-grow-height"),
+                        box.Fit == SlideTextFit.GrowShape ? "true" : "false"),
                     box.Fit == SlideTextFit.ShrinkText ? new XAttribute(Draw + "fit-to-size", "shrink-to-fit") : null);
                 if (box.Columns > 1)
                     properties.Add(new XElement(Style + "columns", new XAttribute(Fo + "column-count", box.Columns),

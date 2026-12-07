@@ -1,7 +1,21 @@
+using System.Text.Json.Serialization;
+
 namespace Jalium.Works.Engine;
 
 public enum SlideTextAnchor { Top, Center, Bottom }
 public enum SlideTextFit { Default, None, ShrinkText, GrowShape }
+
+/// <summary>Direction of editable text within a slide shape, independent of the shape's rotation.</summary>
+public enum SlideTextDirection
+{
+    Horizontal,
+    Rotate90,
+    Rotate270,
+    EastAsianVertical,
+    MongolianVertical,
+    Stacked,
+    StackedRightToLeft
+}
 
 /// <summary>DrawingML text-box formatting for the shape's uniform text style. Insets and fixed line spacing use points.</summary>
 public sealed record SlideTextBox(
@@ -12,6 +26,12 @@ public sealed record SlideTextBox(
 {
     public const string DefaultLatinFont = "Aptos";
     public const string DefaultEastAsianFont = "Microsoft YaHei";
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SlideTextDirection Direction { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool RightToLeftColumns { get; init; }
 
     internal static readonly SlideTextBox DrawingMlDefault = new(7.2, 3.6, 7.2, 3.6);
     private static readonly SlideTextBox TextDefaults = new();
@@ -46,7 +66,8 @@ public sealed record SlideTextBox(
     internal void Validate()
     {
         if (!Inset(LeftInset) || !Inset(TopInset) || !Inset(RightInset) || !Inset(BottomInset) ||
-            !Enum.IsDefined(Anchor) || !Enum.IsDefined(Fit) || !double.IsFinite(FontScale) || FontScale is < 0.01 or > 1 ||
+            !Enum.IsDefined(Anchor) || !Enum.IsDefined(Fit) || !Enum.IsDefined(Direction) ||
+            !double.IsFinite(FontScale) || FontScale is < 0.01 or > 1 ||
             !double.IsFinite(LineSpaceReduction) || LineSpaceReduction is < 0 or > 132 ||
             (Fit != SlideTextFit.ShrinkText && (FontScale != 1 || LineSpaceReduction != 0)) ||
             (LineSpacingPoints is { } points && (!double.IsFinite(points) || points is < 0 or > 1_584)) ||

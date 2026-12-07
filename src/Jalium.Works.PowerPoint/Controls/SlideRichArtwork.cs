@@ -32,9 +32,16 @@ public sealed partial class SlideArtwork
         var bounds = layout.Bounds;
         if (bounds is { Width: > 0, Height: > 0 })
         {
+            var flow = layout.FlowTransform;
+            double originX = TranslateX(0), originY = TranslateY(0);
+            Transform? rotation = flow.IsIdentity ? null : new MatrixTransform(new Matrix(flow.M11, flow.M12, flow.M21, flow.M22,
+                TranslateX(flow.M31) - (originX * flow.M11 + originY * flow.M21),
+                TranslateY(flow.M32) - (originX * flow.M12 + originY * flow.M22)));
             context.PushClip(new RectangleGeometry(new Rect(TranslateX(bounds.X), TranslateY(bounds.Y), bounds.Width * zoom, bounds.Height * zoom)));
             foreach (var line in layout.Lines)
             {
+                bool rotate = rotation is not null && !line.PhysicalCoordinates;
+                if (rotate) context.PushTransform(rotation!);
                 var measured = line.Measure;
                 double extra = Math.Max(0, (line.AvailableWidth - measured.Width) * zoom);
                 double x = TranslateX(line.Left) + (line.Alignment == ParagraphAlignment.Center ? extra / 2 : line.Alignment == ParagraphAlignment.Right ? extra : 0);
@@ -66,6 +73,7 @@ public sealed partial class SlideArtwork
                         if (offset < run.Text.Length) Draw(run.Text[offset..], run, 0);
                     }
                 }
+                if (rotate) context.Pop();
 
                 void Draw(string value, FormattedSlideSpan span, double spacing)
                 {

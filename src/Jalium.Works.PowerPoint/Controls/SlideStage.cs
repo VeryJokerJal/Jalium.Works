@@ -961,7 +961,7 @@ public sealed partial class SlideArtwork : FrameworkElement
             DrawRichText(context, item, box, rich, bounds, scale);
             return;
         }
-        if (box.Columns > 1 || box.Fit != SlideTextFit.Default)
+        if (box.Columns > 1 || box.Fit != SlideTextFit.Default || box.Direction != SlideTextDirection.Horizontal)
         {
             DrawRichText(context, item, box, SlideRichText.FromPlainText(item.Text), bounds, scale);
             return;

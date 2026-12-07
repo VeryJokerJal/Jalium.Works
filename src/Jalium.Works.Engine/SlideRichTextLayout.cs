@@ -1,12 +1,30 @@
 using System.Globalization;
+using System.Numerics;
 using System.Text;
 
 namespace Jalium.Works.Engine;
 
-internal readonly record struct SlideTextMeasurement<T>(T Content, double Width, double Ascent, double Height);
+internal readonly record struct SlideTextMeasurement<T>(T Content, double Width, double Ascent, double Height)
+{
+    internal List<SlideVerticalSpan<T>>? VerticalSpans { get; init; }
+}
+
+internal readonly record struct SlideVerticalSpan<T>(SlideTextMeasurement<T> Measure, double Advance, bool Upright, int Spaces);
+
 internal readonly record struct SlideTextPlacement<T>(SlideTextMeasurement<T> Measure, double Left, double Top,
-    double AvailableWidth, ParagraphAlignment Alignment, bool EndsParagraph);
-internal sealed record SlideTextLayoutResult<T>(LogicalBounds Bounds, List<SlideTextPlacement<T>> Lines, bool Overflow, double FontScale = 1);
+    double AvailableWidth, ParagraphAlignment Alignment, bool EndsParagraph)
+{
+    internal bool PhysicalCoordinates { get; init; }
+}
+
+internal sealed record SlideTextLayoutResult<T>(LogicalBounds Bounds, List<SlideTextPlacement<T>> Lines, bool Overflow, double FontScale = 1)
+{
+    internal LogicalBounds FlowBounds { get; init; } = Bounds;
+    internal Matrix3x2 FlowTransform { get; init; } = Matrix3x2.Identity;
+
+    internal Matrix3x2 TransformFor(SlideTextPlacement<T> line) => line.PhysicalCoordinates ? Matrix3x2.Identity : FlowTransform;
+    internal LogicalBounds ClipFor(SlideTextPlacement<T> line) => line.PhysicalCoordinates ? Bounds : FlowBounds;
+}
 
 /// <summary>Shared line wrapping, paragraph spacing, column flow and fitted bounds for editable slide text.</summary>
 internal static class SlideRichTextLayout
@@ -17,26 +35,33 @@ internal static class SlideRichTextLayout
     internal static SlideTextLayoutResult<T> Layout<T>(SlideObject shape, SlideTextBox box, SlideRichText text,
         Func<IReadOnlyList<SlideTextRun>, double, SlideTextMeasurement<T>> measure)
     {
-        var frame = box.ContentBounds(shape.Bounds);
+        var content = box.ContentBounds(shape.Bounds);
+        bool vertical = box.Direction != SlideTextDirection.Horizontal;
+        bool reverseBlock = box.Direction is SlideTextDirection.MongolianVertical or SlideTextDirection.Stacked;
+        // Line breaking always works along x. A vertical flow exchanges the inline and block extents.
+        var frame = vertical ? new LogicalBounds(0, 0, content.Height, content.Width) : content;
+        double horizontalInsets = box.LeftInset + box.RightInset, verticalInsets = box.TopInset + box.BottomInset;
+        double inlineInsets = vertical ? verticalInsets : horizontalInsets, blockInsets = vertical ? horizontalInsets : verticalInsets;
+        var paragraphs = text.Paragraphs.Select(paragraph => new ParagraphText(paragraph, box.Direction, shape.PointSize)).ToArray();
         double highestScale = box.FontScale;
         if (box.Fit == SlideTextFit.GrowShape)
         {
             var required = At(highestScale, grow: true).Bounds;
             if (required.Width > frame.Width + Tolerance)
             {
-                frame = frame with { Width = ExpandedExtent(frame.Width, required.Width, box.LeftInset + box.RightInset) };
+                frame = frame with { Width = ExpandedExtent(frame.Width, required.Width, inlineInsets) };
                 required = At(highestScale, grow: true).Bounds;
             }
-            frame = frame with { Height = ExpandedExtent(frame.Height, required.Height, box.TopInset + box.BottomInset) };
+            frame = frame with { Height = ExpandedExtent(frame.Height, required.Height, blockInsets) };
             // Reflow at the enlarged frame. In particular the final column must not hang below the others.
-            return At(highestScale, grow: false);
+            return Orient(At(highestScale, grow: false));
         }
 
         var result = At(highestScale, grow: box.Fit == SlideTextFit.Default);
-        if (box.Fit != SlideTextFit.ShrinkText || !result.Overflow) return result;
+        if (box.Fit != SlideTextFit.ShrinkText || !result.Overflow) return Orient(result);
         const double minimum = .01;
         var best = At(minimum, grow: false);
-        if (best.Overflow) return best;
+        if (best.Overflow) return Orient(best);
         double low = minimum, high = highestScale;
         for (int step = 0; step < 12; step++)
         {
@@ -45,7 +70,21 @@ internal static class SlideRichTextLayout
             if (candidate.Overflow) high = middle;
             else { low = middle; best = candidate; }
         }
-        return best;
+        return Orient(best);
+
+        SlideTextLayoutResult<T> Orient(SlideTextLayoutResult<T> measured)
+        {
+            if (!vertical) return measured;
+            var flow = measured.Bounds;
+            var bounds = content with { Width = flow.Height, Height = flow.Width };
+            var transform = box.Direction == SlideTextDirection.Rotate270
+                ? new Matrix3x2(0, -1, 1, 0, (float)bounds.X, (float)(bounds.Y + bounds.Height))
+                : new Matrix3x2(0, 1, -1, 0, (float)(bounds.X + bounds.Width), (float)bounds.Y);
+            return new(bounds, ExpandVerticalSpans(measured.Lines, transform), measured.Overflow, measured.FontScale)
+            {
+                FlowBounds = flow, FlowTransform = transform
+            };
+        }
 
         SlideTextLayoutResult<T> At(double scale, bool grow)
         {
@@ -60,14 +99,21 @@ internal static class SlideRichTextLayout
             Span<int> ordinals = stackalloc int[9];
             ordinals.Clear();
             double top = 0, right = frame.X + frame.Width, requiredColumnWidth = width;
-            foreach (var paragraph in text.Paragraphs)
+            for (int paragraphIndex = 0; paragraphIndex < paragraphs.Length; paragraphIndex++)
             {
-                var spans = new ParagraphText(paragraph);
+                var paragraph = text.Paragraphs[paragraphIndex];
+                var spans = paragraphs[paragraphIndex];
                 var alignment = paragraph.Alignment ?? shape.Alignment;
                 double leftIndent = paragraph.LeftIndent;
                 double firstIndent = Math.Max(0, leftIndent + paragraph.FirstLineIndent);
                 var bullet = Marker(paragraph, ordinals);
-                SlideTextMeasurement<T>? marker = bullet is null ? null : measure([new(bullet, paragraph.Runs.FirstOrDefault()?.Style)], scale);
+                SlideTextMeasurement<T>? marker = null;
+                if (bullet is not null)
+                {
+                    var label = new SlideRichParagraph([new(bullet, paragraph.Runs.FirstOrDefault()?.Style)]);
+                    var markerText = new ParagraphText(label, box.Direction, shape.PointSize);
+                    marker = markerText.Measure(0, markerText.Count, scale, measure);
+                }
                 if (marker is { } m)
                 {
                     double spacing = Math.Max(1, (paragraph.Runs.FirstOrDefault()?.Style?.PointSize ?? shape.PointSize) * scale * .25);
@@ -96,8 +142,9 @@ internal static class SlideRichTextLayout
                         columnFrom[++column] = index;
                         top = first ? before : 0;
                     }
-                    double columnLeft = frame.X + column * (width + gap);
-                    double y = frame.Y + top;
+                    int physicalColumn = box.RightToLeftColumns ? box.Columns - 1 - column : column;
+                    double columnLeft = frame.X + physicalColumn * (width + gap);
+                    double y = frame.Y + (reverseBlock ? -top - height : top);
                     overflow |= !grow && (top + height > frame.Height + Tolerance || body.Width > available + Tolerance);
                     if (!grow && column == box.Columns - 1 && top >= frame.Height && placed.Count > 0)
                         return Complete(true);
@@ -129,8 +176,9 @@ internal static class SlideRichTextLayout
                 for (int i = 0; i <= column; i++)
                 {
                     double inset = box.Offset(heightLimit, columnTop[i]);
-                    if (inset <= 0) continue;
-                    for (int row = columnFrom[i]; row < columnTo[i]; row++) placed[row] = placed[row] with { Top = placed[row].Top + inset };
+                    double offset = reverseBlock ? heightLimit - inset : inset;
+                    if (offset == 0) continue;
+                    for (int row = columnFrom[i]; row < columnTo[i]; row++) placed[row] = placed[row] with { Top = placed[row].Top + offset };
                 }
                 double requiredWidth = right - frame.X;
                 if (grow && box.Fit == SlideTextFit.GrowShape)
@@ -139,10 +187,47 @@ internal static class SlideRichTextLayout
                     double expandedGap = Math.Min(box.ColumnGap, box.Columns * requiredColumnWidth / (box.Columns + 1));
                     requiredWidth = box.Columns * requiredColumnWidth + (box.Columns - 1) * expandedGap;
                 }
-                var bounds = frame with { Width = grow ? Math.Max(frame.Width, requiredWidth) : frame.Width, Height = heightLimit };
-                return new(bounds, placed, clipped, scale);
+                var flow = frame with { Width = grow ? Math.Max(frame.Width, requiredWidth) : frame.Width, Height = heightLimit };
+                return new(flow, placed, clipped, scale);
             }
         }
+    }
+
+    private static List<SlideTextPlacement<T>> ExpandVerticalSpans<T>(List<SlideTextPlacement<T>> lines, Matrix3x2 transform)
+    {
+        if (!lines.Any(line => line.Measure.VerticalSpans is not null)) return lines;
+        var placed = new List<SlideTextPlacement<T>>(lines.Count);
+        foreach (var line in lines)
+        {
+            if (line.Measure.VerticalSpans is not { } spans)
+            {
+                placed.Add(line);
+                continue;
+            }
+            double extra = Math.Max(0, line.AvailableWidth - line.Measure.Width);
+            double at = line.Left + (line.Alignment == ParagraphAlignment.Center ? extra / 2 :
+                line.Alignment == ParagraphAlignment.Right ? extra : 0);
+            int spaces = line.Alignment == ParagraphAlignment.Justify && !line.EndsParagraph ? spans.Sum(span => span.Spaces) : 0;
+            double expansion = spaces > 0 ? extra / spaces : 0;
+            foreach (var span in spans)
+            {
+                var measure = span.Measure;
+                double advance = span.Advance + span.Spaces * expansion;
+                if (span.Upright)
+                {
+                    var center = Vector2.Transform(new((float)(at + span.Advance / 2), (float)(line.Top + line.Measure.Height / 2)), transform);
+                    placed.Add(new(measure, center.X - measure.Width / 2, center.Y - measure.Height / 2,
+                        measure.Width, ParagraphAlignment.Left, true) { PhysicalCoordinates = true });
+                }
+                else
+                {
+                    placed.Add(new(measure, at, line.Top + line.Measure.Ascent - measure.Ascent, advance,
+                        expansion > 0 ? ParagraphAlignment.Justify : ParagraphAlignment.Left, expansion == 0));
+                }
+                at += advance;
+            }
+        }
+        return placed;
     }
 
     private static double ExpandedExtent(double current, double required, double insets)
@@ -174,13 +259,26 @@ internal static class SlideRichTextLayout
         private readonly int[] _breaks;
         private readonly (int End, SlideTextRun Run)[] _runs;
         private readonly SlideTextRun[] _empty;
+        private readonly bool[]? _upright;
+        private readonly bool _stacked;
+        private readonly double _pointSize;
 
-        internal ParagraphText(SlideRichParagraph paragraph)
+        internal ParagraphText(SlideRichParagraph paragraph, SlideTextDirection direction, double pointSize)
         {
             _text = paragraph.PlainText;
             _empty = paragraph.EmptyLineStyle is { } style ? [new("", style)] : [];
             _graphemes = StringInfo.ParseCombiningCharacters(_text);
             _breaks = Enumerable.Range(0, _graphemes.Length).Where(IsBreak).ToArray();
+            _pointSize = pointSize;
+            bool mixed = direction is SlideTextDirection.EastAsianVertical or SlideTextDirection.MongolianVertical;
+            _stacked = direction is SlideTextDirection.Stacked or SlideTextDirection.StackedRightToLeft;
+            if (mixed || _stacked)
+            {
+                _upright = new bool[_graphemes.Length];
+                for (int index = 0; index < _upright.Length; index++)
+                    _upright[index] = !mixed ||
+                        UnicodeVerticalOrientation.IsUpright(_text.AsSpan(Offset(index), Offset(index + 1) - Offset(index)));
+            }
             int offset = 0;
             _runs = paragraph.Runs.Where(run => run.Text.Length > 0).Select(run => (offset += run.Text.Length, run)).ToArray();
         }
@@ -195,16 +293,16 @@ internal static class SlideRichTextLayout
             if (start >= Count || IsBreak(start)) return (start, measure(_empty, scale));
             int breakIndex = ~Array.BinarySearch(_breaks, start);
             int hardEnd = breakIndex == _breaks.Length ? Count : _breaks[breakIndex];
-            if (!wrap) return (hardEnd, Measure(hardEnd));
+            if (!wrap) return (hardEnd, MeasureTo(hardEnd));
 
             int end = start + 1;
-            var fitted = Measure(end);
+            var fitted = MeasureTo(end);
             if (fitted.Width > width || end == hardEnd) return (end, fitted);
             int high = end;
             while (high < hardEnd)
             {
                 high = Math.Min(hardEnd, start + 2 * (high - start));
-                var candidate = Measure(high);
+                var candidate = MeasureTo(high);
                 if (candidate.Width > width) break;
                 end = high;
                 fitted = candidate;
@@ -213,21 +311,54 @@ internal static class SlideRichTextLayout
             while (low < high)
             {
                 int middle = (low + high) / 2;
-                var candidate = Measure(middle);
+                var candidate = MeasureTo(middle);
                 if (candidate.Width > width) high = middle;
                 else { low = middle + 1; end = middle; fitted = candidate; }
             }
-            if (end == hardEnd) return (end, fitted);
+            if (end == hardEnd || _stacked) return (end, fitted);
             for (int cut = end; cut > start; cut--)
             {
                 int previous = Offset(cut - 1);
                 if (char.IsWhiteSpace(_text[previous]) || _text[previous] is '-' or '/' ||
                     Rune.TryGetRuneAt(_text, previous, out var rune) && SlideTextBox.UsesEastAsianFont(rune.Value))
-                    return (cut, cut == end ? fitted : Measure(cut));
+                    return (cut, cut == end ? fitted : MeasureTo(cut));
             }
             return (end, fitted);
 
-            SlideTextMeasurement<T> Measure(int to) => measure(Slice(Offset(start), Offset(to)), scale);
+            SlideTextMeasurement<T> MeasureTo(int to) => Measure(start, to, scale, measure);
+        }
+
+        internal SlideTextMeasurement<T> Measure<T>(int start, int end, double scale,
+            Func<IReadOnlyList<SlideTextRun>, double, SlideTextMeasurement<T>> measure)
+        {
+            if (_upright is null) return measure(Slice(Offset(start), Offset(end)), scale);
+            var spans = new List<SlideVerticalSpan<T>>();
+            double width = 0, ascent = 0, descent = 0;
+            while (start < end)
+            {
+                bool upright = _upright[start];
+                int next = start + 1;
+                // Keep adjacent sideways graphemes in one run so their shaping and advances stay intact.
+                while (!upright && next < end && !_upright[next]) next++;
+                var runs = Slice(Offset(start), Offset(next));
+                var measured = measure(runs, scale);
+                double advance = measured.Width, side = 0;
+                if (upright)
+                {
+                    double em = Math.Max(.01, runs.Max(run => run.Style?.PointSize ?? _pointSize) * scale);
+                    // Stacked WordArt uses individual glyph cells with extra leading. East Asian text uses em advances.
+                    advance = _stacked ? Math.Max(em, measured.Height) * 1.15 : em;
+                    double crossWidth = Math.Max(measured.Width, _stacked ? advance : measured.Height);
+                    side = Math.Max(0, crossWidth - measured.Height) / 2;
+                }
+                int spaces = _text.AsSpan(Offset(start), Offset(next) - Offset(start)).Count(' ');
+                spans.Add(new(measured, advance, upright, spaces));
+                width += advance;
+                ascent = Math.Max(ascent, measured.Ascent + side);
+                descent = Math.Max(descent, measured.Height - measured.Ascent + side);
+                start = next;
+            }
+            return new(default!, width, ascent, ascent + descent) { VerticalSpans = spans };
         }
 
         private List<SlideTextRun> Slice(int start, int end)

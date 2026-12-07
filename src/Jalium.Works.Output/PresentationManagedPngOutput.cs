@@ -63,18 +63,19 @@ public static partial class DocumentOutput
         {
             if (!ReserveManagedSlideText(item, raster.TryReserveText)) return false;
             var layout = LayoutSlideText(item);
-            var bounds = layout.Bounds;
-            if (bounds is { Width: > 0, Height: > 0 })
+            if (layout.Bounds is { Width: > 0, Height: > 0 })
             {
-                float clipLeft = (float)bounds.X, clipTop = (float)bounds.Y;
-                // Retain the shared layout's float edges when converting the clip to dimensions.
-                float clipWidth = clipLeft + (float)bounds.Width - clipLeft;
-                float clipHeight = clipTop + (float)bounds.Height - clipTop;
                 foreach (var line in layout.Lines)
                 {
                     token.ThrowIfCancellationRequested();
+                    var clip = layout.ClipFor(line);
+                    float clipLeft = (float)clip.X, clipTop = (float)clip.Y;
+                    // Retain the shared layout's float edges when converting the clip to dimensions.
+                    float clipWidth = clipLeft + (float)clip.Width - clipLeft;
+                    float clipHeight = clipTop + (float)clip.Height - clipTop;
                     DrawManagedRasterLine(raster, line.Measure.Content with { EndsParagraph = line.EndsParagraph }, (float)line.Left,
-                        (float)line.Top, (float)line.AvailableWidth, line.Alignment, clipLeft, clipTop, clipWidth, clipHeight);
+                        (float)line.Top, (float)line.AvailableWidth, line.Alignment, clipLeft, clipTop, clipWidth, clipHeight,
+                        textTransform: layout.TransformFor(line));
                 }
             }
             if (layout.Overflow)

@@ -113,17 +113,19 @@ copyrights defined in the Internet Standards process must be
 followed, or as required to translate it into languages other than
 English.
 
-Unicode 18.0.0 bidirectional and shaping character data
+Unicode 18.0.0 bidirectional, shaping, and vertical orientation character data
 
 UnicodeBidiData.cs encodes Bidi_Class and paired-bracket properties as
 numeric lookup tables. ManagedOpenTypeShaper.Data.cs encodes Joining_Type,
-Default_Ignorable_Code_Point, and Bidi_Mirroring_Glyph. The tables were
+Default_Ignorable_Code_Point, and Bidi_Mirroring_Glyph.
+UnicodeVerticalOrientation.cs encodes upright Vertical_Orientation ranges. The tables were
 generated from the following Unicode Character Database files.
 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedBidiClass.txt
 https://www.unicode.org/Public/18.0.0/ucd/BidiBrackets.txt
 https://www.unicode.org/Public/18.0.0/ucd/extracted/DerivedJoiningType.txt
 https://www.unicode.org/Public/18.0.0/ucd/DerivedCoreProperties.txt
 https://www.unicode.org/Public/18.0.0/ucd/BidiMirroring.txt
+https://www.unicode.org/Public/18.0.0/ucd/VerticalOrientation.txt
 
 UNICODE LICENSE V3
 

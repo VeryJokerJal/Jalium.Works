@@ -186,9 +186,17 @@ internal static partial class OpenDocumentPresentation
         {
             double Padding(string side) => Length(properties[Fo + ("padding-" + side)] ?? properties[Fo + "padding"]);
             var font = ReadRunStyle(properties, catalog, location);
-            if (properties[Style + "writing-mode"] is not (null or "lr-tb" or "lr" or "page") ||
+            string? writingMode = properties[Style + "writing-mode"];
+            var direction = writingMode switch
+            {
+                "tb-rl" or "tb" => SlideTextDirection.EastAsianVertical,
+                "tb-lr" => SlideTextDirection.MongolianVertical,
+                _ => SlideTextDirection.Horizontal
+            };
+            bool vertical = direction != SlideTextDirection.Horizontal;
+            if ((!vertical && writingMode is not (null or "lr-tb" or "lr" or "page")) ||
                 properties[Draw + "textarea-vertical-align"] == "justify")
-                TextLoss(location, "纵排、从右至左或分散对齐的文字将在当前编辑器中简化。");
+                TextLoss(location, "部分文字方向或分散对齐将在当前编辑器中简化。");
             return new(Padding("left"), Padding("top"), Padding("right"), Padding("bottom"),
                 properties[Draw + "textarea-vertical-align"] switch
                 {
@@ -196,10 +204,14 @@ internal static partial class OpenDocumentPresentation
                 }, properties[Fo + "wrap-option"] != "no-wrap", properties[Draw + "fit-to-size"] switch
                 {
                     "true" or "all" or "shrink-to-fit" => SlideTextFit.ShrinkText,
-                    _ => True(properties[Draw + "auto-grow-height"]) ? SlideTextFit.GrowShape : SlideTextFit.None
+                    _ => True(properties[Draw + (vertical ? "auto-grow-width" : "auto-grow-height")])
+                        ? SlideTextFit.GrowShape : SlideTextFit.None
                 }, LatinFont: font.LatinFont, EastAsianFont: font.EastAsianFont,
                 Columns: Math.Clamp(Integer(properties[Fo + "column-count"], 1), 1, 16),
-                ColumnGap: Bounded(Length(properties[Fo + "column-gap"]), 0, 4032, location));
+                ColumnGap: Bounded(Length(properties[Fo + "column-gap"]), 0, 4032, location))
+            {
+                Direction = direction
+            };
         }
 
         private string ReadNotes(XElement? notes, string location)
