@@ -117,6 +117,9 @@ public sealed record WorkbookPivotTable(WorkbookPivotDefinition Definition, Work
 {
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public WorkbookPivotNativeView? NativeView { get; init; }
+
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal ImmutableArray<WorkbookSlicerCriterion> SlicerCriteria { get; init; } = [];
 }
 public sealed record WorkbookPivotProjection(CellRange Range, ImmutableArray<ImmutableArray<FormulaValue>> Rows)
 {
@@ -148,7 +151,7 @@ public sealed record RefreshWorksheetPivot(Guid SheetId, Guid PivotId) : Documen
     {
         if (document is not WorkbookDocument workbook) throw new InvalidOperationException("当前文档不是工作簿。");
         var pivot = WorkbookPivots.Find(workbook, SheetId, PivotId);
-        return WorkbookPivots.Save(workbook, SheetId, pivot.Definition, refresh: true);
+        return WorkbookSlicers.RefreshPivot(workbook, SheetId, pivot);
     }
 }
 
@@ -217,13 +220,14 @@ public static partial class WorkbookPivots
         PreviewState(definition, cache, prior).Projection;
 
     internal static ProjectionState PreviewState(WorkbookPivotDefinition definition, WorkbookPivotCache cache, WorkbookPivotTable? prior) =>
-        Project(definition, cache, CompatibleNativeView(prior, definition), rebuildOrder: true);
+        Project(definition, cache, CompatibleNativeView(prior, definition), rebuildOrder: true,
+            slicerCriteria: prior?.SlicerCriteria ?? []);
 
     public static WorkbookPivotDrilldown DrillDown(WorkbookDocument workbook, Guid sheetId, Guid pivotId, CellAddress cell)
     {
         var table = Find(workbook, sheetId, pivotId);
         var definition = table.Definition;
-        var state = Project(definition, table.Cache, table.NativeView);
+        var state = Project(definition, table.Cache, table.NativeView, slicerCriteria: table.SlicerCriteria);
         if (!state.Coordinates.TryGetValue(cell, out var point))
             throw new WorksheetPivotException("请选择透视表中的汇总值以查看明细。", cell);
         bool calculated = point.Row >= 0 && ContainsItem(state.RowLines[point.Row].Key, definition.RowFields) ||
@@ -257,14 +261,15 @@ public static partial class WorkbookPivots
         workbook.Sheets.FirstOrDefault(sheet => sheet.Id == sheetId)?.PivotTables.FirstOrDefault(item => item.Definition.Id == pivotId)
             ?? throw new WorksheetPivotException("找不到数据透视表。");
 
-    internal static WorkbookDocument Save(WorkbookDocument workbook, Guid sheetId, WorkbookPivotDefinition definition, bool refresh = false)
+    internal static WorkbookDocument Save(WorkbookDocument workbook, Guid sheetId, WorkbookPivotDefinition definition,
+        bool refresh = false, WorkbookPivotCache? refreshedSource = null)
     {
         ArgumentNullException.ThrowIfNull(definition);
         int index = DocumentValidation.IndexOf(workbook.Sheets, sheet => sheet.Id == sheetId);
         var sheet = workbook.Sheets[index];
         var prior = sheet.PivotTables.FirstOrDefault(item => item.Definition.Id == definition.Id);
         var cache = !refresh && prior?.Definition.Source == definition.Source
-            ? prior.Cache : ReadSource(workbook, definition.Source);
+            ? prior.Cache : refreshedSource ?? ReadSource(workbook, definition.Source);
         if (refresh && prior is not null && !cache.Fields.SequenceEqual(prior.Cache.Fields, StringComparer.OrdinalIgnoreCase))
             throw new WorksheetPivotException("源表头已更改。请重新选择源区域和字段后再刷新。");
         if (refresh && prior is not null)
@@ -289,10 +294,12 @@ public static partial class WorkbookPivots
         }
         else if (refresh)
             definition = definition with { CollapsedMembers = RetainCollapsedMembers(definition, cache) };
-        if (prior?.NativeView is not null && EqualDefinition(prior.Definition, definition) && EqualCache(prior.Cache, cache))
+        var criteria = WorkbookSlicers.Criteria(workbook, new(sheetId, definition.Id, WorkbookSlicerTargetKind.PivotTable));
+        bool sameSlicers = WorkbookSlicers.Equal(prior?.SlicerCriteria ?? [], criteria);
+        if (prior?.NativeView is not null && sameSlicers && EqualDefinition(prior.Definition, definition) && EqualCache(prior.Cache, cache))
             return workbook;
         var view = CompatibleNativeView(prior, definition);
-        var state = Project(definition, cache, view, rebuildOrder: true, dates: dates);
+        var state = Project(definition, cache, view, rebuildOrder: true, dates: dates, slicerCriteria: criteria);
         var projected = state.Projection;
         if (definition.Source.SheetId == sheetId && definition.Source.Range.Intersects(projected.Range))
             throw new WorksheetPivotException("透视表输出不能覆盖其源区域。", projected.Range.Start);
@@ -307,15 +314,15 @@ public static partial class WorkbookPivots
         ProjectionState? previous = null;
         Dictionary<PivotValuePosition, PivotValueStyle>? valueStyles = null;
         if (prior is not null && (prior.Definition.ReportLayout is not null || definition.ReportLayout is not null ||
-            prior.Definition.AxisOptions is not null || definition.AxisOptions is not null ||
+            prior.Definition.AxisOptions is not null || definition.AxisOptions is not null || !sameSlicers ||
             prior.Definition.Measures.Any(measure => measure.HasValueNumberFormat) ||
             definition.Measures.Any(measure => measure.HasValueNumberFormat)))
         {
-            previous = Project(prior.Definition, prior.Cache, prior.NativeView);
+            previous = Project(prior.Definition, prior.Cache, prior.NativeView, slicerCriteria: prior.SlicerCriteria);
             valueStyles = ReadReportValueStyles(sheet, prior.Definition, definition, previous);
         }
         if (previous is null && prior is { Cache.DateFields.IsEmpty: false })
-            previous = Project(prior.Definition, prior.Cache, prior.NativeView);
+            previous = Project(prior.Definition, prior.Cache, prior.NativeView, slicerCriteria: prior.SlicerCriteria);
         var oldCompact = prior?.Definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact ? previous : null;
 
         var generated = new Dictionary<CellAddress, Cell?>();
@@ -357,13 +364,14 @@ public static partial class WorkbookPivots
         }
         var next = new WorkbookPivotTable(definition, cache, projected.Range)
         {
+            SlicerCriteria = criteria,
             NativeView = view is null ? null : view with
             {
                 Rows = [.. state.RowGroups.Select(group => group.Key)],
                 Columns = [.. state.ColumnGroups.Select(group => group.Key)]
             }
         };
-        if (prior is not null && EqualDefinition(prior.Definition, definition) && prior.Output == next.Output && EqualCache(prior.Cache, cache) &&
+        if (prior is not null && sameSlicers && EqualDefinition(prior.Definition, definition) && prior.Output == next.Output && EqualCache(prior.Cache, cache) &&
             generated.All(pair => sheet.Cells.GetValueOrDefault(pair.Key) == pair.Value))
             return workbook;
         var pivots = prior is null ? sheet.PivotTables.Add(next) : sheet.PivotTables.Replace(prior, next);
@@ -640,6 +648,13 @@ public static partial class WorkbookPivots
     };
 
     private static Cell? EmptyCell(CellStyle? style) => style is null ? null : new("", Style: style);
+
+    internal static bool CanShareCache(WorkbookPivotTable first, WorkbookPivotTable second) =>
+        first.Definition.Source == second.Definition.Source && EqualCache(first.Cache, second.Cache) &&
+        first.Definition.MissingItemsLimit == second.Definition.MissingItemsLimit &&
+        EqualDateGroups(first.Definition.DateGroups, second.Definition.DateGroups) &&
+        first.Definition.CalculatedFields.SequenceEqual(second.Definition.CalculatedFields) &&
+        first.Definition.CalculatedItems.SequenceEqual(second.Definition.CalculatedItems);
 
     private static bool EqualCache(WorkbookPivotCache left, WorkbookPivotCache right)
     {

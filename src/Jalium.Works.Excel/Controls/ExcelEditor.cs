@@ -50,6 +50,10 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ConditionalCopyTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(TableTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(PivotTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlicerTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlicerConnectionOption))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlicerCardModel))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SlicerTile))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterDateChoice))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FilterVisualChoice))]
@@ -201,6 +205,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.GoalSeek.Close();
         _tools.ArrayFormulas.Close();
         _tools.Sparklines.Close();
+        _tools.Slicers.Close();
         _tools.Charts.ResetSheet();
         _tools.Drawings.Reset();
         _tools.Notes.ResetSheet();
@@ -912,6 +917,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Conditions = new ConditionalTools(owner);
             Tables = new TableTools(owner);
             Pivots = new PivotTools(owner);
+            Slicers = new SlicerTools(owner);
             Print = new PrintTools(owner);
             PageBreaks = new PageBreakTools(owner);
             Protection = new ProtectionTools(owner);
@@ -979,6 +985,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public PasteTools PasteSpecial { get; }
         public RangeFillTools RangeFill { get; }
         public PivotTools Pivots { get; }
+        public SlicerTools Slicers { get; }
         public PrintTools Print { get; }
         public PageBreakTools PageBreaks { get; }
         public ProtectionTools Protection { get; }
@@ -1101,6 +1108,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             GoalSeek.Requery();
             ArrayFormulas.Refresh();
             Sparklines.Refresh();
+            Slicers.Toggle.Requery();
             Filters.UpdateCommands();
             Print.UpdateCommands();
             Protection.Refresh();

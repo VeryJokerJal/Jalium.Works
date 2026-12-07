@@ -355,6 +355,13 @@ public sealed record WorkbookDocument(Guid Id, ImmutableArray<Worksheet> Sheets)
         init => _additionalWindows = value.IsDefault ? [] : value;
     }
     public ImmutableArray<WorkbookDefinedName> DefinedNames { get; init; } = [];
+    private ImmutableArray<WorkbookSlicer> _slicers = [];
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public ImmutableArray<WorkbookSlicer> Slicers
+    {
+        get => _slicers;
+        init => _slicers = value.IsDefault ? [] : value;
+    }
     public ImmutableDictionary<Guid, WorksheetCommentPerson> CommentPeople
     {
         get => _commentPeople;

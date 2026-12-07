@@ -16,8 +16,10 @@ public static partial class WorkbookPivots
         Math.Max(1, definition.ColumnFields.Length + (definition.Measures.Length > 1 ? 1 : 0));
 
     internal static ProjectionState Project(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
-        WorkbookPivotNativeView? view = null, bool rebuildOrder = false, PivotDateLayout? dates = null)
+        WorkbookPivotNativeView? view = null, bool rebuildOrder = false, PivotDateLayout? dates = null,
+        ImmutableArray<WorkbookSlicerCriterion> slicerCriteria = default)
     {
+        var raw = cache;
         dates ??= PrepareDates(definition.DateGroups, cache);
         var layout = IncludeCalculatedFields(definition, dates.Values);
         if (!IsDefinitionValid(definition, cache, dates, layout)) throw new WorksheetPivotException("透视表的源、字段、计算方式或名称无效。");
@@ -34,7 +36,7 @@ public static partial class WorkbookPivots
         var columns = new GroupAxis(definition.ColumnFields, collapsed, ordinalDates);
         bool totalDown = definition.ColumnTotals && !definition.RowFields.IsEmpty;
         bool totalAcross = definition.RowTotals && !definition.ColumnFields.IsEmpty;
-        var filtered = ApplyPivotFilters(definition, cache, calculations, items, view);
+        var filtered = ApplyPivotFilters(definition, cache, raw, calculations, items, view, slicerCriteria);
         PopulateAxis(rows, filtered.Rows, filtered.RowDomain, definition.RowFields.Length);
         PopulateAxis(columns, filtered.Columns, filtered.ColumnDomain, definition.ColumnFields.Length);
         var records = filtered.Values.Select(record => (Source: record, Row: rows.Index(record), Column: columns.Index(record))).ToArray();

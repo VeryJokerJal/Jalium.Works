@@ -21,6 +21,7 @@ public partial class ExcelEditor
         pane.Overlay?.Children.Clear();
         pane.Charts.Clear();
         pane.Drawings.Clear();
+        pane.SlicerCards.Clear();
     }
 
     private void RefreshPaneObjects(Pane pane)
@@ -41,7 +42,7 @@ public partial class ExcelEditor
                 visible.Add(chart.Id);
                 if (!pane.Charts.TryGetValue(chart.Id, out var entry))
                 {
-                    entry = (new WorksheetChartView(), calculation);
+                    entry = (new WorksheetChartView { IsHitTestVisible = false }, calculation);
                     overlay.Children.Add(entry.View);
                 }
                 if (entry.Calculation != calculation || entry.View.Projection?.Chart != chart)
@@ -63,6 +64,7 @@ public partial class ExcelEditor
             RefreshWorksheetDrawingViews(pane, overlay, layout, sheet, viewport);
         }
         else RemoveDrawingViews(pane, overlay, []);
+        RefreshSlicerCards(pane, overlay, ActiveSheet, grid.SheetLayout, viewport);
         foreach (var id in pane.Charts.Keys.Where(id => !visible.Contains(id)).ToArray())
         {
             overlay.Children.Remove(pane.Charts[id].View);

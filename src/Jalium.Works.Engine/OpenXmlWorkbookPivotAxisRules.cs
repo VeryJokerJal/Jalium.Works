@@ -228,9 +228,10 @@ internal static partial class OpenXmlFormat
         return PivotFinite(text, out double value) && WorkbookPivots.TryPivotDate(value, system, out date);
     }
 
-    private static XElement? WritePivotAxisFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache)
+    private static XElement? WritePivotAxisFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
+        ImmutableArray<WorkbookSlicerCriterion> slicers)
     {
-        if (definition.AxisOptions is not { } options) return null;
+        var options = definition.AxisOptions ?? new();
         var result = new List<XElement>();
         foreach (var label in options.LabelFilters)
         {
@@ -276,6 +277,17 @@ internal static partial class OpenXmlFormat
             }
             result.Add(Filter(value.Field, type, condition, new XAttribute("iMeasureFld", measure)));
         }
+
+        foreach (var criterion in slicers)
+            if (criterion.Dates is { } range && WorkbookSlicers.FieldIndex(cache.Fields, criterion.Field) is >= 0 and var field)
+            {
+                result.Add(Filter(field, "dateBetween",
+                    Comparisons(Operator.Between, DateSerial(range.Start.ToDateTime(TimeOnly.MinValue)), DateSerial(range.End.ToDateTime(TimeOnly.MinValue))),
+                    new XAttribute("name", criterion.Field),
+                    extension: new XElement(S + "extLst", new XElement(S + "ext", new XAttribute("uri", PivotWholeDayExtension),
+                        new XAttribute(XNamespace.Xmlns + "x15", PivotFilters2013),
+                        new XElement(PivotFilters2013 + "pivotFilter", new XAttribute("useWholeDay", 1))))));
+            }
 
         return result.Count == 0 ? null : CountedPivotElement("filters", result);
 

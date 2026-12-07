@@ -8,7 +8,7 @@ internal static partial class OpenXmlFormat
 {
     private static ImmutableArray<Worksheet> ReadPivotTables(PackageReader package, string workbookPart, XElement workbook,
         ImmutableArray<Worksheet> sheets, IReadOnlyList<string> sheetParts, ImmutableArray<CompatibilityNotice>.Builder notices,
-        IReadOnlyDictionary<int, string> numberFormats, WorkbookDateSystem dateSystem)
+        IReadOnlyDictionary<int, string> numberFormats, WorkbookDateSystem dateSystem, NativeSlicers slicers)
     {
         var links = new Dictionary<int, string>();
         foreach (var pivotCache in Items(Child(workbook, "pivotCaches"), "pivotCache"))
@@ -64,15 +64,17 @@ internal static partial class OpenXmlFormat
                 if (!caches.TryGetValue(cacheId, out var stored))
                     caches[cacheId] = stored = ReadPivotCache(package, cachePart, scope, dateSystem);
                 if (stored is null) return null;
-                var (source, cache, members, dateGroups, calculations, calculatedItems, fieldOrder, missingItemsLimit) = stored;
+                var (source, cache, members, dateGroups, calculations, calculatedItems, fieldOrder, missingItemsLimit, nativeSlicerId) = stored;
                 var normalized = NormalizePivotFields(table, fieldOrder);
                 if (normalized is null) return null;
                 table = normalized;
                 var names = cache.Fields.AddRange(dateGroups.Where(group => !group.InSourceField).Select(group => group.Name))
                     .AddRange(calculations.Select(field => field.Name));
                 var metadata = Items(Child(table, "pivotFields"), "pivotField").ToArray();
-                if (metadata.Length != members.Length ||
-                    metadata.Any(field => Attr(field, "multipleItemSelectionAllowed") is "1" or "true")) return null;
+                if (metadata.Length != members.Length) return null;
+                var pivotId = package.Identity($"pivot:{sheetIndex}:{instances.Count}");
+                var sliceFilters = slicers.PivotFilters(sheet.Id, pivotId, name, nativeSlicerId, table, names, metadata, members, cache.DateSystem);
+                if (metadata.Any(field => Attr(field, "multipleItemSelectionAllowed") is "1" or "true")) return null;
                 var rowFields = ReadAxis("rowFields");
                 if (ReadPivotReportLayout(table, rowFields, metadata) is not { } layout) return null;
                 // Keep the original materialization rules for packages written by earlier Works releases.
@@ -118,7 +120,7 @@ internal static partial class OpenXmlFormat
                 if (location.Top < filterRows) return null;
                 var anchor = new CellAddress(location.Top - filterRows, location.Left);
                 var (across, down) = ReadPivotGrandTotals(table, rowFields, colFields);
-                var definition = new WorkbookPivotDefinition(package.Identity($"pivot:{sheetIndex}:{instances.Count}"), name, source, anchor,
+                var definition = new WorkbookPivotDefinition(pivotId, name, source, anchor,
                     rowFields, colFields, data.ToImmutable())
                 {
                     Filters = filters.ToImmutable(), RowTotals = across, ColumnTotals = down,
@@ -133,14 +135,14 @@ internal static partial class OpenXmlFormat
                 {
                     var dates = WorkbookPivots.PrepareDates(dateGroups, cache);
                     definition = definition with { CollapsedMembers = WorkbookPivots.RetainCollapsedMembers(definition, dates.Values) };
-                    var state = WorkbookPivots.Project(definition, cache, dates: dates);
+                    var state = WorkbookPivots.Project(definition, cache, dates: dates, slicerCriteria: sliceFilters);
                     if (dateGroups.IsEmpty && calculatedItems.IsEmpty && options.IsEmpty && Matches(state) &&
                         PivotValuesMatch(sheet, state, nativeOrder: false))
-                        return new(definition, cache, summary);
+                        return new(definition, cache, summary) { SlicerCriteria = sliceFilters };
                     if (ReadPivotNativeView(table, definition, metadata, members) is not { } native) return null;
-                    state = WorkbookPivots.Project(definition, cache, native.View, dates: dates);
+                    state = WorkbookPivots.Project(definition, cache, native.View, dates: dates, slicerCriteria: sliceFilters);
                     return Matches(state) && PivotRowsMatch(state, native.Rows) && PivotValuesMatch(sheet, state, nativeOrder: true)
-                        ? new WorkbookPivotTable(definition, cache, summary) { NativeView = native.View } : null;
+                        ? new WorkbookPivotTable(definition, cache, summary) { NativeView = native.View, SlicerCriteria = sliceFilters } : null;
                 }
                 catch (WorksheetPivotException) { return null; }
 
@@ -174,7 +176,7 @@ internal static partial class OpenXmlFormat
 
     private sealed record NativePivotCache(WorkbookPivotSource Source, WorkbookPivotCache Cache, FormulaValue[][] Members,
         ImmutableArray<WorkbookPivotDateGroup> DateGroups, ImmutableArray<WorkbookPivotCalculatedField> CalculatedFields,
-        ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems, int[] FieldOrder, int? MissingItemsLimit);
+        ImmutableArray<WorkbookPivotCalculatedItem> CalculatedItems, int[] FieldOrder, int? MissingItemsLimit, uint? NativeSlicerId);
 
     private static NativePivotCache? ReadPivotCache(PackageReader package, string part, IReadOnlyDictionary<string, Worksheet> sheets,
         WorkbookDateSystem dateSystem)
@@ -309,7 +311,8 @@ internal static partial class OpenXmlFormat
         {
             DateSystem = dateSystem, DateFields = [.. dateFields.Order()], RetainedMembers = retained.ToImmutable()
         };
-        return new(new(source.Id, range), snapshot, members, dateGroups, calculations.ToImmutable(), calculatedItems, mapping, missingItemsLimit);
+        return new(new(source.Id, range), snapshot, members, dateGroups, calculations.ToImmutable(), calculatedItems, mapping, missingItemsLimit,
+            NativeSlicerCacheId(root));
     }
 
     private static XElement? NormalizePivotFields(XElement table, int[] mapping)

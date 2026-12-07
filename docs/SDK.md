@@ -839,6 +839,29 @@ ExcelSdk.SetPivotAxisOptions(session, reportId, pivotId, rules, expectedRevision
 
 页筛选、标签、日期和手动隐藏先限制记录。多个值筛选按数组顺序执行，每个筛选在该字段的父组中汇总。排名边界保留并列项。仅在对侧被值筛选排除的项目仍可作为本侧标签出现，交叉位置显示空值。值规则比较时空汇总按零参与。总计、父级百分比及下钻使用通过筛选的记录。刷新后根据原规则计算新数据。XLSX 和 JWORK 保存条件及顺序，支持原生 Excel 的固定日期比较、自动排序范围及手动隐藏项目。 [Excel 透视筛选](https://learn.microsoft.com/en-us/office/vba/api/excel.pivotfilters.add) · [Excel 自动排序](https://learn.microsoft.com/en-us/office/vba/api/excel.pivotfield.autosort)
 
+### Excel 切片器与时间线
+
+`ExcelSdk.SetSlicer` 将连接、筛选和工作表视图一次提交到文档会话。透视表连接使用相同的工作表源区域。普通表格连接使用各表中对应的字段标题。可用 `GetSlicerFields` 和 `GetCompatibleSlicerConnections` 查询可选字段及报表。
+
+```csharp
+var report = new WorkbookSlicerConnection(reportSheetId, pivotId, WorkbookSlicerTargetKind.PivotTable);
+var links = ExcelSdk.GetCompatibleSlicerConnections(session, report, "Channel", WorkbookSlicerKind.Members);
+var slicer = new WorkbookSlicer(Guid.NewGuid(), "Channels", "Channel", WorkbookSlicerKind.Members, links)
+{
+    Views = [new(Guid.NewGuid(), reportSheetId, "ChannelPicker", "渠道", new(new(new(2, 6))))
+        { Columns = 2, Style = "SlicerStyleLight2" }]
+};
+ExcelSdk.SetSlicer(session, slicer);
+ExcelSdk.SelectSlicerMembers(session, slicer.Id, [FormulaValue.String("Web"), FormulaValue.String("Store")]);
+var state = ExcelSdk.GetSlicerState(session, slicer.Id);
+```
+
+成员用类型化值表示，区分数字、文本、布尔值与空白。多个切片器在各自连接的报表上按交集筛选，表格的手动筛选也参与计算。`SetSlicerConnections` 更新联动范围，`ClearSlicer` 恢复全部成员。`RefreshSlicer` 刷新相关报表和连接，共享源数据快照。已选项目从源数据消失时，从选择中移除，仍留在缓存的历史项在视图中显示为无数据。选择全部失效时恢复为全部成员。
+
+日期字段可建立 `WorkbookSlicerKind.Timeline`。用 `SelectTimelineDates` 和 `WorkbookTimelineRange` 指定包含首尾的日历日期。视图的 `Unit` 可按年、季度、月和日浏览数据，切换粒度保留已选日期区间。日期转换使用工作簿自身的日期系统。 [Excel 切片器](https://support.microsoft.com/en-us/excel/get-started/use-slicers-to-filter-data) · [Excel 透视表时间线](https://support.microsoft.com/en-au/excel/create-a-pivottable-timeline-to-filter-dates)
+
+JWORK 保存完整的选择与连接。XLSX 使用原生表格切片器、同缓存透视表切片器和同缓存透视表时间线。跨多个普通表格、普通表格的时间线以及部分共享字段的组合，在 XLSX 中把筛选后的结果交给 Excel，并用工作簿扩展保存 Jalium Works 可编辑的连接。保存预览通过 `XLS-SLICER-CONNECTION` 标记这些连接。
+
 ### Excel 数据透视表层级
 
 `ExcelSdk.GetPivotBranches` 返回可操作的父级标签地址、所在轴、路径和展开状态。`SetPivotMemberDetails` 指定源字段索引和类型化成员，可展开或折叠其所有出现位置。`SetPivotFieldDetails` 操作该字段的全部成员。下级分组隐藏时，求和、计数和平均值按源记录聚合。下钻仍返回参与汇总的原始行。输出扩大时会检查现有单元格和结构。有冲突时保留原修订。刷新后，退出源数据的成员清除折叠状态，新成员默认展开。

@@ -221,14 +221,14 @@ internal static partial class OpenXmlFormat
     private static WorkbookDocument SeparateFilteredRows(WorkbookDocument workbook, Dictionary<Guid, ImmutableArray<int>> verifiedManualRows,
         IReadOnlyDictionary<WorksheetDynamicFilter, WorksheetFilterBounds> dynamicBounds)
     {
-        if (!workbook.Sheets.Any(sheet => WorksheetFilters.HasActive(sheet) && !sheet.ManuallyHiddenRows.IsEmpty))
+        if (!workbook.Sheets.Any(sheet => HasFilters(sheet) && !sheet.ManuallyHiddenRows.IsEmpty))
             return workbook;
         var calculation = new WorkbookCalculation(workbook, dynamicBounds);
         var sheets = workbook.Sheets;
         for (int i = 0; i < sheets.Length; i++)
         {
             var sheet = sheets[i];
-            if (!WorksheetFilters.HasActive(sheet) || sheet.ManuallyHiddenRows.IsEmpty) continue;
+            if (!HasFilters(sheet) || sheet.ManuallyHiddenRows.IsEmpty) continue;
             var visibility = calculation.GetRowVisibility(sheet.Id);
             if (!visibility.IsComplete || visibility.FilteredRows.IsEmpty) continue;
             var explicitRows = verifiedManualRows.GetValueOrDefault(sheet.Id, []);
@@ -238,5 +238,7 @@ internal static partial class OpenXmlFormat
                 sheets = sheets.SetItem(i, sheet with { ManuallyHiddenRows = manual });
         }
         return workbook with { Sheets = sheets };
+
+        bool HasFilters(Worksheet sheet) => WorksheetFilters.HasActive(sheet) || !WorkbookSlicers.TableFilters(workbook, sheet).IsEmpty;
     }
 }

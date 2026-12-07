@@ -77,6 +77,8 @@ internal static class WorksGlyphPaths
         ['\uE8D2'] = Outline("M3.5 19 L9 5 L14.5 19 M5.5 14 H12.5 M20 10 V19 M20 14 Q18.5 11 16.7 13 Q15 15 16.4 17 Q18 19 20 17"), // Font
         ['\uE8D3'] = Outline("M6 16 L11.5 4 L17 16 M8 12 H15 M4 20 H20"), // Font color
         ['\uE8D7'] = Outline("M12 3 L20 6 V12 Q20 17 12 21 Q4 17 4 12 V6 Z M8.5 12 L11 14.5 L15.5 9.5"), // Permissions
+        ['\uE8DE'] = Outline("M3.5 6 L5.5 8 L9 4.5 M12 6.5 H20 M3.5 15.5 L5.5 17.5 L9 14 M12 16 H20"), // Select multiple
+        ['\uF3E7'] = Outline("M3 4 H21 L14 11 V18 L10 20 V11 Z M16 15 L21 20 M21 15 L16 20"), // Clear filter
         ['\uE8E2'] = Outline("M4 5 H20 M10 9.5 H20 M4 14 H20 M10 18.5 H20"), // Align right
         ['\uE8E3'] = Outline("M4 5 H20 M7 9.5 H17 M4 14 H20 M7 18.5 H17"), // Align center
         ['\uE8E4'] = Outline("M4 5 H20 M4 9.5 H14 M4 14 H20 M4 18.5 H14"), // Align left

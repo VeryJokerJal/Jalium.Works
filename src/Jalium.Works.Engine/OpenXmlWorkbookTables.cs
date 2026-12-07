@@ -89,7 +89,7 @@ internal static partial class OpenXmlFormat
                 "=" + WorkbookReferences.FutureFunctions(value.TrimStart('='), toOpenXml: false) : null;
     }
 
-    private static XElement? WriteTableParts(PackageWriter package, Worksheet sheet, WorkbookCalculation calculation,
+    private static XElement? WriteTableParts(PackageWriter package, WorkbookDocument workbook, Worksheet sheet, WorkbookCalculation calculation,
         IReadOnlyDictionary<WorksheetColorFilter, int> differential, IReadOnlyDictionary<WorksheetColorFilter, int> sortDifferential,
         int sheetIndex, List<(string Id, string Type, string Target)> relationships, ref int nextId)
     {
@@ -104,10 +104,12 @@ internal static partial class OpenXmlFormat
             string relationId = $"rIdTable{index + 1}";
             package.Identity(TableIdentity(sheetIndex, index), table.Id);
             var style = table.Style ?? new WorkbookTableStyle();
+            var filters = ExportTableSlicerFilters(workbook, sheet, table, calculation);
             package.Add($"xl/tables/{filename}", new XElement(S + "table",
                 new XAttribute("id", id), new XAttribute("name", table.Name), new XAttribute("displayName", table.Name),
                 new XAttribute("ref", Range(table.Range)), table.HasTotalsRow ? new XAttribute("totalsRowCount", 1) : new XAttribute("totalsRowShown", 0),
-                table.ShowFilterButtons ? WriteWorksheetFilter(new WorksheetFilter(table.FilterRange, table.FilterColumns), calculation, sheet.Id, differential) : null,
+                table.ShowFilterButtons || !filters.IsEmpty
+                    ? WriteWorksheetFilter(new WorksheetFilter(table.FilterRange, filters), calculation, sheet.Id, differential) : null,
                 WriteWorksheetSort(table.SortState, sortDifferential),
                 new XElement(S + "tableColumns", new XAttribute("count", table.Columns.Length), table.Columns.Select((column, i) =>
                     new XElement(S + "tableColumn", new XAttribute("id", i + 1), new XAttribute("name", column.Title),

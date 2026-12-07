@@ -544,5 +544,6 @@ public partial class ExcelEditor
         internal CellAddress Origin { get; set; }
         internal Dictionary<Guid, (WorksheetChartView View, WorkbookCalculation Calculation)> Charts { get; } = [];
         internal Dictionary<Guid, WorksheetDrawingView> Drawings { get; } = [];
+        internal Dictionary<Guid, WorksheetSlicerCard> SlicerCards { get; } = [];
     }
 }

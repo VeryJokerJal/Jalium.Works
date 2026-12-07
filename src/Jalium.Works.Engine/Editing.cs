@@ -145,6 +145,8 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetAxisVisibility), "setWorksheetAxisVisibility")]
 [JsonDerivedType(typeof(SetWorkbookTable), "setWorkbookTable")]
 [JsonDerivedType(typeof(SetWorksheetPivot), "setWorksheetPivot")]
+[JsonDerivedType(typeof(SetWorkbookSlicer), "setWorkbookSlicer")]
+[JsonDerivedType(typeof(RefreshWorkbookSlicer), "refreshWorkbookSlicer")]
 [JsonDerivedType(typeof(RefreshWorksheetPivot), "refreshWorksheetPivot")]
 [JsonDerivedType(typeof(SetWorksheetPivotDetails), "setWorksheetPivotDetails")]
 [JsonDerivedType(typeof(DeleteWorksheetPivot), "deleteWorksheetPivot")]
@@ -197,6 +199,7 @@ public abstract record DocumentEdit
         if (this is DeleteWorksheet or RenameWorksheet or SetWorkbookName or DeleteWorkbookName or InsertWorksheetAxis or
             DeleteWorksheetAxis or MoveWorksheetAxis or SetWorkbookTable or ConvertWorkbookTableToRange)
             after = WorkbookCharts.PreserveLostSources(before, after);
+        after = WorkbookSlicers.AfterCommand(before, after, this);
         return WorkbookCoordinateHistory.AfterCommand(before, after, this);
     }
 }
@@ -831,6 +834,7 @@ internal static class DocumentValidation
                 WorkbookNames.Validate(workbook.DefinedNames, workbook.Sheets);
                 WorkbookExternalLinks.Validate(workbook.ExternalLinks);
                 WorkbookDataConnections.ValidateConnections(workbook, workbook.DataConnections);
+                WorkbookSlicers.Validate(workbook);
                 WorksheetCleanup.ValidateDelimitedHistory(workbook.DelimitedImports);
                 break;
             case PresentationDocument presentation:

@@ -259,9 +259,11 @@ internal static partial class OpenXmlFormat
             (attribute.Name.Namespace == R || attribute.Name.NamespaceName == StrictRelationship.TrimEnd('/')));
 
     private static XElement? WriteWorksheetDrawing(PackageWriter package, Worksheet sheet, int sheetIndex,
-        WorkbookCalculation calculation, List<(string Id, string Type, string Target)> sheetRelationships, ref int nextChartId)
+        WorkbookCalculation calculation, List<(string Id, string Type, string Target)> sheetRelationships, ref int nextChartId,
+        IEnumerable<(WorkbookSlicer Slicer, WorksheetSlicerView View)>? slicers = null)
     {
-        if (sheet.Charts.IsEmpty && sheet.Drawings.IsEmpty && sheet.DrawingPassthrough.IsEmpty) return null;
+        var slicerViews = slicers?.ToArray() ?? [];
+        if (sheet.Charts.IsEmpty && sheet.Drawings.IsEmpty && sheet.DrawingPassthrough.IsEmpty && slicerViews.Length == 0) return null;
         string filename = $"drawing{sheetIndex + 1}.xml";
         string path = $"xl/drawings/{filename}";
         var local = new List<(string Id, string Type, string Target)>();
@@ -311,6 +313,8 @@ internal static partial class OpenXmlFormat
                 root.Add(CreateWorksheetAnchor(drawing.Anchor, visual, drawing.PrintWithSheet));
             }
         }
+        foreach (var (slicer, view) in slicerViews)
+            root.Add(CreateWorksheetAnchor(view.Anchor, WriteSlicerFrame(slicer, view, Allocate(0)), false));
         package.Add(path, root, DrawingMime);
         if (local.Count != 0 || external.Count != 0) package.Relationships(path, local, external);
         const string relationId = "rIdDrawing";

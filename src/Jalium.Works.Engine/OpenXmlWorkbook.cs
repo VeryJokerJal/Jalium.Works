@@ -18,7 +18,8 @@ internal static partial class OpenXmlFormat
         if (main.Elements().Any(element => element.Name.LocalName is not ("sheets" or "definedNames" or "bookViews" or "fileVersion" or "workbookPr" or "workbookProtection" or "calcPr" or "pivotCaches" or "externalReferences") &&
             (element.Name.LocalName != "extLst" || element.Elements().Any(extension =>
                 !IsLegacyFormulaExtension(extension) && !IsWorkbookDataConnectionExtension(extension) &&
-                !IsWorkbookDelimitedImportExtension(extension)))))
+                !IsWorkbookDelimitedImportExtension(extension) && !IsWorkbookSlicerExtension(extension) &&
+                !IsSupplementalSlicerExtension(extension)))))
             notices.Add(Loss("XLS-METADATA", part, "外部数据、保护或其他高级工作簿属性仅随原文件保留。"));
         var dateSystem = Attr(Child(main, "workbookPr"), "date1904") is "1" or "true"
             ? WorkbookDateSystem.Excel1904 : WorkbookDateSystem.Excel1900;
@@ -109,7 +110,7 @@ internal static partial class OpenXmlFormat
             if (sheet.Elements().Any(el => el.Name.LocalName is not
                 ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetProtection" or "protectedRanges" or "printOptions" or "pageMargins" or "pageSetup" or "headerFooter" or "rowBreaks" or "colBreaks" or "dataValidations" or "mergeCells" or "conditionalFormatting" or "autoFilter" or "sortState" or "tableParts" or "drawing" or "legacyDrawing" or "legacyDrawingHF" or "extLst"))
                 || extensions.Any(element => !IsSparklineExtension(element) && !IsValidationExtension(element) &&
-                    !IsConditionalFormatExtension(element) && !IsWorksheetPaperExtension(element)) ||
+                    !IsConditionalFormatExtension(element) && !IsWorksheetPaperExtension(element) && !IsSheetSlicerExtension(element)) ||
                 extensions.Count(IsSparklineExtension) > 1 || extensions.Count(IsValidationExtension) > 1 ||
                 extensions.Count(IsConditionalFormatExtension) > 1
                 || Child(sheet, "sheetPr") is { } properties && (properties.Elements().Any(item => item.Name.LocalName is not ("pageSetUpPr" or "outlinePr" or "tabColor")) ||
@@ -287,7 +288,8 @@ internal static partial class OpenXmlFormat
         if (sheets.Count == 0)
             throw new NotSupportedException("工作簿没有可读取的工作表。");
         var withSparklines = ReadSparklines(package, part, sheets.ToImmutable(), sparklineExtensions, notices);
-        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById, dateSystem);
+        var slicers = ReadNativeSlicers(package, part, main, withSparklines, sheetParts, scopes, notices);
+        var withPivots = ReadPivotTables(package, part, main, withSparklines, sheetParts, notices, formatsById, dateSystem, slicers);
         WorkbookVbaProject? project = bindsVba
             ? new(macroBytes, Attr(Child(main, "workbookPr"), "codeName"), vbaBindings.ToImmutable()) : null;
         if (project is not null)
@@ -317,6 +319,7 @@ internal static partial class OpenXmlFormat
         var advancedNames = new HashSet<XElement>();
         workbook = ReadAdvancedFilters(package, workbook, nativeNames, scopes, advancedFilterMarks, explicitManualRows, advancedNames, notices);
         workbook = workbook with { DefinedNames = ReadDefinedNames(package, nativeNames, scopes, advancedNames, part, notices) };
+        workbook = slicers.Finish(workbook, part, notices);
         workbook = SeparateFilteredRows(workbook with
         {
             DataConnections = ReadWorkbookDataConnections(workbook, main, part, notices),
@@ -472,6 +475,7 @@ internal static partial class OpenXmlFormat
         var relationship = new List<(string Id, string Type, string Target)>();
         var externalReferences = WriteExternalWorkbookLinks(package, document, relationship);
         var cacheLinks = new List<XElement>();
+        var slicerExport = new SlicerExport(document);
         var sheetList = new XElement(S + "sheets");
         var calculation = new WorkbookCalculation(document);
         var sourceNames = document.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.Name);
@@ -578,7 +582,7 @@ internal static partial class OpenXmlFormat
                 })));
             string worksheetPart = "xl/" + filename;
             var sheetRelationships = new List<(string Id, string Type, string Target)>();
-            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks, numberFormats);
+            WritePivotParts(package, document, sheet, i, sheetRelationships, relationship, cacheLinks, numberFormats, slicerExport);
             WriteWorksheetManualVisibility(package, sheet, visibility, i, sheetRelationships);
             WriteAdvancedFilterSupplement(package, document, sheet, i, sheetRelationships);
             package.Add(worksheetPart, new XElement(S + "worksheet",
@@ -600,11 +604,11 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetPageBands(sheet.PrintSettings?.PageBands),
                 CreateWorksheetBreakGroup(S, rows: true, sheet.PrintSettings?.ManualRowBreaks ?? []),
                 CreateWorksheetBreakGroup(S, rows: false, sheet.PrintSettings?.ManualColumnBreaks ?? []),
-                WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId),
+                WriteWorksheetDrawing(package, sheet, i, calculation, sheetRelationships, ref chartId, slicerExport.Views(sheet.Id)),
                 WriteWorksheetNotes(package, sheet, i, sheetRelationships),
                 WriteWorksheetPageBandPictures(package, sheet.PrintSettings?.PageBands, i, sheetRelationships),
-                WriteTableParts(package, sheet, calculation, filterDifferential, sortDifferential, i, sheetRelationships, ref tableId),
-                WriteWorksheetExtensions(package, sheet, sourceNames, i)),
+                WriteTableParts(package, document, sheet, calculation, filterDifferential, sortDifferential, i, sheetRelationships, ref tableId),
+                slicerExport.WriteSheet(package, sheet, i, WriteWorksheetExtensions(package, sheet, sourceNames, i), sheetRelationships)),
                 SheetMime + "worksheet+xml");
             WriteWorksheetThreads(package, sheet, i, sheetRelationships);
             if (sheetRelationships.Count != 0) package.Relationships(worksheetPart, sheetRelationships, []);
@@ -639,7 +643,7 @@ internal static partial class OpenXmlFormat
             externalReferences, WriteDefinedNames(package, document),
             new XElement(S + "calcPr", new XAttribute("calcId", 0), new XAttribute("fullCalcOnLoad", 1)),
             cacheLinks.Count == 0 ? null : new XElement(S + "pivotCaches", cacheLinks),
-            WriteWorkbookExtensions(document)));
+            slicerExport.WriteWorkbook(package, WriteWorkbookExtensions(document), relationship)));
         package.Relationships(part, relationship.ToArray());
         package.Add("xl/styles.xml", WriteCellStyles(styles, document,
             differential.OrderBy(item => item.Value).Select(item => item.Key).ToArray(),

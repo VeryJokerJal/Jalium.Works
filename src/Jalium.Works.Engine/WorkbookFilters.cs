@@ -48,7 +48,8 @@ public sealed partial class WorkbookCalculation
     {
         if (_rowVisibility.TryGetValue(sheet.Id, out var existing)) return existing;
         var collapsed = sheet.Outline?.CollapsedPositions(WorksheetAxis.Row) ?? [];
-        if (_ignoreFilters || !WorksheetFilters.HasColumnFilters(sheet))
+        var slices = _ignoreFilters ? [] : WorkbookSlicers.TableFilters(SourceWorkbook, sheet);
+        if (_ignoreFilters || !WorksheetFilters.HasColumnFilters(sheet) && slices.IsEmpty)
         {
             var excluded = !_ignoreFilters && sheet.AdvancedFilter is { IsActive: true } active ? active.FilteredRows : [];
             return _rowVisibility[sheet.Id] = excluded.IsEmpty && sheet.ManuallyHiddenRows.IsEmpty && collapsed.IsEmpty ? WorksheetRowVisibility.All :
@@ -62,7 +63,7 @@ public sealed partial class WorkbookCalculation
         };
         evaluator.EnsureSpillPlan();
         evaluator._remaining = WorksheetFilters.MaximumCriteriaApplications * 4;
-        return _rowVisibility[sheet.Id] = evaluator.ProjectFilters(sheet, collapsed, token);
+        return _rowVisibility[sheet.Id] = evaluator.ProjectFilters(sheet, collapsed, slices, token);
     }
 
     internal WorksheetFilterBounds? GetFilterBounds(Guid sheetId, CellRange range, int column, WorksheetFilterCriteria rule)
@@ -75,12 +76,13 @@ public sealed partial class WorkbookCalculation
         }
     }
 
-    private WorksheetRowVisibility ProjectFilters(Worksheet sheet, ImmutableArray<int> collapsed, CancellationToken token)
+    private WorksheetRowVisibility ProjectFilters(Worksheet sheet, ImmutableArray<int> collapsed,
+        ImmutableArray<WorksheetFilter> slices, CancellationToken token)
     {
         var comparison = new Evaluation(this, sheet);
         var advanced = sheet.AdvancedFilter is { IsActive: true } state ? state.FilteredRows : [];
         var hidden = advanced.ToHashSet();
-        foreach (var filter in WorksheetFilters.Active(sheet))
+        foreach (var filter in WorksheetFilters.Active(sheet).Concat(slices))
         {
             var columns = filter.Columns.Select(column => (Column: filter.Range.Left + column.Column, Test: Predicate(filter.Range, column))).ToArray();
             if (_remaining < 0) return Incomplete();
@@ -116,6 +118,11 @@ public sealed partial class WorkbookCalculation
 
         Func<FormulaValue, CellStyle?, bool?> ValuePredicate(CellRange range, WorksheetFilterColumn column)
         {
+            if (column.Criteria is WorksheetSlicerFilter slice)
+            {
+                var predicate = WorkbookSlicers.Compile(slice.Criteria, DateSystem);
+                return (value, _) => predicate(value);
+            }
             if (column.Criteria is WorksheetValueFilter filterValues)
             {
                 var values = filterValues.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);

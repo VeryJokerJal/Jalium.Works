@@ -37,7 +37,7 @@ public static partial class WorkbookPivots
         ArgumentNullException.ThrowIfNull(table);
         var definition = table.Definition;
         if (definition.RowFields.Length < 2 && definition.ColumnFields.Length < 2) return [];
-        var state = Project(definition, table.Cache, table.NativeView);
+        var state = Project(definition, table.Cache, table.NativeView, slicerCriteria: table.SlicerCriteria);
         var collapsed = CollapsedByField(definition.CollapsedMembers);
         var result = ImmutableArray.CreateBuilder<WorkbookPivotBranch>();
         bool compact = definition.ReportLayout?.Form == WorkbookPivotReportForm.Compact;
@@ -170,7 +170,7 @@ public static partial class WorkbookPivots
             view.FieldMembers.Any(items => items.IsDefault || items.Length > MaximumCacheCells ||
                 !items.All(ValidValue) || items.Distinct().Count() != items.Length) ||
             view.FieldMembers.Sum(items => items.Length) > MaximumCacheCells)) return false;
-        try { return Project(definition, pivot.Cache, view).Projection.Range == pivot.Output; }
+        try { return Project(definition, pivot.Cache, view, slicerCriteria: pivot.SlicerCriteria).Projection.Range == pivot.Output; }
         catch (WorksheetPivotException) { return false; }
 
         static bool ValidKeys(ImmutableArray<ImmutableArray<FormulaValue>> keys, int fields) =>

@@ -312,31 +312,36 @@ internal static class WorkbookCharts
         for (int index = 0; index < charts.Length; index++)
         {
             var chart = charts[index];
-            var original = chart.Anchor;
-            if (original.Absolute is not null || original.To is not null && original.Behavior == WorksheetChartAnchorBehavior.Fixed) continue;
-            var from = Move(original.From);
-            if (original.To is { } end && change.Reorder is { } rotation &&
-                !rotation.IsTranslation(change.Coordinate(original.From.Cell), change.Coordinate(end.Cell)))
-            {
-                var bounds = (before ??= new(source)).ChartBounds(original);
-                var resized = WithMeasuredExtent(original with { From = from }, after ??= new(sheet), bounds.Width, bounds.Height);
-                if (resized != original) charts = charts.SetItem(index, chart with { Anchor = resized });
-                continue;
-            }
-            var anchor = original with { From = from, To = original.To is { } to ? Move(to) : null };
-            if (anchor.To is { } rebased &&
-                (rebased.Cell.Row == anchor.From.Cell.Row && rebased.RowOffset <= anchor.From.RowOffset ||
-                 rebased.Cell.Column == anchor.From.Cell.Column && rebased.ColumnOffset <= anchor.From.ColumnOffset))
-                anchor = anchor with { To = null };
-            if (anchor != original) charts = charts.SetItem(index, chart with { Anchor = anchor });
+            var anchor = RebaseAnchor(chart.Anchor, source, sheet, change, ref before, ref after);
+            if (anchor != chart.Anchor) charts = charts.SetItem(index, chart with { Anchor = anchor });
         }
         return PreserveAnchorGeometry(source, charts == sheet.Charts ? sheet : sheet with { Charts = charts });
+    }
+
+    internal static WorksheetChartAnchor RebaseAnchor(WorksheetChartAnchor original, Worksheet source, Worksheet sheet,
+        WorksheetStructureChange change, ref WorksheetGridLayout? before, ref WorksheetGridLayout? after)
+    {
+        if (original.Absolute is not null || original.To is not null && original.Behavior == WorksheetChartAnchorBehavior.Fixed)
+            return original;
+        var from = Move(original.From);
+        if (original.To is { } end && change.Reorder is { } rotation &&
+            !rotation.IsTranslation(change.Coordinate(original.From.Cell), change.Coordinate(end.Cell)))
+        {
+            var bounds = (before ??= new(source)).ChartBounds(original);
+            return WithMeasuredExtent(original with { From = from }, after ??= new(sheet), bounds.Width, bounds.Height);
+        }
+        var anchor = original with { From = from, To = original.To is { } to ? Move(to) : null };
+        if (anchor.To is { } rebased &&
+            (rebased.Cell.Row == anchor.From.Cell.Row && rebased.RowOffset <= anchor.From.RowOffset ||
+             rebased.Cell.Column == anchor.From.Cell.Column && rebased.ColumnOffset <= anchor.From.ColumnOffset))
+            anchor = anchor with { To = null };
+        return anchor;
 
         WorksheetChartMarker Move(WorksheetChartMarker marker)
         {
             int? position = change.MoveCoordinate(change.Coordinate(marker.Cell));
             if (position is null && change.Insert)
-                throw new InvalidOperationException("插入会将图表锚点移出工作表边界。");
+                throw new InvalidOperationException("插入会将对象锚点移出工作表边界。");
             return marker with { Cell = change.At(marker.Cell, position ?? change.Index) };
         }
     }

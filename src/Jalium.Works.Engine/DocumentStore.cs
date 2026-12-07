@@ -602,6 +602,7 @@ public static partial class DocumentStore
         {
             if (workbookPackage.Sheets.Any(sheet => sheet.PrintSettings?.CustomPaper is not null))
                 notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
+            notices.AddRange(OpenXmlFormat.SlicerCompatibilityNotices(workbookPackage));
             foreach (var sheet in workbookPackage.Sheets)
                 foreach (var pivot in sheet.PivotTables)
                     if (OpenXmlFormat.HasGroupedCalculatedItems(pivot.Definition))

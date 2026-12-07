@@ -10,15 +10,19 @@ public static partial class WorkbookPivots
         ImmutableArray<WorkbookPivotSourceRecord> Columns, ImmutableArray<WorkbookPivotSourceRecord> Values,
         PivotMissingAxis? RowDomain, PivotMissingAxis? ColumnDomain);
 
-    private static FilteredPivotRecords ApplyPivotFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache,
-        PivotCalculatedFields calculations, ImmutableArray<PivotItemFormula> items, WorkbookPivotNativeView? view)
+    private static FilteredPivotRecords ApplyPivotFilters(WorkbookPivotDefinition definition, WorkbookPivotCache cache, WorkbookPivotCache raw,
+        PivotCalculatedFields calculations, ImmutableArray<PivotItemFormula> items, WorkbookPivotNativeView? view,
+        ImmutableArray<WorkbookSlicerCriterion> slicerCriteria)
     {
         var options = definition.AxisOptions;
         var labels = options?.LabelFilters.Select(filter => (filter.Field, Match: LabelMatcher(filter))).ToArray();
         var hidden = options?.HiddenMembers.GroupBy(item => item.Field)
             .ToDictionary(group => group.Key, group => group.Select(item => item.Value).ToHashSet(Members));
-        var source = cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters));
-        var initial = source.Where(MatchesLabels).ToImmutableArray();
+        var activeFields = definition.RowFields.Concat(definition.ColumnFields).ToHashSet();
+        var slicers = WorkbookSlicers.PivotTests(definition, cache, raw, slicerCriteria);
+        var source = cache.Records.Where(record => record.Values.AsSpan().ContainsAnyValue() && PassesFilters(record, definition.Filters) &&
+            slicers.All(filter => !filter.UsesRawDate && activeFields.Contains(filter.Field) || filter.Matches(record)));
+        var initial = source.Where(record => MatchesLabels(record) && slicers.All(filter => filter.Matches(record))).ToImmutableArray();
         if (!items.IsEmpty)
             initial = initial.AddRange(ProjectCalculatedItemRecords(definition, cache, [.. source], items, calculations, view, Visible));
         var filtered = new FilteredPivotRecords(initial, initial, initial,
@@ -63,6 +67,7 @@ public static partial class WorkbookPivots
         }
 
         bool Visible(int field, FormulaValue member) =>
+            slicers.All(filter => filter.Field != field || filter.UsesRawDate || filter.Accept(member)) &&
             (hidden is null || !hidden.TryGetValue(field, out var removed) || !removed.Contains(member)) &&
             (labels is null || labels.All(item => item.Field != field || item.Match(member))) &&
             (options is null || options.DateFilters.All(filter => filter.Field != field || DateMatches(member, filter, cache.DateSystem)));

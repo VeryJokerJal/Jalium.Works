@@ -11,6 +11,114 @@
   <SolidColorBrush x:Key="Works.ThreadAccent" Color="#5D4B96" />
   <SolidColorBrush x:Key="Works.ThreadWash" Color="#F0ECF8" />
   <SolidColorBrush x:Key="Works.ThreadCard" Color="#FBFAFD" />
+  <Style x:Key="Works.SlicerChip" TargetType="sdk:WorkButton">
+    <Setter Property="Height" Value="30" />
+    <Setter Property="Padding" Value="7,0" />
+    <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
+    <Setter Property="Foreground" Value="{DynamicResource Works.Ink}" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="sdk:WorkButton">
+          <Border x:Name="Chip" CornerRadius="5" Background="{TemplateBinding Background}"
+                  BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Padding="{TemplateBinding Padding}">
+            <TextBlock Text="{TemplateBinding Content}" Foreground="{TemplateBinding Foreground}"
+                       FontSize="{TemplateBinding FontSize}" TextTrimming="CharacterEllipsis"
+                       VerticalAlignment="Center" HorizontalAlignment="Left" />
+          </Border>
+          <ControlTemplate.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+              <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+            </Trigger>
+            <Trigger Property="IsKeyboardFocused" Value="True">
+              <Setter TargetName="Chip" Property="BorderBrush" Value="{DynamicResource Works.Accent}" />
+            </Trigger>
+          </ControlTemplate.Triggers>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
+  <DataTemplate x:Key="Works.SlicerTile">
+    <sdk:WorkButton x:Name="SlicerChipButton" Style="{StaticResource Works.SlicerChip}" Margin="2"
+                    Command="{Binding Command}" CommandParameter="{Binding}" Content="{Binding Text}" AccessibleName="{Binding Text}" />
+    <DataTemplate.Triggers>
+      <DataTrigger Binding="{Binding Selected}" Value="True">
+        <Setter TargetName="SlicerChipButton" Property="Background" Value="{Binding Tint}" />
+        <Setter TargetName="SlicerChipButton" Property="Foreground" Value="{Binding Accent}" />
+      </DataTrigger>
+      <DataTrigger Binding="{Binding HasData}" Value="False">
+        <Setter TargetName="SlicerChipButton" Property="Opacity" Value="0.52" />
+      </DataTrigger>
+    </DataTemplate.Triggers>
+  </DataTemplate>
+  <Style TargetType="works:WorksheetSlicerCard">
+    <Setter Property="Template">
+      <Setter.Value>
+        <ControlTemplate TargetType="works:WorksheetSlicerCard">
+          <Border CornerRadius="8" Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}"
+                  BorderThickness="1" ClipToBounds="True">
+            <Grid>
+              <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+              </Grid.RowDefinitions>
+              <Border Background="{Binding SelectionFill}" Padding="9,5,5,5" BorderBrush="{DynamicResource Works.Line}"
+                      BorderThickness="0,0,0,1" Visibility="{Binding HeaderVisibility}">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Caption}" TextTrimming="CharacterEllipsis" FontSize="13" FontWeight="SemiBold"
+                             Foreground="{Binding Accent}" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Margin="5,0,0,0">
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="25" Icon="&#xE8DE;"
+                                    Accent="{Binding Accent}" Command="{Binding ToggleMultiple}" IsCurrent="{Binding Multiple}"
+                                    AccessibleName="{Binding MultipleLabel}" ToolTip="{Binding MultipleLabel}" />
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="25" Icon="&#xF3E7;"
+                                    Accent="{Binding Accent}" Command="{Binding Clear}" AccessibleName="清除筛选" ToolTip="清除筛选" />
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="26" Height="25" Icon="&#xE713;"
+                                    Accent="{Binding Accent}" Command="{Binding Configure}" AccessibleName="切片器设置" ToolTip="设置和连接" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+              <ComboBox Grid.Row="1" Margin="8,6,8,2" Height="29" Style="{StaticResource Works.ValidationSelect}"
+                        Visibility="{Binding TimelineVisibility}" ItemsSource="{Binding Units}" SelectedIndex="{Binding UnitIndex, Mode=TwoWay}"
+                        IsEnabled="{Binding CanWrite}" automation:AutomationProperties.Name="时间线粒度" />
+              <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                            VerticalContentAlignment="Top" Padding="6,4">
+                <ItemsControl ItemsSource="{Binding Items}" ItemTemplate="{StaticResource Works.SlicerTile}" VerticalAlignment="Top">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><UniformGrid Columns="{Binding Columns}" /></ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                </ItemsControl>
+              </ScrollViewer>
+              <Border Grid.Row="3" Padding="9,3,6,3" MinHeight="27" BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0">
+                <Grid>
+                  <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                  </Grid.ColumnDefinitions>
+                  <TextBlock Text="{Binding Summary}" Foreground="{DynamicResource Works.Muted}" TextTrimming="CharacterEllipsis"
+                             FontSize="11" VerticalAlignment="Center" />
+                  <StackPanel Grid.Column="1" Orientation="Horizontal" Visibility="{Binding PageVisibility}">
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="22" Height="22" Icon="&#xE76B;"
+                                    Command="{Binding Previous}" AccessibleName="上一页" />
+                    <TextBlock Text="{Binding PageText}" Foreground="{DynamicResource Works.Muted}" FontSize="10" Margin="3,0"
+                               VerticalAlignment="Center" />
+                    <sdk:WorkButton Style="{StaticResource Works.IconButton}" Width="22" Height="22" Icon="&#xE76C;"
+                                    Command="{Binding Next}" AccessibleName="下一页" />
+                  </StackPanel>
+                </Grid>
+              </Border>
+            </Grid>
+          </Border>
+        </ControlTemplate>
+      </Setter.Value>
+    </Setter>
+  </Style>
   <DataTemplate x:Key="Works.PivotFieldTile">
     <DockPanel LastChildFill="True" ClipToBounds="True">
       <Path DockPanel.Dock="Left" Width="6" Height="11" Stretch="Uniform" Margin="0,0,6,0" VerticalAlignment="Center"
@@ -326,7 +434,7 @@
       <ControlTemplate TargetType="{x:Type works:WorksheetViewport}">
         <Grid ClipToBounds="True">
           <sdk:CellGrid x:Name="PART_Grid" automation:AutomationProperties.Name="工作表网格" Focusable="True" IsTabStop="True" AllowDrop="True" />
-          <Canvas x:Name="PART_Objects" IsHitTestVisible="False" />
+          <Canvas x:Name="PART_Objects" />
           <works:WorksheetNoteMarkers x:Name="PART_Notes" Fill="{DynamicResource Works.NoteAccent}"
                                       ThreadFill="{DynamicResource Works.ThreadAccent}" IsHitTestVisible="False" />
           <Canvas x:Name="PART_PageGuides" IsHitTestVisible="False" ClipToBounds="True" />
@@ -881,6 +989,8 @@
                                     AccessibleName="结构化表格" />
                     <sdk:WorkButton Height="30" Padding="8,0" Content="透视表" IsCurrent="{Binding Pivots.IsOpen}" Command="{Binding Pivots.Toggle}"
                                     AccessibleName="数据透视表" />
+                    <sdk:WorkButton Height="30" Padding="8,0" Content="切片器" IsCurrent="{Binding Slicers.IsOpen}"
+                                    Command="{Binding Slicers.Toggle}" AccessibleName="切片器与时间线" />
                   </StackPanel>
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Height="30" Padding="8,0" Content="图表" Icon="&#xE9FA;" IsCurrent="{Binding Charts.IsOpen}"
@@ -4043,6 +4153,85 @@
                           <ItemsControl ItemsSource="{Binding Cleanup.Sample}" ItemTemplate="{StaticResource Works.CleanupSample}" />
                         </StackPanel>
                       </StackPanel>
+                    </Border>
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="374" Visibility="{Binding Slicers.Visibility}"
+                    Background="{DynamicResource Works.Paper}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0"
+                    Padding="14,12">
+              <DockPanel LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Width="29" Height="28" Icon="&#xE711;"
+                                  Command="{Binding Slicers.Toggle}" AccessibleName="关闭筛选控件设置" />
+                  <TextBlock Text="{Binding Slicers.Heading}" Foreground="{DynamicResource Works.Ink}"
+                             FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center" />
+                </DockPanel>
+                <Grid DockPanel.Dock="Bottom" Margin="0,10,0,0">
+                  <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                  <sdk:WorkButton Content="移除" Style="{StaticResource Works.Outline}" Height="34" Padding="12,0" Margin="0,0,8,0"
+                                  Command="{Binding Slicers.Delete}" Visibility="{Binding Slicers.ExistingVisibility}" />
+                  <sdk:WorkButton Grid.Column="1" Content="{Binding Slicers.ApplyLabel}" Style="{StaticResource Works.Primary}"
+                                  Height="34" Command="{Binding Slicers.Apply}" />
+                </Grid>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <Grid Visibility="{Binding Slicers.SourceVisibility}" Margin="0,0,0,11">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="106" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,8,0">
+                        <TextBlock Text="类型" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" ItemsSource="{Binding Slicers.KindLabels}"
+                                  SelectedIndex="{Binding Slicers.KindIndex, Mode=TwoWay}" automation:AutomationProperties.Name="筛选控件类型" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1">
+                        <TextBlock Text="源字段" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="33" ItemsSource="{Binding Slicers.Fields}"
+                                  SelectedIndex="{Binding Slicers.FieldIndex, Mode=TwoWay}" automation:AutomationProperties.Name="切片器源字段" />
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Text="标题" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                    <TextBox Height="33" Style="{StaticResource Works.Field}" Margin="0,0,0,11" MaxLength="255"
+                             Text="{Binding Slicers.Caption, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                             automation:AutomationProperties.Name="切片器标题" />
+                    <Grid Margin="0,0,0,11">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,8,0">
+                        <TextBlock Text="颜色" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                        <ComboBox Height="33" Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Slicers.StyleLabels}"
+                                  SelectedIndex="{Binding Slicers.StyleIndex, Mode=TwoWay}" automation:AutomationProperties.Name="切片器颜色" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1" Visibility="{Binding Slicers.ColumnVisibility}">
+                        <TextBlock Text="按钮排列" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                        <ComboBox Height="33" Style="{StaticResource Works.ValidationSelect}" ItemsSource="{Binding Slicers.ColumnLabels}"
+                                  SelectedIndex="{Binding Slicers.ColumnIndex, Mode=TwoWay}" automation:AutomationProperties.Name="切片器按钮列数" />
+                      </StackPanel>
+                    </Grid>
+                    <Grid Visibility="{Binding Slicers.TimelineVisibility}" Margin="0,0,0,11">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <StackPanel Margin="0,0,8,0">
+                        <TextBlock Text="起始日期" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                        <TextBox Height="33" Style="{StaticResource Works.Field}" PlaceholderText="YYYY-MM-DD"
+                                 Text="{Binding Slicers.From, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="起始日期" />
+                      </StackPanel>
+                      <StackPanel Grid.Column="1">
+                        <TextBlock Text="结束日期" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,4" />
+                        <TextBox Height="33" Style="{StaticResource Works.Field}" PlaceholderText="YYYY-MM-DD"
+                                 Text="{Binding Slicers.To, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="结束日期" />
+                      </StackPanel>
+                    </Grid>
+                    <TextBlock Text="连接报表" Style="{StaticResource Works.GroupLabel}" Margin="0,0,0,5" />
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="7" Padding="8,3"
+                            Background="{DynamicResource Works.Soft}">
+                      <ItemsControl ItemsSource="{Binding Slicers.Connections}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <CheckBox Content="{Binding Title}" IsChecked="{Binding Selected, Mode=TwoWay}" Margin="0,5" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
                     </Border>
                   </StackPanel>
                 </ScrollViewer>
