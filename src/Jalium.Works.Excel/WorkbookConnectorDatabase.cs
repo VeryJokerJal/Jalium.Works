@@ -9,7 +9,8 @@ internal static partial class WorkbookConnectorReader
 {
     private const int DatabaseTimeout = 20;
 
-    private static async Task<WorkbookDataTable> ReadDatabaseAsync(WorkbookDatabaseDataInput source, CancellationToken token)
+    private static async Task<WorkbookDataTable> ReadDatabaseAsync(WorkbookDatabaseDataInput source, CancellationToken token,
+        bool reportTransientFailure)
     {
         string sql = ReadQuery(source.Query);
         var connection = source.Connection ?? throw new InvalidDataException("请提供数据库连接。");
@@ -44,7 +45,9 @@ internal static partial class WorkbookConnectorReader
         catch (Exception error) when (error is DbException or InvalidOperationException or ArgumentException or NotSupportedException)
         {
             token.ThrowIfCancellationRequested();
-            throw new InvalidDataException("数据库连接或查询失败。请检查权限和查询语句。");
+            const string message = "数据库连接或查询失败。请检查权限和查询语句。";
+            if (reportTransientFailure && error is DbException { IsTransient: true }) throw new WorkbookTransientReadException(message);
+            throw new InvalidDataException(message);
         }
         finally
         {

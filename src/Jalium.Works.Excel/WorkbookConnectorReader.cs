@@ -7,7 +7,7 @@ namespace Jalium.Works.Excel;
 internal static partial class WorkbookConnectorReader
 {
     internal static Task<WorkbookDataPreview> PreviewAsync(DocumentSnapshot snapshot, WorkbookDataConnectionDefinition definition,
-        WorkbookDataInput input, CancellationToken cancellationToken) => Task.Run(async () =>
+        WorkbookDataInput input, CancellationToken cancellationToken, bool reportTransientFailure = false) => Task.Run(async () =>
     {
         ArgumentNullException.ThrowIfNull(definition);
         ArgumentNullException.ThrowIfNull(input);
@@ -27,8 +27,9 @@ internal static partial class WorkbookConnectorReader
             (WorkbookDataConnector.Folder, WorkbookFolderDataInput folder) => await ReadFolderAsync(folder, definition.Source,
                 cancellationToken).ConfigureAwait(false),
             (WorkbookDataConnector.Http or WorkbookDataConnector.OData, WorkbookWebDataInput web) => await ReadWebAsync(web, definition,
-                workbook, cancellationToken).ConfigureAwait(false),
-            (WorkbookDataConnector.Database, WorkbookDatabaseDataInput database) => await ReadDatabaseAsync(database, cancellationToken).ConfigureAwait(false),
+                workbook, cancellationToken, reportTransientFailure).ConfigureAwait(false),
+            (WorkbookDataConnector.Database, WorkbookDatabaseDataInput database) => await ReadDatabaseAsync(database, cancellationToken,
+                reportTransientFailure).ConfigureAwait(false),
             (WorkbookDataConnector.Sqlite, WorkbookSqliteDataInput sqlite) => ReadSqlite(sqlite, cancellationToken),
             (WorkbookDataConnector.Odbc, WorkbookDriverDataInput driver) => ReadOdbc(driver, cancellationToken),
             (WorkbookDataConnector.OleDb, WorkbookDriverDataInput driver) => ReadOleDb(driver, cancellationToken),

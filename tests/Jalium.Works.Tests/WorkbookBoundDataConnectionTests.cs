@@ -16,7 +16,7 @@ using Format = Jalium.Works.Engine.DocumentFormat;
 
 namespace Jalium.Works.Tests;
 
-public sealed class WorkbookBoundDataConnectionTests
+public sealed partial class WorkbookBoundDataConnectionTests
 {
     [Fact]
     public void CatalogRegistersAllBuiltInInputs()

@@ -89,6 +89,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ExternalLinkTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools.RefreshRow))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools.QueryStepEditor))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataConnectionTools.QueryStepEditor.AggregateEditor))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(FormulaAuditRow))]
@@ -223,7 +224,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Comments.Reset();
         _tools.Audit.Reset();
         _tools.ExternalLinks.Close();
-        _tools.DataConnections.Close();
+        _tools.DataConnections.ResetSession();
         _tools.DataModel.Close();
         _tools.Validation.ResetValidationCircles();
         _tools.Filters.Close();

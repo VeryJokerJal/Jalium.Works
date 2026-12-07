@@ -32,6 +32,19 @@ public static partial class ExcelSdk
         return WorkbookConnectorReader.PreviewAsync(session.GetSnapshot(revision), definition, input, cancellationToken);
     }
 
+    /// <summary>Previews an individual query under an explicit policy for combining cached source results.</summary>
+    public static Task<WorkbookDataPreview> PreviewBoundDataConnectionAsync(WorksSession session, WorkbookDataPrivacyOptions privacy,
+        WorkbookDataConnectionDefinition definition, WorkbookDataInput input, long? revision = null, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(privacy);
+        ArgumentNullException.ThrowIfNull(definition);
+        var snapshot = session.GetSnapshot(revision);
+        WorkbookDataRefresh.ValidatePrivacy(WorkbookDataConnections.WritableWorkbook(snapshot.Document), definition, privacy);
+        return session.Start(token => WorkbookConnectorReader.PreviewAsync(snapshot, definition, input, token),
+            cancellationToken, "excel.data-connections");
+    }
+
     public static EditResult ApplyDataConnection(WorksSession session, WorkbookDataPreview preview, bool acceptSchemaChange = false,
         Guid? idempotencyKey = null)
     {

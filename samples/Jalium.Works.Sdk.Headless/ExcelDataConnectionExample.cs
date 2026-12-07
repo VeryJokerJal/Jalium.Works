@@ -44,12 +44,13 @@ internal static class ExcelDataConnectionExample
             if (connection.Definition.Id != definition.Id || connection.SourceSha256 != preview.SourceSha256 ||
                 loaded.Sheets[0].Cells[new(2, 1)].Input != "001")
                 throw new InvalidDataException("The connection metadata or text field changed on reopen.");
-            var refresh = await ExcelSdk.PreviewBoundDataConnectionAsync(reopened,
-                connection.Definition with { Source = connection.Definition.Source with { Label = Path.GetFileName(updatePath) } },
-                new WorkbookFileDataInput(updatePath), cancellationToken: token);
-            if (!refresh.CanApply || refresh.SchemaChanges is not [{ Column: "Qty", Previous: WorkbookDataType.Number, Current: WorkbookDataType.Text }])
+            var refresh = await ExcelSdk.PreviewDataRefreshAsync(reopened,
+                new Dictionary<Guid, WorkbookDataInput> { [connection.Definition.Id] = new WorkbookFileDataInput(updatePath) },
+                cancellationToken: token);
+            if (!refresh.CanApply || refresh.Entries[0].Preview?.SchemaChanges is not
+                [{ Column: "Qty", Previous: WorkbookDataType.Number, Current: WorkbookDataType.Text }])
                 throw new InvalidDataException("The refresh preview did not report the changed quantity type.");
-            ExcelSdk.ApplyDataConnection(reopened, refresh, acceptSchemaChange: true);
+            ExcelSdk.ApplyDataRefresh(reopened, refresh, acceptSchemaChange: true);
             var updated = ExcelSdk.GetDocument(reopened).Sheets[0];
             if (updated.Cells[new(2, 2)].Input != "pending" || updated.Cells.ContainsKey(new(3, 1)) ||
                 !reopened.Undo() || !ExcelSdk.GetDocument(reopened).Sheets[0].Cells.ContainsKey(new(3, 1)))

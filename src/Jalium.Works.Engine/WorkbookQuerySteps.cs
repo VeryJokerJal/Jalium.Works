@@ -86,7 +86,7 @@ public static partial class WorkbookDataConnections
     private static bool KeepsBothSides(WorkbookDataJoinKind kind) => kind is
         WorkbookDataJoinKind.Inner or WorkbookDataJoinKind.LeftOuter or WorkbookDataJoinKind.RightOuter or WorkbookDataJoinKind.FullOuter;
 
-    private static IEnumerable<Guid> ReferencedConnections(WorkbookDataConnectionDefinition definition)
+    internal static IEnumerable<Guid> ReferencedConnections(WorkbookDataConnectionDefinition definition)
     {
         foreach (var step in definition.Steps)
         {

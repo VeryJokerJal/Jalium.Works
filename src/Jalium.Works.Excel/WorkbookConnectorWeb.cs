@@ -16,7 +16,7 @@ internal static partial class WorkbookConnectorReader
     }) { Timeout = Timeout.InfiniteTimeSpan };
 
     private static async Task<WorkbookDataTable> ReadWebAsync(WorkbookWebDataInput source,
-        WorkbookDataConnectionDefinition definition, WorkbookDocument book, CancellationToken token)
+        WorkbookDataConnectionDefinition definition, WorkbookDocument book, CancellationToken token, bool reportTransientFailure)
     {
         var origin = source.Address;
         if (!IsWebAddress(origin)) throw new InvalidDataException("请输入有效的 HTTP 或 HTTPS 数据源地址。");
@@ -47,7 +47,14 @@ internal static partial class WorkbookConnectorReader
                 using var response = await DataClient.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, readToken)
                     .ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode)
-                    throw new InvalidDataException($"数据源返回 HTTP {(int)response.StatusCode}。");
+                {
+                    int status = (int)response.StatusCode;
+                    var retryAfter = response.Headers.RetryAfter;
+                    TimeSpan? wait = retryAfter?.Delta ?? (retryAfter?.Date is { } date ? date - DateTimeOffset.UtcNow : null);
+                    // A long server delay belongs to the next refresh, not a rapid retry of this one.
+                    bool retryable = status is 408 or 429 or 500 or 502 or 503 or 504;
+                    throw Failure($"数据源返回 HTTP {status}。", retryable && !(wait > TimeSpan.FromSeconds(30)), wait);
+                }
 
                 var bytes = await ReadWebBodyAsync(response.Content, remaining, readToken).ConfigureAwait(false);
                 remaining -= bytes.Length;
@@ -73,13 +80,23 @@ internal static partial class WorkbookConnectorReader
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
         {
-            throw new InvalidDataException("读取 Web 数据源超时。");
+            throw Failure("读取 Web 数据源超时。", retryable: true);
         }
-        catch (Exception error) when ((error is HttpRequestException or IOException) && error is not InvalidDataException)
+        catch (HttpRequestException error)
         {
             token.ThrowIfCancellationRequested();
-            throw new InvalidDataException("无法读取 Web 数据源，请检查网络、证书和身份验证。");
+            throw Failure("无法读取 Web 数据源，请检查网络、证书和身份验证。", error.HttpRequestError is
+                HttpRequestError.ConnectionError or HttpRequestError.NameResolutionError or HttpRequestError.ResponseEnded);
         }
+        catch (IOException error) when (error is not WorkbookTransientReadException)
+        {
+            token.ThrowIfCancellationRequested();
+            throw Failure("无法读取 Web 数据源的响应。", retryable: true);
+        }
+
+        Exception Failure(string message, bool retryable, TimeSpan? retryAfter = null) => reportTransientFailure && retryable
+            ? new WorkbookTransientReadException(message, retryAfter)
+            : new InvalidDataException(message);
     }
 
     private static bool IsWebAddress(Uri? address) => address is { IsAbsoluteUri: true } &&

@@ -924,11 +924,36 @@ var adjustedOrders = definition with
 };
 ```
 
-合并和追加读取预览修订中已加载的单元格结果，并在 `References` 中记录连接 ID、结果哈希和加载时间。引用缺失、形成循环或加载区域已被手工改动会返回步骤诊断。先刷新上游连接，再用新的预览加载下游。自定义列使用受限标量表达式。完整 M 执行与自动依赖刷新见 [功能验收矩阵](requirements.csv) 的 XLS-070 和 XLS-072。
+单连接预览的合并与追加读取该修订中已加载的单元格。批量刷新按依赖使用本轮上游数据。两种方式都在 `References` 中记录连接 ID、结果哈希和加载时间。引用缺失、形成循环或加载区域已被手工改动会返回诊断。自定义列使用受限标量表达式。完整 M 执行见功能验收矩阵的 XLS-070。 [功能验收矩阵](requirements.csv)
 
-#### 保存与刷新
+#### 批量和定时刷新
 
-XLSX 与 JWORK 保存来源标签、查询步骤、加载区域、模式、摘要及引用版本。XLSX 用 Jalium Works 的工作簿扩展保存可编辑步骤。路径、地址、数据库语句和认证信息保留在运行时绑定。桌面当前工作簿会话可复用绑定，重开后可重新配置。OData 通过同源的服务器续页链接读取后续数据，按原样传递续页查询参数。带身份验证的远端地址使用 HTTPS，环回地址可用于本地验收。 [OData 续页协议](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html)
+`PreviewDataRefreshAsync` 默认读取工作簿中的全部连接。传入连接 ID 可以限制刷新目标，所需的上游会自动纳入，每个连接在本轮只执行一次。预览包含每个来源的读取时间、尝试次数、模式变化和诊断。使用 `ApplyDataRefresh` 在生成预览的修订一次提交，或用 `RefreshDataConnections` 和 `RefreshDataConnectionsAsync` 一步完成。任一连接失败、取消或修订发生变化时，工作簿保留上一次完整结果。提交成功后可一次撤销。
+
+```csharp
+var bindings = new Dictionary<Guid, WorkbookDataInput>
+{
+    [ordersId] = new WorkbookFileDataInput(ordersPath),
+    [ratesId] = new WorkbookWebDataInput(ratesAddress, ratesAuthorization)
+};
+var privacy = new WorkbookDataPrivacyOptions(WorkbookDataCombinePolicy.SamePrivacyGroup)
+{
+    Groups = ImmutableDictionary<Guid, string>.Empty.Add(ordersId, "定价").Add(ratesId, "定价")
+};
+var options = new WorkbookDataRefreshOptions { Privacy = privacy, RetryCount = 2 };
+var batch = await ExcelSdk.PreviewDataRefreshAsync(workbook, bindings, [ordersId], options,
+    cancellationToken: cancellationToken);
+if (batch.CanApply && !batch.RequiresSchemaConsent)
+    ExcelSdk.ApplyDataRefresh(workbook, batch);
+```
+
+默认 `InWorkbook` 允许连接在工作簿内合并。选择 `SamePrivacyGroup` 时，追加和合并的两侧及间接上游都需要宿主分配相同的隐私组。检查在访问数据源前完成。创建或编辑单个查询时，可用接受 `WorkbookDataPrivacyOptions` 的 `PreviewBoundDataConnectionAsync` 重载检查已有缓存引用。每个连接器只接收本连接的读取参数，合并在本地内存中执行。
+
+`RetryCount` 支持 0 到 3 次重试，默认 1 次。短暂网络错误、部分 HTTP 状态、文件读取中断，以及声明可重试的 ADO.NET 错误可在退避后重试。身份验证失败和数据无效会返回诊断。通过 `RefreshDataConnectionsOnIntervalAsync` 消费每一轮结果。该迭代器在每次等待结束后调用宿主绑定工厂，方便替换已过期的凭据。每轮依次读取并提交，无论从上轮返回的是成功还是来源错误。模式变化交给宿主预览和确认。取消会停止等待或读取。
+
+#### 保存与缓存血缘
+
+XLSX 与 JWORK 保存来源标签、查询步骤、加载区域、模式、摘要及引用版本。XLSX 用 Jalium Works 的工作簿扩展保存可编辑步骤。路径、地址、数据库语句、认证信息和隐私分组保留在运行时绑定。桌面当前工作簿会话可复用或更新绑定，重开后可重新配置。OData 通过同源的服务器续页链接读取后续数据，按原样传递续页查询参数。带身份验证的远端地址使用 HTTPS，环回地址可用于本地验收。 [OData 续页协议](https://docs.oasis-open.org/odata/odata/v4.01/odata-v4.01-part1-protocol.html)
 
 支持 UTF-8、UTF-16 LE/BE、GB18030 和 Windows-1252。单次查询按 4 MiB、128 列和 20,000 个含表头的单元格控制输入或结果，OData 最多 64 页。数据库连接使用一条返回标量记录的 SELECT，可带 WITH。通过取消令牌中断预览，提供程序的响应时间取决于驱动。 [可运行的文件连接与刷新示例](../samples/Jalium.Works.Sdk.Headless/ExcelDataConnectionExample.cs)
 

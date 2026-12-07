@@ -53,14 +53,19 @@ public partial class ExcelEditor
         {
             _owner = owner;
             Toggle = new(TogglePane, () => owner.ActiveSheet is not null);
-            ChooseFile = new(() => owner.Dispatcher.BeginInvoke(Pick), () => CanWrite && _reading is null && TakesPath);
+            ChooseFile = new(() => owner.Dispatcher.BeginInvoke(Pick), () => CanWrite && !IsReading && TakesPath);
             UseSelection = new(UseAnchor, () => CanWrite && Selected is null && owner._grid is not null);
-            Preview = new(() => _ = PreviewAsync(), () => CanWrite && _reading is null && Name.Trim().Length != 0 && SourceReady);
-            Cancel = new(() => _reading?.Cancel(), () => _reading is not null);
-            Apply = new(ApplyPreview, () => CanWrite && _preview is { CanApply: true } preview &&
+            Preview = new(() => _ = PreviewAsync(), () => CanWrite && !IsReading && Name.Trim().Length != 0 && SourceReady);
+            Cancel = new(() =>
+            {
+                _reading?.Cancel();
+                _refreshReading?.Cancel();
+            }, () => IsReading);
+            Apply = new(ApplyPreview, () => CanWrite && !IsReading && _preview is { CanApply: true } preview &&
                 (!preview.RequiresSchemaConsent || AcceptDrift));
-            Forget = new(Remove, () => CanWrite && Selected is not null && _reading is null);
+            Forget = new(Remove, () => CanWrite && Selected is not null && !IsReading);
             Steps = new(this);
+            InitializeRefreshCommands();
         }
 
         public WorksCommand Toggle { get; }
@@ -77,7 +82,7 @@ public partial class ExcelEditor
         public Visibility IssuesVisibility => UiState.Visible(ErrorSummary.Length != 0);
         public Visibility StepDetailVisibility => UiState.Visible(CurrentPreviewStep is not null);
         public Visibility ReferencePreviewVisibility => UiState.Visible(_preview is { References.IsEmpty: false });
-        public Visibility ProgressVisibility => UiState.Visible(_reading is not null);
+        public Visibility ProgressVisibility => UiState.Visible(IsReading);
         public Visibility EncodingVisibility => UiState.Visible(WorkbookDataConnections.IsTextualConnector(Representation) || Connector == WorkbookDataConnector.OData);
         public Visibility HeaderVisibility => UiState.Visible(Representation is WorkbookDataConnector.Csv or WorkbookDataConnector.Tsv or WorkbookDataConnector.Text or WorkbookDataConnector.Workbook);
         public Visibility DelimiterVisibility => UiState.Visible(Representation == WorkbookDataConnector.Text);
@@ -108,7 +113,7 @@ public partial class ExcelEditor
             }
         }
         public string SavedSourceVersion => Selected is { } selected
-            ? $"上次加载 {selected.ObservedAt.ToLocalTime():yyyy-MM-dd HH:mm} · {selected.OutputRows - 1:N0} 条记录" : "";
+            ? $"{selected.Definition.Source.Label} · {selected.ObservedAt.ToLocalTime():yyyy-MM-dd HH:mm:ss} · {selected.OutputRows - 1:N0} 条记录" : "";
         public string Name { get => _name; set { if (Set(ref _name, value ?? "")) Invalidate(); } }
         public string Address { get => _address; set { if (Set(ref _address, value ?? "")) Invalidate(); } }
         public string Location { get => _location; set { if (Set(ref _location, value ?? "")) Invalidate(); } }
@@ -250,12 +255,18 @@ public partial class ExcelEditor
             var session = _owner.Session;
             if (!ReferenceEquals(session, _bindingSession))
             {
+                ResetRefresh();
                 _bindingSession = session;
                 _boundSources.Clear();
                 UpdateChoices([], null);
                 if (_open) LoadSelection();
             }
             Toggle.Requery();
+            if (_refreshPlan is { } refresh && refresh.Revision != snapshot.Revision)
+            {
+                DiscardRefreshPreview(cancelRead: false);
+                RefreshStatus = "工作簿已更新，请重新预览。";
+            }
             if (!_open || snapshot.Document is not WorkbookDocument book) return;
             if (_preview is { } plan && plan.Revision != snapshot.Revision)
             {
@@ -283,6 +294,7 @@ public partial class ExcelEditor
             _updatingChoices = false;
             Steps.RefreshReferences();
             NotifyConnectionOptions();
+            Notify(nameof(RefreshVisibility));
         }
 
         private void TogglePane()
@@ -346,6 +358,7 @@ public partial class ExcelEditor
             Account = binding?.Account ?? "";
             Authentication = binding?.Authentication ?? 0;
             SetSecret(binding?.Secret ?? "");
+            PrivacyGroup = binding?.PrivacyGroup ?? "";
         }
 
         private static int DefaultFormat(WorkbookDataConnector type) => type == WorkbookDataConnector.Http ? (int)WorkbookDataConnector.Json : 0;
@@ -404,9 +417,9 @@ public partial class ExcelEditor
             Status = SourcePrompt();
         }
 
-        private WorkbookDataInput CreateInput(SourceBinding binding)
+        private static WorkbookDataInput CreateInput(SourceBinding binding)
         {
-            switch (Connector)
+            switch (binding.Connector)
             {
                 case WorkbookDataConnector.Folder:
                     return new WorkbookFolderDataInput(binding.Location);
@@ -441,14 +454,13 @@ public partial class ExcelEditor
             if (!CanWrite || !SourceReady || _owner.Session is not { } session) return;
             if (!CellAddress.TryParse(Address, out var address)) { Status = "请输入 A1 格式的加载位置。"; return; }
 
-            var binding = new SourceBinding(Connector, TakesUrl ? Location.Trim() : Location, SourceSheet, SourceRange.Trim(), Query,
-                Account, Authentication, Secret);
+            var binding = CaptureSourceBinding();
             WorkbookDataInput input;
             try { input = CreateInput(binding); }
             catch (InvalidDataException error) { Status = error.Message; return; }
             catch (ArgumentException) { Status = "数据源地址或凭据格式无效。"; return; }
 
-            _owner.CommitPendingInput();
+            if (!_owner.TryCommitPendingInput()) return;
             var snapshot = session.Snapshot;
             var request = new CancellationTokenSource();
             _reading = request;
@@ -468,6 +480,7 @@ public partial class ExcelEditor
                 source, _destinationSheet, address, _steps);
             try
             {
+                WorkbookDataRefresh.ValidatePrivacy((WorkbookDocument)snapshot.Document, definition, RefreshPrivacy(definition.Id, binding));
                 var plan = await WorkbookConnectorReader.PreviewAsync(snapshot, definition, input, request.Token);
                 request.Token.ThrowIfCancellationRequested();
                 if (_owner.Session != session || session.Snapshot.Revision != snapshot.Revision)
@@ -497,7 +510,7 @@ public partial class ExcelEditor
             if (!CanWrite || _preview is not { } plan || _previewBinding is not { } binding || _owner.Session is not { } session) return;
             try
             {
-                _owner.CommitPendingInput();
+                if (!_owner.TryCommitPendingInput()) return;
                 session.Execute(WorkbookDataConnections.PrepareApply(plan, AcceptDrift, "Desktop"));
                 _boundSources[plan.Definition.Id] = binding;
                 var workbook = (WorkbookDocument)session.Snapshot.Document;
@@ -577,28 +590,39 @@ public partial class ExcelEditor
         private void NotifyConnectionOptions()
         {
             Notify(nameof(SavedVisibility)); Notify(nameof(SavedSourceVersion)); Notify(nameof(AnchorReadOnly)); Notify(nameof(PreviewText));
+            NotifyBinding();
         }
 
         private void Requery()
         {
             Toggle.Requery(); ChooseFile.Requery(); UseSelection.Requery(); Preview.Requery(); Apply.Requery(); Cancel.Requery(); Forget.Requery();
             Steps.Requery();
+            RequeryRefresh();
         }
 
         internal void Close()
         {
             _open = false;
+            if (!_scheduledRead) _refreshReading?.Cancel();
             LoadSource(null);
             Invalidate();
             Notify(nameof(IsOpen)); Notify(nameof(Visibility));
         }
 
-        public void Dispose()
+        internal void ResetSession()
         {
             Close();
-            BindCredential(null);
+            ResetRefresh();
             _boundSources.Clear();
             _bindingSession = null;
+            UpdateChoices([], null);
+        }
+
+        public void Dispose()
+        {
+            ResetSession();
+            _refreshTimer.Tick -= ScheduleTick;
+            BindCredential(null);
         }
 
         private static string DescribeIssue(WorkbookDataDiagnostic issue) =>
@@ -612,7 +636,7 @@ public partial class ExcelEditor
         };
 
         private sealed class SourceBinding(WorkbookDataConnector connector, string location, string sheet, string range, string query,
-            string account, int authentication, string secret)
+            string account, int authentication, string secret, string privacyGroup)
         {
             internal WorkbookDataConnector Connector { get; } = connector;
             internal string Location { get; } = location;
@@ -622,6 +646,7 @@ public partial class ExcelEditor
             internal string Account { get; } = account;
             internal int Authentication { get; } = authentication;
             internal string Secret { get; } = secret;
+            internal string PrivacyGroup { get; } = privacyGroup;
         }
     }
 }

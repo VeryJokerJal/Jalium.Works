@@ -1117,6 +1117,72 @@
       </ControlTemplate>
     </Setter>
   </Style>
+  <Style TargetType="works:WorkbookQueryRefreshPane">
+    <Setter Property="Template">
+      <ControlTemplate TargetType="works:WorkbookQueryRefreshPane">
+        <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="10"
+                Background="{DynamicResource Works.Surface}" Padding="10,7" Margin="0,0,0,12">
+          <StackPanel>
+            <DockPanel>
+              <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" VerticalAlignment="Center"
+                         Text="{Binding DataConnections.RefreshBindingSummary}" Margin="8,0,2,0" />
+              <sdk:WorkButton Style="{StaticResource Works.Nav}" Icon="&#xE72C;" Height="31" Padding="6,0"
+                              Content="{Binding DataConnections.RefreshOptionsLabel}"
+                              Command="{Binding DataConnections.ShowRefresh}" />
+            </DockPanel>
+            <StackPanel Visibility="{Binding DataConnections.RefreshOptionsVisibility}" Margin="0,7,0,0">
+              <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="合并策略" Margin="2,0,0,5" />
+              <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32"
+                        ItemsSource="{Binding DataConnections.RefreshPolicyChoices}"
+                        SelectedIndex="{Binding DataConnections.PrivacyIndex, Mode=TwoWay}"
+                        automation:AutomationProperties.Name="刷新合并策略" />
+              <DockPanel Margin="0,8,0,0">
+                <sdk:WorkButton DockPanel.Dock="Right" Height="32" Margin="7,0,0,0"
+                                Content="{Binding DataConnections.ScheduleAction}"
+                                Command="{Binding DataConnections.ToggleSchedule}" />
+                <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="32"
+                          ItemsSource="{Binding DataConnections.RefreshIntervalChoices}"
+                          SelectedIndex="{Binding DataConnections.RefreshIntervalIndex, Mode=TwoWay}"
+                          automation:AutomationProperties.Name="定时刷新间隔" />
+              </DockPanel>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DataConnections.ScheduleStatusVisibility}"
+                         Text="{Binding DataConnections.ScheduleStatus}" Margin="2,6,0,0" />
+              <UniformGrid Columns="2" Margin="0,8,0,0">
+                <sdk:WorkButton Height="33" Margin="0,0,4,0" Content="预览全部刷新"
+                                Command="{Binding DataConnections.PreviewRefresh}" HorizontalContentAlignment="Center" />
+                <sdk:WorkButton Height="33" Margin="4,0,0,0" Style="{StaticResource Works.Primary}" Content="加载全部"
+                                Command="{Binding DataConnections.CommitRefresh}" HorizontalContentAlignment="Center" />
+              </UniformGrid>
+              <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DataConnections.RefreshStatusVisibility}"
+                         Text="{Binding DataConnections.RefreshStatus}" TextWrapping="Wrap" Margin="2,6,0,0" />
+              <CheckBox Visibility="{Binding DataConnections.RefreshDriftVisibility}" Content="确认本次数据模式变化" Margin="2,8,0,0"
+                        IsChecked="{Binding DataConnections.AcceptRefreshDrift, Mode=TwoWay}" />
+              <sdk:WorkItemsControl ItemsSource="{Binding DataConnections.RefreshRows}" Margin="0,6,0,0"
+                                    Visibility="{Binding DataConnections.RefreshResultsVisibility}"
+                                    automation:AutomationProperties.Name="刷新来源和结果">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="0,1,0,0" Padding="2,6">
+                      <StackPanel>
+                        <DockPanel>
+                          <TextBlock DockPanel.Dock="Right" Style="{StaticResource Works.SecondaryText}" Text="{Binding Source}"
+                                     MaxWidth="140" TextTrimming="CharacterEllipsis" ToolTip="{Binding Source}" Margin="8,0,0,0" />
+                          <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="{Binding Name}"
+                                     TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" />
+                        </DockPanel>
+                        <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Detail}" TextWrapping="Wrap" Margin="0,3,0,0" />
+                      </StackPanel>
+                    </Border>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </sdk:WorkItemsControl>
+            </StackPanel>
+          </StackPanel>
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+
   <Style TargetType="works:WorkbookQueryStepsPane">
     <Setter Property="Template">
       <Setter.Value>
@@ -3772,6 +3838,7 @@
                     <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="34" ItemsSource="{Binding DataConnections.Options}"
                               SelectedIndex="{Binding DataConnections.Selection, Mode=TwoWay}" Margin="0,0,0,10"
                               automation:AutomationProperties.Name="已登记的数据连接" />
+                    <works:WorkbookQueryRefreshPane Visibility="{Binding DataConnections.RefreshVisibility}" />
                     <Border BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" CornerRadius="10"
                             Background="{DynamicResource Works.Paper}" Padding="11" Margin="0,0,0,12">
                       <StackPanel>
@@ -3849,8 +3916,17 @@
                           <ComboBoxItem Content="制表符" Style="{StaticResource Works.ValidationOption}" />
                           <ComboBoxItem Content="竖线" Style="{StaticResource Works.ValidationOption}" />
                         </ComboBox>
+                        <TextBox Style="{StaticResource Works.Field}" Height="32" Margin="0,8,0,0" MaxLength="128"
+                                 Visibility="{Binding DataConnections.RefreshGroupVisibility}" PlaceholderText="输入来源隐私组"
+                                 Text="{Binding DataConnections.PrivacyGroup, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 automation:AutomationProperties.Name="来源隐私组" />
+                        <DockPanel Visibility="{Binding DataConnections.SavedVisibility}" Margin="0,8,0,0">
+                          <sdk:WorkButton DockPanel.Dock="Right" Height="30" Content="更新会话绑定" Command="{Binding DataConnections.BindSource}" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataConnections.SourceBindingSummary}"
+                                     VerticalAlignment="Center" />
+                        </DockPanel>
                         <TextBlock Style="{StaticResource Works.SecondaryText}" Visibility="{Binding DataConnections.SavedVisibility}"
-                                   Text="{Binding DataConnections.SavedSourceVersion}" Margin="0,8,0,0" />
+                                   Text="{Binding DataConnections.SavedSourceVersion}" TextWrapping="Wrap" Margin="0,6,0,0" />
                       </StackPanel>
                     </Border>
                     <TextBlock Style="{StaticResource Works.BodyText}" FontWeight="SemiBold" Text="加载位置" Margin="0,1,0,6" />
