@@ -678,7 +678,12 @@ public static partial class DocumentStore
         if (document is WorkbookDocument ods && format == DocumentFormat.Ods)
             OpenDocumentSpreadsheet.Preview(ods, notices);
         if (document is WorkbookDocument simulations && format is (DocumentFormat.Ods or DocumentFormat.Csv or DocumentFormat.Tsv))
+        {
             WorkbookDataTables.ReportMaterialization(simulations, notices);
+            WorkbookScenarios.ReportMaterialization(simulations, notices);
+        }
+        if (document is WorkbookDocument scenarioBook && format.IsWorkbookPackage())
+            OpenXmlFormat.PreviewScenarioValues(scenarioBook.Sheets, notices);
         if (document is WorkbookDocument widths && widths.Sheets.Any(sheet => !sheet.ColumnWidths.IsEmpty) &&
             (source?.Format == DocumentFormat.Ods && format.IsWorkbookPackage() ||
                 format == DocumentFormat.Ods && source?.Format.IsWorkbookPackage() == true))

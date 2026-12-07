@@ -52,6 +52,11 @@ internal static partial class OpenXmlFormat
         foreach (var sheet in edit.Baseline.Sheets)
         {
             var native = sheets[sheet.Id];
+            if (native.Model.ScenarioSet != sheet.ScenarioSet)
+            {
+                PatchWorksheetScenarios(native.Element, sheet.ScenarioSet);
+                parts[native.Native.Part] = native.Element;
+            }
             if (edit.SharedFormulas.TryGetValue(sheet.Id, out var shared) && !shared.Anchors.IsEmpty)
             {
                 PatchSharedAnchors(native.Data, shared.Anchors, package.Cancellation);

@@ -35,6 +35,12 @@ public sealed record CopyWorksheet(Guid SourceSheetId, Guid NewSheetId, string? 
             Merges = [.. source.Merges.Select(merge => merge with { Id = Identity("merge", merge.Id) })],
             ArrayFormulas = [.. source.ArrayFormulas.Select(array => array with { Id = Identity("array", array.Id) })],
             DataTables = [.. source.DataTables.Select(table => table with { Id = Identity("dataTable", table.Id) })],
+            ScenarioSet = source.ScenarioSet is { } scenarios ? scenarios with
+            {
+                Items = [.. scenarios.Items.Select(item => item with { Id = Identity("scenario", item.Id) })],
+                CurrentId = scenarios.CurrentId is { } current ? Identity("scenario", current) : null,
+                ShownId = scenarios.ShownId is { } shown ? Identity("scenario", shown) : null
+            } : null,
             Charts = [.. source.Charts.Select(chart => chart with
             {
                 Id = Identity("chart", chart.Id),

@@ -118,6 +118,7 @@ public sealed record MoveWorksheetRange(Guid SourceSheetId, CellRange Source, Gu
                 Validations = rules.SequenceEqual(sheet.Validations) ? sheet.Validations : rules,
                 PivotTables = pivots.SequenceEqual(sheet.PivotTables) ? sheet.PivotTables : pivots,
                 Tables = updatedTables.SequenceEqual(sheet.Tables) ? sheet.Tables : updatedTables, SparklineGroups = sparklines };
+            next = WorkbookScenarios.MoveInputs(next, map);
             return WorkbookCharts.RewriteSources(next == sheet ? sheet : next, RewriteLocal);
 
             string RewriteLocal(string formula) => WorkbookReferences.RewriteMove(formula, map, sheet.Name, sheet.Name);

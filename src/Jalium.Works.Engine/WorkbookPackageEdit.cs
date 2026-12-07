@@ -13,7 +13,7 @@ internal sealed record WorkbookPackageEdit(
     WorkbookTablePackageEdit? TableSettings, ImmutableDictionary<Guid, WorkbookSharedFormulaPatch> SharedFormulas,
     ImmutableHashSet<Guid> PrintAreas, ImmutableHashSet<Guid> PrintMedia, ImmutableHashSet<Guid> PrintBreaks,
     WorkbookCalculationMode CalculationMode, bool ManualCalculationStatusChanged,
-    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables)
+    ImmutableDictionary<Guid, WorkbookDataTablePackageEdit> DataTables, ImmutableHashSet<Guid> Scenarios)
 {
     private const int MaximumCalculatedFormulas = 20_000;
 
@@ -88,6 +88,7 @@ internal sealed record WorkbookPackageEdit(
         var printMedia = ImmutableHashSet.CreateBuilder<Guid>();
         var printBreaks = ImmutableHashSet.CreateBuilder<Guid>();
         var dataTables = ImmutableDictionary.CreateBuilder<Guid, WorkbookDataTablePackageEdit>();
+        var scenarios = ImmutableHashSet.CreateBuilder<Guid>();
         var notices = ImmutableArray.CreateBuilder<CompatibilityNotice>();
         var recorded = tables is null ? WorkbookCellEdits.Between(previous, current)?.ToLookup(item => item.SheetId) : null;
         var callableNames = WorkbookCalculation.PotentialCallableNames(current.DefinedNames.Select(item => (item.Name, item.Formula)));
@@ -150,6 +151,7 @@ internal sealed record WorkbookPackageEdit(
                 ColumnWidths = baseline.ColumnWidths, ManuallyHiddenRows = baseline.ManuallyHiddenRows,
                 ManuallyHiddenColumns = baseline.ManuallyHiddenColumns, Charts = projected.Charts,
                 Drawings = baseline.Drawings, DrawingPassthrough = baseline.DrawingPassthrough, DataTables = baseline.DataTables,
+                ScenarioSet = baseline.ScenarioSet,
                 PrintSettings = patchPrinting ? projected.PrintSettings : sheet.PrintSettings } != projected ||
                 WorkbookGridPatch.Create(projected, sheet) is not { } grid)
                 return null;
@@ -159,6 +161,16 @@ internal sealed record WorkbookPackageEdit(
                 : [.. recorded[sheet.Id].SelectMany(item => item.Addresses).Distinct()
                     .Where(address => baseline.Cells.GetValueOrDefault(address) != sheet.Cells.GetValueOrDefault(address))];
             bool changedDataTables = !baseline.DataTables.AsSpan().SequenceEqual(sheet.DataTables.AsSpan());
+            if (baseline.ScenarioSet != sheet.ScenarioSet)
+            {
+                if (!source.Worksheets.TryGetValue(sheet.Id, out var scenarioSheet) || !scenarioSheet.CanPatchScenarios)
+                {
+                    blocked = Loss("XLS-PACKAGE-SCENARIO", sheet.Name, "源工作表包含无法安全替换的原生方案。可将方案编辑另存为兼容副本。");
+                    return null;
+                }
+                scenarios.Add(sheet.Id);
+                OpenXmlFormat.PreviewScenarioValues([sheet], notices);
+            }
             if (addresses.IsEmpty && grid.IsEmpty && !changedDataTables) continue;
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
             {
@@ -262,7 +274,7 @@ internal sealed record WorkbookPackageEdit(
         }
         if ((changed.Count == 0 && grids.Count == 0 && tables is null && printAreas.Count == 0 &&
             printMedia.Count == 0 && printBreaks.Count == 0 && current.DataModel == previous.DataModel &&
-            !policyChanged && !manualCalculationStatusChanged && dataTables.Count == 0) || rebuildFormulas) return null;
+            !policyChanged && !manualCalculationStatusChanged && dataTables.Count == 0 && scenarios.Count == 0) || rebuildFormulas) return null;
         if (stylesChanged && !source.CanChangeStyles)
         {
             blocked = Loss("XLS-PACKAGE-STYLE-TABLE", source.StylesPart ?? "单元格格式", "源样式表无法安全扩展。格式编辑需要另存副本。");
@@ -296,7 +308,7 @@ internal sealed record WorkbookPackageEdit(
             notices.Add(OpenXmlFormat.CustomWorksheetPaperNotice());
         return new(changed.ToImmutable(), grids.ToImmutable(), Math.Max(0, formulaCount), needsRecalculation, stylesChanged, formulasChanged,
             updateCaches, notices.ToImmutable(), tables, shared.ToImmutable(), printAreas.ToImmutable(), printMedia.ToImmutable(),
-            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable());
+            printBreaks.ToImmutable(), current.CalculationMode, manualCalculationStatusChanged, dataTables.ToImmutable(), scenarios.ToImmutable());
     }
 
     private static bool CanPatchDataTables(WorksheetPackageLayout native, WorkbookDataTablePackageEdit edit)

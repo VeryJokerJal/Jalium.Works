@@ -66,7 +66,7 @@ public partial class ExcelEditor
             tools.Names.Close(); tools.Validation.Close(); tools.Conditions.Close(); tools.Filters.Close();
             tools.Tables.Close(); tools.Pivots.Close(); tools.Print.Close(); tools.Cleanup.Close(); tools.Charts.Close();
             tools.CloseAnnotations(); tools.Audit.Close(); tools.Outline.Close(); tools.GoalSeek.Close();
-            tools.ArrayFormulas.Close(); tools.Sparklines.Close(); tools.ExternalLinks.Close(); tools.Calculation.Close();
+            tools.ArrayFormulas.Close(); tools.Sparklines.Close(); tools.ExternalLinks.Close(); tools.Calculation.Close(); tools.Scenarios.Close();
             IsOpen = true;
             UseGridSelection();
         }

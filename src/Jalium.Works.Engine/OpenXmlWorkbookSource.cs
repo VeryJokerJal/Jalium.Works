@@ -15,7 +15,7 @@ internal sealed record WorksheetPackageLayout(string Part, bool OrderedCoordinat
     ImmutableHashSet<CellAddress> ModeledDataTables, bool UnmodeledCells,
     bool OrderedColumnRanges, bool UnmodeledRowFilters, bool NativeAdvancedFilter, bool DefaultRowsHidden, bool CanUpdateManualVisibility,
     WorksheetStructureSource Structure, WorksheetSharedFormulas SharedFormulas, bool CanPatchPrintAreas, bool CanPatchPrintMedia,
-    bool CanPatchRowBreaks, bool CanPatchColumnBreaks);
+    bool CanPatchRowBreaks, bool CanPatchColumnBreaks, bool CanPatchScenarios);
 
 internal static partial class OpenXmlFormat
 {
@@ -67,7 +67,7 @@ internal static partial class OpenXmlFormat
 
         internal void ReadSheet(Guid id, string part, XElement sheet, ImmutableArray<WorkbookTable> tables, IReadOnlySet<int> richStrings,
             ImmutableHashSet<CellAddress> unsupportedRichText, IReadOnlySet<CellAddress> readableDynamicFormulas,
-            ImmutableArray<WorksheetDataTable> dataTables, bool unmodeledRowFilters,
+            ImmutableArray<WorksheetDataTable> dataTables, bool canPatchScenarios, bool unmodeledRowFilters,
             WorksheetSharedFormulas sharedFormulas,
             bool canPatchPrintAreas)
         {
@@ -141,14 +141,14 @@ internal static partial class OpenXmlFormat
                 _structureReferenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的单元格坐标无法确定。");
             var manualParts = package.RelatedParts(part, OutlineManualVisibilityRelationship).Take(2).ToArray();
             var structure = ReadWorksheetStructure(package, part, sheet, tables, lastRow, lastNativeColumn, manualParts,
-                ref _structureReferenceBlock);
+                canPatchScenarios, ref _structureReferenceBlock);
             _sheets.Add(id, new(part, ordered, protectedCells.ToImmutable(), richText.ToImmutable(), unsupportedRichText, ranges.ToImmutable(),
                 modeledDynamic.ToImmutable(), modeledDataTables.ToImmutable(), unmodeledCells, OrderedNativeColumnRanges(sheet), unmodeledRowFilters,
                 Child(sheet, "autoFilter") is null && Child(sheet, "sheetPr") is { } properties && Flag(properties, "filterMode"),
                 Child(sheet, "sheetFormatPr") is { } format && Flag(format, "zeroHeight"),
                 manualParts.Length == 0 || manualParts is [var state] && package.TryXml(state)?.Name == OutlineVisibility + "manualVisibility",
                 structure, sharedFormulas, canPatchPrintAreas, CanPatchWorksheetPaper(sheet),
-                CanPatchWorksheetBreaks(sheet, rows: true), CanPatchWorksheetBreaks(sheet, rows: false)));
+                CanPatchWorksheetBreaks(sheet, rows: true), CanPatchWorksheetBreaks(sheet, rows: false), canPatchScenarios));
         }
     }
 

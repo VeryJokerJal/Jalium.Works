@@ -41,11 +41,12 @@ internal static partial class OpenXmlFormat
 
     private static WorksheetStructureSource ReadWorksheetStructure(PackageReader package, string part, XElement sheet,
         ImmutableArray<WorkbookTable> tables, int lastRow, int lastColumn, IReadOnlyList<string> manualParts,
-        ref CompatibilityNotice? referenceBlock)
+        bool modeledScenarios, ref CompatibilityNotice? referenceBlock)
     {
         var ns = sheet.Name.Namespace;
         CompatibilityNotice? gridBlock = null;
         if (sheet.Elements().FirstOrDefault(element => !(element.Name == ns + "extLst" && ContainsOnlyWorksheetPaperExtension(element)) &&
+            !(modeledScenarios && element.Name == ns + "scenarios") &&
             (element.Name.Namespace != ns || element.Name.LocalName is not
             ("sheetPr" or "dimension" or "sheetViews" or "sheetFormatPr" or "cols" or "sheetData" or "sheetCalcPr" or
              "sheetProtection" or "mergeCells" or "dataValidations" or "conditionalFormatting" or "phoneticPr" or
@@ -62,7 +63,8 @@ internal static partial class OpenXmlFormat
             gridBlock ??= WorkbookStructureSave.BlockGrid(part, "源工作表关联含有需要保留坐标的其它部件。");
         if (sheet.Elements().Any(element => !(element.Name == ns + "extLst" && ContainsOnlyWorksheetPaperExtension(element)) &&
             (element.Name.Namespace != ns || element.Name.LocalName is
-            "extLst" or "dataConsolidate" or "scenarios" or "customSheetViews" or "oleObjects" or "controls")) ||
+            "extLst" or "dataConsolidate" or "customSheetViews" or "oleObjects" or "controls" ||
+            !modeledScenarios && element.Name == ns + "scenarios")) ||
             relationshipTypes.Any(type => type is "pivotTable" or "queryTable" or "control" or "chartEx") ||
             Items(Child(sheet, "hyperlinks"), "hyperlink").Any(link => Attr(link, "location") is not null))
             referenceBlock ??= WorkbookStructureSave.BlockReference(part, "源工作表的扩展、表格或内部链接可能引用其它工作表。");

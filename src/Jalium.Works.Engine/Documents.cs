@@ -459,6 +459,8 @@ public sealed record Worksheet(Guid Id, string Name, ImmutableDictionary<CellAdd
         get => _dataTables;
         init => _dataTables = value.IsDefault ? [] : value;
     }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public WorksheetScenarioSet? ScenarioSet { get; init; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ImmutableArray<WorkbookPivotTable> PivotTables { get; init; } = [];
     public ImmutableArray<WorksheetChart> Charts { get; init; } = [];

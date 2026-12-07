@@ -87,7 +87,7 @@ public partial class ExcelEditor
             tools.Names.Close(); tools.Validation.Close(); tools.Conditions.Close(); tools.Filters.Close();
             tools.Tables.Close(); tools.Pivots.Close(); tools.Print.Close(); tools.Cleanup.Close(); tools.Charts.Close();
             tools.CloseAnnotations(); tools.Audit.Close(); tools.Outline.Close(); tools.ArrayFormulas.Close();
-            tools.Sparklines.Close();
+            tools.Sparklines.Close(); tools.Scenarios.Close();
             Target = grid.Anchor.ToString();
             Input = Desired = "";
             IsOpen = true;

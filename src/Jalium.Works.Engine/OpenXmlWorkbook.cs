@@ -79,7 +79,7 @@ internal static partial class OpenXmlFormat
         var pivotCharts = new PivotChartImport();
         long sharedFormulaCharacters = PackageReader.MaximumPatchedPartBytes;
         int totalArrays = 0, totalArrayCells = 0;
-        int totalDataTables = 0, totalDataTableCells = 0;
+        int totalDataTables = 0, totalDataTableCells = 0, totalScenarios = 0;
         foreach (var item in Items(Child(main, "sheets"), "sheet"))
         {
             package.CheckCancellation();
@@ -270,6 +270,7 @@ internal static partial class OpenXmlFormat
             if (state is not (null or "visible" or "hidden" or "veryHidden") ||
                 tab is not null && tabColor is null && !WorkbookColors.IsAutomatic(tab))
                 notices.Add(Loss("XLS-SHEET-TAB", sheetPart, "部分工作表标签颜色或可见状态无法读取。"));
+            var scenarios = ReadWorksheetScenarios(package, sheet, sheets.Count, sheetPart, ref totalScenarios, notices, out bool canPatchScenarios);
             var modeledSheet = new Worksheet(sheetId, sheetName, cells.ToImmutable())
             {
                 Visibility = state switch { "hidden" => WorksheetVisibility.Hidden, "veryHidden" => WorksheetVisibility.VeryHidden, _ => WorksheetVisibility.Visible },
@@ -293,6 +294,7 @@ internal static partial class OpenXmlFormat
                 Tables = nativeTables,
                 ArrayFormulas = legacyArrays,
                 DataTables = modeledDataTables,
+                ScenarioSet = scenarios,
                 Charts = worksheetDrawing.Charts,
                 Drawings = worksheetDrawing.Drawings,
                 DrawingPassthrough = worksheetDrawing.Passthrough,
@@ -311,7 +313,7 @@ internal static partial class OpenXmlFormat
             }
             sheets.Add(modeledSheet);
             inspector?.ReadSheet(sheetId, sheetPart, sheet, modeledSheet.Tables, richStrings, unsupportedRichText.ToImmutable(), dynamicCaches.Anchors.Keys.ToHashSet(),
-                modeledDataTables,
+                modeledDataTables, canPatchScenarios,
                 notices.Skip(firstNotice).Any(notice => notice.Code == "XLS-AUTOFILTER"), sharedFormulas,
                 CanPatchWorksheetPrintAreas(main, printNames[scopes.Count], sheetName));
             if (bindsVba) vbaBindings.Add(sheetId, new(modeledSheet.Kind, Attr(Child(sheet, "sheetPr"), "codeName")));
@@ -557,6 +559,9 @@ internal static partial class OpenXmlFormat
             foreach (var legacy in sheet.ArrayFormulas) package.Identity($"cse:{i}:{legacy.Anchor}", legacy.Id);
             var dataTableCells = DataTableOutputCells(sheet.DataTables);
             foreach (var table in sheet.DataTables) package.Identity($"dataTable:{i}:{table.Output.Start}", table.Id);
+            if (sheet.ScenarioSet is { } scenarios)
+                for (int index = 0; index < scenarios.Items.Length; index++)
+                    package.Identity(ScenarioKey(i, index), scenarios.Items[index].Id);
             writeDynamicMetadata |= spills.Count > 0;
             var rows = WorksheetRowsForExport(sheet, visibility.HiddenRows, rowOutline,
                 spillDestinations.Union(legacyDestinations).Union(dataTableCells.Keys).ToHashSet()).Select(row =>
@@ -645,6 +650,7 @@ internal static partial class OpenXmlFormat
                 WriteWorksheetColumns(columns, columnOutline, sheet.ColumnWidths),
                 new XElement(S + "sheetData", rows),
                 WriteWorksheetProtection(sheet.Protection), WriteEditableRanges(sheet.EditableRanges),
+                WriteWorksheetScenarios(S, sheet.ScenarioSet),
                 WriteWorksheetFilter(sheet.AutoFilter, calculation, sheet.Id, filterDifferential),
                 WriteWorksheetSort(sheet.SortState, sortDifferential), WriteMerges(package, sheet.Merges, i),
                 WriteConditionalFormats(package, sheet.ConditionalFormats, i, differential), WriteValidations(package, sheet.Validations, i),

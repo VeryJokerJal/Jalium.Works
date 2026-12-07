@@ -292,6 +292,31 @@ var results = await session.CalculateAsync(worksheetId, table.Output, cancellati
 
 模拟输入只用于隔离的计算快照。结果格支持格式编辑、查询和复制为值，输入与结果关系可通过桌面面板或命令修改。删除运算表会保留标题及单元格格式，操作可撤销。XLSX 使用原生 `dataTable` 公式区域，JWORK 另外保存缓存来源与修订。ODS、XLS 和分隔文本输出显示值，保存预览会列出差异。 [Excel 模拟运算表布局](https://support.microsoft.com/en-us/excel/calculate-multiple-results-by-using-a-data-table)
 
+### Excel 方案管理器
+
+`ExcelSdk.SetScenario` 保存工作表内的命名输入集。每个方案最多包含 32 个输入格，可使用数值、布尔值、文本、空白或错误值。添加备注后，方案可通过 `GetScenarios` 查询，也可重命名、编辑输入或删除。
+
+```csharp
+var demand = new CellAddress(1, 0); // A2
+var price = new CellAddress(1, 1);  // B2
+var growth = new WorksheetScenario(Guid.NewGuid(), "增长方案",
+    [new(demand, FormulaValue.Numeric(12)), new(price, FormulaValue.Numeric(25))]);
+var conservative = new WorksheetScenario(Guid.NewGuid(), "保守方案",
+    [new(demand, FormulaValue.Numeric(6)), new(price, FormulaValue.Numeric(18))]);
+ExcelSdk.SetScenario(session, worksheetId, growth);
+ExcelSdk.SetScenario(session, worksheetId, conservative);
+
+var preview = await ExcelSdk.PreviewScenarioSummaryAsync(session, worksheetId,
+    [growth.Id, conservative.Id], [new(worksheetId, new CellAddress(1, 3))],
+    cancellationToken: cancellationToken);
+var comparison = preview.Summary.Rows;
+ExcelSdk.InsertScenarioSummary(session, preview);
+```
+
+`PreviewScenarioSummaryAsync` 对同一修订的当前值与选定方案分别试算。结果格可以引用同一工作簿的其他工作表。取消试算会丢弃比较数据，工作簿的编辑记录与计算缓存只在实际提交编辑时更新。`InsertScenarioSummary` 把比较表作为静态工作表加入原会话，原工作簿修订发生变化后需重新试算。`ExcelSdk.ApplyScenario` 可显式写入保存的输入，整组输入支持一次撤销。
+
+XLSX 保存 Excel 原生方案、输入、备注及上次应用的方案。JWORK 保留类型化输入值。Excel 的原生方案会将数字或布尔字样的文本转型，遇到这种文本时，兼容性预览会提示使用 JWORK。向带有特殊原生样式的工作簿添加摘要后，桌面端可能提示另存兼容副本。 [Excel 方案与摘要](https://support.microsoft.com/en-us/excel/switch-between-various-sets-of-values-by-using-scenarios)
+
 ### Excel 命名区域与公式
 
 相对和混合 A1 地址随公式所在单元格解析。SDK 的 `WorkbookDefinedName.Formula` 和原生 XLSX 以 A1 为基准保存定义。可使用 `WorkbookReferences.RebaseDefinedNameFormula` 在编辑锚点与 A1 之间转换。多区域名称可由 `SUM`、`COUNT`、`SUBTOTAL` 等函数聚合，也可用 `AREAS` 计数或让 `INDEX` 的第四个参数选区。区域的先后及重叠随引用保留。 [Excel 名称管理器](https://support.microsoft.com/en-us/excel/use-the-name-manager-in-excel)

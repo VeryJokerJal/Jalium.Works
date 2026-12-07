@@ -147,6 +147,7 @@ internal sealed class WorkbookRangeMovePlan(MoveWorkbookRange command, WorkbookD
                     Merges = KeepOriginal(sheet.Merges, merges), ArrayFormulas = KeepOriginal(sheet.ArrayFormulas, arrays),
                     ConditionalFormats = conditions, Validations = validations, Tables = KeepOriginal(sheet.Tables, tables)
                 };
+                if (selected && !receiving) updated = WorkbookScenarios.MoveInputs(updated, map);
                 return WorkbookCharts.RewriteSources(updated == sheet ? sheet : updated, Rewrite);
             }
         }

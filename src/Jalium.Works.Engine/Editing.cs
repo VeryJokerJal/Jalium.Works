@@ -90,6 +90,9 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonDerivedType(typeof(SetWorksheetArrayFormula), "setWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorksheetDataTable), "setWorksheetDataTable")]
 [JsonDerivedType(typeof(DeleteWorksheetDataTable), "deleteWorksheetDataTable")]
+[JsonDerivedType(typeof(SetWorksheetScenario), "setWorksheetScenario")]
+[JsonDerivedType(typeof(DeleteWorksheetScenario), "deleteWorksheetScenario")]
+[JsonDerivedType(typeof(ApplyWorksheetScenario), "applyWorksheetScenario")]
 [JsonDerivedType(typeof(DeleteWorksheetArrayFormula), "deleteWorksheetArrayFormula")]
 [JsonDerivedType(typeof(SetWorkbookLegacyIntersection), "setWorkbookLegacyIntersection")]
 [JsonDerivedType(typeof(ChangeWorkbookExternalLinkTarget), "changeWorkbookExternalLinkTarget")]
@@ -1075,6 +1078,7 @@ internal static class DocumentValidation
         WorkbookTables.Validate(sheets);
         WorkbookLegacyArrays.Validate(sheets);
         WorkbookDataTables.Validate(sheets);
+        WorkbookScenarios.Validate(sheets);
         WorkbookPivots.Validate(sheets);
         WorkbookCharts.Validate(sheets);
         WorksheetDrawings.Validate(sheets);

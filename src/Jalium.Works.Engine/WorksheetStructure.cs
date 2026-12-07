@@ -178,7 +178,8 @@ internal readonly record struct WorksheetStructureChange(WorksheetAxis Axis, int
         revised = WorkbookSparklines.Rebase(revised, edited.Id, change);
         if (!moveCells) return revised;
         revised = WorksheetNotes.Rebase(WorksheetDrawings.Rebase(source, WorkbookCharts.Rebase(source, revised, this), this), this);
-        return WorkbookDataTables.Rebase(WorkbookLegacyArrays.Rebase(revised, this), this);
+        revised = WorkbookDataTables.Rebase(WorkbookLegacyArrays.Rebase(revised, this), this);
+        return WorkbookScenarios.Rebase(revised, this);
     }
 
     private ImmutableDictionary<int, double> MoveAxisSizes(ImmutableDictionary<int, double> sizes)

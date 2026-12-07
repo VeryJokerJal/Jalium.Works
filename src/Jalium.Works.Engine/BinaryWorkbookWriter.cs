@@ -10,6 +10,7 @@ internal static partial class BinaryWorkbook
     internal static bool Preview(WorkbookDocument book, ImmutableArray<CompatibilityNotice>.Builder notices)
     {
         WorkbookDataTables.ReportMaterialization(book, notices);
+        WorkbookScenarios.ReportMaterialization(book, notices);
         var styles = new BinaryWorkbookWriteStyles(book);
         var links = new BiffFormulaLinks(book);
         bool blocked = false;

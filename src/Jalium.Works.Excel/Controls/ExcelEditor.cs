@@ -98,6 +98,11 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(WorkbookCalculationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ArrayFormulaTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DataTableTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ScenarioTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ScenarioInputRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ScenarioChoice))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ScenarioSummaryRow))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ScenarioSummaryValue))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(SparklineTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DrawingEntry))]
@@ -190,6 +195,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Calculation.Refresh();
         _tools.ArrayFormulas.Refresh();
         _tools.DataTables.Refresh();
+        _tools.Scenarios.Refresh(snapshot);
         _tools.Sparklines.Refresh();
         _tools.Charts.Refresh();
         _tools.Drawings.Refresh();
@@ -222,6 +228,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Calculation.Close();
         _tools.ArrayFormulas.Close();
         _tools.DataTables.Close();
+        _tools.Scenarios.Close();
         _tools.Sparklines.Close();
         _tools.Slicers.Close();
         _tools.Charts.ResetSheet();
@@ -314,6 +321,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.Decoration.Close();
         _tools.FontStyles.Close();
         BindGrid(resetView: true);
+        if (ActiveSheet is { } active) _tools.Scenarios.Sync(active);
         _tools.RefreshSheets(workbook.Sheets, _selectedSheet);
         _tools.Conditions.Refresh();
         _tools.Filters.Refresh();
@@ -555,6 +563,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.PivotCharts.Refresh();
         _tools.ArrayFormulas.Sync(sheet, grid.Anchor, selected);
         _tools.DataTables.Sync(sheet, grid.Anchor, selected);
+        _tools.Scenarios.Sync(sheet);
         _tools.Sparklines.Sync(sheet, grid.Anchor, selected);
         _tools.Protection.Refresh();
         _tools.Notes.Refresh(sheet, grid.Anchor);
@@ -900,6 +909,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         _tools.DataConnections.Dispose();
         _tools.DataModel.Close();
         _tools.GoalSeek.Dispose();
+        _tools.Scenarios.Dispose();
         _tools.Calculation.Dispose();
         _tools.Validation.Dispose();
         _tools.Filters.Dispose();
@@ -964,6 +974,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             Calculation = new WorkbookCalculationTools(owner);
             ArrayFormulas = new ArrayFormulaTools(owner);
             DataTables = new DataTableTools(owner);
+            Scenarios = new ScenarioTools(owner);
             Sparklines = new SparklineTools(owner);
             Drawings = new DrawingTools(owner);
             NumberFormats = new NumberFormatTools(owner);
@@ -1036,6 +1047,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
         public WorkbookCalculationTools Calculation { get; }
         public ArrayFormulaTools ArrayFormulas { get; }
         public DataTableTools DataTables { get; }
+        public ScenarioTools Scenarios { get; }
         public SparklineTools Sparklines { get; }
         public DrawingTools Drawings { get; }
         public NumberFormatTools NumberFormats { get; }
@@ -1145,6 +1157,7 @@ public partial class ExcelEditor : DocumentPane, ICellGridEditHost
             GoalSeek.Requery();
             Calculation.Refresh();
             DataTables.Refresh();
+            Scenarios.Refresh();
             ArrayFormulas.Refresh();
             Sparklines.Refresh();
             Slicers.Toggle.Requery();

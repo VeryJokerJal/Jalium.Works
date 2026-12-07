@@ -1407,6 +1407,8 @@
                   <StackPanel Style="{StaticResource Works.ToolbarGroup}">
                     <sdk:WorkButton Height="30" Padding="9,0" Content="模拟运算表" IsCurrent="{Binding DataTables.IsOpen}"
                                     Command="{Binding DataTables.Toggle}" AccessibleName="打开模拟运算表" />
+                    <sdk:WorkButton Height="30" Padding="9,0" Content="方案管理器" IsCurrent="{Binding Scenarios.IsOpen}"
+                                    Command="{Binding Scenarios.Toggle}" AccessibleName="打开方案管理器" />
                   </StackPanel>
                 </WrapPanel>
                 <WrapPanel ItemHeight="34" Visibility="{Binding FormulaTools}">
@@ -3730,6 +3732,138 @@
                                       AccessibleName="重算包含模拟运算表的工作表" />
                     </DockPanel>
                     <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding DataTables.Status}" TextWrapping="Wrap" Margin="0,10,0,0" />
+                  </StackPanel>
+                </ScrollViewer>
+              </DockPanel>
+            </Border>
+            <Border DockPanel.Dock="Right" Width="348" Visibility="{Binding Scenarios.Visibility}"
+                    Background="{DynamicResource Works.Surface}" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1,0,0,0">
+              <DockPanel Margin="16" LastChildFill="True">
+                <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12" LastChildFill="True">
+                  <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.IconButton}" Width="31" Icon="&#xE711;"
+                                  Command="{Binding Scenarios.Toggle}" AccessibleName="关闭方案管理器" />
+                  <TextBlock Style="{StaticResource Works.SectionTitle}" Text="方案管理器" FontSize="17" VerticalAlignment="Center" />
+                </DockPanel>
+                <Border DockPanel.Dock="Top" Background="{DynamicResource Works.GreenTint}" CornerRadius="9" Padding="3" Margin="0,0,0,14">
+                  <Grid>
+                    <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                    <sdk:WorkButton Height="31" Content="命名方案" Command="{Binding Scenarios.ManageTab}"
+                                    IsCurrent="{Binding Scenarios.IsManaging}" AccessibleName="管理命名方案" />
+                    <sdk:WorkButton Grid.Column="1" Height="31" Content="试算摘要" Command="{Binding Scenarios.SummaryTab}"
+                                    IsCurrent="{Binding Scenarios.IsSummary}" AccessibleName="试算方案摘要" />
+                  </Grid>
+                </Border>
+                <TextBlock DockPanel.Dock="Bottom" Style="{StaticResource Works.SecondaryText}" Text="{Binding Scenarios.Status}"
+                           TextWrapping="Wrap" Margin="0,9,0,0" automation:AutomationProperties.Name="方案状态" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                  <StackPanel>
+                    <StackPanel Visibility="{Binding Scenarios.ManageVisibility}">
+                      <DockPanel Margin="0,0,0,8" LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="35" Content="新建" Command="{Binding Scenarios.New}"
+                                        Margin="7,0,0,0" AccessibleName="新建命名方案" />
+                        <ComboBox Style="{StaticResource Works.ValidationSelect}" Height="35" PlaceholderText="选择已保存的方案"
+                                  ItemsSource="{Binding Scenarios.Names}" SelectedIndex="{Binding Scenarios.SelectedIndex, Mode=TwoWay}"
+                                  automation:AutomationProperties.Name="已保存的方案" />
+                      </DockPanel>
+                      <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Scenarios.LastShown}" TextTrimming="CharacterEllipsis" Margin="0,0,0,9" />
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="方案名称" Margin="0,0,0,5" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="36" Text="{Binding Scenarios.DraftName, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding Scenarios.FieldsReadOnly}" PlaceholderText="例如 增长方案" MaxLength="255"
+                               automation:AutomationProperties.Name="方案名称" />
+                      <TextBox Style="{StaticResource Works.Field}" Height="34" Margin="0,7,0,12"
+                               Text="{Binding Scenarios.Comment, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding Scenarios.FieldsReadOnly}" PlaceholderText="备注（可选）" MaxLength="255"
+                               automation:AutomationProperties.Name="方案备注" />
+                      <DockPanel Margin="0,0,0,8" LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="32" Content="使用选区" Command="{Binding Scenarios.CaptureInputs}"
+                                        AccessibleName="从选区采集方案输入格" ToolTip="从工作表采集至多 32 个输入格" />
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="输入格" />
+                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Scenarios.InputCount}" Margin="8,0,0,0" />
+                        </StackPanel>
+                      </DockPanel>
+                      <sdk:WorkItemsControl ItemsSource="{Binding Scenarios.Inputs}">
+                        <sdk:WorkItemsControl.ItemTemplate>
+                          <DataTemplate>
+                            <Grid Margin="0,0,0,5">
+                              <Grid.ColumnDefinitions><ColumnDefinition Width="82" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                              <Border CornerRadius="6" Background="{DynamicResource Works.GreenTint}" Margin="0,0,6,0" Padding="8,0">
+                                <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Address}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                              </Border>
+                              <TextBox Grid.Column="1" Style="{StaticResource Works.Field}" Height="34" PlaceholderText="空白" MaxLength="255"
+                                       Text="{Binding Value, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding IsReadOnly}"
+                                       automation:AutomationProperties.Name="{Binding Address}" />
+                            </Grid>
+                          </DataTemplate>
+                        </sdk:WorkItemsControl.ItemTemplate>
+                      </sdk:WorkItemsControl>
+                      <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Margin="0,9,0,7" Content="保存方案"
+                                      Command="{Binding Scenarios.Save}" AccessibleName="保存命名方案" />
+                      <Grid Visibility="{Binding Scenarios.SavedVisibility}">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <sdk:WorkButton Style="{StaticResource Works.Outline}" Height="34" Content="应用输入" Command="{Binding Scenarios.Apply}"
+                                        AccessibleName="应用已保存的方案输入" ToolTip="将此方案的输入写入工作表" />
+                        <sdk:WorkButton Grid.Column="1" Height="34" Margin="7,0,0,0" Content="删除" Command="{Binding Scenarios.Delete}"
+                                        AccessibleName="删除命名方案" />
+                      </Grid>
+                    </StackPanel>
+                    <StackPanel Visibility="{Binding Scenarios.SummaryVisibility}">
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="参与比较的方案" Margin="0,0,0,5" />
+                      <ScrollViewer MaxHeight="145" Margin="0,0,0,12" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <sdk:WorkItemsControl ItemsSource="{Binding Scenarios.Choices}">
+                          <sdk:WorkItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <CheckBox Content="{Binding Name}" IsChecked="{Binding Included, Mode=TwoWay}" Margin="0,2"
+                                        automation:AutomationProperties.Name="{Binding Name}" />
+                            </DataTemplate>
+                          </sdk:WorkItemsControl.ItemTemplate>
+                        </sdk:WorkItemsControl>
+                      </ScrollViewer>
+                      <TextBlock Style="{StaticResource Works.GroupLabel}" Text="结果格（可选）" Margin="0,0,0,5" />
+                      <DockPanel Margin="0,0,0,10" LastChildFill="True">
+                        <sdk:WorkButton DockPanel.Dock="Right" Height="35" Content="使用选区" Margin="7,0,0,0"
+                                        Command="{Binding Scenarios.CaptureResults}" AccessibleName="使用选区作为方案结果格" />
+                        <TextBox Style="{StaticResource Works.Field}" Height="35" Text="{Binding Scenarios.ResultCells, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                 PlaceholderText="D4, F7:F9" MaxLength="4096" automation:AutomationProperties.Name="方案结果格" />
+                      </DockPanel>
+                      <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <sdk:WorkButton Style="{StaticResource Works.Primary}" Height="36" Content="比较方案" Command="{Binding Scenarios.Compare}"
+                                        AccessibleName="计算方案摘要" />
+                        <sdk:WorkButton Grid.Column="1" Height="36" Margin="7,0,0,0" Content="取消" Command="{Binding Scenarios.Cancel}"
+                                        Visibility="{Binding Scenarios.ComparingVisibility}" AccessibleName="取消方案试算" />
+                      </Grid>
+                      <StackPanel Visibility="{Binding Scenarios.PreviewVisibility}" Margin="0,14,0,0">
+                        <DockPanel Margin="0,0,0,9" LastChildFill="True">
+                          <sdk:WorkButton DockPanel.Dock="Right" Style="{StaticResource Works.Outline}" Height="32" Margin="7,0,0,0" Content="添加工作表"
+                                          Command="{Binding Scenarios.InsertSummary}" AccessibleName="添加方案摘要工作表" />
+                          <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Scenarios.PreviewCaption}"
+                                     TextWrapping="Wrap" VerticalAlignment="Center" />
+                        </DockPanel>
+                        <sdk:WorkItemsControl ItemsSource="{Binding Scenarios.Rows}">
+                          <sdk:WorkItemsControl.ItemTemplate>
+                            <DataTemplate>
+                              <Border CornerRadius="9" BorderBrush="{DynamicResource Works.Line}" BorderThickness="1" Margin="0,0,0,7" Padding="10,8">
+                                <StackPanel>
+                                  <TextBlock Style="{StaticResource Works.GroupLabel}" Text="{Binding Label}" Margin="0,0,0,5" />
+                                  <sdk:WorkItemsControl ItemsSource="{Binding Values}">
+                                    <sdk:WorkItemsControl.ItemTemplate>
+                                      <DataTemplate>
+                                        <Grid Margin="0,2">
+                                          <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                          <TextBlock Style="{StaticResource Works.SecondaryText}" Text="{Binding Name}" Margin="0,0,6,0" TextTrimming="CharacterEllipsis" />
+                                          <TextBlock Grid.Column="1" Text="{Binding Value}" TextAlignment="Right" TextTrimming="CharacterEllipsis" />
+                                        </Grid>
+                                      </DataTemplate>
+                                    </sdk:WorkItemsControl.ItemTemplate>
+                                  </sdk:WorkItemsControl>
+                                </StackPanel>
+                              </Border>
+                            </DataTemplate>
+                          </sdk:WorkItemsControl.ItemTemplate>
+                        </sdk:WorkItemsControl>
+                      </StackPanel>
+                    </StackPanel>
                   </StackPanel>
                 </ScrollViewer>
               </DockPanel>

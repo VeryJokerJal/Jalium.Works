@@ -17,11 +17,12 @@ internal static partial class OpenXmlFormat
         var workbook = package.Xml(workbookPart, mainDocument: true);
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        string? identities = null;
         if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
         if (structure is not null && layout is not null)
         {
             PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
-            string identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             PatchStructureTables(package, original, structure.Baseline, layout, parts, identities);
         }
         if (edit is not null && layout is not null)
@@ -48,7 +49,7 @@ internal static partial class OpenXmlFormat
                 parts[workbookPart] = workbook;
             if (structure is null)
             {
-                string identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+                identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
                 if (!edit.DataTables.IsEmpty)
                 {
                     var map = PackageXml(package, parts, identities);
@@ -60,6 +61,14 @@ internal static partial class OpenXmlFormat
         }
         if (structure is not null || edit is not null)
         {
+            if (structure is not null || edit?.Scenarios.IsEmpty == false)
+            {
+                identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+                var map = PackageXml(package, parts, identities);
+                for (int index = 0; index < document.Sheets.Length; index++)
+                    if (original.Sheets[index].ScenarioSet != document.Sheets[index].ScenarioSet)
+                        PatchScenarioIdentities(map, index, document.Sheets[index].ScenarioSet);
+            }
             if (structure is not null || edit?.ChangeCalculationChain == true)
                 RemoveCalculationChain(package, workbookPart, parts, deleted);
             if (structure is not null && layout is not null)
@@ -105,6 +114,8 @@ internal static partial class OpenXmlFormat
             if (tableEdit is null && edit.UpdateFormulaCaches && document.CalculationMode == WorkbookCalculationMode.Automatic &&
                 !sheet.DataTables.IsEmpty)
                 tableEdit = new(original.Sheets[index].DataTables, sheet.DataTables);
+            if (edit.Scenarios.Contains(sheet.Id) && source.Worksheets.TryGetValue(sheet.Id, out var scenarioSheet))
+                PatchWorksheetScenarios(PackageXml(package, parts, scenarioSheet.Part), sheet.ScenarioSet);
             if (addresses.IsDefaultOrEmpty && cacheEntries is null && grid is null && tableEdit is null) continue;
             if (!source.Worksheets.TryGetValue(sheet.Id, out var native) || !native.OrderedCoordinates)
                 throw new InvalidDataException($"无法更新工作表「{sheet.Name}」的原生单元格。");
