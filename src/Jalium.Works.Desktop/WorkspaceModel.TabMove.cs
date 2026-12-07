@@ -50,7 +50,9 @@ internal sealed partial class WorkspaceModel
             !target.CanReceiveTab || index < 0 || index > target.Tabs.Count || !tab.Editor.TryCommitPendingInput())
             return Task.CompletedTask;
 
+        bool closesEmptyWindow = ReferenceEquals(ActiveTab, tab) && Tabs.Count == 1 && !ReferenceEquals(this, _group.Primary);
         TransferTab(tab, target, index, showWindow: false);
+        if (closesEmptyWindow) _window.Close();
         return PersistAsync();
     }
 

@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using Jalium.UI;
 using Jalium.UI.Controls;
+using Jalium.UI.Controls.Primitives;
 using Jalium.UI.Input;
 using Jalium.UI.Media;
 using Jalium.UI.Threading;
@@ -14,6 +15,7 @@ namespace Jalium.Works.Desktop;
 [TemplatePart(Name = "PART_TabDropMarker", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDragPreview", Type = typeof(FrameworkElement))]
 [TemplatePart(Name = "PART_TabDetachHint", Type = typeof(FrameworkElement))]
+[TemplatePart(Name = "PART_TabDetachPopup", Type = typeof(Popup))]
 [TemplatePart(Name = "PART_EmptyTabDropArea", Type = typeof(FrameworkElement))]
 public partial class WorkspaceControl
 {
@@ -28,6 +30,7 @@ public partial class WorkspaceControl
     private FrameworkElement? _tabDropMarker;
     private FrameworkElement? _tabDragPreview;
     private FrameworkElement? _tabDetachHint;
+    private Popup? _tabDetachPopup;
     private FrameworkElement? _emptyTabDropArea;
     private DocumentTabPanel? _incomingTabPanel;
     private TabDrag? _tabDrag;
@@ -45,6 +48,8 @@ public partial class WorkspaceControl
         _tabDropMarker = GetTemplateChild("PART_TabDropMarker") as FrameworkElement;
         _tabDragPreview = GetTemplateChild("PART_TabDragPreview") as FrameworkElement;
         _tabDetachHint = GetTemplateChild("PART_TabDetachHint") as FrameworkElement;
+        _tabDetachPopup = GetTemplateChild("PART_TabDetachPopup") as Popup;
+        if (_tabDetachPopup is { } popup) popup.PlacementTarget = this;
         _emptyTabDropArea = GetTemplateChild("PART_EmptyTabDropArea") as FrameworkElement;
     }
 
@@ -104,6 +109,7 @@ public partial class WorkspaceControl
         }
 
         // The release can arrive at a new position before a corresponding move event.
+        HideFloatingTabPreview();
         var target = FindTabDropTarget(drag, position);
         int index = -1;
         if (target is { } receiver && receiver.CanDrop(drag.Tab))
@@ -174,6 +180,7 @@ public partial class WorkspaceControl
     private void HideTabDragPreview()
     {
         SetIncomingTabGap(null, -1, 0);
+        HideFloatingTabPreview();
         if (_tabDragPreview is { } preview)
         {
             preview.Visibility = Visibility.Collapsed;
@@ -257,6 +264,8 @@ public partial class WorkspaceControl
         }
 
         drag.Position = position;
+        // The native point lookup can see the popup at its previous position.
+        if (_tabDetachPopup is { IsOpen: true }) ShowFloatingTabPreview(drag, position);
         drag.Target = FindTabDropTarget(drag, position);
         var workspace = drag.Target?.Workspace ?? this;
         var slot = drag.Target is { } target && target.CanDrop(drag.Tab)
@@ -293,16 +302,22 @@ public partial class WorkspaceControl
             : null;
         SetIncomingTabGap(incomingPanel, slot.Index, drag.SlotWidth);
 
+        bool floating = detach && ShowFloatingTabPreview(drag, position);
+        if (!floating) HideFloatingTabPreview();
+        bool inlineDetach = detach && !floating;
         double rowHeight = emptyRail ? viewport.Height : Math.Min(viewport.Height, _tabItems!.ActualHeight);
-        if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(detach);
+        if (_tabDetachHint is { } hint) hint.Visibility = WorkspaceModel.Visible(inlineDetach);
         if (_emptyTabDropArea is { } empty)
             empty.Opacity = canInsert && emptyRail ? 1 : 0;
         if (_tabDragPreview is { } preview)
         {
-            if (!ReferenceEquals(preview.DataContext, drag.Tab)) preview.DataContext = drag.Tab;
-            preview.Visibility = WorkspaceModel.Visible(detach || canInsert);
-            if (detach || canInsert)
-                PlaceTabDragPreview(preview, drag, position, viewport, rowHeight, slot.Left, detach);
+            bool visible = inlineDetach || canInsert;
+            preview.Visibility = WorkspaceModel.Visible(visible);
+            if (visible)
+            {
+                if (!ReferenceEquals(preview.DataContext, drag.Tab)) preview.DataContext = drag.Tab;
+                PlaceTabDragPreview(preview, drag, position, viewport, rowHeight, slot.Left, inlineDetach);
+            }
         }
 
         if (_tabDropMarker is not { } marker) return;
@@ -316,6 +331,29 @@ public partial class WorkspaceControl
         double height = double.IsNaN(marker.Height) ? marker.ActualHeight : marker.Height;
         Canvas.SetLeft(marker, Math.Clamp(slot.Left - width / 2, viewport.Left, Math.Max(viewport.Left, viewport.Right - width)));
         Canvas.SetTop(marker, viewport.Top + Math.Max(0, (rowHeight - height) / 2));
+    }
+
+    private bool ShowFloatingTabPreview(TabDrag drag, Point position)
+    {
+        // A no-activate popup can draw outside the source while the workspace owns capture.
+        if (!OperatingSystem.IsWindows() ||
+            _tabDetachPopup is not { Child: ContentPresenter content } popup) return false;
+
+        if (!ReferenceEquals(content.Content, drag.Tab)) content.Content = drag.Tab;
+        var window = drag.Model.Window;
+        var pointer = TranslatePoint(position, window);
+        content.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+        var origin = window.DetachedTabPreviewOrigin(pointer, drag.Grab.X, content.DesiredSize.Height);
+        popup.PlacementRectangle = new Rect(origin.X, origin.Y, 0, 0);
+        popup.IsOpen = true;
+        return true;
+    }
+
+    private void HideFloatingTabPreview()
+    {
+        if (_tabDetachPopup is not { IsOpen: true } popup) return;
+        popup.IsOpen = false;
+        if (popup.Child is ContentPresenter content) content.Content = null;
     }
 
     private void PlaceTabDragPreview(FrameworkElement preview, TabDrag drag, Point position, Rect viewport,

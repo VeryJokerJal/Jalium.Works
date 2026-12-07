@@ -7,6 +7,17 @@ namespace Jalium.Works.Desktop;
 
 public partial class WorksWindow
 {
+    internal Point DetachedTabPreviewOrigin(Point pointer, double grabX, double previewHeight)
+    {
+        const double gap = 12;
+        var screen = PointToScreen(pointer);
+        var workArea = GetWindowsWorkArea(screen, DpiScale);
+        double top = screen.Y + (gap + previewHeight) * DpiScale <= workArea.Bottom
+            ? pointer.Y + gap
+            : pointer.Y - gap - previewHeight;
+        return new Point(pointer.X - grabX, top);
+    }
+
     internal void PlaceDetachedWindow(WorksWindow source, Point? windowPosition, Point? grabOffset = null)
     {
         var drop = windowPosition ?? new Point(185, 78);

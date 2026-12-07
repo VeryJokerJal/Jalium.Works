@@ -120,6 +120,26 @@
       <TextBlock Text="{Binding ViewTitle}" TextTrimming="CharacterEllipsis" />
     </widgets:WorkButton>
   </DataTemplate>
+  <DataTemplate x:Key="Works.TabDragFace">
+    <widgets:WorkButton Style="{StaticResource Works.DocumentTabButton}" Height="43" HorizontalAlignment="Left"
+                        Icon="{Binding Icon}" Content="{Binding ViewTitle}" IsCurrent="{Binding IsCurrent}"
+                        Focusable="False" IsTabStop="False" />
+  </DataTemplate>
+  <DataTemplate x:Key="Works.TabDetachHint">
+    <Border HorizontalAlignment="Left" Margin="7,4,0,0" Padding="9,4" CornerRadius="7" BorderThickness="1"
+            BorderBrush="{DynamicResource Works.TabEdge}" Background="{DynamicResource Works.TabRail}">
+      <StackPanel Orientation="Horizontal">
+        <widgets:WorkGlyph Text="&#xE8A7;" FontSize="13" Margin="0,0,6,0" Foreground="{DynamicResource Works.TabInk}" />
+        <TextBlock Text="松手打开新窗口" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabInk}" />
+      </StackPanel>
+    </Border>
+  </DataTemplate>
+  <DataTemplate x:Key="Works.FloatingTabPreview">
+    <StackPanel>
+      <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Works.TabDragFace}" />
+      <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Works.TabDetachHint}" />
+    </StackPanel>
+  </DataTemplate>
 
   <Style TargetType="{x:Type works:WorkspaceControl}">
     <Setter Property="Background" Value="{DynamicResource Works.Paper}" />
@@ -283,22 +303,18 @@
                   BorderBrush="{DynamicResource Works.TabActiveEdge}" Background="{DynamicResource Works.TabRail}" />
           <Canvas Grid.RowSpan="3" IsHitTestVisible="False">
             <StackPanel x:Name="PART_TabDragPreview" Visibility="Collapsed">
-              <widgets:WorkButton Style="{StaticResource Works.DocumentTabButton}" Height="43" HorizontalAlignment="Left"
-                                  Icon="{Binding Icon}" Content="{Binding ViewTitle}" IsCurrent="{Binding IsCurrent}"
-                                  Focusable="False" IsTabStop="False" />
-              <Border x:Name="PART_TabDetachHint" HorizontalAlignment="Left" Margin="7,4,0,0" Padding="9,4"
-                      Visibility="Collapsed" CornerRadius="7" BorderThickness="1"
-                      BorderBrush="{DynamicResource Works.TabEdge}" Background="{DynamicResource Works.TabRail}">
-                <StackPanel Orientation="Horizontal">
-                  <widgets:WorkGlyph Text="&#xE8A7;" FontSize="13" Margin="0,0,6,0" Foreground="{DynamicResource Works.TabInk}" />
-                  <TextBlock Text="松手打开新窗口" FontSize="12" VerticalAlignment="Center" Foreground="{DynamicResource Works.TabInk}" />
-                </StackPanel>
-              </Border>
+              <ContentPresenter Content="{Binding}" ContentTemplate="{StaticResource Works.TabDragFace}" />
+              <ContentPresenter x:Name="PART_TabDetachHint" Visibility="Collapsed"
+                                Content="{Binding}" ContentTemplate="{StaticResource Works.TabDetachHint}" />
             </StackPanel>
             <Border x:Name="PART_TabDropMarker" Width="4" Height="28" CornerRadius="2" BorderThickness="1"
                     Background="{DynamicResource Works.TabActive}" BorderBrush="{DynamicResource Works.TabActiveInk}"
                     Visibility="Collapsed" />
           </Canvas>
+          <Popup x:Name="PART_TabDetachPopup" Placement="AbsolutePoint" PreferExternalWindow="True"
+                 IsHitTestVisible="False" StaysOpen="True" AllowsTransparency="True">
+            <ContentPresenter ContentTemplate="{StaticResource Works.FloatingTabPreview}" />
+          </Popup>
         </Grid>
       </ControlTemplate>
     </Setter>
