@@ -52,7 +52,7 @@ public partial class ExcelEditor
             public WorksCommand Down { get; }
             public WorksCommand AddAggregate { get; }
             public ObservableCollection<AggregateEditor> Aggregates { get; } = [];
-            public ImmutableArray<string> StepOptions => ["新建步骤", .. _owner._steps.Select((step, index) => $"{index + 1}. {StepName(step)}")];
+            public ImmutableArray<string> StepOptions { get; private set; } = ["新建步骤"];
             public ImmutableArray<string> KindOptions => StepNames;
             public ImmutableArray<string> ReferenceOptions => ["选择已加载的连接", .. _references.Select(item => item.Definition.Name)];
             public ImmutableArray<string> JoinOptions { get; } =
@@ -149,7 +149,7 @@ public partial class ExcelEditor
                 _loading = false;
             }
 
-            internal void Load(int index)
+            internal void Load(int index, bool stepsChanged = false)
             {
                 _loading = true;
                 _index = Math.Clamp(index, 0, _owner._steps.Length);
@@ -175,7 +175,15 @@ public partial class ExcelEditor
                     foreach (var item in step.Aggregates) Aggregates.Add(new(this, item));
                 if (Aggregates.Count == 0) Aggregates.Add(new(this, new("", WorkbookDataAggregateKind.CountRows)));
 
-                Notify(nameof(StepOptions));
+                if (stepsChanged)
+                {
+                    ImmutableArray<string> options = ["新建步骤", .. _owner._steps.Select((item, position) => $"{position + 1}. {StepName(item)}")];
+                    if (!StepOptions.AsSpan().SequenceEqual(options.AsSpan()))
+                    {
+                        StepOptions = options;
+                        Notify(nameof(StepOptions));
+                    }
+                }
                 Notify(nameof(StepIndex));
                 Notify(nameof(KindIndex));
                 Notify(nameof(SaveText));

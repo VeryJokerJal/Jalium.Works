@@ -526,7 +526,7 @@ public partial class ExcelEditor
         {
             _steps = steps;
             Steps.RefreshReferences();
-            Steps.Load(selected);
+            Steps.Load(selected, stepsChanged: true);
             Invalidate();
         }
 
