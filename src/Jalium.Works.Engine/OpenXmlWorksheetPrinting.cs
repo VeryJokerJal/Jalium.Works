@@ -170,9 +170,12 @@ internal static partial class OpenXmlFormat
             ? null : new XElement(S + "sheetPr",
             codeName is null ? null : new XAttribute("codeName", codeName),
             filtered ? new XAttribute("filterMode", 1) : null,
-            sheet.TabColor is { } color ? new XElement(S + "tabColor", new XAttribute("rgb", "FF" + color[1..].ToUpperInvariant())) : null,
+            WriteWorksheetTabColor(S, sheet.TabColor),
             WriteWorksheetOutlineProperties(sheet.Outline),
             sheet.PrintSettings is { FitToPages: true } ? new XElement(S + "pageSetUpPr", new XAttribute("fitToPage", 1)) : null);
+
+    private static XElement? WriteWorksheetTabColor(XNamespace ns, string? color) =>
+        color is null ? null : new XElement(ns + "tabColor", new XAttribute("rgb", "FF" + color[1..].ToUpperInvariant()));
 
     private static IEnumerable<XElement> WriteWorksheetPrinting(WorksheetPrintSettings? settings, bool chartSheet = false)
     {

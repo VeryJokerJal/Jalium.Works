@@ -22,6 +22,150 @@ public sealed class WorkbookSourcePreservationTests
     private static readonly byte[] OpaqueBytes = [0, 7, 255, 116, 31, 22];
 
     [Fact]
+    public async Task NativeWorksheetTabsKeepLocalScopesStableIdsAndOpaquePartsAcrossSuccessiveSaves()
+    {
+        using var source = new MemoryStream();
+        source.Write(await Source());
+        using (var package = new ZipArchive(source, ZipArchiveMode.Update, leaveOpen: true))
+        {
+            Mutate(package, "xl/workbook.xml", book =>
+            {
+                var views = book.Element(Sheet + "bookViews");
+                if (views is null)
+                {
+                    views = new XElement(Sheet + "bookViews");
+                    book.Element(Sheet + "sheets")!.AddBeforeSelf(views);
+                }
+                views.ReplaceNodes(new XElement(Sheet + "workbookView",
+                    new XAttribute("activeTab", 0), new XAttribute("firstSheet", 0)));
+                book.Element(Sheet + "sheets")!.AddAfterSelf(new XElement(Sheet + "definedNames",
+                    new XElement(Sheet + "definedName", new XAttribute("name", "InputValue"),
+                        new XAttribute("localSheetId", 0), "Inputs!$A$1"),
+                    new XElement(Sheet + "definedName", new XAttribute("name", "ResultValue"),
+                        new XAttribute("localSheetId", 1), "Totals!$A$1")));
+            });
+            Mutate(package, Inputs, sheet =>
+            {
+                sheet.AddFirst(new XElement(Sheet + "sheetPr", new XAttribute(Extension + "retained", "yes"),
+                    new XElement(Sheet + "tabColor", new XAttribute("theme", 4))));
+                sheet.Element(Sheet + "sheetData")!.AddAfterSelf(new XElement(Sheet + "scenarios",
+                    new XAttribute("current", 0), new XElement(Sheet + "scenario", new XAttribute("name", "Growth"),
+                        new XAttribute("count", 1), new XElement(Sheet + "inputCells",
+                            new XAttribute("r", "A1"), new XAttribute("val", 9)))),
+                    new XElement(Sheet + "mergeCells", new XAttribute("count", 1),
+                        new XElement(Sheet + "mergeCell", new XAttribute("ref", "C1:D1"))));
+            });
+        }
+        var original = Entries(source.ToArray());
+        string path = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".xlsx");
+        try
+        {
+            await File.WriteAllBytesAsync(path, source.ToArray());
+            await using var work = await ExcelSdk.OpenAsync(path);
+            var model = ExcelSdk.GetDocument(work);
+            Guid inputs = model.Sheets[0].Id, totals = model.Sheets[1].Id;
+            Guid mergeId = Assert.Single(model.Sheets[0].Merges).Id;
+            Guid scenarioId = Assert.Single(ExcelSdk.GetScenarios(work, inputs)).Id;
+            Assert.False(model.DefinedNames.IsEmpty);
+            ExcelSdk.MoveWorksheet(work, totals, inputs);
+            ExcelSdk.SetWorksheetVisibility(work, inputs, WorksheetVisibility.VeryHidden);
+            ExcelSdk.SetWorksheetTabColor(work, inputs, "#6652A8");
+            var preview = work.PreviewSave(WorksFormat.Xlsx);
+            Assert.False(preview.RequiresConfirmation);
+            Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-TABS");
+            await work.SaveAsync(path);
+
+            var first = Entries(await File.ReadAllBytesAsync(path));
+            Assert.Equal(original[Chain], first[Chain]);
+            Assert.Equal(original[ExtensionPart], first[ExtensionPart]);
+            Assert.Equal(original["xl/styles.xml"], first["xl/styles.xml"]);
+            Assert.Equal(original[WorkbookRelationships], first[WorkbookRelationships]);
+            var inputXml = Xml(first[Inputs]);
+            Assert.True(XNode.DeepEquals(Xml(original[Inputs]).Element(Sheet + "sheetData"), inputXml.Element(Sheet + "sheetData")));
+            Assert.Equal("yes", (string?)inputXml.Element(Sheet + "sheetPr")!.Attribute(Extension + "retained"));
+            Assert.Equal("FF6652A8", Attr(inputXml.Descendants(Sheet + "tabColor").Single(), "rgb"));
+            var book = Xml(first["xl/workbook.xml"]);
+            var defs = book.Descendants(Sheet + "sheet").ToArray();
+            Assert.Equal(new[] { "Totals", "Inputs" }, defs.Select(item => Attr(item, "name")));
+            Assert.Equal("2", Attr(defs[0], "sheetId"));
+            Assert.Equal("veryHidden", Attr(defs[1], "state"));
+            var view = book.Descendants(Sheet + "workbookView").Single();
+            Assert.Equal("0", Attr(view, "activeTab"));
+            Assert.Equal("0", Attr(view, "firstSheet"));
+            Assert.Equal(new[] { "1", "0" }, book.Descendants(Sheet + "definedName").Select(item => Attr(item, "localSheetId")));
+            await using (var reopened = await ExcelSdk.OpenAsync(path))
+            {
+                var reopenedBook = ExcelSdk.GetDocument(reopened);
+                Assert.Equal(new[] { totals, inputs }, reopenedBook.Sheets.Select(sheet => sheet.Id));
+                Assert.Equal(inputs, reopenedBook.DefinedNames.Single(name => name.Name == "InputValue").WorksheetId);
+                Assert.Equal(totals, reopenedBook.DefinedNames.Single(name => name.Name == "ResultValue").WorksheetId);
+                Assert.Equal(mergeId, Assert.Single(reopenedBook.Sheets[1].Merges).Id);
+                Assert.Equal(scenarioId, Assert.Single(ExcelSdk.GetScenarios(reopened, inputs)).Id);
+                Assert.Equal(totals, ExcelSdk.GetWorksheetTabSelection(reopened).ActiveSheetId);
+            }
+
+            ExcelSdk.SetWorksheetVisibility(work, inputs, WorksheetVisibility.Visible);
+            ExcelSdk.MoveWorksheet(work, inputs, totals);
+            ExcelSdk.SetWorksheetTabColor(work, inputs, null);
+            Assert.False(work.PreviewSave(WorksFormat.Xlsx).RequiresConfirmation);
+            await work.SaveAsync(path);
+            await using var restored = await ExcelSdk.OpenAsync(path);
+            var result = ExcelSdk.GetDocument(restored);
+            Assert.Equal(new[] { inputs, totals }, result.Sheets.Select(sheet => sheet.Id));
+            Assert.Null(result.Sheets[0].TabColor);
+            Assert.Equal(mergeId, Assert.Single(result.Sheets[0].Merges).Id);
+            Assert.Equal(scenarioId, Assert.Single(ExcelSdk.GetScenarios(restored, inputs)).Id);
+            Assert.Equal(FormulaValue.Numeric(13), new WorkbookCalculation(result).Value(totals, At("A1")));
+        }
+        finally { File.Delete(path); }
+    }
+
+    [Fact]
+    public async Task ANewSheetCanBeMovedBeforeAnExistingChartSheetBeforeNativeSave()
+    {
+        var input = Worksheet.Create("Inputs") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("A1"), new("15", CellValueKind.Number))
+        };
+        var chart = new WorksheetChart(Guid.NewGuid(), "Sales", WorksheetChartKind.Column, new(new(At("A1"))),
+            [new(Guid.NewGuid(), "Total", new("=Inputs!$A$1"))]);
+        var chartSheet = Guid.NewGuid();
+        await using var seed = ExcelSdk.FromDocument(new WorkbookDocument(Guid.NewGuid(), [input]));
+        ExcelSdk.AddChartSheet(seed, chartSheet, "Revenue", chart);
+        var original = await Save(seed);
+        await using var work = await Open(original);
+        var appended = Worksheet.Create("Summary") with
+        {
+            Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("B2"), new("=Inputs!A1*2", Style: new(Bold: true)))
+        };
+        ExcelSdk.AddWorksheet(work, appended);
+        ExcelSdk.MoveWorksheet(work, appended.Id, input.Id);
+        ExcelSdk.MoveWorksheet(work, chartSheet, input.Id);
+        ExcelSdk.SetWorksheetTabColor(work, chartSheet, "#17935E");
+        ExcelSdk.SelectWorksheetTabs(work, chartSheet, [chartSheet]);
+        var preview = work.PreviewSave(WorksFormat.Xlsx);
+        Assert.False(preview.RequiresConfirmation);
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-APPEND");
+        Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-TABS");
+
+        var exported = await Save(work);
+        var before = Entries(original);
+        var after = Entries(exported);
+        foreach (string part in before.Keys.Where(name => name.StartsWith("xl/charts/", StringComparison.Ordinal) ||
+            name.StartsWith("xl/drawings/", StringComparison.Ordinal)))
+            Assert.Equal(before[part], after[part]);
+        await using var reopened = await Open(exported);
+        var actual = ExcelSdk.GetDocument(reopened);
+        Assert.Equal(new[] { appended.Id, chartSheet, input.Id }, actual.Sheets.Select(sheet => sheet.Id));
+        Assert.True(actual.Sheets[1].IsChartSheet);
+        Assert.Equal("#17935E", actual.Sheets[1].TabColor);
+        Assert.Equal(chart.Id, Assert.Single(actual.Sheets[1].Charts).Id);
+        Assert.Equal(chart.Series[0].Id, Assert.Single(actual.Sheets[1].Charts[0].Series).Id);
+        Assert.Equal(chartSheet, ExcelSdk.GetWorksheetTabSelection(reopened).ActiveSheetId);
+        Assert.Equal(FormulaValue.Numeric(30), new WorkbookCalculation(actual).Value(appended.Id, At("B2")));
+    }
+
+    [Fact]
     public async Task AppendingAScenarioSummaryKeepsOpaqueStylesAndCanBeSavedAgainInPlace()
     {
         using var decorated = new MemoryStream();
@@ -200,17 +344,18 @@ public sealed class WorkbookSourcePreservationTests
             Cells = ImmutableDictionary<CellAddress, Cell>.Empty.Add(At("C2"), new("=Inputs!B1+1"))
         };
         ExcelSdk.AddWorksheet(work, reports);
+        ExcelSdk.MoveWorksheet(work, reports.Id, first.Id);
         var preview = work.PreviewSave(WorksFormat.Xlsx);
         Assert.False(preview.RequiresConfirmation);
         Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-STRUCTURE-PRESERVED");
         Assert.Contains(preview.Notices, notice => notice.Code == "XLS-PACKAGE-WORKSHEET-APPEND");
         await using var reopened = await Open(await Save(work));
         var actual = ExcelSdk.GetDocument(reopened);
-        Assert.Equal("=A1*2", actual.Sheets[0].Cells[At("B1")].Input);
-        var scenario = Assert.Single(actual.Sheets[0].ScenarioSet!.Items);
+        Assert.Equal("=A1*2", actual.Sheets[1].Cells[At("B1")].Input);
+        var scenario = Assert.Single(actual.Sheets[1].ScenarioSet!.Items);
         Assert.Equal(remaining.Id, scenario.Id);
         Assert.Equal(At("A1"), Assert.Single(scenario.Inputs).Address);
-        Assert.Equal(reports.Id, actual.Sheets[1].Id);
+        Assert.Equal(reports.Id, actual.Sheets[0].Id);
         Assert.Equal(FormulaValue.Numeric(17), new WorkbookCalculation(actual).Value(reports.Id, At("C2")));
     }
 

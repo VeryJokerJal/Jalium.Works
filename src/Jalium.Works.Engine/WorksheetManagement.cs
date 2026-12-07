@@ -55,7 +55,9 @@ public sealed record MoveWorksheet(Guid SheetId, Guid? BeforeSheetId = null) : D
         int destination = BeforeSheetId is { } target ? WorksheetManagement.Index(workbook, target) : workbook.Sheets.Length;
         if (destination > index) destination--;
         if (destination == index) return workbook;
-        return workbook with { Sheets = workbook.Sheets.RemoveAt(index).Insert(destination, workbook.Sheets[index]) };
+        var updated = workbook with { Sheets = workbook.Sheets.RemoveAt(index).Insert(destination, workbook.Sheets[index]) };
+        WorkbookCellEdits.KeepStructuralBase(workbook, updated);
+        return updated;
     }
 }
 
@@ -72,7 +74,9 @@ public sealed record SetWorksheetVisibility(Guid SheetId, WorksheetVisibility Vi
         if (sheet.Visibility == Visibility) return workbook;
         if (sheet.IsVisible && Visibility != WorksheetVisibility.Visible && !workbook.Sheets.Any(other => other.Id != SheetId && other.IsVisible))
             throw new InvalidOperationException("工作簿必须保留一张可见工作表。");
-        return workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Visibility = Visibility }) };
+        var updated = workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { Visibility = Visibility }) };
+        WorkbookCellEdits.KeepStructuralBase(workbook, updated);
+        return updated;
     }
 }
 
@@ -89,7 +93,10 @@ public sealed record SetWorksheetTabColor(Guid SheetId, string? Color) : Documen
         if (!WorksheetManagement.ValidTabColor(Color))
             throw new ArgumentException("标签颜色应为 #RRGGBB。", nameof(Color));
         string? color = Color?.ToUpperInvariant();
-        return sheet.TabColor == color ? workbook : workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { TabColor = color }) };
+        if (sheet.TabColor == color) return workbook;
+        var updated = workbook with { Sheets = workbook.Sheets.SetItem(index, sheet with { TabColor = color }) };
+        WorkbookCellEdits.KeepStructuralBase(workbook, updated);
+        return updated;
     }
 }
 

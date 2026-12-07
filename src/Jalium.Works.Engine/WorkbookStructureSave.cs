@@ -8,10 +8,8 @@ internal sealed record WorksheetStructureSource(int LastRow, int LastColumn, int
 internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOperation> Operations, WorkbookDocument Baseline,
     WorkbookPackageLayout Layout, bool UpdateCaches, ImmutableDictionary<Guid, WorkbookStructuralSharedPatch> SharedFormulas)
 {
-    internal WorkbookWorksheetAppend? WorksheetAppend { get; init; }
-
     internal static WorkbookStructureSave? ForChanges(WorkbookDocument original, WorkbookDocument current, WorkbookPackageLayout source,
-        out WorkbookPackageEdit? tail, out CompatibilityNotice? blocked)
+        out WorkbookWorksheetSave? tail, out CompatibilityNotice? blocked)
     {
         tail = null;
         blocked = null;
@@ -120,11 +118,10 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
         }
         int formulaCount = baseline.Sheets.Sum(sheet => sheet.Cells.Values.Count(cell => cell.IsFormula));
         var layout = source with { Worksheets = sheets.ToImmutable(), FormulaCount = formulaCount };
-        var append = WorkbookWorksheetAppend.Create(baseline, current, layout);
         if (!ReferenceEquals(baseline, current))
         {
-            tail = WorkbookPackageEdit.ForChanges(append?.Baseline ?? baseline, current, append?.Layout ?? layout, out blocked);
-            if (tail is null && (append is null || !DocumentStore.HasOnlyWorksheetViewChanges(current, append.Baseline)))
+            tail = WorkbookWorksheetSave.ForChanges(baseline, current, layout, out blocked);
+            if (tail is null)
             {
                 blocked ??= BlockGrid("工作簿", "行列编辑后的内容无法与源结构一同更新。");
                 return null;
@@ -133,7 +130,7 @@ internal sealed record WorkbookStructureSave(ImmutableArray<WorkbookStructureOpe
 
         bool updateCaches = formulaCount > 0 && formulaCount <= 20_000 && current.CalculationMode != WorkbookCalculationMode.Manual &&
             !source.HostCalculation && current.ExternalLinks.IsEmpty;
-        return new(operations, baseline, layout, updateCaches, shared.ToImmutable()) { WorksheetAppend = append };
+        return new(operations, baseline, layout, updateCaches, shared.ToImmutable());
     }
 
     private static CompatibilityNotice? RemapRegion(WorksheetRangeTranslation map,

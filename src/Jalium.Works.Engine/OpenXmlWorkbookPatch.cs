@@ -8,8 +8,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     internal static byte[] PatchWorkbook(byte[] bytes, WorkbookDocument document, WorkbookDocument original, bool writeViews,
-        WorkbookPackageEdit? edit, WorkbookStructureSave? structure, WorkbookPackageLayout? layout,
-        WorkbookWorksheetAppend? append, CancellationToken token)
+        WorkbookWorksheetSave? edits, WorkbookStructureSave? structure, WorkbookPackageLayout? layout, CancellationToken token)
     {
         using var package = new PackageReader(bytes, token);
         if (package.HasPackageSignatures)
@@ -18,23 +17,31 @@ internal static partial class OpenXmlFormat
         var workbook = package.Xml(workbookPart, mainDocument: true);
         var parts = new Dictionary<string, XElement>(StringComparer.OrdinalIgnoreCase);
         var deleted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var edit = edits?.Cells;
+        var append = edits?.Append;
+        var tabs = edits?.Tabs;
         string? identities = null;
         if (append is not null)
         {
             identities = PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             AppendWorkbookWorksheets(package, workbookPart, workbook, document, append, identities, parts);
         }
-        if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, parts);
+        if (writeViews) PatchWorkbookViews(package, workbookPart, workbook, document, original, tabs, parts);
         if (structure is not null && layout is not null)
         {
             PatchWorkbookStructure(package, workbookPart, workbook, original, structure, layout, parts);
             identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             PatchStructureTables(package, original, structure.Baseline, layout, parts, identities);
         }
+        if (tabs is not null)
+        {
+            identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
+            PatchWorkbookTabEdits(package, workbookPart, workbook, document, tabs, PackageXml(package, parts, identities), parts);
+        }
         if (edit is not null && layout is not null)
         {
-            var native = append?.Layout ?? structure?.Layout ?? layout;
-            var baseline = append?.Baseline ?? structure?.Baseline ?? original;
+            var native = edits?.Layout ?? structure?.Layout ?? layout;
+            var baseline = tabs?.Baseline ?? append?.Baseline ?? structure?.Baseline ?? original;
             PatchWorkbookSheets(package, workbookPart, workbook.Name.Namespace, document, baseline,
                 edit, native, parts);
             if (!edit.PrintAreas.IsEmpty)
@@ -50,9 +57,6 @@ internal static partial class OpenXmlFormat
                 PatchDelimitedImportExtension(workbook, document.DelimitedImports);
                 parts[workbookPart] = workbook;
             }
-            if (edit.NeedsRecalculation && (edit.FormulaCount > 0 || edit.ChangeCalculationChain) &&
-                document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
-                parts[workbookPart] = workbook;
             identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
             if (!edit.DataTables.IsEmpty)
             {
@@ -68,15 +72,23 @@ internal static partial class OpenXmlFormat
             {
                 identities ??= PreservePackageIdentityScope(package, parts, "jalium/workbook-identities");
                 var map = PackageXml(package, parts, identities);
+                var originalScenarios = original.Sheets.ToDictionary(sheet => sheet.Id, sheet => sheet.ScenarioSet);
                 for (int index = 0; index < document.Sheets.Length; index++)
-                    if ((index < original.Sheets.Length ? original.Sheets[index].ScenarioSet : null) != document.Sheets[index].ScenarioSet)
-                        PatchScenarioIdentities(map, index, document.Sheets[index].ScenarioSet);
+                {
+                    var sheet = document.Sheets[index];
+                    if (originalScenarios.GetValueOrDefault(sheet.Id) != sheet.ScenarioSet)
+                        PatchScenarioIdentities(map, index, sheet.ScenarioSet);
+                }
             }
             if (structure is not null || edit?.ChangeCalculationChain == true)
                 RemoveCalculationChain(package, workbookPart, parts, deleted);
             if (structure is not null && layout is not null)
                 PatchStructureTableVisibility(package, original, document, structure, layout, parts);
         }
+        bool recalculate = tabs?.OrderChanged == true ||
+            edit is { NeedsRecalculation: true } && (edit.FormulaCount > 0 || edit.ChangeCalculationChain);
+        if (recalculate && document.CalculationMode != WorkbookCalculationMode.Manual && RequestWorkbookCalculation(workbook))
+            parts[workbookPart] = workbook;
         if (document.DataModel != original.DataModel)
             PatchWorkbookDataModel(package, workbookPart, document, parts, deleted);
         bool modeChanged = document.CalculationMode != original.CalculationMode;

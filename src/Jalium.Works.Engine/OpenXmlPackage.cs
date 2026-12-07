@@ -242,7 +242,18 @@ internal static partial class OpenXmlFormat
                 "http://schemas.openxmlformats.org/package/2006/relationships/digital-signature/", StringComparison.OrdinalIgnoreCase))) ||
             _contentTypeTable.Elements().Any(part => Attr(part, "ContentType")?.StartsWith(
                 "application/vnd.openxmlformats-package.digital-signature-", StringComparison.OrdinalIgnoreCase) == true);
-        internal Guid Identity(string key) => _ids.TryGetValue(key, out var id) ? id : StableIds.From(_scope, key);
+        private Dictionary<string, Guid>? _worksheetIdentities;
+        internal void TrackWorksheetIdentities() => _worksheetIdentities = new(StringComparer.Ordinal);
+        internal ImmutableDictionary<string, Guid> WorksheetIdentities =>
+            _worksheetIdentities?.ToImmutableDictionary(StringComparer.Ordinal) ?? ImmutableDictionary<string, Guid>.Empty;
+
+        internal Guid Identity(string key)
+        {
+            var id = _ids.TryGetValue(key, out var explicitId) ? explicitId : StableIds.From(_scope, key);
+            if (_worksheetIdentities is not null && WorkbookWorksheetTabsEdit.IsWorksheetIdentity(key))
+                _worksheetIdentities.TryAdd(key, id);
+            return id;
+        }
         internal bool UsesWorksIdentities => _ids.ContainsKey("document");
         internal string? IdentityPart { get; }
         internal bool IdentityIsReadable { get; }

@@ -25,11 +25,12 @@ internal static partial class OpenXmlFormat
         var identities = PackageXml(package, parts, identityPart);
         var windows = WorkbookWindowsForExport(document);
         uint next = 1;
-        for (int index = append.FirstIndex; index < document.Sheets.Length; index++)
+        var models = document.Sheets.ToDictionary(sheet => sheet.Id);
+        for (int index = append.FirstIndex; index < append.Baseline.Sheets.Length; index++)
         {
             package.CheckCancellation();
             var sheet = append.Baseline.Sheets[index];
-            var model = document.Sheets[index];
+            var model = models[sheet.Id];
             while (!nativeIds.Add(next)) next++;
             string planned = append.Layout.Worksheets[sheet.Id].Part;
             string path = AttachLocalXmlPart(package, workbookPart, Path.GetFileNameWithoutExtension(planned),
@@ -37,8 +38,7 @@ internal static partial class OpenXmlFormat
             if (!string.Equals(path, planned, StringComparison.OrdinalIgnoreCase))
                 throw new InvalidDataException("新增工作表部件的路径已被占用。");
             sheetList.Add(new XElement(ns + "sheet", new XAttribute("name", sheet.Name), new XAttribute("sheetId", next),
-                sheet.Visibility == WorksheetVisibility.Visible ? null : new XAttribute("state",
-                    sheet.Visibility == WorksheetVisibility.VeryHidden ? "veryHidden" : "hidden"),
+                SheetVisibilityAttribute(sheet.Visibility) is { } state ? new XAttribute("state", state) : null,
                 new XAttribute(relationship + "id", id)));
 
             // These elements come from the regular worksheet writer. Use the original XML dialect.

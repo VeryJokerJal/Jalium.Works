@@ -14,17 +14,16 @@ internal sealed record WorkbookWorksheetAppend(int FirstIndex, WorkbookDocument 
     internal static WorkbookWorksheetAppend? Create(WorkbookDocument before, WorkbookDocument after, WorkbookPackageLayout source)
     {
         int first = before.Sheets.Length;
-        if (!source.CanPreserveIdentity || !source.CanAppendWorksheets || after.Sheets.Length <= first ||
-            !before.Sheets.Select(sheet => sheet.Id).SequenceEqual(after.Sheets.Take(first).Select(sheet => sheet.Id)))
-            return null;
+        if (!source.CanPreserveIdentity || !source.CanAppendWorksheets || after.Sheets.Length <= first) return null;
+        var existing = before.Sheets.Select(sheet => sheet.Id).ToHashSet();
+        if (!existing.IsSubsetOf(after.Sheets.Select(sheet => sheet.Id))) return null;
 
         var sheets = before.Sheets.ToBuilder();
         var layout = source.Worksheets.ToBuilder();
         var parts = source.ReservedWorksheetParts.ToBuilder();
         string directory = PartDirectory(source.WorkbookPart);
-        for (int index = first; index < after.Sheets.Length; index++)
+        foreach (var sheet in after.Sheets.Where(sheet => !existing.Contains(sheet.Id)))
         {
-            var sheet = after.Sheets[index];
             if (sheet.IsChartSheet) return null;
             // Base elements are emitted once. The regular package patcher then adds cells,
             // styles, grid settings, scenarios and other supported edits.

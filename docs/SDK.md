@@ -2020,7 +2020,7 @@ else
 
 ### Excel 原包保存
 
-追加常规数据工作表后，可在原包保存空白表、输入值和公式，以及支持的合并区域、显示状态、视图、列宽与样式。新增方案摘要使用同一保存路径。原工作表的部件路径和工作表编号继续有效，源样式表只追加需要的样式。签名或源结构无法安全更新时，兼容性预览会列出差异。
+追加常规数据工作表后，可在原包保存空白表、输入值和公式，以及支持的合并区域、显示状态、视图、列宽与样式。新增方案摘要使用同一保存路径。新表可先移动到目标位置再保存。原工作表的部件路径和工作表编号继续有效，源样式表只追加需要的样式。签名或源结构无法安全更新时，兼容性预览会列出差异。
 
 对从 XLSX、XLSM、XLTX 或 XLTM 打开的会话，`PreviewSave` 返回 `XLS-PACKAGE-PRESERVED` 时，`SaveAsync` 或同格式 `SaveCopyAsync` 会保留源包中未涉及编辑的部件字节。普通常量、标量公式、清空与单元格格式可跨多个工作表提交，也可同时保存窗格及视图。支持 Strict 和 Transitional 工作簿。直接保存检查源文件摘要，重开后可继续使用原有文档、工作表和图表标识。
 
@@ -2121,6 +2121,8 @@ ExcelSdk.SetWorksheetTabColor(session, preview.Result.SheetId, "#7761B2");
 ```
 
 `SetWorksheetVisibility` 接受 `Visible`、`Hidden` 和 `VeryHidden`。桌面管理器可恢复普通隐藏的工作表。XLSX 和 JWORK 保存两种隐藏状态，保留副本的打印设置与标签颜色。以 `null` 设置标签颜色可恢复默认样式。
+
+`PreviewSave` 返回 `XLS-PACKAGE-WORKSHEET-TABS` 时，移动常规工作表或图表工作表、更改可见性和标签颜色可直接保存到原包。局部名称和打印区域跟随所属工作表移动，工作表编号和对象标识继续有效。工作簿视图跟随原来的工作表，隐藏活动表时选取其余可见标签。`XLS-PACKAGE-WORKSHEET-TAB-DEPENDENCY` 标明需要另存副本的源标识或作用域。 [SpreadsheetML 局部名称作用域](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.spreadsheet.definedname.localsheetid)
 
 ### 工作表编组与跨表编辑
 

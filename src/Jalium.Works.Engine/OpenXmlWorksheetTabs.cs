@@ -5,7 +5,7 @@ namespace Jalium.Works.Engine;
 internal static partial class OpenXmlFormat
 {
     private static void PatchWorkbookViews(PackageReader package, string workbookPath, XElement workbook,
-        WorkbookDocument document, WorkbookDocument original, Dictionary<string, XElement> parts)
+        WorkbookDocument document, WorkbookDocument original, WorkbookWorksheetTabsEdit? tabs, Dictionary<string, XElement> parts)
     {
         var windows = WorkbookWindowsForExport(document);
         var oldWindows = WorkbookWindowsForExport(original);
@@ -28,20 +28,28 @@ internal static partial class OpenXmlFormat
         {
             var view = oldIndices.TryGetValue(window.Id, out int oldIndex) && oldIndex < nativeWindows.Length
                 ? new XElement(nativeWindows[oldIndex]) : new XElement(ns + "workbookView");
+            RemapWorkbookViewTab(view, "firstSheet", document, tabs);
             WriteWorkbookWindow(view, document, window);
             return view;
         }).ToArray();
         nativeWindows.Take(oldWindows.Length).Remove();
+        foreach (var view in nativeWindows.Skip(oldWindows.Length))
+        {
+            RemapWorkbookViewTab(view, "firstSheet", document, tabs);
+            RemapWorkbookViewTab(view, "activeTab", document, tabs);
+        }
         bookViews.AddFirst(mappedWindows);
         parts[workbookPath] = workbook;
 
         var usedParts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var models = document.Sheets.ToDictionary(sheet => sheet.Id);
         // Appended worksheets already have their views written from the export state.
         for (int index = 0; index < original.Sheets.Length; index++)
         {
             package.CheckCancellation();
-            var model = document.Sheets[index];
-            if (Attr(sourceSheets[index], "name") != model.Name || RelationshipId(sourceSheets[index]) is not { } id ||
+            var previous = original.Sheets[index];
+            var model = models[previous.Id];
+            if (Attr(sourceSheets[index], "name") != previous.Name || RelationshipId(sourceSheets[index]) is not { } id ||
                 package.Related(workbookPath, model.IsChartSheet ? "chartsheet" : "worksheet", id) is not { } path || !usedParts.Add(path))
                 throw new InvalidDataException("无法匹配源工作表视图。");
 
@@ -49,7 +57,9 @@ internal static partial class OpenXmlFormat
             var views = Child(sheet, "sheetViews");
             var native = Items(views, "sheetView").ToArray();
             var byIndex = native.ToLookup(element => Integer(Attr(element, "workbookViewId"), 0));
-            if (!reordered && windows.Select((window, position) =>
+            bool unselectHidden = !model.IsVisible && tabs?.VisibilityChanges.Contains(model.Id) == true &&
+                native.Any(view => Flag(view, "tabSelected"));
+            if (!reordered && !unselectHidden && windows.Select((window, position) =>
                 (byIndex[position].FirstOrDefault() is { } existing && Flag(existing, "tabSelected")) == window.Tabs.SelectedSheetIds.Contains(model.Id) &&
                 SameSheetWindow(oldWindows[position].Worksheets.GetValueOrDefault(model.Id), window.Worksheets.GetValueOrDefault(model.Id))).All(same => same))
                 continue;
@@ -72,7 +82,9 @@ internal static partial class OpenXmlFormat
             for (int position = 0; position < oldWindows.Length; position++)
                 byIndex[position].FirstOrDefault()?.Remove();
             views.AddFirst(updated);
-            parts.Add(path, sheet);
+            if (unselectHidden)
+                foreach (var view in views.Elements(views.Name.Namespace + "sheetView")) view.SetAttributeValue("tabSelected", null);
+            parts[path] = sheet;
         }
 
     }

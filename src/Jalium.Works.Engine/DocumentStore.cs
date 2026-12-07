@@ -245,8 +245,8 @@ public static partial class DocumentStore
                     await AtomicFile.WriteVerifiedAsync(target, bytes, replace, verify, cancellationToken, digest).ConfigureAwait(false);
             }, cancellationToken).ConfigureAwait(false);
 
-            var layout = plan.KeepsSource ? plan.WorksheetAppend?.Layout ?? plan.Structure?.Layout ?? capture.Source?.WorkbookLayout : null;
-            if (layout is not null && plan.CellEdits is { } edits)
+            var layout = plan.KeepsSource ? plan.WorksheetEdits?.Layout ?? plan.Structure?.Layout ?? capture.Source?.WorkbookLayout : null;
+            if (layout is not null && plan.WorksheetEdits?.Cells is { } edits)
                 layout = edits.SavedLayout(layout);
             session.MarkSaved(capture.Snapshot, target, new SourceFile(format, digest, document,
                 plan.KeepsSource && capture.Source!.FromExternal, NativeVersion: format == DocumentFormat.Works
@@ -392,11 +392,11 @@ public static partial class DocumentStore
     }
 
     private readonly record struct SourceSavePlan(bool ExactCopy = false, bool PatchViews = false,
-        WorkbookPackageEdit? CellEdits = null, CompatibilityNotice? Blocked = null, WorkbookStructureSave? Structure = null,
-        WordBodySave? TextEdits = null, PresentationPackageEdit? PresentationEdits = null, WorkbookWorksheetAppend? WorksheetAppend = null)
+        WorkbookWorksheetSave? WorksheetEdits = null, CompatibilityNotice? Blocked = null, WorkbookStructureSave? Structure = null,
+        WordBodySave? TextEdits = null, PresentationPackageEdit? PresentationEdits = null)
     {
-        internal bool KeepsSource => ExactCopy || PatchViews || CellEdits is not null || Structure is not null ||
-            TextEdits is not null || PresentationEdits is not null || WorksheetAppend is not null;
+        internal bool KeepsSource => ExactCopy || PatchViews || WorksheetEdits is not null || Structure is not null ||
+            TextEdits is not null || PresentationEdits is not null;
     }
 
     private static SourceSavePlan PlanSourceSave(OfficeDocument document, SourceFile? source, DocumentFormat format,
@@ -431,18 +431,11 @@ public static partial class DocumentStore
         if (source.WorkbookLayout is not { } sourceLayout) return default;
         var structure = WorkbookStructureSave.ForChanges(original, book, sourceLayout, out var tail, out var structureBlocked);
         if (structure is not null)
-            return new(PatchViews: patchViews, CellEdits: tail, Structure: structure, WorksheetAppend: structure.WorksheetAppend);
+            return new(PatchViews: patchViews || tail?.Tabs?.UpdatesViews == true, WorksheetEdits: tail, Structure: structure);
         if (structureBlocked is not null)
             return new(Blocked: structureBlocked);
-        if (WorkbookWorksheetAppend.Create(original, book, sourceLayout) is { } append)
-        {
-            var appendedEdits = WorkbookPackageEdit.ForChanges(append.Baseline, book, append.Layout, out var appendBlocked);
-            if (appendedEdits is not null || HasOnlyWorksheetViewChanges(book, append.Baseline))
-                return new(PatchViews: patchViews, CellEdits: appendedEdits, WorksheetAppend: append);
-            if (appendBlocked is not null) return new(Blocked: appendBlocked);
-        }
-        var edits = WorkbookPackageEdit.ForChanges(original, book, sourceLayout, out var blocked);
-        return new(PatchViews: edits is not null && patchViews, CellEdits: edits, Blocked: blocked);
+        var edits = WorkbookWorksheetSave.ForChanges(original, book, sourceLayout, out var blocked);
+        return new(PatchViews: edits is not null && (patchViews || edits.Tabs?.UpdatesViews == true), WorksheetEdits: edits, Blocked: blocked);
     }
 
     internal static bool HasOnlyWorksheetViewChanges(WorkbookDocument book, WorkbookDocument original)
@@ -506,7 +499,7 @@ public static partial class DocumentStore
                 (WorkbookDocument)WithSavedViews(document, view),
                 (WorkbookDocument)WithSavedViews(source!.Original, new(source.StoredTabs,
                     source.StoredSplits ?? ImmutableDictionary<Guid, WorksheetSplitView>.Empty, source.StoredWindows)),
-                plan.PatchViews, plan.CellEdits, plan.Structure, source.WorkbookLayout, plan.WorksheetAppend, token), token).ConfigureAwait(false), null);
+                plan.PatchViews, plan.WorksheetEdits, plan.Structure, source.WorkbookLayout, token), token).ConfigureAwait(false), null);
         }
         finally { if (protection is not null) CryptographicOperations.ZeroMemory(bytes); }
     }
@@ -565,11 +558,10 @@ public static partial class DocumentStore
                 .. (structure.Layout.ManualCalculation && structure.Layout.FormulaCount > 0
                     ? new[] { new CompatibilityNotice("XLS-PACKAGE-RECALC", "公式缓存", CompatibilityImpact.Limited,
                         "源工作簿沿用手动计算模式。请在 Excel 中重新计算结构编辑后的公式。") } : []),
-                .. (plan.WorksheetAppend is null ? [] : new[] { WorkbookWorksheetAppend.Notice }),
-                .. plan.CellEdits?.Notices ?? []]);
-        if (plan.WorksheetAppend is not null)
-            return new SavePreview(format, [WorkbookWorksheetAppend.Notice, .. plan.CellEdits?.Notices ?? []]);
-        if (plan.CellEdits is { } edits)
+                .. plan.WorksheetEdits?.Notices ?? []]);
+        if (plan.WorksheetEdits is { } worksheetEdits && (worksheetEdits.Append is not null || worksheetEdits.Tabs is not null))
+            return new SavePreview(format, worksheetEdits.Notices);
+        if (plan.WorksheetEdits?.Cells is { } edits)
             return new SavePreview(format, [new("XLS-PACKAGE-PRESERVED", "Excel 工作簿", CompatibilityImpact.Information,
                 "保存将更新原包内的相关内容、计算信息或页面设置。未涉及的关系、扩展、图表与资源继续使用原内容。"), .. edits.Notices]);
         if (plan.PresentationEdits is not null)
