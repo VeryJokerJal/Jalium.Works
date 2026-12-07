@@ -388,15 +388,24 @@ public partial class ExcelEditor
         public void Dispose() => _requests.Dispose();
     }
 
-    private sealed class ScenarioInputRow(WorksheetScenarioInput input, Action modified) : Bindable
+    private sealed class ScenarioInputRow : Bindable
     {
-        private readonly string _original = input.GetInputText(CultureInfo.CurrentCulture);
-        private string _value = input.GetInputText(CultureInfo.CurrentCulture);
+        private readonly string _original;
+        private readonly Action _modified;
+        private string _value;
 
-        internal WorksheetScenarioInput Input { get; } = input;
-        public string Address => input.Deleted ? $"{input.Address} · 已删除" : input.Address.ToString();
-        public bool IsReadOnly => input.Deleted;
-        public string Value { get => _value; set { if (Set(ref _value, value)) modified(); } }
+        internal ScenarioInputRow(WorksheetScenarioInput input, Action modified)
+        {
+            Input = input;
+            _original = input.GetInputText(CultureInfo.CurrentCulture);
+            _value = _original;
+            _modified = modified;
+        }
+
+        internal WorksheetScenarioInput Input { get; }
+        public string Address => Input.Deleted ? $"{Input.Address} · 已删除" : Input.Address.ToString();
+        public bool IsReadOnly => Input.Deleted;
+        public string Value { get => _value; set { if (Set(ref _value, value)) _modified(); } }
 
         internal WorksheetScenarioInput WithValue() => Value == _original ? Input :
             Input with { Value = WorksheetScenarioInput.Parse(Value, CultureInfo.CurrentCulture) };
