@@ -111,9 +111,10 @@ public static partial class DocumentOutput
         private static bool ReserveManagedSlideText(SlideObject item, Func<string, bool> reserve)
         {
             if (item.RichText is not { } rich) return reserve(item.Text);
+            var list = new SlideListCounter();
             foreach (var paragraph in rich.Paragraphs)
             {
-                if (paragraph.Bullet != SlideBulletKind.None && !reserve(paragraph.BulletCharacter ?? "•")) return false;
+                if (list.Marker(paragraph) is { } marker && !reserve(marker)) return false;
                 foreach (var run in paragraph.Runs)
                     if (run.Equation is not null || !reserve(run.Text)) return false;
             }

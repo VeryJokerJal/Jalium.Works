@@ -267,7 +267,7 @@ internal static partial class OpenDocumentPresentation
     {
         private readonly Dictionary<(string Family, string Properties), string> _keys = [];
         private readonly List<XElement> _items = [];
-        private readonly Dictionary<(SlideBulletKind Kind, string Character), string> _lists = [];
+        private readonly Dictionary<string, string> _lists = new(StringComparer.Ordinal);
 
         internal string Register(string family, params XElement[] properties)
         {
@@ -279,16 +279,33 @@ internal static partial class OpenDocumentPresentation
             return name;
         }
 
-        internal string List(SlideBulletKind kind, string character)
+        internal string List(SlideRichParagraph paragraph)
         {
-            var key = (kind, kind == SlideBulletKind.ArabicPeriod ? "" : character);
+            var numbering = SlideNumbering.OpenDocument(paragraph.Numbering) ?? ("1", "", ".");
+            var format = paragraph.Bullet == SlideBulletKind.ArabicPeriod
+                ? new XElement(Text + "list-level-style-number", new XAttribute(Style + "num-format", numbering.Format),
+                    numbering.Prefix.Length != 0 ? new XAttribute(Style + "num-prefix", numbering.Prefix) : null,
+                    numbering.Suffix.Length != 0 ? new XAttribute(Style + "num-suffix", numbering.Suffix) : null,
+                    numbering.Format is "a" or "A" ? new XAttribute(Style + "num-letter-sync", "true") : null)
+                : new XElement(Text + "list-level-style-bullet", new XAttribute(Text + "bullet-char", paragraph.BulletCharacter));
+            format.SetAttributeValue(Text + "level", "1");
+            if (paragraph.BulletAppearance is { } marker)
+            {
+                var color = marker.Color?.Paint is { FromTheme: false, Adjustments.IsDefaultOrEmpty: true } direct
+                    ? direct.Value : paragraph.ResolvedBulletColor;
+                var family = marker.Font?.Family;
+                if (family?.StartsWith('+') == true) family = paragraph.ResolvedBulletFont;
+                var properties = new XElement(Style + "text-properties",
+                    color is not null ? new XAttribute(Fo + "color", color) : null,
+                    family is not null ? new XAttribute(Fo + "font-family", family) : null,
+                    marker.Size?.Points is { } points ? new XAttribute(Fo + "font-size", Point(points)) :
+                    marker.Size?.Ratio is { } ratio ? new XAttribute(Fo + "font-size", Decimal(ratio * 100) + "%") : null);
+                if (properties.HasAttributes) format.Add(properties);
+            }
+            string key = format.ToString(System.Xml.Linq.SaveOptions.DisableFormatting);
             if (_lists.TryGetValue(key, out var existing)) return existing;
             string name = "L" + (_lists.Count + 1).ToString(System.Globalization.CultureInfo.InvariantCulture);
             _lists.Add(key, name);
-            var format = kind == SlideBulletKind.ArabicPeriod
-                ? new XElement(Text + "list-level-style-number", new XAttribute(Style + "num-format", "1"), new XAttribute(Style + "num-suffix", "."))
-                : new XElement(Text + "list-level-style-bullet", new XAttribute(Text + "bullet-char", character));
-            format.SetAttributeValue(Text + "level", "1");
             _items.Add(new XElement(Text + "list-style", new XAttribute(Style + "name", name), format));
             return name;
         }

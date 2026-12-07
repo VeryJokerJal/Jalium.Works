@@ -21,7 +21,6 @@ public partial class PowerPointEditor
             private string _pointSize = "", _latinFont = "", _eastAsianFont = "", _fontColor = "";
             private string _leftInset = "", _topInset = "", _rightInset = "", _bottomInset = "", _columns = "", _gap = "";
             private string _leftIndent = "", _rightIndent = "", _firstIndent = "", _before = "", _after = "", _lineSpacing = "";
-            private string _bulletCharacter = "", _startAt = "";
 
             internal PlaceholderLayoutTools(DesignTools design)
             {
@@ -61,6 +60,8 @@ public partial class PowerPointEditor
             public Visibility FontVisibility => UiState.Visible(_characterPage);
             public Visibility CharacterVisibility => UiState.Visible(Bullet == 2);
             public Visibility StartVisibility => UiState.Visible(Bullet == 3);
+            public Visibility MarkerAppearanceVisibility => UiState.Visible(Bullet != 1);
+            public ListMarkerFields ListMarker { get; } = new();
             public string[] Targets { get; private set; } = [];
             public string[] Levels { get; } = ["默认级别", "第 1 级", "第 2 级", "第 3 级", "第 4 级", "第 5 级",
                 "第 6 级", "第 7 级", "第 8 级", "第 9 级"];
@@ -102,7 +103,13 @@ public partial class PowerPointEditor
             public int Bullet
             {
                 get => _bullet;
-                set { if (Set(ref _bullet, value)) { Notify(nameof(CharacterVisibility)); Notify(nameof(StartVisibility)); } }
+                set
+                {
+                    if (Set(ref _bullet, value))
+                    {
+                        Notify(nameof(CharacterVisibility)); Notify(nameof(StartVisibility)); Notify(nameof(MarkerAppearanceVisibility));
+                    }
+                }
             }
 
             public string LeftInset { get => _leftInset; set => Set(ref _leftInset, value ?? ""); }
@@ -117,8 +124,6 @@ public partial class PowerPointEditor
             public string Before { get => _before; set => Set(ref _before, value ?? ""); }
             public string After { get => _after; set => Set(ref _after, value ?? ""); }
             public string LineSpacing { get => _lineSpacing; set => Set(ref _lineSpacing, value ?? ""); }
-            public string BulletCharacter { get => _bulletCharacter; set => Set(ref _bulletCharacter, value ?? ""); }
-            public string StartAt { get => _startAt; set => Set(ref _startAt, value ?? ""); }
             public string PointSize { get => _pointSize; set => Set(ref _pointSize, value ?? ""); }
             public string LatinFont { get => _latinFont; set => Set(ref _latinFont, value ?? ""); }
             public string EastAsianFont { get => _eastAsianFont; set => Set(ref _eastAsianFont, value ?? ""); }
@@ -222,8 +227,7 @@ public partial class PowerPointEditor
                 SpacingMode = format?.LineSpacing is { } spacing ? spacing.InPoints ? 1 : 2 : 0;
                 LineSpacing = Number(format?.LineSpacing?.Value);
                 Bullet = format?.Bullet is { } bullet ? (int)bullet.Kind + 1 : 0;
-                BulletCharacter = format?.Bullet?.Character ?? "";
-                StartAt = Number(format?.Bullet?.StartAt);
+                ListMarker.Load(format?.Bullet, format?.BulletAppearance, Math.Max(0, Level - 1), IsReadOnly);
                 var characters = format?.Characters;
                 PointSize = Number(characters?.PointSize);
                 LatinFont = characters?.LatinFont ?? "";
@@ -311,13 +315,11 @@ public partial class PowerPointEditor
                     Amount(FirstIndent, former?.FirstLineIndent, -4_032, 4_032, "首行缩进"),
                     Amount(Before, former?.SpaceBefore, 0, 1_584, "段前间距"),
                     Amount(After, former?.SpaceAfter, 0, 1_584, "段后间距"),
-                    spacing, Bullet switch
-                    {
-                        1 => new(SlideBulletKind.None),
-                        2 => new(SlideBulletKind.Character, string.IsNullOrEmpty(BulletCharacter) ? "•" : BulletCharacter),
-                        3 => new(SlideBulletKind.ArabicPeriod, StartAt: Whole(StartAt, 32_767, "起始编号")),
-                        _ => null
-                    }) { Characters = ReadCharacters(former?.Characters) };
+                    spacing, Bullet == 0 ? null : ListMarker.ReadBullet((SlideBulletKind)(Bullet - 1)))
+                {
+                    Characters = ReadCharacters(former?.Characters),
+                    BulletAppearance = Bullet == 1 ? former?.BulletAppearance : ListMarker.ReadAppearance()
+                };
                 var paragraphs = previous.Paragraphs ?? ImmutableDictionary<int, SlideParagraphFormatting>.Empty;
                 paragraphs = paragraph == SlideParagraphFormatting.Empty ? paragraphs.Remove(level) : paragraphs.SetItem(level, paragraph);
                 return previous with { TextBody = body, Paragraphs = paragraphs.IsEmpty ? null : paragraphs };

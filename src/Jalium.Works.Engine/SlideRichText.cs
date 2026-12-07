@@ -51,8 +51,28 @@ public sealed record SlideRichParagraph(ImmutableArray<SlideTextRun> Runs, Parag
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlidePlaceholderParagraph? Placeholder { get; init; }
 
+    /// <summary>List level for a paragraph outside a placeholder, from zero through eight.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public int ListLevel { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SlideNumberingScheme Numbering { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideBulletAppearance? BulletAppearance { get; init; }
+
+    [JsonIgnore]
+    internal string? ResolvedBulletColor { get; init; }
+
+    [JsonIgnore]
+    internal string? ResolvedBulletFont { get; init; }
+
     [JsonIgnore]
     internal SlideRunStyle? EmptyLineStyle { get; init; }
+
+    internal int EffectiveListLevel => Placeholder?.Level ?? ListLevel;
+
+    internal SlideParagraphBullet BulletDeclaration() => new(Bullet, BulletCharacter, StartAt) { Numbering = Numbering };
 
     public static SlideRichParagraph FromPlainText(string text) => new([new SlideTextRun(text)]);
 
@@ -264,10 +284,12 @@ public sealed record SlideRichText(ImmutableArray<SlideRichParagraph> Paragraphs
             !In(paragraph.FirstLineIndent, -4_032, 4_032) || !In(paragraph.SpaceBefore, 0, 1_584) || !In(paragraph.SpaceAfter, 0, 1_584) ||
             (paragraph.LineSpacingPoints is { } points && !In(points, 0, 1_584)) ||
             (paragraph.LineSpacingRatio is { } ratio && (!In(ratio, 0, 132) || paragraph.LineSpacingPoints is not null)) ||
-            !Enum.IsDefined(paragraph.Bullet) || string.IsNullOrEmpty(paragraph.BulletCharacter) ||
+            !Enum.IsDefined(paragraph.Bullet) || !Enum.IsDefined(paragraph.Numbering) || paragraph.ListLevel is < 0 or > 8 ||
+            string.IsNullOrEmpty(paragraph.BulletCharacter) ||
             paragraph.BulletCharacter.Length > 16 || paragraph.BulletCharacter.Any(char.IsControl) ||
             paragraph.StartAt is { } start && (start is < 1 or > 32_767 || paragraph.Bullet != SlideBulletKind.ArabicPeriod))
             throw new InvalidDataException("段落的格式、项目符号或缩进无效。");
+        paragraph.BulletAppearance?.Validate();
     }
 
     private static bool In(double value, double min, double max) => double.IsFinite(value) && value >= min && value <= max;

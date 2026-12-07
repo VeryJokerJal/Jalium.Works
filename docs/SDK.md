@@ -544,6 +544,12 @@ PNG 页码与 `Sides` 的纸面顺序一致。PDF 保留可搜索文字，将有
 
 混合竖排以 Unicode 字簇方向放置文字，竖排专用字形使用 Unicode 定义的回退方向。不同字体环境的字距、标点与换行位置可能有差异。 [Unicode 竖排布局](https://www.unicode.org/reports/tr50/) · [文字方向回归](../tests/Jalium.Works.Tests/PresentationVerticalTextTests.cs)
 
+### 演示文稿项目符号与编号
+
+`SlideRichParagraph` 的 `Bullet` 选择无标记、字符或自动编号。已有 API 使用 `SlideBulletKind.ArabicPeriod` 表示自动编号，`Numbering` 选择对应的 DrawingML 方式。`ListLevel` 的 0–8 对应九个普通文本列表级别，占位符使用 `SlidePlaceholderParagraph.Level`。`StartAt` 可重新起号，插入子级后可继续上一级的编号。 [DrawingML 自动编号](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.autonumberedbullet?view=openxml-3.0.1)
+
+`BulletAppearance` 可分别声明 `SlideBulletColor`、`SlideBulletSize` 和 `SlideBulletFont`。字号可用磅值或相对正文首个字符的比例。颜色、字号和字体可在各层分别继承，空的颜色、字号或字体记录显式跟随正文。通过 `SetRichText` 修改单页内容，通过 `SetDesign` 修改母版或版式的 `SlideParagraphFormatting`。PPTX 和 JWORK 保存本地声明与编号方式。ODP 保留适用的阿拉伯数字、字母、罗马数字和直接标记外观。图片标记和部分字体特有字形仍有限。 [编号类型](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.textautonumberschemevalues?view=openxml-3.0.1) · [编号回归](../tests/Jalium.Works.Tests/PresentationListMarkerTests.cs)
+
 ### 演示文稿文本自适应
 
 `PowerPointSdk.PreviewTextFit` 可使用当前或拟提交的正文和文本框设置测量版式，返回以磅计的边界、字号比例和溢出状态。可传入修订号，预览本身不会提交修改。`SetRichText` 使用 `SlideTextFit.GrowShape` 时会一起应用测得的尺寸、正文和排版，单次撤销可同时还原。扩框保留旋转后左上角的位置，多列共用列宽与行距。旧文件中的自动扩框对象在打开时按测量结果绘制和处理命中，编辑后可保存测得的尺寸。PPTX 写入原生自适应设置，JWORK 保存同一编辑模型。字号比例取决于宿主可用字体。 [文本框自适应回归](../tests/Jalium.Works.Tests/SlideTextFrameFitTests.cs)
@@ -1151,7 +1157,7 @@ PPTX 保留原生母版、版式、主题映射和占位符引用。JWORK 保留
 
 `SlidePlaceholderFormatting.TextBody` 保存母版或版式上声明的文本框属性。通过 `PowerPointSdk.GetDesign` 读取目录，再用 `SetDesign` 提交修改。`SlideObject.Design.TextBody` 记录单页声明，声明中为 `null` 的字段继承上层。空的声明启用全部字段的继承。旧 JWORK 占位符可保留已保存的排版值，编辑器中的「恢复排版继承」会为所选对象启用继承。
 
-`SlidePlaceholderFormatting.Paragraphs` 和 `SlideObjectDesign.Paragraphs` 保存默认样式及九级段落样式。使用 `SlideParagraphFormatting.DefaultLevel` 声明默认样式，级别键使用 0–8。`SlideRichParagraph.Placeholder` 记录段落的原生级别和显式覆盖。`SlideParagraphBullet(SlideBulletKind.None)` 取消继承的项目符号。文本框和段落的显示值用于绘制、查找和固定页面导出。PPTX 和 JWORK 保存源声明供后续修改。复杂项目符号仍有保真限制。 [DrawingML 段落级别](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.level1paragraphproperties?view=openxml-3.0.1)
+`SlidePlaceholderFormatting.Paragraphs` 和 `SlideObjectDesign.Paragraphs` 保存默认样式及九级段落样式。使用 `SlideParagraphFormatting.DefaultLevel` 声明默认样式，级别键使用 0–8。`SlideRichParagraph.Placeholder` 记录段落的原生级别和显式覆盖。`SlideParagraphBullet(SlideBulletKind.None)` 取消继承的项目符号。文本框和段落的显示值用于绘制、查找和固定页面导出。PPTX 和 JWORK 保存源声明供后续修改。 [DrawingML 段落级别](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.level1paragraphproperties?view=openxml-3.0.1)
 
 `PresentationDesign.DefaultParagraphs` 存储演示文稿的默认级别。可在母版、版式、占位符的 `SlideParagraphFormatting.Characters` 声明 `SlideCharacterFormatting`，设置字号、西文和东亚字体、直接色或主题色，以及粗体、斜体和下划线。每个字段可单独继承，`false` 显式关闭字形设置。`SlideTextRun.LocalFormatting` 保存文字片段的源声明，`Style` 提供应用主题及继承后的显示值。`SlideRichParagraph.InheritCharacters` 可重置选区的局部字符格式。段末格式通过 `SlidePlaceholderParagraph.EndCharacters` 往返。 [DrawingML 字符属性](https://learn.microsoft.com/en-us/dotnet/api/documentformat.openxml.drawing.runproperties?view=openxml-3.0.1)
 

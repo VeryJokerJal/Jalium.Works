@@ -90,6 +90,7 @@ public partial class PowerPointEditor
         internal RichTextTools(PowerPointEditor owner)
         {
             _owner = owner;
+            ListMarker = new(() => { if (!_loading && CanEdit) Dirty = true; });
             Dismiss = new(owner.ToggleRichTextPane);
             Apply = new(() => ApplyDraft(), () => CanEdit);
             PreviewFit = new(PreviewLayout, () => CanEdit && _cell is null);
@@ -108,7 +109,7 @@ public partial class PowerPointEditor
         }
 
         public string[] Alignments { get; } = ["默认对齐", "左对齐", "居中", "右对齐", "两端对齐"];
-        public string[] Bullets { get; } = ["无项目符号", "圆点", "编号"];
+        public string[] Bullets { get; } = ["无项目符号", "字符", "编号"];
         public string[] Fits { get; } = ["沿用默认排版", "固定尺寸", "缩小文字", "随文字扩大"];
         public string[] Directions => SlideTextDirections;
         public string[] ColumnOrders => SlideColumnOrders;
@@ -135,6 +136,10 @@ public partial class PowerPointEditor
         public string Title => _cell is { } cell ? $"{new CellAddress(cell.Top, cell.Left)} 单元格富文本" : "富文本";
         public Visibility TextBoxOptions => UiState.Visible(_cell is null);
         public Visibility PlaceholderOptions => UiState.Visible(HasPlaceholder);
+        public ListMarkerFields ListMarker { get; }
+        public Visibility MarkerVisibility => UiState.Visible(Bullet != 0);
+        public Visibility NumberingVisibility => UiState.Visible(Bullet == (int)SlideBulletKind.ArabicPeriod);
+        public Visibility CharacterVisibility => UiState.Visible(Bullet == (int)SlideBulletKind.Character);
         private bool HasPlaceholder => _cell is null && _source?.Design?.PlaceholderIndex is not null;
         public string ParagraphLabel => $"第 {_index + 1} 段 / {_model?.Paragraphs.Length ?? 1}";
         public string Content { get => _content; set => Edit(ref _content, value); }
@@ -155,7 +160,15 @@ public partial class PowerPointEditor
         public string Font { get => _font; set => Set(ref _font, value); }
         public string Status { get => _status; private set => Set(ref _status, value); }
         public int Alignment { get => _alignment; set => Edit(ref _alignment, value); }
-        public int Bullet { get => _bullet; set => Edit(ref _bullet, value); }
+        public int Bullet
+        {
+            get => _bullet;
+            set
+            {
+                Edit(ref _bullet, value);
+                Notify(nameof(MarkerVisibility)); Notify(nameof(NumberingVisibility)); Notify(nameof(CharacterVisibility));
+            }
+        }
         public int Fit { get => _fit; set => Edit(ref _fit, value); }
         public int Direction { get => _direction; set => Edit(ref _direction, value); }
         public int ColumnOrder { get => _columnOrder; set => Edit(ref _columnOrder, value); }
@@ -222,6 +235,9 @@ public partial class PowerPointEditor
             Content = paragraph.PlainText;
             Alignment = paragraph.Alignment is { } alignment ? (int)alignment + 1 : 0;
             Bullet = (int)paragraph.Bullet;
+            var bullet = paragraph.BulletDeclaration();
+            if (paragraph.Placeholder is { } binding) bullet = bullet with { StartAt = binding.Local?.Bullet?.StartAt };
+            ListMarker.Load(bullet, paragraph.BulletAppearance, paragraph.EffectiveListLevel, IsReadOnly);
             LeftIndent = Number(paragraph.LeftIndent); RightIndent = Number(paragraph.RightIndent); FirstIndent = Number(paragraph.FirstLineIndent);
             Before = Number(paragraph.SpaceBefore); After = Number(paragraph.SpaceAfter); Spacing = paragraph.LineSpacingPoints is { } row ? Number(row) : "";
             InsetLeft = Number(box.LeftInset); InsetTop = Number(box.TopInset); InsetRight = Number(box.RightInset); InsetBottom = Number(box.BottomInset);
@@ -245,7 +261,7 @@ public partial class PowerPointEditor
         private void ChangeParagraph(bool remove)
         {
             if (!ApplyDraft() || _model is not { } content || _source is not { } shape) return;
-            var inserted = SlideRichParagraph.FromPlainText("");
+            var inserted = SlideRichParagraph.FromPlainText("") with { ListLevel = content.Paragraphs[_index].ListLevel };
             if (shape.Design?.TextBody is not null)
                 inserted = inserted with { Placeholder = new(content.Paragraphs[_index].Placeholder?.Level ?? 0) };
             var paragraphs = remove ? content.Paragraphs.RemoveAt(_index) : content.Paragraphs.Insert(_index + 1, inserted);
@@ -340,13 +356,32 @@ public partial class PowerPointEditor
                 (uint)Direction >= Directions.Length || (uint)ColumnOrder >= ColumnOrders.Length)
             { Status = "检查段落尺寸和边距，文本列数可填写 1–16。"; return false; }
             var source = _model.Paragraphs[_index];
+            SlideParagraphBullet marker;
+            SlideBulletAppearance? appearance;
+            try
+            {
+                marker = ListMarker.ReadBullet((SlideBulletKind)Bullet);
+                appearance = marker.Kind == SlideBulletKind.None ? source.BulletAppearance : ListMarker.ReadAppearance();
+            }
+            catch (InvalidDataException error) { Status = error.Message; return false; }
+            var binding = source.Placeholder;
+            var previousMarker = source.BulletDeclaration();
+            bool markerEdited = marker != (binding is null ? previousMarker : previousMarker with { StartAt = binding.Local?.Bullet?.StartAt });
             paragraph = source.EditText(Content) with
             {
                 Alignment = Alignment == 0 ? null : (ParagraphAlignment)(Alignment - 1), Bullet = (SlideBulletKind)Bullet,
-                StartAt = Bullet == (int)SlideBulletKind.ArabicPeriod ? source.StartAt : null,
+                BulletCharacter = marker.Character, StartAt = markerEdited ? marker.StartAt : source.StartAt,
+                Numbering = marker.Numbering, BulletAppearance = appearance,
+                ListLevel = binding is null ? ListMarker.Level : source.ListLevel,
                 LeftIndent = left, RightIndent = right, FirstLineIndent = indent, SpaceBefore = before, SpaceAfter = after,
                 LineSpacingPoints = spacing, LineSpacingRatio = spacing is null ? source.LineSpacingRatio : null
             };
+            if (binding is not null && (markerEdited || binding.Level != ListMarker.Level))
+            {
+                var local = (binding.Local ?? SlideParagraphFormatting.Empty).Track(paragraph, source);
+                if (markerEdited) local = local with { Bullet = marker };
+                paragraph = paragraph with { Placeholder = binding with { Level = ListMarker.Level, Local = local } };
+            }
             var existing = _source.TextBox ?? SlideTextBox.DefaultFor(_source.Kind);
             box = existing with
             {

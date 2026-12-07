@@ -10,7 +10,9 @@ internal static partial class OpenXmlFormat
 
     private static bool HasRichSlideText(XElement body)
     {
-        if (SlideTextDefaultParagraph(body) is not null || Number(Attr(Child(body, "bodyPr"), "numCol"), 1) > 1)
+        if (SlideTextDefaultParagraph(body) is not null || Number(Attr(Child(body, "bodyPr"), "numCol"), 1) > 1 ||
+            Child(body, "lstStyle")?.Elements().Any(level =>
+                level.Elements().Any(element => element.Name.LocalName.StartsWith("bu", StringComparison.Ordinal))) == true)
             return true;
         var paragraphs = Items(body, "p").ToArray();
         var firstProperties = Child(paragraphs.FirstOrDefault(), "pPr");
@@ -38,18 +40,19 @@ internal static partial class OpenXmlFormat
     {
         bool unsupported = false, defaultItalic = tableCell?.Italic == true;
         var paragraphs = ImmutableArray.CreateBuilder<SlideRichParagraph>();
+        var standaloneList = trackParagraphLayout ? null : new SlideListCounter();
+        var list = Child(body, "lstStyle");
+        var defaults = Child(list, "defPPr");
         int runCount = 0;
         foreach (var paragraph in Items(body, "p"))
         {
             if (paragraphs.Count >= SlideRichText.MaximumParagraphs) throw new InvalidDataException("文本框超出可编辑段落数量。");
             var properties = Child(paragraph, "pPr");
             int level = ParagraphLevel(properties);
-            var list = Child(body, "lstStyle");
             var inherited = Child(list, $"lvl{level + 1}pPr");
-            var defaults = tableCell is not null ? Child(list, "defPPr") : null;
             var directRun = Child(properties, "defRPr");
             var levelRun = tableCell is not null || directRun is null ? Child(inherited, "defRPr") : null;
-            var defaultRun = Child(defaults, "defRPr");
+            var defaultRun = tableCell is not null ? Child(defaults, "defRPr") : null;
             var readCharacters = trackParagraphLayout ? readSourcePaint : null;
             var runs = ImmutableArray.CreateBuilder<SlideTextRun>();
             foreach (var run in paragraph.Elements())
@@ -91,9 +94,11 @@ internal static partial class OpenXmlFormat
             }
             if (runs.Count == 0 && tableCell is not null)
                 runs.Add(new("", ReadStyle(Child(paragraph, "endParaRPr"), directRun, levelRun, defaultRun)));
-            var local = ReadParagraphFormatting(properties, out bool localLimited, readCharacters);
-            var atLevel = ReadParagraphFormatting(inherited, out bool levelLimited);
-            var baseline = ReadParagraphFormatting(defaults, out bool defaultLimited);
+            var local = ReadParagraphFormatting(properties, out bool localLimited, readSourcePaint, readCharacters: trackParagraphLayout);
+            var atLevel = ReadParagraphFormatting(inherited, out bool levelLimited, readSourcePaint, readCharacters: false);
+            var baseline = ReadParagraphFormatting(defaults, out bool defaultLimited, readSourcePaint, readCharacters: false);
+            if (tableCell is null && baseline is not null)
+                baseline = new(Bullet: baseline.Bullet) { BulletAppearance = baseline.BulletAppearance };
             var baseFormat = atLevel?.Over(baseline) ?? baseline;
             var effective = local?.Over(baseFormat) ?? baseFormat ?? SlideParagraphFormatting.Empty;
             unsupported |= localLimited || levelLimited || defaultLimited;
@@ -103,10 +108,19 @@ internal static partial class OpenXmlFormat
                 end = ReadCharacterFormatting(Child(paragraph, "endParaRPr"), readCharacters, out bool limitedEnd);
                 unsupported |= limitedEnd;
             }
-            paragraphs.Add(effective.Apply(new SlideRichParagraph(runs.ToImmutable())
+            var item = effective.Apply(new SlideRichParagraph(runs.ToImmutable())
             {
-                Placeholder = trackParagraphLayout ? new(level, local) { EndCharacters = end } : null
-            }));
+                Placeholder = trackParagraphLayout ? new(level, local) { EndCharacters = end } : null,
+                ListLevel = trackParagraphLayout ? 0 : level
+            });
+            if (standaloneList is not null)
+            {
+                int? inheritedStart = item.StartAt;
+                item = item with { StartAt = local?.Bullet?.StartAt };
+                if (standaloneList.Next(item, inheritedStart).NewSequence && item.StartAt is null && inheritedStart is not null)
+                    item = item with { StartAt = inheritedStart };
+            }
+            paragraphs.Add(item);
 
             SlideTextRun CreateRun(string value, XElement? native)
             {
@@ -167,9 +181,12 @@ internal static partial class OpenXmlFormat
             paragraph.Alignment,
             Value(paragraph.LeftIndent), Value(paragraph.RightIndent), Value(paragraph.FirstLineIndent),
             Value(paragraph.SpaceBefore), Value(paragraph.SpaceAfter), SlideParagraphFormatting.ReadSpacing(paragraph),
-            freezeLayout || paragraph.Bullet != SlideBulletKind.None
-                ? new(paragraph.Bullet, paragraph.BulletCharacter, paragraph.StartAt) : null);
-        return new(A + "p", WriteParagraphProperties("pPr", format, paragraph.Placeholder?.Level),
+            freezeLayout || paragraph.Bullet != SlideBulletKind.None ? paragraph.BulletDeclaration() : null)
+        {
+            BulletAppearance = paragraph.BulletAppearance
+        };
+        int? level = paragraph.Placeholder?.Level ?? (paragraph.ListLevel == 0 ? null : paragraph.ListLevel);
+        return new(A + "p", WriteParagraphProperties("pPr", format, level),
             paragraph.Runs.Where(run => run.Text.Length > 0 || paragraph.Placeholder is null)
                 .SelectMany(run => WriteRichRun(run, nativeEquations, explicitItalic)),
             WriteCharacterFormatting("endParaRPr", paragraph.Placeholder?.EndCharacters));

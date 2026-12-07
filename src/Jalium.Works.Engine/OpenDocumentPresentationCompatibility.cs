@@ -32,6 +32,11 @@ internal static partial class OpenDocumentPresentation
             if (objects.Any(item => item.Kind == SlideObjectKind.Chart || item.Visual?.Kind == SlideVisualKind.Model3D ||
                 item.RichText is { EquationCount: > 0 }))
                 Loss("EXPORT-ODP-EDITABILITY", location, "图表、三维模型或数学公式将使用可用的标题、预览图或普通文字。");
+            var paragraphs = objects.SelectMany(item => (item.RichText?.Paragraphs ?? []).Concat(
+                item.Table?.Rows.SelectMany(row => row.Cells).SelectMany(cell => cell.RichText?.Paragraphs ?? []) ?? []));
+            if (paragraphs.Any(paragraph => paragraph.Bullet != SlideBulletKind.None &&
+                (paragraph.EffectiveListLevel != 0 || paragraph.Bullet == SlideBulletKind.ArabicPeriod && SlideNumbering.OpenDocument(paragraph.Numbering) is null)))
+                Loss("EXPORT-ODP-LIST", location, "部分编号样式或嵌套列表将以独立列表保存，保留正文与适用的编号值。");
             if (objects.Any(item => item.Media is { } media && (media.EmbeddedAssetId is null || media.TrimStartMilliseconds != 0 ||
                 media.TrimEndMilliseconds != 0 || media.Volume != 1 || media.Loop || media.ShowCaptions)))
                 Loss("EXPORT-ODP-MEDIA", location, "外部媒体、裁剪、音量、循环或字幕不能等价保存。符合条件的嵌入媒体仍会写入。");

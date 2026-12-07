@@ -76,7 +76,11 @@ public sealed record SlideTextBodyFormatting(
 public sealed record SlideParagraphLineSpacing(double Value, bool InPoints = false);
 
 /// <summary>A list marker declaration. None explicitly cancels an inherited marker.</summary>
-public sealed record SlideParagraphBullet(SlideBulletKind Kind, string Character = "•", int? StartAt = null);
+public sealed record SlideParagraphBullet(SlideBulletKind Kind, string Character = "•", int? StartAt = null)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public SlideNumberingScheme Numbering { get; init; }
+}
 
 /// <summary>Paragraph layout overrides at a DrawingML list level.</summary>
 public sealed record SlideParagraphFormatting(
@@ -92,12 +96,16 @@ public sealed record SlideParagraphFormatting(
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SlideCharacterFormatting? Characters { get; init; }
 
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SlideBulletAppearance? BulletAppearance { get; init; }
+
     internal SlideParagraphFormatting Over(SlideParagraphFormatting? parent) => parent is null ? this : new(
         Alignment ?? parent.Alignment, LeftIndent ?? parent.LeftIndent, RightIndent ?? parent.RightIndent,
         FirstLineIndent ?? parent.FirstLineIndent, SpaceBefore ?? parent.SpaceBefore, SpaceAfter ?? parent.SpaceAfter,
         LineSpacing ?? parent.LineSpacing, Bullet ?? parent.Bullet)
     {
-        Characters = Characters?.Over(parent.Characters) ?? parent.Characters
+        Characters = Characters?.Over(parent.Characters) ?? parent.Characters,
+        BulletAppearance = BulletAppearance?.Over(parent.BulletAppearance) ?? parent.BulletAppearance
     };
 
     internal SlideRichParagraph Apply(SlideRichParagraph paragraph) => paragraph with
@@ -106,7 +114,8 @@ public sealed record SlideParagraphFormatting(
         FirstLineIndent = FirstLineIndent ?? 0, SpaceBefore = SpaceBefore ?? 0, SpaceAfter = SpaceAfter ?? 0,
         LineSpacingPoints = LineSpacing is { InPoints: true } absolute ? absolute.Value : null,
         LineSpacingRatio = LineSpacing is { InPoints: false } relative ? relative.Value : null,
-        Bullet = Bullet?.Kind ?? SlideBulletKind.None, BulletCharacter = Bullet?.Character ?? "•", StartAt = Bullet?.StartAt
+        Bullet = Bullet?.Kind ?? SlideBulletKind.None, BulletCharacter = Bullet?.Character ?? "•", StartAt = Bullet?.StartAt,
+        Numbering = Bullet?.Numbering ?? SlideNumberingScheme.ArabicPeriod, BulletAppearance = BulletAppearance
     };
 
     internal SlideParagraphFormatting Track(SlideRichParagraph current, SlideRichParagraph previous) => this with
@@ -119,8 +128,8 @@ public sealed record SlideParagraphFormatting(
         SpaceAfter = current.SpaceAfter != previous.SpaceAfter ? current.SpaceAfter : SpaceAfter,
         LineSpacing = (current.LineSpacingPoints, current.LineSpacingRatio) == (previous.LineSpacingPoints, previous.LineSpacingRatio)
             ? LineSpacing : ReadSpacing(current) ?? new(1),
-        Bullet = (current.Bullet, current.BulletCharacter, current.StartAt) == (previous.Bullet, previous.BulletCharacter, previous.StartAt)
-            ? Bullet : new(current.Bullet, current.BulletCharacter, current.StartAt)
+        Bullet = current.BulletDeclaration() == previous.BulletDeclaration() ? Bullet : current.BulletDeclaration(),
+        BulletAppearance = SlideBulletAppearance.Track(current.BulletAppearance, previous.BulletAppearance, BulletAppearance)
     };
 
     internal static SlideParagraphLineSpacing? ReadSpacing(SlideRichParagraph paragraph) =>
@@ -132,7 +141,7 @@ public sealed record SlideParagraphFormatting(
         LeftIndent = LeftIndent * factor, RightIndent = RightIndent * factor, FirstLineIndent = FirstLineIndent * factor,
         SpaceBefore = SpaceBefore * factor, SpaceAfter = SpaceAfter * factor,
         LineSpacing = LineSpacing is { InPoints: true } spacing ? spacing with { Value = spacing.Value * factor } : LineSpacing,
-        Characters = Characters?.Scale(factor)
+        Characters = Characters?.Scale(factor), BulletAppearance = BulletAppearance?.Scale(factor)
     };
 
     internal static SlideParagraphFormatting? AtLevel(ImmutableDictionary<int, SlideParagraphFormatting>? styles, int level)

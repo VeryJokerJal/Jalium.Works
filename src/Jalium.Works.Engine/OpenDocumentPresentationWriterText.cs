@@ -21,7 +21,7 @@ internal static partial class OpenDocumentPresentation
         private static IEnumerable<XElement> Paragraphs(ImmutableArray<SlideRichParagraph> paragraphs, SlideTextBox box,
             SlideRunStyle fallback, ParagraphAlignment alignment, StyleWriter styles)
         {
-            int number = 0;
+            var list = new SlideListCounter();
             foreach (var paragraph in paragraphs)
             {
                 var style = new XElement(Style + "paragraph-properties",
@@ -36,11 +36,10 @@ internal static partial class OpenDocumentPresentation
                 var element = new XElement(Text + "p",
                     new XAttribute(Text + "style-name", styles.Register("paragraph", style, FontProperties(fallback))),
                     paragraph.Runs.Select(run => WriteRun(run, fallback, styles)));
-                if (paragraph.Bullet == SlideBulletKind.None) { number = 0; yield return element; continue; }
-                int? start = paragraph.Bullet == SlideBulletKind.ArabicPeriod ? Math.Clamp(paragraph.StartAt ?? number + 1, 1, 32_767) : null;
-                number = start ?? 0;
-                yield return new XElement(Text + "list", new XAttribute(Text + "style-name", styles.List(paragraph.Bullet, paragraph.BulletCharacter)),
-                    new XElement(Text + "list-item", start is { } first ? new XAttribute(Text + "start-value", first) : null, element));
+                var (number, _) = list.Next(paragraph);
+                if (paragraph.Bullet == SlideBulletKind.None) { yield return element; continue; }
+                yield return new XElement(Text + "list", new XAttribute(Text + "style-name", styles.List(paragraph)),
+                    new XElement(Text + "list-item", number == 0 ? null : new XAttribute(Text + "start-value", Math.Min(32_767, number)), element));
             }
         }
 

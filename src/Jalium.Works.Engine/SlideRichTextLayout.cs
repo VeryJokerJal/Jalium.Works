@@ -96,8 +96,7 @@ internal static class SlideRichTextLayout
             var columnFrom = new int[box.Columns];
             var columnTo = new int[box.Columns];
             int column = 0, index = 0;
-            Span<int> ordinals = stackalloc int[9];
-            ordinals.Clear();
+            var list = new SlideListCounter();
             double top = 0, right = frame.X + frame.Width, requiredColumnWidth = width;
             for (int paragraphIndex = 0; paragraphIndex < paragraphs.Length; paragraphIndex++)
             {
@@ -106,11 +105,11 @@ internal static class SlideRichTextLayout
                 var alignment = paragraph.Alignment ?? shape.Alignment;
                 double leftIndent = paragraph.LeftIndent;
                 double firstIndent = Math.Max(0, leftIndent + paragraph.FirstLineIndent);
-                var bullet = Marker(paragraph, ordinals);
+                var bullet = list.Marker(paragraph);
                 SlideTextMeasurement<T>? marker = null;
                 if (bullet is not null)
                 {
-                    var label = new SlideRichParagraph([new(bullet, paragraph.Runs.FirstOrDefault()?.Style)]);
+                    var label = new SlideRichParagraph([new(bullet, MarkerStyle(paragraph, shape.PointSize))]);
                     var markerText = new ParagraphText(label, box.Direction, shape.PointSize);
                     marker = markerText.Measure(0, markerText.Count, scale, measure);
                 }
@@ -145,7 +144,8 @@ internal static class SlideRichTextLayout
                     int physicalColumn = box.RightToLeftColumns ? box.Columns - 1 - column : column;
                     double columnLeft = frame.X + physicalColumn * (width + gap);
                     double y = frame.Y + (reverseBlock ? -top - height : top);
-                    overflow |= !grow && (top + height > frame.Height + Tolerance || body.Width > available + Tolerance);
+                    overflow |= !grow && (top + height > frame.Height + Tolerance || body.Width > available + Tolerance ||
+                        first && marker is { } visibleMarker && firstIndent + visibleMarker.Width > width + Tolerance);
                     if (!grow && column == box.Columns - 1 && top >= frame.Height && placed.Count > 0)
                         return Complete(true);
                     if (activeMarker is { } markerText)
@@ -238,18 +238,25 @@ internal static class SlideRichTextLayout
         return Math.Max(current, outer - insets);
     }
 
-    private static string? Marker(SlideRichParagraph paragraph, Span<int> ordinals)
+    private static SlideRunStyle? MarkerStyle(SlideRichParagraph paragraph, double defaultSize)
     {
-        int level = paragraph.Placeholder?.Level ?? 0;
-        ordinals[(level + 1)..].Clear();
-        if (paragraph.Bullet == SlideBulletKind.ArabicPeriod)
+        var run = paragraph.Runs.FirstOrDefault(run => run.Text.Length > 0);
+        var text = run is null ? paragraph.EmptyLineStyle : run.Style;
+        if (paragraph.BulletAppearance is not { } marker) return text;
+        string? family = marker.Font?.Family;
+        if (family?.StartsWith('+') == true) family = paragraph.ResolvedBulletFont;
+        if (paragraph.BulletCharacter == "\uF0B7" && string.Equals(family, "Symbol", StringComparison.OrdinalIgnoreCase))
+            family = null;
+        var paint = marker.Color?.Paint;
+        string? color = paint is { FromTheme: false, Adjustments.IsDefaultOrEmpty: true } ? paint.Value :
+            paint is null ? null : paragraph.ResolvedBulletColor;
+        double? points = marker.Size?.Points ??
+            (marker.Size?.Ratio is { } ratio ? (text?.PointSize ?? defaultSize) * ratio : text?.PointSize);
+        return (text ?? SlideRunStyle.Default) with
         {
-            var start = paragraph.Placeholder is { } binding ? binding.Local?.Bullet?.StartAt : paragraph.StartAt;
-            ordinals[level] = start ?? (ordinals[level] == 0 ? paragraph.StartAt ?? 1 : ordinals[level] + 1);
-            return ordinals[level].ToString(CultureInfo.InvariantCulture) + ".";
-        }
-        ordinals[level] = 0;
-        return paragraph.Bullet == SlideBulletKind.Character ? paragraph.BulletCharacter : null;
+            PointSize = points, Color = color ?? text?.Color,
+            LatinFont = family ?? text?.LatinFont, EastAsianFont = family ?? text?.EastAsianFont
+        };
     }
 
     private sealed class ParagraphText

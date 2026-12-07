@@ -196,6 +196,7 @@ internal sealed class SlidePageTransform(double scale, double offsetX, double of
         LeftIndent = paragraph.LeftIndent * Scale, RightIndent = paragraph.RightIndent * Scale,
         FirstLineIndent = paragraph.FirstLineIndent * Scale, SpaceBefore = paragraph.SpaceBefore * Scale,
         SpaceAfter = paragraph.SpaceAfter * Scale, LineSpacingPoints = paragraph.LineSpacingPoints * Scale,
+        BulletAppearance = paragraph.BulletAppearance?.Scale(Scale),
         Placeholder = paragraph.Placeholder is { } placeholder ? placeholder with
         {
             Local = placeholder.Local?.Scale(Scale), EndCharacters = placeholder.EndCharacters?.Scale(Scale)

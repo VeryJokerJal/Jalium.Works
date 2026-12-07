@@ -175,8 +175,12 @@ internal sealed class SlideDesignProjection
 
     internal static ImmutableArray<SlideObject> ResolveArtworkStyles(ImmutableArray<SlideObject> artwork,
         SlideThemeDesign theme, ImmutableDictionary<string, string>? map) => SlideObjectTree.Map(artwork, item =>
-        item.Design is not { } style ? item :
-            ResolveObject(item, style, SlidePlaceholderFormatting.Empty, theme, map, width: 0, index: 0));
+    {
+        var resolved = item.Design is not { } style ? item :
+            ResolveObject(item, style, SlidePlaceholderFormatting.Empty, theme, map, width: 0, index: 0);
+        return resolved.RichText is { } rich && ResolveRichText(rich, theme, map) is { } projected
+            ? resolved with { RichText = projected } : resolved;
+    });
 
     private static SlideRichText? ResolveRichText(SlideRichText rich, SlideThemeDesign theme, ImmutableDictionary<string, string>? map)
     {
@@ -197,8 +201,14 @@ internal sealed class SlideDesignProjection
                 };
                 if (resolved != style) (runs ??= paragraph.Runs.ToBuilder())[runIndex] = run with { Style = resolved };
             }
-            if (runs is not null)
-                (paragraphs ??= rich.Paragraphs.ToBuilder())[paragraphIndex] = paragraph with { Runs = runs.MoveToImmutable() };
+            string? markerColor = ResolveColor(paragraph.BulletAppearance?.Color?.Paint, theme, map);
+            string? markerFont = ResolveFont(paragraph.BulletAppearance?.Font?.Family, theme);
+            if (runs is not null || markerColor != paragraph.ResolvedBulletColor || markerFont != paragraph.ResolvedBulletFont)
+                (paragraphs ??= rich.Paragraphs.ToBuilder())[paragraphIndex] = paragraph with
+                {
+                    Runs = runs?.MoveToImmutable() ?? paragraph.Runs,
+                    ResolvedBulletColor = markerColor, ResolvedBulletFont = markerFont
+                };
         }
         return paragraphs is null ? null : new SlideRichText(paragraphs.MoveToImmutable());
     }

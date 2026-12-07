@@ -41,10 +41,21 @@ internal static partial class OpenDocumentPresentation
                 var bullet = level?.Name.LocalName == "list-level-style-number" ? SlideBulletKind.ArabicPeriod : SlideBulletKind.Character;
                 string character = Value(level, Text + "bullet-char") ?? "•";
                 if (character.Length is 0 or > 16 || character.Any(char.IsControl)) character = "•";
+                string format = Value(level, Style + "num-format") ?? "1";
+                var numbering = SlideNumbering.FromOpenDocument(format,
+                    Value(level, Style + "num-prefix") ?? "", Value(level, Style + "num-suffix") ?? "");
                 if (level?.Name.LocalName is not ("list-level-style-bullet" or "list-level-style-number") ||
-                    bullet == SlideBulletKind.ArabicPeriod && (Value(level, Style + "num-format") is not (null or "1") ||
-                        Value(level, Style + "num-prefix") is not (null or "") || Value(level, Style + "num-suffix") is not (null or ".")))
+                    bullet == SlideBulletKind.ArabicPeriod && (numbering is null ||
+                        format is "a" or "A" && !True(Value(level, Style + "num-letter-sync"))))
                     TextLoss(location, "部分项目符号或编号样式已映射到可编辑的数字和圆点。");
+                var markerProperties = level?.Element(Style + "text-properties");
+                string? markerColor = Color(Value(markerProperties, Fo + "color"));
+                string? markerFont = catalog.Font(Value(markerProperties, Fo + "font-family"), Value(markerProperties, Style + "font-name"));
+                string? markerSize = Value(markerProperties, Fo + "font-size") ?? Value(level, Text + "bullet-relative-size");
+                var appearance = new SlideBulletAppearance(markerColor is null ? null : new(new(markerColor)),
+                    Ratio(markerSize) is { } relative ? new(Ratio: Math.Clamp(relative, .25, 4)) :
+                    markerSize is null ? null : new(Points: Bounded(Length(markerSize), 1, 4_000, location)),
+                    markerFont is null ? null : new(markerFont));
                 int number = Integer(Value(level, Text + "start-value"), 1);
                 foreach (var item in block.Elements())
                 {
@@ -54,7 +65,9 @@ internal static partial class OpenDocumentPresentation
                     {
                         if (child.Name == Text + "p" || child.Name == Text + "h")
                         {
-                            AddParagraph(child, marker, character, marker == SlideBulletKind.ArabicPeriod ? Math.Clamp(number++, 1, 32767) : null);
+                            AddParagraph(child, marker, character, marker == SlideBulletKind.ArabicPeriod ? Math.Clamp(number++, 1, 32767) : null,
+                                Math.Clamp(depth, 0, 8), numbering ?? SlideNumberingScheme.ArabicPeriod,
+                                marker == SlideBulletKind.None || appearance == SlideBulletAppearance.Empty ? null : appearance);
                             marker = SlideBulletKind.None;
                         }
                         else if (child.Name == Text + "list") ReadList(child, style, depth + 1);
@@ -62,7 +75,8 @@ internal static partial class OpenDocumentPresentation
                 }
             }
 
-            void AddParagraph(XElement paragraph, SlideBulletKind bullet = SlideBulletKind.None, string character = "•", int? start = null)
+            void AddParagraph(XElement paragraph, SlideBulletKind bullet = SlideBulletKind.None, string character = "•", int? start = null,
+                int level = 0, SlideNumberingScheme numbering = SlideNumberingScheme.ArabicPeriod, SlideBulletAppearance? appearance = null)
             {
                 if (paragraphs.Count == SlideRichText.MaximumParagraphs)
                     throw new InvalidDataException("ODP 文本框超出可编辑段落数量。");
@@ -82,7 +96,10 @@ internal static partial class OpenDocumentPresentation
                     Bounded(Length(properties[Fo + "text-indent"]), -4032, 4032, location),
                     Bounded(Length(properties[Fo + "margin-top"]), 0, 1584, location),
                     Bounded(Length(properties[Fo + "margin-bottom"]), 0, 1584, location), linePoints,
-                    lineRatio is { } ratio ? Bounded(ratio, 0, 132, location) : null, bullet, character, start));
+                    lineRatio is { } ratio ? Bounded(ratio, 0, 132, location) : null, bullet, character, start)
+                {
+                    ListLevel = level, Numbering = numbering, BulletAppearance = appearance
+                });
             }
         }
 

@@ -45,6 +45,7 @@ public partial class PowerPointEditor : DocumentPane
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ReadingOrderTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(MediaTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(RichTextTools))]
+    [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(ListMarkerFields))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(EquationTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(LayoutTools))]
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties, typeof(DesignTools))]

@@ -1511,6 +1511,25 @@
     <Setter Property="Height" Value="32" />
     <Setter Property="Margin" Value="0,3,0,6" />
   </Style>
+  <DataTemplate x:Key="Works.SlideListMarkerAppearance">
+    <StackPanel>
+      <Grid Margin="0,0,0,5">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+        <TextBox Style="{StaticResource Works.SlideDesignField}" Height="31" Margin="0,0,5,0"
+                 PlaceholderText="标记颜色" Text="{Binding Color, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 IsReadOnly="{Binding IsReadOnly}" ToolTip="输入 #RRGGBB、主题色名称或「随正文」。留空使用上层设置。"
+                 automation:AutomationProperties.Name="标记颜色" />
+        <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="31"
+                 PlaceholderText="字号或比例" Text="{Binding Size, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                 IsReadOnly="{Binding IsReadOnly}" ToolTip="输入磅值、百分比或「随正文」。留空使用上层设置。"
+                 automation:AutomationProperties.Name="标记字号或比例" />
+      </Grid>
+      <TextBox Style="{StaticResource Works.SlideDesignField}" Height="31" PlaceholderText="标记字体"
+               Text="{Binding Font, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+               IsReadOnly="{Binding IsReadOnly}" ToolTip="输入字体名称或「随正文」。留空使用上层设置。"
+               automation:AutomationProperties.Name="标记字体" />
+    </StackPanel>
+  </DataTemplate>
   <Style TargetType="{x:Type works:SlideLayoutPane}">
     <Setter Property="Template">
       <ControlTemplate TargetType="{x:Type works:SlideLayoutPane}">
@@ -1845,9 +1864,17 @@
                                 <Grid Margin="0,4,0,4">
                                   <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                   <ComboBox Height="32" Margin="0,0,5,0" ItemsSource="{Binding PlaceholderLayout.Bullets}" SelectedIndex="{Binding PlaceholderLayout.Bullet, Mode=TwoWay}" IsEnabled="{Binding PlaceholderLayout.CanEdit}" automation:AutomationProperties.Name="占位符项目符号" />
-                                  <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="32" Visibility="{Binding PlaceholderLayout.CharacterVisibility}" PlaceholderText="字符" Text="{Binding PlaceholderLayout.BulletCharacter, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符项目符号字符" />
-                                  <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="32" Visibility="{Binding PlaceholderLayout.StartVisibility}" PlaceholderText="起始编号" Text="{Binding PlaceholderLayout.StartAt, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符起始编号" />
+                                  <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="32" Visibility="{Binding PlaceholderLayout.CharacterVisibility}" PlaceholderText="字符" Text="{Binding PlaceholderLayout.ListMarker.Character, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符项目符号字符" />
+                                  <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="32" Visibility="{Binding PlaceholderLayout.StartVisibility}" PlaceholderText="起始编号" Text="{Binding PlaceholderLayout.ListMarker.Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" IsReadOnly="{Binding PlaceholderLayout.IsReadOnly}" automation:AutomationProperties.Name="占位符起始编号" />
                                 </Grid>
+                                <ComboBox Height="32" Margin="0,0,0,5" Visibility="{Binding PlaceholderLayout.StartVisibility}"
+                                          ItemsSource="{Binding PlaceholderLayout.ListMarker.Schemes}"
+                                          SelectedIndex="{Binding PlaceholderLayout.ListMarker.Scheme, Mode=TwoWay}"
+                                          IsEnabled="{Binding PlaceholderLayout.CanEdit}" automation:AutomationProperties.Name="占位符编号样式" />
+                                <ContentControl Content="{Binding PlaceholderLayout.ListMarker}"
+                                                ContentTemplate="{StaticResource Works.SlideListMarkerAppearance}"
+                                                Visibility="{Binding PlaceholderLayout.MarkerAppearanceVisibility}"
+                                                IsEnabled="{Binding PlaceholderLayout.CanEdit}" Margin="0,0,0,5" />
                               </StackPanel>
                               <StackPanel Visibility="{Binding PlaceholderLayout.FontVisibility}" Margin="0,6,0,2">
                                 <Grid Margin="0,0,0,6">
@@ -2081,6 +2108,24 @@
                     <ComboBox ItemsSource="{Binding Alignments}" SelectedIndex="{Binding Alignment, Mode=TwoWay}" IsEnabled="{Binding CanEdit}" Height="31" Margin="0,0,5,0" automation:AutomationProperties.Name="段落对齐" />
                     <ComboBox Grid.Column="1" ItemsSource="{Binding Bullets}" SelectedIndex="{Binding Bullet, Mode=TwoWay}" IsEnabled="{Binding CanEdit}" Height="31" automation:AutomationProperties.Name="项目符号" />
                   </Grid>
+                  <StackPanel Visibility="{Binding MarkerVisibility}" Margin="0,0,0,7">
+                    <Grid Margin="0,0,0,5">
+                      <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                      <ComboBox Height="31" ItemsSource="{Binding ListMarker.Levels}" SelectedIndex="{Binding ListMarker.Level, Mode=TwoWay}"
+                                IsEnabled="{Binding CanEdit}" Margin="0,0,5,0" automation:AutomationProperties.Name="段落列表级别" />
+                      <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="31"
+                               Visibility="{Binding CharacterVisibility}" PlaceholderText="字符" Text="{Binding ListMarker.Character, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="项目符号字符" />
+                      <TextBox Grid.Column="1" Style="{StaticResource Works.SlideDesignField}" Height="31"
+                               Visibility="{Binding NumberingVisibility}" PlaceholderText="起始编号" Text="{Binding ListMarker.Start, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                               IsReadOnly="{Binding IsReadOnly}" automation:AutomationProperties.Name="段落起始编号" />
+                    </Grid>
+                    <ComboBox Height="31" Margin="0,0,0,5" Visibility="{Binding NumberingVisibility}"
+                              ItemsSource="{Binding ListMarker.Schemes}" SelectedIndex="{Binding ListMarker.Scheme, Mode=TwoWay}"
+                              IsEnabled="{Binding CanEdit}" automation:AutomationProperties.Name="段落编号样式" />
+                    <ContentControl Content="{Binding ListMarker}" ContentTemplate="{StaticResource Works.SlideListMarkerAppearance}"
+                                    IsEnabled="{Binding CanEdit}" />
+                  </StackPanel>
                   <TextBlock Style="{StaticResource Works.SecondaryText}" Text="左、右和首行缩进（磅）" />
                   <Grid>
                     <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
