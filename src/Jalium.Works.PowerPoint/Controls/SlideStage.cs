@@ -727,16 +727,19 @@ public sealed partial class SlideArtwork : FrameworkElement
         var outline = SlidePictureVisuals.Outline(item, rect);
         var geometry = item.PictureOutline is null ? outline
             : new CombinedGeometry(GeometryCombineMode.Intersect, new RectangleGeometry(rect), outline);
-        double cx = rect.X + rect.Width / 2, cy = rect.Y + rect.Height / 2;
-        if (SlideObjectTree.ReflectArtwork(item))
-        {
-            var transform = new TransformGroup();
-            transform.Children.Add(new ScaleTransform(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1, cx, cy));
-            if (item.Rotation != 0) transform.Children.Add(new RotateTransform(item.Rotation, cx, cy));
-            geometry.Transform = transform;
-        }
-        else if (item.Rotation != 0) geometry.Transform = new RotateTransform(item.Rotation, cx, cy);
+        var center = new Point(rect.X + rect.Width / 2, rect.Y + rect.Height / 2);
+        if (ArtworkTransform(item, center) is { } transform) geometry.Transform = transform;
         return geometry;
+    }
+
+    private static Transform? ArtworkTransform(SlideObject item, Point center)
+    {
+        var rotation = item.Rotation == 0 ? null : new RotateTransform(item.Rotation, center.X, center.Y);
+        if (!SlideObjectTree.ReflectArtwork(item)) return rotation;
+
+        var reflection = new ScaleTransform(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1, center.X, center.Y);
+        // Compose local reflection before rotation so the draw backend receives the same matrix as the crop geometry.
+        return rotation is null ? reflection : new MatrixTransform(reflection.Value * rotation.Value);
     }
 
     private void DrawMorph(DrawingContext context, Rect area, double scale, SlideMorphFrame morph,
@@ -785,10 +788,8 @@ public sealed partial class SlideArtwork : FrameworkElement
         if (fade) context.PushOpacity(opacity);
         var bounds = ScreenBounds();
         var center = new Point(bounds.X + bounds.Width / 2, bounds.Y + bounds.Height / 2);
-        if (item.Rotation != 0) context.PushTransform(new RotateTransform(item.Rotation, center.X, center.Y));
-        bool reflected = SlideObjectTree.ReflectArtwork(item);
-        if (reflected)
-            context.PushTransform(new ScaleTransform(item.FlipHorizontal ? -1 : 1, item.FlipVertical ? -1 : 1, center.X, center.Y));
+        var transform = ArtworkTransform(item, center);
+        if (transform is not null) context.PushTransform(transform);
         var brush = ColorOf(item.Fill, null);
         var outline = item.Stroke is { } stroke ? new Pen(ColorOf(stroke, DefaultInk)!, Math.Max(.65, scale)) : null;
         if (corner is { } radius)
@@ -837,9 +838,8 @@ public sealed partial class SlideArtwork : FrameworkElement
             Text(context, item with { Text = prompt, Color = "#5C6E64",
                 Bold = false, PointSize = Math.Min(16, item.PointSize) }, bounds, scale);
         }
-        if (reflected) context.Pop();
         if (selected) DocumentDrawing.DrawRectangle(context, null, new Pen(SelectionBrush, 1.5), bounds);
-        if (item.Rotation != 0) context.Pop();
+        if (transform is not null) context.Pop();
         if (fade) context.Pop();
 
         Rect ScreenBounds() => new(area.X + (item.Bounds.X + (preview?.X ?? 0)) * scale,
