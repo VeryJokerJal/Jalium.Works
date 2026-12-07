@@ -46,7 +46,20 @@ internal static class ExcelChartExample
         Check(reopened, 52);
         Apply(reopened, new SetCells(sheet.Id, ImmutableDictionary<CellAddress, Cell?>.Empty.Add(firstValue, new Cell("71"))));
         Check(reopened, 71);
-        Console.WriteLine("Reopened a native XLSX chart and recalculated the bound series after editing its source.");
+
+        ExcelSdk.RenameWorksheet(reopened, sheet.Id, "Monthly orders");
+        var preview = reopened.PreviewSave(DocumentFormat.Xlsx);
+        if (preview.RequiresConfirmation || !preview.Notices.Any(notice => notice.Code == "XLS-PACKAGE-WORKSHEET-RENAME"))
+            throw new InvalidDataException("The chart source worksheet requires a native rename.");
+        using var renamedBytes = new MemoryStream();
+        await reopened.SaveCopyAsync(renamedBytes, DocumentFormat.Xlsx, cancellationToken: token);
+        renamedBytes.Position = 0;
+        await using var renamed = await ExcelSdk.OpenAsync(renamedBytes, new WorksOpenOptions("orders-renamed.xlsx"), token);
+        var renamedSheet = ExcelSdk.GetDocument(renamed).Sheets.Single();
+        if (renamedSheet.Id != sheet.Id || renamedSheet.Name != "Monthly orders")
+            throw new InvalidDataException("The native rename did not preserve the worksheet ID and new name.");
+        Check(renamed, 71);
+        Console.WriteLine("Reopened a native XLSX chart after editing and renaming its source worksheet.");
 
         void Check(WorksSession current, double expected)
         {
