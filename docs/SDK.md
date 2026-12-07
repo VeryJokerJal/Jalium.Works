@@ -207,11 +207,22 @@ foreach (var row in preview.Replacements)
 WordSdk.ApplyReplace(session, preview);
 ```
 
-普通文字、`*` 与 `?` 通配符和 .NET 正则表达式都使用字面替换。开启全半角匹配时，正则针对已折叠的英文字符、空格和片假名编写，返回的匹配仍是源文本。每个匹配位于一个段落或附属内容的文字片段内。批量操作可同时更新多处段落和多个表格。域、结构化对象和受限制的文字会在预览中标明原因。文档修订变化会使预览失效，成功的批量替换对应一个撤销步骤。
+普通文字、`*` 与 `?` 通配符和 .NET 正则表达式都使用字面替换。开启全半角匹配时，正则针对已折叠的英文字符、空格和片假名编写，返回的匹配仍是源文本。普通查找以段落或附属内容片段为单位。批量操作可同时更新多处段落和多个表格。域、结构化对象和受限制的文字会在预览中标明原因。文档修订变化会使预览失效，成功的批量替换对应一个撤销步骤。
+
+启用 `WordSearchOptions.AcrossParagraphs` 后，查找可匹配同一正文区域或一个单元格内的多个段落。文字和通配符模式用 `^p` 或 `^13` 匹配段落标记，用 `^l` 或 `^11` 匹配手动换行，用 `^^` 匹配字面脱字符。正则以 `\n` 匹配段落标记。替换文本可用相同标记指示拆段或手动换行。通过 `WordSearchMatch.SourceRange` 获取起止段落 ID 和 UTF-16 偏移。不同段落的命中提供 `EndParagraph`，用于区分段落边界和段内换行。 [Microsoft Word 特殊字符查找](https://learn.microsoft.com/en-us/office/vba/api/word.find.execute2007)
+
+```csharp
+var options = new WordSearchOptions("上半段^p下半段", Scope: WordSearchScope.Body | WordSearchScope.Tables)
+{
+    AcrossParagraphs = true
+};
+var preview = WordSdk.PreviewReplace(session, options, "合并后的段落");
+WordSdk.ApplyReplace(session, preview);
+```
 
 在 Word 的连续编辑和页面视图中，可用 `Ctrl+F` 查找或用 `Ctrl+H` 打开替换。页面视图也提供「查找」按钮。结果将命中文字与前后文分开显示。点击正文或单元格结果可定位具体文字，位于表格中的命中使用固定页面显示。选择「当前选区」后，搜索以打开查找时的选区为准，支持跨页、矩形和多段选区。修订变化后可重新选择范围。
 
-在 SDK 中，可把 `WordPageTextLayout` 创建的选区交给 `PageSelection`。相邻或重叠的范围按并集计算，分开的范围独立匹配。全字匹配同时核对源文本边界，返回原文中的 UTF-16 偏移。
+在 SDK 中，可把 `WordPageTextLayout` 创建的选区交给 `PageSelection`。接触或重叠的选区按并集计算。跨段匹配要求选区包含相应的段落标记，独立的段内选区可以分别查找。全字匹配同时核对源文本边界，返回原文中的 UTF-16 偏移。
 
 ```csharp
 var page = await WordSdk.GetPageTextLayoutAsync(session, 1);

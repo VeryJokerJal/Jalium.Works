@@ -1,6 +1,8 @@
+using System.Collections.Immutable;
 using Jalium.UI;
 using Jalium.UI.Media;
 using Jalium.Works.Engine;
+using Jalium.Works.Sdk;
 
 namespace Jalium.Works.Word;
 
@@ -14,7 +16,7 @@ public sealed partial class WordPageView
     internal bool TryShowSearchRange(DocumentSnapshot snapshot, WordTextRange range)
     {
         if (!ReferenceEquals(_snapshot, snapshot) || _textLayout is not { } layout || layout.PageNumber != _page + 1 ||
-            layout.GetCaret(range.Start) is null || layout.GetSelectionBounds(range.Start, range.End).IsEmpty) return false;
+            layout.GetCaret(range.Start) is null || SearchBounds(layout, range).IsEmpty) return false;
         ShowSearchRange(snapshot, range, layout.PageNumber);
         return true;
     }
@@ -43,7 +45,7 @@ public sealed partial class WordPageView
             _tools.SearchGeometry = null;
             return;
         }
-        var boxes = layout.GetSelectionBounds(hit.Range.Start, hit.Range.End);
+        var boxes = SearchBounds(layout, hit.Range);
         if (boxes.IsEmpty)
         {
             _tools.SearchGeometry = null;
@@ -62,6 +64,14 @@ public sealed partial class WordPageView
             var position = new Point(first.X * scaleX, first.Y * scaleY);
             _ = Dispatcher.BeginInvoke(() => ScrollToSearchRange(hit, position, first.Height * scaleY));
         }
+    }
+
+    private static ImmutableArray<LayoutRect> SearchBounds(WordPageTextLayout layout, WordTextRange range)
+    {
+        var boxes = layout.GetSelectionBounds(range.Start, range.End);
+        if (!boxes.IsEmpty || range.Start.ParagraphId == range.End.ParagraphId || layout.GetCaret(range.Start) is not { } marker)
+            return boxes;
+        return [marker.Bounds with { Width = 3 }];
     }
 
     private void ScrollToSearchRange(SearchPageRange hit, Point position, double height)

@@ -20,6 +20,7 @@ public sealed class EditConflictException(string message) : InvalidOperationExce
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "type")]
 [JsonDerivedType(typeof(EditBatch), "batch")]
 [JsonDerivedType(typeof(ReplaceParagraphs), "replaceParagraphs")]
+[JsonDerivedType(typeof(ReplaceTextParagraphSpan), "replaceTextParagraphSpan")]
 [JsonDerivedType(typeof(ReplaceTextRanges), "replaceTextRanges")]
 [JsonDerivedType(typeof(SetTextCommentBody), "setTextCommentBody")]
 [JsonDerivedType(typeof(SetTextParagraphStyle), "setTextParagraphStyle")]
@@ -190,7 +191,7 @@ public abstract record DocumentEdit
                 current = current with { Figures = figures };
             if (this is not (SetTextBookmark or SetParagraphNavigation or RefreshTextTableFormulas or ReviseText or
                 MoveTextWithRevision or ReviewTextRevisions or SetParagraphEquation or DeleteParagraphEquation or
-                SetParagraphContentControl or DeleteParagraphContentControl or ReplaceParagraphs { UseSuppliedNavigation: true }))
+                SetParagraphContentControl or DeleteParagraphContentControl or ReplaceTextParagraphSpan or ReplaceParagraphs { UseSuppliedNavigation: true }))
                 current = TextNavigation.RemapBookmarks(previous, current);
             if (current.Paragraphs != previous.Paragraphs || current.Tables != previous.Tables)
                 TextNavigation.ValidateBookmarkEnds(current);

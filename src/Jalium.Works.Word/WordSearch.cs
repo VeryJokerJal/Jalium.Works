@@ -29,6 +29,9 @@ public sealed record WordSearchOptions(string Query = "", WordSearchPattern Patt
 {
     /// <summary>Limits the search to the union of this revision's page selection ranges.</summary>
     public WordPageTextSelection? PageSelection { get; init; }
+
+    /// <summary>Searches consecutive paragraphs in one story. Text and wildcard patterns accept paragraph and line break codes.</summary>
+    public bool AcrossParagraphs { get; init; }
 }
 
 /// <summary>Identifies one text fragment. Offsets are UTF-16 indices in that fragment.</summary>
@@ -36,7 +39,15 @@ public sealed record WordSearchLocation(WordSearchStory Story, string Label, Gui
     Guid? CellId = null, Guid? ItemId = null, Guid? ContainerId = null, WordPageBandVariant? BandVariant = null, int FragmentIndex = 0,
     int AnchorOffset = 0);
 
-public sealed record WordSearchMatch(WordSearchLocation Location, int Start, string Text, string Before, string After);
+public sealed record WordSearchMatch(WordSearchLocation Location, int Start, string Text, string Before, string After)
+{
+    /// <summary>The exclusive endpoint when a match continues into another paragraph.</summary>
+    public TextRangePoint? EndParagraph { get; init; }
+
+    /// <summary>The logical source range for a match in the body or a table cell.</summary>
+    public WordTextRange? SourceRange => Location is { Story: WordSearchStory.Body or WordSearchStory.TableCell, ParagraphId: { } id }
+        ? new(new(id, Start), EndParagraph ?? new(id, Start + Text.Length)) : null;
+}
 public sealed record WordSearchResults(Guid DocumentId, long Revision, ImmutableArray<WordSearchMatch> Matches);
 public sealed record WordReplacement(WordSearchMatch Match, string Replacement, string? BlockedReason)
 {
@@ -107,19 +118,26 @@ public static partial class WordSdk
     internal static WordReplacePreview PreviewReplace(DocumentSnapshot snapshot, WordSearchOptions options, string replacement,
         string author, CancellationToken token, WordSearchMatch? only = null)
     {
+        ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(replacement);
-        replacement = replacement.ReplaceLineEndings("\n");
-        if (replacement.Length > DocumentValidation.MaximumParagraphCharacters || !TextNotes.SafeBody(replacement))
+        bool marked = options.AcrossParagraphs;
+        replacement = marked ? DecodeBreakCodes(replacement) : replacement.ReplaceLineEndings("\n");
+        string written = marked ? replacement.Replace('\v', '\n') : replacement;
+        if (replacement.Length > DocumentValidation.MaximumParagraphCharacters || !TextNotes.SafeBody(written))
             throw new ArgumentException("替换文字包含无效字符或长度超出限制。", nameof(replacement));
+
         var hits = FindWordText(snapshot, options, token);
         if (only is not null) hits = [.. hits.Where(hit => hit.Match == only)];
         var document = (TextDocument)snapshot.Document;
         var paragraphs = ImmutableArray.CreateBuilder<TextRangeReplacement>();
-        var replacements = ImmutableArray.CreateBuilder<WordReplacement>(hits.Length);
+        var replacements = new Dictionary<WordSearchMatch, WordReplacement>();
         var related = new SearchStoryEdits();
         var now = DateTimeOffset.UtcNow;
+        bool insertsParagraph = marked && replacement.Contains('\n');
+        var structural = hits.Where(SpansParagraphs).ToArray();
         long added = 0;
-        foreach (var group in hits.GroupBy(hit => hit.Source))
+
+        foreach (var group in hits.Where(hit => !SpansParagraphs(hit)).GroupBy(hit => hit.Source))
         {
             token.ThrowIfCancellationRequested();
             var source = group.Key;
@@ -131,39 +149,91 @@ public static partial class WordSdk
                 string? blocked = null;
                 if (match.Text != replacement)
                 {
-                    blocked = source.Paragraph is { } paragraph
-                        ? ReplaceTextRanges.Blocked(document, paragraph, new(paragraph.Id, match.Start, match.Text, replacement), author, now)
-                        : source.Blocked(document, match);
+                    if (source.Paragraph is { } paragraph)
+                        blocked = ReplaceTextRanges.Blocked(document, paragraph, TextEdit(source, match), author, now);
+                    else if (insertsParagraph)
+                        blocked = "此位置支持手动换行，段落拆分可用于正文和表格单元格。";
+                    else blocked = source.Blocked(document, match);
                 }
                 var row = new WordReplacement(match, replacement, blocked);
                 groupRows.Add(row);
-                if (row.WillChange)
-                {
-                    accepted.Add(row);
-                    length += replacement.Length - match.Text.Length;
-                }
+                if (!row.WillChange) continue;
+                accepted.Add(row);
+                length += written.Length - match.Text.Length;
             }
             if (length > source.MaximumLength)
             {
-                replacements.AddRange(groupRows.Select(row => row.WillChange ? row with { BlockedReason = "替换后的文字超出该位置的容量。" } : row));
+                foreach (var row in groupRows)
+                    replacements.Add(row.Match, row.WillChange ? row with { BlockedReason = "替换后的文字超出该位置的容量。" } : row);
                 continue;
             }
-            replacements.AddRange(groupRows);
+            foreach (var row in groupRows) replacements.Add(row.Match, row);
             if (accepted.Count == 0) continue;
-            added += Math.Max(0, length - source.Text.Length);
-            if (added > DocumentValidation.MaximumParagraphCharacters * 8L)
-                throw new ArgumentException("单次替换的新增文字量超出限制，请缩小查找范围。", nameof(replacement));
-            if (source.Paragraph is { } target)
-                paragraphs.AddRange(accepted.Select(row => new TextRangeReplacement(target.Id, row.Match.Start, row.Match.Text, replacement)));
-            else related.Add(source, accepted);
+            CheckGrowth(length - source.Text.Length);
+            if (source.Paragraph is not null)
+                paragraphs.AddRange(accepted.Select(row => TextEdit(source, row.Match)));
+            else related.Add(source, accepted.Select(row => row with { Replacement = written }).ToList());
         }
+
         // Update related text before paragraph edits so note and comment anchors can be rebased once.
         var edits = related.Build(document).ToBuilder();
         if (paragraphs.Count != 0) edits.Add(new ReplaceTextRanges(paragraphs.ToImmutable(), author, now));
         token.ThrowIfCancellationRequested();
-        var edit = edits.Count == 0 ? null : new EditBatch(edits.ToImmutable());
-        if (edit is not null) DocumentValidation.Validate(edit.ApplyChecked(document));
-        return new(snapshot, replacements.MoveToImmutable(), edit);
+        if (edits.Count != 0) document = (TextDocument)new EditBatch(edits.ToImmutable()).ApplyChecked(document);
+
+        if (structural.Length != 0)
+        {
+            var shifts = paragraphs.ToLookup(range => range.ParagraphId);
+            for (int index = structural.Length - 1; index >= 0; index--)
+            {
+                token.ThrowIfCancellationRequested();
+                var match = structural[index].Match;
+                var row = new WordReplacement(match, replacement, null);
+                if (row.WillChange && match.SourceRange is { } range)
+                {
+                    CheckGrowth(replacement.Length - match.Text.Length);
+                    try
+                    {
+                        var plan = WordTextEditing.Prepare(document, Shift(range.Start), Shift(range.End), replacement,
+                            author, markedBreaks: marked);
+                        if (plan.Edit is { } step)
+                        {
+                            document = (TextDocument)step.ApplyChecked(document);
+                            edits.Add(step);
+                        }
+                    }
+                    catch (Exception error) when (error is InvalidOperationException or InvalidDataException or ArgumentException)
+                    {
+                        row = row with { BlockedReason = error.Message };
+                    }
+                }
+                replacements.Add(match, row);
+            }
+
+            TextRangePoint Shift(TextRangePoint point) => point with
+            {
+                Offset = point.Offset + shifts[point.ParagraphId]
+                    .Where(range => range.Start + range.Original.Length <= point.Offset)
+                    .Sum(range => range.Replacement.Length - range.Original.Length)
+            };
+        }
+
+        token.ThrowIfCancellationRequested();
+        if (edits.Count != 0) DocumentValidation.Validate(document);
+        return new(snapshot, [.. hits.Select(hit => replacements[hit.Match])],
+            edits.Count == 0 ? null : new EditBatch(edits.ToImmutable()));
+
+        bool SpansParagraphs(SearchHit hit) => hit.Match.EndParagraph is not null || insertsParagraph && hit.Source.Paragraph is not null;
+
+        TextRangeReplacement TextEdit(SearchSource source, WordSearchMatch match) =>
+            new(source.Paragraph!.Id, match.Start, source.Text.Substring(match.Start, match.Text.Length), written);
+
+        void CheckGrowth(long change)
+        {
+            added += Math.Max(0, change);
+            if (added > DocumentValidation.MaximumParagraphCharacters * 8L)
+                throw new ArgumentException("单次替换的新增文字量超出限制，请缩小查找范围。", nameof(replacement));
+        }
     }
 
     private static ImmutableArray<SearchHit> FindWordText(DocumentSnapshot snapshot, WordSearchOptions options, CancellationToken token)
@@ -179,26 +249,22 @@ public static partial class WordSdk
         if (options.Query.Length == 0 && options.Format is null) return [];
 
         var regex = options.Query.Length == 0 ? null : CreateSearchPattern(options);
-        Dictionary<Guid, List<WordParagraphSpan>>? selection = options.PageSelection is { } page
-            ? WordSelectionSpans.Project(new WordPageTextLayout.TextSource(document, token), page, token)
-            : options.Selection is { } range ? SelectionRanges(document, range) : null;
+        var selection = SearchParagraphSelection.Create(document, options, token);
+        bool across = options.AcrossParagraphs;
         var results = ImmutableArray.CreateBuilder<SearchHit>();
         var startTime = Stopwatch.GetTimestamp();
-        foreach (var source in SearchSources(document, options.Scope))
+        foreach (var region in SearchRegions(document, options.Scope, across, token))
         {
             token.ThrowIfCancellationRequested();
             CheckDuration();
-            if (source.Text.Length == 0 || options.Format is not null && source.Paragraph is null) continue;
-            List<WordParagraphSpan>? scopes = null;
-            if (selection is not null && (source.Paragraph is not { } paragraph || !selection.TryGetValue(paragraph.Id, out scopes)))
-                continue;
+            if (region.Text.Length == 0 || options.Format is not null && region.Sources[0].Paragraph is null) continue;
 
-            var formatted = options.Format is { } filter ? FormatRanges(source, filter) : null;
-            var (scan, map) = regex is not null && options.IgnoreWidth ? FoldSearchWidth(source.Text) : (source.Text, null);
+            var formatted = options.Format is { } filter ? region.FormatSpans(filter) : null;
+            var (scan, map) = regex is not null && options.IgnoreWidth ? FoldSearchWidth(region.Text) : (region.Text, null);
             int[]? elements = null;
             int formatIndex = 0, mapIndex = 0;
-            if (scopes is null) Scan(new(0, source.Text.Length));
-            else foreach (var span in scopes) Scan(span);
+            if (selection is null) Scan(new(0, region.Text.Length));
+            else foreach (var span in selection.Intersect(region)) Scan(span);
 
             void Scan(WordParagraphSpan span)
             {
@@ -209,7 +275,7 @@ public static partial class WordSdk
                     {
                         var (start, end) = formatted[formatIndex];
                         int first = Math.Max(start, span.Start), last = Math.Min(end, span.End);
-                        if (last > first && Boundary(source.Text, first, ref elements) && Boundary(source.Text, last, ref elements))
+                        if (last > first && region.IsBoundary(first, ref elements) && region.IsBoundary(last, ref elements))
                             Add(first, last);
                         if (end > span.End) break;
                         formatIndex++;
@@ -234,8 +300,8 @@ public static partial class WordSdk
                         if (match.Length == 0) continue;
                         int first = map is null ? match.Index : map[match.Index];
                         int last = map is null ? match.Index + match.Length : map[match.Index + match.Length];
-                        if (first < span.Start || last > span.End || last <= first || !Boundary(source.Text, first, ref elements) ||
-                            !Boundary(source.Text, last, ref elements)) continue;
+                        if (first < span.Start || last > span.End || last <= first || !region.IsBoundary(first, ref elements) ||
+                            !region.IsBoundary(last, ref elements)) continue;
                         if (formatted is not null)
                         {
                             while (formatIndex < formatted.Count && formatted[formatIndex].End <= first) formatIndex++;
@@ -255,7 +321,7 @@ public static partial class WordSdk
             int FoldedOffset(int offset)
             {
                 if (map is null) return offset;
-                if (offset == source.Text.Length) return map.Length - 1;
+                if (offset == region.Text.Length) return map.Length - 1;
                 while (mapIndex < map.Length && map[mapIndex] != offset) mapIndex++;
                 return mapIndex;
             }
@@ -265,9 +331,7 @@ public static partial class WordSdk
                 token.ThrowIfCancellationRequested();
                 if (results.Count == ReplaceTextRanges.MaximumRanges)
                     throw new InvalidOperationException("结果超过 20,000 处，请缩小查找范围。");
-                string before = Context(source.Text, Math.Max(0, first - 24), first, leading: true);
-                string after = Context(source.Text, last, Math.Min(source.Text.Length, last + 48), leading: false);
-                results.Add(new(source, new(source.Location, first, source.Text[first..last], before, after)));
+                results.Add(region.Match(first, last));
             }
         }
         return results.ToImmutable();
@@ -293,7 +357,9 @@ public static partial class WordSdk
 
     private static Regex CreateSearchPattern(WordSearchOptions options)
     {
-        string query = options.IgnoreWidth && options.Pattern == WordSearchPattern.Text ? FoldSearchWidth(options.Query).Text : options.Query;
+        string query = options.AcrossParagraphs && options.Pattern != WordSearchPattern.RegularExpression
+            ? DecodeBreakCodes(options.Query) : options.Query;
+        if (options.IgnoreWidth && options.Pattern == WordSearchPattern.Text) query = FoldSearchWidth(query).Text;
         string expression = options.Pattern switch
         {
             WordSearchPattern.Text => Regex.Escape(query),
@@ -314,7 +380,7 @@ public static partial class WordSdk
 
     private static string Wildcard(string query, bool ignoreWidth)
     {
-        const string character = @"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\r\n\uD800-\uDFFF])\p{M}*";
+        const string character = @"(?:[\uD800-\uDBFF][\uDC00-\uDFFF]|[^\r\n\v\uD800-\uDFFF])\p{M}*";
         var pattern = new StringBuilder();
         var literal = new StringBuilder();
         for (int index = 0; index < query.Length; index++)
@@ -375,28 +441,6 @@ public static partial class WordSdk
         if (text[offset - 1] < 128 && text[offset] < 128 && !(text[offset - 1] == '\r' && text[offset] == '\n')) return true;
         elements ??= StringInfo.ParseCombiningCharacters(text);
         return Array.BinarySearch(elements, offset) >= 0;
-    }
-
-    private static Dictionary<Guid, List<WordParagraphSpan>> SelectionRanges(TextDocument document, WordSearchSelection range)
-    {
-        ArgumentNullException.ThrowIfNull(range.Start);
-        ArgumentNullException.ThrowIfNull(range.End);
-        var results = new Dictionary<Guid, List<WordParagraphSpan>>();
-        bool inside = false;
-        foreach (var paragraph in ParagraphsInReadingOrder(document))
-        {
-            if (paragraph.Id == range.Start.ParagraphId) inside = true;
-            if (!inside) continue;
-            string text = paragraph.Text;
-            int first = paragraph.Id == range.Start.ParagraphId ? range.Start.Offset : 0;
-            int last = paragraph.Id == range.End.ParagraphId ? range.End.Offset : text.Length;
-            if (first < 0 || last < first || last > text.Length) break;
-            int[]? elements = null;
-            if (!Boundary(text, first, ref elements) || !Boundary(text, last, ref elements)) break;
-            results[paragraph.Id] = [new(first, last)];
-            if (paragraph.Id == range.End.ParagraphId) return results;
-        }
-        throw new ArgumentException("所选文字范围无效。", nameof(range));
     }
 
     private static List<(int Start, int End)> FormatRanges(SearchSource source, WordSearchFormat filter)

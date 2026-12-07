@@ -2452,6 +2452,8 @@
                         <CheckBox Content="全字" IsChecked="{Binding Search.WholeWord, Mode=TwoWay}" Margin="0,0,10,0" />
                         <CheckBox Content="忽略全半角" IsChecked="{Binding Search.IgnoreWidth, Mode=TwoWay}" />
                       </WrapPanel>
+                      <CheckBox Content="跨段落" IsChecked="{Binding Search.AcrossParagraphs, Mode=TwoWay}" Margin="2,0,0,4"
+                                ToolTip="文字用 ^p 查段落标记，^l 查手动换行。正则用 \n 查段落标记。" />
                       <WrapPanel ItemHeight="26">
                         <CheckBox Content="粗体" IsChecked="{Binding Search.Bold, Mode=TwoWay}" Margin="2,0,10,0" />
                         <CheckBox Content="斜体" IsChecked="{Binding Search.Italic, Mode=TwoWay}" Margin="0,0,10,0" />

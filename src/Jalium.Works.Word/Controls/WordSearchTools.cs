@@ -62,16 +62,15 @@ public partial class WordEditor
         if (Session?.Snapshot is not { Document: TextDocument } snapshot) return;
         var location = match.Location;
         var story = location.Story;
-        if (story is WordSearchStory.Body or WordSearchStory.TableCell && location.ParagraphId is { } id)
+        if (match.SourceRange is { } range)
         {
-            var range = new WordTextRange(new(id, match.Start), new(id, match.Start + match.Text.Length));
             if (!IsPageViewOpen && story == WordSearchStory.Body &&
                 NavigateTo(range.Start, range.End, keepSearch: true)) return;
             // The inline table view is drawn as a retained scene. The fixed page has exact text geometry.
             if (!IsPageViewOpen && !ShowPageView(focus: false)) return;
             if (_pageView is not { } view || !ReferenceEquals(Session?.Snapshot, snapshot)) return;
             if (!view.TryShowSearchRange(snapshot, range))
-                _ = RevealSearchPageAsync(snapshot, view, match, range, new(id, match.Start));
+                _ = RevealSearchPageAsync(snapshot, view, match, range, new(range.Start.ParagraphId, range.Start.Offset));
             return;
         }
 
@@ -127,9 +126,9 @@ public partial class WordEditor
         }
     }
 
-    private sealed record SearchRow(WordSearchMatch Match, WordReplacement? Replacement)
+    private sealed record SearchRow(WordSearchMatch Match, WordReplacement? Replacement, bool ShowParagraphMarks)
     {
-        public string Label => Match.Location.Label;
+        public string Label => Match.EndParagraph is null ? Match.Location.Label : Match.Location.Label + " · 跨段";
         public string Before => Display(Match.Before);
         public string Found => Display(Match.Text);
         public string After => Display(Match.After);
@@ -137,10 +136,10 @@ public partial class WordEditor
         public string Outcome => Replacement is not { } item ? "" : item.BlockedReason ??
             (item.WillChange ? item.Replacement.Length == 0 ? "移除这段文字" : $"换成  {Display(item.Replacement)}" : "文字相同");
 
-        private static string Display(string text)
+        private string Display(string text)
         {
             if (text.Length > 180) text = text[..(char.IsHighSurrogate(text[179]) ? 179 : 180)] + "…";
-            return text.Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+            return text.Replace('\r', ' ').Replace('\n', ShowParagraphMarks ? '¶' : ' ').Replace('\v', '↵').Replace('\t', ' ');
         }
     }
 
@@ -155,6 +154,7 @@ public partial class WordEditor
         private WordPageTextSelection? _pageSelection;
         private long _selectionRevision = -1, _revision = -1;
         private bool _open, _showOptions, _showReplace, _busy, _matchCase, _wholeWord, _ignoreWidth, _selectionOnly, _bold, _italic, _underline;
+        private bool _acrossParagraphs;
         private bool _updatingRows, _applying;
         private SearchRow? _selected;
         private SearchRow[] _rows = [];
@@ -198,7 +198,14 @@ public partial class WordEditor
         public SearchRow[] Rows { get => _rows; private set => Set(ref _rows, value); }
         public string Query { get => _query; set { if (Set(ref _query, value ?? "")) Changed(); } }
         public string Replacement { get => _replacement; set { if (Set(ref _replacement, value ?? "") && (_preview is not null || _busy)) Changed(); } }
-        public string QueryHint => _pattern == WordSearchPattern.Wildcard ? "输入文字、* 或 ?" : _pattern == WordSearchPattern.RegularExpression ? "输入正则表达式" : "搜索文档内容";
+        public string QueryHint => (_pattern, AcrossParagraphs) switch
+        {
+            (WordSearchPattern.RegularExpression, true) => @"正则表达式 · \n 查段落标记",
+            (_, true) => "搜索文字 · ^p 查段落标记",
+            (WordSearchPattern.Wildcard, false) => "输入文字、* 或 ?",
+            (WordSearchPattern.RegularExpression, false) => "输入正则表达式",
+            _ => "搜索文档内容"
+        };
         public IReadOnlyList<string> Scopes { get; } = ["整个文档", "正文与表格", "当前选区", "页眉与页脚", "脚注与尾注", "批注", "文本框与艺术字"];
         public int ScopeIndex
         {
@@ -223,6 +230,16 @@ public partial class WordEditor
         public bool MatchCase { get => _matchCase; set { if (Set(ref _matchCase, value)) Changed(); } }
         public bool WholeWord { get => _wholeWord; set { if (Set(ref _wholeWord, value)) Changed(); } }
         public bool IgnoreWidth { get => _ignoreWidth; set { if (Set(ref _ignoreWidth, value)) Changed(); } }
+        public bool AcrossParagraphs
+        {
+            get => _acrossParagraphs;
+            set
+            {
+                if (!Set(ref _acrossParagraphs, value)) return;
+                Notify(nameof(QueryHint));
+                Changed();
+            }
+        }
         public bool Bold { get => _bold; set { if (Set(ref _bold, value)) Changed(); } }
         public bool Italic { get => _italic; set { if (Set(ref _italic, value)) Changed(); } }
         public bool Underline { get => _underline; set { if (Set(ref _underline, value)) Changed(); } }
@@ -360,7 +377,7 @@ public partial class WordEditor
             var options = new WordSearchOptions(Query, _pattern, _scope, MatchCase, WholeWord, IgnoreWidth,
                 Bold || Italic || Underline ? new(Bold ? true : null, Italic ? true : null, Underline ? true : null) : null,
                 _selectionOnly ? _selection : null)
-            { PageSelection = _selectionOnly ? _pageSelection : null };
+            { PageSelection = _selectionOnly ? _pageSelection : null, AcrossParagraphs = AcrossParagraphs };
             string replacement = Replacement;
             using var request = _latest.Begin();
             if (request is null) return;
@@ -377,13 +394,13 @@ public partial class WordEditor
                 {
                     plan = await Task.Run(() => WordSdk.PreviewReplace(snapshot, options, replacement, "Desktop", request.Token, only), request.Token).ConfigureAwait(false);
                     total = plan.Replacements.Length;
-                    rows = plan.Replacements.Select(item => new SearchRow(item.Match, item)).ToArray();
+                    rows = plan.Replacements.Select(item => new SearchRow(item.Match, item, options.AcrossParagraphs)).ToArray();
                 }
                 else
                 {
                     var found = await Task.Run(() => WordSdk.Find(snapshot, options, request.Token), request.Token).ConfigureAwait(false);
                     total = found.Matches.Length;
-                    rows = found.Matches.Select(item => new SearchRow(item, null)).ToArray();
+                    rows = found.Matches.Select(item => new SearchRow(item, null, options.AcrossParagraphs)).ToArray();
                 }
                 await UiState.PublishAsync(_owner.Dispatcher, request, () =>
                 {

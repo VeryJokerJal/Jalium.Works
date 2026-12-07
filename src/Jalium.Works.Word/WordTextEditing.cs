@@ -49,14 +49,14 @@ internal static class WordTextEditing
     }
 
     internal static Plan Prepare(TextDocument document, TextRangePoint start, TextRangePoint end, string text,
-        string author, bool softLine = false, WordCharacterFormatChange? typingFormat = null)
+        string author, bool softLine = false, WordCharacterFormatChange? typingFormat = null, bool markedBreaks = false)
     {
         ArgumentNullException.ThrowIfNull(start);
         ArgumentNullException.ThrowIfNull(end);
         ArgumentNullException.ThrowIfNull(text);
         if (!TextRevisions.IsAuthor(author)) throw new ArgumentException("请输入有效的修订作者。", nameof(author));
         text = text.ReplaceLineEndings("\n");
-        XmlConvert.VerifyXmlChars(text);
+        XmlConvert.VerifyXmlChars(markedBreaks ? text.Replace('\v', '\n') : text);
 
         var story = FindStory(document, start.ParagraphId) ?? throw new EditConflictException("光标所在的段落已经移除。");
         int first = Index(story, start.ParagraphId), last = Index(story, end.ParagraphId);
@@ -72,6 +72,7 @@ internal static class WordTextEditing
 
         if (first == last && (softLine || !text.Contains('\n')))
         {
+            if (markedBreaks) text = text.Replace('\v', '\n');
             int length = end.Offset - start.Offset;
             if (head.Text.AsSpan(start.Offset, length).SequenceEqual(text))
                 return new(null, end);
@@ -85,7 +86,7 @@ internal static class WordTextEditing
             return new(edit, caret);
         }
 
-        return ReplaceParagraphs(document, story, first, last, start, end, text, format, author);
+        return ReplaceParagraphs(document, story, first, last, start, end, text, format, author, markedBreaks);
     }
 
     internal static Plan PrepareSelection(DocumentSnapshot snapshot, WordPageTextSelection selection, string text,
@@ -175,7 +176,7 @@ internal static class WordTextEditing
     }
 
     private static Plan ReplaceParagraphs(TextDocument document, Story story, int first, int last,
-        TextRangePoint start, TextRangePoint end, string text, TextFormat format, string author)
+        TextRangePoint start, TextRangePoint end, string text, TextFormat format, string author, bool markedBreaks)
     {
         if (document.TrackTextRevisions || document.EditingProtection is { IsActive: true })
             throw new InvalidOperationException("当前修订或编辑限制允许段内操作，段落拆分与合并需要解除限制。");
@@ -212,7 +213,8 @@ internal static class WordTextEditing
         var replacement = ImmutableArray.CreateBuilder<TextParagraph>(lines.Length);
         for (int index = 0; index < lines.Length; index++)
         {
-            var runs = lines[index].Length == 0 ? ImmutableArray<TextRun>.Empty : [new TextRun(lines[index], format)];
+            var line = markedBreaks ? lines[index].Replace('\v', '\n') : lines[index];
+            var runs = line.Length == 0 ? ImmutableArray<TextRun>.Empty : [new TextRun(line, format)];
             if (index == 0)
                 replacement.Add(prefix with { Runs = prefix.Runs.AddRange(runs) });
             else
@@ -227,21 +229,21 @@ internal static class WordTextEditing
         int offset = Snap(combined.Text, ending.Text.Length, forward: true);
         var caret = new TextRangePoint(combined.Id, offset);
         replacement[^1] = combined;
-        var paragraphs = story.Paragraphs.Take(first).Concat(replacement.Select(paragraph =>
-            paragraph.Runs.IsEmpty ? paragraph with { Runs = [new TextRun("", format)] } : paragraph))
-            .Concat(story.Paragraphs.Skip(last + 1)).ToImmutableArray();
-        var tables = document.Tables;
-        if (story.Table is { } table && story.Slot is { } slot)
-            tables = WordTableStructure.ReplaceTable(document, table, WordTableStructure.ReplaceCellParagraphs(table, slot, paragraphs));
+        for (int index = 0; index < replacement.Count; index++)
+            if (replacement[index].Runs.IsEmpty) replacement[index] = replacement[index] with { Runs = [new TextRun("", format)] };
+        var newParagraphs = replacement.MoveToImmutable();
+        var anchors = ImmutableDictionary.CreateBuilder<Guid, Guid?>();
         if (ending.Id != end.ParagraphId)
         {
-            tables = tables.Select(table => table.ParentCellId == story.Cell && table.AfterParagraphId == end.ParagraphId &&
-                table.FloatingPosition is null ? table with { AfterParagraphId = ending.Id } : table).ToImmutableArray();
+            foreach (var table in document.Tables.Where(table => table.ParentCellId == story.Cell && table.AfterParagraphId == end.ParagraphId))
+            {
+                // A child table's anchor in a merged cell follows the last surviving source paragraph.
+                if (story.Cell is not null && first != last) anchors[table.Id] = sourceHead.Id;
+                else if (table.FloatingPosition is null) anchors[table.Id] = ending.Id;
+            }
         }
-        var edited = document with { Paragraphs = story.Cell is null ? paragraphs : document.Paragraphs, Tables = tables };
-        edited = TextNavigation.RemapBookmarks(document, edited, spanningOnly: true);
-        return new(new ReplaceParagraphs(edited.Paragraphs, edited.Tables, UseSuppliedPictures: true, UseSuppliedFields: true,
-            UseSuppliedNavigation: true, RevisionAuthor: author, RevisionTime: DateTimeOffset.UtcNow), caret);
+        return new(new ReplaceTextParagraphSpan(start.ParagraphId, end.ParagraphId, newParagraphs, story.Table?.Id,
+            story.Cell, author, DateTimeOffset.UtcNow) { TableAnchors = anchors.ToImmutable() }, caret);
 
         bool Moves(Guid paragraph, int offset) =>
             removed.Contains(paragraph) || paragraph == start.ParagraphId && offset >= start.Offset;
